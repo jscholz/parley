@@ -3,22 +3,28 @@ import type { CapacitorConfig } from '@capacitor/cli';
 /**
  * Capacitor configuration for the Sidekick native shell.
  *
- * The PWA is served by the Node `server.ts` from the repo root over Tailscale.
- * Rather than bundling the web assets into the native app, we point Capacitor's
- * WKWebView / Android WebView at the live URL via `server.url`. This keeps the
- * native shell's update story identical to the PWA: bump the SW version + refresh.
+ * The PWA is served by the Node `server.ts` over the network (e.g. Tailscale,
+ * tunnel, LAN). Rather than bundling the web assets into the native app, we
+ * point Capacitor's WKWebView / Android WebView at the live URL via
+ * `server.url`. The native shell's update story stays identical to the PWA:
+ * bump the SW version + refresh.
+ *
+ * SET YOUR SERVER URL: export `SIDEKICK_NATIVE_URL` to the HTTPS URL where
+ * `server.ts` is reachable from the device, then run `npx cap sync`. Example:
+ *   export SIDEKICK_NATIVE_URL=https://host.example.ts.net:3001
+ * Without it, the native shell falls back to localhost (works for the iOS
+ * simulator on the same machine but not for a phone).
  *
  * Layout (v0.421 — relocated under mobile/):
- *   mobile/ios/      — Xcode project (was top-level ios/)
- *   mobile/android/  — Gradle project (was top-level android/)
- *   mobile/webdir/   — placeholder bundled webDir (was top-level capacitor-webdir/)
+ *   mobile/ios/      — Xcode project
+ *   mobile/android/  — Gradle project
+ *   mobile/webdir/   — placeholder bundled webDir
  * The capacitor.config.ts itself stays at repo root because the Capacitor
  * CLI looks for it there with no override.
- *
- * `webDir` has to point at *something* on disk for `cap sync` and the initial
- * offline fallback; the whole repo root (node_modules, server source, etc.) into
- * the iOS/Android bundle is wasteful and would defeat the live-reload setup.
  */
+const NATIVE_URL = process.env.SIDEKICK_NATIVE_URL || 'https://localhost:3001';
+const NATIVE_HOST = new URL(NATIVE_URL).hostname;
+
 const config: CapacitorConfig = {
   appId: 'com.redacted.sidekick',
   appName: 'Sidekick',
@@ -26,9 +32,9 @@ const config: CapacitorConfig = {
   ios: { path: 'mobile/ios' },
   android: { path: 'mobile/android' },
   server: {
-    url: 'https://redacted.REDACTED-TAILNET.ts.net:3001',
+    url: NATIVE_URL,
     cleartext: false,
-    allowNavigation: ['redacted.REDACTED-TAILNET.ts.net'],
+    allowNavigation: [NATIVE_HOST],
   },
 };
 
