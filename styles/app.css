@@ -1924,13 +1924,22 @@
    * collapse case correctly; vh has the same value here for
    * standalone display modes (URL bar isn't there). */
   @media (display-mode: standalone) {
+    /* Pin body to full viewport (was treating `height: 100%` relative
+     * to the safe area in standalone — body ended ~34px above screen
+     * bottom and composer floated above empty WebView space). */
     html, body { height: 100dvh; }
-    .composer { margin-bottom: max(8px, calc(env(safe-area-inset-bottom) + 8px)); }
+    /* Match Cap's 25px exactly. Earlier attempt at env(safe-area-
+     * inset-bottom) + 8 = 42px sat 8px above the home-indicator zone
+     * (HIG-correct) but visually read as floating because the home-
+     * indicator pill is tiny and centered low in the 34px zone. 25px
+     * lands the composer just into the zone above the pill — same as
+     * how iOS Messages / WhatsApp / Telegram place their composers,
+     * and exactly where Cap was already showing it. */
+    .composer { margin-bottom: 25px; }
   }
-  /* Capacitor's body is already full-screen (redacted confirmed Cap
-   * composer position is correct at the default 25px), so we DON'T
-   * apply the dvh/safe-area-bottom rule there. If Cap composer ever
-   * needs to move, mirror these rules under .capacitor-app. */
+  /* Capacitor stays at 25px via the existing touch-coarse rule above —
+   * its WebView already runs body at full screen height so the rule
+   * lands the composer in the right place without further help. */
   .composer textarea {
     /* Auto-grows up to --composer-textarea-max (set per breakpoint below).
      * JS in main.ts:autoResize() sets the inline height, reading this same
