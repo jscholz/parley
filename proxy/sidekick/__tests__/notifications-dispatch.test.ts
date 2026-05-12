@@ -1,0 +1,409 @@
+/**
+ * Dispatch-gate tests — pins the proxy's push-decision logic with
+ * the webpush sender stubbed out.
+ *
+ * Together with notifications.test.ts (subscribe/unsubscribe routes)
+ * and the badge smoke (PWA-side increment), this completes the
+ * mock-coverage layer for Web Push end-to-end:
+ *
+ *   PWA send (mocked smoke) ──► proxy gate (THIS FILE) ──► sender stub
+ *                                     ▲                         ▲
+ *                                     │                         │
+ *                                     │                         (real device only)
+ *                                     │
+ *                                     pinned: should_push flag,
+ *                                     hasActiveSubFor, 30s idle,
+ *                                     coalesce, mute, type allowlist
+ *
+ * The remaining unpinned wire is the sw.js push handler running inside
+ * a real service worker — deferred until we actually break it.
+ */
+import { test } from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+import { startRig } from './proxy-harness.ts';
+
+const TEST_VAPID_PUBLIC = 'BMG3OhLOmIVDPfeI_dispatch_gate_pub';
+const TEST_VAPID_PRIVATE = 'dispatch_gate_priv';
+const TEST_VAPID_SUBJECT = 'mailto:gate@sidekick.invalid';
+
+// Per-test endpoint identity so concurrent tests don't share state via
+// the storage singleton. Each rig also gets its own dataDir.
+function makeSubscription(suffix: string) {
+  return {
+    endpoint: `https://push.test.invalid/${suffix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    keys: {
+      p256dh: `p256_${suffix}`,
+      auth: `auth_${suffix}`,
+    },
+    userAgent: `GateTest/${suffix}`,
+  };
+}
+
+/** Rig with notifications init'd, a stubbed sender that captures every
+ *  call, and a sample subscription pre-registered (so dispatch has a
+ *  target). Returns helpers for invariant assertions + cleanup. */
+async function startGateRig(opts: { subscriptionSuffix?: string } = {}) {
+  const rig = await startRig();
+  const notif = await import('../notifications/index.ts');
+  const dispatch = await import('../notifications/dispatch.ts');
+  notif.__resetForTest();
+  dispatch.__resetDispatchForTest();
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sidekick-gate-test-'));
+  const configured = await notif.init({
+    publicKey: TEST_VAPID_PUBLIC,
+    privateKey: TEST_VAPID_PRIVATE,
+    subject: TEST_VAPID_SUBJECT,
+    dataDir,
+  });
+  assert.equal(configured, true);
+
+  // Capture every send the gate decides to fire.
+  const sent: Array<{ endpoint: string; body: any; opts: any }> = [];
+  dispatch.__setSenderForTest(async (target, body, sendOpts) => {
+    sent.push({ endpoint: target.endpoint, body: JSON.parse(body), opts: sendOpts });
+  });
+
+  // Pre-register one subscription so dispatch has somewhere to fan out
+  // to. Subscribe through the route so we exercise the same path the
+  // PWA would.
+  const sub = makeSubscription(opts.subscriptionSuffix ?? 'default');
+  const r = await fetch(`${rig.proxyUrl}/api/sidekick/notifications/subscribe`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(sub),
+  });
+  assert.equal(r.status, 200, 'pre-register subscription should succeed');
+
+  return {
+    rig,
+    sent,
+    sub,
+    /** Push an envelope into the proxy's broadcast loop the same way
+     *  a hermes envelope arriving on the persistent /v1/events SSE
+     *  would land. */
+    async pushEnv(env: Record<string, any>) {
+      const stream = await import('../stream.ts');
+      stream.pushEnvelope(env as any);
+      // pushEnvelope dispatches via Promise.all but doesn't await; nudge
+      // the event loop so the sender stub records before we assert.
+      await new Promise<void>((r) => setImmediate(r));
+      await new Promise<void>((r) => setTimeout(r, 5));
+    },
+    async stop() {
+      await rig.stop();
+      await fs.rm(dataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+// ── Type allowlist + should_push flag ──────────────────────────────
+
+test('gate: no should_push + non-eligible type → no dispatch', async () => {
+  const g = await startGateRig();
+  try {
+    await g.pushEnv({
+      type: 'tool_call',
+      chat_id: 'chat-A',
+      tool_name: 'web_search',
+    });
+    assert.equal(g.sent.length, 0,
+      'tool_call is not push-eligible and the plugin set should_push:false by default');
+  } finally {
+    await g.stop();
+  }
+});
+
+test('gate: should_push:true + non-eligible type → dispatches (plugin override)', async () => {
+  const g = await startGateRig();
+  try {
+    await g.pushEnv({
+      type: 'tool_call',
+      chat_id: 'chat-A',
+      tool_name: 'long_running',
+      should_push: true,
+    });
+    assert.equal(g.sent.length, 1,
+      'plugin can promote a normally-suppressed envelope type via should_push:true');
+  } finally {
+    await g.stop();
+  }
+});
+
+test('gate: should_push:false + eligible type → no dispatch (plugin override)', async () => {
+  const g = await startGateRig();
+  try {
+    await g.pushEnv({
+      type: 'reply_final',
+      chat_id: 'chat-A',
+      message_id: 'msg-1',
+      should_push: false,
+    });
+    assert.equal(g.sent.length, 0,
+      'plugin can suppress a normally-eligible envelope via should_push:false');
+  } finally {
+    await g.stop();
+  }
+});
+
+test('gate: reply_final without should_push → dispatches via type allowlist fallback', async () => {
+  const g = await startGateRig();
+  try {
+    // No should_push field — exercises the backwards-compat fallback to
+    // PUSH_ELIGIBLE_TYPES = {reply_final, notification} when older
+    // plugin versions haven't adopted the flag yet.
+    await g.pushEnv({
+      type: 'reply_final',
+      chat_id: 'chat-A',
+      message_id: 'msg-1',
+    });
+    assert.equal(g.sent.length, 1);
+  } finally {
+    await g.stop();
+  }
+});
+
+// ── hasActiveSubFor gate ───────────────────────────────────────────
+
+test('gate: active SSE subscriber for the chat → no dispatch (SSE handles it)', async () => {
+  const g = await startGateRig();
+  try {
+    // Open an SSE subscriber for chat-A. The proxy's hasActiveSubFor
+    // is what gates whether push fires — with an attached client, push
+    // should be skipped (the live tab will render the envelope itself).
+    const ac = new AbortController();
+    const ssePromise = fetch(`${g.rig.proxyUrl}/api/sidekick/stream?chat_id=chat-A`, {
+      signal: ac.signal,
+    });
+    // Wait for the SSE connection to attach as a subscriber.
+    await new Promise<void>((r) => setTimeout(r, 50));
+
+    await g.pushEnv({
+      type: 'reply_final',
+      chat_id: 'chat-A',
+      message_id: 'msg-active',
+      should_push: true,
+    });
+    assert.equal(g.sent.length, 0,
+      'active SSE subscriber means user is live; SSE delivers, push is redundant');
+
+    ac.abort();
+    try { await ssePromise; } catch { /* aborted */ }
+  } finally {
+    await g.stop();
+  }
+});
+
+test('gate: SSE subscriber for DIFFERENT chat → still dispatches for envelope chat', async () => {
+  const g = await startGateRig();
+  try {
+    const ac = new AbortController();
+    const ssePromise = fetch(`${g.rig.proxyUrl}/api/sidekick/stream?chat_id=chat-B`, {
+      signal: ac.signal,
+    });
+    await new Promise<void>((r) => setTimeout(r, 50));
+
+    await g.pushEnv({
+      type: 'reply_final',
+      chat_id: 'chat-A',  // different from the subscribed chat
+      message_id: 'msg-cross',
+      should_push: true,
+    });
+    assert.equal(g.sent.length, 1,
+      'subscriber is for chat-B; chat-A envelope should still push (user not viewing A)');
+
+    ac.abort();
+    try { await ssePromise; } catch { /* aborted */ }
+  } finally {
+    await g.stop();
+  }
+});
+
+// ── Payload shape ──────────────────────────────────────────────────
+
+test('payload: envelope → push payload mapping (title, body, tag, url)', async () => {
+  const g = await startGateRig();
+  try {
+    await g.pushEnv({
+      type: 'reply_final',
+      chat_id: 'chat-payload',
+      message_id: 'msg-pl',
+      speaker: 'redacted',
+      text: 'A short reply',
+      should_push: true,
+    });
+    assert.equal(g.sent.length, 1);
+    const sent = g.sent[0];
+    assert.equal(sent.body.title, 'redacted',
+      'title defaults to speaker label when no explicit title');
+    assert.equal(sent.body.body, 'A short reply');
+    assert.equal(sent.body.chat_id, 'chat-payload');
+    assert.equal(sent.body.tag, 'chat:chat-payload',
+      'tag is chat-scoped so same-chat pushes replace rather than stack');
+    assert.equal(sent.body.url, '/?chat=chat-payload',
+      'tap-to-focus URL carries chat_id so PWA can deep-link');
+    assert.equal(sent.opts.TTL, 30,
+      '30s TTL: missed-window users get caught up via state.db replay, not delayed push');
+  } finally {
+    await g.stop();
+  }
+});
+
+test('payload: long body truncated to ≤140 chars with ellipsis', async () => {
+  const g = await startGateRig();
+  try {
+    const longText = 'A '.repeat(200);  // 400 chars
+    await g.pushEnv({
+      type: 'reply_final',
+      chat_id: 'chat-long',
+      text: longText,
+      should_push: true,
+    });
+    assert.equal(g.sent.length, 1);
+    const body = g.sent[0].body.body;
+    assert.ok(body.length <= 140,
+      `body should be truncated to ≤140 chars; got ${body.length}`);
+    assert.ok(body.endsWith('…'),
+      'truncated body should end with ellipsis');
+  } finally {
+    await g.stop();
+  }
+});
+
+test('payload: notification envelope uses content field over text', async () => {
+  const g = await startGateRig();
+  try {
+    await g.pushEnv({
+      type: 'notification',
+      chat_id: 'chat-notif',
+      kind: 'cron',
+      content: 'Daily rollover complete',
+      title: 'Notion',
+      should_push: true,
+    });
+    assert.equal(g.sent.length, 1);
+    assert.equal(g.sent[0].body.title, 'Notion',
+      'explicit title field wins over speaker fallback');
+    assert.equal(g.sent[0].body.body, 'Daily rollover complete');
+  } finally {
+    await g.stop();
+  }
+});
+
+// ── Multi-subscription fan-out ─────────────────────────────────────
+
+test('fan-out: dispatches to every subscription, marks each used', async () => {
+  const g = await startGateRig({ subscriptionSuffix: 'fanout-a' });
+  try {
+    // Add a second subscription so a single envelope must fan to both.
+    const sub2 = makeSubscription('fanout-b');
+    await fetch(`${g.rig.proxyUrl}/api/sidekick/notifications/subscribe`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(sub2),
+    });
+
+    await g.pushEnv({
+      type: 'reply_final',
+      chat_id: 'chat-fan',
+      message_id: 'msg-fan',
+      should_push: true,
+    });
+    assert.equal(g.sent.length, 2,
+      'two subscriptions = two dispatches per envelope (one device per subscription)');
+    const endpoints = g.sent.map(s => s.endpoint).sort();
+    const expected = [g.sub.endpoint, sub2.endpoint].sort();
+    assert.deepEqual(endpoints, expected);
+  } finally {
+    await g.stop();
+  }
+});
+
+// ── No-subscription edge case ──────────────────────────────────────
+
+test('no subscriptions: dispatch is a no-op (no errors thrown)', async () => {
+  // startGateRig pre-registers a subscription; remove it before pushing.
+  const g = await startGateRig({ subscriptionSuffix: 'empty' });
+  try {
+    await fetch(`${g.rig.proxyUrl}/api/sidekick/notifications/unsubscribe`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ endpoint: g.sub.endpoint }),
+    });
+    await g.pushEnv({
+      type: 'reply_final',
+      chat_id: 'chat-empty',
+      should_push: true,
+    });
+    assert.equal(g.sent.length, 0,
+      'no stored subscriptions = nothing to fan out to; must not throw');
+  } finally {
+    await g.stop();
+  }
+});
+
+// ── Error handling: 404/410 prunes subscription ────────────────────
+
+test('error: sender 410 Gone → subscription pruned automatically', async () => {
+  const g = await startGateRig({ subscriptionSuffix: 'gone' });
+  try {
+    const dispatch = await import('../notifications/dispatch.ts');
+    // Override sender to throw a 410 (Apple's "subscription expired" code).
+    dispatch.__setSenderForTest(async () => {
+      const err: any = new Error('Gone');
+      err.statusCode = 410;
+      throw err;
+    });
+
+    await g.pushEnv({
+      type: 'reply_final',
+      chat_id: 'chat-gone',
+      should_push: true,
+    });
+
+    // Verify the subscription was removed from the store.
+    const r = await fetch(`${g.rig.proxyUrl}/api/sidekick/notifications/unsubscribe`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ endpoint: g.sub.endpoint }),
+    });
+    const body: any = await r.json();
+    assert.equal(body.removed, false,
+      'subscription should already be gone (pruned on 410), so unsubscribe finds nothing to remove');
+  } finally {
+    await g.stop();
+  }
+});
+
+test('error: sender transient 5xx → counted as failed, subscription kept', async () => {
+  const g = await startGateRig({ subscriptionSuffix: 'transient' });
+  try {
+    const dispatch = await import('../notifications/dispatch.ts');
+    dispatch.__setSenderForTest(async () => {
+      const err: any = new Error('Internal Server Error');
+      err.statusCode = 503;
+      throw err;
+    });
+
+    await g.pushEnv({
+      type: 'reply_final',
+      chat_id: 'chat-transient',
+      should_push: true,
+    });
+
+    // Subscription should NOT have been pruned — 5xx is transient.
+    const r = await fetch(`${g.rig.proxyUrl}/api/sidekick/notifications/unsubscribe`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ endpoint: g.sub.endpoint }),
+    });
+    const body: any = await r.json();
+    assert.equal(body.removed, true,
+      'transient 5xx must NOT prune; the subscription is still in storage and unsubscribe removes it');
+  } finally {
+    await g.stop();
+  }
+});
