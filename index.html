@@ -505,14 +505,18 @@
     <!-- Per-category toggles. agent_reply = the agent finishing a turn.
          notification = out-of-band events (cron output, /background results,
          scheduled reminders, approval prompts). Defaults ON; toggle off to
-         suppress without muting individual chats. -->
+         suppress without muting individual chats. Labels deliberately
+         distinct from the master "Push notifications" toggle above
+         (field bug 2026-05-13 — redacted saw two identical "Push
+         notifications" rows and couldn't tell which one drove
+         subscription vs filter). -->
     <div class="row">
       <label for="set-kind-agent-reply">Push agent replies</label>
       <input type="checkbox" id="set-kind-agent-reply">
       <span class="hint">banner when the agent finishes a turn</span>
     </div>
     <div class="row">
-      <label for="set-kind-notification">Push notifications</label>
+      <label for="set-kind-notification">Push background events</label>
       <input type="checkbox" id="set-kind-notification">
       <span class="hint">cron output, background tasks, scheduled reminders</span>
     </div>
