@@ -101,7 +101,14 @@ async function runOne(scenario, browser) {
   // Without this, a test that flips streamingEngine='local' leaks into
   // every subsequent scenario. Scenarios can still override via their
   // own resetServerSettings() call after this.
-  try { await resetServerSettings(null); } catch { /* dev proxy down — let scenario fail with the actual error */ }
+  // SETTINGS POISONING FIX (redacted field bug 2026-05-13): the prior
+  // resetServerSettings here wrote tts:false / realtime:false to the
+  // SHARED dev proxy at the start of EVERY scenario, leaving those
+  // production values false after the suite finished. Caller now
+  // captures the pre-scenario settings via the wrapping main() and
+  // restores them post-suite, but for safety we ALSO no longer reset
+  // mid-suite unless a scenario explicitly opts in. Smokes that need
+  // specific values call resetServerSettings(page, {...}) themselves.
   // Scenarios that need iOS-shape coverage opt in via `MOBILE = true`
   // (mobile-only) or `MOBILE = 'both'` (expanded to desktop + mobile
   // pair by the runner). Resolved by main() into a per-variant flag.
@@ -196,6 +203,32 @@ async function main() {
   logRunner(`running ${runnable.length} scenario(s) against ${DEFAULT_URL}${HEADED ? ' (headed)' : ''}`);
   console.log('');
 
+  // Capture the live dev proxy's user-facing settings BEFORE running
+  // anything. The runner used to call resetServerSettings(null) at
+  // the start of every scenario, which wrote tts:false/realtime:false
+  // to the shared proxy — leaving redacted's PWA stuck on those false
+  // values after the suite finished (field bug 2026-05-13). Capture
+  // here + restore in the `finally` so the proxy ends the run with
+  // exactly the values it started with, regardless of crash path.
+  const SETTINGS_TO_SNAPSHOT = [
+    'tts', 'realtime', 'streaming', 'autoSend', 'silenceSec',
+    'commitPhrase', 'bargeIn', 'bargeThreshold', 'streamingEngine',
+    'micAutoSend',
+  ];
+  const settingsSnapshot = {};
+  try {
+    const r = await fetch('http://127.0.0.1:3001/api/sidekick/config');
+    if (r.ok) {
+      const j = await r.json();
+      const live = j?.settings || {};
+      for (const key of SETTINGS_TO_SNAPSHOT) {
+        if (Object.prototype.hasOwnProperty.call(live, key)) {
+          settingsSnapshot[key] = live[key];
+        }
+      }
+    }
+  } catch { /* dev proxy down — skip */ }
+
   // One Chromium process for the whole run; each scenario gets its own
   // BrowserContext (isolated storage, IDB, SW). Skips ~2-3s of per-
   // scenario Chromium boot.
@@ -218,6 +251,17 @@ async function main() {
     }
   } finally {
     await closeShared();
+    // Restore captured settings even if the suite crashed mid-run.
+    // Best-effort — log+continue on individual failures.
+    for (const [key, value] of Object.entries(settingsSnapshot)) {
+      try {
+        await fetch(`http://127.0.0.1:3001/api/sidekick/config/${key}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value }),
+        });
+      } catch { /* shrug */ }
+    }
   }
 
   console.log('');
