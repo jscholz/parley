@@ -261,17 +261,29 @@ export function replaySessionMessages(
       `.line[data-message-id="${CSS.escape(targetMessageId)}"]`,
     ) as HTMLElement | null;
     if (target) {
-      // block:'start' aligns the TOP of the target bubble with the
-      // top of the viewport. Earlier 'center' put the MIDDLE of a
-      // tall bubble at viewport-center — for a multi-paragraph
-      // message taller than the viewport this dropped the start of
-      // the message off-screen ABOVE, making the drill feel "off by
-      // 2-3 messages" (redacted field bug 2026-05-13). Start-aligned
-      // is the search-result convention and also matches how cmdk
-      // message-hit drills feel correct on short messages — the
-      // 'center' inconsistency was only visible on long ones.
-      target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      // Suppress lazy-load while the drill is in flight. The drill
+      // scrolls the target near the TOP of the viewport (block:'start'),
+      // which crosses the LOAD_EARLIER_THRESHOLD; without this guard
+      // every drill triggers a load-earlier page, prepends ~50 older
+      // bubbles, and the target shifts to a higher y-coordinate. With
+      // a *smooth* scroll the animation kept going to the OLD target y,
+      // landing the user on an "earlier" message — the field bug
+      // redacted reported 2026-05-13 ("takes 3 clicks"). The fix has
+      // three layers, all needed:
+      //
+      //   1) suppressLoadEarlierFor() — pause pagination across the
+      //      drill so prepends can't happen.
+      //   2) behavior:'instant' — deterministic jump, no animation
+      //      window for other scroll listeners to race against.
+      //   3) rAF re-scroll — catch layout shifts from late-rendering
+      //      content (images, tool-call summaries) that nudge the
+      //      target's y after the initial scroll.
+      chat.suppressLoadEarlierFor(1200);
+      target.scrollIntoView({ block: 'start', behavior: 'instant' as ScrollBehavior });
       target.classList.add('search-target-flash');
+      requestAnimationFrame(() => {
+        target.scrollIntoView({ block: 'start', behavior: 'instant' as ScrollBehavior });
+      });
       setTimeout(() => target.classList.remove('search-target-flash'), 1500);
       return;
     }
