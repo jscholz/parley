@@ -511,7 +511,12 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
         const liveText = div.dataset.text
           || (div.querySelector('.text') as HTMLElement | null)?.textContent
           || '';
-        const preview = liveText.length > 280 ? liveText.slice(0, 277) + '…' : liveText;
+        // Store up to ~1500 chars so the drawer item's "expand"
+        // affordance has full-message content to reveal — redacted's
+        // todo-list semantic wants the whole message readable in the
+        // drawer, not a 3-line preview. Hard cap protects against
+        // pasted PDFs / multi-page docs eating IDB.
+        const preview = liveText.length > 1500 ? liveText.slice(0, 1497) + '…' : liveText;
         const role = cls.includes('agent') ? 'assistant'
           : cls.includes('system') ? 'system'
           : 'user';
