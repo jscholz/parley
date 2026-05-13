@@ -64,7 +64,15 @@ async function persist(): Promise<void> {
   if (!storePath) throw new Error('[notifications] storage not initialized');
   // Atomic write: tempfile in the same dir, then rename. Avoids torn
   // reads if the proxy is SIGKILLed mid-flush.
-  const tmp = `${storePath}.tmp-${process.pid}-${Date.now()}`;
+  //
+  // Random suffix in tmp name — two concurrent persist() calls
+  // (e.g. parallel push dispatches both calling markUsed) within
+  // the same ms collided on tmp filename; second rename then failed
+  // ENOENT because the first had already moved the shared tmp.
+  // redacted field bug 2026-05-12 (journal:
+  // `rename push-subscriptions.json.tmp-XXX-YYY -> ...: ENOENT`).
+  const rand = Math.random().toString(36).slice(2, 8);
+  const tmp = `${storePath}.tmp-${process.pid}-${Date.now()}-${rand}`;
   await fs.writeFile(tmp, JSON.stringify(cache ?? [], null, 2), 'utf8');
   await fs.rename(tmp, storePath);
 }
