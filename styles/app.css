@@ -79,7 +79,13 @@
    * exactly behind the panel without overlap. JS sidebarResize updates
    * the variable; CSS reads it. Default 300px matches the no-resize
    * baseline. */
-  body.sidebar-expanded { padding-left: var(--sidebar-width, 300px); }
+  body.sidebar-expanded { padding-left: var(--sidebar-width, var(--drawer-expanded-width)); }
+
+  /* Shared desktop drawer target. Both drawers can still be resized, but
+   * the uncustomized/default width should be wide enough to read long
+   * pinned/activity text like native chat. Use 50vw as the default reading width; drag can take a drawer
+   * wider when needed, but the two default drawers remain equal. */
+  :root { --drawer-expanded-width: clamp(360px, 50vw, 720px); }
 
   /* ── Sidebar (Gemini-style): persistent collapsed rail, expands on hamburger ── */
   #sidebar {
@@ -97,7 +103,7 @@
    * resizer can adjust it without battling the CSS cascade. Default
    * 300px; main.ts restores any persisted preference on boot and clamps
    * to [220, 600] in the drag handler. */
-  #sidebar.expanded { width: var(--sidebar-width, 300px); }
+  #sidebar.expanded { width: var(--sidebar-width, var(--drawer-expanded-width)); }
   /* Resizer: a thin column hugging the sidebar's right edge. Catches
    * pointer events on a 6px-wide hit zone (visual line is 1px). Only
    * visible/usable when the sidebar is expanded; hidden on the rail and
@@ -1857,7 +1863,7 @@
    *     the discoverable toggle here.
    */
   body { padding-right: 48px; transition: padding-right 0.18s ease; }
-  body.pin-drawer-open { padding-right: var(--pin-drawer-width, 360px); }
+  body.pin-drawer-open { padding-right: var(--pin-drawer-width, var(--drawer-expanded-width)); }
 
   /* When both drawers are open and overlap (mobile), whichever was
    * opened most recently gets `.front` and rises one z-index layer
@@ -1885,7 +1891,7 @@
     overflow: hidden;
     transition: width 0.18s ease;
   }
-  #pin-drawer:not(.collapsed) { width: var(--pin-drawer-width, 360px); }
+  #pin-drawer:not(.collapsed) { width: var(--pin-drawer-width, var(--drawer-expanded-width)); }
 
   /* Resizer on the LEFT edge of the right drawer. Hidden on rail-
    * collapsed + mobile (mirror of the sidebar-resizer pattern). */
@@ -1931,7 +1937,7 @@
   }
   .pin-drawer-top-row {
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: 1fr auto;
     align-items: center;
     gap: 8px;
   }
@@ -1942,14 +1948,14 @@
     padding-left: 6px;
   }
   .pin-drawer-clear-btn {
-    grid-column: 2; justify-self: center;
+    grid-column: 2; justify-self: end;
     background: none; border: 1px solid var(--border); color: var(--muted);
     font-size: 11px; padding: 4px 10px; border-radius: 4px;
     cursor: pointer; transition: color 0.12s, border-color 0.12s;
   }
   .pin-drawer-clear-btn:hover { color: var(--fg); border-color: var(--border-strong); }
   .pin-drawer-toggle {
-    grid-column: 3; justify-self: end;
+    justify-self: end;
     /* Positioning context for the count banner overlay
      * (#pin-drawer-count-rail). Without this, the banner's `position:
      * absolute; top/left:-2px` resolves against the next positioned
@@ -1960,22 +1966,38 @@
      * is unaffected. */
     position: relative;
   }
-  /* In collapsed rail, title + Clear hide. Mirror of sidebar's
-   * `#sidebar.collapsed .sb-search-btn { display: none }` rule. */
+  .right-drawer-rail-buttons {
+    position: absolute;
+    top: 0; right: 0; bottom: 0;
+    width: 48px;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding-top: 6px;
+    border-left: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .right-drawer-rail-btn { position: relative; }
+  .right-drawer-rail-btn.active,
+  .right-drawer-rail-btn[aria-selected="true"] {
+    color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+  }
+  #pin-drawer:not(.collapsed) .pin-drawer-top,
+  #pin-drawer:not(.collapsed) .pin-drawer-content,
+  #pin-drawer:not(.collapsed) .pin-drawer-bottom {
+    margin-right: 48px;
+  }
   #pin-drawer.collapsed .pin-drawer-title,
   #pin-drawer.collapsed .pin-drawer-clear-btn {
     display: none;
   }
-  /* In collapsed rail (48px wide), the toggle is the only visible
-   * header element. The expanded-mode rule above (grid-column: 3 +
-   * justify-self: end) is correct when the title/Clear claim columns 1
-   * and 2, but with both hidden the toggle ends up flush against the
-   * rail's right edge — visually it overflows the rail (redacted field
-   * 2026-05-17). Span all 3 columns + center for symmetry with the
-   * sidebar's collapsed-rail hamburger. */
+  #pin-drawer.collapsed .pin-drawer-top {
+    border-bottom: 0;
+  }
   #pin-drawer.collapsed .pin-drawer-toggle {
-    grid-column: 1 / -1;
-    justify-self: center;
     /* Override sb-icon-btn's 36px min-height so the toggle fits inside
      * the now-shorter pin-drawer-top (which matches .header's height).
      * Use a tight square that still hits the 28px hover target. */
@@ -1988,6 +2010,13 @@
    * drawer's viewport-anchor edge). */
   #pin-drawer-count-rail.pin-count-banner {
     top: -2px; left: -2px; right: auto;
+  }
+  #activity-drawer-count-rail.pin-count-banner {
+    top: -2px; left: -2px; right: auto;
+  }
+  .activity-count-banner.urgent {
+    background: var(--danger);
+    color: #fff;
   }
 
   /* CONTENT — scrollable middle, mirror of .sidebar-content. Opacity
@@ -2018,16 +2047,124 @@
     list-style: none; margin: 0; padding: 6px 0;
     overflow-y: auto; flex: 1;
   }
+  .right-drawer-panel {
+    min-height: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .right-drawer-panel[hidden] { display: none; }
+  .activity-drawer-list {
+    list-style: none; margin: 0; padding: 6px 0;
+    overflow-y: auto; flex: 1;
+  }
+  .activity-drawer-item {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background 0.12s ease, opacity 0.12s ease;
+  }
+  .activity-drawer-item:not(.activity-unread):not(.activity-approval) {
+    opacity: 0.72;
+  }
+  .activity-drawer-item:hover { background: var(--surface-2); }
+  .activity-drawer-item.activity-unread {
+    border-left: 3px solid var(--primary);
+    padding-left: 11px;
+    background: color-mix(in srgb, var(--primary) 4%, transparent);
+  }
+  .activity-drawer-item.activity-approval.activity-unread {
+    border-left-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 5%, transparent);
+  }
+  .activity-drawer-item.activity-resolved {
+    opacity: 0.68;
+  }
+  .activity-item-meta {
+    display: flex; justify-content: space-between; gap: 8px;
+    font-size: 11px; color: var(--muted); margin-bottom: 4px;
+  }
+  .activity-item-title {
+    font-weight: 700; color: var(--fg);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .activity-item-read-state {
+    flex: 0 0 auto;
+    font-size: 10px;
+    line-height: 1;
+    padding: 3px 6px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--muted);
+    background: var(--surface);
+  }
+  .activity-drawer-item.activity-unread .activity-item-read-state {
+    color: var(--primary);
+    border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
+    background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+  }
+  .activity-drawer-item.activity-approval:not(.activity-resolved) .activity-item-read-state {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+    background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  }
+  .activity-item-body {
+    font-size: 13px; line-height: 1.4; color: var(--fg);
+    word-break: break-word;
+  }
+  .activity-item-body > :first-child { margin-top: 0; }
+  .activity-item-body > :last-child { margin-bottom: 0; }
+  .activity-item-body p { margin: 0 0 4px; }
+  .activity-item-body code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    background: var(--surface-2); padding: 1px 4px; border-radius: 3px;
+  }
+  .activity-item-actions {
+    display: flex; gap: 6px; margin-top: 8px;
+  }
+  .activity-item-actions button {
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+    background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+    color: var(--fg);
+    border-radius: 4px;
+    padding: 5px 8px;
+    font: 600 12px/1 var(--font);
+    cursor: pointer;
+  }
+  .activity-item-actions button:hover {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+  }
+  .activity-item-state {
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--muted);
+    text-transform: capitalize;
+  }
+  .activity-item-footer {
+    margin-top: 6px;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px;
+  }
   .pin-drawer-item {
     padding: 10px 14px; border-bottom: 1px solid var(--border);
-    cursor: pointer;
     transition: background 0.12s ease;
   }
   .pin-drawer-item:hover { background: var(--surface-2); }
   .pin-item-meta {
-    display: flex; justify-content: space-between; gap: 8px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
     font-size: 11px; color: var(--muted); margin-bottom: 4px;
+    cursor: pointer;
+    user-select: none;
   }
+  .pin-item-meta-left { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+  .pin-item-expand-btn {
+    width: 18px; height: 18px; padding: 0; border: 0; background: transparent;
+    color: var(--muted); display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 4px; flex: 0 0 auto; cursor: pointer;
+  }
+  .pin-item-expand-btn:hover { color: var(--fg); background: var(--surface-2); }
   .pin-item-role { font-weight: 600; }
   /* Pin body renders markdown (bold/italic/code/lists/links). Collapsed
    * state caps height + adds a fade so block elements (<ul>, <pre>)
@@ -2038,6 +2175,8 @@
     font-size: 13px; line-height: 1.4; color: var(--fg);
     max-height: 4.2em; overflow: hidden;
     position: relative;
+    cursor: text;
+    user-select: text;
     word-break: break-word;
     transition: max-height 0.15s ease;
     -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
@@ -2059,9 +2198,8 @@
   }
   .pin-item-body pre code { background: transparent; padding: 0; }
   .pin-item-body a { color: var(--primary); }
-  /* Expanded — clicking the body toggles .pin-drawer-item.expanded.
-   * Drop the height cap + fade mask + let the full stored message
-   * render (~1500 char cap from pin-time). */
+  /* Expanded — the top meta row toggles collapse. Body clicks only expand
+   * from collapsed so the expanded text remains selectable. */
   .pin-drawer-item.expanded .pin-item-body {
     max-height: none;
     -webkit-mask-image: none;
@@ -2071,6 +2209,7 @@
     margin-top: 6px;
     display: flex; align-items: center; justify-content: space-between;
     gap: 8px;
+    cursor: pointer;
   }
   .pin-item-chat {
     font-size: 11px; color: var(--muted);
@@ -2714,6 +2853,11 @@
     font-style: normal;
   }
   .line.system.notification .text { font-style: normal; color: var(--fg); }
+  .line.system.notification.notification-approval {
+    border-left-color: #d97706;
+    background: color-mix(in srgb, #d97706 10%, var(--surface));
+  }
+  .line.system.notification.notification-approval .speaker { color: #b45309; }
 
   /* ── In-app notification banner ──
    * Surfaced when a notification envelope arrives for a chat OTHER
@@ -2770,6 +2914,26 @@
     padding: 2px 6px; border-radius: 4px;
     transition: color 0.12s, background 0.12s;
   }
+  .in-app-banner.iab-approval {
+    border-left-color: #d97706;
+    background: color-mix(in srgb, #fff7ed 88%, var(--surface));
+  }
+  .in-app-banner.iab-approval .iab-title { color: #b45309; }
+  .in-app-banner.iab-approval .iab-preview { white-space: normal; max-height: 42px; overflow: hidden; }
+  .in-app-banner .iab-actions {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;
+  }
+  .in-app-banner .iab-actions button {
+    border: 1px solid color-mix(in srgb, #d97706 44%, var(--border));
+    background: color-mix(in srgb, #fff7ed 80%, var(--surface));
+    color: #7c2d12;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .in-app-banner .iab-actions button:hover { background: #ffedd5; }
   .in-app-banner .iab-dismiss:hover { color: var(--fg); background: var(--surface-2); }
 
   /* ── Composer (unified text + actions box) ── */
@@ -2873,6 +3037,35 @@
   .attachment-chip .chip-remove:hover { background: rgba(0,0,0,0.9); }
   .composer-actions-left,
   .composer-actions-right { display: flex; align-items: center; gap: 4px; }
+  .composer-hotkeys-hint {
+    border: 1px solid transparent;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    border-radius: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    line-height: 1;
+    min-width: 42px;
+    height: 28px;
+    padding: 0 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.7;
+    transition: color .15s, background .15s, border-color .15s, opacity .15s;
+  }
+  .composer-hotkeys-hint:hover,
+  .composer-hotkeys-hint:focus-visible {
+    color: var(--fg);
+    background: var(--surface);
+    border-color: var(--border);
+    opacity: 1;
+    outline: none;
+  }
+  @media (max-width: 699px) {
+    .composer-hotkeys-hint { display: none; }
+  }
 
   /* Icon buttons on the left + camera (attach, new-chat, camera): small, bare */
   .composer .icon-btn {
@@ -3650,6 +3843,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tool-row-details[open] > .tool-row-summary .tool-title {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
 }
 .tool-row-summary .tool-name {
   color: var(--fg);
