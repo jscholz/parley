@@ -176,11 +176,10 @@ function handleEnd(_ev: any): void {
 function handleError(ev: any): void {
   const err = ev?.error || ev?.message || String(ev);
   diag('[sendword] SR onerror', err);
-  // Some errors are fatal — don't auto-restart. Field bug 2026-05-10
-  // (redacted, Cap turnbased): `service-not-allowed` is what
-  // WKWebView returns when Web Speech API is gated entirely (the
-  // standalone-SR path is essentially unavailable in Cap). Without
-  // this guard, handleEnd would loop-restart forever, each restart
+  // Some errors are fatal — don't auto-restart. `service-not-allowed`
+  // is what WKWebView returns when the Web Speech API is gated entirely
+  // (the standalone-SR path is essentially unavailable in Capacitor).
+  // Without this guard, handleEnd would loop-restart forever, each restart
   // erroring immediately. The user falls back to silence-only
   // commit on Cap, which is a valid mode.
   //

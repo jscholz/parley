@@ -38,12 +38,11 @@ const SUPPRESS_GRACE_MS = 1200;
 // has ~300-500ms of TTS already in flight. During that drain window,
 // the mic captures the residual TTS audio — without this grace, the
 // drained tail gets STT-transcribed into a fake user turn (the
-// "1 2 3 ... zero" feedback loop, 2026-05-03 09:34).
-// v0.397: bumped 600 → 1500ms after redacted's field test showed his
-// post-barge speech (e.g. "okay okay") was bleeding past the 600ms
-// window because he couldn't react fast enough to the chime to stop
-// talking. The longer grace gives both the speaker tail AND the user's
-// reflex talking-stop time to settle before transcripts re-enable.
+// "1 2 3 ... zero" feedback loop).
+// Bumped 600 → 1500ms: post-barge user speech (e.g. "okay okay") was
+// bleeding past the 600ms window before the user could stop talking.
+// The longer grace gives both the speaker tail AND the user's reflex
+// talking-stop time to settle before transcripts re-enable.
 // Trade-off: legitimate post-barge follow-up speech takes 1.5s before
 // it counts as the next turn.
 const TTS_DRAIN_GRACE_MS = 1500;
@@ -57,8 +56,8 @@ let ttsPlayingClearTimer: ReturnType<typeof setTimeout> | null = null;
 // keeps playing through the speaker for SECONDS after `final`. The
 // realtime barge detector needs the audio-playback window, not the
 // transcript-suppression window — gating barge on `suppressing` makes
-// it impossible to interrupt anything past the first ~1.2s of a reply
-// (regression caught in 2026-05-03 v0.381 field-test). Set on first
+// it impossible to interrupt anything past the first ~1.2s of a reply.
+// Set on first
 // assistant delta; cleared on `listening` envelope from the bridge
 // (the authoritative "TTS audio is done, your turn now" signal).
 let ttsPlaying = false;
@@ -117,7 +116,7 @@ export function onBarge(): void {
   if (suppressing) stopSuppressing('barge');
   // Schedule ttsPlaying clear AFTER the speaker tail drains — was
   // immediate, but the drained tail leaked to STT and created fake
-  // user turns ("1 2 3 ... zero" feedback loop, 2026-05-03 09:34).
+  // user turns ("1 2 3 ... zero" feedback loop).
   if (ttsPlayingClearTimer) clearTimeout(ttsPlayingClearTimer);
   ttsPlayingClearTimer = setTimeout(() => {
     ttsPlayingClearTimer = null;
