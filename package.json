@@ -7,7 +7,7 @@
   "homepage": "https://github.com/jredacted/sidekick",
   "repository": {
     "type": "git",
-    "url": "https://github.com/jredacted/sidekick.git"
+    "url": "git+https://github.com/jredacted/sidekick.git"
   },
   "bin": {
     "sidekick-portal": "bin/cli.mjs"
