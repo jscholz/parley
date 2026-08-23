@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "com.redacted.sidekick"
+    namespace = "com.jredacted.parley"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.redacted.sidekick"
+        applicationId "com.jredacted.parley"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1

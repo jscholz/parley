@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">Parley</string>
     <string name="title_activity_main">Parley</string>
-    <string name="package_name">com.redacted.sidekick</string>
-    <string name="custom_url_scheme">com.redacted.sidekick</string>
+    <string name="package_name">com.jredacted.parley</string>
+    <string name="custom_url_scheme">com.jredacted.parley</string>
 </resources>
