@@ -1,4 +1,4 @@
-package com.redacted.sidekick;
+package com.jredacted.parley;
 
 import com.getcapacitor.BridgeActivity;
 
