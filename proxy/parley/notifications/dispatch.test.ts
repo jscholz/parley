@@ -12,7 +12,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { envelopeToPayload, isProgressHeartbeat } from './dispatch.ts';
 
-const CID = 'sidekick:redacted-pitch-deck';
+const CID = 'parley:redacted-pitch-deck';
 
 test('approval and reply pushes for the same chat use different tags', () => {
   const approval = envelopeToPayload({

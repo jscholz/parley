@@ -43,7 +43,7 @@ export const BACKEND = 'real';
 // redacted = "redacted Pitch Strategy" with 5425 msgs.
 // Override via env when running against a different account.
 const TARGET_CHAT_ID = process.env.SMOKE_SCROLL_CHAT
-  || 'sidekick:redacted-53aa-4819-b594-d21652c89397';
+  || 'parley:redacted-53aa-4819-b594-d21652c89397';
 
 // Gateway HTTP port + token for the blob-load reference. We hit the
 // gateway directly (bypassing the proxy) so the reference number is

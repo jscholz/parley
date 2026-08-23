@@ -39,8 +39,8 @@ export const STATUS = 'install-only';
 export const BACKEND = 'real';
 const OFFSET_TOLERANCE_PX = 50;
 
-const CHAT_PITCH = 'sidekick:redacted-53aa-4819-b594-d21652c89397';  // [pitch deck], 335 msgs, 160 tools
-const CHAT_JOAM = 'sidekick:redacted-1902-42af-a348-649e9c5a0bc4';   // [redacted], 99 msgs
+const CHAT_PITCH = 'parley:redacted-53aa-4819-b594-d21652c89397';  // [pitch deck], 335 msgs, 160 tools
+const CHAT_JOAM = 'parley:redacted-1902-42af-a348-649e9c5a0bc4';   // [redacted], 99 msgs
 
 async function snap(page) {
   return page.evaluate(() => {
