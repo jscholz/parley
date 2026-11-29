@@ -112,6 +112,14 @@ export function MOCK_SETUP(mock) {
 }
 
 export default async function run({ page, log }) {
+  // This scenario is WKWebView's: the backfill there mounts the WHOLE
+  // buffer (no native scroll anchoring → no bounded mount, see
+  // transcript/index.ts "Bounded mount"), and "backfill complete" below
+  // means every first-page row is on screen. Run it the way that platform
+  // runs. Where the mount is bounded, the same guarantee — scrolling up
+  // never asks the server for rows held in memory, and never shows a
+  // spinner for them — is pinned by long-cached-chat-walk-to-top.
+  await page.addInitScript(() => { try { localStorage.setItem('parley_mount_all', '1'); } catch { /* private mode */ } });
   await waitForReady(page);
   await openSidebar(page);
 

@@ -24,7 +24,7 @@ import { isPinned as isPinMsg, pinMessage, unpinMessage, hydrate as hydratePins 
 import { markUnreadFromLine } from './markUnreadFrom.ts';
 import { toast } from './toast.ts';
 import * as backend from './backend.ts';
-import { rerenderActive, isBackfillActive } from './transcript/index.ts';
+import { rerenderActive, isBackfillActive, hasUnmountedHistory, mountEarlierFromMemory, MOUNT_EARLIER_THRESHOLD_PX } from './transcript/index.ts';
 import * as transcriptStore from './transcript/store.ts';
 import * as switchCtl from './switchController.ts';
 import { isDurableMessageKey } from './transcript/keys.ts';
@@ -209,6 +209,18 @@ const unreadSeenIds = new Set<string>();
  *  resume() already ran before the clear, so suppressing here loses
  *  nothing. */
 let scrollSaveSuppressed = false;
+/** Page load, mid-history position: the boot snapshot restore writes the
+ *  saved scrollTop, and the scroll event that follows used to SAVE — a
+ *  fresh anchor measured while every row was still a `content-visibility`
+ *  placeholder ("msg_275 + 0" over the real "msg_275 − 85"). The session
+ *  resume a moment later restored from that record and the row being read
+ *  came back one row lower after every reload (smoke
+ *  long-cached-chat-reading-position, 2026-11-29). While this is set the
+ *  scroll listener leaves the saved position alone; it is released when the
+ *  resume has read the record (sessionResume), on the first real gesture,
+ *  or after a few seconds. */
+let bootScrollSaveHeld = false;
+export function releaseBootScrollSave(): void { bootScrollSaveHeld = false; }
 /** Run `fn` (the transcript clear) with scroll-save suppressed, then
  *  re-enable on the next macrotask so the synchronous + any same-tick
  *  scroll events triggered by the clear are all skipped, but genuine
@@ -1055,7 +1067,7 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
       // JS-driven alike (last write wins: the final scrollTop is what
       // should persist) — AFTER the latch is settled for this event, so
       // the saved `atBottom` is this event's truth, not the previous one's.
-      if (transcriptEl && viewedSessionIdRef && !scrollSaveSuppressed) {
+      if (transcriptEl && viewedSessionIdRef && !scrollSaveSuppressed && !bootScrollSaveHeld) {
         saveCurrentScrollPosition();
       }
       // Off the live edge → the settle compensator guards the reading
@@ -1069,6 +1081,7 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
     for (const evt of ['wheel', 'touchstart', 'pointerdown'] as const) {
       transcriptEl.addEventListener(evt, () => {
         lastUserGestureAt = Date.now();
+        bootScrollSaveHeld = false; // the reader's own scrolling is always saved
         unpinnedHoldUntil = 0; // user reclaims the scroll — drop any drill hold
         cancelPendingScrollRestores();
         // Arm the settle compensator on the GESTURE, not the later unpin
@@ -1093,6 +1106,9 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
       // event can fire a beat earlier than its scroll event; being
       // early here means the very next delta can't slip a yank in).
       if (e.deltaY < 0) lastUpwardGestureAt = Date.now();
+      // At the very top a wheel-up moves nothing, so no scroll event will
+      // come to ask for the next step of history.
+      if (e.deltaY < 0 && transcriptEl && transcriptEl.scrollTop <= 0) void maybeLoadEarlier();
       if (e.deltaY < 0 && pinnedToBottom) {
         pinnedToBottom = false;
         pinRelatchHoldUntil = Date.now() + PIN_RELATCH_HOLD_MS;
@@ -1181,6 +1197,8 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
           if (savedRec.atBottom) {
             forceScrollToBottom();
           } else {
+            bootScrollSaveHeld = true;
+            setTimeout(releaseBootScrollSave, 5000);
             transcriptEl.scrollTo({ top: savedRec.scrollTop, behavior: 'instant' as ScrollBehavior });
           }
         } else {
@@ -1932,6 +1950,14 @@ let suppressLazyLoadUntil = 0;
 export function suppressLazyLoadFor(ms: number): void {
   suppressLazyLoadUntil = Math.max(suppressLazyLoadUntil, Date.now() + ms);
 }
+/** The backfill pump's rolling guard: quiets SERVER pagination only. It
+ *  must not also quiet mounting from memory — a reader who reaches the top
+ *  inside the pump's last 400 ms would sit there with history held back
+ *  and no scroll event left to ask for it. */
+let suppressServerLazyLoadUntil = 0;
+export function suppressServerLazyLoadFor(ms: number): void {
+  suppressServerLazyLoadUntil = Math.max(suppressServerLazyLoadUntil, Date.now() + ms);
+}
 
 async function maybeLoadEarlier() {
   if (Date.now() < suppressLazyLoadUntil) return;
@@ -1948,6 +1974,15 @@ async function maybeLoadEarlier() {
   // transitions) open >400ms gaps between pump ticks that this timer
   // can't cover. Gate on the STATE, not a timer.
   if (isBackfillActive()) return;
+  // Bounded mount (transcript/index.ts): older rows of this chat are held
+  // in memory, not mounted. Mount the next step well before the top edge
+  // — no network, no spinner — and never ask the server meanwhile: its
+  // next page would be older than rows we already hold.
+  if (hasUnmountedHistory()) {
+    if (transcriptEl && transcriptEl.scrollTop <= MOUNT_EARLIER_THRESHOLD_PX) mountEarlierFromMemory();
+    return;
+  }
+  if (Date.now() < suppressServerLazyLoadUntil) return;
   if (!paginationHasMore || paginationLoading || !paginationCb || paginationOldestId == null) return;
   if (!transcriptEl) return;
   if (transcriptEl.scrollTop > LOAD_EARLIER_THRESHOLD_PX) return;
@@ -1980,6 +2015,7 @@ async function maybeLoadLater() {
   if (Date.now() < suppressLazyLoadUntil) return;
   // Same structural backfill gate as maybeLoadEarlier above.
   if (isBackfillActive()) return;
+  if (Date.now() < suppressServerLazyLoadUntil) return;
   if (!paginationHasMoreNewer || paginationLoadingNewer || !paginationLaterCb || paginationNewestId == null) return;
   if (!transcriptEl) return;
   const distance = transcriptEl.scrollHeight - transcriptEl.scrollTop - transcriptEl.clientHeight;

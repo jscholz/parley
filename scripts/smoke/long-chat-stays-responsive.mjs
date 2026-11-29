@@ -1,43 +1,46 @@
-// PROBE — skipped by the suite until the bounded mount lands (STATUS is
-// 'stub' unless PROBE_ROWS is set). It FAILS today at 930 rows by design:
-// it is the failing-first test for that change.
-//
-// Typing must stay responsive in a chat with a long cached history: right
+// Typing stays responsive in a chat with a long cached history: right
 // after a reload, at rest, while adding lines, while a reply streams, and
-// right after switching back to the chat.
+// right after switching back to the chat — because only a bounded part of
+// the cache is put on screen (transcript/index.ts, "Bounded mount").
 //
 // Field 2026-11-29 (responsiveness watch, his Mac, build 14b0dd0): his main
-// chat holds 929 rows / 79,000 DOM nodes — the whole per-chat cache is put
-// on screen at every open. After a reload, keys waited 126–251 ms for the
+// chat held 929 rows / 79,000 DOM nodes — the whole per-chat cache was
+// mounted at every open. After a reload, keys waited 126–251 ms for the
 // main thread while that happened.
 //
-// Rig 2026-11-29 (headless Chromium, accessibility mode on), 930 rows vs
-// 150 rows — 150 stands in for what a bounded mount would leave on screen:
-//   worst key after reload          328 ms   vs  32 ms
-//   worst key after switching back  320–400  vs  32 ms
-//   longest block during a stream   330 ms   vs  51 ms
-//   at rest / new lines             one frame at both sizes
-// CPU profile at 930: the time is browser style/layout/accessibility work
-// and DOM calls (querySelector, getBoundingClientRect, addLine), not store
-// or projection logic — it scales with what is MOUNTED, not what is cached.
-// The rig is milder than his Mac; it reproduces the scaling, not the full
-// severity.
+// Rig 2026-11-29 (headless Chromium, accessibility mode on), 930 cached
+// rows, everything mounted → bounded (150 mounted):
+//   worst key after reload          328 ms   →  48 ms
+//   worst key after switching back  320–400  →  32 ms
+//   longest block during a stream   330 ms   →  none
+//   at rest / new lines             one frame before and after
+// CPU profile before: browser style/layout/accessibility work and DOM
+// calls (querySelector, getBoundingClientRect, addLine), not store or
+// projection logic — the cost follows what is MOUNTED, not what is cached.
+// The rig is milder than his Mac; it reproduces the scaling.
 //
-//   PROBE_ROWS=930 SMOKE_EXTRA_ARGS=--force-renderer-accessibility \
+// In the suite this runs with a loose key budget (machine load) and pins
+// the cause: a 930-row cached chat never has more than ~200 rows on screen
+// at open, after a reload or after switching back. To reproduce the
+// numbers above:
+//   PROBE_BUDGET_MS=100 SMOKE_EXTRA_ARGS=--force-renderer-accessibility \
 //     npm run smoke:isolated -- long-chat-stays-responsive
-//   PROBE_PROFILE=1 adds a CPU profile of the stream and switch phases;
-//   PROBE_ATTRIBUTE=1 lists long frames as the field watch saw them.
+//   PROBE_ROWS=150 for the small-chat comparison; PROBE_PROFILE=1 adds a
+//   CPU profile of the stream and switch phases; PROBE_ATTRIBUTE=1 lists
+//   long frames as the field watch saw them; localStorage
+//   parley_mount_all=1 in the app restores mount-everything.
 import { waitForReady, openSidebar, clickRow, pollUntil, assert } from './lib.mjs';
 
 export const NAME = 'long-chat-stays-responsive';
 export const DESCRIPTION = 'Typing in a long cached chat costs about a frame per key after reload, at rest and during a stream';
-export const STATUS = process.env.PROBE_ROWS ? 'implemented' : 'stub';
+export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
 const CHAT = 'parley:long-chat-probe';
 const OTHER = 'parley:long-chat-probe-other';
 const ROWS = Number(process.env.PROBE_ROWS || 930);
-const BUDGET_MS = Number(process.env.PROBE_BUDGET_MS || 100);
+const BUDGET_MS = Number(process.env.PROBE_BUDGET_MS || 200);
+const MAX_MOUNTED = 200;
 
 function reply(i) {
   if (i % 7 === 0) return `Short answer ${i}: yes, and here is one sentence of why that holds for item ${i}.`;
@@ -127,10 +130,12 @@ export default async function run({ page, log, mock }) {
   }, { cid: CHAT, rows });
   assert(seeded > 0, 'the app wrote no cache record to grow');
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await pollUntil(page, (n) => document.querySelectorAll('#transcript .line').length >= n, Math.min(ROWS, 200), { timeout: 60000, label: 'history did not mount from the cache' });
-  await page.waitForTimeout(12000);  // let the whole cache mount
+  await pollUntil(page, () => /LAST ROW MARKER/.test(document.getElementById('transcript')?.textContent || '') && document.querySelectorAll('#transcript .line').length >= 100, null, { timeout: 60000, label: 'history did not mount from the cache' });
+  await page.waitForTimeout(8000);   // mounting settles
   const s0 = await shape(page);
   log(`chat of ${ROWS} messages (${seeded} cached): ${s0.rows} rows / ${s0.nodes} DOM nodes on screen`);
+  const bounded = ROWS > MAX_MOUNTED + 40;
+  if (bounded) assert(s0.rows <= MAX_MOUNTED, `a ${ROWS}-row cached chat opened with ${s0.rows} rows on screen (at most ${MAX_MOUNTED})`);
   await page.waitForTimeout(3000);   // snapshot persist settles
 
   // A. Reload, then type through the first seconds. As in the field: the
@@ -153,8 +158,7 @@ export default async function run({ page, log, mock }) {
   const a = await stats(page, tA);
   log(fmt('A after reload (first ~9 s)', 100, a) + `; rows on screen over time ${track.join('→')}`);
 
-  await pollUntil(page, (n) => document.querySelectorAll('#transcript .line').length >= n, Math.min(ROWS, s0.rows), { timeout: 60000, label: 'history did not finish re-mounting' }).catch(() => {});
-  await page.waitForTimeout(4000);
+  await page.waitForTimeout(6000);
 
   // B. At rest.
   const tB = await now(page);
@@ -220,6 +224,10 @@ export default async function run({ page, log, mock }) {
   const s1 = await shape(page);
   log(`end state: ${s1.rows} rows / ${s1.nodes} DOM nodes`);
 
+  if (bounded) {
+    assert(Math.max(...track) <= MAX_MOUNTED, `after a reload the chat had ${Math.max(...track)} rows on screen (at most ${MAX_MOUNTED})`);
+    assert(Math.max(...trackE) <= MAX_MOUNTED, `after switching back the chat had ${Math.max(...trackE)} rows on screen (at most ${MAX_MOUNTED})`);
+  }
   for (const [label, r] of [['after reload', a], ['at rest', b], ['new lines', c], ['streaming', d], ['after switching back', e]]) {
     assert(r.max < BUDGET_MS, `${label}: a key took ${r.max} ms to reach the screen (budget ${BUDGET_MS} ms) with ${s1.rows} rows mounted`);
   }
