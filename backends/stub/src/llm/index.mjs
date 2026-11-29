@@ -18,6 +18,7 @@ import { EchoLLM } from './echo.mjs';
 import { GeminiLLM } from './gemini.mjs';
 import { OllamaLLM } from './ollama.mjs';
 import { FixedLLM } from './fixed.mjs';
+import { DripLLM } from './drip.mjs';
 import { OpenAICompatLLM } from './openai-compat.mjs';
 
 /**
@@ -33,6 +34,9 @@ import { OpenAICompatLLM } from './openai-compat.mjs';
 /** @returns {LLM} */
 export function pickAdapter(env = process.env) {
   const mode = (env.AGENT_LLM || '').toLowerCase();
+  if (mode === 'drip') {
+    return new DripLLM({ words: env.AGENT_LLM_DRIP_WORDS, ms: env.AGENT_LLM_DRIP_MS, chunk: env.AGENT_LLM_DRIP_CHUNK });
+  }
   if (mode === 'fixed') {
     return new FixedLLM({ reply: env.AGENT_LLM_FIXED_REPLY });
   }
