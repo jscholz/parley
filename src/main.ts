@@ -2914,59 +2914,69 @@ async function boot() {
     composerMirror.value = composerInput.value;
     return composerMirror.scrollHeight;
   }
+  /** The composer's CSS max-height in px. Read once and on window resize
+   *  (it is vh-based), not per keystroke: getComputedStyle forces a style
+   *  pass. */
+  let composerCapPx: number | null = null;
+  window.addEventListener('resize', () => { composerCapPx = null; });
+  function composerCap(): number {
+    if (composerCapPx === null) {
+      const parsed = parseFloat(window.getComputedStyle(composerInput).maxHeight);
+      composerCapPx = Number.isFinite(parsed) && parsed > 0 ? parsed : Math.round(window.innerHeight * 0.4);
+    }
+    return composerCapPx;
+  }
+  /** Tell the two things that sit just above the composer (the
+   *  jump-to-latest button and the bottom edge loader, both
+   *  `bottom: calc(var(--composer-height) + …)`) how tall it is — on THOSE
+   *  ELEMENTS, never on :root.
+   *
+   *  Field 2026-11-29 (perfWatch, his Mac): every Shift+Enter, paste and
+   *  line-deleting Backspace cost 115–180 ms of forced style+layout, "lags
+   *  almost a second" in a burst. The height used to be written to
+   *  document.documentElement; a custom property on the root is inherited
+   *  by every element, so each composer resize re-styled the whole
+   *  document — 79,000 nodes in a five-hour-old tab with 922 rows — and
+   *  with Chrome's accessibility mode on (assistive tools enable it) the
+   *  accessibility tree was refreshed for all of it too (rig: 152 ms per
+   *  new line at 400 rows with accessibility on, 7 ms off). Same lesson as
+   *  feedback "root CSS var per frame": a root variable is a document-wide
+   *  restyle. */
+  function publishComposerHeight(px: number): void {
+    const value = `${px}px`;
+    for (const id of ['scroll-to-bottom', 'transcript-edge-loader']) {
+      const el = document.getElementById(id);
+      if (el && el.style.getPropertyValue('--composer-height') !== value) el.style.setProperty('--composer-height', value);
+    }
+  }
   function autoResize() {
-    const cs = window.getComputedStyle(composerInput);
-    const parsed = parseFloat(cs.maxHeight);
-    const cap = Number.isFinite(parsed) && parsed > 0
-      ? parsed
-      : Math.round(window.innerHeight * 0.4);
-    const transcriptEl = document.getElementById('transcript');
-    // Literal bottom edge (chat.BOTTOM_EDGE_SLACK_PX, 8px) — NOT the
-    // generous 300px PINNED_THRESHOLD_PX. This used to be 80px, which
-    // yanked a reader sitting ~50px above the live edge down to the
-    // bottom on every keystroke while the composer grew (field
-    // 2026-09-0x: dozens of these scrollTo writes per second while
-    // typing). The intent — a growing composer must not push the live
-    // edge out of view — only actually requires re-pinning when the
-    // user was AT the edge to begin with; reuses the same constant
-    // ensureSettleCompensator's bottomFollowOwns() uses for the same
-    // "is this the literal edge" question, rather than a third threshold.
-    const wasPinned = transcriptEl
-      ? (transcriptEl.scrollHeight - transcriptEl.scrollTop - transcriptEl.clientHeight) <= chat.BOTTOM_EDGE_SLACK_PX
-      : false;
     // Measure in an OFF-FLOW mirror, not by flipping the live textarea to
     // height:auto (2026-11-17). The flip laid the page out with the
     // composer at its full content height on every keystroke — for a
     // draft taller than the cap, a transient jump of hundreds of px that
     // moved the transcript twice per key. The mirror lays out in its own
-    // absolute box, so nothing else moves: 2 layouts per key instead of 3,
-    // and no geometry churn for the transcript. (Chromium measured no
-    // user-visible lag either way once warm — smoke
-    // composer-input-latency-probe — the field lag is a Safari report;
-    // the instrument in composerLatencyDiag.ts is how it gets measured.)
-    const next = Math.min(measureComposerContentHeight(), cap);
-    const heightChanged = composerInput.style.height !== `${next}px`;
-    if (heightChanged) composerInput.style.height = `${next}px`;
-    // Update --composer-height so the scroll-to-bottom button (which
-    // anchors `bottom: calc(var(--composer-height) + 64px)`) tracks
-    // the composer as it grows. Without this the button stays at the
-    // 64px default and ends up overlapping the wrapped textarea text.
+    // absolute box, so nothing else moves.
+    const next = Math.min(measureComposerContentHeight(), composerCap());
+    // The common keystroke — typing within a line — ends here: the height
+    // did not change, so there is nothing to write and no page geometry to
+    // read. Everything below runs only when the composer grows or shrinks.
+    if (composerInput.style.height === `${next}px`) return;
+    const transcriptEl = document.getElementById('transcript');
+    // Was the reader at the LITERAL bottom edge (chat.BOTTOM_EDGE_SLACK_PX,
+    // 8px — not the generous 300px zone, which yanked a reader sitting
+    // ~50px up on every keystroke, field 2026-09-0x)? Read before the
+    // height changes; a growing composer must not push the live edge out
+    // of view for someone who was on it.
+    const wasPinned = transcriptEl
+      ? (transcriptEl.scrollHeight - transcriptEl.scrollTop - transcriptEl.clientHeight) <= chat.BOTTOM_EDGE_SLACK_PX
+      : false;
+    composerInput.style.height = `${next}px`;
     const composerEl = composerInput.closest('.composer') as HTMLElement | null;
-    if (composerEl) {
-      const h = Math.round(composerEl.getBoundingClientRect().height);
-      document.documentElement.style.setProperty('--composer-height', `${h}px`);
-    }
-    // Re-pin ONLY when the composer actually grew or shrank — that is the
-    // whole reason the re-pin exists; a per-keystroke scrollTo on the
-    // transcript was a write for nothing.
-    if (heightChanged && wasPinned && transcriptEl) {
-      // scrollTo with behavior:'instant' — CSS scroll-behavior:smooth
-      // on .transcript would otherwise animate this snap over ~300ms.
-      // During the animation, virt fires a rerender per intermediate
-      // scroll event, spacer heights adjust slightly each time, and
-      // the user sees the transcript "twitch" as they hit a newline
-      // mid-dictation. Instant scroll keeps the composer-resize fully
-      // decoupled from the transcript's visual position.
+    if (composerEl) publishComposerHeight(Math.round(composerEl.getBoundingClientRect().height));
+    if (wasPinned && transcriptEl) {
+      // scrollTo with behavior:'instant' — CSS scroll-behavior:smooth on
+      // .transcript would otherwise animate this snap over ~300ms and the
+      // transcript "twitches" on a newline mid-dictation.
       transcriptEl.scrollTo({ top: transcriptEl.scrollHeight, behavior: 'instant' as ScrollBehavior });
     }
   }

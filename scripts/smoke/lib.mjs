@@ -74,6 +74,10 @@ export async function launchSharedBrowser({ headed = false } = {}) {
       // its input is a real native MediaStream.
       '--use-fake-ui-for-media-stream',
       '--use-fake-device-for-media-stream',
+      // Extra flags for one-off investigations, e.g.
+      // SMOKE_EXTRA_ARGS=--force-renderer-accessibility (what macOS assistive
+      // tools switch on in a real browser; field 2026-11-29).
+      ...(process.env.SMOKE_EXTRA_ARGS ? process.env.SMOKE_EXTRA_ARGS.split(/\s+/).filter(Boolean) : []),
     ],
   });
   const closeShared = async () => {
