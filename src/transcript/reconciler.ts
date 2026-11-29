@@ -860,12 +860,30 @@ function bubbleTimestamp(spec: BubbleSpec): number | null {
  *  common case stays compact. */
 function formatDate(timestamp: number): string {
   const d = new Date(timestamp);
-  const sameYear = d.getFullYear() === new Date().getFullYear();
-  const opts: Intl.DateTimeFormatOptions = sameYear
-    ? { weekday: 'short', month: 'short', day: 'numeric' }
-    : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' };
-  return d.toLocaleDateString(undefined, opts);
+  const nowYear = new Date().getFullYear();
+  // One entry per calendar day ever shown (keyed with the current year,
+  // which decides whether the year is printed).
+  const key = `${nowYear}|${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  let text = dateTextByDay.get(key);
+  if (text === undefined) {
+    const sameYear = d.getFullYear() === nowYear;
+    // Reuse the formatter: `toLocaleDateString(undefined, opts)` builds a
+    // fresh Intl.DateTimeFormat on EVERY call (~60 µs in Chrome). This is
+    // called for every rendered row on every store notify, i.e. per
+    // streamed delta — it was two thirds of all main-thread time while a
+    // reply streamed, and the cause of the composer's typing lag
+    // (profiled on his Mac, 2026-11-29: 1288 of 1926 ms).
+    const fmt = sameYear
+      ? (dateFmtSameYear ??= new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))
+      : (dateFmtOtherYear ??= new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }));
+    text = fmt.format(d);
+    dateTextByDay.set(key, text);
+  }
+  return text;
 }
+let dateFmtSameYear: Intl.DateTimeFormat | null = null;
+let dateFmtOtherYear: Intl.DateTimeFormat | null = null;
+const dateTextByDay = new Map<string, string>();
 
 /** Render the timestamp element as a two-line stack: a `.line-ts-time`
  *  span (HH:MM, always shown) above a `.line-ts-date` span (the date,
@@ -877,6 +895,12 @@ function formatDate(timestamp: number): string {
 function updateTimestamp(el: HTMLElement, timestamp: number): void {
   const tsEl = el.querySelector('.line-ts') as HTMLElement | null;
   if (!tsEl) return;
+  // Already stamped with this instant and built (rel + time + date spans):
+  // nothing below can change. The reconcile walk calls this for EVERY
+  // rendered row on EVERY store notify, so the unchanged case must cost
+  // one lookup, not three querySelectors and two date formats. The
+  // relative text is re-ticked by util/relativeTime.ts.
+  if (tsEl.dataset.ts === String(timestamp) && tsEl.childElementCount >= 3) return;
   const d = new Date(timestamp);
   const timeText = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
   const dateText = formatDate(timestamp);
