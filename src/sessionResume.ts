@@ -42,7 +42,7 @@ import * as sessionCache from './sessionCache.ts';
 import * as windowCache from './drillWindowCache.ts';
 import { listAllPins } from './pins/store.ts';
 import { listActivity } from './notifications/activityStore.ts';
-import { rerenderActive, requestWindowedReplay, cancelWindowedReplay } from './transcript/index.ts';
+import { rerenderActive, requestWindowedReplay, cancelWindowedReplay, mountThroughKey } from './transcript/index.ts';
 import { getScrollPosition } from './chatScrollPositions.ts';
 import { isDurableMessageKey } from './transcript/keys.ts';
 import * as status from './status.ts';
@@ -207,6 +207,9 @@ export function replaySessionMessages(
   // (last write wins), so transient renders that fire scroll(0) just
   // get overwritten by the post-restore scroll(saved). No suppression.
   const saved = !targetMessageId ? getScrollPosition(id) : null;
+  // The record is read; from here the restore below owns the position and
+  // the scroll listener may save again (chat.ts bootScrollSaveHeld).
+  chat.releaseBootScrollSave();
 
   // Live-viewport snapshot for the "anchor key vanished" fallback below
   // (field 2026-09-0x: a switch's cache render settles the user on some
@@ -855,7 +858,7 @@ const DRILL_SETTLE_MS = 1500;
  *  spinner and no message). Resolve through the store: whichever id the
  *  caller has, the row it names has exactly one key. Falls back to the
  *  raw id when the store holds no such row (not loaded yet). */
-export function targetSelector(chatId: string, targetMessageId: string): string {
+export function targetKey(chatId: string, targetMessageId: string): string {
   let key = targetMessageId;
   try {
     const row = transcriptStore.getState(chatId).durable.find((it: any) =>
@@ -864,7 +867,10 @@ export function targetSelector(chatId: string, targetMessageId: string): string 
         || it.message_id === targetMessageId));
     if (row) key = (row as any).parley_id || String((row as any).id);
   } catch { /* store unavailable (tests) → raw id */ }
-  return `[data-key="${CSS.escape(key)}"]`;
+  return key;
+}
+export function targetSelector(chatId: string, targetMessageId: string): string {
+  return `[data-key="${CSS.escape(targetKey(chatId, targetMessageId))}"]`;
 }
 
 const DRILL_PAGE_CAP = 10;
@@ -899,6 +905,11 @@ export async function drillToMessageInViewedSession(
   targetMessageId: string,
 ): Promise<void> {
   const transcriptEl = document.getElementById('transcript');
+  // Bounded mount: the message may be held in memory above the mounted
+  // window. Mount through it first — a local jump, not an `?around=`
+  // round trip for rows we already have.
+  await mountThroughKey(chatId, targetKey(chatId, targetMessageId));
+  if (switchCtl.viewedId() !== chatId) return;
   const existing = transcriptEl?.querySelector(targetSelector(chatId, targetMessageId)) as HTMLElement | null;
   if (existing) {
     chat.suppressLazyLoadFor(1200);

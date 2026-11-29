@@ -228,6 +228,41 @@ src/
 └── cards/               inline cards (link previews, YouTube/Spotify, images, markdown)
 ```
 
+## Transcript: where a chat's rows live
+
+Four layers, cheapest last-resort first. Only the last one costs anything
+per keystroke, so only the last one is bounded.
+
+| Layer | Where | Holds | Bound |
+|---|---|---|---|
+| Server | hermes `state.db` via `/v1/…/messages` | everything | — |
+| Disk cache | IndexedDB `parley-sessions` (`src/sessionCache.ts`) | every row of the chat ever loaded on this device; never shrinks on a refresh | 5,000 rows per chat |
+| | IndexedDB `parley-windows` (`src/drillWindowCache.ts`) | jump windows around pins / search hits | 30, pinned ones protected |
+| | IndexedDB `parley-chat` (`src/chatSnapshot.ts`) | HTML of the rows on screen, for an instant reload | what is mounted |
+| Memory | `src/transcript/store.ts` (`durable`) | the open chat's cached rows; a jump outside them splices a window beside the tail with a `…` gap row | same as the disk cache |
+| Screen | DOM under `#transcript` (`src/transcript/index.ts`) | a window from above the reading position through the latest row | **150 rows at open**, +100 per scroll-up step |
+
+Rules (2026-11-29, "Bounded mount" in `src/transcript/index.ts`):
+
+- Opening a chat mounts ~150 rows from the tail — or from 40 rows above a
+  saved reading position through the tail. The rest stays in memory.
+- Scrolling within 2,500 px of the top mounts the next 100 rows from
+  memory: no network, no spinner, the row being read does not move. Only
+  when everything in memory is mounted does scroll-up ask the server.
+- A jump to a cached message mounts through it (no `?around=` fetch).
+- **Nothing is unmounted while a chat is on screen.** The bound is
+  re-applied the next time the chat is opened.
+- A jump that splices a `…` gap, iOS (Safari and the CAP shell), and any
+  platform without native scroll anchoring mount everything as before — see the comment in
+  the code and `docs/UX_DETERMINISM_PLAN.md` Phase 2 for why.
+- Costs accepted: the browser's own find-in-page sees mounted rows only
+  (⌘K searches everything), and the scrollbar lengthens as history mounts.
+- Kill switch: `localStorage.parley_mount_all = "1"`.
+
+Gates: `long-chat-stays-responsive` (the bound and typing latency),
+`long-cached-chat-walk-to-top`, `long-cached-chat-jumps-and-highlight`,
+`long-cached-chat-reading-position`.
+
 ## Caveats
 
 - **iOS PWA background audio**: installed PWAs get some lockscreen / headset-tap latitude via Media Session; they do **not** get microphone access while backgrounded. Pocket-lock is the workaround — keeps the tab foreground so mic/TTS/barge-in keep working under a fake lockscreen.

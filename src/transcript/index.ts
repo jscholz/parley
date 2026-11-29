@@ -16,9 +16,10 @@ import { getState, subscribe } from './store.ts';
 import { isBatchingLiveRender, registerRenderFlusher } from './renderBatch.ts';
 import { noteRender } from '../util/renderLoopGuard.ts';
 import type { BubbleSpec } from './types.ts';
+import { isDurableMessageKey } from './keys.ts';
 import {
   scheduleSnapshotPersist, runWithScrollSaveSuppressed, autoScroll,
-  prependHistory, suppressLazyLoadFor,
+  prependHistory, suppressServerLazyLoadFor,
   restoreDomAnchor, lastUserScrollGestureAt, noteAbsoluteScrollSeat,
   clearEdgeLoaderIfIdle,
 } from '../chat.ts';
@@ -198,12 +199,12 @@ function rerenderInto(chatId: string): void {
     if (replayWindow.chatId === chatId) {
       const slice = windowSlice(el, specs);
       if (slice) renderSpecs = slice;
-      else { replayWindow = null; clearEdgeLoaderIfIdle(); }   // complete / ineligible → full render
+      else { dropWindow(); clearEdgeLoaderIfIdle(); }   // complete / ineligible → full render
     } else {
       // A render for a different chat means focus moved without a new
       // replay request (e.g. new-chat placeholder) — the old window is
       // dead; drop it so its pump can't touch the wrong session.
-      replayWindow = null;
+      dropWindow();
     }
   }
   // batchBubbles: never run chat.addLine's per-bubble autoScroll +
@@ -296,6 +297,18 @@ interface ReplayWindowState {
   /** Adaptive rows-per-batch for the pump. */
   batchRows: number;
   pumpScheduled: boolean;
+  /** Bounded mount: how many rows, counted from the tail, the pump mounts
+   *  before it parks. Infinity = mount the whole buffer (the pre-bound
+   *  behaviour; also every platform without native scroll anchoring). */
+  targetMounted: number;
+  /** The pump reached `targetMounted` and stopped. The window stays: every
+   *  render paints `startKey … tail`, older rows live in the store only,
+   *  and a scroll toward the top resumes the pump (mountEarlierFromMemory). */
+  parked: boolean;
+  /** The window has parked at least once since it was armed. */
+  everParked: boolean;
+  /** Resolved when the pump next parks, completes or is dropped. */
+  waiters: Array<() => void>;
 }
 
 let replayWindow: ReplayWindowState | null = null;
@@ -317,6 +330,86 @@ const BACKFILL_BUDGET_MS = 40;
 const BACKFILL_MIN_BATCH = 8;
 const BACKFILL_MAX_BATCH = 120;
 
+// ── Bounded mount (2026-11-29) ──────────────────────────────────────────
+//
+// A chat's local cache keeps every row ever loaded (sessionCache.ts, up to
+// 5,000), and until now every open put ALL of it on screen: his main chat
+// was 929 rows / 79,000 DOM nodes after each reload. `content-visibility`
+// spares layout and paint for off-screen rows, not style recalculation,
+// the accessibility tree, DOM queries or the per-row reconcile — rig, 930
+// rows vs 150, accessibility mode on: worst key after a reload 328 vs
+// 32 ms, after switching back 320–400 vs 32 ms, longest block while a
+// reply streams 330 vs 51 ms (smoke long-chat-stays-responsive).
+//
+// So the pump above now PARKS once this many rows are mounted, counted
+// from the tail (more when the saved reading position sits higher: the
+// window always runs from above that position through the tail). The
+// cache and the in-memory store are untouched; only what is mounted is
+// bounded. Scrolling toward the top mounts the next step from memory —
+// no network, no spinner — through the same prepend-and-hold path as
+// before. Nothing is ever unmounted while a chat is on screen: the bound
+// is re-applied only the next time the chat is opened, when the scroll
+// position is being established anyway.
+//
+// History, so this is not rebuilt wrongly: the 2026-05-24 JS virtualizer
+// recycled rows during scroll and fought `content-visibility` and scroll
+// anchoring (removed 05-27, 58a13dd). That design relied on a 200-row page
+// cap to bound the DOM; 9c143f6 (05-29) made the cache non-shrinking and
+// the cap went with it. This restores a bound without recycling anything.
+//
+// Only where the scroller anchors natively (`overflow-anchor`): there a
+// prepend above the viewport moves nothing. WKWebView has had no anchoring
+// and drops scroll corrections during a momentum fling, so prepending under
+// a finger there is the one case docs/UX_DETERMINISM_PLAN.md says cannot be
+// compensated — iOS keeps mounting everything until Stage B of that plan
+// (and until the bound has been tried on a device).
+// Kill switch: localStorage `parley_mount_all` = "1".
+/** Rows mounted from the tail when a chat opens at its latest message. */
+export const MOUNT_BUDGET_ROWS = 150;
+/** Rows kept mounted above a saved mid-history reading position. */
+const MOUNT_ANCHOR_MARGIN_ROWS = 40;
+/** Rows mounted per scroll-up step. */
+const MOUNT_STEP_ROWS = 100;
+/** Rows above a jump target that are mounted with it. */
+const MOUNT_JUMP_CONTEXT_ROWS = 12;
+/** Fewer unmounted rows than this are not worth holding back. */
+const MOUNT_MIN_HELD_BACK = 40;
+/** Distance from the top edge at which the next step is mounted. */
+export const MOUNT_EARLIER_THRESHOLD_PX = 2500;
+
+function boundedMount(el: HTMLElement): boolean {
+  try { if (localStorage.getItem('parley_mount_all') === '1') return false; } catch { /* private mode */ }
+  // iOS (every browser there is WebKit, and so is the CAP shell): off until
+  // it has been tried on a device, whatever `CSS.supports` says — that is
+  // where a prepend under a finger hurts most and where the recorder lives.
+  if (typeof navigator !== 'undefined'
+    && (/iPhone|iPad|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))) return false;
+  if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function' || !CSS.supports('overflow-anchor', 'auto')) return false;
+  try { return getComputedStyle(el).getPropertyValue('overflow-anchor') !== 'none'; } catch { return false; }
+}
+
+/** Rows to mount, from the tail, for a window over `n` rows whose saved
+ *  reading position is row `anchorIdx` (-1: reading the latest). */
+function mountTarget(el: HTMLElement, n: number, anchorIdx: number): number {
+  if (!boundedMount(el)) return Infinity;
+  let want = MOUNT_BUDGET_ROWS;
+  if (anchorIdx >= 0) want = Math.max(want, n - (anchorIdx - MOUNT_ANCHOR_MARGIN_ROWS));
+  return n - want < MOUNT_MIN_HELD_BACK ? Infinity : want;
+}
+
+function settleWaiters(w: ReplayWindowState): void {
+  const ws = w.waiters;
+  w.waiters = [];
+  for (const fn of ws) { try { fn(); } catch { /* a waiter's own problem */ } }
+}
+
+/** Replace/drop the active window. Anyone waiting on it is released. */
+function dropWindow(): void {
+  const w = replayWindow;
+  replayWindow = null;
+  if (w) settleWaiters(w);
+}
+
 /** Arm windowed rendering for the next replay of `chatId`. Call BEFORE
  *  the store mutation whose subscriber render should be windowed.
  *  `anchorKey` (saved mid-history scroll anchor) guarantees the initial
@@ -325,7 +418,12 @@ export function requestWindowedReplay(
   chatId: string,
   opts: { anchorKey?: string | null; anchorOffsetPx?: number | null; overPartialSnapshot?: boolean } = {},
 ): void {
+  dropWindow();
   replayWindow = {
+    targetMounted: Infinity,
+    parked: false,
+    everParked: false,
+    waiters: [],
     chatId,
     overPartialSnapshot: !!opts.overPartialSnapshot,
     anchorKey: opts.anchorKey ?? null,
@@ -343,13 +441,72 @@ export function requestWindowedReplay(
  *  Used by drill paths (targetMessageId): the target bubble must be
  *  queryable in the DOM immediately after the render. */
 export function cancelWindowedReplay(): void {
-  replayWindow = null;
+  dropWindow();
 }
 
-/** True while a switch backfill is still growing the rendered window.
- *  Exposed for diagnostics/tests. */
+/** True while the pump is still growing the rendered window. A PARKED
+ *  window (bounded mount) is not active: nothing is being mounted, and
+ *  edge pagination is free to ask for the next step. */
 export function isBackfillActive(): boolean {
-  return replayWindow !== null;
+  return replayWindow !== null && !replayWindow.parked;
+}
+
+/** True when older rows of the chat on screen are held in memory but not
+ *  mounted. While this holds, scrolling up is served from memory — never
+ *  from the server (whose next page would be older than rows we hold). */
+export function hasUnmountedHistory(): boolean {
+  return replayWindow !== null && replayWindow.parked;
+}
+
+/** Mount the next step of older rows from memory. Returns false when
+ *  there is nothing held back. Called by chat.ts's scroll-edge trigger. */
+export function mountEarlierFromMemory(): boolean {
+  const w = replayWindow;
+  if (!w || !w.parked) return false;
+  const specs = project(getState(w.chatId));
+  const startIdx = specs.findIndex((s) => s.key === w.startKey);
+  if (startIdx <= 0) { dropWindow(); rerenderInto(w.chatId); return false; }
+  w.targetMounted = (specs.length - startIdx) + MOUNT_STEP_ROWS;
+  w.parked = false;
+  schedulePump(w);
+  return true;
+}
+
+/** Make sure the row keyed `key` is mounted (a jump to a cached message
+ *  that sits above the mounted window). Resolves true once it is — at once
+ *  when it already was, or when the whole buffer is mounted — and false
+ *  when the buffer has no such row (the caller then asks the server). */
+export function mountThroughKey(chatId: string, key: string): Promise<boolean> {
+  const w = replayWindow;
+  const specs = project(getState(chatId));
+  const idx = specs.findIndex((s) => s.key === key);
+  if (idx < 0) return Promise.resolve(false);
+  if (!w || w.chatId !== chatId || !w.resolved) return Promise.resolve(true);
+  // Unbounded window: the pump is on its way to mounting everything, as
+  // before the bound existed — the caller's own lookup decides.
+  if (!Number.isFinite(w.targetMounted)) return Promise.resolve(true);
+  const startIdx = specs.findIndex((s) => s.key === w.startKey);
+  if (startIdx >= 0 && idx >= startIdx && w.endKey === null) return Promise.resolve(true);
+  const want = specs.length - Math.max(0, idx - MOUNT_JUMP_CONTEXT_ROWS);
+  w.targetMounted = Math.max(w.targetMounted, want);
+  w.parked = false;
+  return new Promise<boolean>((resolve) => {
+    w.waiters.push(() => resolve(true));
+    schedulePump(w);
+  });
+}
+
+/** Index of the oldest mounted message row the projection knows, or -1. */
+function firstMountedIndex(el: HTMLElement, specs: BubbleSpec[]): number {
+  const idxByKey = new Map<string, number>();
+  specs.forEach((s, i) => idxByKey.set(s.key, i));
+  for (const child of Array.from(el.children)) {
+    const k = child.getAttribute('data-key');
+    if (!k || !isDurableMessageKey(k)) continue;
+    const i = idxByKey.get(k);
+    if (i != null) return i;
+  }
+  return -1;
 }
 
 /** Resolve the window request against the live projection. Returns
@@ -374,7 +531,31 @@ function resolveWindow(el: HTMLElement, w: ReplayWindowState, specs: BubbleSpec[
   // DOM that holds the tail can hold rows a window would wrongly drop —
   // a deep drill target spliced next to the tail, for one.
   const tailKey = specs[n - 1]?.key;
-  if (tailKey && el.querySelector(`[data-key="${cssEscape(tailKey)}"]`)) {
+  const anchorIdx = w.anchorKey ? specs.findIndex((s) => s.key === w.anchorKey) : -1;
+  const target = mountTarget(el, n, anchorIdx);
+  w.targetMounted = target;
+  let skipTailCheck = false;
+  if (Number.isFinite(target) && w.overPartialSnapshot) {
+    // Bounded mount at page load: the boot snapshot already put rows of
+    // THIS chat on screen. Keep them rather than tear down and rebuild a
+    // 30-row window: the window starts at the oldest mounted row and the
+    // pump grows it to the target. The scroll position is being
+    // established anyway, so this is also where a DOM holding MORE than
+    // the target is cut back to it (a snapshot written before the bound
+    // existed holds the whole cache).
+    const f = firstMountedIndex(el, specs);
+    if (f >= 0 && (anchorIdx < 0 || anchorIdx >= f)) {
+      const start0 = Math.max(f, n - target);
+      if (start0 <= 0) return false;
+      w.startKey = specs[start0].key;
+      w.endKey = null;
+      w.resolved = true;
+      if (n - start0 >= target) park(w, false); else schedulePump(w);
+      return true;
+    }
+    skipTailCheck = true;   // nothing usable on screen → the standard window below
+  }
+  if (!skipTailCheck && tailKey && el.querySelector(`[data-key="${cssEscape(tailKey)}"]`)) {
     if (!w.overPartialSnapshot) return false;
     const present = el.querySelectorAll(':scope > [data-key]').length;
     if (present >= n * 0.9) return false;
@@ -382,7 +563,7 @@ function resolveWindow(el: HTMLElement, w: ReplayWindowState, specs: BubbleSpec[
   let start: number;
   let end: number | null = null;
   if (w.anchorKey) {
-    const a = specs.findIndex((s) => s.key === w.anchorKey);
+    const a = anchorIdx;
     if (a < 0) return false;  // unknown anchor → full render, restore falls back
     if (a >= n - (WINDOW_TAIL_ROWS + WINDOW_ANCHOR_ABOVE)) {
       // Anchor sits near the tail — one suffix window covers both.
@@ -413,11 +594,18 @@ function resolveWindow(el: HTMLElement, w: ReplayWindowState, specs: BubbleSpec[
 function windowSlice(el: HTMLElement, specs: BubbleSpec[]): BubbleSpec[] | null {
   const w = replayWindow;
   if (!w) return null;
-  if (!w.resolved && !resolveWindow(el, w, specs)) return null;
   // A gap row means a drill spliced a disjoint range (#227) — windowed
   // slicing has no idea which side of the gap matters; bail to full.
   for (const s of specs) if (s.kind === 'gap') return null;
-  const startIdx = specs.findIndex((s) => s.key === w.startKey);
+  if (!w.resolved && !resolveWindow(el, w, specs)) return null;
+  let startIdx = specs.findIndex((s) => s.key === w.startKey);
+  if (startIdx < 0 && w.parked) {
+    // The parked window's oldest row left the projection (re-keyed,
+    // deleted). Do not answer that by mounting the whole buffer: restart
+    // from the oldest row still on screen.
+    const f = firstMountedIndex(el, specs);
+    if (f > 0) { w.startKey = specs[f].key; startIdx = f; }
+  }
   if (startIdx < 0) return null;   // wholesale replace — bail to full
   if (w.endKey === null) {
     return startIdx === 0 ? null : specs.slice(startIdx);
@@ -433,6 +621,27 @@ function windowSlice(el: HTMLElement, specs: BubbleSpec[]): BubbleSpec[] | null 
 /** CSS.escape with a node-safe fallback (unit tests run without DOM). */
 function cssEscape(s: string): string {
   return typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(s) : s.replace(/["\\]/g, '\\$&');
+}
+
+/** The pump reached its target: hold the window where it is. */
+function park(w: ReplayWindowState, recheckEdge = true): void {
+  const el = getTranscriptEl();
+  // The target is reached but the view sits at the top edge — a fast wheel
+  // outran the step, or the reader went to the top while the open's own
+  // mounting was still running (edge pagination is gated off during it).
+  // At scrollTop 0 no further scroll event will ever come to ask for more,
+  // so keep going. (Not from resolveWindow: there the open has not placed
+  // the scroll position yet.)
+  if (recheckEdge && el && el.scrollTop <= MOUNT_EARLIER_THRESHOLD_PX && Number.isFinite(w.targetMounted)) {
+    w.targetMounted += MOUNT_STEP_ROWS;
+    schedulePump(w);
+    return;
+  }
+  w.parked = true;
+  w.everParked = true;
+  clearEdgeLoaderIfIdle();
+  scheduleSnapshotPersist();
+  settleWaiters(w);
 }
 
 /** One pump tick per painted frame: rAF → 0ms timer, with a backstop
@@ -457,14 +666,14 @@ function schedulePump(w: ReplayWindowState): void {
 function pump(w: ReplayWindowState): void {
   // Identity + focus gates: a newer switch replaced the window, or focus
   // moved off this chat → this backfill is dead. No DOM was touched.
-  if (replayWindow !== w || !w.resolved) return;
+  if (replayWindow !== w || !w.resolved || w.parked) return;
   const focused = getFocusedChatId();
-  if (focused && focused !== w.chatId) { replayWindow = null; clearEdgeLoaderIfIdle(); return; }
+  if (focused && focused !== w.chatId) { dropWindow(); clearEdgeLoaderIfIdle(); return; }
   const el = getTranscriptEl();
-  if (!el) { replayWindow = null; return; }
+  if (!el) { dropWindow(); return; }
   const specs = project(getState(w.chatId));
   const n = specs.length;
-  const bailFull = () => { replayWindow = null; clearEdgeLoaderIfIdle(); rerenderInto(w.chatId); };
+  const bailFull = () => { dropWindow(); clearEdgeLoaderIfIdle(); rerenderInto(w.chatId); };
   for (const s of specs) if (s.kind === 'gap') { bailFull(); return; }
   const startIdx = specs.findIndex((s) => s.key === w.startKey);
   if (startIdx < 0 || n === 0) { bailFull(); return; }
@@ -473,7 +682,7 @@ function pump(w: ReplayWindowState): void {
   // from the store, not fire a server ?before= fetch for rows we
   // already hold. Rolling: re-armed each tick, expires ~400ms after
   // the last batch.
-  suppressLazyLoadFor(400);
+  suppressServerLazyLoadFor(400);
   const t0 = performance.now();
   if (w.endKey !== null) {
     // Phase 1: grow DOWNWARD to the tail. Appends below the viewport
@@ -501,9 +710,17 @@ function pump(w: ReplayWindowState): void {
     //   - Relative hold (at-bottom windows, or after a user gesture):
     //     prependHistory's first-visible re-seat — the user's current
     //     position is the truth, saved coordinates are stale.
-    const newStart = Math.max(0, startIdx - w.batchRows);
+    // Bounded mount: stop at the target and hold there.
+    if (n - startIdx >= w.targetMounted) { park(w); return; }
+    const floor = Number.isFinite(w.targetMounted) ? Math.max(0, n - w.targetMounted) : 0;
+    const newStart = Math.max(floor, startIdx - w.batchRows);
     w.startKey = specs[newStart].key;
+    // (Only for the open itself: once the window has parked, any further
+    // growth is the reader moving — by wheel, by ↑ highlight, by a jump —
+    // and re-seating the anchor saved at the last visit would throw them
+    // back to it.)
     const savedHold = w.anchorKey && typeof w.anchorOffsetPx === 'number'
+      && !w.everParked
       && lastUserScrollGestureAt() < w.armedAt
       ? { key: w.anchorKey, offsetPx: w.anchorOffsetPx } : null;
     if (savedHold) {
@@ -528,11 +745,12 @@ function pump(w: ReplayWindowState): void {
       // Complete — steady-state full renders from here on. Clear any
       // stale edge spinner that got armed around the backfill (a legit
       // in-flight pagination keeps its own — the IfIdle guard).
-      replayWindow = null;
+      dropWindow();
       clearEdgeLoaderIfIdle();
       scheduleSnapshotPersist();
       return;
     }
+    if (n - newStart >= w.targetMounted) { park(w); return; }
   }
   const took = performance.now() - t0;
   if (took > BACKFILL_BUDGET_MS) {
