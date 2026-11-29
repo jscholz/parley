@@ -615,3 +615,26 @@ export async function dumpLines(page, n = 20) {
     return out.join('\n');
   }, n);
 }
+
+/** Grow a chat's local transcript cache to the whole history, in the
+ *  app's own IndexedDB cache format (rows as the history endpoint serves
+ *  them) — the shape of a chat used daily for months. The chat must have
+ *  been opened once so the app wrote a record to grow. `messages` are the
+ *  MOCK_SETUP rows (`message_id` / `parley_id`, in order). Returns the
+ *  number of rows cached. Reload afterwards to boot from the grown cache. */
+export async function growTranscriptCache(page, chatId, messages) {
+  const rows = messages.map((m, i) => ({
+    id: m.message_id != null ? m.message_id : 1000 + i,
+    role: m.role, content: m.content, timestamp: m.timestamp,
+    ...(m.parley_id ? { parley_id: m.parley_id } : {}),
+  }));
+  return page.evaluate(async ({ cid, rows }) => {
+    const db = await new Promise((resolve, reject) => { const req = indexedDB.open('parley-sessions'); req.onerror = () => reject(req.error); req.onsuccess = () => resolve(req.result); });
+    const cur = await new Promise((resolve, reject) => { const g = db.transaction('messages', 'readonly').objectStore('messages').get(cid); g.onsuccess = () => resolve(g.result); g.onerror = () => reject(g.error); });
+    if (!cur) { db.close(); return 0; }
+    const next = { ...cur, messages: rows, pagination: { ...cur.pagination, firstId: 1000, hasMore: false, partial: false }, updatedAt: Date.now() };
+    await new Promise((resolve, reject) => { const tx = db.transaction('messages', 'readwrite'); tx.objectStore('messages').put(next); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
+    db.close();
+    return rows.length;
+  }, { cid: chatId, rows });
+}

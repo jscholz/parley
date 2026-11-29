@@ -619,10 +619,22 @@ function setEdgeLoading(dir: 'earlier' | 'later' | null): void {
  *  Streaming deltas still go through autoScroll() which keeps smooth so the
  *  follow-along during reply still glides. */
 let _stickBottomGen = 0;
+/** True while forceScrollToBottom's converge loop is writing the scroll
+ *  position. Its `scrollIntoView(last)` settles a few px ABOVE the
+ *  `scrollTo(scrollHeight)` it follows (the transcript's bottom padding),
+ *  so once the at-bottom repin has pushed the view to the true bottom the
+ *  loop's next frame moves it UP. Within UPWARD_GESTURE_FRESH_MS of a
+ *  wheel/touch — trackpad momentum is still emitting wheel events when the
+ *  hand reaches the arrow — the scroll listener read that as the user
+ *  scrolling up: unpinned, arrow still showing, a second click needed
+ *  (smoke long-cached-chat-walk-to-top, 2026-11-29). The loop's own writes
+ *  are not gestures. A NEW gesture still ends the loop (step's own check). */
+let convergingToBottom = false;
 export function forceScrollToBottom(): void {
   if (!transcriptEl) return;
   const el = transcriptEl;
   unpinnedHoldUntil = 0; // explicit re-pin overrides any drill hold
+  pinRelatchHoldUntil = 0; // …and the hold a scroll-up a moment ago armed
   pinnedToBottom = true;
   missedWhileScrolled = 0;
   updateButton();
@@ -658,7 +670,10 @@ export function forceScrollToBottom(): void {
   const step = () => {
     // Element swapped (chat switch tore down + rebuilt), superseded by a
     // newer call, or the user actively scrolled up — stop and leave them be.
-    if (transcriptEl !== el || gen !== _stickBottomGen || lastUserGestureAt > startGesture) return;
+    if (transcriptEl !== el || gen !== _stickBottomGen || lastUserGestureAt > startGesture) {
+      if (gen === _stickBottomGen) convergingToBottom = false;
+      return;
+    }
     // This is a deliberate jump; keep ownership of the pinned state even if a
     // growth-induced scroll event flipped it false a frame ago.
     pinnedToBottom = true;
@@ -678,9 +693,15 @@ export function forceScrollToBottom(): void {
     // ~30 frames (~0.5s) so a chat that never stops growing (live images)
     // can't pin the main thread — the scheduleAtBottomRepin RO + per-delta
     // autoScroll cover any later growth.
-    if (stable >= 2 || ++frames >= 30) return;
+    if (stable >= 2 || ++frames >= 30) {
+      // Released a frame later: the scroll event for this last write is
+      // dispatched with the next frame.
+      requestAnimationFrame(() => { if (gen === _stickBottomGen) convergingToBottom = false; });
+      return;
+    }
     requestAnimationFrame(step);
   };
+  convergingToBottom = true;
   step();
 }
 
@@ -1018,7 +1039,7 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
       const movedUp = st < lastScrollTopSeen - 1;
       lastScrollTopSeen = st;
       lastScrollEventDist = transcriptEl.scrollHeight - st - transcriptEl.clientHeight;
-      if (movedUp && Date.now() - lastUserGestureAt < UPWARD_GESTURE_FRESH_MS) {
+      if (movedUp && !convergingToBottom && Date.now() - lastUserGestureAt < UPWARD_GESTURE_FRESH_MS) {
         lastUpwardGestureAt = Date.now();
         pinnedToBottom = false;
         pinRelatchHoldUntil = Date.now() + PIN_RELATCH_HOLD_MS;
