@@ -7,6 +7,7 @@ import { apiUrl } from './apiBase.ts';
 import { isNativeShell, openExternal } from './native/externalLinks.ts';
 import { miniMarkdown, renderUserText, linkifyCaptureDocs } from './util/markdown.ts';
 import { diag, log, isDebugEnabled } from './util/log.ts';
+import { reportIncident } from './perfWatch.ts';
 import {
   ensureSchemaFresh,
   loadSnapshot,
@@ -768,6 +769,57 @@ export function autoScroll(): void {
  *  too costly for production. The browser's own smooth-scroll animation
  *  frames don't go through these JS setters, so the trace stays sparse —
  *  one line per genuine code-issued scroll write. */
+/** ALWAYS ON: notice a programmatic scroll that drags the transcript
+ *  toward the bottom while the reader has scrolled up, and report it
+ *  (perfWatch 'scroll-yank') with the writer's call stack. Three years of
+ *  "it jumped back to the bottom" reports each needed a rig to find the
+ *  writer; this names it from the field. The stack is only captured for a
+ *  write that qualifies, so the common path is two comparisons:
+ *    - the follow latch was dropped by an upward user gesture in the last
+ *      YANK_WATCH_MS and has not been re-set,
+ *    - no user action (key, pointer) in the last 400 ms — a jump button or
+ *      a send is the user asking for the bottom,
+ *    - the write moves the view DOWN by more than 80px. */
+const YANK_WATCH_MS = 20_000;
+let lastUpwardGestureAt = 0;
+let lastUserActionAt = 0;
+function installScrollYankWatch(el: HTMLElement): void {
+  for (const ev of ['keydown', 'pointerdown'] as const) {
+    document.addEventListener(ev, () => { lastUserActionAt = Date.now(); }, { capture: true, passive: true });
+  }
+  const check = (targetTop: number, how: string) => {
+    if (pinnedToBottom) return;
+    const now = Date.now();
+    if (now - lastUpwardGestureAt > YANK_WATCH_MS || now - lastUserActionAt < 400) return;
+    const max = el.scrollHeight - el.clientHeight;
+    const to = Math.min(Math.max(0, targetTop), max);
+    const from = protoScrollTop ? protoScrollTop.call(el) : to;
+    if (to - from <= 80) return;
+    const stack = (new Error().stack || '').split('\n').slice(2, 9).map((l) => l.trim().replace(/^at\s+/, '')
+      .replace(/https?:\/\/[^/]+\/build\//g, '').replace(/\.[0-9a-f]{8,}\.mjs/g, '.ts')).filter((l) => l && !l.includes('installScrollYankWatch'));
+    reportIncident('scroll-yank', { how, from: Math.round(from), to: Math.round(to), movedPx: Math.round(to - from),
+      fromBottomBefore: Math.round(max - from), msSinceScrollUp: now - lastUpwardGestureAt, stack });
+  };
+  // Chain to an instance-level accessor if the debug tracer installed one
+  // first, so both keep working.
+  const desc = Object.getOwnPropertyDescriptor(el, 'scrollTop') ?? Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  const protoScrollTop = desc?.get ?? null;
+  const origScrollTo = el.scrollTo.bind(el);
+  (el as any).scrollTo = (...args: any[]) => {
+    const o = args[0];
+    const top = (o && typeof o === 'object') ? o.top : args[1];
+    if (typeof top === 'number') check(top, 'scrollTo');
+    return (origScrollTo as any)(...args);
+  };
+  if (desc?.get && desc.set) {
+    Object.defineProperty(el, 'scrollTop', {
+      configurable: true,
+      get() { return desc.get!.call(el); },
+      set(v: number) { check(Number(v) || 0, 'scrollTop='); desc.set!.call(el, v); },
+    });
+  }
+}
+
 function installScrollWriteTracing(el: HTMLElement): void {
   const callerHint = (): string =>
     ((new Error().stack || '').split('\n').slice(2, 5)
@@ -867,6 +919,7 @@ export function scheduleAtBottomRepin(): void {
 export async function init(el: HTMLElement | null): Promise<boolean> {
   transcriptEl = el;
   if (transcriptEl && isDebugEnabled()) installScrollWriteTracing(transcriptEl);
+  if (transcriptEl) installScrollYankWatch(transcriptEl);
   // Schema check FIRST — if the on-disk format is stale, nuke IDB
   // before any reader path runs. Avoids racing a delete against a
   // concurrent loadSnapshot. See SCHEMA_VERSION comment for policy.
@@ -961,6 +1014,7 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
       lastScrollTopSeen = st;
       lastScrollEventDist = transcriptEl.scrollHeight - st - transcriptEl.clientHeight;
       if (movedUp && Date.now() - lastUserGestureAt < UPWARD_GESTURE_FRESH_MS) {
+        lastUpwardGestureAt = Date.now();
         pinnedToBottom = false;
         pinRelatchHoldUntil = Date.now() + PIN_RELATCH_HOLD_MS;
       } else {
@@ -1012,6 +1066,7 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
       // (the scroll-event path above also catches this, but the wheel
       // event can fire a beat earlier than its scroll event; being
       // early here means the very next delta can't slip a yank in).
+      if (e.deltaY < 0) lastUpwardGestureAt = Date.now();
       if (e.deltaY < 0 && pinnedToBottom) {
         pinnedToBottom = false;
         pinRelatchHoldUntil = Date.now() + PIN_RELATCH_HOLD_MS;

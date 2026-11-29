@@ -914,7 +914,9 @@ function pruneDebugLogs(): void {
     const entries = fsSync.readdirSync(DEBUG_LOG_DIR)
       // jitter-*.log are one-shot field reports (util/jitterWatch.ts);
       // they are the evidence, never housekeeping.
-      .filter(f => f.endsWith('.log') && f !== 'latest.log' && !f.startsWith('jitter-'))
+      // perf-*.log likewise: the responsiveness watch's field records
+      // (src/perfWatch.ts), one small file per tab per day; aged out below.
+      .filter(f => f.endsWith('.log') && f !== 'latest.log' && !f.startsWith('jitter-') && !f.startsWith('perf-'))
       .map(f => {
         const p = path.join(DEBUG_LOG_DIR, f);
         try { return { p, mtime: fsSync.statSync(p).mtimeMs }; }
@@ -925,6 +927,13 @@ function pruneDebugLogs(): void {
     for (const e of entries.slice(DEBUG_LOG_KEEP)) {
       try { fsSync.unlinkSync(e.p); }
       catch (err: any) { console.error('[debug-relay] unlink failed:', err?.message); }
+    }
+    // Field reports are kept by AGE, not by count: 14 days.
+    const cutoff = Date.now() - 14 * 86_400_000;
+    for (const f of fsSync.readdirSync(DEBUG_LOG_DIR)) {
+      if (!f.endsWith('.log') || !f.startsWith('perf-')) continue;
+      const fp = path.join(DEBUG_LOG_DIR, f);
+      try { if (fsSync.statSync(fp).mtimeMs < cutoff) fsSync.unlinkSync(fp); } catch { /* best effort */ }
     }
   } catch (e: any) {
     console.error('[debug-relay] prune failed:', e?.message);
@@ -983,10 +992,15 @@ async function handleDebugLogs(req, res) {
     // Update the latest.log symlink to point at this file. Best-
     // effort: if symlink update fails (Windows, mount permissions),
     // the per-session file still grows fine.
-    try {
-      await fs.rm(symlinkPath, { force: true });
-      await fs.symlink(`${sid}.log`, symlinkPath);
-    } catch { /* noop */ }
+    // …for interactive debug sessions only: a background field report
+    // (jitter-, perf-) must not steal `latest.log` from the session a
+    // developer is tailing.
+    if (!/^(jitter|perf)-/.test(sid)) {
+      try {
+        await fs.rm(symlinkPath, { force: true });
+        await fs.symlink(`${sid}.log`, symlinkPath);
+      } catch { /* noop */ }
+    }
   } catch (e: any) {
     console.error('[debug-relay] append failed:', e?.message);
     res.writeHead(500); res.end('append failed'); return;
