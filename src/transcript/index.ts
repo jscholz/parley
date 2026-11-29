@@ -13,6 +13,7 @@
 import { project } from './projection.ts';
 import { reconcile, resetActivityExpandState } from './reconciler.ts';
 import { getState, subscribe } from './store.ts';
+import { isBatchingLiveRender, registerRenderFlusher } from './renderBatch.ts';
 import { noteRender } from '../util/renderLoopGuard.ts';
 import type { BubbleSpec } from './types.ts';
 import {
@@ -77,6 +78,10 @@ export function bindTranscriptPipeline(opts: BindOpts): () => void {
     // Loop guard: past 100 renders/s for one chat, report once and drop to
     // one render per frame so a store↔render cycle can't hang the page.
     if (noteRender(chatId)) { deferRender(chatId); return; }
+    // A high-frequency server event (stream chunk, status / typing pulse):
+    // one pass on the next frame instead of one per store change
+    // (renderBatch.ts). Everything else renders now.
+    if (isBatchingLiveRender()) { deferRender(chatId); return; }
     rerenderInto(chatId);
   });
 }
@@ -145,13 +150,40 @@ const deferredRenders = new Set<string>();
 function deferRender(chatId: string): void {
   if (deferredRenders.has(chatId)) return;
   deferredRenders.add(chatId);
-  const run = () => { deferredRenders.delete(chatId); rerenderInto(chatId); };
+  // A synchronous render (or a flush) in the meantime already painted this
+  // chat's latest state and cleared the mark — then this is a no-op.
+  const run = () => { if (deferredRenders.has(chatId)) renderDeferred(chatId); };
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else setTimeout(run, 16);
 }
+
+/** Render a chat that was marked pending — if it is still the one on
+ *  screen (focus may have moved since the mark was set). */
+function renderDeferred(chatId: string): void {
+  deferredRenders.delete(chatId);
+  const focused = getFocusedChatId();
+  if (focused && chatId !== focused) return;
+  rerenderInto(chatId);
+}
+
+/** Paint everything batched events left pending, now (renderBatch.ts:
+ *  an unbatched server event calls this before it runs). */
+function flushDeferredRenders(): void {
+  if (deferredRenders.size === 0) return;
+  for (const chatId of [...deferredRenders]) renderDeferred(chatId);
+}
+registerRenderFlusher(flushDeferredRenders);
+
+/** Passes run, for the batching smoke and for anyone counting. */
+let renderPasses = 0;
+export function renderPassCount(): number { return renderPasses; }
 
 function rerenderInto(chatId: string): void {
   const el = getTranscriptEl();
   if (!el) return;
+  // This pass paints the store's current state, which includes whatever a
+  // batched event left pending for this chat.
+  deferredRenders.delete(chatId);
+  renderPasses++;
   const specs = project(getState(chatId));
   // Windowed replay (feedback-before-payload phase 2): while a session-
   // switch backfill is in flight, render only the resolved window slice —

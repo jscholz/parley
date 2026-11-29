@@ -44,6 +44,7 @@
 
 import { log, diag } from './util/log.ts';
 import { noteEnvelope } from './perfWatch.ts';
+import { batchLiveRender, flushPendingRender } from './transcript/renderBatch.ts';
 import { apiOrigin } from './apiBase.ts';
 import * as conversations from './conversations.ts';
 import * as sessionCache from './sessionCache.ts';
@@ -759,8 +760,20 @@ function dispatchCrossDeviceSync(type: CrossDeviceSyncType, env: any, chatId: st
 /** Envelope types that can only come from a turn that is running now. */
 const LIVE_TURN_TYPES = new Set(['typing', 'reply_delta', 'tool_call', 'tool_result', 'user_message']);
 
+/** Server events frequent enough that their transcript renders are
+ *  coalesced to one per frame (transcript/renderBatch.ts). Only types whose
+ *  handlers never read the DOM after changing the store belong here; every
+ *  other type flushes what is pending and renders synchronously. */
+const BATCHED_RENDER_TYPES = new Set(['reply_delta', 'status', 'typing']);
+
 function handleEnvelope(type: string, env: any, chatId: string): void {
   noteEnvelope(env?._replay === true ? `${type}(replay)` : type);
+  if (BATCHED_RENDER_TYPES.has(type)) { batchLiveRender(() => dispatchEnvelope(type, env, chatId)); return; }
+  flushPendingRender();
+  dispatchEnvelope(type, env, chatId);
+}
+
+function dispatchEnvelope(type: string, env: any, chatId: string): void {
   // Keep the store's authoritative live-turn flag in step with what the
   // stream says, so a resume's `turn_active` and the live envelopes agree.
   // A lifecycle backend says when turns start and end (turn_start /
