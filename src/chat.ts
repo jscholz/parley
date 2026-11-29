@@ -592,6 +592,11 @@ function setEdgeLoading(dir: 'earlier' | 'later' | null): void {
   if (!edgeLoaderEl) {
     if (!dir) return; // don't create until first needed
     edgeLoaderEl = document.createElement('div');
+    // Sits `calc(var(--composer-height) + 16px)` above the bottom; the
+    // variable lives on the elements that use it, not on :root (main.ts
+    // publishComposerHeight) — inherit the current value from the
+    // jump-to-latest button, which is created at boot.
+    { const h = document.getElementById('scroll-to-bottom')?.style.getPropertyValue('--composer-height'); if (h) edgeLoaderEl.style.setProperty('--composer-height', h); }
     edgeLoaderEl.id = 'transcript-edge-loader';
     edgeLoaderEl.className = 'transcript-edge-loader';
     edgeLoaderEl.setAttribute('aria-hidden', 'true');
