@@ -43,6 +43,7 @@
  */
 
 import { log, diag } from './util/log.ts';
+import { noteEnvelope } from './perfWatch.ts';
 import { apiOrigin } from './apiBase.ts';
 import * as conversations from './conversations.ts';
 import * as sessionCache from './sessionCache.ts';
@@ -759,6 +760,7 @@ function dispatchCrossDeviceSync(type: CrossDeviceSyncType, env: any, chatId: st
 const LIVE_TURN_TYPES = new Set(['typing', 'reply_delta', 'tool_call', 'tool_result', 'user_message']);
 
 function handleEnvelope(type: string, env: any, chatId: string): void {
+  noteEnvelope(env?._replay === true ? `${type}(replay)` : type);
   // Keep the store's authoritative live-turn flag in step with what the
   // stream says, so a resume's `turn_active` and the live envelopes agree.
   // A lifecycle backend says when turns start and end (turn_start /

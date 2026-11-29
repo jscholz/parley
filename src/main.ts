@@ -72,6 +72,7 @@ import * as approvalActions from './notifications/approvalActions.ts';
 import { installExternalLinkHandler } from './native/externalLinks.ts';
 import { installExternalLinkGuard } from './externalLinkGuard.ts';
 import { installJitterWatch } from './util/jitterWatch.ts';
+import { installPerfWatch } from './perfWatch.ts';
 import { initMessageActions } from './messageActions.ts';
 import { startRelativeStampTicker } from './util/relativeTime.ts';
 import { installHoverAfterScroll } from './util/hoverAfterScroll.ts';
@@ -1332,6 +1333,23 @@ async function boot() {
   installExternalLinkHandler();
   installExternalLinkGuard();
   installJitterWatch();
+  // Responsiveness watch (perfWatch.ts): slow frames / slow keystrokes /
+  // scroll yanks on the real machine, with their cause, to the debug relay.
+  installPerfWatch({
+    context: () => {
+      const tr = document.getElementById('transcript');
+      const composerEl = document.getElementById('composer-input') as HTMLTextAreaElement | null;
+      return {
+        chat: (switchCtl.viewedId() || '').slice(-12),
+        rows: tr ? tr.querySelectorAll('.line').length : 0,
+        fromBottom: tr ? Math.round(tr.scrollHeight - tr.scrollTop - tr.clientHeight) : null,
+        following: chat.isPinnedToBottom(),
+        composerLen: composerEl ? composerEl.value.length : 0,
+        composerFocused: document.activeElement === composerEl,
+        build: (document.getElementById('app-version')?.textContent || '').trim().slice(0, 40),
+      };
+    },
+  });
   // Rewind / fork from a message (messageActions.ts). Commands they send
   // go through the slash dispatcher like a typed one; a command aimed at
   // another chat waits until that chat is on screen.
