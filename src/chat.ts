@@ -132,6 +132,30 @@ const PINNED_THRESHOLD_PX = 300;
  *  back down by anything gated on the generous threshold instead). */
 export const BOTTOM_EDGE_SLACK_PX = 8;
 
+/** How close to the bottom a reader who LEFT the live edge must come to be
+ *  following it again (wheel-down rests ~28px off the edge on padded
+ *  layouts, hence not 8).
+ *
+ *  "Following the bottom" is a latched state with hysteresis, not a
+ *  geometric test (field 2026-11-29, "first three scroll-ups snap back"):
+ *    - while following, PINNED_THRESHOLD_PX (300) of slack keeps the latch
+ *      through growth below (image decode, play-bars, a streaming reply);
+ *    - an upward user gesture — or ending up more than 300px away — drops
+ *      the latch;
+ *    - once dropped, only returning to within LIVE_EDGE_PX of the bottom
+ *      (or an explicit jump / send) sets it again.
+ *  Before, the 300px test also RE-latched, and was what got saved as the
+ *  chat's `atBottom`: a reader 120px above the tail was recorded as "at
+ *  the bottom", so every later re-render of the chat on screen (the
+ *  server copy landing after the cache paint, a backfill page) restored
+ *  them to the bottom — once per staged load of a long session. */
+const LIVE_EDGE_PX = 48;
+
+function isAtLiveEdge(): boolean {
+  if (!transcriptEl || transcriptNotTailAnchored()) return false;
+  return transcriptEl.scrollHeight - transcriptEl.scrollTop - transcriptEl.clientHeight <= LIVE_EDGE_PX;
+}
+
 let pinnedToBottom = true;
 // Gesture-beats-geometry (field 2026-08-09, "network glitchiness" that
 // wasn't): the scroll listener re-derives pinnedToBottom from GEOMETRY,
@@ -489,7 +513,11 @@ export function saveCurrentScrollPosition(): void {
   // the same message back at the same offset even as off-screen content
   // above re-measures. scrollTop is the fallback when the anchor key is
   // gone (paginated out / deleted).
-  saveScrollPosition(viewedSessionIdRef, transcriptEl.scrollTop, isPinned(), getDomAnchor());
+  // `atBottom` is the LATCH (is the reader following the live edge?), and
+  // geometry only as a sanity bound — never the generous 300px test alone:
+  // that recorded a reader parked just above the tail as "at the bottom"
+  // and the next same-chat re-render yanked them down (LIVE_EDGE_PX doc).
+  saveScrollPosition(viewedSessionIdRef, transcriptEl.scrollTop, pinnedToBottom && isPinned(), getDomAnchor());
 }
 
 
@@ -708,7 +736,7 @@ export function autoScroll(): void {
       // measurement inflates a parked-at-the-edge user into the yank
       // zone (28px read as 160px after one delta).
       const dist = lastScrollEventDist;
-      if (dist <= 48) {
+      if (dist <= LIVE_EDGE_PX) {
         pinnedToBottom = true;
         missedWhileScrolled = 0;
         transcriptEl.scrollTo({ top: transcriptEl.scrollHeight, behavior: 'instant' as ScrollBehavior });
@@ -913,14 +941,6 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
     transcriptEl.addEventListener('scroll', () => {
       maybeLoadEarlier();
       maybeLoadLater();
-      // Save the current scroll position on every scroll event — both
-      // user-driven and JS-driven (autoScroll, restore). Last write
-      // wins, which is the actual user-visible position. No user-vs-JS
-      // distinction needed: the FINAL scrollTop after all events fire
-      // is what should persist.
-      if (transcriptEl && viewedSessionIdRef && !scrollSaveSuppressed) {
-        saveCurrentScrollPosition();
-      }
       // Re-evaluate pinned on every scroll. autoScroll's `if (pinned)`
       // guard does the right thing in both directions:
       //   - User scrolls up → distance > threshold → pinned=false →
@@ -944,10 +964,20 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
         pinnedToBottom = false;
         pinRelatchHoldUntil = Date.now() + PIN_RELATCH_HOLD_MS;
       } else {
+        // Hysteresis (LIVE_EDGE_PX doc): a reader already following keeps
+        // the latch inside the generous zone; one who left must come back
+        // to the true edge.
         pinnedToBottom = (Date.now() < unpinnedHoldUntil || Date.now() < pinRelatchHoldUntil)
-          ? false : isPinned();
+          ? false : (wasPinned ? isPinned() : isAtLiveEdge());
       }
       if (pinnedToBottom && !wasPinned) missedWhileScrolled = 0;
+      // Save the position on every scroll event — user-driven and
+      // JS-driven alike (last write wins: the final scrollTop is what
+      // should persist) — AFTER the latch is settled for this event, so
+      // the saved `atBottom` is this event's truth, not the previous one's.
+      if (transcriptEl && viewedSessionIdRef && !scrollSaveSuppressed) {
+        saveCurrentScrollPosition();
+      }
       // Off the live edge → the settle compensator guards the reading
       // position (no-op where native scroll anchoring is active; see its
       // header). Idempotent — cheap to call on every unpinned scroll.
