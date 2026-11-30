@@ -81,6 +81,33 @@ export function scriptLabel(url: string): string {
   } catch { return url.slice(0, 60); }
 }
 
+/** When the window last resized, gained or lost focus, became visible, or
+ *  the machine woke (a 1 s timer that fired more than 5 s late). A frame
+ *  of seconds with no script in it is the browser re-rendering the whole
+ *  document; these say what asked for it. */
+const windowEvents: Record<string, number> = {};
+function noteWindowEvent(name: string): void { windowEvents[name] = Date.now(); }
+function recentWindowEvents(now: number): Record<string, number> | undefined {
+  const out: Record<string, number> = {};
+  for (const [k, at] of Object.entries(windowEvents)) if (now - at < 30_000) out[k] = now - at;
+  return Object.keys(out).length ? out : undefined;
+}
+function watchWindowEvents(): void {
+  window.addEventListener('resize', () => noteWindowEvent('resize'), { passive: true });
+  window.addEventListener('focus', () => noteWindowEvent('focus'));
+  window.addEventListener('blur', () => noteWindowEvent('blur'));
+  document.addEventListener('visibilitychange', () => noteWindowEvent(document.hidden ? 'hidden' : 'visible'));
+  try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => noteWindowEvent('colorScheme')); } catch { /* old engines */ }
+  let dpr = devicePixelRatio;
+  let last = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    if (now - last > 6000) noteWindowEvent('wake');
+    last = now;
+    if (devicePixelRatio !== dpr) { dpr = devicePixelRatio; noteWindowEvent('screenChange'); }
+  }, 1000);
+}
+
 function baseContext(): Record<string, unknown> {
   const now = Date.now();
   let ctx: Record<string, unknown> = {};
@@ -95,6 +122,9 @@ function baseContext(): Record<string, unknown> {
     peers: [...peers.values()].filter((seen) => now - seen < 70_000).length,
     heapMB: mem ? Math.round(mem.usedJSHeapSize / 1e6) : undefined,
     view: `${innerWidth}x${innerHeight}@${devicePixelRatio}`,
+    loadedAt: new Date(performance.timeOrigin).toISOString().slice(0, 19) + 'Z',
+    windowFocused: document.hasFocus(),
+    windowEventsMsAgo: recentWindowEvents(now),
   };
 }
 
@@ -124,6 +154,7 @@ export function installPerfWatch(opts: { context?: Context } = {}): void {
   if (installed || typeof window === 'undefined' || typeof PerformanceObserver === 'undefined') return;
   installed = true;
   if (opts.context) contextFn = opts.context;
+  watchWindowEvents();
   const supported = (PerformanceObserver as any).supportedEntryTypes as string[] | undefined;
 
   if (supported?.includes('long-animation-frame')) {
