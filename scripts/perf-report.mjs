@@ -36,7 +36,12 @@ const quiet = (r) => { const e = r.ctx?.envelopes5s || {}; return !Object.keys(e
 const causes = new Map();
 for (const f of frames) {
   const top = f.scripts?.[0];
-  const key = (!top || f.scriptMs < f.ms * 0.4) ? `unattributed (outside this page: other tab in the process, extension, GC)` : `${top.src}${top.fn ? ' ' + top.fn : ''} via ${String(top.via).slice(0, 50)}`;
+  // No script (or little of the frame): the browser re-rendering the page —
+  // named by what the window did just before, when the tab recorded it.
+  const ev = f.ctx?.windowEventsMsAgo ? Object.entries(f.ctx.windowEventsMsAgo).sort((a, b) => a[1] - b[1])[0]?.[0] : null;
+  const key = (!top || f.scriptMs < f.ms * 0.4)
+    ? (ev ? `no script — browser re-render right after window ${ev}` : `no script — browser re-render, GC, another tab in the process, or an extension`)
+    : `${top.src}${top.fn ? ' ' + top.fn : ''} via ${String(top.via).slice(0, 50)}`;
   const c = causes.get(key) || { n: 0, ms: 0 }; c.n++; c.ms += f.ms; causes.set(key, c);
 }
 const topCauses = [...causes].sort((a, b) => b[1].ms - a[1].ms);
@@ -68,6 +73,22 @@ if (yanks.length) {
   console.log(`\nSCROLL YANKS: ${yanks.length}`);
   const st = new Map(); for (const y of yanks) { const k = (y.stack || []).slice(0, 3).join('  ←  '); st.set(k, (st.get(k) || 0) + 1); }
   for (const [k, n] of [...st].sort((a, b) => b[1] - a[1]).slice(0, 6)) console.log(`  ×${n}  ${k}`);
+}
+// Per tab: one tab on an old build can dominate the totals above.
+{
+  let built = null;
+  try { built = JSON.parse(fs.readFileSync(new URL('../build/version.json', import.meta.url), 'utf8')); } catch { /* no build here */ }
+  const tabs = new Map();
+  for (const r of recs) { const t = tabs.get(r.tab) || []; t.push(r); tabs.set(r.tab, t); }
+  console.log(`\nBY TAB${built ? ` (current build ${built.sha}, built ${String(built.builtAt).slice(0, 16)}Z)` : ''}:`);
+  for (const [tab, rs] of [...tabs].sort((a, b) => String(a[1][0].at).localeCompare(String(b[1][0].at)))) {
+    const withCtx = rs.filter((r) => r.ctx && typeof r.ctx.rows === 'number');
+    const rows = withCtx.map((r) => r.ctx.rows);
+    const loaded = withCtx.map((r) => r.ctx.loadedAt).find(Boolean)
+      || (withCtx.length ? new Date(Date.parse(withCtx[0].at) - (withCtx[0].ctx.tabAgeMin || 0) * 60000).toISOString().slice(0, 16) + 'Z (approx)' : '?');
+    const stale = built && loaded !== '?' && Date.parse(String(loaded).replace(' (approx)', '')) < Date.parse(built.builtAt) - 60000;
+    console.log(`  ${tab}  loaded ${String(loaded).slice(0, 26)}${stale ? '  ← OLDER than the current build (not reloaded)' : ''}  ·  ${rs.filter((r) => r.kind === 'slow-input').length} slow inputs, ${rs.filter((r) => r.kind === 'long-frame').length} long frames  ·  rows p50 ${q(rows, 0.5)} max ${Math.max(0, ...rows)}  ·  ${String(rs[0].at).slice(5, 16)} → ${String(rs[rs.length - 1].at).slice(5, 16)}`);
+  }
 }
 const ctxs = recs.map((r) => r.ctx).filter(Boolean);
 if (ctxs.length) {

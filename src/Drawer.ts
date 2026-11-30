@@ -296,6 +296,26 @@ export function createDrawer(cfg: DrawerConfig): DrawerHandle | null {
   return handle;
 }
 
+/** Window-resize work for every panel, coalesced to one pass per frame:
+ *  all reads (which may need layout) first, then all writes (each a root
+ *  custom property — a whole-document restyle, so never interleaved with
+ *  reads). */
+const resizeJobs: Array<{ read: () => number | null; write: (w: number) => void }> = [];
+let resizePassQueued = false;
+function onWindowResized(read: () => number | null, write: (w: number) => void): void {
+  resizeJobs.push({ read, write });
+  if (resizeJobs.length > 1) return;
+  window.addEventListener('resize', () => {
+    if (resizePassQueued) return;
+    resizePassQueued = true;
+    requestAnimationFrame(() => {
+      resizePassQueued = false;
+      const values = resizeJobs.map((j) => { try { return j.read(); } catch { return null; } });
+      resizeJobs.forEach((j, i) => { const v = values[i]; if (v !== null) j.write(v); });
+    });
+  });
+}
+
 function initResizer(
   drawer: HTMLElement,
   cfg: NonNullable<DrawerConfig['resizer']>,
@@ -373,11 +393,23 @@ function initResizer(
   const persisted = readPersisted();
   if (persisted !== null) apply(persisted);
   let dragging = false;
-  window.addEventListener('resize', () => {
-    if (dragging) return;
-    const w = readPersisted();
-    if (w !== null) apply(w);
-  });
+  // The panel is a share of the viewport, so a window resize re-applies it.
+  // Once per frame, not once per resize event, with every panel's reads
+  // done before any panel's write (onWindowResized below). Field 2026-11-30
+  // (responsiveness watch): this handler forced a 57–206 ms layout per
+  // resize EVENT in a 950-row chat — each panel wrote a root variable, the
+  // next panel's clamp read layout — inside frames of 1.5–4 s while the
+  // window was being resized. And nothing is written when the width in px
+  // did not change (a clamped panel on a growing window).
+  onWindowResized(
+    () => (dragging ? null : readPersisted()),
+    (w) => {
+      const next = `${w}px`;
+      if (document.documentElement.style.getPropertyValue(cfg.cssVar) !== next) {
+        document.documentElement.style.setProperty(cfg.cssVar, next);
+      }
+    },
+  );
 
   let startX = 0;
   let startWidth = cfg.defaultWidthPx;
