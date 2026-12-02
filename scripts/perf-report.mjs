@@ -51,9 +51,11 @@ if (digest) {
   const worstKey = inputs.length ? Math.max(...inputs.map((i) => i.ms)) : 0;
   const quietInputs = inputs.filter(quiet).length;
   const parts = [`${inputs.length} slow keystrokes (worst ${worstKey} ms, ${quietInputs} with the agent silent)`, `${frames.length} long frames`, `${yanks.length} scroll yanks`];
+  const full = by('mount-all');
+  if (full.length) parts.push(`${full.length} long chats mounted in full (${[...new Set(full.map((m) => m.why))].join(', ')})`);
   if (topCauses[0]) parts.push(`top cause: ${topCauses[0][0].slice(0, 90)}`);
   console.log(parts.join(' · ') + ' — node ~/code/parley/scripts/perf-report.mjs');
-  process.exit(yanks.length > 0 || inputs.length >= 10 ? 1 : 0);
+  process.exit(yanks.length > 0 || inputs.length >= 10 || full.length > 0 ? 1 : 0);
 }
 
 console.log(`Responsiveness watch — last ${hours} h — ${dir}`);
