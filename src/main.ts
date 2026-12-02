@@ -73,6 +73,7 @@ import { installExternalLinkHandler } from './native/externalLinks.ts';
 import { installExternalLinkGuard } from './externalLinkGuard.ts';
 import { installJitterWatch } from './util/jitterWatch.ts';
 import { installPerfWatch } from './perfWatch.ts';
+import { mountSummary } from './transcript/index.ts';
 import { initMessageActions } from './messageActions.ts';
 import { startRelativeStampTicker } from './util/relativeTime.ts';
 import { installHoverAfterScroll } from './util/hoverAfterScroll.ts';
@@ -1347,6 +1348,7 @@ async function boot() {
         composerLen: composerEl ? composerEl.value.length : 0,
         composerFocused: document.activeElement === composerEl,
         build: (document.getElementById('app-version')?.textContent || '').trim().slice(0, 40),
+        mount: mountSummary(),
       };
     },
   });

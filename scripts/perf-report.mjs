@@ -57,7 +57,7 @@ if (digest) {
 }
 
 console.log(`Responsiveness watch — last ${hours} h — ${dir}`);
-console.log(`${recs.length} records from ${new Set(recs.map((r) => r.tab)).size} tab(s): ${inputs.length} slow inputs, ${frames.length} long frames, ${yanks.length} scroll yanks\n`);
+console.log(`${recs.length} records from ${new Set(recs.map((r) => r.tab)).size} tab(s): ${inputs.length} slow inputs, ${frames.length} long frames, ${yanks.length} scroll yanks, ${by('mount-all').length} long chats mounted in full\n`);
 if (inputs.length) {
   console.log(`SLOW INPUTS (≥104 ms to next paint): p50 ${q(inputs.map((i) => i.ms), 0.5)} ms, p90 ${q(inputs.map((i) => i.ms), 0.9)} ms, worst ${Math.max(...inputs.map((i) => i.ms))} ms`);
   console.log(`  waiting for the main thread: p50 ${q(inputs.map((i) => i.waitedMs), 0.5)} ms, p90 ${q(inputs.map((i) => i.waitedMs), 0.9)} ms · in handlers: p50 ${q(inputs.map((i) => i.handlersMs), 0.5)} ms, p90 ${q(inputs.map((i) => i.handlersMs), 0.9)} ms`);
@@ -68,6 +68,14 @@ if (inputs.length) {
 if (frames.length) {
   console.log(`\nLONG FRAMES (≥120 ms): ${frames.length}, worst ${Math.max(...frames.map((f) => f.ms))} ms; ${frames.filter(quiet).length} with the agent silent`);
   for (const [k, c] of topCauses.slice(0, 10)) console.log(`  ${String(Math.round(c.ms)).padStart(7)} ms  ×${String(c.n).padStart(3)}  ${k}`);
+}
+const mountAll = by('mount-all');
+if (mountAll.length) {
+  // A long chat put on screen in full on a platform where the mount is
+  // bounded (transcript/index.ts "Bounded mount") — by reason.
+  const why = new Map(); for (const m of mountAll) { const c = why.get(m.why) || { n: 0, rows: 0 }; c.n++; c.rows = Math.max(c.rows, m.rows || 0); why.set(m.why, c); }
+  console.log(`\nLONG CHATS MOUNTED IN FULL: ${mountAll.length}`);
+  for (const [k, c] of [...why].sort((a, b) => b[1].n - a[1].n)) console.log(`  ×${String(c.n).padStart(3)}  ${k}  (up to ${c.rows} rows)`);
 }
 if (yanks.length) {
   console.log(`\nSCROLL YANKS: ${yanks.length}`);

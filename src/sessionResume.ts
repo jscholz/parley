@@ -42,7 +42,7 @@ import * as sessionCache from './sessionCache.ts';
 import * as windowCache from './drillWindowCache.ts';
 import { listAllPins } from './pins/store.ts';
 import { listActivity } from './notifications/activityStore.ts';
-import { rerenderActive, requestWindowedReplay, cancelWindowedReplay, mountThroughKey } from './transcript/index.ts';
+import { rerenderActive, requestWindowedReplay, cancelWindowedReplay, mountThroughKey, mountIsBounded, requireMounted } from './transcript/index.ts';
 import { getScrollPosition } from './chatScrollPositions.ts';
 import { isDurableMessageKey } from './transcript/keys.ts';
 import * as status from './status.ts';
@@ -301,7 +301,24 @@ export function replaySessionMessages(
   const firstPaintThisLoad = !paintedThisLoad.has(id);
   paintedThisLoad.add(id);
   if (targetMessageId) {
-    cancelWindowedReplay();
+    if (mountIsBounded()) {
+      // Bounded mount: an open AT a message (Activity row, notification,
+      // pin from another chat) builds the window AROUND that message — it
+      // is in the DOM right after the render, as the lookup below needs —
+      // instead of mounting the whole cache (field 2026-12-01: 839 rows on
+      // screen from an Activity tap). In the chat already on screen the
+      // held window grows to include it; nothing is unmounted.
+      const row = messages.find((it: any) => it && (String(it.id) === targetMessageId
+        || it.parley_id === targetMessageId || it.message_id === targetMessageId));
+      const key = row ? (row.parley_id || String(row.id)) : targetMessageId;
+      if (!sameSession || firstPaintThisLoad) {
+        requestWindowedReplay(id, { anchorKey: key, forTarget: true, overPartialSnapshot: sameSession && firstPaintThisLoad });
+      } else {
+        requireMounted(id, key);
+      }
+    } else {
+      cancelWindowedReplay('jump');
+    }
   } else if (!sameSession || firstPaintThisLoad) {
     // isDurableMessageKey guards a LEGACY saved anchor from before this
     // check existed (getDomAnchor now refuses to save a synthetic key —
@@ -315,7 +332,7 @@ export function replaySessionMessages(
       && isDurableMessageKey(saved.anchorKey)
       ? saved.anchorKey : null;
     const legacyMidChat = !!(saved && !saved.atBottom && !anchorKey);
-    if (legacyMidChat) cancelWindowedReplay();
+    if (legacyMidChat) cancelWindowedReplay('legacy-position');
     else {
       requestWindowedReplay(id, {
         // Boot first paint: the DOM may hold a partial snapshot that
@@ -1162,7 +1179,7 @@ async function renderAroundWindow(
   // Drill renders must be full-DOM: the target lookup below decides
   // whether more paging is needed, and a still-active switch backfill
   // window would hide rows the store already holds.
-  cancelWindowedReplay();
+  cancelWindowedReplay('jump-splice');
   // Arm the lazy-load suppress window BEFORE any render/scroll. The
   // bounded window lands the target mid-transcript, so the render +
   // scroll below can fire a scroll that would otherwise trip

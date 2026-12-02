@@ -17,6 +17,7 @@ import { isBatchingLiveRender, registerRenderFlusher } from './renderBatch.ts';
 import { noteRender } from '../util/renderLoopGuard.ts';
 import type { BubbleSpec } from './types.ts';
 import { isDurableMessageKey } from './keys.ts';
+import { reportIncident } from '../perfWatch.ts';
 import {
   scheduleSnapshotPersist, runWithScrollSaveSuppressed, autoScroll,
   prependHistory, suppressServerLazyLoadFor,
@@ -307,6 +308,12 @@ interface ReplayWindowState {
   parked: boolean;
   /** The window has parked at least once since it was armed. */
   everParked: boolean;
+  /** The open is AT a message (Activity row, notification, pin from
+   *  another chat): `anchorKey` is that message, not a saved position. */
+  forTarget: boolean;
+  /** A message the next render must contain (a jump within the chat that
+   *  is already on screen): the window grows up to it, never shrinks. */
+  includeKey: string | null;
   /** Resolved when the pump next parks, completes or is dropped. */
   waiters: Array<() => void>;
 }
@@ -377,24 +384,69 @@ const MOUNT_MIN_HELD_BACK = 40;
 /** Distance from the top edge at which the next step is mounted. */
 export const MOUNT_EARLIER_THRESHOLD_PX = 2500;
 
-function boundedMount(el: HTMLElement): boolean {
-  try { if (localStorage.getItem('parley_mount_all') === '1') return false; } catch { /* private mode */ }
-  // iOS (every browser there is WebKit, and so is the CAP shell): off until
-  // it has been tried on a device, whatever `CSS.supports` says — that is
-  // where a prepend under a finger hurts most and where the recorder lives.
+/** Why the platform mounts everything, or null where the bound applies. */
+function unboundedPlatform(el: HTMLElement): string | null {
+  try { if (localStorage.getItem('parley_mount_all') === '1') return 'kill-switch'; } catch { /* private mode */ }
   if (typeof navigator !== 'undefined'
-    && (/iPhone|iPad|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))) return false;
-  if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function' || !CSS.supports('overflow-anchor', 'auto')) return false;
-  try { return getComputedStyle(el).getPropertyValue('overflow-anchor') !== 'none'; } catch { return false; }
+    && (/iPhone|iPad|iPod/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))) return 'ios';
+  if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function' || !CSS.supports('overflow-anchor', 'auto')) return 'no-scroll-anchoring';
+  try { return getComputedStyle(el).getPropertyValue('overflow-anchor') !== 'none' ? null : 'no-scroll-anchoring'; } catch { return 'no-scroll-anchoring'; }
+}
+function boundedMount(el: HTMLElement): boolean { return unboundedPlatform(el) === null; }
+/** True where a long chat mounts a bounded window (this platform, now). */
+export function mountIsBounded(): boolean {
+  const el = getTranscriptEl();
+  return !!el && boundedMount(el);
+}
+
+// ── What was mounted, and why (2026-12-01) ──────────────────────────────
+// The first field tab on the bound showed a chat with 839 rows on screen
+// and nothing said why. Every decision to mount a long chat in full now
+// leaves a reason: in the responsiveness watch's context (`mount`), and —
+// where the bound applies and the chat is long — as a `mount-all` record
+// that `scripts/perf-report.mjs` lists by reason.
+let lastMount: { chat: string; why: string; n: number } | null = null;
+const mountAllReported = new Map<string, number>();
+/** Reasons that are the design working, not a hole in it. */
+const EXPECTED_FULL_MOUNT = new Set(['short-chat', 'few-held-back', 'scrolled-to-top', 'position-near-top']);
+function noteMount(chatId: string, why: string, n: number): void {
+  lastMount = { chat: chatId, why, n };
+  if (why === 'bounded' || EXPECTED_FULL_MOUNT.has(why) || n < 300) return;
+  const el = getTranscriptEl();
+  if (!el || !boundedMount(el)) return;   // platform mounts everything by design
+  const k = `${chatId}:${why}`;
+  const now = Date.now();
+  if (now - (mountAllReported.get(k) || 0) < 300_000) return;
+  mountAllReported.set(k, now);
+  try { reportIncident('mount-all', { why, rows: n }); } catch { /* the watch is best effort */ }
+}
+/** For the responsiveness watch: "150/839 bounded", "839/839 all:jump". */
+export function mountSummary(): string {
+  const el = getTranscriptEl();
+  const chat = getFocusedChatId();
+  if (!el || !chat) return '';
+  const n = project(getState(chat)).length;
+  const mounted = el.querySelectorAll(':scope > [data-key]').length;
+  const w = replayWindow;
+  if (w && w.chatId === chat && w.resolved) return `${mounted}/${n} ${w.parked ? 'bounded' : 'mounting'}`;
+  const why = lastMount && lastMount.chat === chat ? lastMount.why : (unboundedPlatform(el) || 'short-chat');
+  return `${mounted}/${n} all:${why}`;
 }
 
 /** Rows to mount, from the tail, for a window over `n` rows whose saved
  *  reading position is row `anchorIdx` (-1: reading the latest). */
+let mountTargetWhy = 'bounded';
 function mountTarget(el: HTMLElement, n: number, anchorIdx: number): number {
-  if (!boundedMount(el)) return Infinity;
+  const off = unboundedPlatform(el);
+  if (off) { mountTargetWhy = off; return Infinity; }
   let want = MOUNT_BUDGET_ROWS;
   if (anchorIdx >= 0) want = Math.max(want, n - (anchorIdx - MOUNT_ANCHOR_MARGIN_ROWS));
-  return n - want < MOUNT_MIN_HELD_BACK ? Infinity : want;
+  if (n - want < MOUNT_MIN_HELD_BACK) {
+    mountTargetWhy = n - MOUNT_BUDGET_ROWS < MOUNT_MIN_HELD_BACK ? 'few-held-back' : 'position-near-top';
+    return Infinity;
+  }
+  mountTargetWhy = 'bounded';
+  return want;
 }
 
 function settleWaiters(w: ReplayWindowState): void {
@@ -416,13 +468,15 @@ function dropWindow(): void {
  *  window contains that bubble so restoreDomAnchor can seat it. */
 export function requestWindowedReplay(
   chatId: string,
-  opts: { anchorKey?: string | null; anchorOffsetPx?: number | null; overPartialSnapshot?: boolean } = {},
+  opts: { anchorKey?: string | null; anchorOffsetPx?: number | null; overPartialSnapshot?: boolean; forTarget?: boolean } = {},
 ): void {
   dropWindow();
   replayWindow = {
     targetMounted: Infinity,
     parked: false,
     everParked: false,
+    forTarget: !!opts.forTarget,
+    includeKey: null,
     waiters: [],
     chatId,
     overPartialSnapshot: !!opts.overPartialSnapshot,
@@ -440,8 +494,17 @@ export function requestWindowedReplay(
 /** Drop any pending/active replay window — next render is full-DOM.
  *  Used by drill paths (targetMessageId): the target bubble must be
  *  queryable in the DOM immediately after the render. */
-export function cancelWindowedReplay(): void {
+export function cancelWindowedReplay(why = 'jump'): void {
   dropWindow();
+  const chat = getFocusedChatId();
+  if (chat) noteMount(chat, why, project(getState(chat)).length);
+}
+
+/** A jump inside the chat already on screen: the next render must contain
+ *  `key`. No-op when no window is held (everything is mounted). */
+export function requireMounted(chatId: string, key: string): void {
+  const w = replayWindow;
+  if (w && w.chatId === chatId) w.includeKey = key;
 }
 
 /** True while the pump is still growing the rendered window. A PARKED
@@ -465,7 +528,7 @@ export function mountEarlierFromMemory(): boolean {
   if (!w || !w.parked) return false;
   const specs = project(getState(w.chatId));
   const startIdx = specs.findIndex((s) => s.key === w.startKey);
-  if (startIdx <= 0) { dropWindow(); rerenderInto(w.chatId); return false; }
+  if (startIdx <= 0) { dropWindow(); noteMount(w.chatId, startIdx === 0 ? 'scrolled-to-top' : 'window-lost', specs.length); rerenderInto(w.chatId); return false; }
   w.targetMounted = (specs.length - startIdx) + MOUNT_STEP_ROWS;
   w.parked = false;
   schedulePump(w);
@@ -514,7 +577,7 @@ function firstMountedIndex(el: HTMLElement, specs: BubbleSpec[]): number {
  *  missing, transcript already fully rendered in DOM). */
 function resolveWindow(el: HTMLElement, w: ReplayWindowState, specs: BubbleSpec[]): boolean {
   const n = specs.length;
-  if (n < WINDOW_MIN_TOTAL) return false;
+  if (n < WINDOW_MIN_TOTAL) { noteMount(w.chatId, 'short-chat', n); return false; }
   // If this chat's tail row is ALREADY in the DOM (boot snapshot restore
   // hydrated the full transcript, or a re-replay of a rendered chat),
   // windowing would REMOVE rows above the window only to re-add them —
@@ -531,9 +594,14 @@ function resolveWindow(el: HTMLElement, w: ReplayWindowState, specs: BubbleSpec[
   // DOM that holds the tail can hold rows a window would wrongly drop —
   // a deep drill target spliced next to the tail, for one.
   const tailKey = specs[n - 1]?.key;
-  const anchorIdx = w.anchorKey ? specs.findIndex((s) => s.key === w.anchorKey) : -1;
+  let anchorIdx = w.anchorKey ? specs.findIndex((s) => s.key === w.anchorKey) : -1;
   const target = mountTarget(el, n, anchorIdx);
   w.targetMounted = target;
+  // Opened at a message the buffer does not hold (the caller goes on to
+  // fetch a window around it): start from the tail, bounded, rather than
+  // mount the whole buffer first.
+  if (w.forTarget && anchorIdx < 0 && Number.isFinite(target)) w.anchorKey = null;
+  const whyNow = mountTargetWhy;
   let skipTailCheck = false;
   if (Number.isFinite(target) && w.overPartialSnapshot) {
     // Bounded mount at page load: the boot snapshot already put rows of
@@ -546,25 +614,26 @@ function resolveWindow(el: HTMLElement, w: ReplayWindowState, specs: BubbleSpec[
     const f = firstMountedIndex(el, specs);
     if (f >= 0 && (anchorIdx < 0 || anchorIdx >= f)) {
       const start0 = Math.max(f, n - target);
-      if (start0 <= 0) return false;
+      if (start0 <= 0) { noteMount(w.chatId, 'few-held-back', n); return false; }
       w.startKey = specs[start0].key;
       w.endKey = null;
       w.resolved = true;
+      noteMount(w.chatId, 'bounded', n);
       if (n - start0 >= target) park(w, false); else schedulePump(w);
       return true;
     }
     skipTailCheck = true;   // nothing usable on screen → the standard window below
   }
   if (!skipTailCheck && tailKey && el.querySelector(`[data-key="${cssEscape(tailKey)}"]`)) {
-    if (!w.overPartialSnapshot) return false;
+    if (!w.overPartialSnapshot) { noteMount(w.chatId, 'already-on-screen', n); return false; }
     const present = el.querySelectorAll(':scope > [data-key]').length;
-    if (present >= n * 0.9) return false;
+    if (present >= n * 0.9) { noteMount(w.chatId, Number.isFinite(target) ? 'already-on-screen' : whyNow, n); return false; }
   }
   let start: number;
   let end: number | null = null;
   if (w.anchorKey) {
     const a = anchorIdx;
-    if (a < 0) return false;  // unknown anchor → full render, restore falls back
+    if (a < 0) { noteMount(w.chatId, 'unknown-position', n); return false; }  // unknown anchor → full render, restore falls back
     if (a >= n - (WINDOW_TAIL_ROWS + WINDOW_ANCHOR_ABOVE)) {
       // Anchor sits near the tail — one suffix window covers both.
       start = Math.max(0, Math.min(n - WINDOW_TAIL_ROWS, a - WINDOW_ANCHOR_ABOVE));
@@ -579,10 +648,11 @@ function resolveWindow(el: HTMLElement, w: ReplayWindowState, specs: BubbleSpec[
   } else {
     start = n - WINDOW_TAIL_ROWS;
   }
-  if (start < WINDOW_MIN_REMAINDER) return false;
+  if (start < WINDOW_MIN_REMAINDER) { noteMount(w.chatId, 'position-near-top', n); return false; }
   w.startKey = specs[start].key;
   w.endKey = end == null ? null : specs[end].key;
   w.resolved = true;
+  noteMount(w.chatId, Number.isFinite(target) ? 'bounded' : whyNow, n);
   schedulePump(w);
   return true;
 }
@@ -596,7 +666,7 @@ function windowSlice(el: HTMLElement, specs: BubbleSpec[]): BubbleSpec[] | null 
   if (!w) return null;
   // A gap row means a drill spliced a disjoint range (#227) — windowed
   // slicing has no idea which side of the gap matters; bail to full.
-  for (const s of specs) if (s.kind === 'gap') return null;
+  for (const s of specs) if (s.kind === 'gap') { noteMount(w.chatId, 'jump-splice', specs.length); return null; }
   if (!w.resolved && !resolveWindow(el, w, specs)) return null;
   let startIdx = specs.findIndex((s) => s.key === w.startKey);
   if (startIdx < 0 && w.parked) {
@@ -606,15 +676,33 @@ function windowSlice(el: HTMLElement, specs: BubbleSpec[]): BubbleSpec[] | null 
     const f = firstMountedIndex(el, specs);
     if (f > 0) { w.startKey = specs[f].key; startIdx = f; }
   }
-  if (startIdx < 0) return null;   // wholesale replace — bail to full
+  if (startIdx < 0) { noteMount(w.chatId, 'window-lost', specs.length); return null; }   // wholesale replace — bail to full
+  // A jump within this chat to a row above (or below) the window: grow the
+  // window to hold it, in this render. Never shrinks.
+  if (w.includeKey) {
+    const i = specs.findIndex((s) => s.key === w.includeKey);
+    w.includeKey = null;
+    if (i >= 0) {
+      if (i < startIdx) {
+        startIdx = Math.max(0, i - MOUNT_JUMP_CONTEXT_ROWS);
+        w.startKey = specs[startIdx].key;
+        if (Number.isFinite(w.targetMounted)) w.targetMounted = Math.max(w.targetMounted, specs.length - startIdx);
+      }
+      if (w.endKey !== null) {
+        const e = specs.findIndex((s) => s.key === w.endKey);
+        if (e >= 0 && i > e) w.endKey = null;
+      }
+    }
+  }
   if (w.endKey === null) {
-    return startIdx === 0 ? null : specs.slice(startIdx);
+    if (startIdx === 0) { noteMount(w.chatId, 'scrolled-to-top', specs.length); return null; }
+    return specs.slice(startIdx);
   }
   let endIdx = -1;
   for (let i = startIdx; i < specs.length; i++) {
     if (specs[i].key === w.endKey) { endIdx = i; break; }
   }
-  if (endIdx < 0) return null;
+  if (endIdx < 0) { noteMount(w.chatId, 'window-lost', specs.length); return null; }
   return specs.slice(startIdx, endIdx + 1);
 }
 
@@ -673,8 +761,8 @@ function pump(w: ReplayWindowState): void {
   if (!el) { dropWindow(); return; }
   const specs = project(getState(w.chatId));
   const n = specs.length;
-  const bailFull = () => { dropWindow(); clearEdgeLoaderIfIdle(); rerenderInto(w.chatId); };
-  for (const s of specs) if (s.kind === 'gap') { bailFull(); return; }
+  const bailFull = (why = 'window-lost') => { dropWindow(); noteMount(w.chatId, why, n); clearEdgeLoaderIfIdle(); rerenderInto(w.chatId); };
+  for (const s of specs) if (s.kind === 'gap') { bailFull('jump-splice'); return; }
   const startIdx = specs.findIndex((s) => s.key === w.startKey);
   if (startIdx < 0 || n === 0) { bailFull(); return; }
   // Keep scroll-edge pagination quiet while local rows are still
@@ -746,6 +834,7 @@ function pump(w: ReplayWindowState): void {
       // stale edge spinner that got armed around the backfill (a legit
       // in-flight pagination keeps its own — the IfIdle guard).
       dropWindow();
+      noteMount(w.chatId, Number.isFinite(w.targetMounted) ? 'scrolled-to-top' : mountTargetWhy, n);
       clearEdgeLoaderIfIdle();
       scheduleSnapshotPersist();
       return;
