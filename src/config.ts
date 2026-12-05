@@ -37,34 +37,64 @@ function readCachedConfig() {
   } catch { return null; }
 }
 
+/** Fired when a background refresh brings a config that differs from the
+ *  one the app booted with, so boot-time appliers (skinning, capabilities)
+ *  can run again. Everything else reads through the getters below and sees
+ *  the new values on its next read. */
+let changedHandler: ((next: any) => void) | null = null;
+export function onConfigChanged(fn: (next: any) => void) {
+  changedHandler = fn;
+}
+
+async function fetchConfig(): Promise<any> {
+  const { fetchWithTimeout } = await import('./util/fetchWithTimeout.ts');
+  // 8s — /config is a file read on the server, should return instantly.
+  // Longer stalls mean the gateway isn't running; better to bail fast.
+  const r = await fetchWithTimeout(apiUrl('/config'), { timeoutMs: 8_000 });
+  const next = await r.json();
+  try { localStorage.setItem(CONFIG_CACHE_KEY, JSON.stringify(next)); } catch { /* private mode etc */ }
+  return next;
+}
+
+/** In flight background refresh, for tests and for callers that want the
+ *  authoritative answer (none at boot). */
+let refreshing: Promise<void> | null = null;
+export function configRefreshed(): Promise<void> { return refreshing ?? Promise.resolve(); }
+
 /**
- * Load runtime config. Cache-first: if a prior snapshot exists, the app can
- * boot from it immediately and the network result refreshes it. The network
- * fetch still gates the FIRST cold boot (no cache yet). On failure with a
- * cache present, we keep serving the cache and fire `onConfigUnreachable` so
- * the shell can offer to reconnect — boot proceeds instead of dying.
+ * Load runtime config — CACHE-FIRST. With a snapshot from an earlier launch
+ * the app boots from it at once and the network answer replaces it in the
+ * background; only the first launch ever (no snapshot) waits for the network.
+ *
+ * It used to be network-first with the cache as the failure fallback, and it
+ * was the one await in boot that waited on the network: nothing after it —
+ * the transcript, the sidebar, the New chat button — was wired until /config
+ * answered. On a phone just pulled out of a pocket that is the radio and the
+ * tailnet coming back: seconds with the app on screen and inert (field
+ * 2026-12-05; rig: /config delayed 3 s → app dead for 3 s, every other
+ * request delayed 3 s → no delay at all).
+ *
+ * A refresh that fails keeps the snapshot and fires `onConfigUnreachable`
+ * (the shell's reconnect prompt), as the blocking fetch did.
  */
 export async function loadConfig() {
-  const { fetchWithTimeout } = await import('./util/fetchWithTimeout.ts');
-  try {
-    // 8s — /config is a file read on the server, should return instantly.
-    // Longer stalls mean the gateway isn't running; better to bail fast.
-    const r = await fetchWithTimeout(apiUrl('/config'), { timeoutMs: 8_000 });
-    cfg = await r.json();
-    try { localStorage.setItem(CONFIG_CACHE_KEY, JSON.stringify(cfg)); } catch { /* private mode etc */ }
+  const cached = readCachedConfig();
+  if (!cached) {
+    // Truly cold (first launch): nothing to boot from — throws if offline.
+    cfg = await fetchConfig();
     return cfg;
-  } catch (err) {
-    const cached = readCachedConfig();
-    if (cached) {
-      cfg = cached;
-      // Notify the shell the backend is down so it can prompt a reconnect,
-      // but let boot continue from the cached snapshot.
-      try { unreachableHandler?.(err instanceof Error ? err : new Error(String(err))); } catch { /* noop */ }
-      return cfg;
-    }
-    // Truly cold (first launch offline / no cache) — can't proceed.
-    throw err;
   }
+  cfg = cached;
+  const bootedWith = JSON.stringify(cached);
+  refreshing = fetchConfig().then((next) => {
+    cfg = next;
+    if (JSON.stringify(next) !== bootedWith) {
+      try { changedHandler?.(next); } catch { /* an applier's own problem */ }
+    }
+  }).catch((err) => {
+    try { unreachableHandler?.(err instanceof Error ? err : new Error(String(err))); } catch { /* noop */ }
+  });
+  return cfg;
 }
 
 export function getConfig() {

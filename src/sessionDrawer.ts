@@ -1124,7 +1124,7 @@ async function doRefresh() {
   // 1. Render from cache if available.
   const cached = await sessionCache.getListCache();
   if (cached?.sessions?.length) {
-    cachedSessions = overlayPendingRenames(cached.sessions);
+    cachedSessions = overlayLocalActivity(overlayPendingRenames(cached.sessions));
     announceSessionsCached();
     // A renamed/re-titled session's new name may be sitting in this list
     // fetch even when the viewed id itself hasn't changed — re-sync so
@@ -1150,7 +1150,7 @@ async function doRefresh() {
     // the user renamed carries the OLD title — without the overlay it
     // repaints over the optimistic rename (title visibly reverts until
     // the post-rename refresh; field 2026-07-22).
-    cachedSessions = overlayPendingRenames(sessions);
+    cachedSessions = overlayLocalActivity(overlayPendingRenames(sessions));
     announceSessionsCached();
     // Same as the cache-render rung above: the server list is the
     // authoritative title source (session_changed / rename), so re-sync
@@ -1339,6 +1339,76 @@ async function runServerFilterReconcile(q: string) {
   } finally {
     if (filterServerAbort === ctl) filterServerAbort = null;
   }
+}
+
+// ── Local activity overlay (2026-12-05) ─────────────────────────────────
+//
+// A session's place in the list — and its "Today" bucket — comes from the
+// server list's `lastMessageAt`, in the server's order. Sending in an older
+// session changed nothing locally: the row sat where it was until the turn
+// produced a `session_changed`, the list was re-fetched and the answer came
+// back ("the turn landed, and then a couple of seconds passed before that
+// session got pulled up to Today"). New sessions already got an instant
+// pending row; existing ones got nothing.
+//
+// Now a send, an incoming reply, a message from another device or a
+// notification stamps the chat's activity time locally, and both list
+// sources (the cached list and every server answer) are overlaid with
+// max(local, server): the row moves to the top of the recency region at
+// once and a list answer that was already in flight cannot put it back.
+// Entries simply age out; they are never "confirmed" away, because a stale
+// answer can still arrive after a fresh one.
+const LOCAL_ACTIVITY_TTL_SEC = 600;
+const localActivity = new Map<string, number>();   // chat id → epoch seconds
+
+function overlayLocalActivity<T extends { id: string; lastMessageAt?: number }>(sessions: T[]): T[] {
+  if (!localActivity.size) return sessions;
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const [id, at] of localActivity) if (nowSec - at > LOCAL_ACTIVITY_TTL_SEC) localActivity.delete(id);
+  if (!localActivity.size) return sessions;
+  const bumped: T[] = [];
+  const rest: T[] = [];
+  for (const row of sessions) {
+    const at = row?.id != null ? localActivity.get(String(row.id)) : undefined;
+    if (at != null && (row.lastMessageAt || 0) < at) bumped.push({ ...row, lastMessageAt: at });
+    else rest.push(row);
+  }
+  if (!bumped.length) return sessions;
+  // Only the bumped rows move; everything else keeps the server's order
+  // (which is not guaranteed to be a pure sort on this one field). Each
+  // goes in front of the first row that is not newer than it.
+  bumped.sort((a, b) => (a.lastMessageAt || 0) - (b.lastMessageAt || 0));
+  for (const row of bumped) {
+    let i = rest.findIndex((r) => (r.lastMessageAt || 0) <= (row.lastMessageAt || 0));
+    if (i < 0) i = rest.length;
+    rest.splice(i, 0, row);
+  }
+  return rest;
+}
+
+/** Something just happened in `chatId` (the user sent, a reply or a
+ *  notification arrived): move its row to the top of the recency list now,
+ *  ahead of the server list catching up. Not for replayed events. */
+export function noteLocalActivity(chatId: string | null | undefined): void {
+  if (!chatId) return;
+  const id = String(chatId);
+  // "Now", but never older than what the list already shows as newest —
+  // a client clock running behind the server must not leave the row below
+  // sessions it has just overtaken.
+  let at = Math.floor(Date.now() / 1000);
+  for (const s of cachedSessions) if (typeof s?.lastMessageAt === 'number' && s.lastMessageAt > at) at = s.lastMessageAt;
+  if ((localActivity.get(id) || 0) >= at) return;
+  localActivity.set(id, at);
+  if (!cachedSessions.some((s: any) => String(s?.id) === id)) return;   // not listed: the pending-row path covers it
+  cachedSessions = overlayLocalActivity(cachedSessions);
+  repaintSessionsLocal();
+}
+
+// Every send path (composer, dictation, voice) announces itself here.
+if (typeof window !== 'undefined') {
+  window.addEventListener('parley:user-send', (ev) => {
+    noteLocalActivity((ev as CustomEvent<{ chatId?: string }>).detail?.chatId);
+  });
 }
 
 /** Synchronous drawer repaint from the current cache — no server round
