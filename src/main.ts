@@ -3,7 +3,7 @@
  * No logic lives here — just imports + initialization + cross-module callbacks.
  */
 
-import { loadConfig, getConfig, gwWsUrl, getAppName, applySkinning, onConfigUnreachable } from './config.ts';
+import { loadConfig, getConfig, gwWsUrl, getAppName, applySkinning, onConfigUnreachable, onConfigChanged } from './config.ts';
 import { applyCapabilitiesAtBoot } from './capabilities.ts';
 import { log, diag, setDebugElement } from './util/log.ts';
 import { apiUrl, isLocalShell } from './apiBase.ts';
@@ -610,6 +610,10 @@ async function boot() {
   // throws on a truly cold first-launch-offline, where we show the prompt
   // over a bare shell.
   if (isLocalShell()) onConfigUnreachable(() => showReconnectModal());
+  // loadConfig() boots from the cached snapshot and refreshes in the
+  // background; if the fresh one differs (renamed app, new agent
+  // capabilities), re-run the two things boot applies once.
+  onConfigChanged(() => { applyCapabilitiesAtBoot(); applySkinning(); });
   try {
     await loadConfig();
   } catch (e: any) {
@@ -2141,11 +2145,15 @@ async function boot() {
       }
     },
     onDelta: handlers.handleReplyDelta,
-    onFinal: handlers.handleReplyFinal,
+    // Each of these also stamps the chat's activity locally so its sidebar
+    // row moves up at once (sessionDrawer "Local activity overlay") — live
+    // events only: a replayed one is history, and an interim send is a
+    // progress note, not the reply.
+    onFinal: (e: any) => { if (!e?.isReplay && !e?.interim) sessionDrawer.noteLocalActivity(e?.conversation); return handlers.handleReplyFinal(e); },
     onToolEvent: handlers.handleToolEvent,
     onActivity: handlers.handleActivity,
-    onNotification: handleNotification,
-    onUserMessage: handleUserMessage,
+    onNotification: (e: any) => { if (!e?.isReplay) sessionDrawer.noteLocalActivity(e?.chatId); return handleNotification(e); },
+    onUserMessage: (e: any) => { if (!e?.isReplay) sessionDrawer.noteLocalActivity(e?.conversation); return handleUserMessage(e); },
     onSessionChanged: () => {
       // Adapter has already updated its local state (IDB title etc).
       // Re-render the drawer so the new title surfaces immediately
