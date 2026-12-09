@@ -53,6 +53,25 @@ final class AudioSessionController {
         return [.allowBluetoothA2DP, .mixWithOthers]
     }
 
+    /// The meeting recorder's session options (NativeRecorder configures the
+    /// session itself, synchronously — see its header, 2026-12-09).
+    ///  - NOT `.mixWithOthers`: iOS refuses to start a mixable recording
+    ///    from the background, which is exactly when a recorder has to
+    ///    restart its engine (route change, interruption) — both lost
+    ///    meetings of 2026-12-09 stayed dead until the app was opened.
+    ///  - NOT `.allowBluetooth` (HFP input): a meeting is recorded with the
+    ///    phone's microphone; a headset connecting must not move it.
+    ///  - A2DP output stays allowed so playback routes are left alone.
+    static let captureOptions: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothA2DP]
+
+    /// Record what the app wants WITHOUT touching the session: during a
+    /// capture the recorder owns the session; AppDelegate only needs to
+    /// know not to re-assert `.playback` under it.
+    func noteCapture(active: Bool) {
+        let apply = { self.desiredCategory = active ? .playAndRecord : .playback }
+        if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
+    }
+
     /// Switch to `.playAndRecord` for an active capture (call/dictate/listen).
     /// Idempotent — a no-op if already record-capable.
     func beginCapture() {

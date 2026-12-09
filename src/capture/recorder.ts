@@ -27,6 +27,7 @@ import * as settings from '../settings.ts';
 import { selectEngineKind, type CaptureEngine, type EngineState, type EngineStateDetail } from './engine.ts';
 import { createWebEngine, type WebSegmentSink } from './engines/web.ts';
 import { createNativeEngine, resolveNativePlugin } from './engines/native.ts';
+import { setFeedbackMuted } from '../audio/shared/feedback.ts';
 
 export interface CaptureUiState {
   active: boolean;
@@ -133,6 +134,10 @@ if (typeof window !== 'undefined') {
 }
 
 function emit(): void {
+  // While the native recorder owns the microphone the page plays nothing
+  // (feedback.ts setFeedbackMuted): emit() runs on every state change, so
+  // this follows start, stop and every failure path without a second list.
+  try { setFeedbackMuted('native-recording', !!state.active && engine?.kind === 'native'); } catch { /* audio module not loaded (tests) */ }
   try {
     window.dispatchEvent(new CustomEvent('parley:capture-state', { detail: { ...state } }));
   } catch { /* non-browser */ }
@@ -336,6 +341,8 @@ function healthSnapshot(): Record<string, unknown> {
 async function pingHealth(): Promise<void> {
   const id = state.captureId;
   if (!id || !state.registered) return;
+  // The native engine's counters and reasons live in Swift: read them now.
+  try { await engine?.refresh?.(); } catch { /* report what we have */ }
   try {
     await fetch(apiUrl(`/api/parley/captures/${id}/health`), {
       method: 'POST',

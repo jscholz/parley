@@ -35,6 +35,7 @@ export {
   handleCapturePatch,
   handleCaptureMark,
   handleCaptureHealth,
+  handleCaptureJournal,
   handleCaptureList,
   handleCaptureGet,
   handleCaptureTranscript,

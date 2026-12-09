@@ -460,6 +460,17 @@ async function getPlayer(name: ChimeName): Promise<HTMLAudioElement> {
  * changes — that was the v0.446-and-prior bug where some chimes routed
  * to phone and others to BT.
  */
+/** Reasons the page must stay silent. While the NATIVE recorder holds the
+ *  microphone, a sound played by the page goes through WebKit's own audio
+ *  session handling, which can replace or interrupt the app's record
+ *  session — and a meeting recording is worth more than a chime
+ *  (2026-12-09). Set by capture/recorder.ts. */
+const feedbackMutes = new Set<string>();
+export function setFeedbackMuted(reason: string, muted: boolean): void {
+  if (muted) feedbackMutes.add(reason); else feedbackMutes.delete(reason);
+}
+export function feedbackMuted(): boolean { return feedbackMutes.size > 0; }
+
 export function playFeedback(name: ChimeName): void {
   // Test instrumentation hook — Playwright smokes use this to assert
   // chime invariants ("'send' fires exactly once per assistant turn", etc.)
@@ -470,6 +481,10 @@ export function playFeedback(name: ChimeName): void {
     if (Array.isArray(log)) log.push({ type: name, t: Date.now() });
   } catch { /* best-effort */ }
 
+  if (feedbackMutes.size > 0) {
+    diag(`[feedback] ${name} suppressed (${[...feedbackMutes].join(', ')})`);
+    return;
+  }
   const volume = settings.get().audioFeedbackVolume ?? 0.5;
   if (volume <= 0) {
     // Volume slider zeroed — log the suppression so a "no chime fired"

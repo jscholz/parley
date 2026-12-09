@@ -97,6 +97,13 @@ public class ParleyRecorderPlugin: CAPPlugin, CAPBridgedPlugin, NativeRecorderDe
             "session_category": s.sessionCategory,
             "input_route": s.route,
             "app_state": appStateName(),
+            // 2026-12-09: how often and for how long the microphone was
+            // lost, the last OS error, and the recorder's own journal.
+            "interruptions": s.interruptions,
+            "lost_ms": s.lostMs,
+            "reacquire_attempts": s.reacquireAttempts,
+            "recorder_app_state": s.appState,
+            "journal": s.journal,
             // The upload lane as the plugin sees it (files on disk, due,
             // parked, in flight, last status/error) — rides the health ping.
             "upload": SegmentUploader.shared.diagnostics(),
@@ -107,6 +114,8 @@ public class ParleyRecorderPlugin: CAPPlugin, CAPBridgedPlugin, NativeRecorderDe
         if let v = s.lastBufferAgeMs { out["lastBufferAgeMs"] = v }
         if let v = s.mime { out["mime"] = v }
         if let v = s.reason { out["reason"] = v }
+        if let v = s.interruptedForMs { out["interrupted_for_ms"] = v }
+        if let v = s.lastError { out["last_error"] = v }
         call.resolve(out)
     }
 
@@ -140,6 +149,10 @@ public class ParleyRecorderPlugin: CAPPlugin, CAPBridgedPlugin, NativeRecorderDe
 
     func recorder(_ r: NativeRecorder, audioBuffers count: Int) {
         notifyListeners("audio", data: ["buffers": count])
+    }
+
+    func recorder(_ r: NativeRecorder, journal line: String) {
+        notifyListeners("journal", data: ["line": line])
     }
 
     // MARK: - SegmentUploaderDelegate → events

@@ -969,6 +969,9 @@ export interface CaptureHealth {
   /** The engine's own upload lane, as the client sees it: failures,
    *  last status/error, files on disk. Free-form, audited verbatim. */
   upload?: Record<string, unknown> | null;
+  /** The native recorder's own report: reason, interruptions, lost_ms,
+   *  last_error, session category, route, app state. Audited verbatim. */
+  native?: Record<string, unknown> | null;
   /** MediaRecorder.state as the client sees it. */
   recorder_state?: string;
   /** Mic track: a muted or ended track is the smoking gun for
@@ -1004,6 +1007,8 @@ function healthSignature(h: CaptureHealth): string {
     // An upload failure's status/error changing is worth a line.
     String(u.last_status ?? ''), String(u.last_error ?? '').slice(0, 80), String(u.failed ?? 0),
     String(h.track_muted), String(h.track_enabled),
+    // The native recorder's reason / interruption count changing is the story.
+    String((h.native as any)?.reason ?? ''), String((h.native as any)?.interruptions ?? ''), String((h.native as any)?.app_state ?? ''),
     // Not the count — just whether audio is flowing at all.
     (h.chunks ?? 0) > 0 ? 'chunks' : 'no-chunks',
     // Page visibility + keepalive (2026-10-21): the "hidden, keepalive
@@ -1047,6 +1052,7 @@ export async function recordHealth(id: string, health: CaptureHealth): Promise<v
         build: health.build ?? null,
         visibility: health.visibility ?? null, keepalive: health.keepalive ?? null,
         upload: health.upload ?? null,
+        native: health.native ?? null,
       },
     });
   }
@@ -1136,6 +1142,69 @@ export function endedAtFor(
     return Math.min(now, m.started_at + lastT0 + SEGMENT_MS);
   }
   return now;
+}
+
+/** Where a capture has NO audio (2026-12-09).
+ *
+ *  Two meetings that day came back as a 39:21 recording holding 19 minutes
+ *  of audio and a 1 h 47 breakfast holding 10 seconds, and nothing in the
+ *  pipeline noticed: the duration is wall clock, the transcript is whatever
+ *  arrived, and the first person to see the hole was the agent reading the
+ *  text. The segment ledger already knows — each segment carries its
+ *  capture-relative start and can hold at most one segment length — so
+ *  every stretch longer than that with no segment in it is missing audio.
+ *
+ *  An estimate, and deliberately a floor: a segment sealed early by an
+ *  interruption is counted as if it were full, so "missing" is AT LEAST
+ *  this much. A deliberate pause shows up here too; the wording downstream
+ *  says "no audio", not "lost". */
+export interface CaptureCoverage {
+  wall_ms: number;
+  missing_ms: number;
+  gaps: Array<{ from_ms: number; to_ms: number }>;
+}
+export function captureCoverage(
+  m: Pick<CaptureManifest, 'started_at' | 'ended_at' | 'segments'>, now: number = Date.now(),
+): CaptureCoverage {
+  const SEGMENT_MS = 45_000;
+  const SLACK_MS = 10_000;
+  const wall = Math.max(0, (m.ended_at ?? now) - m.started_at);
+  const segs = [...m.segments].sort((a, b) => a.t0_ms - b.t0_ms);
+  const gaps: Array<{ from_ms: number; to_ms: number }> = [];
+  let covered = 0;   // the latest instant a segment so far could reach
+  for (const seg of segs) {
+    if (seg.t0_ms - covered > SLACK_MS) gaps.push({ from_ms: covered, to_ms: seg.t0_ms });
+    covered = Math.max(covered, seg.t0_ms + SEGMENT_MS);
+  }
+  if (wall - covered > SLACK_MS) gaps.push({ from_ms: Math.min(covered, wall), to_ms: wall });
+  return { wall_ms: wall, missing_ms: gaps.reduce((a, g) => a + (g.to_ms - g.from_ms), 0), gaps };
+}
+
+function journalPath(id: string): string { return path.join(captureDir(id), 'journal.log'); }
+
+/** The native recorder's own journal (POST …/journal, from Swift, not from
+ *  the page): one line per transition with the reason, the OS error, the
+ *  audio session category, the route and foreground/background. Appended
+ *  verbatim to captures/<id>/journal.log; the lines that change the story
+ *  (microphone lost, back, start failed, the user was notified) also go to
+ *  the audit trail so `audit.log` reads as a timeline with causes. */
+export async function recordJournal(id: string, lines: string[]): Promise<number> {
+  const m = await readManifest(id);           // 404s for an unknown id
+  const clean = lines.filter((l) => typeof l === 'string' && l.trim()).map((l) => l.slice(0, 600).replace(/[\r\n]+/g, ' ')).slice(0, 400);
+  if (!clean.length) return 0;
+  await fs.mkdir(captureDir(id), { recursive: true });
+  await fs.appendFile(journalPath(id), clean.join('\n') + '\n');
+  for (const line of clean) {
+    const key = /INTERRUPTED|RESUMED|start FAILED|re-acquire failed|notification|running out|stopped /.exec(line);
+    if (!key) continue;
+    const body = line.replace(/^\S+\s+/, '');   // drop the wall-clock stamp, the audit row has its own
+    void audit(m, 'recorder', { actor: { source: 'cap-recorder' }, reason: body.slice(0, 300) });
+  }
+  return clean.length;
+}
+
+export async function readJournal(id: string): Promise<string[]> {
+  try { return (await fs.readFile(journalPath(id), 'utf8')).split('\n').filter(Boolean); } catch { return []; }
 }
 
 /** Pipeline bookkeeping stamps (diarized_at / ingested_at) — locked
@@ -1696,8 +1765,23 @@ export async function handleCaptureHealth(
       build: body.build ?? null,
       visibility: body.visibility ?? null, keepalive: body.keepalive ?? null,
       upload: body.upload && typeof body.upload === 'object' ? body.upload : null,
+      // The native recorder's own state (2026-12-09): why it is interrupted,
+      // how often, for how long, the OS error, category, route, app state.
+      native: body.native && typeof body.native === 'object' ? body.native : null,
     });
     sendJson(res, 200, { ok: true });
+  } catch (err) { sendError(res, err); }
+}
+
+/** POST /api/parley/captures/{id}/journal — {lines: string[]} from the
+ *  native recorder. Never fails a recording: errors answer quietly. */
+export async function handleCaptureJournal(
+  req: IncomingMessage, res: ServerResponse, id: string,
+): Promise<void> {
+  try {
+    const body = await readJson(req);
+    const n = await recordJournal(id, Array.isArray(body.lines) ? body.lines : []);
+    sendJson(res, 200, { ok: true, lines: n });
   } catch (err) { sendError(res, err); }
 }
 
