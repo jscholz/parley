@@ -123,3 +123,30 @@ test('a plugin that refuses to start rejects without claiming recording', async 
   await assert.rejects(eng.start({ captureId: 'cap_1', segmentMs: 45_000, startedAt: 0, handlers }));
   assert.deepEqual(events, []);
 });
+
+test('health() carries the recorder\'s own account of an interruption as one `native` object', async () => {
+  // 2026-12-09: the reason, the OS error, the category and the route were
+  // flat extras the server's whitelist dropped; two lost meetings could
+  // not say why the microphone went away.
+  const plugin = fakePlugin();
+  const full = await plugin.status();
+  plugin.status = async () => ({
+    ...full, state: 'interrupted' as EngineState, reason: 'iOS audio interruption reason=1',
+    interruptions: 2, lost_ms: 61_000, interrupted_for_ms: 9_000, reacquire_attempts: 3,
+    last_error: "The operation couldn’t be completed. [NSOSStatusErrorDomain 561145187 '!rec']",
+    session_category: 'AVAudioSessionCategoryPlayAndRecord', input_route: '', recorder_app_state: 'background',
+    journal: ['a', 'b'],
+  } as any);
+  const eng = createNativeEngine(plugin);
+  const { handlers } = handlersRecorder();
+  await eng.start({ captureId: 'cap_1', segmentMs: 45_000, startedAt: 0, handlers });
+  plugin.emit('state', { state: 'interrupted', reason: 'iOS audio interruption reason=1' });
+  await eng.refresh!();
+  const h: any = eng.health();
+  assert.equal(h.engine_state, 'interrupted');
+  assert.deepEqual(h.native, {
+    reason: 'iOS audio interruption reason=1', interruptions: 2, lost_ms: 61_000, interrupted_for_ms: 9_000,
+    reacquire_attempts: 3, last_error: "The operation couldn’t be completed. [NSOSStatusErrorDomain 561145187 '!rec']",
+    session_category: 'AVAudioSessionCategoryPlayAndRecord', input_route: '', app_state: 'background', journal: ['a', 'b'],
+  });
+});

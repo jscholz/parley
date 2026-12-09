@@ -1302,6 +1302,13 @@ const requestHandler: http.RequestListener = async (req, res) => {
     if (capHealth) {
       return parley.handleCaptureHealth(req, res, capHealth[1]);
     }
+    // The native recorder's journal (2026-12-09): why the microphone was
+    // lost and when it came back, straight from Swift.
+    const capJournal = req.method === 'POST'
+      && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/journal$/);
+    if (capJournal) {
+      return parley.handleCaptureJournal(req, res, capJournal[1]);
+    }
     const capStop = req.method === 'POST'
       && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/stop$/);
     if (capStop) {

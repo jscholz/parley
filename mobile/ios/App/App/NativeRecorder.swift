@@ -1,6 +1,8 @@
 import Foundation
 import AVFoundation
 import CryptoKit
+import UIKit
+import UserNotifications
 
 /// The native meeting recorder (2026-11-16, after the LocalGlobe loss).
 ///
@@ -20,6 +22,33 @@ import CryptoKit
 /// retrying every three seconds until the mic is back or the user stops.
 /// Every entry into `.interrupted` therefore has an owner that leaves it.
 ///
+/// 2026-12-09 — two meetings lost again (19:04 of 39:21 recorded; 4 s of a
+/// breakfast) and the trail could not even say why. What was wrong here:
+///
+///  1. The session was MIXABLE (`.mixWithOthers`). iOS does not let an app
+///     start a mixable recording from the background, so once anything
+///     stopped the engine with the phone locked, every restart failed until
+///     the app was opened again. Both losses end exactly when he picked the
+///     phone up. Capture now takes a NON-mixable `.playAndRecord` session,
+///     the kind iOS lets a recording app re-activate after an interruption.
+///  2. The category flip was dispatched to the main thread ASYNC while the
+///     engine was created on this queue — against whatever category was live
+///     at that instant, with the flip (a route change) landing afterwards.
+///     The session is now configured synchronously, before the engine.
+///  3. The session allowed Bluetooth HFP input, so a headset or glasses
+///     connecting mid-meeting moved the microphone (a route change that
+///     restarts the engine — see 1). A meeting is recorded with the phone's
+///     own microphone; HFP is no longer offered.
+///  4. Recovery only ever called `setActive(true)`: if anything had changed
+///     the category (WKWebView does when the page plays audio) there was no
+///     input to start and nothing put the category back.
+///  5. The watchdog ignored an engine that never delivered a first buffer.
+///  6. Nobody was told. A recording that cannot get the microphone back in
+///     15 s now posts a local "Recording paused" notification, and every
+///     transition is written to a journal (file + status + server) with the
+///     reason, the OS error code, the session category, the route and
+///     whether the app was in the background.
+///
 /// State is reported to a delegate (the Capacitor plugin forwards it to JS
 /// as events). The JS side never changes recorder state except through
 /// start/stop/pause/resume/cancel.
@@ -28,6 +57,7 @@ protocol NativeRecorderDelegate: AnyObject {
     func recorder(_ r: NativeRecorder, didChange state: NativeRecorder.State, reason: String?)
     func recorder(_ r: NativeRecorder, didSeal segment: NativeRecorder.SealedSegment)
     func recorder(_ r: NativeRecorder, audioBuffers count: Int)
+    func recorder(_ r: NativeRecorder, journal line: String)
 }
 
 final class NativeRecorder {
@@ -55,6 +85,15 @@ final class NativeRecorder {
         var reason: String?
         var sessionCategory: String
         var route: String
+        /// Times the microphone was lost, total time without it, and how
+        /// long the current loss has lasted (nil while recording).
+        var interruptions: Int
+        var lostMs: Int64
+        var interruptedForMs: Int64?
+        var reacquireAttempts: Int
+        var lastError: String?
+        var appState: String
+        var journal: [String]
     }
 
     weak var delegate: NativeRecorderDelegate?
@@ -87,6 +126,21 @@ final class NativeRecorder {
     private var watchdog: DispatchSourceTimer?
     private var reacquire: DispatchSourceTimer?
     private var observersInstalled = false
+
+    // Interruption accounting + evidence (2026-12-09).
+    private var interruptions = 0
+    private var lostMs: Int64 = 0
+    private var interruptedAt: Date?
+    private var reacquireAttempts = 0
+    private var lastError: String?
+    private var appState = "active"
+    private var journalLines: [String] = []
+    private var journalURL: URL?
+    private var pausedNotice: DispatchWorkItem?
+    private var pausedNoticeShown = false
+    /// Background-task id; touched on the main thread only.
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
+    static let pausedNotificationId = "parley.recorder.paused"
 
     /// Read without the queue on purpose: AppDelegate asks from audio
     /// session notification handlers, which may run while the recorder
@@ -123,14 +177,36 @@ final class NativeRecorder {
             self.buffers = 0
             self.sealedCount = 0
             self.lastBufferAt = nil
-            try FileManager.default.createDirectory(at: NativeRecorder.captureDir(captureId), withIntermediateDirectories: true)
-            AudioSessionController.shared.beginCapture()
-            installObservers()
-            try startEngineLocked()
-            try openSegmentLocked()
+            self.interruptions = 0
+            self.lostMs = 0
+            self.interruptedAt = nil
+            self.reacquireAttempts = 0
+            self.lastError = nil
+            self.appState = "active"          // start() is a tap: the app is in front
+            self.journalLines = []
+            self.pausedNoticeShown = false
+            let dir = NativeRecorder.captureDir(captureId)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            self.journalURL = dir.appendingPathComponent("journal.log")
+            do {
+                // The session FIRST, synchronously, on this queue: the engine
+                // below must be built against the record session, not against
+                // whatever was live while a flip sat in the main queue.
+                try configureSessionLocked()
+                installObservers()
+                try startEngineLocked()
+                try openSegmentLocked()
+            } catch {
+                journalLocked("start FAILED: \(NativeRecorder.describe(error))")
+                stopEngineLocked()
+                removeObservers()
+                AudioSessionController.shared.endCapture()
+                self.captureId = nil
+                throw error
+            }
             startWatchdogLocked()
             setStateLocked(.recording, reason: nil)
-            NSLog("[Parley] recorder started capture=\(captureId) rate=\(sampleRate) ch=\(channels)")
+            journalLocked("started rate=\(Int(sampleRate)) ch=\(channels)")
         }
     }
 
@@ -138,6 +214,8 @@ final class NativeRecorder {
     func stop() -> Int {
         return queue.sync {
             guard state != .stopped else { return sealedCount }
+            if let since = interruptedAt { lostMs += Int64(Date().timeIntervalSince(since) * 1000); interruptedAt = nil }
+            journalLocked("stopped sealed=\(sealedCount + (fileFrames > 0 ? 1 : 0)) interruptions=\(interruptions) lost_ms=\(lostMs)")
             sealSegmentLocked()
             tearDownLocked()
             setStateLocked(.stopped, reason: "stopped")
@@ -183,14 +261,37 @@ final class NativeRecorder {
                 state: state, captureId: captureId, buffers: buffers,
                 lastBufferAgeMs: lastBufferAt.map { Int64(Date().timeIntervalSince($0) * 1000) },
                 sealed: sealedCount, mime: captureId == nil ? nil : "audio/mp4", reason: reason,
-                sessionCategory: session.category.rawValue, route: route
+                sessionCategory: session.category.rawValue, route: route,
+                interruptions: interruptions,
+                lostMs: lostMs + (interruptedAt.map { Int64(Date().timeIntervalSince($0) * 1000) } ?? 0),
+                interruptedForMs: interruptedAt.map { Int64(Date().timeIntervalSince($0) * 1000) },
+                reacquireAttempts: reacquireAttempts, lastError: lastError, appState: appState,
+                journal: Array(journalLines.suffix(14))
             )
         }
     }
 
     // MARK: - Engine (queue-locked)
 
+    /// Put the shared session into the capture configuration and activate
+    /// it — synchronously, here. Non-mixable on purpose (see the header):
+    /// it is what lets iOS hand the microphone back in the background.
+    private func configureSessionLocked() throws {
+        let session = AVAudioSession.sharedInstance()
+        AudioSessionController.shared.noteCapture(active: true)
+        let want = AudioSessionController.captureOptions
+        if session.category != .playAndRecord || session.categoryOptions != want {
+            try session.setCategory(.playAndRecord, mode: .default, options: want)
+        }
+        try session.setActive(true)
+    }
+
     private func startEngineLocked() throws {
+        let session = AVAudioSession.sharedInstance()
+        guard session.category == .playAndRecord || session.category == .record else {
+            throw RecorderError.notRecordCategory(session.category.rawValue)
+        }
+        guard session.isInputAvailable else { throw RecorderError.noInput }
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -202,8 +303,14 @@ final class NativeRecorder {
             self?.handleBuffer(buffer)
         }
         engine.prepare()
-        try engine.start()
+        do { try engine.start() } catch {
+            input.removeTap(onBus: 0)
+            throw error
+        }
         self.engine = engine
+        // The watchdog measures from HERE: an engine that starts and never
+        // delivers a buffer is as dead as one that stopped.
+        lastBufferAt = Date()
     }
 
     private func stopEngineLocked() {
@@ -218,9 +325,12 @@ final class NativeRecorder {
         stopEngineLocked()
         stopWatchdogLocked()
         stopReacquireLocked()
+        cancelPausedNoticeLocked(resumed: false)
+        endBackgroundTask()
         removeObservers()
         AudioSessionController.shared.endCapture()
         captureId = nil
+        journalURL = nil
     }
 
     /// The tap: write the buffer into the open segment file, rotate when
@@ -243,7 +353,7 @@ final class NativeRecorder {
                 try f.write(from: buffer)
                 wrote = true
             } catch {
-                NSLog("[Parley] recorder write failed: \(error.localizedDescription)")
+                lastError = NativeRecorder.describe(error)
                 handleInterruptionLocked(reason: "write failed")
                 return
             }
@@ -255,7 +365,7 @@ final class NativeRecorder {
             if fileFrames >= segmentFrames {
                 sealSegmentLocked()
                 do { try openSegmentLocked() } catch {
-                    NSLog("[Parley] recorder could not open next segment: \(error.localizedDescription)")
+                    lastError = NativeRecorder.describe(error)
                     handleInterruptionLocked(reason: "segment open failed")
                 }
             }
@@ -331,7 +441,20 @@ final class NativeRecorder {
         guard state == .recording || state == .interrupted else { return }
         sealSegmentLocked()
         stopEngineLocked()
-        if state != .interrupted { setStateLocked(.interrupted, reason: reason) }
+        if state != .interrupted {
+            interruptions += 1
+            interruptedAt = Date()
+            reacquireAttempts = 0
+            setStateLocked(.interrupted, reason: reason)
+            journalLocked("INTERRUPTED: \(reason)\(lastError.map { " (\($0))" } ?? "")")
+            // In the background an app that is not doing audio is suspended
+            // within seconds. Ask for the time iOS will give (about 30 s) so
+            // the retry loop below runs, and tell the user if it runs out.
+            beginBackgroundTask()
+            schedulePausedNoticeLocked()
+        } else {
+            journalLocked("still interrupted: \(reason)")
+        }
         startReacquireLocked()
     }
 
@@ -341,7 +464,7 @@ final class NativeRecorder {
         stopReacquireLocked()
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 1.0, repeating: 3.0)
-        t.setEventHandler { [weak self] in self?.tryReacquireLocked() }
+        t.setEventHandler { [weak self] in self?.tryReacquireLocked(why: "retry") }
         t.resume()
         reacquire = t
     }
@@ -351,20 +474,148 @@ final class NativeRecorder {
         reacquire = nil
     }
 
-    private func tryReacquireLocked() {
+    private func tryReacquireLocked(why: String) {
         guard state == .interrupted else { stopReacquireLocked(); return }
+        reacquireAttempts += 1
         do {
-            try AVAudioSession.sharedInstance().setActive(true)
+            // The whole configuration, not just setActive: whoever took the
+            // microphone may have changed the category too.
+            try configureSessionLocked()
             try startEngineLocked()
             try openSegmentLocked()
             stopReacquireLocked()
-            lastBufferAt = Date()
+            let lost = interruptedAt.map { Int64(Date().timeIntervalSince($0) * 1000) } ?? 0
+            lostMs += lost
+            interruptedAt = nil
+            lastError = nil
             setStateLocked(.recording, reason: "mic re-acquired")
-            NSLog("[Parley] recorder re-acquired the mic")
+            journalLocked("RESUMED after \(lost) ms (\(why), attempt \(reacquireAttempts))")
+            cancelPausedNoticeLocked(resumed: true, lostThisTimeMs: lost)
+            endBackgroundTask()
         } catch {
-            NSLog("[Parley] recorder re-acquire failed (retrying): \(error.localizedDescription)")
+            let desc = NativeRecorder.describe(error)
+            // Every attempt is counted; the journal gets the first, every
+            // change of error, and one line a minute after that.
+            if desc != lastError || reacquireAttempts == 1 || reacquireAttempts % 20 == 0 {
+                journalLocked("re-acquire failed (\(why), attempt \(reacquireAttempts)): \(desc)")
+            }
+            lastError = desc
             stopEngineLocked()
         }
+    }
+
+    // MARK: - Staying alive + telling the user (2026-12-09)
+
+    private func beginBackgroundTask() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.bgTask == .invalid else { return }
+            self.bgTask = UIApplication.shared.beginBackgroundTask(withName: "parley-recorder-reacquire") { [weak self] in
+                // iOS is about to suspend us with the microphone still gone.
+                guard let self = self else { return }
+                let id = self.bgTask
+                self.bgTask = .invalid
+                self.queue.async {
+                    self.journalLocked("background time is running out — still interrupted")
+                    self.postPausedNoticeLocked()
+                }
+                // Give the notification request a moment to be handed over.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
+                }
+            }
+        }
+    }
+
+    private func endBackgroundTask() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.bgTask != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(self.bgTask)
+            self.bgTask = .invalid
+        }
+    }
+
+    /// A recording that has been without the microphone for 15 s says so,
+    /// out loud, on the lock screen — not an hour later in a transcript.
+    private func schedulePausedNoticeLocked() {
+        pausedNotice?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.postPausedNoticeLocked() }
+        pausedNotice = work
+        queue.asyncAfter(deadline: .now() + 15.0, execute: work)
+    }
+
+    private func postPausedNoticeLocked() {
+        guard state == .interrupted, !pausedNoticeShown else { return }
+        pausedNoticeShown = true
+        let content = UNMutableNotificationContent()
+        content.title = "Recording paused"
+        content.body = "Parley lost the microphone (\(reason ?? "unknown reason")). Open Parley to resume."
+        content.sound = .default
+        if #available(iOS 15.0, *) { content.interruptionLevel = .timeSensitive }
+        let req = UNNotificationRequest(identifier: NativeRecorder.pausedNotificationId, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req) { err in
+            if let err = err { NSLog("[Parley] recorder: could not post the paused notification: \(err.localizedDescription)") }
+        }
+        journalLocked("posted the 'Recording paused' notification")
+    }
+
+    private func cancelPausedNoticeLocked(resumed: Bool, lostThisTimeMs: Int64 = 0) {
+        pausedNotice?.cancel()
+        pausedNotice = nil
+        guard pausedNoticeShown else { return }
+        pausedNoticeShown = false
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: [NativeRecorder.pausedNotificationId])
+        guard resumed else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Recording resumed"
+        let secs = Int(lostThisTimeMs / 1000)
+        content.body = secs >= 60 ? "\(secs / 60) min \(secs % 60) s were not recorded." : "\(secs) s were not recorded."
+        if #available(iOS 15.0, *) { content.interruptionLevel = .passive }
+        center.add(UNNotificationRequest(identifier: NativeRecorder.pausedNotificationId + ".resumed", content: content, trigger: nil), withCompletionHandler: nil)
+    }
+
+    // MARK: - Journal
+
+    /// One line per transition: wall clock, offset into the recording, what
+    /// happened, and the state of the things that decide whether iOS lets
+    /// us record (category, options, route, foreground/background).
+    private func journalLocked(_ message: String) {
+        let now = Date()
+        let rel = startedAtMs > 0 ? Int64(now.timeIntervalSince1970 * 1000) - startedAtMs : 0
+        let session = AVAudioSession.sharedInstance()
+        let ins = session.currentRoute.inputs.map { $0.portType.rawValue }.joined(separator: ",")
+        let outs = session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+        let line = "\(NativeRecorder.isoFormatter.string(from: now)) +\(rel)ms \(message) | cat=\(session.category.rawValue) opts=\(session.categoryOptions.rawValue) in=\(ins.isEmpty ? "none" : ins) out=\(outs.isEmpty ? "none" : outs) app=\(appState)"
+        NSLog("[Parley] recorder: \(line)")
+        journalLines.append(line)
+        if journalLines.count > 80 { journalLines.removeFirst(journalLines.count - 80) }
+        if let url = journalURL, let data = (line + "\n").data(using: .utf8) {
+            if let h = try? FileHandle(forWritingTo: url) {
+                h.seekToEndOfFile(); h.write(data); try? h.close()
+            } else {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+        delegate?.recorder(self, journal: line)
+        if let id = captureId { SegmentUploader.shared.reportJournal(captureId: id, uploadBase: uploadBase, line: line) }
+    }
+
+    static let isoFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    /// "message [domain code 'four']" — the OSStatus four-character code is
+    /// what distinguishes "not allowed from the background" from "no input".
+    static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        let code = ns.code
+        var four = ""
+        let u = UInt32(truncatingIfNeeded: code)
+        let bytes = [UInt8(u >> 24 & 0xff), UInt8(u >> 16 & 0xff), UInt8(u >> 8 & 0xff), UInt8(u & 0xff)]
+        if bytes.allSatisfy({ $0 >= 0x20 && $0 < 0x7f }) { four = " '" + String(bytes: bytes, encoding: .ascii)! + "'" }
+        return "\(ns.localizedDescription) [\(ns.domain) \(code)\(four)]"
     }
 
     /// No input buffer for 5 s while "recording" = the engine is dead in a
@@ -376,8 +627,7 @@ final class NativeRecorder {
         t.setEventHandler { [weak self] in
             guard let self = self, self.state == .recording, let last = self.lastBufferAt else { return }
             if Date().timeIntervalSince(last) > 5.0 {
-                NSLog("[Parley] recorder watchdog: no audio for 5s — recovering")
-                self.handleInterruptionLocked(reason: "no audio buffers")
+                self.handleInterruptionLocked(reason: "no audio buffers for 5 s")
             }
         }
         t.resume()
@@ -399,6 +649,12 @@ final class NativeRecorder {
                        name: .AVAudioEngineConfigurationChange, object: nil)
         nc.addObserver(self, selector: #selector(onMediaServicesReset(_:)),
                        name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onRouteChange(_:)),
+                       name: AVAudioSession.routeChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onAppState(_:)), name: UIApplication.didBecomeActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onAppState(_:)), name: UIApplication.willResignActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onAppState(_:)), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onAppState(_:)), name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
     private func removeObservers() {
@@ -411,14 +667,17 @@ final class NativeRecorder {
         guard let info = notif.userInfo,
               let typeRaw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+        let why = (info[AVAudioSessionInterruptionReasonKey] as? UInt).map { " reason=\($0)" } ?? ""
+        let optsRaw = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+        let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optsRaw).contains(.shouldResume)
         queue.async { [self] in
             switch type {
             case .began:
-                NSLog("[Parley] recorder: audio interruption began")
-                handleInterruptionLocked(reason: "audio interruption")
+                handleInterruptionLocked(reason: "iOS audio interruption\(why)")
             case .ended:
-                NSLog("[Parley] recorder: audio interruption ended")
-                if state == .interrupted { tryReacquireLocked() }
+                journalLocked("iOS audio interruption ended (shouldResume=\(shouldResume))")
+                // Resume whether or not iOS suggests it: this is a recorder.
+                if state == .interrupted { tryReacquireLocked(why: "interruption ended") }
             @unknown default:
                 break
             }
@@ -429,17 +688,70 @@ final class NativeRecorder {
         guard let engine = engine, (notif.object as? AVAudioEngine) === engine else { return }
         queue.async { [self] in
             guard state == .recording else { return }
-            NSLog("[Parley] recorder: engine configuration changed (route) — restarting in place")
-            handleInterruptionLocked(reason: "route changed")
-            tryReacquireLocked()
+            handleInterruptionLocked(reason: "audio route/format changed")
+            tryReacquireLocked(why: "route change")
+        }
+    }
+
+    /// The session's own account of a route change. The engine notification
+    /// above does the restarting; this one is the evidence (who, why), and
+    /// it catches the one change the engine may not report: somebody else
+    /// in this process — WKWebView, when the page plays a sound — replacing
+    /// the record category.
+    @objc private func onRouteChange(_ notif: Notification) {
+        let raw = (notif.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
+        queue.async { [self] in
+            guard state == .recording || state == .interrupted else { return }
+            let category = AVAudioSession.sharedInstance().category
+            let recordCapable = category == .playAndRecord || category == .record
+            // Our own setCategory echoes back as categoryChange on every
+            // retry: only worth a line when the category is no longer ours.
+            if raw != AVAudioSession.RouteChangeReason.categoryChange.rawValue || !recordCapable {
+                journalLocked("route change reason=\(NativeRecorder.routeReason(raw))")
+            }
+            if state == .recording, !recordCapable {
+                handleInterruptionLocked(reason: "the audio session category was changed to \(category.rawValue)")
+                tryReacquireLocked(why: "category taken")
+            }
+        }
+    }
+
+    @objc private func onAppState(_ notif: Notification) {
+        let name: String
+        switch notif.name {
+        case UIApplication.didBecomeActiveNotification: name = "active"
+        case UIApplication.willResignActiveNotification: name = "inactive"
+        case UIApplication.didEnterBackgroundNotification: name = "background"
+        case UIApplication.willEnterForegroundNotification: name = "foreground"
+        default: name = "unknown"
+        }
+        queue.async { [self] in
+            guard state != .stopped else { return }
+            appState = name
+            journalLocked("app \(name)")
+            // Coming back to the front is the one moment iOS always allows
+            // the microphone: do not wait for the next 3 s tick.
+            if (name == "active" || name == "foreground"), state == .interrupted { tryReacquireLocked(why: "app \(name)") }
         }
     }
 
     @objc private func onMediaServicesReset(_ notif: Notification) {
         queue.async { [self] in
             guard state == .recording || state == .interrupted else { return }
-            NSLog("[Parley] recorder: media services reset — rebuilding")
-            handleInterruptionLocked(reason: "media services reset")
+            handleInterruptionLocked(reason: "media services were reset")
+        }
+    }
+
+    static func routeReason(_ raw: UInt) -> String {
+        switch AVAudioSession.RouteChangeReason(rawValue: raw) {
+        case .newDeviceAvailable?: return "newDeviceAvailable"
+        case .oldDeviceUnavailable?: return "oldDeviceUnavailable"
+        case .categoryChange?: return "categoryChange"
+        case .override?: return "override"
+        case .wakeFromSleep?: return "wakeFromSleep"
+        case .noSuitableRouteForCategory?: return "noSuitableRouteForCategory"
+        case .routeConfigurationChange?: return "routeConfigurationChange"
+        default: return "unknown(\(raw))"
         }
     }
 
@@ -452,11 +764,13 @@ final class NativeRecorder {
 
     enum RecorderError: LocalizedError {
         case busy, noInput, noCapture
+        case notRecordCategory(String)
         var errorDescription: String? {
             switch self {
             case .busy: return "a recording is already running"
             case .noInput: return "no audio input available"
             case .noCapture: return "no capture in progress"
+            case .notRecordCategory(let c): return "the audio session is not a recording session (\(c))"
             }
         }
     }

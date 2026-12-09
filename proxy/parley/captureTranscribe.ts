@@ -30,6 +30,7 @@ import {
   getCapture, finalizeCapture, segmentPath, setCaptureHooks, captureDirPath, captureDurationMs,
   transcriptFilePath, sendJson, sendError, patchCapture, displayTitle, markCapture,
   type CaptureManifest, type SegmentMeta,
+  captureCoverage, readJournal,
 } from './capture.ts';
 import { pushEnvelope } from './stream.ts';
 import { ffmpegStitch } from './captureStitch.ts';
@@ -211,6 +212,27 @@ async function retitleFromTranscript(m: CaptureManifest): Promise<void> {
 
 // ── Transcript assembly (pure w.r.t. the .txt files + manifest) ────────
 
+/** One line saying where the recording has no audio, or null when it is
+ *  whole (2026-12-09: a 39-minute meeting with 19 minutes of audio read as
+ *  a complete transcript until the agent noticed the discussion stopped).
+ *  Short gaps are not worth a banner; a minute is. */
+export function coverageNote(m: CaptureManifest): string | null {
+  const c = captureCoverage(m);
+  if (c.missing_ms < 60_000) return null;
+  const span = (g: { from_ms: number; to_ms: number }) => `${fmtOffset(g.from_ms)}–${fmtOffset(g.to_ms)}`;
+  const shown = c.gaps.filter((g) => g.to_ms - g.from_ms >= 20_000).slice(0, 4).map(span).join(', ');
+  const more = c.gaps.length > 4 ? ', …' : '';
+  return `⚠ **Incomplete recording — no audio for ${fmtOffset(c.missing_ms)} of ${fmtOffset(c.wall_ms)}** (${shown}${more}). Nothing said in those stretches is in this transcript.`;
+}
+
+/** Why, in the recorder's own words, when the phone reported it. */
+export async function coverageCause(m: CaptureManifest): Promise<string | null> {
+  const lines = await readJournal(m.id);
+  const hit = lines.filter((l) => /INTERRUPTED: /.test(l)).map((l) => (/INTERRUPTED: ([^|]*)/.exec(l)?.[1] || '').trim()).filter(Boolean);
+  if (!hit.length) return null;
+  return [...new Set(hit)].slice(0, 3).join('; ');
+}
+
 /** Rebuild transcript.md from every seg/<seq>.txt present, in seq
  *  order, interleaving [MARK]s by timestamp. Untranscribed tail
  *  segments simply aren't in it yet. */
@@ -257,6 +279,8 @@ export async function rebuildTranscript(id: string): Promise<string> {
       ? '_Live transcript — recording in progress; the first words land in about a minute._'
       : '_Live transcript — recording in progress; updates roughly every minute._')
     : `_Recorded ${fmtLocalStamp(m.started_at)} · ${fmtOffset((m.ended_at ?? m.started_at) - m.started_at)}_`;
+  const note = live ? null : coverageNote(m);
+  if (note) lines.splice(4, 0, note, '');
   const body = lines.join('\n');
   const file = transcriptPath(m);
   const tmp = `${file}.tmp-${process.pid}-${tmpCounter++}`;
@@ -413,6 +437,10 @@ function renderDiarized(
     `_Recorded ${fmtLocalStamp(m.started_at)} · ${fmtOffset((m.ended_at ?? m.started_at) - m.started_at)} · diarized (${n} speaker${n === 1 ? '' : 's'})_`,
     '',
   ];
+  // Speaker turns below are timed against the STITCHED audio, so after a
+  // hole every stamp is earlier than the meeting clock by the hole's length.
+  const note = coverageNote(m);
+  if (note) lines.push(note + ' Times below are positions in the audio that exists, not meeting clock time.', '');
   const marks = [...m.marks].sort((a, b) => a.t_ms - b.t_ms);
   let markIdx = 0;
   // Group consecutive same-speaker utterances into one turn.
@@ -549,10 +577,13 @@ async function finalizeInner(id: string): Promise<void> {
     await markCapture(id, {
       ingested_at: Date.now(), ingested_segments: done.segments.length, ingested_duration_ms: captureDurationMs(done),
     }).catch(() => { /* bookkeeping only */ });
+    const incomplete = coverageNote(done);
+    const cause = incomplete ? await coverageCause(done).catch(() => null) : null;
     const sent = (cfg?.dispatchFn ?? dispatchInternalMessage)(
       done.linked_chat,
       `📼 Recording "${done.title}" finished (${fmtOffset((done.ended_at ?? done.started_at) - done.started_at)}, `
       + `${segs(done.segments.length)}). Transcript: ${transcriptPath(done)}\n\n`
+      + (incomplete ? `${incomplete}${cause ? ` The recorder reported: ${cause}.` : ''} Say this FIRST, before any summary, in one plain sentence.\n\n` : '')
       + 'Ingest it now following the meeting-transcript-ingest skill if available; '
       + 'otherwise read it and give me a tight summary with decisions and action items.\n\n'
       + 'Then name the meeting: if the transcript (and my calendar for that time, if you have a calendar tool) '

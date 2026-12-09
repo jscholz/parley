@@ -898,3 +898,53 @@ test('stall: a push lane that throws is audited as a miss, and the stall itself 
     __setStallNotifierForTest(null);
   }
 });
+
+// ── a recording with a hole in it says so (2026-12-09) ──────────────────
+// The two real ledgers of that day: a 39:21 meeting whose audio stops at
+// 19:25, and a 1 h 47 breakfast holding two short segments an hour and
+// three quarters apart. Both finalized as complete, with a wall-clock
+// duration, and the agent discovered the hole by reading the transcript.
+test('captureCoverage: finds the missing stretches of the two 2026-12-09 recordings, none in a whole one', async () => {
+  const { captureCoverage } = await import('../capture.ts');
+  const segs = (...t0s: number[]) => t0s.map((t0_ms, seq) => ({ seq, t0_ms, bytes: 1, mime: 'audio/mp4', sha256: '' })) as any;
+  // Jon & Misha: 26 segments, t0 1 s … 1120 s (one early seal at 361→400), stopped at 2361 s.
+  const misha = [1, 46, 91, 136, 181, 226, 271, 316, 361, 400, 445, 490, 535, 580, 625, 670, 715, 760, 805, 850, 895, 940, 985, 1030, 1075, 1120].map((s) => s * 1000);
+  const a = captureCoverage({ started_at: 1_000_000, ended_at: 1_000_000 + 2_361_266, segments: segs(...misha) });
+  assert.equal(a.gaps.length, 1);
+  assert.equal(a.gaps[0].from_ms, 1_165_000);                       // last segment can reach 1120 s + 45 s
+  assert.equal(a.gaps[0].to_ms, 2_361_266);
+  assert.ok(a.missing_ms > 19 * 60_000 && a.missing_ms < 20 * 60_000, `missing ${a.missing_ms}`);
+  // Breakfast: a segment at 0.2 s and one at 6410 s, ended at 6455 s.
+  const b = captureCoverage({ started_at: 5_000_000, ended_at: 5_000_000 + 6_455_356, segments: segs(185, 6_410_356) });
+  assert.equal(b.gaps.length, 1);
+  assert.deepEqual(b.gaps[0], { from_ms: 45_185, to_ms: 6_410_356 });
+  assert.ok(b.missing_ms > 105 * 60_000);
+  // A whole 5-minute recording: segments every 45 s, stopped 20 s into the last.
+  const whole = captureCoverage({ started_at: 0, ended_at: 290_000, segments: segs(100, 45_100, 90_100, 135_100, 180_100, 225_100, 270_100) });
+  assert.deepEqual(whole.gaps, []);
+  assert.equal(whole.missing_ms, 0);
+  // Nothing recorded at all is one gap, the whole meeting.
+  const none = captureCoverage({ started_at: 0, ended_at: 600_000, segments: [] });
+  assert.deepEqual(none.gaps, [{ from_ms: 0, to_ms: 600_000 }]);
+});
+
+test('recordJournal: the native recorder\'s lines are kept verbatim and the turning points reach the audit trail', async () => {
+  const { createCapture, recordJournal, readJournal } = await import('../capture.ts');
+  const { readCaptureAudit } = await import('../captureAudit.ts');
+  const m = await createCapture({ title: 'journal test' } as any);
+  const n = await recordJournal(m.id, [
+    '2026-12-09T16:47:11.900Z +80ms started rate=48000 ch=1 | cat=AVAudioSessionCategoryPlayAndRecord opts=40 in=MicrophoneBuiltIn out=Speaker app=active',
+    '2026-12-09T17:06:15.100Z +1144000ms INTERRUPTED: iOS audio interruption reason=1 | cat=AVAudioSessionCategoryPlayAndRecord opts=40 in=none out=Speaker app=background',
+    "2026-12-09T17:06:16.200Z +1145100ms re-acquire failed (retry, attempt 1): The operation couldn’t be completed. [NSOSStatusErrorDomain 561145187 '!rec'] | cat=AVAudioSessionCategoryPlayAndRecord opts=40 in=none out=Speaker app=background",
+    '',
+    42 as any,
+  ]);
+  assert.equal(n, 3);
+  const lines = await readJournal(m.id);
+  assert.equal(lines.length, 3);
+  assert.match(lines[1], /INTERRUPTED: iOS audio interruption/);
+  await new Promise((r) => setTimeout(r, 50));   // audit writes are fire-and-forget
+  const rows = (await readCaptureAudit()).filter((r: any) => r.capture_id === m.id && r.action === 'recorder');
+  assert.equal(rows.length, 2, 'the interruption and the failed re-acquire are audit rows; the start line is not');
+  assert.match(String(rows[0].reason), /INTERRUPTED/);
+});

@@ -275,3 +275,53 @@ Native segment uploads identify as `x-parley-client: cap-recorder`.
    `complete`; fetch `/audio` or read `transcript.md`.
 6. To throw a recording away, `POST /discard` (recoverable) — reserve
    `/purge` for a deliberate, user-confirmed, permanent delete.
+
+## Missing audio is detected and said out loud (2026-12-09)
+
+Two meetings that day finalized as `complete` with most of their audio
+absent (39:21 holding 19:25; 1:47:35 holding ten seconds). The native
+recorder had been interrupted and could not restart with the phone locked,
+and nothing downstream noticed: durations were wall clock and the transcript
+was whatever arrived.
+
+- **Coverage.** `captureCoverage(manifest)` (proxy/parley/capture.ts) walks
+  the segment ledger: every stretch longer than one segment (45 s) plus 10 s
+  slack with no segment in it is a gap. It is a floor — a segment sealed
+  early by an interruption counts as full.
+- **The transcript says so.** When a minute or more is missing, both
+  transcript renders carry a banner under the meta line
+  (`⚠ Incomplete recording — no audio for 19:56 of 39:21 (19:25–39:21)…`),
+  and the ingest turn tells the agent to say it first, with the recorder's
+  reason when the phone reported one.
+- **The recorder's journal.** `POST /api/parley/captures/{id}/journal`
+  `{lines: string[]}` — sent by the Swift recorder itself (not the page,
+  which is frozen when it matters). One line per transition: wall clock,
+  offset, event, and `cat= opts= in= out= app=` (session category, options,
+  input/output route, foreground/background). Appended to
+  `captures/<id>/journal.log`; lines containing INTERRUPTED / RESUMED /
+  FAILED / re-acquire failed / notification also become `recorder` rows in
+  `audit.log`. Health pings gained a `native` object with the same story
+  (reason, interruptions, lost_ms, last_error, category, route, app state).
+- **On the phone.** A recording that cannot get the microphone back within
+  15 s posts a local "Recording paused" notification (time-sensitive, with
+  sound); "Recording resumed — N s were not recorded" replaces it.
+- **Verdict from the server.** `node scripts/capture-verify.mjs [id]` prints
+  the gaps, the journal's turning points and WHOLE / INCOMPLETE (exit 0/1);
+  `--last N` one line per recording; `--digest` feeds the daily health
+  digest's `recordings` check.
+
+### Acceptance test for any change to the native recorder
+
+Swift cannot be compiled or run on the server. Compile on the Mac
+(`xcodebuild -project mobile/ios/App/App.xcodeproj -scheme App -sdk iphoneos
+-destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO build`), then on
+the phone, after an Xcode build from `jscholz/cap-test`:
+
+1. Start a recording, **lock the phone**, leave it 3 minutes, unlock, stop.
+2. Start another, lock, **call the phone and decline (or take a 20 s
+   call)**, leave it 2 more minutes, stop.
+3. `node scripts/capture-verify.mjs --last 2` on the server: both must read
+   WHOLE (test 2 may show an interruption that RESUMED; the gap must be the
+   length of the call, not the rest of the meeting).
+
+A recording made with the screen on proves nothing about a locked phone.

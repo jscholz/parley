@@ -92,8 +92,15 @@ export function createNativeEngine(plugin: ParleyRecorderPlugin, opts: { uploadB
 
   async function refreshStatus(): Promise<void> {
     try {
-      last = await plugin.status();
-      if (typeof last.pending === 'number') pendingAll = last.pending;
+      const st = await plugin.status();
+      // A status answer can land after newer events: counters never go
+      // backwards, and the event stream stays the authority on state.
+      last = {
+        ...st,
+        buffers: Math.max(st.buffers ?? 0, last.buffers ?? 0),
+        sealed: Math.max(st.sealed ?? 0, last.sealed ?? 0),
+      };
+      if (typeof st.pending === 'number') pendingAll = st.pending;
     } catch { /* the engine is still what the events said it was */ }
   }
 
@@ -104,6 +111,9 @@ export function createNativeEngine(plugin: ParleyRecorderPlugin, opts: { uploadB
       engineState = ev.state;
       last = { ...last, state: ev.state, reason: ev.reason };
       handlers?.onState(ev.state, ev.reason ? { reason: ev.reason } : undefined);
+      // Every transition: pull the recorder's full account (error, route,
+      // category, journal) so the next health ping carries the cause.
+      void refreshStatus();
     });
     void plugin.addListener('segment', (ev) => {
       if (ev.captureId !== captureId) return;
@@ -210,6 +220,9 @@ export function createNativeEngine(plugin: ParleyRecorderPlugin, opts: { uploadB
 
     kick() { void plugin.kick().catch(() => { /* plugin gone */ }); },
 
+    /** Re-read the plugin's status so health() reports what is true now. */
+    refresh() { return refreshStatus(); },
+
     health(): EngineHealth {
       const { state: _s, captureId: _c, buffers, lastBufferAgeMs, pending, sealed, mime, reason, upload: pluginUpload, ...extra } = last;
       return {
@@ -225,6 +238,22 @@ export function createNativeEngine(plugin: ParleyRecorderPlugin, opts: { uploadB
         mime,
         engine_state: engineState,
         interruption_reason: reason ?? null,
+        // The recorder's own account, as ONE object the server stores and
+        // audits verbatim (2026-12-09: the flat extras below were dropped
+        // by the server's whitelist, so two lost meetings could not say
+        // why the microphone went away).
+        native: {
+          reason: reason ?? null,
+          interruptions: (last as any).interruptions ?? null,
+          lost_ms: (last as any).lost_ms ?? null,
+          interrupted_for_ms: (last as any).interrupted_for_ms ?? null,
+          reacquire_attempts: (last as any).reacquire_attempts ?? null,
+          last_error: (last as any).last_error ?? null,
+          session_category: (last as any).session_category ?? null,
+          input_route: (last as any).input_route ?? null,
+          app_state: (last as any).recorder_app_state ?? (last as any).app_state ?? null,
+          journal: Array.isArray((last as any).journal) ? ((last as any).journal as unknown[]).slice(-8) : null,
+        },
         // JS-side counters merged with the plugin's own view of its lane.
         upload: { ...upload, pending_reported: pending, ...(pluginUpload && typeof pluginUpload === 'object' ? pluginUpload as Record<string, unknown> : {}) },
         ...extra,

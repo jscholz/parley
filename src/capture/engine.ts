@@ -128,6 +128,9 @@ export interface CaptureEngine {
   /** Nudge delivery (after the network comes back, after registration). */
   kick(): void;
   health(): EngineHealth;
+  /** Optional: bring health() up to date with a source that has to be
+   *  asked (the native recorder's status lives in Swift). */
+  refresh?(): Promise<void>;
 }
 
 /** Which engine this runtime gets. The native engine is used only inside

@@ -126,6 +126,71 @@ final class SegmentUploader: NSObject {
         }
     }
 
+    // MARK: - Recorder journal → server (2026-12-09)
+    //
+    // The recorder's own account of every interruption (reason, OS error,
+    // category, route, foreground/background) goes to the server as it
+    // happens, from native code: the page that used to carry health pings
+    // is frozen exactly when it matters. Best effort, in order, retried
+    // while the process is alive; the journal file on disk is the original.
+
+    private struct JournalBuf { var base: String; var lines: [String] }
+    private var journalBacklog: [String: JournalBuf] = [:]
+    private var journalFlushScheduled = false
+    private var journalInFlight = Set<String>()
+
+    func reportJournal(captureId: String, uploadBase: String, line: String) {
+        queue.async { [self] in
+            var buf = journalBacklog[captureId] ?? JournalBuf(base: uploadBase, lines: [])
+            buf.lines.append(line)
+            if buf.lines.count > 200 { buf.lines.removeFirst(buf.lines.count - 200) }
+            journalBacklog[captureId] = buf
+            scheduleJournalFlushLocked(after: 1.0)
+        }
+    }
+
+    private func scheduleJournalFlushLocked(after delay: TimeInterval) {
+        guard !journalFlushScheduled else { return }
+        journalFlushScheduled = true
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.journalFlushScheduled = false
+            self?.flushJournalLocked()
+        }
+    }
+
+    private func flushJournalLocked() {
+        for (id, buf) in journalBacklog where !buf.lines.isEmpty && !journalInFlight.contains(id) {
+            guard let url = URL(string: "\(buf.base)/api/parley/captures/\(id)/journal"),
+                  let body = try? JSONSerialization.data(withJSONObject: ["lines": buf.lines]) else { continue }
+            let sending = buf.lines
+            journalBacklog[id]?.lines = []
+            journalInFlight.insert(id)
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 15
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("cap-recorder", forHTTPHeaderField: "x-parley-client")
+            req.httpBody = body
+            foregroundSession.dataTask(with: req) { [weak self] _, resp, _ in
+                guard let self = self else { return }
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                self.queue.async {
+                    self.journalInFlight.remove(id)
+                    if (200..<300).contains(code) || code == 404 || code == 410 {
+                        if self.journalBacklog[id]?.lines.isEmpty ?? true { self.journalBacklog[id] = nil }
+                        else { self.scheduleJournalFlushLocked(after: 1.0) }
+                        return
+                    }
+                    // Not delivered: put the lines back in front and try again.
+                    var again = self.journalBacklog[id] ?? JournalBuf(base: buf.base, lines: [])
+                    again.lines = sending + again.lines
+                    self.journalBacklog[id] = again
+                    self.scheduleJournalFlushLocked(after: 20.0)
+                }
+            }.resume()
+        }
+    }
+
     // MARK: - Public API
 
     func enqueue(_ seg: NativeRecorder.SealedSegment) {
