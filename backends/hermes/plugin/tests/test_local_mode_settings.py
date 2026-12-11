@@ -248,11 +248,11 @@ def test_apply_runtime_profile_switches_config_env_and_memory(sandbox):
     assert final["parley"]["runtime_profile"] == "local"
     assert final["parley"]["preferred_models"] == ["anthropic/*"]  # untouched
     assert sandbox["env_writes"] == [{
-        "HINDSIGHT_API_LLM_PROVIDER": "lmstudio",
+        "HINDSIGHT_API_LLM_PROVIDER": "openai",
         "HINDSIGHT_API_LLM_MODEL": "qwen3.6-35b-a3b",
         "HINDSIGHT_API_LLM_BASE_URL": "http://127.0.0.1:8000/v1",
     }]
-    assert sandbox["script"] == [["lmstudio", "qwen3.6-35b-a3b", "http://127.0.0.1:8000/v1"]]
+    assert sandbox["script"] == [["openai", "qwen3.6-35b-a3b", "http://127.0.0.1:8000/v1"]]
     # recall/retain landed in the hindsight config file, in-process — no script
     assert _hindsight_disk(sandbox) == {"recall_max_tokens": 1500, "recall_budget": "low"}
     # the marker is the LAST thing written

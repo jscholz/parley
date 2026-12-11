@@ -83,7 +83,7 @@ def test_local_profile_seed_matches_the_design():
     assert local["fallback_providers"] == []          # off-grid: nothing to fall back to
     assert local["compression"] == {"threshold": 0.6}
     # NOT hindsight's `llamacpp`, which would spawn a second GGUF server
-    assert local["memory"]["llm_provider"] == "lmstudio"
+    assert local["memory"]["llm_provider"] == "openai"
     assert local["memory"]["llm_base_url"] == "http://127.0.0.1:8000/v1"
     assert local["memory"]["recall_max_tokens"] == 1500
     assert local["memory"]["recall_budget"] == "low"
@@ -137,7 +137,7 @@ def test_plan_to_local_writes_exactly_the_target_routing():
         "cron.model": "", "cron.model_provider": "",
     }
     assert plan.env_updates == {
-        "HINDSIGHT_API_LLM_PROVIDER": "lmstudio",
+        "HINDSIGHT_API_LLM_PROVIDER": "openai",
         "HINDSIGHT_API_LLM_MODEL": "qwen3.6-35b-a3b",
         "HINDSIGHT_API_LLM_BASE_URL": "http://127.0.0.1:8000/v1",
     }
@@ -710,7 +710,7 @@ def test_apply_order_is_preflight_snapshot_config_env_restart_marker():
     assert target_write["model"] == "qwen3.6-35b-a3b" and target_write["marker"] is None
     # 3. the marker is LAST — a crash before it reports the profile actually live
     assert marker_write["marker"] == "local"
-    assert r.calls[4][1] == ["lmstudio", "qwen3.6-35b-a3b", "http://127.0.0.1:8000/v1"]
+    assert r.calls[4][1] == ["openai", "qwen3.6-35b-a3b", "http://127.0.0.1:8000/v1"]
     # 4. the hindsight-file write runs after the LLM-routing restart, still before the marker
     assert r.calls[5][1] == {"recall_max_tokens": 1500, "recall_budget": "low"}
     assert plan.target == "local"
