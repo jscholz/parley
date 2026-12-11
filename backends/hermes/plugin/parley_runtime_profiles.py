@@ -316,13 +316,18 @@ def seed_default_profiles(cfg: Mapping[str, Any], env: Mapping[str, str]) -> Dic
             # NOT hindsight's `llamacpp` provider: that one spawns its OWN
             # llama-cpp-python subprocess and downloads a second GGUF
             # (hindsight_api/engine/providers/llamacpp_llm.py — base_url is
-            # ignored), which would fight the 4090 for VRAM. `lmstudio` is
-            # hindsight's generic "OpenAI-compatible local server, no auth"
-            # provider: it honours base_url and needs no API key, so nothing
-            # leaks to the local process. If retain JSON ever gets flaky,
-            # `openai` + the same base_url is the alternative (it adds
-            # response_format=json_object, but requires an api key).
-            "llm_provider": "lmstudio",
+            # ignored), which would fight the 4090 for VRAM.
+            # `openai` + the local base_url, NOT `lmstudio`: both honour
+            # base_url, but only `openai` sends response_format=json_object,
+            # which llama.cpp turns into a JSON grammar. `lmstudio` (the
+            # default until 2026-12-11) left the JSON to the model: Qwen3.6
+            # coped, Qwen4 did not — 119 parse errors and 8 lost extraction
+            # chunks in six days; A/B on a scratch bank 20 errors / 2 lost
+            # vs 0 / 0, and 4x faster for the retries it no longer makes.
+            # Precondition: HINDSIGHT_API_LLM_API_KEY must be non-empty (any
+            # value; the local server ignores it). A switch writes only the
+            # three provider/model/base_url keys and leaves that slot alone.
+            "llm_provider": "openai",
             "llm_model": LOCAL_MODEL,
             "llm_base_url": LOCAL_SERVER_BASE_URL,
             # off-grid: embeddings on the local server only — never spend,

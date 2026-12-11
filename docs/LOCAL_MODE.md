@@ -55,7 +55,7 @@ parley:
         - { provider: custom:local-fallback, model: qwen3.6-35b-a3b, base_url: http://127.0.0.1:8000/v1, api_mode: chat_completions }
                                                       # before the switch still holds a cloud agent until eviction; on a
                                                       # quota 429 hermes re-reads this chain and lands here, not in an error
-      memory:     { llm_provider: lmstudio, llm_base_url: http://127.0.0.1:8000/v1, llm_model: qwen3.6-35b-a3b,   # NOT `llamacpp` — see rule 4
+      memory:     { llm_provider: openai, llm_base_url: http://127.0.0.1:8000/v1, llm_model: qwen3.6-35b-a3b,   # NOT `llamacpp` — see rule 4
                   recall_max_tokens: 1500, recall_budget: low }   # hindsight's OWN config (~/.hindsight/config.json,
                                                       # not hermes config) — applied by scripts/apply-memory-recall.sh,
                                                       # no restart needed. §2 below.
@@ -168,15 +168,21 @@ Rules:
    updates `runtime_profiles.cloud.model`. In `local` its options are the local
    server's `/v1/models`. A profile switch never silently forgets a picker
    choice.
-4. **Hindsight's provider for a local server is `lmstudio`, not `llamacpp`.**
-   Found during implementation: hindsight's `llamacpp` provider does not talk
-   to an external server — it spawns its own llama-cpp-python subprocess and
-   downloads a second GGUF, ignoring `base_url`, which on a single 24 GB card
-   would fight the model we are routing to. `lmstudio` is hindsight's generic
-   "OpenAI-compatible local server, no auth" provider and honours `base_url`.
-   Trade-off: it does not send `response_format: json_object`; if retain JSON
-   proves flaky, switch to provider `openai` with the same `base_url` (adds the
-   grammar, requires an api key).
+4. **Hindsight's provider for a local server is `openai` with the local
+   `base_url` — not `llamacpp`, and no longer `lmstudio`.**
+   Hindsight's `llamacpp` provider does not talk to an external server — it
+   spawns its own llama-cpp-python subprocess and downloads a second GGUF,
+   ignoring `base_url`, which on a single 24 GB card would fight the model we
+   are routing to. `lmstudio` and `openai` both honour `base_url`; the
+   difference is that only `openai` sends `response_format: json_object`,
+   which llama.cpp enforces as a grammar. `lmstudio` was the choice until
+   2026-12-11 and was fine with Qwen3.6; Qwen4 without the grammar produced
+   malformed JSON often enough to lose memory (119 parse errors and 8 skipped
+   extraction chunks in six days; on a scratch bank 12 writes gave 20 errors
+   and 2 losses in 794 s, against 0 and 0 in 191 s with `openai`).
+   `openai` needs `HINDSIGHT_API_LLM_API_KEY` to be non-empty; any value does,
+   the local server ignores it. **A model swap must re-run a retain A/B, not
+   just a chat check** — the chat acceptance script passed on both.
 5. **Embeddings stay on OpenAI in both profiles** for now. Hindsight's stored
    vectors are `text-embedding-3-small` (1536-d); switching the embedder to the
    local `bge-small` (384-d) changes the schema and requires re-embedding the

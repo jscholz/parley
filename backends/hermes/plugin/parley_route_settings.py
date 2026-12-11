@@ -392,7 +392,7 @@ _APPLIES_TO_NEW_CHATS = "Applies to new chats — an already-open conversation k
 #       parley:
 #         memory_locations:
 #           llm:
-#             local: {llm_provider: lmstudio,   llm_model: qwen3.6-35b-a3b, llm_base_url: http://127.0.0.1:8000/v1}
+#             local: {llm_provider: openai,     llm_model: qwen4-35b-a3b, llm_base_url: http://127.0.0.1:8000/v1}
 #             cloud: {llm_provider: openrouter, llm_model: qwen/qwen3.6-35b-a3b, llm_api_key_env: OPENROUTER_API_KEY}
 #                              ``llm_api_key_env`` names the .env variable whose
 #                              value becomes HINDSIGHT_API_LLM_API_KEY on switch
