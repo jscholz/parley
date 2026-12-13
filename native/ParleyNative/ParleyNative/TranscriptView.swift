@@ -1,51 +1,76 @@
 import MarkdownUI
 import SwiftUI
 
-struct TranscriptView: View {
+/// One chat: transcript above, composer below. A chat that has never been sent to shows a greeting instead.
+struct ChatScreen: View {
     let api: ParleyAPI
-    let chat: ChatSummary
     let hub: LiveHub
+    let chatID: String
+    let isNew: Bool
+    let agentLabel: String
+    let onFirstSend: (String) -> Void
     @State private var store: TranscriptStore
     @Environment(\.scenePhase) private var scenePhase
 
-    init(api: ParleyAPI, chat: ChatSummary, hub: LiveHub) {
+    init(api: ParleyAPI, hub: LiveHub, chatID: String, isNew: Bool, agentLabel: String, onFirstSend: @escaping (String) -> Void) {
         self.api = api
-        self.chat = chat
         self.hub = hub
-        _store = State(initialValue: TranscriptStore(chatID: chat.chatID))
+        self.chatID = chatID
+        self.isNew = isNew
+        self.agentLabel = agentLabel
+        self.onFirstSend = onFirstSend
+        _store = State(initialValue: TranscriptStore(chatID: chatID))
     }
 
     var body: some View {
-        TranscriptList(items: store.items, hasMore: store.hasMore) {
-            Task { await store.loadOlder(api: api) }
-        }
-        // Under the navigation bar at the top; at the bottom it ends where the composer (and keyboard) begins.
-        .ignoresSafeArea(.container, edges: .top)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerBar(error: store.sendError) { text in await store.send(text, api: api) }
-        }
-        .navigationTitle(chat.displayTitle)
-        .navigationBarTitleDisplayMode(.inline)
-        .overlay {
+        ZStack {
+            Theme.Colors.bg.ignoresSafeArea()
             if store.items.isEmpty {
-                if let error = store.error {
+                if isNew {
+                    Greeting(agentLabel: agentLabel)
+                } else if let error = store.error {
                     ContentUnavailableView("Couldn't load this chat", systemImage: "exclamationmark.triangle", description: Text(error))
-                } else if store.loadedOnce {
-                    ContentUnavailableView("Nothing here yet", systemImage: "bubble.left")
-                } else {
+                } else if !store.loadedOnce {
                     ProgressView()
                 }
+            } else {
+                TranscriptList(items: store.items, hasMore: store.hasMore) {
+                    Task { await store.loadOlder(api: api) }
+                }
+                // Under the navigation bar at the top; at the bottom it ends where the composer (and keyboard) begins.
+                .ignoresSafeArea(.container, edges: .top)
+            }
+        }
+        .tint(Theme.Colors.accent)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ComposerBar(placeholder: "Message \(agentLabel)", error: store.sendError) { text in
+                if isNew && store.items.isEmpty { onFirstSend(text) }
+                return await store.send(text, api: api)
             }
         }
         .task {
-            hub.listen(chat: chat.chatID) { [store, api] event in store.receive(event, api: api) }
-            await store.refresh(api: api)
+            hub.listen(chat: chatID) { [store, api] event in store.receive(event, api: api) }
+            if !isNew { await store.refresh(api: api) }
         }
-        .onDisappear { hub.stopListening(chat: chat.chatID) }
+        .onDisappear { hub.stopListening(chat: chatID) }
         .onChange(of: scenePhase) { _, phase in
             // Back from the background: whatever happened meanwhile is in the saved rows.
-            if phase == .active { Task { await store.refresh(api: api) } }
+            if phase == .active, !store.items.isEmpty { Task { await store.refresh(api: api) } }
         }
+    }
+}
+
+private struct Greeting: View {
+    let agentLabel: String
+
+    var body: some View {
+        VStack(spacing: Theme.Space.lg) {
+            Image(systemName: "sparkle").font(.system(size: 34)).foregroundStyle(Theme.Colors.accent)
+            Text("What's on your mind?")
+                .font(.system(.title, design: .serif))
+                .foregroundStyle(Theme.Colors.text)
+        }
+        .padding(.bottom, 60)
     }
 }
 
@@ -56,27 +81,55 @@ struct TranscriptItemView: View {
         switch item {
         case .user(_, let text, _):
             HStack {
-                Spacer(minLength: 48)
+                Spacer(minLength: 56)
                 Text(text)
+                    .font(Theme.Fonts.body)
+                    .foregroundStyle(Theme.Colors.text)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .padding(.horizontal, Theme.Space.lg)
+                    .padding(.vertical, 10)
+                    .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
             }
         case .assistant(_, let text):
-            Markdown(text)
-                .markdownTheme(.parley)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                Markdown(text)
+                    .markdownTheme(.parley)
+                    .textSelection(.enabled)
+                MessageActions(text: text)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .tools(_, let names):
             ToolRunView(names: names)
         case .working:
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.Space.sm) {
                 ProgressView().controlSize(.small)
-                Text("Working…").font(.footnote).foregroundStyle(.secondary)
+                Text("Working…").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// The small icons under a reply.
+private struct MessageActions: View {
+    let text: String
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: Theme.Space.lg) {
+            Button {
+                UIPasteboard.general.string = text
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                copied = true
+                Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+            }
+            .accessibilityLabel("Copy")
+        }
+        .font(.system(size: 15))
+        .foregroundStyle(Theme.Colors.textSecondary)
+        .buttonStyle(.plain)
     }
 }
 
@@ -93,20 +146,41 @@ private struct ToolRunView: View {
 
     var body: some View {
         Label(summary, systemImage: "wrench.and.screwdriver")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+            .font(Theme.Fonts.caption)
+            .foregroundStyle(Theme.Colors.textSecondary)
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 extension MarkdownUI.Theme {
-    /// System text sizes and colours; code blocks scroll sideways instead of wrapping.
-    static let parley = Theme.basic
+    /// Body text in the system font at the reader's text size; monospace only for code.
+    static let parley = MarkdownUI.Theme()
+        .text {
+            ForegroundColor(Theme.Colors.text)
+            FontSize(17)
+        }
+        .link { ForegroundColor(Theme.Colors.accent) }
+        .strong { FontWeight(.semibold) }
+        .paragraph { configuration in
+            configuration.label.relativeLineSpacing(.em(0.22)).markdownMargin(top: 0, bottom: 14)
+        }
+        .heading1 { configuration in
+            configuration.label.markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.4)) }.markdownMargin(top: 20, bottom: 10)
+        }
+        .heading2 { configuration in
+            configuration.label.markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.2)) }.markdownMargin(top: 18, bottom: 8)
+        }
+        .heading3 { configuration in
+            configuration.label.markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.05)) }.markdownMargin(top: 16, bottom: 6)
+        }
+        .listItem { configuration in
+            configuration.label.markdownMargin(top: .em(0.3))
+        }
         .code {
             FontFamilyVariant(.monospaced)
             FontSize(.em(0.88))
-            BackgroundColor(Color(.secondarySystemBackground))
+            BackgroundColor(Theme.Colors.surfaceRaised)
         }
         .codeBlock { configuration in
             ScrollView(.horizontal, showsIndicators: false) {
@@ -115,50 +189,81 @@ extension MarkdownUI.Theme {
                         FontFamilyVariant(.monospaced)
                         FontSize(.em(0.85))
                     }
-                    .padding(12)
+                    .padding(Theme.Space.md)
             }
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .markdownMargin(top: 8, bottom: 8)
+            .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            .markdownMargin(top: 8, bottom: 14)
+        }
+        .table { configuration in
+            // Wide tables scroll sideways instead of squeezing their columns.
+            ScrollView(.horizontal, showsIndicators: false) {
+                configuration.label
+                    .fixedSize(horizontal: false, vertical: true)
+                    .markdownTableBorderStyle(.init(color: Theme.Colors.separator))
+                    .markdownTableBackgroundStyle(.alternatingRows(Color.clear, Theme.Colors.surface))
+            }
+            .markdownMargin(top: 8, bottom: 14)
+        }
+        .tableCell { configuration in
+            configuration.label
+                .markdownTextStyle { if configuration.row == 0 { FontWeight(.semibold) } }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 90, maxWidth: 240, alignment: .leading)
+                .padding(.vertical, 7)
+                .padding(.horizontal, 11)
         }
 }
 
-/// Text field and send button. Sits in the bottom safe area, so the system moves it with the keyboard and the
-/// transcript's bottom inset follows.
+/// A slim pill that grows with the text. The send button appears, in the accent colour, once there is something to send.
 private struct ComposerBar: View {
+    let placeholder: String
     let error: String?
     let send: (String) async -> Bool
-    @State private var text = ""
+    @State private var text = UserDefaults.standard.string(forKey: "draft") ?? ""
     @FocusState private var focused: Bool
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
             if let error {
-                Text("Not sent: \(error)").font(.footnote).foregroundStyle(.red).padding(.horizontal, 6)
+                Text("Not sent: \(error)").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message", text: $text, axis: .vertical)
-                    .lineLimit(1...6)
+            HStack(alignment: .bottom, spacing: Theme.Space.sm) {
+                TextField(placeholder, text: $text, axis: .vertical)
+                    .font(Theme.Fonts.body)
+                    .lineLimit(1...8)
                     .focused($focused)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                Button {
-                    let outgoing = trimmed
-                    text = ""
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    Task {
-                        if await !send(outgoing), text.isEmpty { text = outgoing }
+                    .padding(.leading, Theme.Space.lg)
+                    .padding(.vertical, 13)
+                if !trimmed.isEmpty {
+                    Button {
+                        let outgoing = trimmed
+                        text = ""
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Task {
+                            if await !send(outgoing), text.isEmpty { text = outgoing }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Theme.Colors.onAccent)
+                            .frame(width: 34, height: 34)
+                            .background(Theme.Colors.accent, in: Circle())
                     }
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
+                    .padding(.trailing, 7)
+                    .padding(.bottom, 7)
+                    .transition(.scale.combined(with: .opacity))
+                } else {
+                    Color.clear.frame(width: Theme.Space.lg, height: 1)
                 }
-                .disabled(trimmed.isEmpty)
             }
+            .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .animation(.snappy(duration: 0.18), value: trimmed.isEmpty)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(.horizontal, Theme.Space.md)
+        .padding(.top, Theme.Space.sm)
+        .padding(.bottom, Theme.Space.sm)
+        .background(Theme.Colors.bg)
     }
 }
