@@ -43,6 +43,19 @@ struct ParleyAPI {
     /// Files up to this size travel inside the message; larger ones are uploaded first.
     static let inlineLimit = 5 * 1024 * 1024
 
+    /// Which optional feature families this server's agent offers ("jobs", "usage", "skills", …), from `/config`.
+    /// Empty when unknown, in which case callers show everything and let each screen report what it finds.
+    func features() async -> Set<String> {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        let root = parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath
+        parts.percentEncodedPath = root + "/config"
+        guard let url = parts.url, let (data, _) = try? await session.data(from: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let agent = object["agent"] as? [String: Any], let capabilities = agent["capabilities"] as? [String: Any],
+              let extensions = capabilities["extensions"] as? [String] else { return [] }
+        return Set(extensions)
+    }
+
     /// Hand one user message to the agent. The server answers as soon as it is queued; the reply arrives on the stream.
     func send(chat: String, text: String, messageID: String, attachments: [OutgoingAttachment] = [], voice: Bool = false) async throws {
         var items: [[String: Any]] = []
@@ -127,6 +140,16 @@ struct ParleyAPI {
         return request
     }
 
+    /// One saved reply read aloud by the server as a single MP3 stream (it prepares the text, synthesizes ahead and
+    /// keeps the result, so a second request is served whole and at once).
+    func savedSpeechRequest(chat: String, message: String, voice: String) -> URLRequest {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        let path = [chat, message].map { $0.addingPercentEncoding(withAllowedCharacters: allowed) ?? $0 }.joined(separator: "/")
+        var request = URLRequest(url: endpoint("speech/" + path, query: [URLQueryItem(name: "voice", value: voice)]))
+        request.timeoutInterval = 60
+        return request
+    }
+
     /// The synced settings audio needs: the reading voice and the vocabulary hints for transcription.
     func audioSettings() async -> (voice: String, keyterms: [String]) {
         guard let data = try? await call("GET", "prefs"),
@@ -164,6 +187,64 @@ struct ParleyAPI {
         guard let data = try? await call("GET", "captures", query: [URLQueryItem(name: "limit", value: "500")]),
               let captures = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["captures"] as? [[String: Any]] else { return [] }
         return Set(captures.compactMap { $0["linked_chat"] as? String })
+    }
+
+    // MARK: Tasks, usage, skills, settings
+
+    func jobs() async throws -> [Job] {
+        try JSONDecoder().decode(JobList.self, from: try await call("GET", "jobs")).data
+    }
+
+    /// Pause (false) or resume (true) a job. Returns the job as it now is.
+    func setJob(_ id: String, enabled: Bool) async throws -> Job {
+        try JSONDecoder().decode(Job.self, from: try await call("POST", "jobs/\(id)", json: ["enabled": enabled]))
+    }
+
+    /// Run a job now, outside its schedule.
+    func runJob(_ id: String) async throws -> Job {
+        try JSONDecoder().decode(Job.self, from: try await call("POST", "jobs/\(id)/run", json: [:], timeout: 30))
+    }
+
+    func usage(days: Int) async throws -> UsageReport {
+        try JSONDecoder().decode(UsageReport.self, from: try await call("GET", "usage", query: [URLQueryItem(name: "days", value: String(days))]))
+    }
+
+    func skills() async throws -> [Skill] {
+        struct List: Decodable { let data: [Skill] }
+        return try JSONDecoder().decode(List.self, from: try await call("GET", "skills")).data
+    }
+
+    /// The agent's settings rows. Which rows exist is the agent's decision.
+    func settingsSchema() async throws -> [SettingDef] {
+        struct List: Decodable { let data: [SettingDef] }
+        return try JSONDecoder().decode(List.self, from: try await call("GET", "settings/schema")).data
+    }
+
+    /// Write one settings row. Returns the row as the agent now has it.
+    func setSetting(_ id: String, value: JSONValue) async throws -> SettingDef {
+        try JSONDecoder().decode(SettingDef.self, from: try await call("POST", "settings/\(id)", json: ["value": value.plain]))
+    }
+
+    func health() async throws -> [HealthItem] {
+        struct List: Decodable { let data: [HealthItem] }
+        return try JSONDecoder().decode(List.self, from: try await call("GET", "health")).data
+    }
+
+    func storage() async throws -> StorageReport {
+        try JSONDecoder().decode(StorageReport.self, from: try await call("GET", "storage"))
+    }
+
+    /// The vocabulary hints for transcription, with the stamp needed to save a change without clobbering another device's.
+    func keyterms() async throws -> (terms: [String], updatedAt: Any?) {
+        let data = try await call("GET", "prefs/stt_keyterms")
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        return (object["value"] as? [String] ?? [], object["updated_at"])
+    }
+
+    func setKeyterms(_ terms: [String], baseUpdatedAt: Any?) async throws {
+        var body: [String: Any] = ["value": terms]
+        if let baseUpdatedAt, !(baseUpdatedAt is NSNull) { body["base_updated_at"] = baseUpdatedAt }
+        _ = try await call("PUT", "prefs/stt_keyterms", json: body)
     }
 
     // MARK: Chat list state
@@ -283,6 +364,21 @@ struct ParleyAPI {
         let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw APIError.badStatus(http.statusCode) }
         return data
+    }
+
+    /// A call whose status the caller wants to read for itself: the body and the HTTP status, 0 when the server
+    /// could not be reached.
+    func raw(_ method: String, _ path: String, query: [URLQueryItem] = [], json: [String: Any]? = nil, headers: [String: String] = [:], timeout: TimeInterval = 20) async -> (data: Data, status: Int) {
+        var request = URLRequest(url: endpoint(path, query: query))
+        request.httpMethod = method
+        request.timeoutInterval = timeout
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        if let json {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: json)
+        }
+        guard let (data, response) = try? await session.data(for: request) else { return (Data(), 0) }
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
     func endpoint(_ path: String, query: [URLQueryItem]) -> URL {

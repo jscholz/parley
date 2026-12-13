@@ -309,7 +309,7 @@ final class TranscriptStore {
         }
     }
 
-    private static func mintMessageID() -> String {
+    static func mintMessageID() -> String {
         "umsg_\(Int(Date().timeIntervalSince1970 * 1000))_\(String(UUID().uuidString.prefix(8)).lowercased())"
     }
 

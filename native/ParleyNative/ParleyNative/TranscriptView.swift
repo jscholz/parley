@@ -144,8 +144,8 @@ struct ChatScreen: View {
             }
             actions.showImage = { url, name in viewedImage = ViewedImage(url: url, name: name) }
             actions.audio = audio
-            actions.togglePlay = { [audio, api, agentLabel] message in
-                audio.player.toggle(message, api: api, voice: audio.voice, title: agentLabel)
+            actions.togglePlay = { [audio, api, agentLabel, chatID] message in
+                audio.player.toggle(message, chat: chatID, api: api, voice: audio.voice, title: agentLabel)
             }
             takeJump()
         }
@@ -248,7 +248,7 @@ struct TranscriptItemView: View {
                 }
                 if !message.text.isEmpty {
                     Text(message.text)
-                        .font(Theme.Fonts.body)
+                        .font(.system(size: TextSize.points))
                         .foregroundStyle(Theme.Colors.text)
                         .textSelection(.enabled)
                         .padding(.horizontal, Theme.Space.lg)
@@ -581,10 +581,10 @@ private struct ToolStepsSheet: View {
 
 extension MarkdownUI.Theme {
     /// Body text in the system font at the reader's text size; monospace only for code.
-    static let parley = MarkdownUI.Theme()
+    static var parley: MarkdownUI.Theme { MarkdownUI.Theme()
         .text {
             ForegroundColor(Theme.Colors.text)
-            FontSize(17)
+            FontSize(TextSize.points)
         }
         .link { ForegroundColor(Theme.Colors.accent) }
         .strong { FontWeight(.semibold) }
@@ -638,6 +638,7 @@ extension MarkdownUI.Theme {
                 .padding(.vertical, 7)
                 .padding(.horizontal, 11)
         }
+    }
 }
 
 /// A floating pill that grows with the text: attach on the left, camera and send on the right. Send is always

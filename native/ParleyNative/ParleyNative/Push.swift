@@ -59,6 +59,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Task { @MainActor in PushRouter.shared.failed(error.localizedDescription) }
     }
 
+    /// iOS wakes the app when meeting audio sent in the background has finished; the handler is kept and called
+    /// once those results have been delivered.
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        guard identifier == SegmentUploader.sessionIdentifier else { completionHandler(); return }
+        SegmentUploader.shared.backgroundCompletionHandler = completionHandler
+        SegmentUploader.shared.kick()
+    }
+
     /// A push arrives while the app is open: show it, unless it is for the chat already on screen.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         let chat = notification.request.content.userInfo["chat_id"] as? String
