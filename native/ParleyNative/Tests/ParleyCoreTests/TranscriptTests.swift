@@ -1,0 +1,142 @@
+import XCTest
+@testable import ParleyCore
+
+final class TranscriptMergeTests: XCTestCase {
+    private func row(_ id: Int, _ role: String = "assistant", _ text: String = "x") -> MessageRow {
+        MessageRow(id: id, role: role, content: text)
+    }
+
+    /// 2026-12-13 device crash: a page mixes state.db ids with time-based ids a million times larger, in display
+    /// order. Comparing ids kept every cached row AND added the page again; the list then saw duplicate ids.
+    func testRefreshOfAPageWithUnorderedIDsDoesNotDuplicate() {
+        let page = [row(1_796_905_305_465), row(250_473), row(250_479), row(1_796_906_311_170), row(252_503)]
+        let merged = TranscriptMerge.merged(existing: page, newest: page)
+        XCTAssertEqual(merged.rows.map(\.id), page.map(\.id))
+        XCTAssertEqual(Set(merged.rows.map(\.id)).count, merged.rows.count)
+    }
+
+    func testNewestPageReplacesTheOverlapAndKeepsOlderRows() {
+        let held = [row(10), row(11), row(1_796_000_000_000), row(12), row(13)]
+        let page = [row(12), row(13), row(14)]
+        let merged = TranscriptMerge.merged(existing: held, newest: page)
+        XCTAssertEqual(merged.rows.map(\.id), [10, 11, 1_796_000_000_000, 12, 13, 14])
+        XCTAssertFalse(merged.replaced)
+    }
+
+    func testAPageThatNoLongerOverlapsStartsAgain() {
+        let merged = TranscriptMerge.merged(existing: [row(1), row(2)], newest: [row(50), row(51)])
+        XCTAssertEqual(merged.rows.map(\.id), [50, 51])
+        XCTAssertTrue(merged.replaced)
+    }
+
+    func testAPageRepeatingARowIsDeduplicated() {
+        let merged = TranscriptMerge.merged(existing: [], newest: [row(1), row(2), row(1)])
+        XCTAssertEqual(merged.rows.map(\.id), [1, 2])
+    }
+
+    func testOlderPageGoesOnTopWithoutRepeats() {
+        let rows = TranscriptMerge.prepended(older: [row(1), row(2), row(3)], to: [row(3), row(4)])
+        XCTAssertEqual(rows.map(\.id), [1, 2, 3, 4])
+    }
+}
+
+final class TranscriptFoldTests: XCTestCase {
+    func testToolRowsCollapseIntoOneRunAndEmptyAssistantRowsVanish() {
+        let rows = [
+            MessageRow(id: 1, role: "user", content: "hi"),
+            MessageRow(id: 2, role: "assistant", content: ""),            // carries tool calls only
+            MessageRow(id: 3, role: "tool", content: "{}", toolName: "terminal"),
+            MessageRow(id: 4, role: "tool", content: "{}", toolName: "web_extract"),
+            MessageRow(id: 5, role: "session_meta", content: ""),
+            MessageRow(id: 6, role: "assistant", content: " Done. "),
+        ]
+        let items = TranscriptItem.fold(rows)
+        XCTAssertEqual(items.count, 3)
+        guard case .tools(let id, let names) = items[1] else { return XCTFail("expected a tool run") }
+        XCTAssertEqual(id, 3)
+        XCTAssertEqual(names, ["terminal", "web_extract"])
+        guard case .assistant(let reply) = items[2] else { return XCTFail("expected the reply") }
+        XCTAssertEqual(reply.text, "Done.")
+        XCTAssertEqual(Set(items.map(\.id)).count, items.count)
+    }
+
+    func testUserBubbleHidesTheNotesWrittenForTheModel() {
+        let raw = "Is this plant ok?\n\n[Image attached at: /home/x/.hermes/cache/documents/parley-attach-ur5fuhxs.jpg]\n[screenshot]"
+        XCTAssertEqual(TranscriptItem.stripSpeakerPrefix(raw), "Is this plant ok?\n📎 1 attachment")
+    }
+
+    func testUserBubbleHidesAnInlinedPDFAndMemoryContext() {
+        let raw = "file this pls\n\n[PDF attached: return.pdf — 81 pages.]\npage one text\npage two text\n[end of PDF: return.pdf]\n<memory-context>secret recall</memory-context>"
+        XCTAssertEqual(TranscriptItem.stripSpeakerPrefix(raw), "file this pls\n📎 1 attachment")
+    }
+
+    func testARowWithRealAttachmentsDoesNotAlsoGetTheStandInNote() throws {
+        let json = #"{"id":7,"role":"user","content":"look\n[Image attached at: /tmp/x.jpg]\n[screenshot]","timestamp":1797176566,"parley_id":"umsg_1","attachments":[{"idx":0,"fileName":"x.jpg","mimeType":"image/jpeg","size":10,"url":"/api/parley/uploads/umsg_1/0"}]}"#
+        let row = try JSONDecoder().decode(MessageRow.self, from: Data(json.utf8))
+        guard case .user(let message) = TranscriptItem.fold([row])[0] else { return XCTFail("expected a user message") }
+        XCTAssertEqual(message.text, "look")
+        XCTAssertEqual(message.key, "umsg_1")
+        XCTAssertEqual(message.attachments.first?.url, "/api/parley/uploads/umsg_1/0")
+        XCTAssertEqual(message.date, Date(timeIntervalSince1970: 1797176566))
+    }
+
+    func testOrdinaryBracketsSurvive() {
+        XCTAssertEqual(TranscriptItem.stripSpeakerPrefix("see [the doc](http://x) and a [screenshot] mid-line"),
+                       "see [the doc](http://x) and a [screenshot] mid-line")
+    }
+}
+
+final class SSEParserTests: XCTestCase {
+    func testFramesBecomeEnvelopesAndTheCursorAdvances() {
+        var parser = SSEParser()
+        var events: [LiveEvent] = []
+        for line in [
+            "retry: 5000",
+            "id: 41", "event: reply_delta", #"data: {"type":"reply_delta","chat_id":"parley:a","message_id":"m1","text":"Hel"}"#,
+            ": ka",
+            "id: 42", "event: tool_call", #"data: {"type":"tool_call","chat_id":"parley:a","call_id":"c","tool_name":"terminal","args":{"x":1}}"#,
+            "event: replay_gap", #"data: {"cursor":7,"oldest":30,"last":42}"#,
+        ] {
+            if let event = parser.consume(line) { events.append(event) }
+        }
+        XCTAssertEqual(events.count, 3)
+        guard case .envelope(let first) = events[0], case .envelope(let second) = events[1], case .gap = events[2] else {
+            return XCTFail("unexpected events")
+        }
+        XCTAssertEqual(first.text, "Hel")
+        XCTAssertEqual(first.chatID, "parley:a")
+        XCTAssertEqual(second.toolName, "terminal")
+        XCTAssertEqual(parser.cursor, 42, "a control frame without an id must not move the cursor")
+    }
+
+    func testGarbageDataIsSkippedNotFatal() {
+        var parser = SSEParser()
+        XCTAssertNil(parser.consume("event: reply_delta"))
+        XCTAssertNil(parser.consume("data: not json"))
+        XCTAssertNotNil(parser.consume(#"data: {"type":"typing","chat_id":"parley:a"}"#))
+    }
+}
+
+final class ChatSectionTests: XCTestCase {
+    private func chat(_ id: String, _ iso: String) -> ChatSummary {
+        ChatSummary(chatID: id, source: "parley", title: id, messageCount: 1, lastActiveAt: iso, firstUserMessage: nil)
+    }
+
+    func testPinnedFirstThenByDay() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = ISO8601DateFormatter().date(from: "2026-12-13T18:00:00Z")!
+        let chats = [
+            chat("a", "2026-12-13T17:00:00.000Z"), chat("b", "2026-12-13T01:00:00.000Z"),
+            chat("c", "2026-12-12T23:59:00.000Z"), chat("d", "2026-12-08T10:00:00.000Z"),
+            chat("e", "2026-11-20T10:00:00.000Z"), chat("f", "2026-08-01T10:00:00.000Z"),
+        ]
+        let sections = ChatSection.group(chats, pinned: ["e", "gone", "b"], now: now, calendar: calendar)
+        XCTAssertEqual(sections.map(\.title), ["Pinned", "Today", "Yesterday", "This week", "Older"])
+        XCTAssertEqual(sections[0].chats.map(\.chatID), ["e", "b"], "pin order, unknown pins ignored")
+        XCTAssertEqual(sections[1].chats.map(\.chatID), ["a"], "a pinned chat is not listed twice")
+        XCTAssertEqual(sections[2].chats.map(\.chatID), ["c"])
+        XCTAssertEqual(sections[3].chats.map(\.chatID), ["d"])
+        XCTAssertEqual(sections[4].chats.map(\.chatID), ["f"])
+    }
+}

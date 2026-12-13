@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct ParleyNativeApp: App {
+    init() { StallWatch.shared.start() }
+
     var body: some Scene {
         WindowGroup {
             RootView()
