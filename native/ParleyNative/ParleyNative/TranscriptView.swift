@@ -316,8 +316,10 @@ private struct AttachmentGrid: View {
                     .contentShape(Rectangle())
                     .onTapGesture {
                         // The full image, not the thumbnail, unless only the thumbnail is something a phone can draw.
-                        let full = (file.thumbUrl != nil && !(file.mimeType ?? "").contains("jp") && !(file.mimeType ?? "").contains("png")) ? file.thumbUrl : file.url
-                        if let target = (full ?? path).flatMap({ api.absolute($0) }) { open(target, file.fileName) }
+                        let type = file.mimeType ?? ""
+                        let drawable = type.contains("jp") || type.contains("png") || type.contains("gif") || type.contains("webp")
+                        let chosen: String = (drawable ? file.url : file.thumbUrl) ?? path
+                        if let target = api.absolute(chosen) { open(target, file.fileName) }
                     }
                 } else {
                     Label(file.fileName ?? "File", systemImage: file.purged == true ? "doc.badge.clock" : "doc")
@@ -871,7 +873,8 @@ private struct RecordingBar: View {
     }
 }
 
-/// The voice as it is spoken: one bar per moment, newest on the right, quiet moments as dots.
+/// The voice as it is spoken, as in the web app's recorder bar: one bar per moment, newest on the right, height in
+/// proportion to loudness (no smoothing, so it stops when the voice stops), a dot for silence.
 private struct Waveform: View {
     let levels: [Double]
 
@@ -884,13 +887,12 @@ private struct Waveform: View {
                     let sample = i - (count - levels.count)
                     let level = sample >= 0 ? levels[sample] : 0
                     Capsule()
-                        .fill(level > 0.08 ? Theme.Colors.text : Theme.Colors.textSecondary.opacity(0.6))
-                        .frame(width: 2.5, height: max(2.5, geo.size.height * CGFloat(min(1, level * 1.25))))
+                        .fill(level > 0.04 ? Theme.Colors.accent : Theme.Colors.textSecondary.opacity(0.6))
+                        .frame(width: 3, height: max(3, geo.size.height * CGFloat(level)))
                         .frame(width: step)
                 }
             }
             .frame(height: geo.size.height)
-            .animation(.linear(duration: 0.08), value: levels.count)
         }
         .accessibilityHidden(true)
     }

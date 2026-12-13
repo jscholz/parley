@@ -267,7 +267,8 @@ enum TranscriptItem: Identifiable, Hashable {
     /// What the user typed, without the notes hermes appends for the model when files are attached
     /// (same rules as the web client's `stripAttachmentNotes`), plus a one-line mention of the attachments.
     static func stripSpeakerPrefix(_ raw: String, mentionAttachments: Bool = true) -> String {
-        var text = raw
+        // "[voice] " marks a dictated message for the agent; it is not something the user said.
+        var text = raw.replacingOccurrences(of: #"^\s*\[voice\]\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
         for pattern in [
             #"\s*<\s*memory-context\s*>[\s\S]*?</\s*memory-context\s*>\s*"#,
             #"(?m)^\[PDF attached: [^\n]*\](?:\n[\s\S]*?)?\n\[end of PDF: [^\n]*\]$"#,
@@ -316,17 +317,24 @@ enum TranscriptMerge {
             row.role == "user" ? TranscriptItem.stripSpeakerPrefix(row.content, mentionAttachments: false)
                                : row.content.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let candidates = rows.filter { ($0.role == "user" || $0.role == "assistant") && $0.timestamp != nil }
-        let saved = candidates.filter(isSaved)
+        /// Seconds, whichever unit the row came with.
+        func seconds(_ row: MessageRow) -> Double? { row.timestamp.map { $0 < 1e12 ? $0 : $0 / 1000 } }
+        let candidates = rows.enumerated().filter { $0.element.role == "user" || $0.element.role == "assistant" }
+        let saved = candidates.filter { isSaved($0.element) }
         guard !saved.isEmpty, saved.count < candidates.count else { return rows }
         var drop = Set<Int>()
         var claimed = Set<Int>()        // each saved row accounts for at most one provisional twin
-        for row in candidates where !isSaved(row) {
+        for (position, row) in candidates where !isSaved(row) {
             let mine = text(row)
             guard !mine.isEmpty else { continue }
-            if let twin = saved.first(where: { !claimed.contains($0.id) && $0.role == row.role
-                && abs($0.timestamp! - row.timestamp!) <= 120 && text($0) == mine }) {
-                claimed.insert(twin.id)
+            let twin = saved.first { other in
+                guard !claimed.contains(other.element.id), other.element.role == row.role, text(other.element) == mine else { return false }
+                // Close in time when both say when; otherwise close in the list (the copies sit next to each other).
+                if let a = seconds(row), let b = seconds(other.element) { return abs(a - b) <= 120 }
+                return abs(other.offset - position) <= 6
+            }
+            if let twin {
+                claimed.insert(twin.element.id)
                 drop.insert(row.id)
             }
         }

@@ -46,6 +46,21 @@ final class TranscriptMergeTests: XCTestCase {
         XCTAssertEqual(TranscriptMerge.merged(existing: [], newest: page).rows.map(\.id), [253_001, 253_002])
     }
 
+    /// 2026-12-13 on device: a dictated message showed twice. Its saved text carries "[voice] ", and the in-flight
+    /// copy may come with no time or with milliseconds.
+    func testADictatedMessageAndItsCopyShowOnceWithoutTheVoiceMark() {
+        let page = [
+            MessageRow(id: 1_797_198_660_000, role: "user", content: "[voice] Woo. That worked.", timestamp: nil),
+            MessageRow(id: 253_101, role: "user", content: "[voice] Woo. That worked.", timestamp: 1_797_198_661, parleyID: "umsg_9"),
+            MessageRow(id: 1_797_198_665_000, role: "assistant", content: "🎉", timestamp: 1_797_198_665_123),
+            MessageRow(id: 253_102, role: "assistant", content: "🎉", timestamp: 1_797_198_666, parleyID: "msg_9"),
+        ]
+        let rows = TranscriptMerge.merged(existing: [], newest: page).rows
+        XCTAssertEqual(rows.map(\.id), [253_101, 253_102])
+        guard case .user(let message) = TranscriptItem.fold(rows)[0] else { return XCTFail("expected the user's message") }
+        XCTAssertEqual(message.text, "Woo. That worked.")
+    }
+
     func testTheSameWordsSaidTwiceAreTwoMessages() {
         let page = [
             MessageRow(id: 10, role: "user", content: "yes", timestamp: 100, parleyID: "umsg_a"),
