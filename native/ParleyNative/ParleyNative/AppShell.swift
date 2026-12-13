@@ -263,12 +263,9 @@ struct ChatListPage: View {
                             .buttonStyle(.plain)
                             .listRowInsets(EdgeInsets(top: 2, leading: Theme.Space.sm, bottom: 2, trailing: Theme.Space.sm))
                             .listRowSeparator(.hidden)
-                            // Each pinned chat is its own lifted card, so "pinned" reads on the row itself.
-                            .listRowBackground(
-                                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                                    .fill(isPinned ? Theme.Colors.surface : Color.clear)
-                                    .padding(.vertical, 2)
-                                    .padding(.horizontal, Theme.Space.sm))
+                            // Pinned chats look like any other row; the "Pinned" section is what marks them
+                            // (as in Claude and ChatGPT), and the right edge stays free for the unread count.
+                            .listRowBackground(Color.clear)
                             // As in WhatsApp: swipe right for Pin (greyed when already pinned); swipe left for More,
                             // and Unpin on a pinned chat. Long-press is left free for dragging pinned chats into order.
                             .swipeActions(edge: .leading, allowsFullSwipe: !isPinned) {
