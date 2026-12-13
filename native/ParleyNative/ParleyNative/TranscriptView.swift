@@ -297,16 +297,24 @@ private struct MessageActions: View {
                     .accessibilityLabel(pinned ? "Unpin" : "Pin")
                 }
                 if role == "assistant", let player = actions.audio?.player {
-                    let playing = player.playingID == message.id
+                    let current = player.playingID == message.id
                     Button { actions.togglePlay(message) } label: {
-                        if playing && player.loading {
+                        if current && player.loading {
                             ProgressView().controlSize(.mini)
                         } else {
-                            Image(systemName: playing ? "stop.fill" : "play").foregroundStyle(playing ? Theme.Colors.accent : Theme.Colors.textSecondary)
+                            Image(systemName: current && !player.paused ? "pause.fill" : "play")
+                                .foregroundStyle(current ? Theme.Colors.accent : Theme.Colors.textSecondary)
                         }
                     }
                     .frame(width: 18)
-                    .accessibilityLabel(playing ? "Stop reading" : "Read aloud")
+                    .accessibilityLabel(current && !player.paused ? "Pause reading" : "Read aloud")
+                    if current {
+                        // Playhead: drag or tap to move through the reply; the cross stops.
+                        Scrubber(progress: player.progress) { player.seek(to: $0) }
+                            .frame(width: 90, height: 18)
+                        Button { player.stop() } label: { Image(systemName: "xmark") }
+                            .accessibilityLabel("Stop reading")
+                    }
                 }
                 if role == "assistant", message.date != nil {
                     Button {
@@ -506,7 +514,8 @@ private struct ComposerBar: View {
                 }
                 HStack(alignment: .bottom, spacing: Theme.Space.xs) {
                     Menu {
-                        Button("Photo library", systemImage: "photo.on.rectangle") { showPhotos = true }
+                        Button("Camera", systemImage: "camera") { showCamera = true }
+                        Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
                         Button("Files", systemImage: "folder") { showFiles = true }
                     } label: {
                         BareIcon(symbol: "plus")
@@ -530,8 +539,6 @@ private struct ComposerBar: View {
                             } label: { BareIcon(symbol: "arrow.uturn.backward") }
                                 .accessibilityLabel("Restore cleared text")
                         }
-                        Button { showCamera = true } label: { BareIcon(symbol: "camera") }
-                            .accessibilityLabel("Camera")
                         Button {
                             audio.player.stop()
                             Task { await audio.dictation.start() }
@@ -644,11 +651,9 @@ private struct RecordingBar: View {
         HStack(spacing: Theme.Space.sm) {
             if case .recording(let since) = dictation.state {
                 Button(action: cancel) { BareIcon(symbol: "trash") }.accessibilityLabel("Discard recording")
-                Circle().fill(Theme.Colors.danger).frame(width: 9, height: 9)
-                    .scaleEffect(0.8 + dictation.level * 0.9)
-                    .animation(.linear(duration: 0.08), value: dictation.level)
-                Text(since, style: .timer).font(Theme.Fonts.body.monospacedDigit()).foregroundStyle(Theme.Colors.text)
-                Spacer()
+                Waveform(levels: dictation.levels)
+                    .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+                Text(since, style: .timer).font(Theme.Fonts.small.monospacedDigit()).foregroundStyle(Theme.Colors.textSecondary)
                 Button(action: insert) { BareIcon(symbol: "checkmark") }.accessibilityLabel("Stop and put the text in the composer")
                 Button(action: sendNow) {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).symbolRenderingMode(.palette)
@@ -662,6 +667,52 @@ private struct RecordingBar: View {
             }
         }
         .padding(.horizontal, Theme.Space.sm)
+    }
+}
+
+/// The voice as it is spoken: one bar per moment, newest on the right, quiet moments as dots.
+private struct Waveform: View {
+    let levels: [Double]
+
+    var body: some View {
+        GeometryReader { geo in
+            let count = Dictation.waveformBars
+            let step = geo.size.width / CGFloat(count)
+            HStack(alignment: .center, spacing: 0) {
+                ForEach(0..<count, id: \.self) { i in
+                    let sample = i - (count - levels.count)
+                    let level = sample >= 0 ? levels[sample] : 0
+                    Capsule()
+                        .fill(level > 0.08 ? Theme.Colors.text : Theme.Colors.textSecondary.opacity(0.6))
+                        .frame(width: 2.5, height: max(2.5, geo.size.height * CGFloat(min(1, level * 1.25))))
+                        .frame(width: step)
+                }
+            }
+            .frame(height: geo.size.height)
+            .animation(.linear(duration: 0.08), value: levels.count)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A thin track with a filled part; tap or drag anywhere on it to move.
+private struct Scrubber: View {
+    let progress: Double
+    let seek: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.Colors.textSecondary.opacity(0.3)).frame(height: 3)
+                Capsule().fill(Theme.Colors.accent).frame(width: max(3, geo.size.width * progress), height: 3)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onEnded { value in
+                seek(Double(value.location.x / max(1, geo.size.width)))
+            })
+        }
+        .accessibilityLabel("Position in the reply")
     }
 }
 

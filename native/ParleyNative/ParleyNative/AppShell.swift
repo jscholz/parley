@@ -41,6 +41,11 @@ struct AppShell: View {
                              Task { await chats.movePinned(visible, from: source, to: destination, api: api) }
                          },
                          onPins: { showPins = true },
+                         searchServer: { query in (try? await api.search(query)) ?? SearchResults() },
+                         onOpenHit: { chatID, key in
+                             jumpKey = key
+                             if let chat = chats.chats.first(where: { $0.chatID == chatID }) { open(.saved(chat)) }
+                         },
                          onSelect: { chat in open(.saved(chat)) },
                          onNew: { open(.fresh(AppShell.mintChatID())) },
                          onMore: { showMore = true },
@@ -120,18 +125,24 @@ struct ChatListPage: View {
     var onInfo: (ChatSummary) -> Void = { _ in }
     var onMovePinned: ([String], IndexSet, Int) -> Void = { _, _, _ in }
     var onPins: () -> Void = {}
+    var searchServer: (String) async -> SearchResults = { _ in SearchResults() }
+    var onOpenHit: (String, String?) -> Void = { _, _ in }
     let onSelect: (ChatSummary) -> Void
     let onNew: () -> Void
     let onMore: () -> Void
     let onRefresh: () async -> Void
-    @State private var search = ""
+    @State private var search = UserDefaults.standard.string(forKey: "search") ?? ""      // `-search <text>`: screenshot hook
+    @State private var results: SearchResults?
+    @State private var editMode: EditMode = .inactive
+    @FocusState private var searching: Bool
 
     private var visible: [ChatSummary] {
         let q = search.trimmingCharacters(in: .whitespaces)
         return q.isEmpty ? chats : chats.filter { $0.displayTitle.localizedCaseInsensitiveContains(q) }
     }
 
-    private var sections: [ChatSection] { ChatSection.group(visible, pinned: pinned, now: Date()) }
+    private var sections: [ChatSection] { ChatSection.group(chats, pinned: pinned, now: Date()) }
+    private var query: String { search.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -152,9 +163,13 @@ struct ChatListPage: View {
 
             HStack(spacing: Theme.Space.sm) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.Colors.textSecondary)
-                TextField("Search chats", text: $search).autocorrectionDisabled()
+                TextField("Search chats and messages", text: $search)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .focused($searching)
+                    .onSubmit { searching = false }
                 if !search.isEmpty {
-                    Button { search = "" } label: {
+                    Button { search = ""; results = nil } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.Colors.textSecondary)
                     }
                     .buttonStyle(.plain)
@@ -168,13 +183,18 @@ struct ChatListPage: View {
             .padding(.horizontal, Theme.Space.lg)
             .padding(.vertical, Theme.Space.md)
 
+            if !query.isEmpty {
+                SearchResultsList(titleMatches: visible, results: results, query: query,
+                                  openChat: { chat in searching = false; onSelect(chat) },
+                                  openHit: { chatID, key in searching = false; onOpenHit(chatID, key) })
+            } else {
             List {
                 ForEach(sections) { section in
                     Section {
                         ForEach(section.chats) { chat in
                             let isPinned = pinned.contains(chat.chatID)
                             let isUnread = unread.contains(chat.chatID)
-                            Button { onSelect(chat) } label: {
+                            Button { searching = false; onSelect(chat) } label: {
                                 ChatRowLabel(chat: chat, pinned: isPinned, unread: isUnread, unreadCount: unreadCounts[chat.chatID] ?? 0)
                             }
                             .buttonStyle(.plain)
@@ -200,13 +220,24 @@ struct ChatListPage: View {
                                 Button("More", systemImage: "ellipsis") { onInfo(chat) }.tint(Color(.systemGray3))
                             }
                         }
-                        .onMove(perform: section.title == "Pinned" && search.isEmpty
+                        .onMove(perform: section.title == "Pinned"
                             ? { source, destination in onMovePinned(section.chats.map(\.chatID), source, destination) } : nil)
                     } header: {
-                        Text(section.title)
-                            .font(Theme.Fonts.caption.weight(.semibold))
-                            .foregroundStyle(Theme.Colors.textSecondary)
-                            .textCase(nil)
+                        HStack {
+                            Text(section.title)
+                                .font(Theme.Fonts.caption.weight(.semibold))
+                                .foregroundStyle(Theme.Colors.textSecondary)
+                            Spacer()
+                            if section.title == "Pinned", section.chats.count > 1 {
+                                // Says that pinned chats can be put in order; long-press and drag works without it too.
+                                Button(editMode == .active ? "Done" : "Reorder") {
+                                    withAnimation { editMode = editMode == .active ? .inactive : .active }
+                                }
+                                .font(Theme.Fonts.caption.weight(.semibold))
+                                .tint(Theme.Colors.accent)
+                            }
+                        }
+                        .textCase(nil)
                     }
                     .listSectionSeparator(.hidden)
                 }
@@ -214,7 +245,10 @@ struct ChatListPage: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(Theme.Colors.bg)
+            .environment(\.editMode, $editMode)
+            .scrollDismissesKeyboard(.immediately)
             .refreshable { await onRefresh() }
+            }
 
             Button(action: onMore) {
                 HStack(spacing: Theme.Space.md) {
@@ -234,6 +268,67 @@ struct ChatListPage: View {
         }
         .foregroundStyle(Theme.Colors.text)
         .background(Theme.Colors.bg.ignoresSafeArea())
+        // Search the server a moment after typing stops; titles match instantly from what is on the phone.
+        .task(id: query) {
+            guard query.count >= 2 else { results = nil; return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            let found = await searchServer(query)
+            if !Task.isCancelled { results = found }
+        }
+    }
+}
+
+/// Search results: chats whose title matches (known on the phone, shown at once), then messages found by the server.
+private struct SearchResultsList: View {
+    let titleMatches: [ChatSummary]
+    let results: SearchResults?
+    let query: String
+    let openChat: (ChatSummary) -> Void
+    let openHit: (String, String?) -> Void
+
+    var body: some View {
+        List {
+            if !titleMatches.isEmpty {
+                Section("Chats") {
+                    ForEach(titleMatches) { chat in
+                        Button { openChat(chat) } label: {
+                            Text(chat.displayTitle).font(Theme.Fonts.body).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .listRowBackground(Theme.Colors.bg)
+                    }
+                }
+            }
+            if let results {
+                if !results.messages.isEmpty {
+                    Section("Messages") {
+                        ForEach(results.messages) { hit in
+                            Button { openHit(hit.chatID, hit.messageKey) } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text(hit.chatTitle).font(Theme.Fonts.small.weight(.semibold)).lineLimit(1)
+                                        Spacer()
+                                        if let date = hit.date { Text(ChatSection.shortAge(date, now: Date())).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary) }
+                                    }
+                                    Text(hit.snippet).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.textSecondary).lineLimit(3)
+                                }
+                            }
+                            .listRowBackground(Theme.Colors.bg)
+                        }
+                    }
+                } else if titleMatches.isEmpty {
+                    ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
+                }
+            } else if query.count >= 2 {
+                HStack { ProgressView(); Text("Searching messages…").foregroundStyle(Theme.Colors.textSecondary) }
+                    .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.plain)
+        .buttonStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Theme.Colors.bg)
+        .scrollDismissesKeyboard(.immediately)
     }
 }
 

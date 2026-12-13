@@ -432,3 +432,46 @@ struct ComposerDraft: Codable, Equatable {
         }
     }
 }
+
+/// What the server's search found: chats whose title matches, and individual messages.
+struct SearchResults: Equatable {
+    struct ChatHit: Identifiable, Equatable {
+        let chatID: String
+        let title: String
+        let snippet: String
+        var id: String { chatID }
+    }
+    struct MessageHit: Identifiable, Equatable {
+        let chatID: String
+        let messageKey: String?
+        let chatTitle: String
+        let role: String
+        let snippet: String
+        let date: Date?
+        var id: String { chatID + "|" + (messageKey ?? snippet) }
+    }
+    var chats: [ChatHit] = []
+    var messages: [MessageHit] = []
+    var isEmpty: Bool { chats.isEmpty && messages.isEmpty }
+
+    /// Lenient: the server sends numbers as numbers or as strings depending on the field.
+    static func parse(_ data: Data) -> SearchResults {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return SearchResults() }
+        func text(_ value: Any?) -> String? { (value as? String) ?? (value as? NSNumber)?.stringValue }
+        func time(_ value: Any?) -> Date? {
+            guard let seconds = (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init) else { return nil }
+            return Date(timeIntervalSince1970: seconds < 1e12 ? seconds : seconds / 1000)
+        }
+        var out = SearchResults()
+        for item in object["sessions"] as? [[String: Any]] ?? [] {
+            guard let id = text(item["id"]) else { continue }
+            out.chats.append(ChatHit(chatID: id, title: text(item["title"]) ?? "Chat", snippet: text(item["snippet"]) ?? ""))
+        }
+        for item in object["hits"] as? [[String: Any]] ?? [] {
+            guard let id = text(item["session_id"]) else { continue }
+            out.messages.append(MessageHit(chatID: id, messageKey: text(item["message_id"]), chatTitle: text(item["session_title"]) ?? "Chat",
+                                           role: text(item["role"]) ?? "assistant", snippet: text(item["snippet"]) ?? "", date: time(item["timestamp"])))
+        }
+        return out
+    }
+}

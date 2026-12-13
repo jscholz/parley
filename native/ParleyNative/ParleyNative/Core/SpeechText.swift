@@ -3,6 +3,9 @@ import Foundation
 /// Preparing a reply to be read aloud: the same cleaning and chunking the web client does (`tts.ts`), so the two
 /// sound alike and each request to `/tts` stays under its 2,000-character limit.
 enum SpeechText {
+    /// The server sends speech at roughly the speed it is spoken, so a piece takes about half its spoken length to
+    /// arrive. The opening piece is kept to about one short sentence so reading starts within a couple of seconds.
+    static let firstChunkMax = 90
     static let chunkTarget = 260
     static let chunkMax = 360
     static let maxReplyCharacters = 6000
@@ -55,6 +58,19 @@ enum SpeechText {
         if !current.trimmingCharacters(in: .whitespaces).isEmpty { sentences.append(current.trimmingCharacters(in: .whitespaces)) }
 
         var out: [String] = []
+        // A short opening piece: the first sentence, or its first few words if it is long.
+        if let first = sentences.first, !first.isEmpty {
+            if first.count <= firstChunkMax {
+                out.append(first)
+                sentences.removeFirst()
+            } else {
+                let head = first.prefix(firstChunkMax)
+                if let cut = head.lastIndex(of: " ") {
+                    out.append(String(first[..<cut]).trimmingCharacters(in: .whitespaces))
+                    sentences[0] = String(first[cut...]).trimmingCharacters(in: .whitespaces)
+                }
+            }
+        }
         var piece = ""
         func flush() { if !piece.isEmpty { out.append(piece); piece = "" } }
         for var sentence in sentences where !sentence.isEmpty {

@@ -253,6 +253,7 @@ final class SpeechTextTests: XCTestCase {
         let chunks = SpeechText.chunks(text)
         XCTAssertGreaterThan(chunks.count, 2)
         XCTAssertTrue(chunks.allSatisfy { $0.count <= SpeechText.chunkMax && $0.hasSuffix(".") })
+        XCTAssertLessThanOrEqual(chunks[0].count, SpeechText.firstChunkMax, "the opening piece is short so speech starts quickly")
         XCTAssertEqual(chunks.joined(separator: " "), text, "nothing lost or reordered")
     }
 
@@ -265,5 +266,17 @@ final class SpeechTextTests: XCTestCase {
 
     func testNothingToSay() {
         XCTAssertEqual(SpeechText.chunks(SpeechText.clean("👍")), [])
+    }
+}
+
+final class SearchResultsTests: XCTestCase {
+    func testServerSearchResponseIsRead() {
+        let json = #"{"sessions":[{"id":"parley:a","source":"parley","title":"Meeting: Last Week","snippet":"Recording started","messageCount":9,"lastMessageAt":1790732067.5,"match":"title"}],"hits":[{"session_id":"parley:b","message_id":"umsg_1","row_id":42888,"role":"user","snippet":"…a full week. If h","timestamp":1779650855.2,"session_title":"Airbnb Value","more_in_session":2}],"artifacts":[]}"#
+        let results = SearchResults.parse(Data(json.utf8))
+        XCTAssertEqual(results.chats.map(\.title), ["Meeting: Last Week"])
+        XCTAssertEqual(results.messages.first?.chatID, "parley:b")
+        XCTAssertEqual(results.messages.first?.messageKey, "umsg_1")
+        XCTAssertEqual(results.messages.first?.date, Date(timeIntervalSince1970: 1779650855.2))
+        XCTAssertTrue(SearchResults.parse(Data("not json".utf8)).isEmpty)
     }
 }
