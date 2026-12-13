@@ -13,19 +13,27 @@ struct ChatScreen: View {
     let audio: AudioServices
     @Binding var jumpKey: String?
     let onShowPins: () -> Void
+    /// (the chat forked from, the copy, its title, turns to undo in the copy)
+    let onForked: (String, String, String, Int) -> Void
     let onNewChat: () -> Void
     @State private var store: TranscriptStore
     @State private var actions: TranscriptActions
     @State private var composerHeight: CGFloat = 64
     @State private var jumpTo: Int?
     @State private var toolSteps: [ToolStep]?
+    @State private var rewindTarget: Message?
+    @State private var viewedImage: ViewedImage?
+    /// Text handed back to the composer (a rewound message, to edit and re-send).
+    @State private var restoredText: String?
     /// The bar's title: the chat's saved title, or for a new chat its first message once sent.
     @State private var title: String
     @Environment(\.scenePhase) private var scenePhase
 
     init(api: ParleyAPI, hub: LiveHub, route: ChatRoute, agentLabel: String, chats: ChatListStore, audio: AudioServices,
-         jumpKey: Binding<String?>, onShowPins: @escaping () -> Void, onNewChat: @escaping () -> Void) {
+         jumpKey: Binding<String?>, onShowPins: @escaping () -> Void,
+         onForked: @escaping (String, String, String, Int) -> Void, onNewChat: @escaping () -> Void) {
         self.audio = audio
+        self.onForked = onForked
         _jumpKey = jumpKey
         self.onShowPins = onShowPins
         let chatID = route.chatID
@@ -71,7 +79,8 @@ struct ChatScreen: View {
                 }
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
             }
-            ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError, api: api, audio: audio) { text, files, voice in
+            ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError ?? store.notice, api: api, audio: audio,
+                        restoredText: $restoredText) { text, files, voice in
                 if title.isEmpty { title = text.isEmpty ? "Attachment" : text }
                 return await store.send(text, attachments: files, voice: voice, api: api)
             }
@@ -97,8 +106,30 @@ struct ChatScreen: View {
         .sheet(isPresented: Binding(get: { toolSteps != nil }, set: { if !$0 { toolSteps = nil } })) {
             ToolStepsSheet(steps: toolSteps ?? [])
         }
+        .fullScreenCover(item: $viewedImage) { ImageViewer(image: $0) }
+        .confirmationDialog("Rewind to this message?", isPresented: Binding(get: { rewindTarget != nil }, set: { if !$0 { rewindTarget = nil } }),
+                            titleVisibility: .visible, presenting: rewindTarget) { message in
+            Button("Rewind", role: .destructive) {
+                Task {
+                    if await store.rewind(to: message, api: api) { restoredText = message.text }
+                }
+            }
+        } message: { message in
+            let later = max(0, store.rewindCount(to: message) - 1)
+            Text(later == 0
+                 ? "\(agentLabel) forgets this message and its reply. The text comes back to the composer so you can change it and send again."
+                 : "\(agentLabel) forgets this message, its reply, and the \(later) later turn\(later == 1 ? "" : "s"). The text comes back to the composer so you can change it and send again.")
+        }
         .onAppear {
             actions.showTools = { toolSteps = $0 }
+            actions.rewind = { rewindTarget = $0 }
+            actions.fork = { [store, api] message in
+                let original = chatID
+                Task { await store.fork(from: message, title: title.isEmpty ? "Chat" : title, api: api) { copy, forkTitle, undo in
+                    onForked(original, copy, forkTitle, undo)
+                } }
+            }
+            actions.showImage = { url, name in viewedImage = ViewedImage(url: url, name: name) }
             actions.audio = audio
             actions.togglePlay = { [audio, api, agentLabel] message in
                 audio.player.toggle(message, api: api, voice: audio.voice, title: agentLabel)
@@ -187,7 +218,9 @@ struct TranscriptItemView: View {
         switch item {
         case .user(let message):
             VStack(alignment: .trailing, spacing: Theme.Space.xs) {
-                if !message.attachments.isEmpty { AttachmentGrid(files: message.attachments, api: actions.api) }
+                if !message.attachments.isEmpty {
+                    AttachmentGrid(files: message.attachments, api: actions.api) { url, name in actions.showImage(url, name) }
+                }
                 if !message.text.isEmpty {
                     Text(message.text)
                         .font(Theme.Fonts.body)
@@ -240,6 +273,7 @@ struct TranscriptItemView: View {
 private struct AttachmentGrid: View {
     let files: [RowAttachment]
     let api: ParleyAPI
+    var open: (URL, String?) -> Void = { _, _ in }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: Theme.Space.xs) {
@@ -254,6 +288,12 @@ private struct AttachmentGrid: View {
                     }
                     .frame(width: 200, height: 200)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        // The full image, not the thumbnail, unless only the thumbnail is something a phone can draw.
+                        let full = (file.thumbUrl != nil && !(file.mimeType ?? "").contains("jp") && !(file.mimeType ?? "").contains("png")) ? file.thumbUrl : file.url
+                        if let target = (full ?? path).flatMap({ api.absolute($0) }) { open(target, file.fileName) }
+                    }
                 } else {
                     Label(file.fileName ?? "File", systemImage: file.purged == true ? "doc.badge.clock" : "doc")
                         .font(Theme.Fonts.small)
@@ -278,7 +318,8 @@ private struct MessageActions: View {
     var body: some View {
         HStack(spacing: Theme.Space.lg) {
             if message.pending {
-                Text("Sending…").font(.caption2)
+                DeliveryMark(delivery: message.delivery)
+                Text(message.delivery == .accepted ? "Sent" : "Sending…").font(.caption2)
             } else {
                 Button {
                     UIPasteboard.general.string = message.text
@@ -327,6 +368,18 @@ private struct MessageActions: View {
                     }
                     .accessibilityLabel("Mark unread from here")
                 }
+                if message.key != nil {
+                    Menu {
+                        Button("Fork from here", systemImage: "arrow.triangle.branch") { actions.fork(message) }
+                        if role == "user" {
+                            Button("Rewind to here", systemImage: "arrow.uturn.backward", role: .destructive) { actions.rewind(message) }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 18, height: 18).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Fork or rewind")
+                }
+                if role == "user" { DeliveryMark(delivery: message.delivery) }
                 if let date = message.date {
                     Text(messageTime(date)).font(.caption2)
                 }
@@ -336,6 +389,102 @@ private struct MessageActions: View {
         .foregroundStyle(Theme.Colors.textSecondary)
         .buttonStyle(.plain)
         .padding(.horizontal, role == "user" ? Theme.Space.xs : 0)
+    }
+}
+
+/// How far one of the user's messages has got: a clock while leaving, one tick once the server has it, two once it
+/// is saved, two in the accent colour once the agent has started on it.
+private struct DeliveryMark: View {
+    let delivery: Message.Delivery?
+
+    var body: some View {
+        switch delivery {
+        case .sending:
+            Image(systemName: "clock").accessibilityLabel("Sending")
+        case .accepted:
+            Image(systemName: "checkmark").accessibilityLabel("Sent")
+        case .delivered:
+            ticks.accessibilityLabel("Delivered")
+        case .seen:
+            ticks.foregroundStyle(Theme.Colors.accent).accessibilityLabel("Seen by the agent")
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private var ticks: some View {
+        HStack(spacing: -5) {
+            Image(systemName: "checkmark")
+            Image(systemName: "checkmark")
+        }
+        .font(.system(size: 11, weight: .semibold))
+    }
+}
+
+struct ViewedImage: Identifiable {
+    let url: URL
+    let name: String?
+    var id: URL { url }
+}
+
+/// A photo full screen: pinch to zoom, drag to move when zoomed, double-tap to toggle, share from the corner.
+private struct ImageViewer: View {
+    let image: ViewedImage
+    @State private var scale: CGFloat = 1
+    @State private var base: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            AsyncImage(url: image.url) { phase in
+                if let picture = phase.image {
+                    picture.resizable().scaledToFit()
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .gesture(MagnifyGesture()
+                            .onChanged { scale = max(1, min(6, base * $0.magnification)) }
+                            .onEnded { _ in
+                                base = scale
+                                if scale == 1 { withAnimation(.snappy) { offset = .zero; baseOffset = .zero } }
+                            })
+                        .simultaneousGesture(DragGesture()
+                            .onChanged { value in
+                                guard scale > 1 else { return }
+                                offset = CGSize(width: baseOffset.width + value.translation.width, height: baseOffset.height + value.translation.height)
+                            }
+                            .onEnded { value in
+                                if scale > 1 { baseOffset = offset } else if abs(value.translation.height) > 120 { dismiss() }
+                            })
+                        .onTapGesture(count: 2) {
+                            withAnimation(.snappy) {
+                                scale = scale > 1 ? 1 : 2.5
+                                base = scale
+                                offset = .zero
+                                baseOffset = .zero
+                            }
+                        }
+                } else if phase.error != nil {
+                    ContentUnavailableView("Couldn't load the image", systemImage: "photo").foregroundStyle(.white)
+                } else {
+                    ProgressView().tint(.white)
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .overlay(alignment: .top) {
+            HStack {
+                Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
+                    .accessibilityLabel("Close")
+                Spacer()
+                ShareLink(item: image.url) { Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
+            }
+            .tint(.white)
+            .padding(.horizontal, Theme.Space.sm)
+        }
+        .statusBarHidden()
     }
 }
 
@@ -472,6 +621,8 @@ private struct ComposerBar: View {
     let error: String?
     let api: ParleyAPI
     let audio: AudioServices
+    /// Text to put back in the composer (after whatever is there); cleared once taken.
+    @Binding var restoredText: String?
     /// Text, files, and whether the text was dictated.
     let send: (String, [OutgoingAttachment], Bool) async -> Bool
     /// The draft holds words that came from dictation and have not been sent yet.
@@ -492,7 +643,7 @@ private struct ComposerBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             if let error {
-                Text("Not sent: \(error)").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
+                Text(error).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).padding(.horizontal, Theme.Space.md)
             }
             if let problem = audio.dictation.error {
                 Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
@@ -580,6 +731,12 @@ private struct ComposerBar: View {
             if let seeded = UserDefaults.standard.string(forKey: "draft"), draft.text.isEmpty { draft.text = seeded }   // screenshot hook
         }
         .onChange(of: draft) { _, new in new.save(chat: chatID) }
+        .onChange(of: restoredText) { _, text in
+            guard let text, !text.isEmpty else { return }
+            let existing = draft.text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            draft.text = existing.isEmpty ? text : existing + "\n\n" + text
+            restoredText = nil
+        }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 8, matching: .images)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
