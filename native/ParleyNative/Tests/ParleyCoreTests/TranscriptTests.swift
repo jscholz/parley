@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import ParleyCore
 
@@ -278,5 +279,73 @@ final class SearchResultsTests: XCTestCase {
         XCTAssertEqual(results.messages.first?.messageKey, "umsg_1")
         XCTAssertEqual(results.messages.first?.date, Date(timeIntervalSince1970: 1779650855.2))
         XCTAssertTrue(SearchResults.parse(Data("not json".utf8)).isEmpty)
+    }
+}
+
+final class MP3StreamDecoderTests: XCTestCase {
+    private func fixture() throws -> (data: Data, url: URL) {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "speech", withExtension: "mp3", subdirectory: "Fixtures"))
+        return (try Data(contentsOf: url), url)
+    }
+
+    /// Real speech from the server, fed in the small slices a network delivers: all of it must come out as sound.
+    func testSpeechArrivingInSmallSlicesDecodesToItsFullLength() throws {
+        let (data, url) = try fixture()
+        let whole = try AVAudioFile(forReading: url)
+        let decoder = MP3StreamDecoder()
+        var buffers = 0
+        var firstBufferAfterBytes: Int?
+        var fed = 0
+        decoder.onBuffer = { _ in
+            buffers += 1
+            if firstBufferAfterBytes == nil { firstBufferAfterBytes = fed }
+        }
+        var offset = 0
+        while offset < data.count {
+            let slice = data.subdata(in: offset..<min(offset + 700, data.count))
+            fed += slice.count
+            decoder.feed(slice)
+            offset += slice.count
+        }
+        let format = try XCTUnwrap(decoder.outputFormat)
+        XCTAssertEqual(format.sampleRate, whole.processingFormat.sampleRate)
+        let seconds = Double(decoder.decodedFrames) / format.sampleRate
+        let expected = Double(whole.length) / whole.processingFormat.sampleRate
+        XCTAssertEqual(seconds, expected, accuracy: 0.15, "decoded \(seconds) s of a \(expected) s clip")
+        XCTAssertGreaterThan(buffers, 5, "sound must come out progressively, not in one lump at the end")
+        XCTAssertLessThan(try XCTUnwrap(firstBufferAfterBytes), 6_000, "the first sound must be available after the first few kilobytes")
+    }
+}
+
+/// Against a real server (skipped unless PARLEY_SERVER is set): how soon after asking does the first sound exist,
+/// and does speech arrive faster than it plays?
+final class SpeechStreamingLiveTests: XCTestCase {
+    func testTimeToFirstSound() async throws {
+        guard let server = ProcessInfo.processInfo.environment["PARLEY_SERVER"], let base = URL(string: server) else {
+            throw XCTSkip("set PARLEY_SERVER to run")
+        }
+        let api = ParleyAPI(base: base)
+        let text = "Not just the processor, but most of the extras are not important for your use. Assuming you mean the eleven inch iPad Air, the main differences are the screen, the processor and pencil support."
+        for piece in [SpeechText.chunks(text)[0], text] {
+            let started = Date()
+            let fetch = SpeechFetch(request: api.speechRequest(for: piece, voice: "aura-2-thalia-en"))
+            let decoder = MP3StreamDecoder()
+            var firstSound: TimeInterval?
+            decoder.onBuffer = { _ in if firstSound == nil { firstSound = Date().timeIntervalSince(started) } }
+            var read = 0
+            while true {
+                let part = fetch.read(from: read)
+                read += part.data.count
+                decoder.feed(part.data)
+                XCTAssertFalse(part.failed)
+                if part.finished && fetch.read(from: read).data.isEmpty { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let total = Date().timeIntervalSince(started)
+            let seconds = Double(decoder.decodedFrames) / (decoder.outputFormat?.sampleRate ?? 24_000)
+            print(String(format: "LIVE %3d chars: first sound %.2f s, all %.1f s of speech arrived in %.2f s", piece.count, firstSound ?? -1, seconds, total))
+            XCTAssertLessThan(try XCTUnwrap(firstSound), 2.5)
+            XCTAssertLessThan(total, seconds + 2, "speech must arrive at least as fast as it plays")
+        }
     }
 }
