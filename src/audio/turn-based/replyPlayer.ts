@@ -36,6 +36,7 @@ import { log, diag } from '../../util/log.ts';
 import { lastStart, isUserTrigger, notePlaybackStart } from '../../playbackAudit.ts';
 import * as tts from './tts.ts';
 import * as replyCache from './replyCache.ts';
+import * as switchController from '../../switchController.ts';
 
 let transcriptEl: HTMLElement | null = null;
 let initialized = false;
@@ -475,5 +476,9 @@ async function onPlayClick(e: Event, btn: HTMLElement): Promise<void> {
   // get instant replay; misses re-`/tts`. Same code path either way.
   const voice = await resolveVoiceAsync();
   notePlaybackStart('user-tap', { reason: 'play-btn', replyId, ttsState: tts.getState() });
-  await tts.playReplyTts(text, voice, replyId);
+  // A saved reply (its id is the server's `msg_…`) plays from the server's
+  // speech stream; anything else (a reply still arriving, a synthetic id)
+  // keeps the piece-by-piece path.
+  const chatId = /^msg_[A-Za-z0-9]+$/.test(replyId) ? (switchController.viewedId() || '') : '';
+  await tts.playReplyTts(text, voice, replyId, chatId ? { chatId, messageId: replyId } : undefined);
 }

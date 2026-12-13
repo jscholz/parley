@@ -265,6 +265,9 @@ export interface UpstreamAgent {
    *  the upstream has no scheduler (404); mutations throw UpstreamHTTPError
    *  with the upstream's status + body on rejection. */
   listJobs(): Promise<any | null>;
+  /** Optional read-only insight routes. null when the agent has none (404). */
+  getUsage?(days: number): Promise<any | null>;
+  listSkills?(): Promise<any | null>;
   updateJob(id: string, body: unknown): Promise<any>;
   /** "Model for all jobs" — resolves the value and clears every per-job
    *  pin server-side; returns the listJobs-shaped payload. Throws
@@ -513,6 +516,20 @@ export class HTTPAgentUpstream implements UpstreamAgent {
   // ── Scheduled-jobs extension (/v1/jobs/*) — same forwarding rules as
   // settings: 404 → null (agent has no scheduler), other non-2xx →
   // UpstreamHTTPError so the proxy mirrors status + body verbatim.
+  async getUsage(days: number): Promise<any | null> {
+    const r = await fetch(`${this.url}/v1/usage?days=${encodeURIComponent(String(days))}`, { headers: this.headers() });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`upstream getUsage: HTTP ${r.status}`);
+    return await r.json();
+  }
+
+  async listSkills(): Promise<any | null> {
+    const r = await fetch(`${this.url}/v1/skills`, { headers: this.headers() });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`upstream listSkills: HTTP ${r.status}`);
+    return await r.json();
+  }
+
   async listJobs(): Promise<any | null> {
     const r = await fetch(`${this.url}/v1/jobs`, { headers: this.headers() });
     if (r.status === 404) return null;

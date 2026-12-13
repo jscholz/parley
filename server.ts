@@ -31,6 +31,7 @@ import * as uploads from './proxy/parley/uploads.ts';
 import * as storage from './proxy/parley/storage.ts';
 import * as docShelf from './proxy/parley/docShelf.ts';
 import * as drafts from './proxy/parley/drafts.ts';
+import { handleParleySpeech } from './proxy/parley/speech.ts';
 import { installJsonCompression } from './proxy/compressJson.ts';
 import { resolveConfigPath } from './proxy/configPath.mjs';
 import * as parley from './proxy/parley/index.ts';
@@ -1497,6 +1498,12 @@ const requestHandler: http.RequestListener = async (req, res) => {
     if (oauthCb) {
       return parley.handleParleyOAuthCallback(req, res, decodeURIComponent(oauthCb[1]));
     }
+    if (req.method === 'GET' && /^\/api\/parley\/usage(?:\?.*)?$/.test(req.url)) {
+      return parley.handleParleyUsage(req, res);
+    }
+    if (req.method === 'GET' && /^\/api\/parley\/skills(?:\?.*)?$/.test(req.url)) {
+      return parley.handleParleySkills(req, res);
+    }
     if (req.method === 'GET' && /^\/api\/parley\/jobs(?:\?.*)?$/.test(req.url)) {
       return parley.handleParleyJobsList(req, res);
     }
@@ -1710,6 +1717,13 @@ const requestHandler: http.RequestListener = async (req, res) => {
   }
   if (req.method === 'GET' && req.url === '/config') return handleConfig(req, res);
   if (req.method === 'GET' && req.url === '/api/keyterms') return handleKeytermsGet(req, res);
+  // One reply read aloud as one stream (cached, seekable once complete) — proxy/parley/speech.ts.
+  const speechMatch = (req.method === 'GET' || req.method === 'HEAD')
+    && /^\/api\/parley\/speech\/([^/?]+)\/([^/?]+)(?:\?.*)?$/.exec(req.url || '');
+  if (speechMatch) {
+    return handleParleySpeech(req, res, decodeURIComponent(speechMatch[1]), decodeURIComponent(speechMatch[2]),
+      { deepgramKey: DEEPGRAM_KEY, defaultVoice: DEFAULT_TTS_MODEL });
+  }
   if (req.method === 'POST' && req.url.startsWith('/tts')) return handleTts(req, res);
   if (req.method === 'POST' && req.url.startsWith('/gen-image')) return handleGenImage(req, res);
   if (req.method === 'POST' && (req.url === '/transcribe' || req.url.startsWith('/transcribe?'))) return handleTranscribe(req, res);
