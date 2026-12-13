@@ -17,10 +17,13 @@ struct ParleyAPI {
         return try await get(ChatListResponse.self, url).sessions
     }
 
-    /// Newest `limit` rows, or the `limit` rows before `before`. Rows come oldest-first.
-    func messages(chat: String, before: Int? = nil, limit: Int = 100) async throws -> MessagePage {
+    /// Newest `limit` rows; or the rows before `before`; or after `after`; or a window around one message
+    /// (`around` takes a message's `parley_id` or row id). Rows come in display order.
+    func messages(chat: String, before: Int? = nil, after: Int? = nil, around: String? = nil, limit: Int = 100) async throws -> MessagePage {
         var query = [URLQueryItem(name: "limit", value: String(limit))]
         if let before { query.append(URLQueryItem(name: "before", value: String(before))) }
+        if let after { query.append(URLQueryItem(name: "after", value: String(after))) }
+        if let around { query.append(URLQueryItem(name: "around", value: around)) }
         // Chat ids contain ':' — legal in a path segment, but keep it one segment whatever the id holds.
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
         let segment = chat.addingPercentEncoding(withAllowedCharacters: allowed) ?? chat
@@ -137,6 +140,30 @@ struct ParleyAPI {
     /// Full-text search across every chat, on the server (the same search the web app uses).
     func search(_ query: String, limit: Int = 30) async throws -> SearchResults {
         SearchResults.parse(try await call("GET", "search", query: [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: String(limit))]))
+    }
+
+    /// Unsent composer text per chat, shared by all devices. Empty text is a deliberate "cleared".
+    func drafts() async -> [String: (text: String, updatedAt: Double)] {
+        guard let data = try? await call("GET", "drafts"),
+              let rows = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["drafts"] as? [String: [String: Any]] else { return [:] }
+        return rows.compactMapValues { row in
+            guard let text = row["text"] as? String else { return nil }
+            return (text, (row["updatedAt"] as? NSNumber)?.doubleValue ?? 0)
+        }
+    }
+
+    /// Save a chat's draft for the other devices. The newest edit wins on the server.
+    func saveDraft(chat: String, text: String, device: String) async {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/:"))
+        let segment = chat.addingPercentEncoding(withAllowedCharacters: allowed) ?? chat
+        _ = try? await call("PUT", "drafts/\(segment)", json: ["text": text, "updatedAt": Int(Date().timeIntervalSince1970 * 1000), "by": device])
+    }
+
+    /// Chats that have a meeting recording.
+    func meetingChats() async -> Set<String> {
+        guard let data = try? await call("GET", "captures", query: [URLQueryItem(name: "limit", value: "500")]),
+              let captures = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["captures"] as? [[String: Any]] else { return [] }
+        return Set(captures.compactMap { $0["linked_chat"] as? String })
     }
 
     // MARK: Chat list state

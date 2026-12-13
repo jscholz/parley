@@ -56,6 +56,19 @@ final class TranscriptMergeTests: XCTestCase {
         XCTAssertEqual(TranscriptMerge.dropTwins(page).map(\.id), [10, 11, 12, 13])
     }
 
+    func testNewerPageGoesBelowWithoutRepeats() {
+        let rows = TranscriptMerge.appended(newer: [row(4), row(5), row(1_796_000_000_001)], to: [row(3), row(4)])
+        XCTAssertEqual(rows.map(\.id), [3, 4, 5, 1_796_000_000_001])
+    }
+
+    func testAWindowPageCarriesItsCursors() throws {
+        let json = #"{"messages":[{"id":42871,"role":"user","content":"x","timestamp":1,"parley_id":"umsg_1"}],"firstId":42871,"hasMore":false,"targetFound":true,"lastId":42907,"hasMoreNewer":true,"turnActive":false}"#
+        let page = try JSONDecoder().decode(MessagePage.self, from: Data(json.utf8))
+        XCTAssertEqual(page.lastId, 42907)
+        XCTAssertEqual(page.hasMoreNewer, true)
+        XCTAssertEqual(page.targetFound, true)
+    }
+
     func testOlderPageGoesOnTopWithoutRepeats() {
         let rows = TranscriptMerge.prepended(older: [row(1), row(2), row(3)], to: [row(3), row(4)])
         XCTAssertEqual(rows.map(\.id), [1, 2, 3, 4])
