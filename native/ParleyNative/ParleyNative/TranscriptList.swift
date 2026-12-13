@@ -1,0 +1,128 @@
+import SwiftUI
+import UIKit
+
+/// The transcript's scrolling list. UIKit rather than a SwiftUI lazy stack because a chat needs three things a lazy
+/// stack only approximates: open exactly at the bottom, keep the reader's place when an older page arrives above,
+/// and follow the bottom while a reply grows. Rows are still SwiftUI, hosted in the cells.
+struct TranscriptList: UIViewRepresentable {
+    let items: [TranscriptItem]
+    let hasMore: Bool
+    let onReachTop: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UICollectionView {
+        var config = UICollectionLayoutListConfiguration(appearance: .plain)
+        config.showsSeparators = false
+        config.backgroundColor = .clear
+        let view = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: config))
+        view.backgroundColor = .systemBackground
+        view.keyboardDismissMode = .interactive
+        view.alwaysBounceVertical = true
+        view.allowsSelection = false
+        view.delegate = context.coordinator
+        context.coordinator.attach(view)
+        return view
+    }
+
+    func updateUIView(_ view: UICollectionView, context: Context) {
+        context.coordinator.onReachTop = onReachTop
+        context.coordinator.hasMore = hasMore
+        context.coordinator.apply(items)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UICollectionViewDelegate {
+        var onReachTop: () -> Void = {}
+        var hasMore = false
+        private weak var view: UICollectionView?
+        private var dataSource: UICollectionViewDiffableDataSource<Int, Int>?
+        private var items: [TranscriptItem] = []
+        private var byID: [Int: TranscriptItem] = [:]
+        private var askedForOlder = false
+        /// How close to the bottom still counts as "reading the newest row".
+        private let followSlack: CGFloat = 60
+
+        func attach(_ view: UICollectionView) {
+            self.view = view
+            let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Int> { [weak self] cell, _, id in
+                guard let item = self?.byID[id] else { return }
+                cell.contentConfiguration = UIHostingConfiguration { TranscriptItemView(item: item) }
+                    .margins(.horizontal, 16)
+                    .margins(.vertical, 7)
+                cell.backgroundConfiguration = .clear()
+            }
+            dataSource = UICollectionViewDiffableDataSource<Int, Int>(collectionView: view) { view, indexPath, id in
+                view.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: id)
+            }
+        }
+
+        func apply(_ new: [TranscriptItem]) {
+            guard let view, let dataSource, new != items else { return }
+            let old = items
+            let wasEmpty = old.isEmpty
+            let wasAtBottom = isAtBottom(view)
+            let anchor = wasEmpty || wasAtBottom ? nil : topAnchor(view)
+            let changed = new.filter { item in byID[item.id].map { $0 != item } ?? false }.map(\.id)
+
+            items = new
+            byID = Dictionary(new.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            askedForOlder = false
+
+            var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
+            snapshot.appendSections([0])
+            snapshot.appendItems(new.map(\.id))
+            snapshot.reconfigureItems(changed)
+            dataSource.apply(snapshot, animatingDifferences: false)
+            view.layoutIfNeeded()
+
+            if wasEmpty || wasAtBottom {
+                scrollToBottom(view)
+                // Cells are measured as they come on screen; one more pass lands on the true bottom.
+                DispatchQueue.main.async { [weak self, weak view] in
+                    guard let self, let view else { return }
+                    view.layoutIfNeeded()
+                    self.scrollToBottom(view)
+                }
+            } else if let anchor {
+                restore(anchor, in: view)
+            }
+        }
+
+        // MARK: Position
+
+        private func isAtBottom(_ view: UICollectionView) -> Bool {
+            let visibleBottom = view.contentOffset.y + view.bounds.height - view.adjustedContentInset.bottom
+            return visibleBottom >= view.contentSize.height - followSlack
+        }
+
+        private func scrollToBottom(_ view: UICollectionView) {
+            guard !items.isEmpty else { return }
+            view.scrollToItem(at: IndexPath(item: items.count - 1, section: 0), at: .bottom, animated: false)
+        }
+
+        /// The first row on screen and how far its top is from the top of the viewport.
+        private func topAnchor(_ view: UICollectionView) -> (id: Int, offset: CGFloat)? {
+            guard let indexPath = view.indexPathsForVisibleItems.min(),
+                  let id = dataSource?.itemIdentifier(for: indexPath),
+                  let frame = view.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
+            return (id, frame.minY - view.contentOffset.y)
+        }
+
+        private func restore(_ anchor: (id: Int, offset: CGFloat), in view: UICollectionView) {
+            guard let indexPath = dataSource?.indexPath(for: anchor.id),
+                  let frame = view.layoutAttributesForItem(at: indexPath)?.frame else { return }
+            view.contentOffset.y = frame.minY - anchor.offset
+        }
+
+        // MARK: Paging
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            guard hasMore, !askedForOlder, !items.isEmpty else { return }
+            if scrollView.contentOffset.y + scrollView.adjustedContentInset.top < 800 {
+                askedForOlder = true
+                onReachTop()
+            }
+        }
+    }
+}
