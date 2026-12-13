@@ -7,6 +7,9 @@ final class ChatListStore {
     /// Pinned chat ids, top first.
     private(set) var pinned: [String] = DiskCache.load([String].self, key: "pinned") ?? []
     private(set) var unread: Set<String> = []
+    /// Chats with a meeting recording, and chats with unsent text in the composer (on any device).
+    private(set) var meetings: Set<String> = []
+    private(set) var drafts: [String: String] = [:]
     /// How many unread messages each unread chat has (0 = marked unread by hand).
     private(set) var unreadCounts: [String: Int] = [:]
     private(set) var error: String?
@@ -27,6 +30,11 @@ final class ChatListStore {
         if let pins = await pins { pinned = pins; DiskCache.save(pins, key: "pinned") }
         await refreshPins(api: api)
         if let list = await unreadChats { apply(list) }
+        async let meetingSet = api.meetingChats()
+        async let draftRows = api.drafts()
+        let found = await meetingSet
+        if !found.isEmpty { meetings = found }
+        drafts = await draftRows.filter { !$0.value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.mapValues(\.text)
         loadedOnce = true
     }
 
@@ -46,6 +54,20 @@ final class ChatListStore {
         pinned = pinned.contains(chatID) ? pinned.filter { $0 != chatID } : pinned + [chatID]
         do { try await api.setPinnedChats(pinned) } catch { pinned = before }
     }
+
+    /// This device's draft for a chat changed: remember it and tell the server.
+    func noteDraft(_ chatID: String, text: String, api: ParleyAPI) async {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { drafts[chatID] = nil } else { drafts[chatID] = text }
+        await api.saveDraft(chat: chatID, text: text, device: Self.deviceID)
+    }
+
+    /// A stable name for this device in the shared draft record.
+    static let deviceID: String = {
+        if let saved = UserDefaults.standard.string(forKey: "deviceID") { return saved }
+        let fresh = "dev_native_" + String(UUID().uuidString.prefix(8)).lowercased()
+        UserDefaults.standard.set(fresh, forKey: "deviceID")
+        return fresh
+    }()
 
     /// Every pinned message, in every chat. Pins are stored on the server, so all devices show the same list.
     private(set) var allPins: [PinnedMessage] = []
@@ -108,6 +130,11 @@ final class TranscriptStore {
     private(set) var loadedOnce = false
     private var rows: [MessageRow] = []
     private var olderCursor: Int?
+    /// True when the rows are a window in the middle of the chat (reached from a search hit or a pin), with newer
+    /// rows not loaded. Refreshes and live updates wait until the reader is back at the latest message.
+    private(set) var hasNewer = false
+    private var newerCursor: Int?
+    private var loadingNewer = false
     static let pageSize = 100
 
     // Live turn, not yet in the saved rows.
@@ -141,6 +168,11 @@ final class TranscriptStore {
     func refresh(api: ParleyAPI) async {
         do {
             let page = try await api.messages(chat: chatID, limit: Self.pageSize)
+            if hasNewer {
+                // Reading a window further back: do not swap it for the newest page.
+                loadedOnce = true
+                return
+            }
             merge(newest: page)
             if page.turnActive == true { working = true } else if liveReplies.isEmpty && liveTools.isEmpty { working = false }
             rebuild()
@@ -318,6 +350,42 @@ final class TranscriptStore {
         return nil
     }
 
+    /// Show the part of the chat around one message (a search hit or a pin that is not in the loaded rows).
+    /// Returns false, changing nothing, when the server cannot find it.
+    func loadAround(_ key: String, api: ParleyAPI) async -> Bool {
+        guard let page = try? await api.messages(chat: chatID, around: key, limit: 80), page.targetFound != false,
+              !page.messages.isEmpty else { return false }
+        rows = TranscriptMerge.dropTwins(TranscriptMerge.unique(page.messages))
+        olderCursor = page.firstId ?? rows.first?.id
+        hasMore = page.hasMore ?? false
+        hasNewer = page.hasMoreNewer ?? false
+        newerCursor = page.lastId ?? rows.last?.id
+        loadedOnce = true
+        rebuild()
+        return true
+    }
+
+    /// Read forward from a window: the page after the last row held. Rejoins the live chat when it reaches the end.
+    func loadNewer(api: ParleyAPI) async {
+        guard hasNewer, !loadingNewer, let cursor = newerCursor else { return }
+        loadingNewer = true
+        defer { loadingNewer = false }
+        guard let page = try? await api.messages(chat: chatID, after: cursor, limit: Self.pageSize) else { return }
+        rows = TranscriptMerge.appended(newer: page.messages, to: rows)
+        newerCursor = page.lastId ?? page.messages.last?.id ?? cursor
+        hasNewer = (page.hasMoreNewer ?? false) && !page.messages.isEmpty
+        rebuild()
+        if !hasNewer { await refresh(api: api) }
+    }
+
+    /// Leave the window and show the newest messages.
+    func jumpToLatest(api: ParleyAPI) async {
+        hasNewer = false
+        rows = []
+        rebuild()
+        await refresh(api: api)
+    }
+
     /// Apply one stream event for this chat. Saved rows stay the truth: when a turn ends (or the stream had a gap)
     /// the newest page is fetched again and the live overlay is dropped.
     func receive(_ event: LiveEvent, api: ParleyAPI) {
@@ -378,6 +446,11 @@ final class TranscriptStore {
 
     private func rebuild() {
         var all = TranscriptItem.fold(rows)
+        if hasNewer {
+            // The live turn belongs at the end of the chat, which is not on screen.
+            items = all
+            return
+        }
         // A reply that has already been saved must not also show as live.
         let saved = Set(rows.suffix(40).filter { $0.role == "assistant" }.map { $0.content.trimmingCharacters(in: .whitespacesAndNewlines) })
         // A sent message stays as a pending bubble until its saved row arrives.

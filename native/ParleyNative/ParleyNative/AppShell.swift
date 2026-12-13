@@ -43,9 +43,13 @@ struct AppShell: View {
                          },
                          onPins: { showPins = true },
                          searchServer: { query in (try? await api.search(query)) ?? SearchResults() },
-                         onOpenHit: { chatID, key in
+                         meetings: chats.meetings, drafts: Set(chats.drafts.keys),
+                         onOpenHit: { chatID, key, title in
+                             // Open at once, even for a chat too old to be in the list; the chat screen shows its
+                             // spinner and then scrolls to the message.
                              jumpKey = key
-                             if let chat = chats.chats.first(where: { $0.chatID == chatID }) { open(.saved(chat)) }
+                             open(.saved(chats.chats.first { $0.chatID == chatID }
+                                 ?? ChatSummary(chatID: chatID, source: "parley", title: title, messageCount: nil, lastActiveAt: nil, firstUserMessage: nil)))
                          },
                          onSelect: { chat in open(.saved(chat)) },
                          onNew: { open(.fresh(AppShell.mintChatID())) },
@@ -122,9 +126,15 @@ struct AppShell: View {
             StallWatch.shared.report(to: api.base)
             hub.start(api: api) { [chats, api] in Task { await chats.refresh(api: api) } }
             if let label = await api.agentLabel() { agentLabel = label }
+            // Not awaited: the permission question must not hold up loading the chats behind it.
+            if !UserDefaults.standard.bool(forKey: "skipPush") { Task { await PushRouter.shared.enable() } }
             await audio.loadSettings(api: api)
-            await PushRouter.shared.enable()
             await chats.refresh(api: api)
+            // Test hook: `-jumpChat <chat id> -jumpKey <message id>` opens a chat at one message, as a search hit does.
+            if let chat = UserDefaults.standard.string(forKey: "jumpChat"), let key = UserDefaults.standard.string(forKey: "jumpKey") {
+                jumpKey = key
+                path = [.saved(ChatSummary(chatID: chat, source: "parley", title: "Search hit", messageCount: nil, lastActiveAt: nil, firstUserMessage: nil))]
+            }
             // Test hook: `-openChat <n>` on launch opens the n-th chat, so a build can be checked without taps.
             if let n = Int(UserDefaults.standard.string(forKey: "openChat") ?? ""), chats.chats.indices.contains(n),
                !UserDefaults.standard.bool(forKey: "drawer") {
@@ -155,13 +165,16 @@ struct ChatListPage: View {
     var onMovePinned: ([String], IndexSet, Int) -> Void = { _, _, _ in }
     var onPins: () -> Void = {}
     var searchServer: (String) async -> SearchResults = { _ in SearchResults() }
-    var onOpenHit: (String, String?) -> Void = { _, _ in }
+    var meetings: Set<String> = []
+    var drafts: Set<String> = []
+    var onOpenHit: (String, String?, String) -> Void = { _, _, _ in }
     let onSelect: (ChatSummary) -> Void
     let onNew: () -> Void
     let onMore: () -> Void
     let onRefresh: () async -> Void
     @State private var search = UserDefaults.standard.string(forKey: "search") ?? ""      // `-search <text>`: screenshot hook
     @State private var results: SearchResults?
+    @State private var filter: ChatFilter = .all
     @State private var editMode: EditMode = .inactive
     @FocusState private var searching: Bool
 
@@ -170,7 +183,15 @@ struct ChatListPage: View {
         return q.isEmpty ? chats : chats.filter { $0.displayTitle.localizedCaseInsensitiveContains(q) }
     }
 
-    private var sections: [ChatSection] { ChatSection.group(chats, pinned: pinned, now: Date()) }
+    private var filtered: [ChatSummary] {
+        switch filter {
+        case .all: return chats
+        case .meetings: return chats.filter { meetings.contains($0.chatID) }
+        case .unread: return chats.filter { unread.contains($0.chatID) }
+        case .drafts: return chats.filter { drafts.contains($0.chatID) }
+        }
+    }
+    private var sections: [ChatSection] { ChatSection.group(filtered, pinned: pinned, now: Date()) }
     private var query: String { search.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
@@ -212,10 +233,23 @@ struct ChatListPage: View {
             .padding(.horizontal, Theme.Space.lg)
             .padding(.vertical, Theme.Space.md)
 
+            if query.isEmpty {
+                // The same four views as the web sidebar; order inside each is unchanged (recency, pinned first).
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Theme.Space.sm) {
+                        FilterChip(title: "All", count: 0, on: filter == .all) { filter = .all }
+                        FilterChip(title: "Meetings", count: 0, on: filter == .meetings) { filter = .meetings }
+                        FilterChip(title: "Unread", count: chats.filter { unread.contains($0.chatID) }.count, on: filter == .unread) { filter = .unread }
+                        FilterChip(title: "Drafts", count: chats.filter { drafts.contains($0.chatID) }.count, on: filter == .drafts) { filter = .drafts }
+                    }
+                    .padding(.horizontal, Theme.Space.lg)
+                }
+                .padding(.bottom, Theme.Space.xs)
+            }
             if !query.isEmpty {
                 SearchResultsList(titleMatches: visible, results: results, query: query,
                                   openChat: { chat in searching = false; onSelect(chat) },
-                                  openHit: { chatID, key in searching = false; onOpenHit(chatID, key) })
+                                  openHit: { chatID, key, title in searching = false; onOpenHit(chatID, key, title) })
             } else {
             List {
                 ForEach(sections) { section in
@@ -249,7 +283,7 @@ struct ChatListPage: View {
                                 Button("More", systemImage: "ellipsis") { onInfo(chat) }.tint(Color(.systemGray3))
                             }
                         }
-                        .onMove(perform: section.title == "Pinned"
+                        .onMove(perform: section.title == "Pinned" && filter == .all
                             ? { source, destination in onMovePinned(section.chats.map(\.chatID), source, destination) } : nil)
                     } header: {
                         HStack {
@@ -274,6 +308,12 @@ struct ChatListPage: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(Theme.Colors.bg)
+            .overlay {
+                if sections.isEmpty, filter != .all {
+                    ContentUnavailableView(filter == .meetings ? "No chats with recordings" : filter == .unread ? "Nothing unread" : "No drafts",
+                                           systemImage: filter == .meetings ? "waveform" : filter == .unread ? "checkmark.circle" : "square.and.pencil")
+                }
+            }
             .environment(\.editMode, $editMode)
             .scrollDismissesKeyboard(.immediately)
             .refreshable { await onRefresh() }
@@ -308,13 +348,38 @@ struct ChatListPage: View {
     }
 }
 
+enum ChatFilter { case all, meetings, unread, drafts }
+
+private struct FilterChip: View {
+    let title: String
+    let count: Int
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(title)
+                if count > 0 { Text(count > 99 ? "99+" : String(count)).foregroundStyle(on ? Theme.Colors.text : Theme.Colors.textSecondary) }
+            }
+            .font(Theme.Fonts.caption.weight(.medium))
+            .foregroundStyle(on ? Theme.Colors.text : Theme.Colors.textSecondary)
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.vertical, 7)
+            .background(on ? Theme.Colors.userBubble : Theme.Colors.surface, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
 /// Search results: chats whose title matches (known on the phone, shown at once), then messages found by the server.
 private struct SearchResultsList: View {
     let titleMatches: [ChatSummary]
     let results: SearchResults?
     let query: String
     let openChat: (ChatSummary) -> Void
-    let openHit: (String, String?) -> Void
+    let openHit: (String, String?, String) -> Void
 
     var body: some View {
         List {
@@ -332,7 +397,7 @@ private struct SearchResultsList: View {
                 if !results.messages.isEmpty {
                     Section("Messages") {
                         ForEach(results.messages) { hit in
-                            Button { openHit(hit.chatID, hit.messageKey) } label: {
+                            Button { openHit(hit.chatID, hit.messageKey, hit.chatTitle) } label: {
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack {
                                         Text(hit.chatTitle).font(Theme.Fonts.small.weight(.semibold)).lineLimit(1)

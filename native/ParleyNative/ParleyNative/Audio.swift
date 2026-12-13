@@ -65,8 +65,11 @@ final class Dictation {
                 MainActor.assumeIsolated {
                     guard let self, let recorder = self.recorder else { return }
                     recorder.updateMeters()
-                    // -50 dB…0 dB mapped to 0…1.
-                    self.level = max(0, min(1, (Double(recorder.averagePower(forChannel: 0)) + 50) / 50))
+                    // The peak since the last reading, not the recorder's averaged level: the average decays over
+                    // a second or more, which made the bars taper off long after the voice stopped.
+                    // -42 dB…-6 dB mapped to 0…1, slightly curved so quiet speech still shows.
+                    let peak = max(0, min(1, (Double(recorder.peakPower(forChannel: 0)) + 42) / 36))
+                    self.level = peak * peak * (3 - 2 * peak)
                     self.levels.append(self.level)
                     if self.levels.count > Self.waveformBars { self.levels.removeFirst(self.levels.count - Self.waveformBars) }
                 }

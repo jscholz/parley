@@ -168,6 +168,10 @@ struct MessagePage: Codable {
     /// Cursor for the page before this one. Row ids are NOT in order (some rows carry time-based ids), so the
     /// server's cursor is the only safe way to page.
     let firstId: Int?
+    /// For a window fetched around one message: the cursor for the page after it, and whether there is one.
+    var lastId: Int? = nil
+    var hasMoreNewer: Bool? = nil
+    var targetFound: Bool? = nil
     /// The agent is in the middle of a turn in this chat right now.
     let turnActive: Bool?
 }
@@ -339,6 +343,12 @@ enum TranscriptMerge {
             return (fresh, true)
         }
         return (Array(existing[..<overlap]) + fresh, false)
+    }
+
+    /// Put a newer page below the rows already held (reading forward from a window in the middle of a chat).
+    static func appended(newer: [MessageRow], to existing: [MessageRow]) -> [MessageRow] {
+        let known = Set(existing.map(\.id))
+        return existing + unique(newer.filter { !known.contains($0.id) })
     }
 
     /// Put an older page above the rows already held.

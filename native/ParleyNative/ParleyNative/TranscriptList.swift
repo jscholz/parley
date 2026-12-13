@@ -12,6 +12,9 @@ struct TranscriptList: UIViewRepresentable {
     let actions: TranscriptActions
     /// Set to a row's id to scroll it into view (a pinned message picked from the list); cleared once done.
     var jumpTo: Binding<Int?> = .constant(nil)
+    /// The rows are a window with newer messages not loaded: reaching the bottom asks for more instead of pinning.
+    var hasNewer = false
+    var onReachBottom: () -> Void = {}
     let onReachTop: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -36,6 +39,8 @@ struct TranscriptList: UIViewRepresentable {
         context.coordinator.onReachTop = onReachTop
         context.coordinator.actions = actions
         context.coordinator.hasMore = hasMore
+        context.coordinator.hasNewer = hasNewer
+        context.coordinator.onReachBottom = onReachBottom
         if view.contentInset.bottom != bottomInset {
             view.contentInset.bottom = bottomInset
             view.verticalScrollIndicatorInsets.bottom = bottomInset
@@ -52,6 +57,9 @@ struct TranscriptList: UIViewRepresentable {
         var onReachTop: () -> Void = {}
         var actions: TranscriptActions?
         var hasMore = false
+        var hasNewer = false { didSet { if hasNewer { pinned = false } else if oldValue { askedForNewer = false } } }
+        var onReachBottom: () -> Void = {}
+        private var askedForNewer = false
         private weak var view: UICollectionView?
         private var dataSource: UICollectionViewDiffableDataSource<Int, Int>?
         private var items: [TranscriptItem] = []
@@ -94,7 +102,8 @@ struct TranscriptList: UIViewRepresentable {
             guard let view, let dataSource, new != items else { return }
             let old = items
             let wasEmpty = old.isEmpty
-            let wasAtBottom = pinned
+            let wasAtBottom = pinned && !hasNewer
+            askedForNewer = false
             let anchor = wasEmpty || wasAtBottom ? nil : topAnchor(view)
             let changed = new.filter { item in byID[item.id].map { $0 != item } ?? false }.map(\.id)
 
@@ -175,7 +184,12 @@ struct TranscriptList: UIViewRepresentable {
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating, let view {
-                pinned = isAtBottom(view)
+                pinned = !hasNewer && isAtBottom(view)
+            }
+            if hasNewer, !askedForNewer, !items.isEmpty,
+               scrollView.contentOffset.y + scrollView.bounds.height > scrollView.contentSize.height - 700 {
+                askedForNewer = true
+                onReachBottom()
             }
             guard hasMore, !askedForOlder, !items.isEmpty else { return }
             if scrollView.contentOffset.y + scrollView.adjustedContentInset.top < 800 {

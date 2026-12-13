@@ -21,6 +21,7 @@ struct ChatScreen: View {
     @State private var composerHeight: CGFloat = 64
     @State private var jumpTo: Int?
     @State private var toolSteps: [ToolStep]?
+    @State private var fetchingAround = false
     @State private var rewindTarget: Message?
     @State private var viewedImage: ViewedImage?
     /// Text handed back to the composer (a rewound message, to edit and re-send).
@@ -74,13 +75,25 @@ struct ChatScreen: View {
             } else {
                 // The list runs under the navigation bar and under the floating composer; the keyboard still
                 // shrinks it, and the composer's height is handed over as a bottom inset.
-                TranscriptList(items: store.items, hasMore: store.hasMore, bottomInset: composerHeight, actions: actions, jumpTo: $jumpTo) {
+                TranscriptList(items: store.items, hasMore: store.hasMore, bottomInset: composerHeight, actions: actions, jumpTo: $jumpTo,
+                               hasNewer: store.hasNewer, onReachBottom: { Task { await store.loadNewer(api: api) } }) {
                     Task { await store.loadOlder(api: api) }
                 }
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
+                if store.hasNewer {
+                    // Reading further back (from a search hit or a pin): one tap returns to the newest message.
+                    Button { Task { await store.jumpToLatest(api: api) } } label: {
+                        Label("Latest", systemImage: "arrow.down").font(Theme.Fonts.small.weight(.semibold))
+                            .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.sm)
+                    }
+                    .floatingGlass(cornerRadius: 20)
+                    .tint(Theme.Colors.text)
+                    .padding(.bottom, composerHeight + Theme.Space.sm)
+                }
             }
             ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError ?? store.notice, api: api, audio: audio,
-                        restoredText: $restoredText) { text, files, voice in
+                        restoredText: $restoredText, sharedDraft: chats.drafts[chatID],
+                        onDraftChange: { text in Task { await chats.noteDraft(chatID, text: text, api: api) } }) { text, files, voice in
                 if title.isEmpty { title = text.isEmpty ? "Attachment" : text }
                 return await store.send(text, attachments: files, voice: voice, api: api)
             }
@@ -137,6 +150,7 @@ struct ChatScreen: View {
             takeJump()
         }
         .onChange(of: store.items.count) { takeJump() }
+        .onChange(of: store.loadedOnce) { takeJump() }
         .onChange(of: jumpKey) { takeJump() }
         .task {
             hub.listen(chat: chatID) { [store, api] event in store.receive(event, api: api) }
@@ -167,11 +181,22 @@ struct ChatScreen: View {
         }
     }
 
-    /// Scroll to the pinned message asked for, once this chat has it loaded.
+    /// Scroll to the message asked for (a pin or a search hit). If it is not in the loaded rows, load the part of
+    /// the chat around it first.
     private func takeJump() {
-        guard let key = jumpKey, let id = store.itemID(forKey: key) else { return }
-        jumpKey = nil
-        jumpTo = id
+        guard let key = jumpKey else { return }
+        if let id = store.itemID(forKey: key) {
+            jumpKey = nil
+            // Give the list a moment to lay the rows out before scrolling to one.
+            Task { try? await Task.sleep(for: .milliseconds(150)); jumpTo = id }
+        } else if store.loadedOnce, !fetchingAround {
+            fetchingAround = true
+            Task {
+                let found = await store.loadAround(key, api: api)
+                fetchingAround = false
+                if !found { jumpKey = nil } else { takeJump() }
+            }
+        }
     }
 }
 
@@ -623,10 +648,16 @@ private struct ComposerBar: View {
     let audio: AudioServices
     /// Text to put back in the composer (after whatever is there); cleared once taken.
     @Binding var restoredText: String?
+    /// The draft for this chat saved from another device, if any.
+    var sharedDraft: String? = nil
+    /// Called a moment after the text stops changing, to share the draft with the other devices.
+    var onDraftChange: (String) -> Void = { _ in }
     /// Text, files, and whether the text was dictated.
     let send: (String, [OutgoingAttachment], Bool) async -> Bool
     /// The draft holds words that came from dictation and have not been sent yet.
     @State private var dictated = false
+    @State private var loadedDraft = false
+    @State private var lastShared = ""
     /// The text and its undo buffer, kept per chat across launches.
     @State private var draft = ComposerDraft()
     private var text: String { draft.text }
@@ -728,9 +759,22 @@ private struct ComposerBar: View {
         .padding(.bottom, Theme.Space.sm)
         .onAppear {
             draft = ComposerDraft.load(chat: chatID)
+            // Nothing typed here, but a draft was left on another device: pick it up.
+            if draft.text.isEmpty, let sharedDraft, !sharedDraft.isEmpty { draft.text = sharedDraft }
+            lastShared = draft.text
+            loadedDraft = true
             if let seeded = UserDefaults.standard.string(forKey: "draft"), draft.text.isEmpty { draft.text = seeded }   // screenshot hook
         }
         .onChange(of: draft) { _, new in new.save(chat: chatID) }
+        // Share the draft with the other devices once typing pauses (also when it is emptied by a send or a clear).
+        .task(id: draft.text) {
+            guard loadedDraft else { return }
+            try? await Task.sleep(for: .milliseconds(900))
+            if !Task.isCancelled, draft.text != lastShared {
+                lastShared = draft.text
+                onDraftChange(draft.text)
+            }
+        }
         .onChange(of: restoredText) { _, text in
             guard let text, !text.isEmpty else { return }
             let existing = draft.text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
