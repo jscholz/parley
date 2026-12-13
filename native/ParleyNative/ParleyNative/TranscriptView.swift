@@ -10,17 +10,22 @@ struct ChatScreen: View {
     let isNew: Bool
     let agentLabel: String
     let chats: ChatListStore
+    @Binding var jumpKey: String?
+    let onShowPins: () -> Void
     let onNewChat: () -> Void
     @State private var store: TranscriptStore
     @State private var actions: TranscriptActions
     @State private var composerHeight: CGFloat = 64
-    @State private var showPins = false
     @State private var jumpTo: Int?
+    @State private var toolSteps: [ToolStep]?
     /// The bar's title: the chat's saved title, or for a new chat its first message once sent.
     @State private var title: String
     @Environment(\.scenePhase) private var scenePhase
 
-    init(api: ParleyAPI, hub: LiveHub, route: ChatRoute, agentLabel: String, chats: ChatListStore, onNewChat: @escaping () -> Void) {
+    init(api: ParleyAPI, hub: LiveHub, route: ChatRoute, agentLabel: String, chats: ChatListStore, jumpKey: Binding<String?>,
+         onShowPins: @escaping () -> Void, onNewChat: @escaping () -> Void) {
+        _jumpKey = jumpKey
+        self.onShowPins = onShowPins
         let chatID = route.chatID
         self.api = api
         self.hub = hub
@@ -81,24 +86,21 @@ struct ChatScreen: View {
                     .tint(Theme.Colors.text)
                     .disabled(isNew && store.items.isEmpty)
             }
-            if !store.pins.isEmpty {
+            if !chats.allPins.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showPins = true } label: {
-                        Label("\(store.pins.count)", systemImage: "pin").labelStyle(.titleAndIcon).font(Theme.Fonts.small)
-                    }
-                    .tint(Theme.Colors.text)
-                    .accessibilityLabel("\(store.pins.count) pinned messages")
+                    Button("Pinned messages", systemImage: "pin", action: onShowPins).tint(Theme.Colors.text)
                 }
             }
         }
-        .sheet(isPresented: $showPins) {
-            PinsSheet(pins: store.pins, isLoaded: { store.itemID(forKey: $0) != nil }) { pin in
-                showPins = false
-                if let id = store.itemID(forKey: pin.key) { jumpTo = id }
-            } unpin: { pin in
-                Task { await store.togglePin(Message(id: 0, key: pin.key, text: pin.text, date: pin.date), role: pin.role, api: api) }
-            }
+        .sheet(isPresented: Binding(get: { toolSteps != nil }, set: { if !$0 { toolSteps = nil } })) {
+            ToolStepsSheet(steps: toolSteps ?? [])
         }
+        .onAppear {
+            actions.showTools = { toolSteps = $0 }
+            takeJump()
+        }
+        .onChange(of: store.items.count) { takeJump() }
+        .onChange(of: jumpKey) { takeJump() }
         .task {
             hub.listen(chat: chatID) { [store, api] event in store.receive(event, api: api) }
             guard !isNew else { return }
@@ -125,6 +127,13 @@ struct ChatScreen: View {
             hub.stopListening(chat: chatID)
             Task { await api.reportVisibility(visible: false, chat: nil) }
         }
+    }
+
+    /// Scroll to the pinned message asked for, once this chat has it loaded.
+    private func takeJump() {
+        guard let key = jumpKey, let id = store.itemID(forKey: key) else { return }
+        jumpKey = nil
+        jumpTo = id
     }
 }
 
@@ -212,8 +221,8 @@ struct TranscriptItemView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-        case .tools(_, let names):
-            ToolRunView(names: names)
+        case .tools(_, let steps):
+            ToolRunView(steps: steps) { actions.showTools(steps) }
         case .working:
             WorkingMark().frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
         }
@@ -303,23 +312,67 @@ private struct MessageActions: View {
     }
 }
 
+/// One line for a run of tool steps; tap to see what each one did.
 private struct ToolRunView: View {
-    let names: [String]
+    let steps: [ToolStep]
+    let open: () -> Void
 
     private var summary: String {
         var seen: [String] = []
-        for n in names where !seen.contains(n) { seen.append(n) }
+        for step in steps where !seen.contains(step.name) { seen.append(step.name) }
         let shown = seen.prefix(3).joined(separator: ", ")
         let more = seen.count > 3 ? " +\(seen.count - 3)" : ""
-        return names.count == 1 ? shown : "\(names.count) steps · \(shown)\(more)"
+        return steps.count == 1 ? shown : "\(steps.count) steps · \(shown)\(more)"
     }
 
     var body: some View {
-        Label(summary, systemImage: "wrench.and.screwdriver")
+        Button(action: open) {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: "wrench.and.screwdriver")
+                Text(summary).lineLimit(1)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+            }
             .font(Theme.Fonts.caption)
             .foregroundStyle(Theme.Colors.textSecondary)
-            .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// What the agent did between two messages: each tool, what it was asked, and the start of what came back.
+private struct ToolStepsSheet: View {
+    let steps: [ToolStep]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(Array(steps.enumerated()), id: \.element.id) { index, step in
+                DisclosureGroup {
+                    if let result = step.result {
+                        Text(result + (step.truncated ? "\n…" : ""))
+                            .font(.system(.footnote, design: .monospaced))
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .textSelection(.enabled)
+                    } else {
+                        Text("No output yet.").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(index + 1). \(step.name)").font(Theme.Fonts.small.weight(.semibold))
+                        if !step.argumentSummary.isEmpty {
+                            Text(step.argumentSummary).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(3)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(steps.count == 1 ? "1 step" : "\(steps.count) steps")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .tint(Theme.Colors.accent)
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -333,7 +386,7 @@ extension MarkdownUI.Theme {
         .link { ForegroundColor(Theme.Colors.accent) }
         .strong { FontWeight(.semibold) }
         .paragraph { configuration in
-            configuration.label.relativeLineSpacing(.em(0.22)).markdownMargin(top: 0, bottom: 14)
+            configuration.label.relativeLineSpacing(.em(0.26)).markdownMargin(top: 0, bottom: 16)
         }
         .heading1 { configuration in
             configuration.label.markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.4)) }.markdownMargin(top: 20, bottom: 10)
@@ -345,7 +398,7 @@ extension MarkdownUI.Theme {
             configuration.label.markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.05)) }.markdownMargin(top: 16, bottom: 6)
         }
         .listItem { configuration in
-            configuration.label.markdownMargin(top: .em(0.3))
+            configuration.label.markdownMargin(top: .em(0.4))
         }
         .code {
             FontFamilyVariant(.monospaced)
@@ -413,21 +466,20 @@ private struct ComposerBar: View {
                 if !files.isEmpty {
                     AttachmentChips(files: files) { file in files.removeAll { $0.id == file.id } }
                 }
-                HStack(alignment: .bottom, spacing: 2) {
+                HStack(alignment: .bottom, spacing: Theme.Space.xs) {
                     Menu {
                         Button("Photo library", systemImage: "photo.on.rectangle") { showPhotos = true }
                         Button("Files", systemImage: "folder") { showFiles = true }
                     } label: {
-                        CircleIcon(symbol: "plus")
+                        BareIcon(symbol: "plus")
                     }
                     .accessibilityLabel("Attach")
-                    .padding(.bottom, 5)
                     TextField(placeholder, text: $draft.text, axis: .vertical)
                         .font(Theme.Fonts.body)
                         .lineLimit(1...8)
                         .focused($focused)
-                        .padding(.leading, Theme.Space.xs)
-                        .padding(.vertical, 11)
+                        .padding(.horizontal, Theme.Space.xs)
+                        .padding(.vertical, 13)
                         .onChange(of: focused) { _, isFocused in
                             if isFocused { StallWatch.shared.mark("composer focused, keyboard coming up") }
                         }
@@ -437,20 +489,17 @@ private struct ComposerBar: View {
                             Button {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 _ = draft.restore()
-                            } label: { CircleIcon(symbol: "arrow.uturn.backward") }
+                            } label: { BareIcon(symbol: "arrow.uturn.backward") }
                                 .accessibilityLabel("Restore cleared text")
-                                .padding(.bottom, 5)
                         }
-                        Button { showCamera = true } label: { CircleIcon(symbol: "camera") }
+                        Button { showCamera = true } label: { BareIcon(symbol: "camera") }
                             .accessibilityLabel("Camera")
-                            .padding(.bottom, 5)
                     } else {
                         Button {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             _ = draft.clear()
-                        } label: { CircleIcon(symbol: "xmark") }
+                        } label: { BareIcon(symbol: "xmark") }
                             .accessibilityLabel("Clear")
-                            .padding(.bottom, 5)
                     }
                     Button {
                         let outgoing = trimmed
@@ -465,20 +514,21 @@ private struct ComposerBar: View {
                             }
                         }
                     } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(canSend ? Theme.Colors.onAccent : Theme.Colors.textSecondary)
-                            .frame(width: 34, height: 34)
-                            .background(canSend ? Theme.Colors.accent : Theme.Colors.surfaceRaised, in: Circle())
+                        // The one filled control: grey until there is something to send, then the accent.
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 30))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(canSend ? Theme.Colors.onAccent : Theme.Colors.bg,
+                                             canSend ? Theme.Colors.accent : Theme.Colors.textSecondary.opacity(0.6))
+                            .frame(width: 40, height: 44)
                     }
                     .disabled(!canSend)
                     .accessibilityLabel("Send")
-                    .padding(.bottom, 5)
                 }
             }
-            .padding(.horizontal, 6)
-            .frame(minHeight: 46)
-            .floatingGlass(cornerRadius: 23)
+            .padding(.horizontal, Theme.Space.sm)
+            .frame(minHeight: 52)
+            .floatingGlass(cornerRadius: 26)
             .animation(.snappy(duration: 0.18), value: canSend)
         }
         .padding(.horizontal, Theme.Space.md)
@@ -520,15 +570,16 @@ private struct ComposerBar: View {
     }
 }
 
-private struct CircleIcon: View {
+/// A composer control: the glyph alone, with a comfortable touch area and no button plate.
+private struct BareIcon: View {
     let symbol: String
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 17, weight: .medium))
+            .font(.system(size: 20, weight: .regular))
             .foregroundStyle(Theme.Colors.text)
-            .frame(width: 34, height: 34)
-            .background(Theme.Colors.surfaceRaised.opacity(0.7), in: Circle())
+            .frame(width: 40, height: 44)
+            .contentShape(Rectangle())
     }
 }
 
@@ -543,38 +594,5 @@ private extension View {
             self.background(.regularMaterial, in: shape)
                 .overlay(shape.strokeBorder(Theme.Colors.separator))
         }
-    }
-}
-
-/// The chat's pinned messages. Tapping one scrolls to it when that part of the chat is loaded.
-private struct PinsSheet: View {
-    let pins: [PinnedMessage]
-    let isLoaded: (String) -> Bool
-    let open: (PinnedMessage) -> Void
-    let unpin: (PinnedMessage) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List(pins) { pin in
-                Button { open(pin) } label: {
-                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                        HStack {
-                            Text(pin.role == "user" ? "You" : "Reply").font(Theme.Fonts.caption.weight(.semibold))
-                            if let date = pin.date { Text(messageTime(date)).font(Theme.Fonts.caption) }
-                            Spacer()
-                            if isLoaded(pin.key) { Image(systemName: "arrow.up.right").font(.caption) }
-                        }
-                        .foregroundStyle(Theme.Colors.textSecondary)
-                        Text(pin.text).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.text).lineLimit(6)
-                    }
-                }
-                .swipeActions { Button("Unpin", systemImage: "pin.slash") { unpin(pin) }.tint(.gray) }
-            }
-            .navigationTitle("Pinned messages")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .presentationDetents([.medium, .large])
     }
 }

@@ -1,3 +1,4 @@
+import MarkdownUI
 import SwiftUI
 
 /// Where the app can be: the chat list is the root, and one chat is pushed on top of it.
@@ -24,20 +25,29 @@ struct AppShell: View {
     @State private var path: [ChatRoute] = UserDefaults.standard.bool(forKey: "drawer") ? [] : [.fresh(AppShell.mintChatID())]
     @State private var showMore = UserDefaults.standard.bool(forKey: "more")
     @State private var infoFor: ChatSummary?
+    @State private var showPins = false
+    /// A pinned message to scroll to once its chat is on screen.
+    @State private var jumpKey: String?
     @AppStorage("agentLabel") private var agentLabel = "Parley"
 
     var body: some View {
         NavigationStack(path: $path) {
             ChatListPage(chats: chats.chats, pinned: chats.pinned, unread: chats.unread, unreadCounts: chats.unreadCounts, agentLabel: agentLabel,
                          onTogglePin: { chat in Task { await chats.togglePin(chat.chatID, api: api) } },
+                         pinCount: chats.allPins.count,
                          onInfo: { chat in infoFor = chat },
+                         onMovePinned: { visible, source, destination in
+                             Task { await chats.movePinned(visible, from: source, to: destination, api: api) }
+                         },
+                         onPins: { showPins = true },
                          onSelect: { chat in open(.saved(chat)) },
                          onNew: { open(.fresh(AppShell.mintChatID())) },
                          onMore: { showMore = true },
                          onRefresh: { await chats.refresh(api: api) })
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: ChatRoute.self) { route in
-                    ChatScreen(api: api, hub: hub, route: route, agentLabel: agentLabel, chats: chats) {
+                    ChatScreen(api: api, hub: hub, route: route, agentLabel: agentLabel, chats: chats, jumpKey: $jumpKey,
+                               onShowPins: { showPins = true }) {
                         // "New chat" from inside a chat replaces it, so back still lands on the list.
                         path = [.fresh(AppShell.mintChatID())]
                     }
@@ -47,6 +57,24 @@ struct AppShell: View {
         .tint(Theme.Colors.text)   // bar icons are neutral; green is kept for send, links and selection
         .background(Theme.Colors.bg)
         .sheet(isPresented: $showMore) { MoreSheet() }
+        .sheet(isPresented: $showPins) {
+            PinsSheet(pins: chats.allPins, currentChat: path.last?.chatID,
+                      title: { id in chats.chats.first { $0.chatID == id }?.displayTitle ?? "Another chat" },
+                      api: api) { pin in
+                // Go to the message: open its chat if needed, then scroll to it once it is loaded.
+                showPins = false
+                jumpKey = pin.key
+                if path.last?.chatID != pin.chatID, let chat = chats.chats.first(where: { $0.chatID == pin.chatID }) {
+                    path = [.saved(chat)]
+                }
+            } unpin: { pin in
+                Task {
+                    try? await api.unpinMessage(chat: pin.chatID, key: pin.key)
+                    await chats.refreshPins(api: api)
+                }
+            }
+            .task { await chats.refreshPins(api: api) }
+        }
         .sheet(item: $infoFor) { chat in
             ChatInfoSheet(chat: chat, pinned: chats.pinned.contains(chat.chatID)) { title in
                 await chats.rename(chat.chatID, to: title, api: api)
@@ -85,7 +113,10 @@ struct ChatListPage: View {
     var unreadCounts: [String: Int] = [:]
     let agentLabel: String
     var onTogglePin: (ChatSummary) -> Void = { _ in }
+    var pinCount = 0
     var onInfo: (ChatSummary) -> Void = { _ in }
+    var onMovePinned: ([String], IndexSet, Int) -> Void = { _, _, _ in }
+    var onPins: () -> Void = {}
     let onSelect: (ChatSummary) -> Void
     let onNew: () -> Void
     let onMore: () -> Void
@@ -105,6 +136,11 @@ struct ChatListPage: View {
                 Image("ParleyMark").resizable().scaledToFit().frame(width: 26, height: 26).foregroundStyle(Theme.Colors.accent)
                 Text("Parley").font(.system(.title2, design: .serif).weight(.semibold))
                 Spacer()
+                if pinCount > 0 {
+                    Button("Pinned messages", systemImage: "pin", action: onPins)
+                        .labelStyle(.iconOnly).font(.title3).tint(Theme.Colors.text)
+                        .padding(.trailing, Theme.Space.md)
+                }
                 Button("New chat", systemImage: "square.and.pencil", action: onNew)
                     .labelStyle(.iconOnly).font(.title3).tint(Theme.Colors.text)
             }
@@ -141,24 +177,28 @@ struct ChatListPage: View {
                             .buttonStyle(.plain)
                             .listRowInsets(EdgeInsets(top: 2, leading: Theme.Space.sm, bottom: 2, trailing: Theme.Space.sm))
                             .listRowSeparator(.hidden)
-                            // Pinned chats sit on a slightly lifted band instead of carrying an icon each.
-                            .listRowBackground(isPinned ? Theme.Colors.surface : Color.clear)
-                            // Unpinned: swipe right to pin. Pinned: swipe left to unpin. Long-press for the rest.
-                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                if !isPinned {
-                                    Button("Pin", systemImage: "pin") { onTogglePin(chat) }.tint(Theme.Colors.accent)
-                                }
+                            // Each pinned chat is its own lifted card, so "pinned" reads on the row itself.
+                            .listRowBackground(
+                                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                                    .fill(isPinned ? Theme.Colors.surface : Color.clear)
+                                    .padding(.vertical, 2)
+                                    .padding(.horizontal, Theme.Space.sm))
+                            // As in WhatsApp: swipe right for Pin (greyed when already pinned); swipe left for More,
+                            // and Unpin on a pinned chat. Long-press is left free for dragging pinned chats into order.
+                            .swipeActions(edge: .leading, allowsFullSwipe: !isPinned) {
+                                Button("Pin", systemImage: "pin") { onTogglePin(chat) }
+                                    .tint(isPinned ? Color.gray.opacity(0.4) : Theme.Colors.accent)
+                                    .disabled(isPinned)
                             }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 if isPinned {
-                                    Button("Unpin", systemImage: "pin.slash") { onTogglePin(chat) }.tint(.gray)
+                                    Button("Unpin", systemImage: "pin.slash") { onTogglePin(chat) }.tint(Theme.Colors.accent)
                                 }
-                            }
-                            .contextMenu {
-                                Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") { onTogglePin(chat) }
-                                Button("Chat info", systemImage: "info.circle") { onInfo(chat) }
+                                Button("More", systemImage: "ellipsis") { onInfo(chat) }.tint(Color(.systemGray3))
                             }
                         }
+                        .onMove(perform: section.title == "Pinned" && search.isEmpty
+                            ? { source, destination in onMovePinned(section.chats.map(\.chatID), source, destination) } : nil)
                     } header: {
                         Text(section.title)
                             .font(Theme.Fonts.caption.weight(.semibold))
@@ -170,6 +210,7 @@ struct ChatListPage: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .background(Theme.Colors.bg)
             .refreshable { await onRefresh() }
 
             Button(action: onMore) {
@@ -225,8 +266,84 @@ private struct ChatRowLabel: View {
             }
         }
         .padding(.horizontal, Theme.Space.md)
-        .padding(.vertical, 8)
+        .padding(.vertical, 10)
         .contentShape(Rectangle())
+    }
+}
+
+/// Every pinned message, on every device: this chat's first. A message opens in a reader that can sit over the
+/// lower half of the screen while the chat above stays scrollable, the phone's version of reading side by side.
+struct PinsSheet: View {
+    let pins: [PinnedMessage]
+    let currentChat: String?
+    let title: (String) -> String
+    let api: ParleyAPI
+    let goTo: (PinnedMessage) -> Void
+    let unpin: (PinnedMessage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private var groups: [(name: String, pins: [PinnedMessage])] {
+        var out: [(String, [PinnedMessage])] = []
+        let here = pins.filter { $0.chatID == currentChat }
+        if !here.isEmpty { out.append(("This chat", here)) }
+        var seen: [String] = []
+        for pin in pins where pin.chatID != currentChat && !seen.contains(pin.chatID) { seen.append(pin.chatID) }
+        for id in seen { out.append((title(id), pins.filter { $0.chatID == id })) }
+        return out
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(groups, id: \.name) { group in
+                    Section(group.name) {
+                        ForEach(group.pins) { pin in
+                            NavigationLink(value: pin) {
+                                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                                    HStack {
+                                        Text(pin.role == "user" ? "You" : "Reply").font(Theme.Fonts.caption.weight(.semibold))
+                                        if let date = pin.date { Text(messageTime(date)).font(Theme.Fonts.caption) }
+                                    }
+                                    .foregroundStyle(Theme.Colors.textSecondary)
+                                    Text(pin.text).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.text).lineLimit(4)
+                                }
+                            }
+                            .swipeActions { Button("Unpin", systemImage: "pin.slash") { unpin(pin) }.tint(.gray) }
+                        }
+                    }
+                }
+            }
+            .overlay {
+                if pins.isEmpty {
+                    ContentUnavailableView("No pinned messages", systemImage: "pin",
+                                           description: Text("Pin a message with the pin under it. Pins are shared with the web app."))
+                }
+            }
+            .navigationTitle("Pinned messages")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .navigationDestination(for: PinnedMessage.self) { pin in
+                ScrollView {
+                    Markdown(pin.text).markdownTheme(.parley).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(Theme.Space.lg)
+                }
+                .navigationTitle(title(pin.chatID))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button("Go to message", systemImage: "arrow.up.right") { goTo(pin) }
+                            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = pin.text }
+                            Button("Unpin", systemImage: "pin.slash", role: .destructive) { unpin(pin); dismiss() }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                    }
+                }
+            }
+        }
+        .tint(Theme.Colors.accent)
+        .presentationDetents([.medium, .large])
+        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
     }
 }
 

@@ -25,6 +25,7 @@ final class ChatListStore {
             self.error = error.localizedDescription
         }
         if let pins = await pins { pinned = pins; DiskCache.save(pins, key: "pinned") }
+        await refreshPins(api: api)
         if let list = await unreadChats { apply(list) }
         loadedOnce = true
     }
@@ -44,6 +45,26 @@ final class ChatListStore {
         let before = pinned
         pinned = pinned.contains(chatID) ? pinned.filter { $0 != chatID } : pinned + [chatID]
         do { try await api.setPinnedChats(pinned) } catch { pinned = before }
+    }
+
+    /// Every pinned message, in every chat. Pins are stored on the server, so all devices show the same list.
+    private(set) var allPins: [PinnedMessage] = []
+
+    func refreshPins(api: ParleyAPI) async {
+        if let pins = try? await api.pinnedMessages(chat: nil) { allPins = pins }
+    }
+
+    /// Reorder the pinned chats (a drag in the list). `visible` is the pinned section as shown.
+    func movePinned(_ visible: [String], from source: IndexSet, to destination: Int, api: ParleyAPI) async {
+        var order = visible
+        let moving = source.map { order[$0] }
+        let before = source.filter { $0 < destination }.count
+        for index in source.sorted(by: >) { order.remove(at: index) }
+        order.insert(contentsOf: moving, at: destination - before)
+        let previous = pinned
+        pinned = order + pinned.filter { !order.contains($0) }      // pins whose chat is not listed keep their place at the end
+        DiskCache.save(pinned, key: "pinned")
+        do { try await api.setPinnedChats(pinned) } catch { pinned = previous }
     }
 
     /// False (and nothing changed) if the server refused.
@@ -186,7 +207,8 @@ final class TranscriptStore {
             pins.removeAll { $0.key == key }
         } else {
             pinnedMessages.insert(key)
-            pins.append(PinnedMessage(key: key, role: role, text: message.text, date: message.date))
+            pins.insert(PinnedMessage(chatID: chatID, key: key, role: role, text: message.text, date: message.date,
+                                      pinnedAt: Date().timeIntervalSince1970), at: 0)
         }
         do {
             if wasPinned { try await api.unpinMessage(chat: chatID, key: key) }
@@ -282,7 +304,9 @@ final class TranscriptStore {
             if saved.contains(text) { continue }
             all.append(.assistant(Message(id: Self.liveID(reply.id, index), key: nil, text: text, date: nil, pending: true)))
         }
-        if !liveTools.isEmpty { all.append(.tools(id: -2, names: liveTools)) }
+        if !liveTools.isEmpty {
+            all.append(.tools(id: -2, steps: liveTools.enumerated().map { ToolStep(id: -1000 - $0.offset, name: $0.element) }))
+        }
         if working { all.append(.working(id: -1)) }
         items = all
     }

@@ -73,9 +73,9 @@ final class TranscriptFoldTests: XCTestCase {
         ]
         let items = TranscriptItem.fold(rows)
         XCTAssertEqual(items.count, 3)
-        guard case .tools(let id, let names) = items[1] else { return XCTFail("expected a tool run") }
+        guard case .tools(let id, let steps) = items[1] else { return XCTFail("expected a tool run") }
         XCTAssertEqual(id, 3)
-        XCTAssertEqual(names, ["terminal", "web_extract"])
+        XCTAssertEqual(steps.map(\.name), ["terminal", "web_extract"])
         guard case .assistant(let reply) = items[2] else { return XCTFail("expected the reply") }
         XCTAssertEqual(reply.text, "Done.")
         XCTAssertEqual(Set(items.map(\.id)).count, items.count)
@@ -112,6 +112,20 @@ final class TranscriptFoldTests: XCTestCase {
     func testAnOrdinaryReplyIsNotACronResult() {
         XCTAssertNil(Message.splitCron("Cronjob Response: looks like one but has no job id line"))
         XCTAssertNil(Message.splitCron("About the Cronjob Response: format"))
+    }
+
+    func testAToolStepCarriesWhatWasAskedAndWhatCameBack() throws {
+        let asked = #"{"id":2,"role":"assistant","content":"","timestamp":1,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"skill_view","arguments":"{\"name\":\"slack-api\",\"limit\":20}"}}]}"#
+        let answered = #"{"id":3,"role":"tool","content":"{\"success\": true}","timestamp":2,"toolName":"skill_view","tool_call_id":"call_1","truncated":true}"#
+        let rows = try [asked, answered].map { try JSONDecoder().decode(MessageRow.self, from: Data($0.utf8)) }
+        guard case .tools(_, let steps) = TranscriptItem.fold(rows)[0] else { return XCTFail("expected a tool run") }
+        XCTAssertEqual(steps.count, 1)
+        XCTAssertEqual(steps[0].argumentSummary, "limit: 20 · name: slack-api")
+        XCTAssertEqual(steps[0].result, #"{"success": true}"#)
+        XCTAssertTrue(steps[0].truncated)
+        // Rows are cached on disk in our own encoding; the tool calls must survive that round trip.
+        let cached = try JSONDecoder().decode([MessageRow].self, from: JSONEncoder().encode(rows))
+        XCTAssertEqual(cached[0].toolCalls, rows[0].toolCalls)
     }
 
     func testOrdinaryBracketsSurvive() {
@@ -210,5 +224,19 @@ final class ComposerDraftTests: XCTestCase {
         draft.save(chat: "parley:a", to: defaults)
         XCTAssertEqual(ComposerDraft.load(chat: "parley:a", from: defaults), draft)
         XCTAssertEqual(ComposerDraft.load(chat: "parley:b", from: defaults), ComposerDraft())
+    }
+}
+
+@MainActor
+final class PinnedOrderTests: XCTestCase {
+    func testMovingAPinnedChatDown() {
+        // Same arithmetic SwiftUI's onMove uses: move index 0 to "before index 3".
+        var order = ["a", "b", "c", "d"]
+        let source = IndexSet(integer: 0), destination = 3
+        let moving = source.map { order[$0] }
+        let before = source.filter { $0 < destination }.count
+        for index in source.sorted(by: >) { order.remove(at: index) }
+        order.insert(contentsOf: moving, at: destination - before)
+        XCTAssertEqual(order, ["b", "c", "a", "d"])
     }
 }
