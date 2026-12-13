@@ -111,6 +111,12 @@ final class TranscriptActions {
     let markUnreadFrom: (Date?) -> Void
     /// Show what a run of tool steps did.
     var showTools: ([ToolStep]) -> Void = { _ in }
+    /// Ask to rewind the chat to this (user) message.
+    var rewind: (Message) -> Void = { _ in }
+    /// Fork the chat from this message.
+    var fork: (Message) -> Void = { _ in }
+    /// Show a photo full screen.
+    var showImage: (URL, String?) -> Void = { _, _ in }
     /// Read a reply aloud, or stop reading it.
     var togglePlay: (Message) -> Void = { _ in }
     var audio: AudioServices?

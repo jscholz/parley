@@ -53,7 +53,20 @@ struct AppShell: View {
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: ChatRoute.self) { route in
                     ChatScreen(api: api, hub: hub, route: route, agentLabel: agentLabel, chats: chats, audio: audio, jumpKey: $jumpKey,
-                               onShowPins: { showPins = true }) {
+                               onShowPins: { showPins = true },
+                               onForked: { original, copy, title, undo in
+                                   // Open the copy, then trim it. The undo is sent ONLY to the copy, never to the chat forked from.
+                                   guard copy != original else { return }
+                                   path = [.saved(ChatSummary(chatID: copy, source: "parley", title: title, messageCount: nil,
+                                                              lastActiveAt: nil, firstUserMessage: nil))]
+                                   Task {
+                                       if undo > 0 {
+                                           try? await api.send(chat: copy, text: "/undo \(undo)",
+                                                               messageID: "umsg_\(Int(Date().timeIntervalSince1970 * 1000))_fork")
+                                       }
+                                       await chats.refresh(api: api)
+                                   }
+                               }) {
                         // "New chat" from inside a chat replaces it, so back still lands on the list.
                         path = [.fresh(AppShell.mintChatID())]
                     }

@@ -116,7 +116,13 @@ final class TranscriptStore {
     private var working = false
     private var rebuildScheduled = false
     /// Messages sent from this device that are not in the saved rows yet.
-    private var pendingSends: [(id: String, text: String, date: Date, files: Int)] = []
+    private var pendingSends: [(id: String, text: String, date: Date, files: Int, accepted: Bool)] = []
+    /// A fork in progress: waiting for hermes' reply that names the copy.
+    private var pendingFork: (undo: Int, title: String, started: Date, done: (String, String, Int) -> Void)?
+    /// What the last rewind or fork is doing or why it was refused, for a line above the composer.
+    private(set) var notice: String?
+    /// True while the agent is in a turn in this chat.
+    var turnRunning: Bool { working }
     /// `parley_id`s of the messages pinned in this chat.
     private(set) var pinnedMessages: Set<String> = []
     /// The pinned messages themselves, for the pins list.
@@ -175,21 +181,104 @@ final class TranscriptStore {
     /// Show the message at once, then hand it to the server. Returns false if it could not be sent (the bubble is
     /// removed again and `sendError` says why), so the composer can give the text back.
     func send(_ text: String, attachments: [OutgoingAttachment] = [], voice: Bool = false, api: ParleyAPI) async -> Bool {
-        let id = "umsg_\(Int(Date().timeIntervalSince1970 * 1000))_\(String(UUID().uuidString.prefix(8)).lowercased())"
-        pendingSends.append((id, text, Date(), attachments.count))
+        let id = Self.mintMessageID()
+        pendingSends.append((id, text, Date(), attachments.count, false))
         working = true
         sendError = nil
         rebuild()
         do {
             try await api.send(chat: chatID, text: text, messageID: id, attachments: attachments, voice: voice)
+            if let i = pendingSends.firstIndex(where: { $0.id == id }) { pendingSends[i].accepted = true; rebuild() }
             return true
         } catch {
             pendingSends.removeAll { $0.id == id }
             working = false
-            sendError = error.localizedDescription
+            sendError = "Not sent: \(error.localizedDescription)"
             rebuild()
             return false
         }
+    }
+
+    // MARK: Rewind and fork
+
+    /// The chat's rows as hermes will count them: the saved rows plus sends that are not saved yet.
+    private var countableRows: [MessageRow] {
+        rows + pendingSends.enumerated().map { MessageRow(id: -1 - $0.offset, role: "user", content: $0.element.text, parleyID: $0.element.id) }
+    }
+
+    /// How many user turns a rewind to this message would remove (it and every later one); 0 if it cannot be done now.
+    func rewindCount(to message: Message) -> Int {
+        guard !working, let key = message.key else { return 0 }
+        return TurnMath.userTurns(from: key, in: countableRows)
+    }
+
+    /// Remove this message and everything after it from the agent's memory of the chat. Returns true once the
+    /// command is with the server; the transcript follows when hermes has acted.
+    func rewind(to message: Message, api: ParleyAPI) async -> Bool {
+        let count = rewindCount(to: message)
+        guard count > 0 else {
+            notice = working ? "Wait for the agent to finish before rewinding." : "This message is not saved yet."
+            return false
+        }
+        do {
+            try await api.send(chat: chatID, text: "/undo \(count)", messageID: Self.mintMessageID())
+            notice = nil
+            try? await Task.sleep(for: .seconds(1.5))
+            await refresh(api: api)
+            return true
+        } catch {
+            notice = "Couldn't rewind: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// Copy the chat and keep it only up to this message. `done` is called with the copy's id, its title and how
+    /// many later turns must be undone IN THE COPY. Nothing in this chat is removed.
+    func fork(from message: Message, title: String, api: ParleyAPI, done: @escaping (String, String, Int) -> Void) async {
+        guard !working else { notice = "Wait for the agent to finish before forking."; return }
+        guard pendingFork == nil else { notice = "A fork is already in progress."; return }
+        guard let key = message.key, let undo = TurnMath.userTurns(after: key, in: countableRows) else {
+            notice = "This message is not saved yet."
+            return
+        }
+        let forkTitle = String(title.prefix(60)) + " (fork)"
+        do {
+            pendingFork = (undo, forkTitle, Date(), done)
+            notice = "Forking… the copy opens shortly."
+            try await api.send(chat: chatID, text: "/branch \(forkTitle)", messageID: Self.mintMessageID())
+            // hermes answers with a link to the copy; look for it as replies arrive, for up to 30 s.
+            for _ in 0..<30 {
+                try? await Task.sleep(for: .seconds(1))
+                guard pendingFork != nil else { return }
+                await refresh(api: api)
+                checkForkReply()
+            }
+            if pendingFork != nil {
+                pendingFork = nil
+                notice = "No reply to the fork request. If a link appears in the chat, open it from there."
+            }
+        } catch {
+            pendingFork = nil
+            notice = "Couldn't fork: \(error.localizedDescription)"
+        }
+    }
+
+    /// Look for the copy's link in the newest replies (live and saved). Only replies newer than the request count.
+    private func checkForkReply() {
+        guard let fork = pendingFork else { return }
+        let since = fork.started.timeIntervalSince1970 - 2
+        let saved = rows.suffix(6).filter { $0.role == "assistant" && ($0.timestamp ?? 0) >= since }.map(\.content)
+        for text in liveReplies.map(\.text) + saved {
+            guard let copy = TurnMath.branchChatID(inReply: text), copy != chatID else { continue }
+            pendingFork = nil
+            notice = nil
+            fork.done(copy, fork.title, fork.undo)
+            return
+        }
+    }
+
+    private static func mintMessageID() -> String {
+        "umsg_\(Int(Date().timeIntervalSince1970 * 1000))_\(String(UUID().uuidString.prefix(8)).lowercased())"
     }
 
     func loadPins(api: ParleyAPI) async {
@@ -272,6 +361,7 @@ final class TranscriptStore {
         default:
             return
         }
+        checkForkReply()
         scheduleRebuild()
     }
 
@@ -297,7 +387,8 @@ final class TranscriptStore {
         for (index, pending) in pendingSends.enumerated() {
             let note = pending.files == 0 ? "" : (pending.files == 1 ? "📎 1 attachment" : "📎 \(pending.files) attachments")
             let text = [pending.text, note].filter { !$0.isEmpty }.joined(separator: "\n")
-            all.append(.user(Message(id: Self.liveID(pending.id, index), key: nil, text: text, date: pending.date, pending: true)))
+            all.append(.user(Message(id: Self.liveID(pending.id, index), key: nil, text: text, date: pending.date, pending: true,
+                                     delivery: pending.accepted ? .accepted : .sending)))
         }
         for (index, reply) in liveReplies.enumerated() {
             let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)

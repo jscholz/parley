@@ -349,3 +349,45 @@ final class SpeechStreamingLiveTests: XCTestCase {
         }
     }
 }
+
+final class TurnMathTests: XCTestCase {
+    private let rows = [
+        MessageRow(id: 1, role: "user", content: "first", parleyID: "u1"),
+        MessageRow(id: 2, role: "assistant", content: "one", parleyID: "a1"),
+        MessageRow(id: 3, role: "user", content: "second", parleyID: "u2"),
+        MessageRow(id: 4, role: "tool", content: "{}", toolName: "terminal"),
+        MessageRow(id: 5, role: "assistant", content: "two", parleyID: "a2"),
+        MessageRow(id: 6, role: "user", content: "/title Something", parleyID: "u3"),      // a command, not a turn
+        MessageRow(id: 7, role: "user", content: "third", parleyID: "u4"),
+        MessageRow(id: 8, role: "assistant", content: "three", parleyID: "a3"),
+    ]
+
+    func testRewindCountsTheMessageAndEveryLaterTurnButNotCommands() {
+        XCTAssertEqual(TurnMath.userTurns(from: "u4", in: rows), 1)
+        XCTAssertEqual(TurnMath.userTurns(from: "u2", in: rows), 2)
+        XCTAssertEqual(TurnMath.userTurns(from: "u1", in: rows), 3)
+        XCTAssertEqual(TurnMath.userTurns(from: "nope", in: rows), 0, "an unknown message must never produce an undo")
+    }
+
+    func testForkUndoesOnlyTheTurnsAfterTheMessage() {
+        XCTAssertEqual(TurnMath.userTurns(after: "a3", in: rows), 0, "forking from the latest reply undoes nothing")
+        XCTAssertEqual(TurnMath.userTurns(after: "a1", in: rows), 2)
+        XCTAssertEqual(TurnMath.userTurns(after: "u2", in: rows), 1, "forking from a user message keeps that message")
+        XCTAssertNil(TurnMath.userTurns(after: "nope", in: rows), "not found is not the same as nothing to undo")
+    }
+
+    func testTheCopyIsFoundInTheBranchReply() {
+        XCTAssertEqual(TurnMath.branchChatID(inReply: "Branched. Open it: https://host:3001/?chat=parley%3Aabc-123 (new session)"), "parley:abc-123")
+        XCTAssertEqual(TurnMath.branchChatID(inReply: "[open](/?x=1&chat=parley:zz9)"), "parley:zz9")
+        XCTAssertNil(TurnMath.branchChatID(inReply: "No link here, just chatting about chat= nothing"))
+    }
+
+    func testDeliveryMarksOnSavedMessages() {
+        let items = TranscriptItem.fold(rows)
+        let deliveries = items.compactMap { item -> Message.Delivery? in if case .user(let m) = item { return m.delivery } else { return nil } }
+        XCTAssertEqual(deliveries, [.seen, .seen, .seen, .seen])
+        let unanswered = TranscriptItem.fold(rows + [MessageRow(id: 9, role: "user", content: "fourth", parleyID: "u5")])
+        guard case .user(let last) = unanswered.last else { return XCTFail("expected the new message last") }
+        XCTAssertEqual(last.delivery, .delivered, "saved but nothing from the agent yet")
+    }
+}

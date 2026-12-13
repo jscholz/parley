@@ -125,6 +125,19 @@ struct Message: Hashable {
     var pending = false
     /// Set when this reply is the output of a scheduled job: the job's name. `text` is then the output alone.
     var cronJob: String?
+    /// For the user's own messages: how far the message has got.
+    var delivery: Delivery?
+
+    enum Delivery: Hashable {
+        /// Leaving this device.
+        case sending
+        /// The server has taken it.
+        case accepted
+        /// Saved in the chat.
+        case delivered
+        /// The agent has started on it (or answered).
+        case seen
+    }
 
     /// A scheduled job's output arrives as "Cronjob Response: <name>\n(job_id: <id>)\n-----\n\n<output>" and
     /// usually ends with a "To stop or manage this job…" line. Returns the name and the output on their own.
@@ -218,7 +231,8 @@ enum TranscriptItem: Identifiable, Hashable {
                 flush()
                 // With real attachments on the row, the "📎 n attachments" stand-in is not needed.
                 let text = stripSpeakerPrefix(row.content, mentionAttachments: row.attachments.isEmpty)
-                out.append(.user(Message(id: row.id, key: row.parleyID, text: text, date: row.date, attachments: row.attachments)))
+                out.append(.user(Message(id: row.id, key: row.parleyID, text: text, date: row.date, attachments: row.attachments,
+                                         delivery: .delivered)))
             case "assistant":
                 let text = row.content.trimmingCharacters(in: .whitespacesAndNewlines)
                 if text.isEmpty { continue }
@@ -233,6 +247,16 @@ enum TranscriptItem: Identifiable, Hashable {
             }
         }
         flush()
+        // A saved message with anything from the agent after it has been seen.
+        var agentAfter = false
+        for i in out.indices.reversed() {
+            switch out[i] {
+            case .user(var message):
+                if agentAfter { message.delivery = .seen; out[i] = .user(message) }
+            case .assistant, .tools, .working:
+                agentAfter = true
+            }
+        }
         return out
     }
 
@@ -473,5 +497,42 @@ struct SearchResults: Equatable {
                                            role: text(item["role"]) ?? "assistant", snippet: text(item["snippet"]) ?? "", date: time(item["timestamp"])))
         }
         return out
+    }
+}
+
+/// Rewinding and forking. hermes gives chat clients two commands and nothing finer: `/undo N` removes the last N
+/// user turns and everything after them; `/branch <title>` copies the whole chat and replies with a link to the copy.
+/// So "rewind to this message" is an undo of that message and every later one, and "fork from this message" is a
+/// branch followed by an undo, in the copy, of the turns after it.
+enum TurnMath {
+    /// A user turn as hermes counts it: a message, not a slash command (those never enter the chat's history).
+    static func isUserTurn(_ row: MessageRow) -> Bool {
+        row.role == "user" && !row.content.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
+    }
+
+    private static func index(of key: String, in rows: [MessageRow]) -> Int? {
+        rows.firstIndex { $0.parleyID == key || String($0.id) == key }
+    }
+
+    /// Turns to undo so that the message and everything after it go: the message itself (when it is a user turn)
+    /// plus every later user turn. 0 when the message is not in `rows`.
+    static func userTurns(from key: String, in rows: [MessageRow]) -> Int {
+        guard let at = index(of: key, in: rows) else { return 0 }
+        return rows[at...].filter(isUserTurn).count
+    }
+
+    /// User turns strictly after the message: what a fork has to undo in the copy. Nil when the message is not in
+    /// `rows` (so the caller cannot mistake "not found" for "nothing to undo").
+    static func userTurns(after key: String, in rows: [MessageRow]) -> Int? {
+        guard let at = index(of: key, in: rows) else { return nil }
+        return rows[(at + 1)...].filter(isUserTurn).count
+    }
+
+    /// The id of the copy, from the `…?chat=<id>` link in hermes' reply to `/branch`.
+    static func branchChatID(inReply text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #"[?&]chat=([^&\s)"'>\]]+)"#),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range]).removingPercentEncoding
     }
 }
