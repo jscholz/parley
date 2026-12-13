@@ -197,6 +197,8 @@ final class ReplyPlayer {
     /// Set when the server reads the whole saved message as one stream (`/speech/<chat>/<message>`): the request
     /// for it. `pieces` is then the one prepared text, used only to estimate how long the reading is.
     private var whole: URLRequest?
+    /// The reply's text as prepared for speech, kept so reading can fall back to pieces if the stream fails.
+    private var prepared = ""
     private var index = 0
     private var api: ParleyAPI?
     private var voice = ""
@@ -269,6 +271,7 @@ final class ReplyPlayer {
         guard !pieces.isEmpty, !cleaned.isEmpty else { return }
         self.pieces = pieces
         whole = saved
+        prepared = cleaned
         self.api = api
         self.voice = voice
         playingID = message.id
@@ -307,7 +310,15 @@ final class ReplyPlayer {
                 }
                 if self.generation == run { self.stop() }
             } catch {
-                if !Task.isCancelled, self.generation == run { self.stop() }
+                guard !Task.isCancelled, self.generation == run else { return }
+                // The server could not read the whole message as one stream (an older server, or the message is
+                // not where it looked): read it piece by piece instead, as before.
+                if self.whole != nil, self.scheduledFrames == 0, start == 0 {
+                    self.whole = nil
+                    self.pieces = SpeechText.chunks(self.prepared)
+                    if !self.pieces.isEmpty { return self.run(from: 0, offset: 0) }
+                }
+                self.stop()
             }
         }
     }
