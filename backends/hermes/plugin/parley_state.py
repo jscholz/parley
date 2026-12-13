@@ -147,14 +147,19 @@ def mark_subscription_used(db, endpoint: str) -> None:
 
 # ── Native (APNs) device tokens — the iOS shell's counterpart to push_subscriptions ──
 
-def upsert_native_token(db, *, token: str, platform: str = "ios", user_agent: str = "") -> Dict[str, Any]:
+def upsert_native_token(db, *, token: str, platform: str = "ios", user_agent: str = "", topic: str = "") -> Dict[str, Any]:
+    """``topic`` is the registering app's bundle id when it differs from the
+    configured APNS_BUNDLE_ID ("" = the configured one). A device token is
+    only valid for the app that obtained it, so the topic travels with it."""
     token = token.lower()
+    topic_value = topic.strip() or None
     existing = db.fetchone("SELECT created_at FROM push_native_tokens WHERE token = ?", (token,))
     if existing:
-        db.exec("UPDATE push_native_tokens SET user_agent = ?, platform = ? WHERE token = ?", (user_agent, platform, token))
+        db.exec("UPDATE push_native_tokens SET user_agent = ?, platform = ?, topic = ? WHERE token = ?",
+                (user_agent, platform, topic_value, token))
         return {"created": False}
-    db.exec("INSERT INTO push_native_tokens (token, platform, user_agent, created_at, last_used_at) VALUES (?, ?, ?, ?, NULL)",
-            (token, platform, user_agent, time.time()))
+    db.exec("INSERT INTO push_native_tokens (token, platform, user_agent, created_at, last_used_at, topic) VALUES (?, ?, ?, ?, NULL, ?)",
+            (token, platform, user_agent, time.time(), topic_value))
     return {"created": True}
 
 
@@ -164,7 +169,7 @@ def remove_native_token(db, token: str) -> Dict[str, Any]:
 
 
 def list_native_tokens(db) -> List[Dict[str, Any]]:
-    rows = db.fetchall("SELECT token, platform, user_agent, created_at, last_used_at FROM push_native_tokens ORDER BY created_at ASC")
+    rows = db.fetchall("SELECT token, platform, user_agent, created_at, last_used_at, topic FROM push_native_tokens ORDER BY created_at ASC")
     return [dict(r) if not isinstance(r, dict) else r for r in rows]
 
 

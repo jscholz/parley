@@ -19,6 +19,7 @@ fields:
 
 from __future__ import annotations
 
+import re
 import json
 import time
 from typing import Any, Dict
@@ -95,7 +96,9 @@ async def handle_unsubscribe(ctx, request: web.Request) -> web.Response:
 
 
 async def handle_subscribe_native(ctx, request: web.Request) -> web.Response:
-    """Capacitor iOS shell registers its APNs device token: {platform:"ios", token, userAgent?}."""
+    """An iOS app registers its APNs device token: {platform:"ios", token, userAgent?, bundle_id?}.
+    ``bundle_id`` is for an app other than the configured APNS_BUNDLE_ID (a second
+    app on the same Apple team): pushes to its tokens use it as the apns-topic."""
     try:
         from .parley_apns import is_valid_device_token
     except ImportError:
@@ -108,7 +111,11 @@ async def handle_subscribe_native(ctx, request: web.Request) -> web.Response:
         return _json({"error": "invalid_request", "message": "token must be 64 hex characters"}, status=400)
     if platform != "ios":
         return _json({"error": "invalid_request", "message": "only platform 'ios' is supported"}, status=400)
-    result = state.upsert_native_token(ctx.db, token=token, platform=platform, user_agent=str(user_agent)[:200])
+    bundle_id = body.get("bundle_id") or body.get("bundleId") or ""
+    if bundle_id and not (isinstance(bundle_id, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.\-]{0,154}", bundle_id)):
+        return _json({"error": "invalid_request", "message": "bundle_id is not a valid bundle identifier"}, status=400)
+    result = state.upsert_native_token(ctx.db, token=token, platform=platform, user_agent=str(user_agent)[:200],
+                                       topic=str(bundle_id))
     total = len(state.list_native_tokens(ctx.db))
     return _json({"ok": True, **result, "total": total}, status=201 if result["created"] else 200)
 

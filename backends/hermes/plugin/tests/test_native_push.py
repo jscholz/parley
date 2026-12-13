@@ -227,3 +227,58 @@ def test_adapter_badge_sync_gated_on_plugin_owned_push(monkeypatch):
     monkeypatch.setattr(ParleyAdapter, "_push_owned_by_plugin", staticmethod(lambda: True))
     adapter._schedule_native_badge_sync("seen")
     assert scheduled == ["seen"]
+
+
+def test_a_second_app_is_pushed_on_its_own_topic(dispatcher, db):
+    """Two iOS apps on one Apple team (2026-12-13: the native client beside
+    the Capacitor shell). A device token is only valid for the app that got
+    it, so each push must carry that app's bundle id as the apns-topic; the
+    key, team and environment are shared."""
+    topics = []
+    dispatcher.apns_send = lambda cfg, token, payload: topics.append((token, cfg.bundle_id, cfg.key_id, cfg.env))
+    state.upsert_native_token(db, token=TOK_A)                                   # the configured app
+    state.upsert_native_token(db, token="c" * 64, topic="com.example.parley.native")
+    dispatcher._dispatch_native({"title": "t", "body": "b"}, "reply_final", "parley:x")
+    assert topics == [(TOK_A, "com.example.parley", "KEY1234567", "sandbox"),
+                      ("c" * 64, "com.example.parley.native", "KEY1234567", "sandbox")]
+    # Badge-only pushes take the same route.
+    topics.clear()
+    dispatcher.unread_total_fn = lambda: 3
+    dispatcher.sync_native_badge(reason="test")
+    assert [(tok, topic) for tok, topic, _k, _e in topics] == [(TOK_A, "com.example.parley"), ("c" * 64, "com.example.parley.native")]
+    # Re-registering without a bundle id puts a token back on the configured topic.
+    state.upsert_native_token(db, token="c" * 64)
+    assert [r["topic"] for r in state.list_native_tokens(db)] == [None, None]
+
+
+def test_subscribe_native_takes_a_bundle_id_and_rejects_a_bad_one(db):
+    from .. import parley_routes as routes
+
+    async def post(body):
+        req = SimpleNamespace(json=lambda: _async(body), can_read_body=True)
+        return await routes.handle_subscribe_native(SimpleNamespace(db=db), req)
+
+    async def _async(v):
+        return v
+
+    ok = asyncio.run(post({"platform": "ios", "token": "d" * 64, "bundle_id": "com.example.parley.native"}))
+    assert ok.status == 201
+    assert state.list_native_tokens(db)[0]["topic"] == "com.example.parley.native"
+    bad = asyncio.run(post({"platform": "ios", "token": "e" * 64, "bundle_id": "not a bundle; rm -rf"}))
+    assert bad.status == 400 and len(state.list_native_tokens(db)) == 1
+
+
+def test_an_existing_token_table_gains_the_topic_column(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE push_native_tokens (token TEXT PRIMARY KEY, platform TEXT NOT NULL, user_agent TEXT, created_at REAL NOT NULL, last_used_at REAL)")
+    con.execute("INSERT INTO push_native_tokens VALUES (?, 'ios', '', 1.0, NULL)", (TOK_A,))
+    con.commit(); con.close()
+    d = ParleyDB(path)
+    try:
+        assert state.list_native_tokens(d)[0]["topic"] is None
+        state.upsert_native_token(d, token=TOK_B, topic="com.example.other")
+        assert state.list_native_tokens(d)[1]["topic"] == "com.example.other"
+    finally:
+        d.close()

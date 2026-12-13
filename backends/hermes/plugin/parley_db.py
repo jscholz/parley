@@ -303,6 +303,8 @@ CREATE TABLE IF NOT EXISTS push_native_tokens (
   user_agent    TEXT,
   created_at    REAL NOT NULL,
   last_used_at  REAL
+  -- + topic TEXT (added by migration below): the app's bundle id when it
+  --   is not the configured APNS_BUNDLE_ID. NULL = the configured one.
 );
 
 CREATE TABLE IF NOT EXISTS push_mutes (
@@ -391,6 +393,9 @@ class ParleyDB:
         # "duplicate column" error.
         for stmt in [
             "ALTER TABLE msg_links ADD COLUMN tool_calls TEXT",
+            # 2026-12-13: a second iOS app (its own bundle id) registers beside
+            # the first; a token is only valid for its own app's topic.
+            "ALTER TABLE push_native_tokens ADD COLUMN topic TEXT",
         ]:
             try:
                 self._conn.execute(stmt)
