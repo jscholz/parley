@@ -10,22 +10,31 @@ struct ChatScreen: View {
     let isNew: Bool
     let agentLabel: String
     let chats: ChatListStore
-    let onFirstSend: (String) -> Void
+    let onNewChat: () -> Void
     @State private var store: TranscriptStore
     @State private var actions: TranscriptActions
     @State private var composerHeight: CGFloat = 64
     @State private var showPins = false
     @State private var jumpTo: Int?
+    /// The bar's title: the chat's saved title, or for a new chat its first message once sent.
+    @State private var title: String
     @Environment(\.scenePhase) private var scenePhase
 
-    init(api: ParleyAPI, hub: LiveHub, chatID: String, isNew: Bool, agentLabel: String, chats: ChatListStore, onFirstSend: @escaping (String) -> Void) {
+    init(api: ParleyAPI, hub: LiveHub, route: ChatRoute, agentLabel: String, chats: ChatListStore, onNewChat: @escaping () -> Void) {
+        let chatID = route.chatID
         self.api = api
         self.hub = hub
         self.chatID = chatID
-        self.isNew = isNew
         self.agentLabel = agentLabel
         self.chats = chats
-        self.onFirstSend = onFirstSend
+        self.onNewChat = onNewChat
+        if case .saved(let chat) = route {
+            isNew = false
+            _title = State(initialValue: chat.displayTitle)
+        } else {
+            isNew = true
+            _title = State(initialValue: "")
+        }
         let store = TranscriptStore(chatID: chatID)
         _store = State(initialValue: store)
         _actions = State(initialValue: TranscriptActions(api: api, store: store) { [chats] date in
@@ -56,13 +65,22 @@ struct ChatScreen: View {
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
             }
             ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError) { text, files in
-                if isNew && store.items.isEmpty { onFirstSend(text.isEmpty ? "Attachment" : text) }
+                if title.isEmpty { title = text.isEmpty ? "Attachment" : text }
                 return await store.send(text, attachments: files, api: api)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
         }
         .tint(Theme.Colors.accent)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(title).font(Theme.Fonts.small.weight(.semibold)).lineLimit(1)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("New chat", systemImage: "square.and.pencil", action: onNewChat)
+                    .tint(Theme.Colors.text)
+                    .disabled(isNew && store.items.isEmpty)
+            }
             if !store.pins.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showPins = true } label: {
