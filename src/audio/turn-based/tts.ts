@@ -572,10 +572,22 @@ export function cancelReplyTts(reason: string = 'cancel'): void {
  *  Best-effort: returns a resolved Promise on success or after a
  *  cancellation; rejects only on hard errors the caller may want to
  *  log. */
+/** Where a SAVED reply lives on the server. When given, the reply is played
+ *  from GET /api/parley/speech/<chat>/<message> (2026-12-13): one stream the
+ *  server prepares, synthesizes and caches, so sound starts on the first
+ *  bytes and a replay (here or on another device) needs no synthesis. */
+export interface SavedReplyRef { chatId: string; messageId: string }
+
+/** The speech URL for a saved reply. Exported for tests. */
+export function speechUrl(saved: SavedReplyRef, voice: string): string {
+  return apiUrl(`/api/parley/speech/${encodeURIComponent(saved.chatId)}/${encodeURIComponent(saved.messageId)}?voice=${encodeURIComponent(voice)}`);
+}
+
 export async function playReplyTts(
   rawText: string,
   voice: string,
   replyId?: string,
+  saved?: SavedReplyRef,
 ): Promise<void> {
   const engine = settings.get().ttsEngine || 'server';
   const text = cleanForTts(rawText || '');
@@ -608,6 +620,24 @@ export async function playReplyTts(
   setState('loading');
 
   if (activeReplyId) emit('synth-start', { replyId: activeReplyId });
+
+  // Saved reply: let the element stream it from the server. Falls through to
+  // the piece-by-piece path below if the server has no such endpoint (an
+  // older proxy, a sandbox) or cannot produce the stream.
+  if (saved && saved.chatId && saved.messageId) {
+    try {
+      player.srcObject = null;
+      player.src = speechUrl(saved, voice);
+      audioSession.prepareForPlayback();
+      await player.play();
+      log(`[text-tts] streaming saved reply ${saved.messageId.slice(-12)} (${text.length} chars)`);
+      return;
+    } catch (e: any) {
+      if (abort.signal.aborted || active?.abort !== abort) return;   // superseded or cancelled meanwhile
+      diag(`[text-tts] speech stream unavailable (${e?.name || e}); using /tts pieces`);
+      try { player.removeAttribute('src'); player.load(); } catch { /* noop */ }
+    }
+  }
 
   try {
     // Fast path: whole-reply cache hit (e.g. a prior streamed playback

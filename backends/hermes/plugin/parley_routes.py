@@ -662,6 +662,12 @@ def register_routes(app: web.Application, ctx) -> None:
     except ImportError:
         from parley_route_jobs import register_jobs_routes  # type: ignore
     register_jobs_routes(app, ctx)
+    # Usage and skills (read-only) — see parley_route_insights.py.
+    try:
+        from .parley_route_insights import register_insights_routes
+    except ImportError:
+        from parley_route_insights import register_insights_routes  # type: ignore
+    register_insights_routes(app, ctx)
     # Health extension (Parley "Health" settings section) — see parley_route_health.py.
     try:
         from .parley_route_health import register_health_routes

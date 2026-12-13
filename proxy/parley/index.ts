@@ -72,7 +72,7 @@ export {
   handleParleySettingsUpdate,
 } from './settings.ts';
 export {
-  handleParleyJobsList,
+  handleParleyJobsList, handleParleyUsage, handleParleySkills,
   handleParleyJobUpdate,
   handleParleyJobsSetModel,
   handleParleyJobRun,

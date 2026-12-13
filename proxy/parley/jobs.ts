@@ -136,3 +136,25 @@ export async function handleParleyJobDelete(_req: any, res: any, id: string) {
   try { json(res, 200, await upstream.deleteJob(id)); }
   catch (e: any) { forwardError(res, e, `job delete ${id}`); }
 }
+
+/** GET /api/parley/usage?days=N → upstream GET /v1/usage (read-only; 404 when the agent has none). */
+export async function handleParleyUsage(req: any, res: any) {
+  const upstream = requireUpstream(res); if (!upstream) return;
+  const raw = Number.parseInt(new URL(req.url, 'http://x').searchParams.get('days') || '30', 10);
+  const days = Number.isFinite(raw) ? Math.max(1, Math.min(365, raw)) : 30;
+  try {
+    const payload = upstream.getUsage ? await upstream.getUsage(days) : null;
+    if (payload === null) { json(res, 404, { error: { message: 'agent does not implement /v1/usage' } }); return; }
+    json(res, 200, payload);
+  } catch (e: any) { forwardError(res, e, 'usage'); }
+}
+
+/** GET /api/parley/skills → upstream GET /v1/skills (read-only; 404 when the agent has none). */
+export async function handleParleySkills(_req: any, res: any) {
+  const upstream = requireUpstream(res); if (!upstream) return;
+  try {
+    const payload = upstream.listSkills ? await upstream.listSkills() : null;
+    if (payload === null) { json(res, 404, { error: { message: 'agent does not implement /v1/skills' } }); return; }
+    json(res, 200, payload);
+  } catch (e: any) { forwardError(res, e, 'skills'); }
+}

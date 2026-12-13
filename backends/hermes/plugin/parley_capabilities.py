@@ -27,6 +27,8 @@ FAMILY_PREFIXES = (
     ("/v1/settings/", "settings"),
     ("/v1/commands", "commands"),
     ("/v1/jobs", "jobs"),
+    ("/v1/usage", "usage"),
+    ("/v1/skills", "skills"),
     ("/v1/health/catalog", "integrations"),
     ("/v1/health/flows", "integrations"),
     ("/v1/health/oauth", "integrations"),
