@@ -34,6 +34,27 @@ final class TranscriptMergeTests: XCTestCase {
         XCTAssertEqual(merged.rows.map(\.id), [1, 2])
     }
 
+    /// 2026-12-13 on device: right after a send, the user's message and the reply each showed twice for a moment.
+    func testAMessageListedFromTheBufferAndAsASavedRowShowsOnce() {
+        let page = [
+            MessageRow(id: 1_797_189_540_100, role: "user", content: "Test session. Hi there", timestamp: 1_797_189_540),
+            MessageRow(id: 253_001, role: "user", content: "Test session. Hi there", timestamp: 1_797_189_541, parleyID: "umsg_1"),
+            MessageRow(id: 1_797_189_545_200, role: "assistant", content: "👋", timestamp: 1_797_189_545),
+            MessageRow(id: 253_002, role: "assistant", content: "👋", timestamp: 1_797_189_546, parleyID: "msg_1"),
+        ]
+        XCTAssertEqual(TranscriptMerge.merged(existing: [], newest: page).rows.map(\.id), [253_001, 253_002])
+    }
+
+    func testTheSameWordsSaidTwiceAreTwoMessages() {
+        let page = [
+            MessageRow(id: 10, role: "user", content: "yes", timestamp: 100, parleyID: "umsg_a"),
+            MessageRow(id: 11, role: "assistant", content: "ok", timestamp: 101, parleyID: "msg_a"),
+            MessageRow(id: 12, role: "user", content: "yes", timestamp: 130, parleyID: "umsg_b"),
+            MessageRow(id: 13, role: "assistant", content: "ok", timestamp: 131, parleyID: "msg_b"),
+        ]
+        XCTAssertEqual(TranscriptMerge.dropTwins(page).map(\.id), [10, 11, 12, 13])
+    }
+
     func testOlderPageGoesOnTopWithoutRepeats() {
         let rows = TranscriptMerge.prepended(older: [row(1), row(2), row(3)], to: [row(3), row(4)])
         XCTAssertEqual(rows.map(\.id), [1, 2, 3, 4])
