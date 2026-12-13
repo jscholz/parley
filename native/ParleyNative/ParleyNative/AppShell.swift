@@ -22,6 +22,7 @@ struct AppShell: View {
     let api: ParleyAPI
     @State private var chats = ChatListStore()
     @State private var hub = LiveHub()
+    @State private var audio = AudioServices()
     @State private var path: [ChatRoute] = UserDefaults.standard.bool(forKey: "drawer") ? [] : [.fresh(AppShell.mintChatID())]
     @State private var showMore = UserDefaults.standard.bool(forKey: "more")
     @State private var infoFor: ChatSummary?
@@ -46,7 +47,7 @@ struct AppShell: View {
                          onRefresh: { await chats.refresh(api: api) })
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: ChatRoute.self) { route in
-                    ChatScreen(api: api, hub: hub, route: route, agentLabel: agentLabel, chats: chats, jumpKey: $jumpKey,
+                    ChatScreen(api: api, hub: hub, route: route, agentLabel: agentLabel, chats: chats, audio: audio, jumpKey: $jumpKey,
                                onShowPins: { showPins = true }) {
                         // "New chat" from inside a chat replaces it, so back still lands on the list.
                         path = [.fresh(AppShell.mintChatID())]
@@ -88,6 +89,7 @@ struct AppShell: View {
             StallWatch.shared.report(to: api.base)
             hub.start(api: api) { [chats, api] in Task { await chats.refresh(api: api) } }
             if let label = await api.agentLabel() { agentLabel = label }
+            await audio.loadSettings(api: api)
             await chats.refresh(api: api)
             // Test hook: `-openChat <n>` on launch opens the n-th chat, so a build can be checked without taps.
             if let n = Int(UserDefaults.standard.string(forKey: "openChat") ?? ""), chats.chats.indices.contains(n),

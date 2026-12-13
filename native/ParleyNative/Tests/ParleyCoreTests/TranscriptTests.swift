@@ -240,3 +240,30 @@ final class PinnedOrderTests: XCTestCase {
         XCTAssertEqual(order, ["b", "c", "a", "d"])
     }
 }
+
+final class SpeechTextTests: XCTestCase {
+    func testMarkdownLinksAndEmojiAreNotReadOut() {
+        let reply = "**Yes.** Use the `E27` bulb 👍\n\n- [Philips two-pack](https://www.amazon.co.uk/x?y=1)\n- see https://example.com/long/path\n\n```swift\nlet x = 1\n```"
+        XCTAssertEqual(SpeechText.clean(reply), "Yes. Use the E27 bulb Philips two-pack see (link) [code block]")
+    }
+
+    func testChunksBreakAtSentencesAndStayUnderTheLimit() {
+        let sentence = "This is a sentence of moderate length that says something useful."
+        let text = Array(repeating: sentence, count: 12).joined(separator: " ")
+        let chunks = SpeechText.chunks(text)
+        XCTAssertGreaterThan(chunks.count, 2)
+        XCTAssertTrue(chunks.allSatisfy { $0.count <= SpeechText.chunkMax && $0.hasSuffix(".") })
+        XCTAssertEqual(chunks.joined(separator: " "), text, "nothing lost or reordered")
+    }
+
+    func testOneVeryLongSentenceIsCutAtSpaces() {
+        let text = Array(repeating: "word", count: 200).joined(separator: " ")
+        let chunks = SpeechText.chunks(text)
+        XCTAssertTrue(chunks.allSatisfy { $0.count <= SpeechText.chunkMax && !$0.hasPrefix(" ") && !$0.hasSuffix(" ") })
+        XCTAssertEqual(chunks.joined(separator: " "), text)
+    }
+
+    func testNothingToSay() {
+        XCTAssertEqual(SpeechText.chunks(SpeechText.clean("👍")), [])
+    }
+}

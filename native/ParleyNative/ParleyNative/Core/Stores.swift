@@ -174,14 +174,14 @@ final class TranscriptStore {
 
     /// Show the message at once, then hand it to the server. Returns false if it could not be sent (the bubble is
     /// removed again and `sendError` says why), so the composer can give the text back.
-    func send(_ text: String, attachments: [OutgoingAttachment] = [], api: ParleyAPI) async -> Bool {
+    func send(_ text: String, attachments: [OutgoingAttachment] = [], voice: Bool = false, api: ParleyAPI) async -> Bool {
         let id = "umsg_\(Int(Date().timeIntervalSince1970 * 1000))_\(String(UUID().uuidString.prefix(8)).lowercased())"
         pendingSends.append((id, text, Date(), attachments.count))
         working = true
         sendError = nil
         rebuild()
         do {
-            try await api.send(chat: chatID, text: text, messageID: id, attachments: attachments)
+            try await api.send(chat: chatID, text: text, messageID: id, attachments: attachments, voice: voice)
             return true
         } catch {
             pendingSends.removeAll { $0.id == id }
