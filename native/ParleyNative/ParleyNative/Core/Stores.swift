@@ -46,6 +46,24 @@ final class ChatListStore {
         do { try await api.setPinnedChats(pinned) } catch { pinned = before }
     }
 
+    /// False (and nothing changed) if the server refused.
+    func rename(_ chatID: String, to title: String, api: ParleyAPI) async -> Bool {
+        guard (try? await api.renameChat(chatID, title: title)) != nil else { return false }
+        await refresh(api: api)
+        return true
+    }
+
+    func delete(_ chatID: String, api: ParleyAPI) async -> Bool {
+        guard (try? await api.deleteChat(chatID)) != nil else { return false }
+        chats.removeAll { $0.chatID == chatID }
+        if pinned.contains(chatID) {
+            pinned.removeAll { $0 == chatID }
+            try? await api.setPinnedChats(pinned)
+        }
+        DiskCache.save(chats, key: "chats")
+        return true
+    }
+
     func markSeen(_ chatID: String, api: ParleyAPI) async {
         guard unread.contains(chatID) else { await api.markSeen(chat: chatID); return }
         unread.remove(chatID)

@@ -222,11 +222,38 @@ enum TranscriptMerge {
         return rows.filter { seen.insert($0.id).inserted }
     }
 
+    /// While a turn is being saved the server can list the same message twice for a moment: once from its
+    /// in-flight buffer (no `parley_id`, or a time-based id) and once as the saved row. Keep the saved one.
+    /// Deliberately narrow: a row is dropped only when its twin is a properly saved row with the same role and
+    /// text, and both carry times at most two minutes apart. Two unsaved rows, or two saved rows, are never merged.
+    static func dropTwins(_ rows: [MessageRow]) -> [MessageRow] {
+        func isSaved(_ row: MessageRow) -> Bool { row.parleyID != nil && row.id < 100_000_000_000 }
+        func text(_ row: MessageRow) -> String {
+            row.role == "user" ? TranscriptItem.stripSpeakerPrefix(row.content, mentionAttachments: false)
+                               : row.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let candidates = rows.filter { ($0.role == "user" || $0.role == "assistant") && $0.timestamp != nil }
+        let saved = candidates.filter(isSaved)
+        guard !saved.isEmpty, saved.count < candidates.count else { return rows }
+        var drop = Set<Int>()
+        var claimed = Set<Int>()        // each saved row accounts for at most one provisional twin
+        for row in candidates where !isSaved(row) {
+            let mine = text(row)
+            guard !mine.isEmpty else { continue }
+            if let twin = saved.first(where: { !claimed.contains($0.id) && $0.role == row.role
+                && abs($0.timestamp! - row.timestamp!) <= 120 && text($0) == mine }) {
+                claimed.insert(twin.id)
+                drop.insert(row.id)
+            }
+        }
+        return drop.isEmpty ? rows : rows.filter { !drop.contains($0.id) }
+    }
+
     /// Put the newest page under the older rows already held. `replaced` is true when the page no longer overlaps
     /// what was held (more than a page arrived meanwhile, or nothing was held): the result is then the page alone,
     /// rather than a transcript with a hole in the middle, and paging must restart from the page's cursor.
     static func merged(existing: [MessageRow], newest: [MessageRow]) -> (rows: [MessageRow], replaced: Bool) {
-        let fresh = unique(newest)
+        let fresh = dropTwins(unique(newest))
         let freshIDs = Set(fresh.map(\.id))
         guard let overlap = existing.firstIndex(where: { freshIDs.contains($0.id) }), overlap > 0 else {
             return (fresh, true)

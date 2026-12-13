@@ -23,13 +23,14 @@ struct AppShell: View {
     @State private var hub = LiveHub()
     @State private var path: [ChatRoute] = UserDefaults.standard.bool(forKey: "drawer") ? [] : [.fresh(AppShell.mintChatID())]
     @State private var showMore = UserDefaults.standard.bool(forKey: "more")
+    @State private var infoFor: ChatSummary?
     @AppStorage("agentLabel") private var agentLabel = "Parley"
 
     var body: some View {
         NavigationStack(path: $path) {
             ChatListPage(chats: chats.chats, pinned: chats.pinned, unread: chats.unread, unreadCounts: chats.unreadCounts, agentLabel: agentLabel,
                          onTogglePin: { chat in Task { await chats.togglePin(chat.chatID, api: api) } },
-                         onMarkUnread: { chat in Task { await chats.markUnread(chat.chatID, api: api) } },
+                         onInfo: { chat in infoFor = chat },
                          onSelect: { chat in open(.saved(chat)) },
                          onNew: { open(.fresh(AppShell.mintChatID())) },
                          onMore: { showMore = true },
@@ -46,6 +47,15 @@ struct AppShell: View {
         .tint(Theme.Colors.text)   // bar icons are neutral; green is kept for send, links and selection
         .background(Theme.Colors.bg)
         .sheet(isPresented: $showMore) { MoreSheet() }
+        .sheet(item: $infoFor) { chat in
+            ChatInfoSheet(chat: chat, pinned: chats.pinned.contains(chat.chatID)) { title in
+                await chats.rename(chat.chatID, to: title, api: api)
+            } delete: {
+                let done = await chats.delete(chat.chatID, api: api)
+                if done, path.last?.chatID == chat.chatID { path = [] }
+                return done
+            }
+        }
         .task {
             hub.start(api: api) { [chats, api] in Task { await chats.refresh(api: api) } }
             if let label = await api.agentLabel() { agentLabel = label }
@@ -75,7 +85,7 @@ struct ChatListPage: View {
     var unreadCounts: [String: Int] = [:]
     let agentLabel: String
     var onTogglePin: (ChatSummary) -> Void = { _ in }
-    var onMarkUnread: (ChatSummary) -> Void = { _ in }
+    var onInfo: (ChatSummary) -> Void = { _ in }
     let onSelect: (ChatSummary) -> Void
     let onNew: () -> Void
     let onMore: () -> Void
@@ -131,18 +141,22 @@ struct ChatListPage: View {
                             .buttonStyle(.plain)
                             .listRowInsets(EdgeInsets(top: 2, leading: Theme.Space.sm, bottom: 2, trailing: Theme.Space.sm))
                             .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            // Swipe right to pin, left to mark unread; long-press offers the same.
+                            // Pinned chats sit on a slightly lifted band instead of carrying an icon each.
+                            .listRowBackground(isPinned ? Theme.Colors.surface : Color.clear)
+                            // Unpinned: swipe right to pin. Pinned: swipe left to unpin. Long-press for the rest.
                             .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") { onTogglePin(chat) }
-                                    .tint(Theme.Colors.accent)
+                                if !isPinned {
+                                    Button("Pin", systemImage: "pin") { onTogglePin(chat) }.tint(Theme.Colors.accent)
+                                }
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button("Unread", systemImage: "envelope.badge") { onMarkUnread(chat) }.tint(.gray)
+                                if isPinned {
+                                    Button("Unpin", systemImage: "pin.slash") { onTogglePin(chat) }.tint(.gray)
+                                }
                             }
                             .contextMenu {
                                 Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") { onTogglePin(chat) }
-                                Button("Mark unread", systemImage: "envelope.badge") { onMarkUnread(chat) }
+                                Button("Chat info", systemImage: "info.circle") { onInfo(chat) }
                             }
                         }
                     } header: {
@@ -209,14 +223,81 @@ private struct ChatRowLabel: View {
                     .background(Theme.Colors.accent, in: Capsule())
                     .accessibilityLabel(unreadCount > 0 ? "\(unreadCount) unread" : "Unread")
             }
-            if pinned {
-                Image(systemName: "pin.fill").font(.system(size: 12)).foregroundStyle(Theme.Colors.textSecondary)
-                    .accessibilityLabel("Pinned")
-            }
         }
         .padding(.horizontal, Theme.Space.md)
         .padding(.vertical, 8)
         .contentShape(Rectangle())
+    }
+}
+
+/// One chat's details, with the two things worth doing to a chat: rename it and delete it.
+private struct ChatInfoSheet: View {
+    let chat: ChatSummary
+    let pinned: Bool
+    let rename: (String) async -> Bool
+    let delete: () async -> Bool
+    @State private var title: String
+    @State private var confirmDelete = false
+    @State private var failed: String?
+    @State private var busy = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(chat: ChatSummary, pinned: Bool, rename: @escaping (String) async -> Bool, delete: @escaping () async -> Bool) {
+        self.chat = chat
+        self.pinned = pinned
+        self.rename = rename
+        self.delete = delete
+        _title = State(initialValue: chat.displayTitle)
+    }
+
+    private var trimmed: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Name") {
+                    TextField("Chat name", text: $title)
+                }
+                Section("About") {
+                    if let date = chat.lastActive { LabeledContent("Last active", value: date.formatted(date: .abbreviated, time: .shortened)) }
+                    if let turns = chat.turnCount { LabeledContent("Turns", value: String(turns)) }
+                    if let tools = chat.toolCount { LabeledContent("Tool calls", value: String(tools)) }
+                    if let messages = chat.messageCount { LabeledContent("Messages", value: String(messages)) }
+                    LabeledContent("Pinned", value: pinned ? "Yes" : "No")
+                }
+                if let failed { Section { Text(failed).foregroundStyle(Theme.Colors.danger) } }
+                Section {
+                    Button("Delete chat", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                }
+            }
+            .disabled(busy)
+            .navigationTitle("Chat info")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        busy = true
+                        Task {
+                            if await rename(trimmed) { dismiss() } else { failed = "Couldn't rename the chat."; busy = false }
+                        }
+                    }
+                    .disabled(trimmed.isEmpty || trimmed == chat.displayTitle)
+                }
+            }
+            .confirmationDialog("Delete “\(chat.displayTitle)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete for all devices", role: .destructive) {
+                    busy = true
+                    Task {
+                        if await delete() { dismiss() } else { failed = "Couldn't delete the chat."; busy = false }
+                    }
+                }
+            } message: {
+                Text("The chat and its history are removed from the server. This can't be undone.")
+            }
+        }
+        .tint(Theme.Colors.accent)
+        .presentationDetents([.medium, .large])
     }
 }
 

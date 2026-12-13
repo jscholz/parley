@@ -111,6 +111,20 @@ struct ParleyAPI {
         _ = try? await call("POST", "notifications/visibility", json: body)
     }
 
+    private func chatPath(_ chat: String) -> String {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        return "sessions/" + (chat.addingPercentEncoding(withAllowedCharacters: allowed) ?? chat)
+    }
+
+    func renameChat(_ chat: String, title: String) async throws {
+        _ = try await call("PATCH", chatPath(chat), json: ["title": title])
+    }
+
+    /// Deletes the chat on the server for every device. Cannot be undone.
+    func deleteChat(_ chat: String) async throws {
+        _ = try await call("DELETE", chatPath(chat))
+    }
+
     // MARK: Pinned messages
 
     func pinnedMessages(chat: String) async throws -> [PinnedMessage] {
