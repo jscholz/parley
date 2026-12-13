@@ -28,7 +28,6 @@ struct AppShell: View {
                                               lastActiveAt: nil, firstUserMessage: firstText)
                     }
                     .id(activeChatID)
-                    .tint(Theme.Colors.text)          // bar icons are neutral; green is kept for send, links and selection
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
@@ -43,6 +42,7 @@ struct AppShell: View {
                         }
                     }
                 }
+                .tint(Theme.Colors.text)   // bar icons are neutral; green is kept for send, links and selection
 
                 Color.black.opacity(0.45 * progress)
                     .ignoresSafeArea()
