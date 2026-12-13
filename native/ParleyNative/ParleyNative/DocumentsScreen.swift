@@ -1,0 +1,164 @@
+import SwiftUI
+import WebKit
+
+/// The document shelf: what the agent has shown, the same list as on the desktop. Closing one here closes it there.
+struct DocumentsScreen: View {
+    let store: DocShelfStore
+    let api: ParleyAPI
+
+    var body: some View {
+        List {
+            let open = store.shelf.open
+            if !store.loaded {
+                ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+            } else if open.isEmpty && store.shelf.closed.isEmpty {
+                ContentUnavailableView("No documents", systemImage: "doc.text",
+                                       description: Text("Files the agent shows you and meeting transcripts appear here, on every device.")).listRowBackground(Color.clear)
+            }
+            if !open.isEmpty {
+                Section {
+                    ForEach(open) { doc in
+                        NavigationLink { DocumentReader(doc: doc, store: store, api: api) } label: { DocRow(doc: doc) }
+                            .swipeActions { Button("Close") { Task { await store.close(doc, api: api) } }.tint(Theme.Colors.textSecondary) }
+                    }
+                } footer: { Text("Swipe to close a document on all your devices.") }
+            }
+            if !store.shelf.closed.isEmpty {
+                Section("Recently closed") {
+                    ForEach(store.shelf.closed) { doc in
+                        Button { Task { await store.reopen(doc, api: api) } } label: {
+                            HStack { DocRow(doc: doc); Spacer(); Image(systemName: "arrow.uturn.backward").foregroundStyle(Theme.Colors.textSecondary) }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.Colors.bg)
+        .navigationTitle("Documents")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await store.refresh(api: api) }
+        .refreshable { await store.refresh(api: api) }
+    }
+}
+
+private struct DocRow: View {
+    let doc: ShelfDoc
+
+    var body: some View {
+        HStack(spacing: Theme.Space.md) {
+            Image(systemName: doc.isMeeting ? "waveform" : doc.format == "html" ? "globe" : "doc.text").foregroundStyle(Theme.Colors.textSecondary).frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(doc.title).font(Theme.Fonts.body).lineLimit(2)
+                HStack(spacing: 4) {
+                    Text(doc.isMeeting ? "Meeting" : doc.format == "markdown" ? "Markdown" : doc.format == "html" ? "Web page" : "Text")
+                    if let updated = doc.updated { Text("· " + ChatSection.shortAge(updated, now: Date())) }
+                }
+                .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+            }
+        }
+    }
+}
+
+/// One document, read from the store (which already holds it if it was shown while the app was open).
+struct DocumentReader: View {
+    let doc: ShelfDoc
+    let store: DocShelfStore
+    let api: ParleyAPI
+    @State private var content: DocContent?
+    @State private var loaded = false
+
+    var body: some View {
+        Group {
+            if let content {
+                if content.format == "html" {
+                    HTMLDocument(html: content.content, base: api.base)
+                        .navigationTitle(content.title).navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .topBarTrailing) { ShareLink(item: content.content) { Image(systemName: "square.and.arrow.up") } } }
+                } else {
+                    DocumentView(title: content.title, text: content.content, markdown: content.format == "markdown")
+                }
+            } else if loaded {
+                ContentUnavailableView("Couldn't open this document", systemImage: "doc.questionmark",
+                                       description: Text("The server no longer has its text. Ask the agent to show it again."))
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.Colors.bg)
+        // The store's copy changes when the agent shows the document again (a live transcript does, repeatedly).
+        .task(id: store.contents[doc.id]) {
+            content = await store.content(for: doc, api: api)
+            loaded = true
+        }
+    }
+}
+
+/// An HTML document, shown as a page with scripts off. Links open in the browser, not inside the document.
+private struct HTMLDocument: UIViewRepresentable {
+    let html: String
+    let base: URL
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = context.coordinator
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        guard context.coordinator.shown != html else { return }
+        context.coordinator.shown = html
+        // The server's address is the base, so the images the agent attached (`/api/parley/media/…`) load.
+        view.loadHTMLString(html, baseURL: base)
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var shown: String?
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            guard action.navigationType == .linkActivated, let url = action.request.url else { return .allow }
+            await UIApplication.shared.open(url)
+            return .cancel
+        }
+    }
+}
+
+/// Offered for a few seconds when the agent shows a document, wherever you are in the app.
+struct FreshDocumentBar: View {
+    let store: DocShelfStore
+    let open: (ShelfDoc) -> Void
+
+    var body: some View {
+        if let doc = store.fresh {
+            HStack(spacing: Theme.Space.sm) {
+                Button { open(doc) } label: {
+                    HStack(spacing: Theme.Space.sm) {
+                        Image(systemName: "doc.text.fill").foregroundStyle(Theme.Colors.accent)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(doc.title).font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.text).lineLimit(1)
+                            Text("New document · tap to read").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .buttonStyle(.plain)
+                Button { store.dismissFresh() } label: { Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(Theme.Colors.textSecondary).padding(6) }
+            }
+            .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.sm)
+            .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.control))
+            .padding(.horizontal, Theme.Space.md).padding(.bottom, Theme.Space.xs)
+            .task(id: doc.id) {
+                try? await Task.sleep(for: .seconds(12))
+                if store.fresh?.id == doc.id { store.dismissFresh() }
+            }
+        }
+    }
+}

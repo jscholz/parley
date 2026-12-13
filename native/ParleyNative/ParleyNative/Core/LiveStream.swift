@@ -8,6 +8,9 @@ struct Envelope: Decodable {
     let messageID: String?
     let text: String?
     let toolName: String?
+    /// Every top-level field as sent, for the envelope kinds that carry more than a chat message does
+    /// (documents, questions, approvals). Nested objects are not kept.
+    let fields: [String: JSONValue]
 
     enum CodingKeys: String, CodingKey {
         case type, text
@@ -15,6 +18,21 @@ struct Envelope: Decodable {
         case messageID = "message_id"
         case toolName = "tool_name"
     }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decode(String.self, forKey: .type)
+        chatID = try? c.decode(String.self, forKey: .chatID)
+        messageID = try? c.decode(String.self, forKey: .messageID)
+        text = try? c.decode(String.self, forKey: .text)
+        toolName = try? c.decode(String.self, forKey: .toolName)
+        fields = (try? decoder.singleValueContainer().decode([String: JSONValue].self)) ?? [:]
+    }
+
+    func string(_ key: String) -> String? { fields[key]?.string }
+    func number(_ key: String) -> Double? { fields[key]?.number }
+    /// True for an event the server is repeating after a reconnect, not one happening now.
+    var isReplay: Bool { fields["_replay"]?.bool ?? false }
 }
 
 enum LiveEvent {
@@ -98,6 +116,11 @@ struct LiveStream {
 final class LiveHub {
     private var listeners: [String: (LiveEvent) -> Void] = [:]
     private var onAnyActivity: (() -> Void)?
+    /// Handlers that see every event whatever its chat (documents, questions, approvals).
+    private var watchers: [String: (LiveEvent) -> Void] = [:]
+
+    /// Named, so registering again (the view that owns the hub re-appearing) replaces rather than doubles up.
+    func watch(_ name: String, _ handler: @escaping (LiveEvent) -> Void) { watchers[name] = handler }
     private var task: Task<Void, Never>?
 
     func start(api: ParleyAPI, onActivity: @escaping () -> Void) {
@@ -114,6 +137,7 @@ final class LiveHub {
     func stopListening(chat: String) { listeners[chat] = nil }
 
     private func dispatch(_ event: LiveEvent) {
+        watchers.values.forEach { $0(event) }
         switch event {
         case .gap:
             listeners.values.forEach { $0(.gap) }

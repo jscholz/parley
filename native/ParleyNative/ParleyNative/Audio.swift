@@ -48,6 +48,11 @@ final class Dictation {
     func start() async {
         guard state == .idle else { return }
         error = nil
+        // The meeting recorder owns the microphone and the audio session while it runs.
+        guard !NativeRecorder.shared.isRunning else {
+            error = "Dictation is off while a meeting is being recorded."
+            return
+        }
         guard await AVAudioApplication.requestRecordPermission() else {
             error = "Microphone access is off. Turn it on in Settings › Parley."
             return
@@ -189,6 +194,9 @@ final class ReplyPlayer {
     private(set) var progress: Double = 0
 
     private var pieces: [String] = []
+    /// Set when the server reads the whole saved message as one stream (`/speech/<chat>/<message>`): the request
+    /// for it. `pieces` is then the one prepared text, used only to estimate how long the reading is.
+    private var whole: URLRequest?
     private var index = 0
     private var api: ParleyAPI?
     private var voice = ""
@@ -211,8 +219,8 @@ final class ReplyPlayer {
     private let cacheLimit = 12 * 1024 * 1024
 
     /// Play, or pause and resume if this message is the one being read.
-    func toggle(_ message: Message, api: ParleyAPI, voice: String, title: String) {
-        guard playingID == message.id else { return start(message, api: api, voice: voice, title: title) }
+    func toggle(_ message: Message, chat: String, api: ParleyAPI, voice: String, title: String) {
+        guard playingID == message.id else { return start(message, chat: chat, api: api, voice: voice, title: title) }
         if paused {
             paused = false
             try? engine.start()
@@ -245,15 +253,22 @@ final class ReplyPlayer {
         loading = false
         progress = 0
         pieces = []
+        whole = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if !NativeRecorder.shared.isRunning {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
-    private func start(_ message: Message, api: ParleyAPI, voice: String, title: String) {
+    private func start(_ message: Message, chat: String, api: ParleyAPI, voice: String, title: String) {
         stop()
-        let pieces = SpeechText.chunks(SpeechText.clean(message.text))
-        guard !pieces.isEmpty else { return }
+        let cleaned = SpeechText.clean(message.text)
+        // A saved message is prepared and read by the server as one stream; anything else is cut up here.
+        let saved = message.key.flatMap { $0.hasPrefix("msg_") ? api.savedSpeechRequest(chat: chat, message: $0, voice: voice) : nil }
+        let pieces = saved != nil ? [cleaned] : SpeechText.chunks(cleaned)
+        guard !pieces.isEmpty, !cleaned.isEmpty else { return }
         self.pieces = pieces
+        whole = saved
         self.api = api
         self.voice = voice
         playingID = message.id
@@ -275,9 +290,12 @@ final class ReplyPlayer {
         task = Task { [weak self] in
             guard let self else { return }
             do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playback, mode: .spokenAudio)
-                try session.setActive(true)
+                // While a meeting is being recorded its audio session stays as it is; replies play through it.
+                if !NativeRecorder.shared.isRunning {
+                    let session = AVAudioSession.sharedInstance()
+                    try session.setCategory(.playback, mode: .spokenAudio)
+                    try session.setActive(true)
+                }
                 for i in start..<self.pieces.count {
                     try Task.checkCancellation()
                     self.index = i
@@ -366,7 +384,7 @@ final class ReplyPlayer {
 
     private func fetch(for i: Int) -> SpeechFetch? {
         guard i < pieces.count, let api else { return nil }
-        let key = voice + "|" + pieces[i]
+        let key = whole?.url?.absoluteString ?? voice + "|" + pieces[i]
         if let found = fetches.firstIndex(where: { $0.key == key }) {
             let entry = fetches.remove(at: found)
             // A download that failed is retried.
@@ -375,7 +393,7 @@ final class ReplyPlayer {
                 return entry.fetch
             }
         }
-        let fetch = SpeechFetch(request: api.speechRequest(for: pieces[i], voice: voice))
+        let fetch = SpeechFetch(request: whole ?? api.speechRequest(for: pieces[i], voice: voice))
         fetches.append((key, fetch))
         return fetch
     }

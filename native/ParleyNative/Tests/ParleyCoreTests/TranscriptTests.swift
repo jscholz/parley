@@ -419,3 +419,226 @@ final class TurnMathTests: XCTestCase {
         XCTAssertEqual(last.delivery, .delivered, "saved but nothing from the agent yet")
     }
 }
+
+final class InsightsTests: XCTestCase {
+    func testCronInPlainWords() {
+        XCTAssertEqual(Schedule.describe("*/15 * * * *"), "Every 15 minutes")
+        XCTAssertEqual(Schedule.describe("0 7 * * *"), "Daily at 07:00")
+        XCTAssertEqual(Schedule.describe("0 8,20 * * *"), "Daily at 08:00 and 20:00")
+        XCTAssertEqual(Schedule.describe("17 3 * * *"), "Daily at 03:17")
+        XCTAssertEqual(Schedule.describe("0 * * * *"), "Every hour")
+        XCTAssertEqual(Schedule.describe("30 9 * * 1-5"), "Weekdays at 09:30")
+        XCTAssertEqual(Schedule.describe("0 14 * * 5"), "Fri at 14:00")
+        XCTAssertEqual(Schedule.describe("0 0 1 * *"), "0 0 1 * *", "an unusual shape is shown as written, not guessed at")
+        XCTAssertEqual(Schedule.describe("every 30m"), "Every 30 minutes")
+        XCTAssertEqual(Schedule.describe("every 1h"), "Every hour")
+        XCTAssertEqual(Schedule.describe("whenever"), "whenever")
+        XCTAssertEqual(Schedule.describe(nil), "No schedule")
+    }
+
+    func testAJobFromTheServerIsRead() throws {
+        let json = #"{"object":"list","data":[{"id":"0ea6fe323255","name":"Notion rollover","schedule":"0 7 * * *","enabled":true,"state":"scheduled","next_run_at":"2026-12-14T07:00:00+00:00","last_run_at":"2026-12-13T07:00:54+00:00","last_status":"ok","last_error":null,"prompt":"Daily…","deliver":"origin","model":"","provider":"","skills":["gog"],"origin":{"platform":"parley"},"last_run":{"id":"8a40","status":"succeeded","started_at":"x","finished_at":"y","duration_ms":7654,"error":null,"delivery":{"status":"none"}}}],"options":{},"default_model":"m"}"#
+        let jobs = try JSONDecoder().decode(JobList.self, from: Data(json.utf8)).data
+        XCTAssertEqual(jobs[0].name, "Notion rollover")
+        XCTAssertFalse(jobs[0].isPaused)
+        XCTAssertFalse(jobs[0].hasError)
+        XCTAssertEqual(jobs[0].nextRun, ISO8601DateFormatter().date(from: "2026-12-14T07:00:00Z"))
+    }
+
+    func testJobsAreGroupedByWhenTheyRun() throws {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = ISO8601DateFormatter().date(from: "2026-12-13T18:00:00Z")!
+        func job(_ id: String, next: String?, last: String? = nil, enabled: Bool = true) -> Job {
+            Job(id: id, name: id, schedule: nil, enabled: enabled, state: enabled ? "scheduled" : "paused", nextRunAt: next, lastRunAt: last,
+                lastStatus: "ok", lastError: nil, prompt: nil, deliver: nil, model: nil, skills: nil, lastRun: nil)
+        }
+        let groups = Schedule.group([
+            job("tonight", next: "2026-12-13T20:00:00Z", last: "2026-12-13T08:00:00Z"), job("tomorrow", next: "2026-12-14T07:00:00Z"),
+            job("nextweek", next: "2026-12-20T07:00:00Z"), job("off", next: nil, enabled: false),
+        ], now: now, calendar: calendar)
+        XCTAssertEqual(groups.map(\.title), ["Ran recently", "Later today", "Tomorrow", "Later", "Paused"])
+        XCTAssertEqual(groups.map { $0.jobs.map(\.id) }, [["tonight"], ["tonight"], ["tomorrow"], ["nextweek"], ["off"]])
+    }
+
+    func testUsageTotals() throws {
+        let json = #"{"object":"usage","period_days":30,"daily":[{"day":"2026-12-12","input_tokens":100,"output_tokens":10,"cache_read_tokens":900,"reasoning_tokens":0,"estimated_cost":0.5,"actual_cost":0,"sessions":3,"api_calls":7}],"by_model":[{"model":"gpt-6-astra","provider":"openai-codex","input_tokens":100,"output_tokens":10,"cache_read_tokens":900,"reasoning_tokens":0,"estimated_cost":0.5,"actual_cost":0,"sessions":3,"api_calls":7,"last_used_at":1797000000.0}],"totals":{"input_tokens":100,"output_tokens":10,"cache_read_tokens":900,"reasoning_tokens":0,"estimated_cost":0.5,"actual_cost":0,"sessions":3,"api_calls":7}}"#
+        let usage = try JSONDecoder().decode(UsageReport.self, from: Data(json.utf8))
+        XCTAssertEqual(usage.totals.processed, 110)
+        XCTAssertEqual(usage.totals.cacheHitRate, 0.9, accuracy: 0.0001)
+        XCTAssertEqual(usage.byModel[0].id, "openai-codex/gpt-6-astra")
+        XCTAssertEqual(Format.compact(55_307_936), "55.3M")
+        XCTAssertEqual(Format.compact(9_812), "9.8k")
+    }
+
+    func testSettingsRowsOfEveryTypeAreRead() throws {
+        let json = #"[{"id":"model","category":"Agent","type":"enum","value":"openai-codex:gpt-6-astra","options":[{"value":"openai-codex:gpt-5.6-luna","label":"gpt-5.6-luna","group":"ChatGPT"}]},{"id":"memory_recall_max_tokens","group":"Memory","type":"slider","value":4096,"min":200,"max":16000,"step":100,"advanced":true},{"id":"memory_enabled","type":"toggle","value":true},{"id":"memory_status","type":"text","value":"active","readonly":true},{"id":"preferred_models","type":"string-list","value":["a","b"]}]"#
+        let rows = try JSONDecoder().decode([SettingDef].self, from: Data(json.utf8))
+        XCTAssertEqual(rows.map(\.type), ["enum", "slider", "toggle", "text", "string-list"])
+        XCTAssertEqual(rows[0].value.string, "openai-codex:gpt-6-astra")
+        XCTAssertEqual(rows[1].value.number, 4096)
+        XCTAssertEqual(rows[2].value.bool, true)
+        XCTAssertEqual(rows[4].value.strings, ["a", "b"])
+        XCTAssertEqual(rows[1].title, "Memory Recall Max Tokens")
+        XCTAssertEqual(JSONValue.number(4096).plain as? Int, 4096, "whole numbers are sent back as integers")
+    }
+}
+
+final class MeetingLedgerTests: XCTestCase {
+    private func entry(registered: Bool = false, activated: Bool = false, stop: Bool = false) -> LedgerEntry {
+        LedgerEntry(id: "cap_1_abcdef", title: "T", linkedChat: "parley:x", mintedSession: true, createdAt: 1,
+                    registered: registered, activated: activated, stopRequested: stop)
+    }
+
+    func testIDHasTheServersShape() {
+        let id = MeetingLedger.mintCaptureID(now: Date(timeIntervalSince1970: 1_797_075_110.906), random: [0xde, 0xd4, 0x27])
+        XCTAssertEqual(id, "cap_1797075110906_ded427")
+        XCTAssertNotNil(MeetingLedger.mintCaptureID().wholeMatch(of: #/cap_\d{13}_[0-9a-f]{6}/#))
+        XCTAssertTrue(MeetingLedger.mintChatID().hasPrefix("parley:"))
+        XCTAssertEqual(MeetingLedger.defaultTitle(now: Date(timeIntervalSince1970: 1_797_075_110)), "Meeting 2026-12-12")
+    }
+
+    func testStepsRunInOrderAndStopWaitsForTheAudio() {
+        XCTAssertEqual(MeetingLedger.nextStep(entry(), recording: true, pendingSegments: 0), .register)
+        XCTAssertEqual(MeetingLedger.nextStep(entry(registered: true), recording: true, pendingSegments: 0), .activate)
+        XCTAssertEqual(MeetingLedger.nextStep(entry(registered: true, activated: true), recording: true, pendingSegments: 3), .wait)
+        // Stop asked for, but audio is still on the phone: the server is not told the meeting is over yet.
+        XCTAssertEqual(MeetingLedger.nextStep(entry(registered: true, activated: true, stop: true), recording: false, pendingSegments: 2), .wait)
+        XCTAssertEqual(MeetingLedger.nextStep(entry(registered: true, activated: true, stop: true), recording: true, pendingSegments: 0), .wait)
+        XCTAssertEqual(MeetingLedger.nextStep(entry(registered: true, activated: true, stop: true), recording: false, pendingSegments: 0), .stop)
+        // A meeting stopped before the server ever heard of it is still registered first.
+        XCTAssertEqual(MeetingLedger.nextStep(entry(stop: true), recording: false, pendingSegments: 0), .register)
+    }
+
+    func testStatusCodesAreReadLikeTheWebRecorder() {
+        XCTAssertEqual(MeetingLedger.outcome(of: .register, status: 201), .advance)
+        for status in [0, 409, 429, 500, 503] { XCTAssertEqual(MeetingLedger.outcome(of: .register, status: status), .retry, "\(status)") }
+        XCTAssertEqual(MeetingLedger.outcome(of: .register, status: 400), .giveUp)
+        XCTAssertEqual(MeetingLedger.outcome(of: .activate, status: 409), .advance)
+        XCTAssertEqual(MeetingLedger.outcome(of: .activate, status: 0), .retry)
+        XCTAssertEqual(MeetingLedger.outcome(of: .stop, status: 404), .advance)
+        XCTAssertEqual(MeetingLedger.outcome(of: .stop, status: 502), .retry)
+    }
+
+    func testLedgerSurvivesARestart() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString)/ledger.json")
+        XCTAssertEqual(MeetingLedger.load(from: url), [])
+        let entries = [entry(registered: true), entry(registered: true, activated: true, stop: true)]
+        MeetingLedger.save(entries, to: url)
+        XCTAssertEqual(MeetingLedger.load(from: url), entries)
+    }
+
+    func testDatesAreBucketedLikeTheChatList() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_797_120_000)   // 2026-12-13 00:00 UTC
+        let dates: [Date?] = [now.addingTimeInterval(3600), now.addingTimeInterval(-3600), now.addingTimeInterval(-3 * 86400), nil]
+        let groups = DateBuckets.group(dates, by: { $0 }, now: now.addingTimeInterval(7200), calendar: calendar)
+        XCTAssertEqual(groups.map(\.title), ["Today", "Yesterday", "This week", "Older"])
+        XCTAssertEqual(Format.duration(2362), "39 min")
+        XCTAssertEqual(Format.duration(5400), "1 h 30 min")
+        XCTAssertEqual(Format.duration(40), "40 s")
+    }
+
+    func testCaptureListDecodes() throws {
+        let json = #"{"id":"cap_1797075110906_ded427","title":"Side letter","linked_chat":"parley:f2","diarize":true,"status":"complete","started_at":1797075111300,"ended_at":1797077474032,"segment_count":53,"total_bytes":9067789,"duration_ms":2362732}"#
+        let capture = try JSONDecoder().decode(Capture.self, from: Data(json.utf8))
+        XCTAssertEqual(capture.linkedChat, "parley:f2")
+        XCTAssertEqual(capture.durationMs, 2_362_732)
+        XCTAssertFalse(capture.isLive)
+        XCTAssertNoThrow(try JSONDecoder().decode(Capture.self, from: Data(#"{"id":"cap_1"}"#.utf8)))
+    }
+}
+
+final class MarkdownChunksTests: XCTestCase {
+    func testShortTextIsOnePiece() {
+        XCTAssertEqual(MarkdownChunks.split("# Title\n\nOne paragraph."), ["# Title\n\nOne paragraph."])
+        XCTAssertEqual(MarkdownChunks.split("  \n\n"), [])
+    }
+
+    func testCutsOnlyOnBlankLinesAndNeverInsideACodeFence() {
+        let paragraph = String(repeating: "word ", count: 60)
+        let code = "```\nline one\n\nline three\n```"
+        let text = [paragraph, code, paragraph, paragraph].joined(separator: "\n\n")
+        let chunks = MarkdownChunks.split(text, target: 200)
+        XCTAssertGreaterThan(chunks.count, 2)
+        XCTAssertEqual(chunks.joined(separator: "\n\n"), text, "nothing lost or reordered")
+        for chunk in chunks { XCTAssertEqual(chunk.components(separatedBy: "```").count % 2, 1, "a fence is never split: \(chunk)") }
+    }
+}
+
+final class DocsAndAttentionTests: XCTestCase {
+    private func envelope(_ json: String) -> Envelope { try! JSONDecoder().decode(Envelope.self, from: Data(json.utf8)) }
+
+    func testDocIDMatchesTheWebApps() {
+        // djb2 over UTF-16 units, unsigned, lowercase hex, no padding (docStore.ts).
+        XCTAssertEqual(DocID.of(path: nil, title: ""), String(UInt32(bitPattern: "title:".utf16.reduce(Int32(5381)) { ($0 &<< 5) &+ $0 &+ Int32($1) }), radix: 16))
+        XCTAssertEqual(DocID.of(path: "a", title: "ignored"), "2b606")          // 5381*33 + 97 = 177670
+        XCTAssertEqual(DocID.of(path: "  a \n", title: "x"), "2b606", "the path is trimmed")
+        XCTAssertEqual(DocID.of(path: nil, title: " Notes "), DocID.of(path: "", title: "notes"), "title: lowercased and trimmed")
+        XCTAssertNotEqual(DocID.of(path: "/tmp/a.md", title: "t"), DocID.of(path: "/tmp/b.md", title: "t"))
+    }
+
+    func testDocShowBecomesAShelfEntry() {
+        let e = envelope(#"{"type":"doc_show","chat_id":"chat-123","title":"deck-notes.md","content":"# Raise\n\nSeed **now**.\n","format":"markdown","path":"/tmp/deck-notes.md","doc_id":"zzz","displayed_at":1765600000000}"#)
+        let shown = DocID.doc(from: e)
+        XCTAssertEqual(shown?.doc.id, DocID.of(path: "/tmp/deck-notes.md", title: "x"), "the id is computed here, not taken from the event")
+        XCTAssertEqual(shown?.doc.chatId, "chat-123")
+        XCTAssertEqual(shown?.doc.updatedAt, 1_765_600_000_000)
+        XCTAssertEqual(shown?.content.format, "markdown")
+        XCTAssertFalse(e.isReplay)
+        XCTAssertTrue(envelope(#"{"type":"doc_show","chat_id":"c","title":"t","content":"x","_replay":true}"#).isReplay)
+        XCTAssertNil(DocID.doc(from: envelope(#"{"type":"reply_final","chat_id":"c","text":"x"}"#)))
+    }
+
+    func testShelfDecodesOrdersAndEdits() throws {
+        let json = #"{"version":7,"updatedAt":1,"by":"d","order":["b","a","gone"],"docs":{"a":{"id":"a","title":"A","format":"markdown","updatedAt":5},"b":{"id":"b","title":"B (live)","source":"capture","captureId":"cap_1","updatedAt":9},"c":{"id":"c","updatedAt":2}},"closed":[{"id":"z","title":"Z","format":"text","updatedAt":1,"closedAt":3}]}"#
+        let shelf = try JSONDecoder().decode(Shelf.self, from: Data(json.utf8))
+        XCTAssertEqual(shelf.open.map(\.id), ["b", "a", "c"])
+        XCTAssertTrue(shelf.docs["b"]!.isMeeting && shelf.docs["b"]!.isLive)
+        XCTAssertEqual(shelf.docs["c"]?.title, "Document")
+        XCTAssertEqual(shelf.closed.first?.closedAt, 3)
+        XCTAssertEqual(shelf.removing("b").open.map(\.id), ["a", "c"])
+        XCTAssertEqual(shelf.adding(ShelfDoc(id: "c", title: "C", updatedAt: 10)).open.map(\.id), ["c", "b", "a"])
+        XCTAssertEqual(shelf.removing("b").version, 7, "the version read is the version written against")
+        XCTAssertNil(shelf.docs["a"]!.wire["closedAt"])
+    }
+
+    func testQuestionAndApprovalEnvelopes() {
+        let q = AgentQuestion(envelope(#"{"type":"agent_question","chat_id":"c","question_id":"q1","kind":"clarify","question":"Which?","choices":["a","b"],"allow_free_text":true,"expires_at":1765600360000,"urgent":true}"#))
+        XCTAssertEqual(q?.choices, ["a", "b"])
+        XCTAssertEqual(q?.expires, Date(timeIntervalSince1970: 1_765_600_360))
+        XCTAssertNil(AgentQuestion(envelope(#"{"type":"agent_question","chat_id":"c","question_id":"q2","question":"Wait","expires_at":null}"#))?.expires)
+
+        let now = Date(timeIntervalSince1970: 1_765_600_000)
+        let a = Approval(envelope(#"{"type":"notification","chat_id":"approval-chat","kind":"approval","urgent":true,"content":"⚠️ Hermes wants to run a command\n```\nrm -rf frames\n```\nWhy: recursive delete","command":"rm -rf frames","reason":"recursive delete","actions":[{"label":"Allow Once","choice":"once","style":"primary"}],"choices":["once","session","deny"],"smart_denied":false,"expires_at":1765600300000,"parley_id":"notif_1765600000000_abc123"}"#), now: now)
+        XCTAssertEqual(a?.id, "notif_1765600000000_abc123")
+        XCTAssertEqual(a?.shownCommand, "rm -rf frames")
+        XCTAssertTrue(a!.isCurrent(now: now.addingTimeInterval(299)))
+        XCTAssertFalse(a!.isCurrent(now: now.addingTimeInterval(301)))
+        // The older, text-only form: the command is read out of the prompt.
+        let old = Approval(id: "n", chatID: "c", text: "Run this?\n```\nls -la\n```\nReply /approve", created: now)
+        XCTAssertEqual(old.shownCommand, "ls -la")
+        XCTAssertTrue(old.isCurrent(now: now.addingTimeInterval(29 * 60)))
+        XCTAssertFalse(old.isCurrent(now: now.addingTimeInterval(31 * 60)))
+        XCTAssertNil(Approval(envelope(#"{"type":"notification","chat_id":"c","kind":"cron","content":"x","parley_id":"n"}"#)))
+    }
+
+    func testAnswersTypedInTheChatAreRecognised() {
+        XCTAssertEqual(Approval.answer(in: "/approve"), .once)
+        XCTAssertEqual(Approval.answer(in: " /Approve session "), .session)
+        XCTAssertEqual(Approval.answer(in: "/approve always"), .session)
+        XCTAssertEqual(Approval.answer(in: "/deny that"), .deny)
+        XCTAssertNil(Approval.answer(in: "I approve"))
+        XCTAssertEqual(Approval.Answer.session.resolution, "approved_session")
+    }
+
+    func testActivityRowsDecode() throws {
+        let json = #"{"id":"notif_1","chatId":"c","kind":"approval","title":"Approval needed","body":"Run?","createdAt":1765600000.5,"urgent":true,"read":false,"messageId":null,"resolved":null}"#
+        let item = try JSONDecoder().decode(ActivityItem.self, from: Data(json.utf8))
+        XCTAssertTrue(item.isPendingApproval)
+        XCTAssertEqual(item.created.timeIntervalSince1970, 1_765_600_000.5, accuracy: 0.01)
+        let done = try JSONDecoder().decode(ActivityItem.self, from: Data(#"{"id":"n","chatId":null,"kind":"approval","createdAt":1765600000000,"resolved":"denied"}"#.utf8))
+        XCTAssertFalse(done.isPendingApproval)
+        XCTAssertEqual(done.created.timeIntervalSince1970, 1_765_600_000, accuracy: 1)
+    }
+}

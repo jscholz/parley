@@ -27,6 +27,13 @@ struct AppShell: View {
     @State private var showMore = UserDefaults.standard.bool(forKey: "more")
     @State private var infoFor: ChatSummary?
     @State private var showPins = false
+    /// The screen "More" opens on, when it is opened for one in particular.
+    @State private var moreStart: MoreSheet.Screen?
+    @State private var attention = AttentionCenter()
+    @State private var docs = DocShelfStore(device: ChatListStore.deviceID)
+    @State private var showAttention = false
+    /// A document opened from the "new document" bar.
+    @State private var readingDoc: ShelfDoc?
     /// A pinned message to scroll to once its chat is on screen.
     @State private var jumpKey: String?
     @AppStorage("agentLabel") private var agentLabel = "Parley"
@@ -80,7 +87,40 @@ struct AppShell: View {
         }
         .tint(Theme.Colors.text)   // bar icons are neutral; green is kept for send, links and selection
         .background(Theme.Colors.bg)
-        .sheet(isPresented: $showMore) { MoreSheet() }
+        .sheet(isPresented: $showMore) {
+            MoreSheet(api: api, docs: docs, chatTitle: chatTitle, startAt: moreStart) { chatID, title in
+                showMore = false
+                openChat(chatID, title: title)
+            }
+        }
+        // While a meeting is being recorded a small bar sits over everything; it opens the Meetings screen.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if path.isEmpty { RecordingPill(recorder: MeetingRecorder.shared) { moreStart = .meetings; showMore = true } }
+        }
+        // Approvals and questions, and a document just shown, are offered above whatever is on screen (over the
+        // top edge, so the composer stays where it is).
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                AttentionBar(center: attention, chatTitle: chatTitle) { showAttention = true }
+                FreshDocumentBar(store: docs) { doc in docs.dismissFresh(); readingDoc = doc }
+            }
+            .animation(.snappy, value: attention.count)
+            .animation(.snappy, value: docs.fresh)
+        }
+        .sheet(isPresented: $showAttention) {
+            AttentionSheet(center: attention, api: api, chatTitle: chatTitle) { chatID in
+                showAttention = false
+                if path.last?.chatID != chatID { openChat(chatID, title: chatTitle(chatID)) }
+            }
+        }
+        .sheet(item: $readingDoc) { doc in
+            NavigationStack {
+                DocumentReader(doc: doc, store: docs, api: api)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { readingDoc = nil } } }
+            }
+            .tint(Theme.Colors.accent)
+        }
+        .onChange(of: showMore) { _, shown in if !shown { moreStart = nil } }
         // A tapped notification opens its chat.
         .onChange(of: PushRouter.shared.openChatID) { _, chatID in
             guard let chatID else { return }
@@ -93,7 +133,11 @@ struct AppShell: View {
         }
         .onChange(of: path) { _, new in PushRouter.shared.visibleChatID = new.last?.chatID }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await chats.refresh(api: api) } }
+            if phase == .active {
+                Task { await chats.refresh(api: api) }
+                Task { await attention.recover(api: api) }
+                Task { await docs.refresh(api: api) }
+            }
         }
         .sheet(isPresented: $showPins) {
             PinsSheet(pins: chats.allPins, currentChat: path.last?.chatID,
@@ -125,6 +169,13 @@ struct AppShell: View {
         .task {
             StallWatch.shared.report(to: api.base)
             hub.start(api: api) { [chats, api] in Task { await chats.refresh(api: api) } }
+            MeetingRecorder.shared.attach(api: api)
+            hub.watch("attention+docs") { [attention, docs, api] event in
+                attention.receive(event, api: api)
+                docs.receive(event, api: api)
+            }
+            Task { await attention.recover(api: api) }
+            Task { await docs.refresh(api: api) }
             if let label = await api.agentLabel() { agentLabel = label }
             // Not awaited: the permission question must not hold up loading the chats behind it.
             if !UserDefaults.standard.bool(forKey: "skipPush") { Task { await PushRouter.shared.enable() } }
@@ -141,6 +192,15 @@ struct AppShell: View {
                 path = [.saved(chats.chats[n])]
             }
         }
+    }
+
+    private var chatTitle: (String) -> String {
+        { id in chats.chats.first { $0.chatID == id }?.displayTitle ?? "Chat" }
+    }
+
+    private func openChat(_ chatID: String, title: String) {
+        path = [.saved(chats.chats.first { $0.chatID == chatID }
+            ?? ChatSummary(chatID: chatID, source: "parley", title: title, messageCount: nil, lastActiveAt: nil, firstUserMessage: nil))]
     }
 
     private func open(_ route: ChatRoute) {
@@ -607,39 +667,66 @@ private struct ChatInfoSheet: View {
     }
 }
 
-/// Everything that is not chat. Each row is one optional feature; the ones not built yet say so.
+/// Everything that is not chat. Each row is one optional feature; a feature the server does not offer is simply
+/// not listed (the server says which it has).
 struct MoreSheet: View {
-    @AppStorage("serverURL") private var serverURL = ""
+    enum Screen: Hashable { case meetings, documents, activity }
+
+    let api: ParleyAPI
+    let docs: DocShelfStore
+    let chatTitle: (String) -> String
+    var startAt: Screen?
+    let openChat: (String, String) -> Void
+    @State private var features: Set<String> = []
+    @State private var path: [Screen] = []
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section {
-                    ForEach([("Tasks", "clock.arrow.2.circlepath"), ("Usage", "chart.bar"), ("Skills", "square.stack.3d.up"), ("Meetings", "waveform")], id: \.0) { row in
+                    NavigationLink(value: Screen.meetings) { Label("Meetings", systemImage: "waveform") }
+                    NavigationLink(value: Screen.documents) {
                         HStack {
-                            Label(row.0, systemImage: row.1)
+                            Label("Documents", systemImage: "doc.text")
                             Spacer()
-                            Text("Soon").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                            if !docs.shelf.docs.isEmpty { Text("\(docs.shelf.docs.count)").foregroundStyle(Theme.Colors.textSecondary) }
                         }
-                        .foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                    NavigationLink(value: Screen.activity) { Label("Activity", systemImage: "bell") }
+                }
+                Section {
+                    if features.isEmpty || features.contains("jobs") {
+                        NavigationLink { TasksScreen(api: api) } label: { Label("Tasks", systemImage: "clock.arrow.2.circlepath") }
+                    }
+                    if features.isEmpty || features.contains("usage") {
+                        NavigationLink { UsageScreen(api: api) } label: { Label("Usage", systemImage: "chart.bar") }
+                    }
+                    if features.isEmpty || features.contains("skills") {
+                        NavigationLink { SkillsScreen(api: api) } label: { Label("Skills", systemImage: "square.stack.3d.up") }
                     }
                 }
-                Section("Notifications") {
-                    LabeledContent("Push", value: PushRouter.shared.status)
-                    if PushRouter.shared.status != "On" {
-                        Button("Turn on") { Task { await PushRouter.shared.enable() } }
-                    }
-                }
-                Section("Server") {
-                    Text(URL(string: serverURL)?.host ?? serverURL).foregroundStyle(Theme.Colors.textSecondary)
-                    Button("Change server") { serverURL = ""; dismiss() }
+                Section {
+                    NavigationLink { SettingsScreen(api: api) } label: { Label("Settings", systemImage: "gearshape") }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.Colors.bg)
             .navigationTitle("More")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .navigationDestination(for: Screen.self) { screen in
+                switch screen {
+                case .meetings: MeetingsScreen(api: api, openChat: openChat)
+                case .documents: DocumentsScreen(store: docs, api: api)
+                case .activity: ActivityScreen(api: api, chatTitle: chatTitle, openChat: openChat)
+                }
+            }
         }
-        .presentationDetents([.medium, .large])
+        .tint(Theme.Colors.accent)
+        .presentationDetents([.large])
+        .onAppear { if let startAt { path = [startAt] } }
+        .task { features = await api.features() }
     }
+}
 }
