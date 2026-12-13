@@ -80,6 +80,19 @@ final class TranscriptFoldTests: XCTestCase {
         XCTAssertEqual(message.date, Date(timeIntervalSince1970: 1797176566))
     }
 
+    func testACronResultIsSplitIntoJobNameAndOutput() {
+        let text = "Cronjob Response: redacted — morning and evening briefing\n(job_id: redacted)\n-------------\n\nredacted — Fri 11 Dec\n\n**Actionables**\n- one\n\nTo stop or manage this job, send me a new message (e.g. \"stop reminder redacted\")."
+        let items = TranscriptItem.fold([MessageRow(id: 1, role: "assistant", content: text)])
+        guard case .assistant(let message) = items[0] else { return XCTFail("expected a reply") }
+        XCTAssertEqual(message.cronJob, "redacted — morning and evening briefing")
+        XCTAssertEqual(message.text, "redacted — Fri 11 Dec\n\n**Actionables**\n- one")
+    }
+
+    func testAnOrdinaryReplyIsNotACronResult() {
+        XCTAssertNil(Message.splitCron("Cronjob Response: looks like one but has no job id line"))
+        XCTAssertNil(Message.splitCron("About the Cronjob Response: format"))
+    }
+
     func testOrdinaryBracketsSurvive() {
         XCTAssertEqual(TranscriptItem.stripSpeakerPrefix("see [the doc](http://x) and a [screenshot] mid-line"),
                        "see [the doc](http://x) and a [screenshot] mid-line")
@@ -138,5 +151,43 @@ final class ChatSectionTests: XCTestCase {
         XCTAssertEqual(sections[2].chats.map(\.chatID), ["c"])
         XCTAssertEqual(sections[3].chats.map(\.chatID), ["d"])
         XCTAssertEqual(sections[4].chats.map(\.chatID), ["f"])
+    }
+}
+
+final class ComposerDraftTests: XCTestCase {
+    func testClearThenRestoreGivesTheTextBack() {
+        var draft = ComposerDraft(text: "a long dictated thought")
+        XCTAssertTrue(draft.clear())
+        XCTAssertEqual(draft.text, "")
+        XCTAssertTrue(draft.canRestore)
+        XCTAssertTrue(draft.restore())
+        XCTAssertEqual(draft.text, "a long dictated thought")
+        XCTAssertFalse(draft.canRestore)
+    }
+
+    func testRestoreAppendsToWhatWasTypedSince() {
+        var draft = ComposerDraft(text: "first")
+        _ = draft.clear()
+        draft.text = "typed after  \n"
+        XCTAssertTrue(draft.restore())
+        XCTAssertEqual(draft.text, "typed after\n\nfirst")
+    }
+
+    func testClearingNothingDoesNotDestroyTheUndoBuffer() {
+        var draft = ComposerDraft(text: "keep me")
+        _ = draft.clear()
+        draft.text = "   "
+        XCTAssertFalse(draft.clear())
+        XCTAssertEqual(draft.cleared, "keep me")
+    }
+
+    func testDraftAndUndoBufferSurviveARelaunchPerChat() {
+        let defaults = UserDefaults(suiteName: "parley-draft-test-\(UUID().uuidString)")!
+        var draft = ComposerDraft(text: "one")
+        _ = draft.clear()
+        draft.text = "two"
+        draft.save(chat: "parley:a", to: defaults)
+        XCTAssertEqual(ComposerDraft.load(chat: "parley:a", from: defaults), draft)
+        XCTAssertEqual(ComposerDraft.load(chat: "parley:b", from: defaults), ComposerDraft())
     }
 }

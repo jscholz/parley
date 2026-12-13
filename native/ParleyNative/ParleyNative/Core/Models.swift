@@ -6,6 +6,8 @@ struct ChatSummary: Codable, Identifiable, Hashable {
     let source: String?
     let title: String?
     let messageCount: Int?
+    var turnCount: Int? = nil
+    var toolCount: Int? = nil
     let lastActiveAt: String?
     let firstUserMessage: String?
 
@@ -14,6 +16,8 @@ struct ChatSummary: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case chatID = "chat_id", source, title
         case messageCount = "message_count"
+        case turnCount = "turn_count"
+        case toolCount = "tool_count"
         case lastActiveAt = "last_active_at"
         case firstUserMessage = "first_user_message"
     }
@@ -92,6 +96,28 @@ struct Message: Hashable {
     var attachments: [RowAttachment] = []
     /// Sent from this device and not yet in the saved rows.
     var pending = false
+    /// Set when this reply is the output of a scheduled job: the job's name. `text` is then the output alone.
+    var cronJob: String?
+
+    /// A scheduled job's output arrives as "Cronjob Response: <name>\n(job_id: <id>)\n-----\n\n<output>" and
+    /// usually ends with a "To stop or manage this job…" line. Returns the name and the output on their own.
+    static func splitCron(_ text: String) -> (job: String, body: String)? {
+        guard text.hasPrefix("Cronjob Response:") else { return nil }
+        let pattern = #"^Cronjob Response:\s*(.+?)\s*\n\(job_id:\s*[^)]+\)\s*\n-+\s*\n+([\s\S]*?)(?:\n+To stop or manage this job[^\n]*\.?\s*)?$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let job = Range(match.range(at: 1), in: text), let body = Range(match.range(at: 2), in: text) else { return nil }
+        return (String(text[job]), String(text[body]).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+/// A pinned message, as the pins list returns it.
+struct PinnedMessage: Identifiable, Hashable {
+    let key: String
+    let role: String
+    let text: String
+    let date: Date?
+    var id: String { key }
 }
 
 struct MessagePage: Codable {
@@ -141,7 +167,11 @@ enum TranscriptItem: Identifiable, Hashable {
                 let text = row.content.trimmingCharacters(in: .whitespacesAndNewlines)
                 if text.isEmpty { continue }
                 flush()
-                out.append(.assistant(Message(id: row.id, key: row.parleyID, text: text, date: row.date)))
+                if let cron = Message.splitCron(text) {
+                    out.append(.assistant(Message(id: row.id, key: row.parleyID, text: cron.body, date: row.date, cronJob: cron.job)))
+                } else {
+                    out.append(.assistant(Message(id: row.id, key: row.parleyID, text: text, date: row.date)))
+                }
             default:
                 continue
             }
@@ -237,6 +267,15 @@ struct ChatSection: Identifiable, Equatable {
     }
 
     /// "now", "12m", "3h", then the weekday or date: short enough to sit beside a title.
+    /// "119 turns · 1.5k tools": how much work a chat holds.
+    static func workSummary(_ chat: ChatSummary) -> String {
+        func short(_ n: Int) -> String { n >= 1000 ? String(format: "%.1fk", Double(n) / 1000) : String(n) }
+        var parts: [String] = []
+        if let turns = chat.turnCount, turns > 0 { parts.append("\(short(turns)) \(turns == 1 ? "turn" : "turns")") }
+        if let tools = chat.toolCount, tools > 0 { parts.append("\(short(tools)) \(tools == 1 ? "tool call" : "tool calls")") }
+        return parts.joined(separator: " · ")
+    }
+
     static func shortAge(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
         let seconds = now.timeIntervalSince(date)
         if seconds < 60 { return "now" }
@@ -267,5 +306,46 @@ struct OutgoingAttachment: Identifiable, Hashable {
         if mimeType.hasPrefix("video/") { return "video" }
         if mimeType.hasPrefix("audio/") { return "audio" }
         return "file"
+    }
+}
+
+/// What is in a chat's composer, kept per chat across launches, plus the text last cleared from it. Clearing is
+/// undoable with no time limit: the cleared text stays until it is restored or something else is cleared.
+struct ComposerDraft: Codable, Equatable {
+    var text = ""
+    var cleared: String?
+
+    var canRestore: Bool { !(cleared ?? "").isEmpty }
+
+    /// Empty the composer, keeping what was there for undo. False if there was nothing to clear.
+    mutating func clear() -> Bool {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        cleared = text
+        text = ""
+        return true
+    }
+
+    /// Put the cleared text back. It is appended, never overwrites: anything typed since the clear is kept.
+    mutating func restore() -> Bool {
+        guard let buffer = cleared, !buffer.isEmpty else { return false }
+        cleared = nil
+        let current = text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        text = current.isEmpty ? buffer : current + "\n\n" + buffer
+        return true
+    }
+
+    static func load(chat: String, from defaults: UserDefaults = .standard) -> ComposerDraft {
+        guard let data = defaults.data(forKey: "draft:" + chat), let draft = try? JSONDecoder().decode(ComposerDraft.self, from: data) else {
+            return ComposerDraft()
+        }
+        return draft
+    }
+
+    func save(chat: String, to defaults: UserDefaults = .standard) {
+        if text.isEmpty, !canRestore {
+            defaults.removeObject(forKey: "draft:" + chat)
+        } else if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: "draft:" + chat)
+        }
     }
 }

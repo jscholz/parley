@@ -14,6 +14,8 @@ struct ChatScreen: View {
     @State private var store: TranscriptStore
     @State private var actions: TranscriptActions
     @State private var composerHeight: CGFloat = 64
+    @State private var showPins = false
+    @State private var jumpTo: Int?
     @Environment(\.scenePhase) private var scenePhase
 
     init(api: ParleyAPI, hub: LiveHub, chatID: String, isNew: Bool, agentLabel: String, chats: ChatListStore, onFirstSend: @escaping (String) -> Void) {
@@ -48,18 +50,37 @@ struct ChatScreen: View {
             } else {
                 // The list runs under the navigation bar and under the floating composer; the keyboard still
                 // shrinks it, and the composer's height is handed over as a bottom inset.
-                TranscriptList(items: store.items, hasMore: store.hasMore, bottomInset: composerHeight, actions: actions) {
+                TranscriptList(items: store.items, hasMore: store.hasMore, bottomInset: composerHeight, actions: actions, jumpTo: $jumpTo) {
                     Task { await store.loadOlder(api: api) }
                 }
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
             }
-            ComposerBar(placeholder: "Message \(agentLabel)", error: store.sendError) { text, files in
+            ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError) { text, files in
                 if isNew && store.items.isEmpty { onFirstSend(text.isEmpty ? "Attachment" : text) }
                 return await store.send(text, attachments: files, api: api)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
         }
         .tint(Theme.Colors.accent)
+        .toolbar {
+            if !store.pins.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showPins = true } label: {
+                        Label("\(store.pins.count)", systemImage: "pin").labelStyle(.titleAndIcon).font(Theme.Fonts.small)
+                    }
+                    .tint(Theme.Colors.text)
+                    .accessibilityLabel("\(store.pins.count) pinned messages")
+                }
+            }
+        }
+        .sheet(isPresented: $showPins) {
+            PinsSheet(pins: store.pins, isLoaded: { store.itemID(forKey: $0) != nil }) { pin in
+                showPins = false
+                if let id = store.itemID(forKey: pin.key) { jumpTo = id }
+            } unpin: { pin in
+                Task { await store.togglePin(Message(id: 0, key: pin.key, text: pin.text, date: pin.date), role: pin.role, api: api) }
+            }
+        }
         .task {
             hub.listen(chat: chatID) { [store, api] event in store.receive(event, api: api) }
             guard !isNew else { return }
@@ -147,13 +168,32 @@ struct TranscriptItemView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 56)
         case .assistant(let message):
-            VStack(alignment: .leading, spacing: Theme.Space.sm) {
-                Markdown(message.text)
-                    .markdownTheme(.parley)
-                    .textSelection(.enabled)
-                if !message.pending { MessageActions(message: message, role: "assistant") }
+            if let job = message.cronJob {
+                // A scheduled job's output: a card with an accent edge, so it reads as a report, not a reply.
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Label("Scheduled", systemImage: "clock").font(.caption2.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
+                        .textCase(.uppercase)
+                    Text(job).font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.text)
+                    Markdown(message.text)
+                        .markdownTheme(.parley)
+                        .textSelection(.enabled)
+                    MessageActions(message: message, role: "assistant")
+                }
+                .padding(Theme.Space.md)
+                .padding(.leading, Theme.Space.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.Colors.surface)
+                .overlay(alignment: .leading) { Theme.Colors.accent.frame(width: 3) }
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            } else {
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Markdown(message.text)
+                        .markdownTheme(.parley)
+                        .textSelection(.enabled)
+                    if !message.pending { MessageActions(message: message, role: "assistant") }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         case .tools(_, let names):
             ToolRunView(names: names)
         case .working:
@@ -199,6 +239,7 @@ private struct MessageActions: View {
     let role: String
     @Environment(TranscriptActions.self) private var actions
     @State private var copied = false
+    @State private var markedUnread = false
 
     var body: some View {
         HStack(spacing: Theme.Space.lg) {
@@ -222,12 +263,15 @@ private struct MessageActions: View {
                     .accessibilityLabel(pinned ? "Unpin" : "Pin")
                 }
                 if role == "assistant", message.date != nil {
-                    Menu {
-                        Button("Mark unread from here", systemImage: "envelope.badge") { actions.markUnreadFrom(message.date) }
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        actions.markUnreadFrom(message.date)
+                        markedUnread = true
+                        Task { try? await Task.sleep(for: .seconds(1.5)); markedUnread = false }
                     } label: {
-                        Image(systemName: "ellipsis")
+                        Image(systemName: markedUnread ? "checkmark" : "envelope.badge")
                     }
-                    .accessibilityLabel("More")
+                    .accessibilityLabel("Mark unread from here")
                 }
                 if let date = message.date {
                     Text(messageTime(date)).font(.caption2)
@@ -325,10 +369,13 @@ extension MarkdownUI.Theme {
 /// A floating pill that grows with the text: attach on the left, camera and send on the right. Send is always
 /// there, grey until there is something to send.
 private struct ComposerBar: View {
+    let chatID: String
     let placeholder: String
     let error: String?
     let send: (String, [OutgoingAttachment]) async -> Bool
-    @State private var text = UserDefaults.standard.string(forKey: "draft") ?? ""
+    /// The text and its undo buffer, kept per chat across launches.
+    @State private var draft = ComposerDraft()
+    private var text: String { draft.text }
     @State private var files: [OutgoingAttachment] = []
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
@@ -357,7 +404,7 @@ private struct ComposerBar: View {
                     }
                     .accessibilityLabel("Attach")
                     .padding(.bottom, 5)
-                    TextField(placeholder, text: $text, axis: .vertical)
+                    TextField(placeholder, text: $draft.text, axis: .vertical)
                         .font(Theme.Fonts.body)
                         .lineLimit(1...8)
                         .focused($focused)
@@ -366,20 +413,36 @@ private struct ComposerBar: View {
                         .onChange(of: focused) { _, isFocused in
                             if isFocused { StallWatch.shared.mark("composer focused, keyboard coming up") }
                         }
-                    if trimmed.isEmpty, true {
+                    if trimmed.isEmpty {
+                        if draft.canRestore {
+                            // Undo for the clear button: brings the cleared text back, however long ago.
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                _ = draft.restore()
+                            } label: { CircleIcon(symbol: "arrow.uturn.backward") }
+                                .accessibilityLabel("Restore cleared text")
+                                .padding(.bottom, 5)
+                        }
                         Button { showCamera = true } label: { CircleIcon(symbol: "camera") }
                             .accessibilityLabel("Camera")
+                            .padding(.bottom, 5)
+                    } else {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            _ = draft.clear()
+                        } label: { CircleIcon(symbol: "xmark") }
+                            .accessibilityLabel("Clear")
                             .padding(.bottom, 5)
                     }
                     Button {
                         let outgoing = trimmed
                         let outgoingFiles = files
-                        text = ""
+                        draft.text = ""
                         files = []
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         Task {
-                            if await !send(outgoing, outgoingFiles), text.isEmpty, files.isEmpty {
-                                text = outgoing
+                            if await !send(outgoing, outgoingFiles), draft.text.isEmpty, files.isEmpty {
+                                draft.text = outgoing
                                 files = outgoingFiles
                             }
                         }
@@ -403,6 +466,11 @@ private struct ComposerBar: View {
         .padding(.horizontal, Theme.Space.md)
         .padding(.top, Theme.Space.sm)
         .padding(.bottom, Theme.Space.sm)
+        .onAppear {
+            draft = ComposerDraft.load(chat: chatID)
+            if let seeded = UserDefaults.standard.string(forKey: "draft"), draft.text.isEmpty { draft.text = seeded }   // screenshot hook
+        }
+        .onChange(of: draft) { _, new in new.save(chat: chatID) }
         .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 8, matching: .images)
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
@@ -451,10 +519,44 @@ private extension View {
     @ViewBuilder func floatingGlass(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular, in: shape)
+            // Tinted with the page colour so the placeholder stays readable over transcript text.
+            self.glassEffect(.regular.tint(Theme.Colors.bg.opacity(0.6)), in: shape)
         } else {
             self.background(.regularMaterial, in: shape)
                 .overlay(shape.strokeBorder(Theme.Colors.separator))
         }
+    }
+}
+
+/// The chat's pinned messages. Tapping one scrolls to it when that part of the chat is loaded.
+private struct PinsSheet: View {
+    let pins: [PinnedMessage]
+    let isLoaded: (String) -> Bool
+    let open: (PinnedMessage) -> Void
+    let unpin: (PinnedMessage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(pins) { pin in
+                Button { open(pin) } label: {
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                        HStack {
+                            Text(pin.role == "user" ? "You" : "Reply").font(Theme.Fonts.caption.weight(.semibold))
+                            if let date = pin.date { Text(messageTime(date)).font(Theme.Fonts.caption) }
+                            Spacer()
+                            if isLoaded(pin.key) { Image(systemName: "arrow.up.right").font(.caption) }
+                        }
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                        Text(pin.text).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.text).lineLimit(6)
+                    }
+                }
+                .swipeActions { Button("Unpin", systemImage: "pin.slash") { unpin(pin) }.tint(.gray) }
+            }
+            .navigationTitle("Pinned messages")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

@@ -113,10 +113,15 @@ struct ParleyAPI {
 
     // MARK: Pinned messages
 
-    func pinnedMessages(chat: String) async throws -> Set<String> {
+    func pinnedMessages(chat: String) async throws -> [PinnedMessage] {
         let data = try await call("GET", "pins", query: [URLQueryItem(name: "chat_id", value: chat)])
         let pins = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["pins"] as? [[String: Any]] ?? []
-        return Set(pins.compactMap { $0["msgId"] as? String })
+        return pins.compactMap { pin in
+            guard let key = pin["msgId"] as? String else { return nil }
+            let ms = (pin["timestamp"] as? NSNumber)?.doubleValue
+            return PinnedMessage(key: key, role: pin["role"] as? String ?? "assistant", text: pin["text"] as? String ?? "",
+                                 date: ms.map { Date(timeIntervalSince1970: $0 < 1e12 ? $0 : $0 / 1000) })
+        }
     }
 
     func pinMessage(chat: String, key: String, role: String, text: String, date: Date?) async throws {

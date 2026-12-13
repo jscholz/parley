@@ -10,6 +10,8 @@ struct TranscriptList: UIViewRepresentable {
     /// Height of whatever floats over the bottom of the list (the composer), so the last row can scroll clear of it.
     var bottomInset: CGFloat = 0
     let actions: TranscriptActions
+    /// Set to a row's id to scroll it into view (a pinned message picked from the list); cleared once done.
+    var jumpTo: Binding<Int?> = .constant(nil)
     let onReachTop: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -39,6 +41,10 @@ struct TranscriptList: UIViewRepresentable {
             view.verticalScrollIndicatorInsets.bottom = bottomInset
         }
         context.coordinator.apply(items)
+        if let target = jumpTo.wrappedValue {
+            context.coordinator.scroll(toItem: target)
+            DispatchQueue.main.async { jumpTo.wrappedValue = nil }
+        }
     }
 
     @MainActor
@@ -118,6 +124,13 @@ struct TranscriptList: UIViewRepresentable {
             } else if let anchor {
                 restore(anchor, in: view)
             }
+        }
+
+        /// Bring one row to the middle of the screen and stop following the bottom.
+        func scroll(toItem id: Int) {
+            guard let view, let indexPath = dataSource?.indexPath(for: id) else { return }
+            pinned = false
+            view.scrollToItem(at: indexPath, at: .centeredVertically, animated: true)
         }
 
         // MARK: Position
