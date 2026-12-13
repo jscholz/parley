@@ -125,7 +125,7 @@ private struct HTMLDocument: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             guard action.navigationType == .linkActivated, let url = action.request.url else { return .allow }
-            await UIApplication.shared.open(url)
+            _ = await UIApplication.shared.open(url)
             return .cancel
         }
     }

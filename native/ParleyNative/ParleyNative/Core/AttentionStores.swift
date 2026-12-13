@@ -129,8 +129,11 @@ final class DocShelfStore {
             contents[shown.doc.id] = shown.content
             // A replay only brings the text up to date; a document shown just now goes on the shelf and is offered.
             guard !envelope.isReplay else { return }
-            // The rolling transcript of a meeting in progress is re-sent every few seconds: file it, don't announce it.
-            if !(shown.doc.isMeeting && shelf.docs[shown.doc.id] != nil) && !shown.doc.isLive { fresh = shown.doc }
+            // The rolling transcript of a meeting in progress is re-sent every few seconds: once it is on the shelf
+            // there is nothing more to file or announce.
+            let known = shelf.docs[shown.doc.id]
+            if known != nil && shown.doc.isMeeting && known?.title == shown.doc.title { return }
+            if !shown.doc.isLive { fresh = shown.doc }
             Task { await write(shelf.adding(shown.doc), api: api) }
         }
     }

@@ -35,7 +35,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     private var syncing = false
     private var loop: Task<Void, Never>?
     private var lastHealth = Date.distantPast
-    private let ledgerURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    private static let ledgerURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("parley-meetings/ledger.json")
 
     var isRecording: Bool { phase == .recording || phase == .interrupted || phase == .starting }
@@ -43,7 +43,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     var isBusy: Bool { phase != .idle }
 
     private init() {
-        ledger = MeetingLedger.load(from: ledgerURL)
+        ledger = MeetingLedger.load(from: Self.ledgerURL)
     }
 
     /// Called once the server is known: sends whatever an earlier run of the app left behind.
@@ -220,7 +220,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         pendingUploads = SegmentUploader.shared.pending(captureId: nil).count
     }
 
-    private func save() { MeetingLedger.save(ledger, to: ledgerURL) }
+    private func save() { MeetingLedger.save(ledger, to: Self.ledgerURL) }
 
     // MARK: Recorder and uploader callbacks (any thread)
 

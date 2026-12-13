@@ -67,8 +67,9 @@ struct Shelf: Decodable, Equatable {
 
     /// Open documents in shelf order (ids the order does not list go last).
     var open: [ShelfDoc] {
-        let listed = order.compactMap { docs[$0] }
-        let rest = docs.values.filter { !order.contains($0.id) }.sorted { $0.updatedAt > $1.updatedAt }
+        var seen = Set<String>()
+        let listed = order.compactMap { id in seen.insert(id).inserted ? docs[id] : nil }
+        let rest = docs.values.filter { !seen.contains($0.id) }.sorted { $0.updatedAt > $1.updatedAt }
         return listed + rest
     }
 
