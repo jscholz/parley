@@ -18,6 +18,7 @@ silenced in stock hermes-gateway.)
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import re
@@ -666,6 +667,14 @@ class PushDispatcher:
                 logger.warning("[parley] APNs configured (env=%s, topic=%s)", self._apns_cfg.env, self._apns_cfg.bundle_id)
         return self._apns_cfg
 
+    @staticmethod
+    def _cfg_for(cfg, row):
+        """The config to send one token with: the same key, team and
+        environment, with the apns-topic of the app that registered the
+        token when that is not the configured one."""
+        topic = (row.get("topic") if isinstance(row, dict) else None) or ""
+        return dataclasses.replace(cfg, bundle_id=topic) if topic and topic != cfg.bundle_id else cfg
+
     def _dispatch_native(self, payload_dict: Dict, env_type: str, chat_id: str) -> Dict[str, int]:
         """Fan the same payload out to APNs device tokens. Dead tokens are pruned like web 410s."""
         cfg = self._apns_config()
@@ -679,7 +688,7 @@ class PushDispatcher:
         for row in tokens:
             tok = row["token"]
             try:
-                self.apns_send(cfg, tok, payload_dict)
+                self.apns_send(self._cfg_for(cfg, row), tok, payload_dict)
                 mark_native_token_used(self.db, tok)
                 delivered += 1
                 if isinstance(badge, int):
@@ -747,7 +756,7 @@ class PushDispatcher:
                 skipped_same += 1
                 continue
             try:
-                self.apns_send(cfg, tok, payload)
+                self.apns_send(self._cfg_for(cfg, row), tok, payload)
                 mark_native_token_used(self.db, tok)
                 self._last_badge_sent[tok] = total
                 self._last_badge_sent_at[tok] = time.time()
