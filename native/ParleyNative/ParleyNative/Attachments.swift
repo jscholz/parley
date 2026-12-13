@@ -109,6 +109,8 @@ final class TranscriptActions {
     let api: ParleyAPI
     let store: TranscriptStore
     let markUnreadFrom: (Date?) -> Void
+    /// Show what a run of tool steps did.
+    var showTools: ([ToolStep]) -> Void = { _ in }
 
     init(api: ParleyAPI, store: TranscriptStore, markUnreadFrom: @escaping (Date?) -> Void) {
         self.api = api

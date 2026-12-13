@@ -120,7 +120,7 @@ final class LiveHub {
             onAnyActivity?()
         case .envelope(let envelope):
             if let chat = envelope.chatID { listeners[chat]?(event) }
-            if ["reply_final", "user_message", "turn_end", "session_changed", "unread_changed", "notification"].contains(envelope.type) { onAnyActivity?() }
+            if ["reply_final", "user_message", "turn_end", "session_changed", "unread_changed", "notification", "pins_changed"].contains(envelope.type) { onAnyActivity?() }
         }
     }
 }

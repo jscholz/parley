@@ -78,8 +78,8 @@ struct TranscriptList: UIViewRepresentable {
             let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Int> { [weak self] cell, _, id in
                 guard let self, let item = self.byID[id], let actions = self.actions else { return }
                 cell.contentConfiguration = UIHostingConfiguration { TranscriptItemView(item: item).environment(actions) }
-                    .margins(.horizontal, Theme.Space.lg)
-                    .margins(.vertical, 9)
+                    .margins(.horizontal, 20)
+                    .margins(.vertical, 12)
                 cell.backgroundConfiguration = .clear()
             }
             dataSource = UICollectionViewDiffableDataSource<Int, Int>(collectionView: view) { view, indexPath, id in

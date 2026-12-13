@@ -127,15 +127,17 @@ struct ParleyAPI {
 
     // MARK: Pinned messages
 
-    func pinnedMessages(chat: String) async throws -> [PinnedMessage] {
-        let data = try await call("GET", "pins", query: [URLQueryItem(name: "chat_id", value: chat)])
+    /// Pinned messages, newest pin first: one chat's, or with `chat` nil every chat's (pins are shared by all devices).
+    func pinnedMessages(chat: String?) async throws -> [PinnedMessage] {
+        let data = try await call("GET", "pins", query: chat.map { [URLQueryItem(name: "chat_id", value: $0)] } ?? [])
         let pins = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["pins"] as? [[String: Any]] ?? []
         return pins.compactMap { pin in
             guard let key = pin["msgId"] as? String else { return nil }
             let ms = (pin["timestamp"] as? NSNumber)?.doubleValue
-            return PinnedMessage(key: key, role: pin["role"] as? String ?? "assistant", text: pin["text"] as? String ?? "",
-                                 date: ms.map { Date(timeIntervalSince1970: $0 < 1e12 ? $0 : $0 / 1000) })
-        }
+            return PinnedMessage(chatID: pin["chatId"] as? String ?? chat ?? "", key: key, role: pin["role"] as? String ?? "assistant",
+                                 text: pin["text"] as? String ?? "", date: ms.map { Date(timeIntervalSince1970: $0 < 1e12 ? $0 : $0 / 1000) },
+                                 pinnedAt: (pin["pinnedAt"] as? NSNumber)?.doubleValue ?? 0)
+        }.sorted { $0.pinnedAt > $1.pinnedAt }
     }
 
     func pinMessage(chat: String, key: String, role: String, text: String, date: Date?) async throws {

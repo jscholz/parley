@@ -61,13 +61,29 @@ struct MessageRow: Codable, Identifiable, Hashable {
     /// The message's stable name across devices (`msg_…`, `umsg_…`); pins refer to it.
     let parleyID: String?
     let attachments: [RowAttachment]
+    /// On a tool row: which call this is the result of.
+    var toolCallID: String? = nil
+    /// On an assistant row: the tools it asked for, with their arguments.
+    var toolCalls: [ToolCall] = []
+    /// On a tool row: the result was cut to a preview by the server.
+    var truncated: Bool = false
 
-    enum CodingKeys: String, CodingKey { case id, role, content, timestamp, toolName, attachments; case parleyID = "parley_id" }
+    struct ToolCall: Codable, Hashable {
+        let id: String
+        let name: String
+        /// The arguments as the JSON text the model wrote.
+        let arguments: String
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, role, content, timestamp, toolName, attachments, truncated
+        case parleyID = "parley_id", toolCallID = "tool_call_id", toolCalls = "tool_calls"
+    }
 
     init(id: Int, role: String, content: String, timestamp: Double? = nil, toolName: String? = nil,
-         parleyID: String? = nil, attachments: [RowAttachment] = []) {
+         parleyID: String? = nil, attachments: [RowAttachment] = [], toolCallID: String? = nil, toolCalls: [ToolCall] = []) {
         self.id = id; self.role = role; self.content = content; self.timestamp = timestamp; self.toolName = toolName
-        self.parleyID = parleyID; self.attachments = attachments
+        self.parleyID = parleyID; self.attachments = attachments; self.toolCallID = toolCallID; self.toolCalls = toolCalls
     }
 
     init(from decoder: Decoder) throws {
@@ -80,6 +96,17 @@ struct MessageRow: Codable, Identifiable, Hashable {
         toolName = try? c.decode(String.self, forKey: .toolName)
         parleyID = try? c.decode(String.self, forKey: .parleyID)
         attachments = (try? c.decode([RowAttachment].self, forKey: .attachments)) ?? []
+        toolCallID = try? c.decode(String.self, forKey: .toolCallID)
+        truncated = (try? c.decode(Bool.self, forKey: .truncated)) ?? false
+        // From the server: [{id, function: {name, arguments}}]. From our own cache: [{id, name, arguments}].
+        struct Wire: Decodable {
+            struct Function: Decodable { let name: String?; let arguments: String? }
+            let id: String?; let function: Function?; let name: String?; let arguments: String?
+        }
+        toolCalls = ((try? c.decode([Wire].self, forKey: .toolCalls)) ?? []).compactMap { call in
+            guard let id = call.id, let name = call.function?.name ?? call.name else { return nil }
+            return ToolCall(id: id, name: name, arguments: call.function?.arguments ?? call.arguments ?? "")
+        }
     }
 
     /// Seconds on this server; other backends send milliseconds.
@@ -113,11 +140,13 @@ struct Message: Hashable {
 
 /// A pinned message, as the pins list returns it.
 struct PinnedMessage: Identifiable, Hashable {
+    var chatID: String = ""
     let key: String
     let role: String
     let text: String
     let date: Date?
-    var id: String { key }
+    var pinnedAt: Double = 0
+    var id: String { chatID + "|" + key }
 }
 
 struct MessagePage: Codable {
@@ -131,10 +160,34 @@ struct MessagePage: Codable {
 }
 
 /// What the transcript draws: rows folded into user bubbles, assistant text and one line per run of tool activity.
+/// One thing the agent did between messages: the tool, what it was asked, and what came back.
+struct ToolStep: Hashable, Identifiable {
+    let id: Int
+    let name: String
+    /// The call's arguments as JSON text, when known.
+    var arguments: String?
+    /// The start of the tool's output (the server sends a preview of long results).
+    var result: String?
+    var truncated = false
+
+    /// The arguments on one line: `name: slack-api · limit: 20`. Long values are cut.
+    var argumentSummary: String {
+        guard let arguments, let data = arguments.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], !object.isEmpty else {
+            return (arguments ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return object.keys.sorted().map { key in
+            var value = "\(object[key]!)".replacingOccurrences(of: "\n", with: " ")
+            if value.count > 80 { value = String(value.prefix(80)) + "…" }
+            return "\(key): \(value)"
+        }.joined(separator: " · ")
+    }
+}
+
 enum TranscriptItem: Identifiable, Hashable {
     case user(Message)
     case assistant(Message)
-    case tools(id: Int, names: [String])
+    case tools(id: Int, steps: [ToolStep])
     /// The agent is working and has not produced the next piece yet.
     case working(id: Int)
 
@@ -148,16 +201,19 @@ enum TranscriptItem: Identifiable, Hashable {
     /// Rows must be in display order. Empty assistant rows (pure tool-call carriers) and bookkeeping roles are dropped.
     static func fold(_ rows: [MessageRow]) -> [TranscriptItem] {
         var out: [TranscriptItem] = []
-        var run: [String] = []
+        var run: [ToolStep] = []
         var runID = 0
+        var arguments: [String: String] = [:]      // call id -> arguments, from the assistant rows that asked
         func flush() {
-            if !run.isEmpty { out.append(.tools(id: runID, names: run)); run = [] }
+            if !run.isEmpty { out.append(.tools(id: runID, steps: run)); run = [] }
         }
         for row in rows {
+            for call in row.toolCalls { arguments[call.id] = call.arguments }
             switch row.role {
             case "tool":
                 if run.isEmpty { runID = row.id }
-                run.append(row.toolName ?? "tool")
+                run.append(ToolStep(id: row.id, name: row.toolName ?? "tool", arguments: row.toolCallID.flatMap { arguments[$0] },
+                                    result: row.content.isEmpty ? nil : row.content, truncated: row.truncated))
             case "user":
                 flush()
                 // With real attachments on the row, the "📎 n attachments" stand-in is not needed.
