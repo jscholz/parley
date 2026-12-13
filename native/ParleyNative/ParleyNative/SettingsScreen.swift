@@ -85,7 +85,19 @@ struct SettingsScreen: View {
                     LabeledContent("Uploads", value: Format.bytes(storage.categories["uploads"]?.bytes ?? 0))
                     LabeledContent("Total", value: Format.bytes(storage.totalBytes))
                     if let free = storage.disk?.free { LabeledContent("Free on the server", value: Format.bytes(free)) }
-                } header: { Text("Storage") } footer: { Text("Parley's own data folder on the server. Backups are not counted here.") }
+                } header: { Text("Storage") } footer: { Text("Parley's own data folder on the server.") }
+            }
+            let backups = health.flatMap { $0.checks(prefix: "backup_") }
+            if !backups.isEmpty {
+                Section("Backups") {
+                    ForEach(backups, id: \.self) { check in
+                        HStack(alignment: .top) {
+                            Circle().fill(check.status == "OK" ? Theme.Colors.accent : check.status == "FAIL" ? Theme.Colors.danger : Color.orange)
+                                .frame(width: 8, height: 8).padding(.top, 6)
+                            Text(check.detail).font(Theme.Fonts.small)
+                        }
+                    }
+                }
             }
             if !advancedGroups.isEmpty {
                 Section {
