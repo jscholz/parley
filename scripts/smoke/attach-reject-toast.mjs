@@ -9,8 +9,9 @@
 //
 // Two rejection cases, both must surface a visible toast AND add no chip:
 //   A. oversized (> MAX_BYTES 100 MB) → "File too large" toast.
-//   B. unsupported type (application/zip) → "Only image, video, PDF, and text" toast.
-//      (text/plain is ACCEPTED since 2026-10-24 — see composer-attach-text-file.)
+//   B. oversized text (> 2 MB) → "Text file too large" toast.
+//      (There is no "unsupported type" any more: since 2026-12-13 any file
+//      is accepted — see composer-attach-text-file.)
 //
 // And one accept case (sanity): a small image is accepted (chip rendered,
 // no error toast) — proves the reject path isn't rejecting everything.
@@ -18,7 +19,7 @@
 import { waitForReady, assert } from './lib.mjs';
 
 export const NAME = 'attach-reject-toast';
-export const DESCRIPTION = 'attachments.add: oversized / wrong-type rejections show a persistent toast (not clobbered status), add no chip';
+export const DESCRIPTION = 'attachments.add: size rejections show a persistent toast (not clobbered status), add no chip';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -73,13 +74,13 @@ export default async function run({ page, log }) {
   assert((await chipCount(page)) === 0, 'A: oversized file must NOT add a chip');
   log('A ✓ oversized image → persistent error toast, no chip');
 
-  // ── B: unsupported type → toast + no chip ───────────────────────────
-  await addFile(page, { bytes: 1024, type: 'application/zip', name: 'archive.zip' });
+  // ── B: oversized text → toast + no chip ─────────────────────────────
+  await addFile(page, { bytes: 2_100_000, type: 'text/plain', name: 'huge.log' });
   t = await toastState(page);
-  assert(t.visible && t.err, 'B: unsupported-type rejection must show a visible err toast');
-  assert(/image, video, pdf, text, and audio/i.test(t.text), `B: toast should name the supported types (got ${JSON.stringify(t.text)})`);
-  assert((await chipCount(page)) === 0, 'B: unsupported file must NOT add a chip');
-  log('B ✓ wrong type → persistent error toast, no chip');
+  assert(t.visible && t.err, 'B: oversized-text rejection must show a visible err toast');
+  assert(/text file too large/i.test(t.text), `B: toast should say the text file is too large (got ${JSON.stringify(t.text)})`);
+  assert((await chipCount(page)) === 0, 'B: oversized text must NOT add a chip');
+  log('B ✓ oversized text → persistent error toast, no chip');
 
   // ── C: small image accepted (chip rendered) ─────────────────────────
   // 1x1 transparent PNG bytes are unnecessary — add() reads via FileReader
