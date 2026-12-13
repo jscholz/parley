@@ -38,6 +38,9 @@ final class TranscriptStore {
     private var liveTools: [String] = []
     private var working = false
     private var rebuildScheduled = false
+    /// Messages sent from this device that are not in the saved rows yet.
+    private var pendingSends: [(id: String, text: String, date: Date)] = []
+    private(set) var sendError: String?
 
     init(chatID: String) {
         self.chatID = chatID
@@ -80,6 +83,26 @@ final class TranscriptStore {
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Show the message at once, then hand it to the server. Returns false if it could not be sent (the bubble is
+    /// removed again and `sendError` says why), so the composer can give the text back.
+    func send(_ text: String, api: ParleyAPI) async -> Bool {
+        let id = "umsg_\(Int(Date().timeIntervalSince1970 * 1000))_\(String(UUID().uuidString.prefix(8)).lowercased())"
+        pendingSends.append((id, text, Date()))
+        working = true
+        sendError = nil
+        rebuild()
+        do {
+            try await api.send(chat: chatID, text: text, messageID: id)
+            return true
+        } catch {
+            pendingSends.removeAll { $0.id == id }
+            working = false
+            sendError = error.localizedDescription
+            rebuild()
+            return false
         }
     }
 
@@ -141,6 +164,12 @@ final class TranscriptStore {
         var all = TranscriptItem.fold(rows)
         // A reply that has already been saved must not also show as live.
         let saved = Set(rows.suffix(40).filter { $0.role == "assistant" }.map { $0.content.trimmingCharacters(in: .whitespacesAndNewlines) })
+        // A sent message stays as a pending bubble until its saved row arrives.
+        let savedUser = Set(rows.suffix(40).filter { $0.role == "user" }.map { TranscriptItem.stripSpeakerPrefix($0.content) })
+        pendingSends.removeAll { savedUser.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        for (index, pending) in pendingSends.enumerated() {
+            all.append(.user(id: Self.liveID(pending.id, index), text: pending.text, date: pending.date))
+        }
         for (index, reply) in liveReplies.enumerated() {
             let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if saved.contains(text) { continue }
