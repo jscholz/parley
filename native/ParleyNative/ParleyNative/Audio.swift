@@ -118,17 +118,18 @@ final class Dictation {
     }
 }
 
-/// Reads one reply aloud. The text is cut into sentence-sized pieces, a short one first, fetched a few ahead and
-/// played back to back, so speech starts within a couple of seconds however long the reply is. Audio already fetched
-/// is kept, so pausing, resuming, scrubbing back and replaying do not wait again.
+/// Reads one reply aloud, playing the speech as it downloads. The text is cut into sentence-sized pieces; each is
+/// requested a little ahead of need and its sound starts on the first packets to arrive, so the wait before the
+/// first word is the server's time to first byte (a few tenths of a second) rather than the whole clip. Audio that
+/// has arrived is kept, so pausing, resuming, scrubbing back and replaying are immediate.
 @MainActor @Observable
-final class ReplyPlayer: NSObject, AVAudioPlayerDelegate {
+final class ReplyPlayer {
     /// The message being read (playing or paused), if any.
     private(set) var playingID: Int?
     private(set) var paused = false
-    /// True while waiting for audio that has not arrived yet.
+    /// True while waiting for the first sound of the piece being played.
     private(set) var loading = false
-    /// 0…1 through the reply, by pieces: fine enough for a playhead.
+    /// 0…1 through the reply.
     private(set) var progress: Double = 0
 
     private var pieces: [String] = []
@@ -136,13 +137,21 @@ final class ReplyPlayer: NSObject, AVAudioPlayerDelegate {
     private var api: ParleyAPI?
     private var voice = ""
     private var task: Task<Void, Never>?
-    private var player: AVAudioPlayer?
-    private var finished: CheckedContinuation<Void, Never>?
     private var ticker: Timer?
     private var commandsReady = false
-    /// Fetched audio by voice and text, most recently used last. About 12 MB is a few long replies.
-    private var cache: [(key: String, data: Data)] = []
-    private var fetches: [String: Task<Data, Error>] = [:]
+
+    private let engine = AVAudioEngine()
+    private let node = AVAudioPlayerNode()
+    private var attached = false
+    private var connectedFormat: AVAudioFormat?
+    /// Bumped whenever playback restarts, so callbacks from buffers of an earlier run are ignored.
+    private var generation = 0
+    private var scheduledFrames: AVAudioFramePosition = 0
+    private var playedFrames: AVAudioFramePosition = 0
+    private var pieceSampleRate: Double = 24_000
+
+    /// Downloads by voice and text, most recently used last: in flight or complete. About 12 MB of finished audio is kept.
+    private var fetches: [(key: String, fetch: SpeechFetch)] = []
     private let cacheLimit = 12 * 1024 * 1024
 
     /// Play, or pause and resume if this message is the one being read.
@@ -150,14 +159,16 @@ final class ReplyPlayer: NSObject, AVAudioPlayerDelegate {
         guard playingID == message.id else { return start(message, api: api, voice: voice, title: title) }
         if paused {
             paused = false
-            if let player { player.play() } else { run(from: index, offset: 0) }
+            try? engine.start()
+            node.play()
         } else {
             paused = true
-            player?.pause()
+            node.pause()
         }
     }
 
-    /// Jump to a point in the reply (0…1). Lands inside the piece that covers it.
+    /// Jump to a point in the reply (0…1): to the piece that covers it, and to the right place inside that piece
+    /// when its audio has already arrived.
     func seek(to fraction: Double) {
         guard playingID != nil, !pieces.isEmpty else { return }
         let position = max(0, min(0.999, fraction)) * Double(pieces.count)
@@ -166,14 +177,13 @@ final class ReplyPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     func stop() {
+        generation += 1
         task?.cancel()
         task = nil
         ticker?.invalidate()
         ticker = nil
-        player?.stop()
-        player = nil
-        finished?.resume()
-        finished = nil
+        node.stop()
+        engine.stop()
         playingID = nil
         paused = false
         loading = false
@@ -193,19 +203,18 @@ final class ReplyPlayer: NSObject, AVAudioPlayerDelegate {
         playingID = message.id
         prepareRemoteCommands()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [MPMediaItemPropertyTitle: title, MPMediaItemPropertyArtist: "Parley"]
-        ticker = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+        ticker = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateProgress() }
         }
         run(from: 0, offset: 0)
     }
 
-    /// Play piece `start` (from `offset` of the way through it) and everything after.
+    /// Play piece `start` (from `offset` of the way through it, when it is already downloaded) and everything after.
     private func run(from start: Int, offset: Double) {
+        generation += 1
+        let run = generation
         task?.cancel()
-        player?.stop()
-        player = nil
-        finished?.resume()
-        finished = nil
+        node.stop()
         index = start
         task = Task { [weak self] in
             guard let self else { return }
@@ -214,70 +223,123 @@ final class ReplyPlayer: NSObject, AVAudioPlayerDelegate {
                 try session.setCategory(.playback, mode: .spokenAudio)
                 try session.setActive(true)
                 for i in start..<self.pieces.count {
+                    try Task.checkCancellation()
                     self.index = i
-                    (i...(i + 2)).forEach { self.prefetch($0) }
-                    if self.cached(self.pieces[i]) == nil { self.loading = true }
-                    let data = try await self.audio(for: i)
-                    try Task.checkCancellation()
-                    self.loading = false
-                    try await self.playToEnd(data, from: i == start ? offset : 0)
-                    try Task.checkCancellation()
+                    self.scheduledFrames = 0
+                    self.playedFrames = 0
+                    (i...(i + 2)).forEach { _ = self.fetch(for: $0) }
+                    guard let fetch = self.fetch(for: i) else { break }
+                    try await self.play(fetch, skipping: i == start ? offset : 0, run: run)
                 }
-                self.stop()
+                if self.generation == run { self.stop() }
             } catch {
-                if !Task.isCancelled { self.stop() }
+                if !Task.isCancelled, self.generation == run { self.stop() }
             }
         }
     }
 
-    private func key(_ text: String) -> String { voice + "|" + text }
+    /// Decode one piece as it arrives and queue the sound; returns when the last of it has been heard.
+    private func play(_ fetch: SpeechFetch, skipping offset: Double, run: Int) async throws {
+        let decoder = MP3StreamDecoder()
+        var buffers: [AVAudioPCMBuffer] = []
+        decoder.onBuffer = { buffers.append($0) }
 
-    private func cached(_ text: String) -> Data? {
-        guard let i = cache.firstIndex(where: { $0.key == key(text) }) else { return nil }
-        let entry = cache.remove(at: i)
-        cache.append(entry)
-        return entry.data
+        // Already downloaded and asked to start part-way: decode it all, then drop the part before the offset.
+        if offset > 0, let whole = fetch.complete {
+            decoder.feed(whole)
+            let total = buffers.reduce(AVAudioFramePosition(0)) { $0 + AVAudioFramePosition($1.frameLength) }
+            var toSkip = AVAudioFramePosition(Double(total) * offset)
+            while let first = buffers.first, toSkip >= AVAudioFramePosition(first.frameLength) {
+                toSkip -= AVAudioFramePosition(first.frameLength)
+                playedFrames += AVAudioFramePosition(first.frameLength)
+                scheduledFrames += AVAudioFramePosition(first.frameLength)
+                buffers.removeFirst()
+            }
+            for buffer in buffers { try schedule(buffer, run: run) }
+        } else {
+            loading = true
+            var read = 0
+            while true {
+                try Task.checkCancellation()
+                let part = fetch.read(from: read)
+                if !part.data.isEmpty {
+                    read += part.data.count
+                    decoder.feed(part.data)
+                    for buffer in buffers { try schedule(buffer, run: run) }
+                    buffers.removeAll(keepingCapacity: true)
+                }
+                if part.failed { throw URLError(.networkConnectionLost) }
+                if part.finished && fetch.read(from: read).data.isEmpty { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        loading = false
+        trimCache()
+        // Wait for the queued sound to finish playing.
+        while playedFrames < scheduledFrames {
+            try Task.checkCancellation()
+            try await Task.sleep(for: .milliseconds(30))
+        }
     }
 
-    private func prefetch(_ i: Int) {
-        guard i < pieces.count, let api else { return }
-        let text = pieces[i], k = key(text), voice = voice
-        guard cached(text) == nil, fetches[k] == nil else { return }
-        fetches[k] = Task { try await api.speech(for: text, voice: voice) }
+    private func schedule(_ buffer: AVAudioPCMBuffer, run: Int) throws {
+        guard generation == run else { return }
+        if !attached {
+            engine.attach(node)
+            attached = true
+        }
+        if connectedFormat != buffer.format {
+            engine.connect(node, to: engine.mainMixerNode, format: buffer.format)
+            connectedFormat = buffer.format
+        }
+        if !engine.isRunning { try engine.start() }
+        pieceSampleRate = buffer.format.sampleRate
+        let frames = AVAudioFramePosition(buffer.frameLength)
+        scheduledFrames += frames
+        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.generation == run else { return }
+                self.playedFrames += frames
+            }
+        }
+        if loading { loading = false }
+        if !paused, !node.isPlaying { node.play() }
     }
 
-    private func audio(for i: Int) async throws -> Data {
-        let text = pieces[i], k = key(text)
-        if let data = cached(text) { return data }
-        prefetch(i)
-        guard let fetch = fetches[k] else { throw CancellationError() }
-        defer { fetches[k] = nil }
-        let data = try await fetch.value
-        cache.append((k, data))
-        while cache.reduce(0, { $0 + $1.data.count }) > cacheLimit, cache.count > 1 { cache.removeFirst() }
-        return data
+    // MARK: Downloads
+
+    private func fetch(for i: Int) -> SpeechFetch? {
+        guard i < pieces.count, let api else { return nil }
+        let key = voice + "|" + pieces[i]
+        if let found = fetches.firstIndex(where: { $0.key == key }) {
+            let entry = fetches.remove(at: found)
+            // A download that failed is retried.
+            if entry.fetch.read(from: 0).failed { entry.fetch.cancel() } else {
+                fetches.append(entry)
+                return entry.fetch
+            }
+        }
+        let fetch = SpeechFetch(request: api.speechRequest(for: pieces[i], voice: voice))
+        fetches.append((key, fetch))
+        return fetch
     }
 
-    private func playToEnd(_ data: Data, from offset: Double) async throws {
-        let player = try AVAudioPlayer(data: data)
-        player.delegate = self
-        if offset > 0 { player.currentTime = player.duration * offset }
-        self.player = player
-        guard player.play() else { return }
-        await withCheckedContinuation { self.finished = $0 }
+    private func trimCache() {
+        var total = fetches.reduce(0) { $0 + ($1.fetch.complete?.count ?? 0) }
+        while total > cacheLimit, fetches.count > 3 {
+            let dropped = fetches.removeFirst()
+            total -= dropped.fetch.complete?.count ?? 0
+            dropped.fetch.cancel()
+        }
     }
 
     private func updateProgress() {
-        guard !pieces.isEmpty else { return }
-        let within = player.map { $0.duration > 0 ? $0.currentTime / $0.duration : 0 } ?? 0
+        guard !pieces.isEmpty, index < pieces.count else { return }
+        // How long this piece is: what has been queued so far, or a guess from its length while it is still arriving.
+        let estimate = AVAudioFramePosition(Double(pieces[index].count) * 0.062 * pieceSampleRate)
+        let total = max(scheduledFrames, estimate, 1)
+        let within = min(1, Double(playedFrames) / Double(total))
         progress = min(1, (Double(index) + within) / Double(pieces.count))
-    }
-
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in
-            self.finished?.resume()
-            self.finished = nil
-        }
     }
 
     /// Lock screen and headphone buttons pause and resume the reading.
@@ -286,11 +348,13 @@ final class ReplyPlayer: NSObject, AVAudioPlayerDelegate {
         commandsReady = true
         let center = MPRemoteCommandCenter.shared()
         center.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in if let self, self.playingID != nil, !self.paused { self.paused = true; self.player?.pause() } }
+            Task { @MainActor in if let self, self.playingID != nil, !self.paused { self.paused = true; self.node.pause() } }
             return .success
         }
         center.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in if let self, self.playingID != nil, self.paused { self.paused = false; self.player?.play() } }
+            Task { @MainActor in
+                if let self, self.playingID != nil, self.paused { self.paused = false; try? self.engine.start(); self.node.play() }
+            }
             return .success
         }
         center.stopCommand.addTarget { [weak self] _ in

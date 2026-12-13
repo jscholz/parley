@@ -114,6 +114,16 @@ struct ParleyAPI {
         return data
     }
 
+    /// The request `speech(for:voice:)` makes, for callers that want to read the audio as it downloads.
+    func speechRequest(for text: String, voice: String) -> URLRequest {
+        var request = URLRequest(url: rootEndpoint("tts"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["text": text, "model": voice])
+        return request
+    }
+
     /// The synced settings audio needs: the reading voice and the vocabulary hints for transcription.
     func audioSettings() async -> (voice: String, keyterms: [String]) {
         guard let data = try? await call("GET", "prefs"),
