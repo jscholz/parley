@@ -590,7 +590,7 @@ final class DocsAndAttentionTests: XCTestCase {
     }
 
     func testDocShowBecomesAShelfEntry() {
-        let e = envelope(#"{"type":"doc_show","chat_id":"chat-123","title":"deck-notes.md","content":"# Raise\n\nSeed **now**.\n","format":"markdown","path":"/tmp/deck-notes.md","doc_id":"zzz","displayed_at":1765600000000}"#)
+        let e = envelope(##"{"type":"doc_show","chat_id":"chat-123","title":"deck-notes.md","content":"# Raise\n\nSeed **now**.\n","format":"markdown","path":"/tmp/deck-notes.md","doc_id":"zzz","displayed_at":1765600000000}"##)
         let shown = DocID.doc(from: e)
         XCTAssertEqual(shown?.doc.id, DocID.of(path: "/tmp/deck-notes.md", title: "x"), "the id is computed here, not taken from the event")
         XCTAssertEqual(shown?.doc.chatId, "chat-123")
