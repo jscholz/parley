@@ -7,6 +7,9 @@ import UIKit
 struct TranscriptList: UIViewRepresentable {
     let items: [TranscriptItem]
     let hasMore: Bool
+    /// Height of whatever floats over the bottom of the list (the composer), so the last row can scroll clear of it.
+    var bottomInset: CGFloat = 0
+    let actions: TranscriptActions
     let onReachTop: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -21,6 +24,7 @@ struct TranscriptList: UIViewRepresentable {
         view.alwaysBounceVertical = true
         view.allowsSelection = false
         view.delegate = context.coordinator
+        context.coordinator.actions = actions
         context.coordinator.attach(view)
         view.onResize = { [weak coordinator = context.coordinator] in coordinator?.visibleAreaChanged() }
         return view
@@ -28,13 +32,19 @@ struct TranscriptList: UIViewRepresentable {
 
     func updateUIView(_ view: UICollectionView, context: Context) {
         context.coordinator.onReachTop = onReachTop
+        context.coordinator.actions = actions
         context.coordinator.hasMore = hasMore
+        if view.contentInset.bottom != bottomInset {
+            view.contentInset.bottom = bottomInset
+            view.verticalScrollIndicatorInsets.bottom = bottomInset
+        }
         context.coordinator.apply(items)
     }
 
     @MainActor
     final class Coordinator: NSObject, UICollectionViewDelegate {
         var onReachTop: () -> Void = {}
+        var actions: TranscriptActions?
         var hasMore = false
         private weak var view: UICollectionView?
         private var dataSource: UICollectionViewDiffableDataSource<Int, Int>?
@@ -44,14 +54,24 @@ struct TranscriptList: UIViewRepresentable {
         /// The reader is at the newest row and wants to stay there. Only their own scrolling changes it, so a
         /// growing reply, a new row or the keyboard never knocks the view off the bottom.
         private var pinned = true
+        private var sizeObservation: NSKeyValueObservation?
         /// How close to the bottom still counts as "reading the newest row".
         private let followSlack: CGFloat = 60
 
         func attach(_ view: UICollectionView) {
             self.view = view
+            // Rows are measured as they appear and can grow afterwards (a streaming reply, a picture arriving):
+            // whenever the content's height changes while the reader is on the newest row, stay there.
+            sizeObservation = view.observe(\.contentSize, options: [.old, .new]) { [weak self] view, change in
+                guard change.oldValue?.height != change.newValue?.height else { return }
+                MainActor.assumeIsolated {
+                    guard let self, self.pinned, !view.isDragging, !view.isDecelerating else { return }
+                    self.scrollToBottom(view)
+                }
+            }
             let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Int> { [weak self] cell, _, id in
-                guard let item = self?.byID[id] else { return }
-                cell.contentConfiguration = UIHostingConfiguration { TranscriptItemView(item: item) }
+                guard let self, let item = self.byID[id], let actions = self.actions else { return }
+                cell.contentConfiguration = UIHostingConfiguration { TranscriptItemView(item: item).environment(actions) }
                     .margins(.horizontal, Theme.Space.lg)
                     .margins(.vertical, 9)
                 cell.backgroundConfiguration = .clear()
@@ -83,6 +103,10 @@ struct TranscriptList: UIViewRepresentable {
             dataSource.apply(snapshot, animatingDifferences: false)
             view.layoutIfNeeded()
 
+            if wasEmpty {
+                view.scrollToItem(at: IndexPath(item: new.count - 1, section: 0), at: .bottom, animated: false)
+                view.layoutIfNeeded()
+            }
             if wasEmpty || wasAtBottom {
                 scrollToBottom(view)
                 // Cells are measured as they come on screen; one more pass lands on the true bottom.
@@ -105,7 +129,10 @@ struct TranscriptList: UIViewRepresentable {
 
         private func scrollToBottom(_ view: UICollectionView) {
             guard !items.isEmpty else { return }
-            view.scrollToItem(at: IndexPath(item: items.count - 1, section: 0), at: .bottom, animated: false)
+            let bottom = view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom
+            let top = -view.adjustedContentInset.top
+            let target = max(top, bottom)
+            if abs(view.contentOffset.y - target) > 0.5 { view.contentOffset.y = target }
         }
 
         /// The first row on screen and how far its top is from the top of the viewport.
@@ -129,6 +156,7 @@ struct TranscriptList: UIViewRepresentable {
         /// The keyboard or the composer changed how much of the list shows: stay on the newest row if we were there.
         func visibleAreaChanged() {
             guard pinned, let view else { return }
+            StallWatch.shared.mark("list resized (keyboard or composer)")
             scrollToBottom(view)
         }
 

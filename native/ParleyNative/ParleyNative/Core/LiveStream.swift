@@ -23,6 +23,32 @@ enum LiveEvent {
     case gap
 }
 
+/// Turns the stream's lines into events. Every frame is `id:` (optional), `event:`, then one `data:` line of JSON,
+/// so the data line completes the frame; the blank separator lines are not needed (URLSession's `lines` drops them).
+struct SSEParser {
+    /// Id of the last completed frame that carried one: where to resume from after a reconnect.
+    private(set) var cursor: Int?
+    private var pendingID: Int?
+    private var eventName = ""
+
+    mutating func consume(_ line: String) -> LiveEvent? {
+        if line.hasPrefix("id:") {
+            pendingID = Int(line.dropFirst(3).trimmingCharacters(in: .whitespaces))
+            return nil
+        }
+        if line.hasPrefix("event:") {
+            eventName = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+            return nil
+        }
+        guard line.hasPrefix("data:") else { return nil }      // comments (keep-alives), retry hints
+        defer { pendingID = nil; eventName = "" }
+        if let id = pendingID { cursor = id }
+        if eventName == "replay_gap" { return .gap }
+        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(line.dropFirst(5).utf8)) else { return nil }
+        return .envelope(envelope)
+    }
+}
+
 /// Reads the server-sent-event stream and reconnects for as long as the task lives.
 struct LiveStream {
     let api: ParleyAPI
@@ -47,26 +73,10 @@ struct LiveStream {
                         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
                         if failures > 0 { continuation.yield(.gap) }
                         failures = 0
-                        var pendingID: Int?
-                        var eventName = ""
-                        // Every frame is `id:` (optional), `event:`, then one `data:` line of JSON, so the data line
-                        // completes the frame; blank separator lines are not needed (and `lines` drops them).
+                        var parser = SSEParser()
                         for try await line in bytes.lines {
-                            if line.hasPrefix("id:") {
-                                pendingID = Int(line.dropFirst(3).trimmingCharacters(in: .whitespaces))
-                            } else if line.hasPrefix("event:") {
-                                eventName = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
-                            } else if line.hasPrefix("data:") {
-                                let data = Data(line.dropFirst(5).utf8)
-                                if eventName == "replay_gap" {
-                                    continuation.yield(.gap)
-                                } else if let envelope = try? JSONDecoder().decode(Envelope.self, from: data) {
-                                    continuation.yield(.envelope(envelope))
-                                }
-                                if let id = pendingID { cursor = id }
-                                pendingID = nil
-                                eventName = ""
-                            }
+                            if let event = parser.consume(line) { continuation.yield(event) }
+                            if let id = parser.cursor { cursor = id }
                         }
                     } catch is CancellationError {
                         break
@@ -110,7 +120,7 @@ final class LiveHub {
             onAnyActivity?()
         case .envelope(let envelope):
             if let chat = envelope.chatID { listeners[chat]?(event) }
-            if ["reply_final", "user_message", "turn_end", "session_changed"].contains(envelope.type) { onAnyActivity?() }
+            if ["reply_final", "user_message", "turn_end", "session_changed", "unread_changed", "notification"].contains(envelope.type) { onAnyActivity?() }
         }
     }
 }

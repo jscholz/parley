@@ -3,11 +3,12 @@
   --p-bg: #1b1b1a;
   --p-surface: #242423;
   --p-surface-raised: #2f2f2d;
+  --p-user-bubble: #2b3529;
   --p-text: #ececea;
   --p-text-secondary: #9c9b96;
   --p-separator: #ffffff14;
-  --p-accent: #5dae78;
-  --p-on-accent: #0e1a12;
+  --p-accent: #8db582;
+  --p-on-accent: #10180e;
   --p-danger: #d9695f;
   --p-text-caption: 13px;
   --p-text-small: 15px;
@@ -26,10 +27,11 @@
   --p-bg: #faf9f6;
   --p-surface: #ffffff;
   --p-surface-raised: #efede7;
+  --p-user-bubble: #e3ecdd;
   --p-text: #1a1a18;
   --p-text-secondary: #6a6862;
   --p-separator: #00000014;
-  --p-accent: #2f7d4f;
+  --p-accent: #557f4c;
   --p-on-accent: #ffffff;
   --p-danger: #b3413a;
 }

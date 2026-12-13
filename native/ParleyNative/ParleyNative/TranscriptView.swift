@@ -1,4 +1,5 @@
 import MarkdownUI
+import PhotosUI
 import SwiftUI
 
 /// One chat: transcript above, composer below. A chat that has never been sent to shows a greeting instead.
@@ -8,128 +9,235 @@ struct ChatScreen: View {
     let chatID: String
     let isNew: Bool
     let agentLabel: String
+    let chats: ChatListStore
     let onFirstSend: (String) -> Void
     @State private var store: TranscriptStore
+    @State private var actions: TranscriptActions
+    @State private var composerHeight: CGFloat = 64
     @Environment(\.scenePhase) private var scenePhase
 
-    init(api: ParleyAPI, hub: LiveHub, chatID: String, isNew: Bool, agentLabel: String, onFirstSend: @escaping (String) -> Void) {
+    init(api: ParleyAPI, hub: LiveHub, chatID: String, isNew: Bool, agentLabel: String, chats: ChatListStore, onFirstSend: @escaping (String) -> Void) {
         self.api = api
         self.hub = hub
         self.chatID = chatID
         self.isNew = isNew
         self.agentLabel = agentLabel
+        self.chats = chats
         self.onFirstSend = onFirstSend
-        _store = State(initialValue: TranscriptStore(chatID: chatID))
+        let store = TranscriptStore(chatID: chatID)
+        _store = State(initialValue: store)
+        _actions = State(initialValue: TranscriptActions(api: api, store: store) { [chats] date in
+            Task { await chats.markUnread(chatID, from: date, api: api) }
+        })
     }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottom) {
             Theme.Colors.bg.ignoresSafeArea()
             if store.items.isEmpty {
-                if isNew {
-                    Greeting(agentLabel: agentLabel)
-                } else if let error = store.error {
-                    ContentUnavailableView("Couldn't load this chat", systemImage: "exclamationmark.triangle", description: Text(error))
-                } else if !store.loadedOnce {
-                    ProgressView()
+                Group {
+                    if isNew {
+                        Greeting()
+                    } else if let error = store.error {
+                        ContentUnavailableView("Couldn't load this chat", systemImage: "exclamationmark.triangle", description: Text(error))
+                    } else if !store.loadedOnce {
+                        ProgressView()
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TranscriptList(items: store.items, hasMore: store.hasMore) {
+                // The list runs under the navigation bar and under the floating composer; the keyboard still
+                // shrinks it, and the composer's height is handed over as a bottom inset.
+                TranscriptList(items: store.items, hasMore: store.hasMore, bottomInset: composerHeight, actions: actions) {
                     Task { await store.loadOlder(api: api) }
                 }
-                // Under the navigation bar at the top; at the bottom it ends where the composer (and keyboard) begins.
-                .ignoresSafeArea(.container, edges: .top)
+                .ignoresSafeArea(.container, edges: [.top, .bottom])
             }
+            ComposerBar(placeholder: "Message \(agentLabel)", error: store.sendError) { text, files in
+                if isNew && store.items.isEmpty { onFirstSend(text.isEmpty ? "Attachment" : text) }
+                return await store.send(text, attachments: files, api: api)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
         }
         .tint(Theme.Colors.accent)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerBar(placeholder: "Message \(agentLabel)", error: store.sendError) { text in
-                if isNew && store.items.isEmpty { onFirstSend(text) }
-                return await store.send(text, api: api)
-            }
-        }
         .task {
             hub.listen(chat: chatID) { [store, api] event in store.receive(event, api: api) }
-            if !isNew { await store.refresh(api: api) }
+            guard !isNew else { return }
+            await store.refresh(api: api)
+            await store.loadPins(api: api)
         }
-        .onDisappear { hub.stopListening(chat: chatID) }
-        .onChange(of: scenePhase) { _, phase in
-            // Back from the background: whatever happened meanwhile is in the saved rows.
-            if phase == .active, !store.items.isEmpty { Task { await store.refresh(api: api) } }
+        // While this chat is on screen: keep its read pointer current and tell the server it is being watched, so
+        // the phone does not also get a push for it. The server forgets after 10 s, hence the repeat.
+        .task(id: scenePhase) {
+            guard scenePhase == .active else {
+                await api.reportVisibility(visible: false, chat: nil)
+                return
+            }
+            if !store.items.isEmpty { await store.refresh(api: api) }
+            while !Task.isCancelled {
+                if !store.items.isEmpty {
+                    await api.reportVisibility(visible: true, chat: chatID)
+                    await chats.markSeen(chatID, api: api)
+                }
+                try? await Task.sleep(for: .seconds(8))
+            }
+        }
+        .onDisappear {
+            hub.stopListening(chat: chatID)
+            Task { await api.reportVisibility(visible: false, chat: nil) }
         }
     }
 }
 
 private struct Greeting: View {
-    let agentLabel: String
-
     var body: some View {
         VStack(spacing: Theme.Space.lg) {
-            Image(systemName: "sparkle").font(.system(size: 34)).foregroundStyle(Theme.Colors.accent)
+            Image("ParleyMark").resizable().scaledToFit().frame(width: 44, height: 44).foregroundStyle(Theme.Colors.accent)
             Text("What's on your mind?")
                 .font(.system(.title, design: .serif))
                 .foregroundStyle(Theme.Colors.text)
         }
-        .padding(.bottom, 60)
+        .padding(.bottom, 80)
     }
+}
+
+/// The Parley mark, breathing, while the agent works.
+private struct WorkingMark: View {
+    @State private var on = false
+
+    var body: some View {
+        Image("ParleyMark").resizable().scaledToFit()
+            .frame(width: 20, height: 20)
+            .foregroundStyle(Theme.Colors.accent)
+            .opacity(on ? 1 : 0.35)
+            .scaleEffect(on ? 1 : 0.86)
+            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: on)
+            .onAppear { on = true }
+            .accessibilityLabel("Working")
+    }
+}
+
+/// "18:11" today, "12 Dec, 18:11" otherwise.
+func messageTime(_ date: Date) -> String {
+    Calendar.current.isDateInToday(date)
+        ? date.formatted(date: .omitted, time: .shortened)
+        : date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
 }
 
 struct TranscriptItemView: View {
     let item: TranscriptItem
+    @Environment(TranscriptActions.self) private var actions
 
     var body: some View {
         switch item {
-        case .user(_, let text, _):
-            HStack {
-                Spacer(minLength: 56)
-                Text(text)
-                    .font(Theme.Fonts.body)
-                    .foregroundStyle(Theme.Colors.text)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, Theme.Space.lg)
-                    .padding(.vertical, 10)
-                    .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+        case .user(let message):
+            VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+                if !message.attachments.isEmpty { AttachmentGrid(files: message.attachments, api: actions.api) }
+                if !message.text.isEmpty {
+                    Text(message.text)
+                        .font(Theme.Fonts.body)
+                        .foregroundStyle(Theme.Colors.text)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, Theme.Space.lg)
+                        .padding(.vertical, 10)
+                        .background(Theme.Colors.userBubble, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+                }
+                MessageActions(message: message, role: "user")
             }
-        case .assistant(_, let text):
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 56)
+        case .assistant(let message):
             VStack(alignment: .leading, spacing: Theme.Space.sm) {
-                Markdown(text)
+                Markdown(message.text)
                     .markdownTheme(.parley)
                     .textSelection(.enabled)
-                MessageActions(text: text)
+                if !message.pending { MessageActions(message: message, role: "assistant") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .tools(_, let names):
             ToolRunView(names: names)
         case .working:
-            HStack(spacing: Theme.Space.sm) {
-                ProgressView().controlSize(.small)
-                Text("Working…").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            WorkingMark().frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
         }
     }
 }
 
-/// The small icons under a reply.
+/// Photos and files sent with a message.
+private struct AttachmentGrid: View {
+    let files: [RowAttachment]
+    let api: ParleyAPI
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+            ForEach(Array(files.enumerated()), id: \.offset) { _, file in
+                if file.isImage, file.purged != true, let path = file.thumbUrl ?? file.url, let url = api.absolute(path) {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            Theme.Colors.surfaceRaised.overlay { if phase.error == nil { ProgressView() } else { Image(systemName: "photo") } }
+                        }
+                    }
+                    .frame(width: 200, height: 200)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+                } else {
+                    Label(file.fileName ?? "File", systemImage: file.purged == true ? "doc.badge.clock" : "doc")
+                        .font(Theme.Fonts.small)
+                        .lineLimit(1)
+                        .padding(.horizontal, Theme.Space.md)
+                        .padding(.vertical, Theme.Space.sm)
+                        .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                }
+            }
+        }
+    }
+}
+
+/// The small row under a message: copy, pin, the time, and (for replies) "mark unread from here".
 private struct MessageActions: View {
-    let text: String
+    let message: Message
+    let role: String
+    @Environment(TranscriptActions.self) private var actions
     @State private var copied = false
 
     var body: some View {
         HStack(spacing: Theme.Space.lg) {
-            Button {
-                UIPasteboard.general.string = text
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                copied = true
-                Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
-            } label: {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+            if message.pending {
+                Text("Sending…").font(.caption2)
+            } else {
+                Button {
+                    UIPasteboard.general.string = message.text
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    copied = true
+                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                }
+                .accessibilityLabel("Copy")
+                if message.key != nil {
+                    let pinned = actions.isPinned(message)
+                    Button { actions.togglePin(message, role: role) } label: {
+                        Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? Theme.Colors.accent : Theme.Colors.textSecondary)
+                    }
+                    .accessibilityLabel(pinned ? "Unpin" : "Pin")
+                }
+                if role == "assistant", message.date != nil {
+                    Menu {
+                        Button("Mark unread from here", systemImage: "envelope.badge") { actions.markUnreadFrom(message.date) }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .accessibilityLabel("More")
+                }
+                if let date = message.date {
+                    Text(messageTime(date)).font(.caption2)
+                }
             }
-            .accessibilityLabel("Copy")
         }
-        .font(.system(size: 15))
+        .font(.system(size: 14))
         .foregroundStyle(Theme.Colors.textSecondary)
         .buttonStyle(.plain)
+        .padding(.horizontal, role == "user" ? Theme.Space.xs : 0)
     }
 }
 
@@ -214,56 +322,139 @@ extension MarkdownUI.Theme {
         }
 }
 
-/// A slim pill that grows with the text. The send button appears, in the accent colour, once there is something to send.
+/// A floating pill that grows with the text: attach on the left, camera and send on the right. Send is always
+/// there, grey until there is something to send.
 private struct ComposerBar: View {
     let placeholder: String
     let error: String?
-    let send: (String) async -> Bool
+    let send: (String, [OutgoingAttachment]) async -> Bool
     @State private var text = UserDefaults.standard.string(forKey: "draft") ?? ""
+    @State private var files: [OutgoingAttachment] = []
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showPhotos = false
+    @State private var showFiles = false
+    @State private var showCamera = false
     @FocusState private var focused: Bool
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSend: Bool { !trimmed.isEmpty || !files.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             if let error {
                 Text("Not sent: \(error)").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
             }
-            HStack(alignment: .bottom, spacing: Theme.Space.sm) {
-                TextField(placeholder, text: $text, axis: .vertical)
-                    .font(Theme.Fonts.body)
-                    .lineLimit(1...8)
-                    .focused($focused)
-                    .padding(.leading, Theme.Space.lg)
-                    .padding(.vertical, 13)
-                if !trimmed.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                if !files.isEmpty {
+                    AttachmentChips(files: files) { file in files.removeAll { $0.id == file.id } }
+                }
+                HStack(alignment: .bottom, spacing: 2) {
+                    Menu {
+                        Button("Photo library", systemImage: "photo.on.rectangle") { showPhotos = true }
+                        Button("Files", systemImage: "folder") { showFiles = true }
+                    } label: {
+                        CircleIcon(symbol: "plus")
+                    }
+                    .accessibilityLabel("Attach")
+                    .padding(.bottom, 5)
+                    TextField(placeholder, text: $text, axis: .vertical)
+                        .font(Theme.Fonts.body)
+                        .lineLimit(1...8)
+                        .focused($focused)
+                        .padding(.leading, Theme.Space.xs)
+                        .padding(.vertical, 11)
+                        .onChange(of: focused) { _, isFocused in
+                            if isFocused { StallWatch.shared.mark("composer focused, keyboard coming up") }
+                        }
+                    if trimmed.isEmpty, true {
+                        Button { showCamera = true } label: { CircleIcon(symbol: "camera") }
+                            .accessibilityLabel("Camera")
+                            .padding(.bottom, 5)
+                    }
                     Button {
                         let outgoing = trimmed
+                        let outgoingFiles = files
                         text = ""
+                        files = []
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         Task {
-                            if await !send(outgoing), text.isEmpty { text = outgoing }
+                            if await !send(outgoing, outgoingFiles), text.isEmpty, files.isEmpty {
+                                text = outgoing
+                                files = outgoingFiles
+                            }
                         }
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(Theme.Colors.onAccent)
+                            .foregroundStyle(canSend ? Theme.Colors.onAccent : Theme.Colors.textSecondary)
                             .frame(width: 34, height: 34)
-                            .background(Theme.Colors.accent, in: Circle())
+                            .background(canSend ? Theme.Colors.accent : Theme.Colors.surfaceRaised, in: Circle())
                     }
-                    .padding(.trailing, 7)
-                    .padding(.bottom, 7)
-                    .transition(.scale.combined(with: .opacity))
-                } else {
-                    Color.clear.frame(width: Theme.Space.lg, height: 1)
+                    .disabled(!canSend)
+                    .accessibilityLabel("Send")
+                    .padding(.bottom, 5)
                 }
             }
-            .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .animation(.snappy(duration: 0.18), value: trimmed.isEmpty)
+            .padding(.horizontal, 6)
+            .frame(minHeight: 46)
+            .floatingGlass(cornerRadius: 23)
+            .animation(.snappy(duration: 0.18), value: canSend)
         }
         .padding(.horizontal, Theme.Space.md)
         .padding(.top, Theme.Space.sm)
         .padding(.bottom, Theme.Space.sm)
-        .background(Theme.Colors.bg)
+        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 8, matching: .images)
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            Task {
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self), let file = AttachmentPrep.image(data, name: nil) {
+                        files.append(file)
+                    }
+                }
+            }
+        }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { files.append(contentsOf: urls.compactMap(AttachmentPrep.file(at:))) }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                CameraPicker { image in
+                    if let data = image.jpegData(compressionQuality: 0.9), let file = AttachmentPrep.image(data, name: "photo.jpg") {
+                        files.append(file)
+                    }
+                }
+                .ignoresSafeArea()
+            } else {
+                ContentUnavailableView("No camera on this device", systemImage: "camera")
+                    .onTapGesture { showCamera = false }
+            }
+        }
+    }
+}
+
+private struct CircleIcon: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .medium))
+            .foregroundStyle(Theme.Colors.text)
+            .frame(width: 34, height: 34)
+            .background(Theme.Colors.surfaceRaised.opacity(0.7), in: Circle())
+    }
+}
+
+private extension View {
+    /// Glass on iOS 26, the nearest material before it.
+    @ViewBuilder func floatingGlass(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: shape)
+        } else {
+            self.background(.regularMaterial, in: shape)
+                .overlay(shape.strokeBorder(Theme.Colors.separator))
+        }
     }
 }

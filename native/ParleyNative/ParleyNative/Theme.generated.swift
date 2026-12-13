@@ -9,16 +9,18 @@ enum Theme {
         static let surface = Color(light: 0xFFFFFFFF, dark: 0x242423FF)
         /// composer, user bubble, selected row, code
         static let surfaceRaised = Color(light: 0xEFEDE7FF, dark: 0x2F2F2DFF)
+        /// the user's own messages: a soft wash of the accent
+        static let userBubble = Color(light: 0xE3ECDDFF, dark: 0x2B3529FF)
         /// primary text
         static let text = Color(light: 0x1A1A18FF, dark: 0xECECEAFF)
         /// timestamps, tool rows, placeholders
         static let textSecondary = Color(light: 0x6A6862FF, dark: 0x9C9B96FF)
         /// the few hairlines that remain
         static let separator = Color(light: 0x00000014, dark: 0xFFFFFF14)
-        /// send button, links, selection. Nothing else.
-        static let accent = Color(light: 0x2F7D4FFF, dark: 0x5DAE78FF)
+        /// send button, links, selection. Nothing else. The logo's sage green (#779B6F), tuned per mode for contrast.
+        static let accent = Color(light: 0x557F4CFF, dark: 0x8DB582FF)
         /// icon or text on an accent fill
-        static let onAccent = Color(light: 0xFFFFFFFF, dark: 0x0E1A12FF)
+        static let onAccent = Color(light: 0xFFFFFFFF, dark: 0x10180EFF)
         /// errors, destructive actions
         static let danger = Color(light: 0xB3413AFF, dark: 0xD9695FFF)
     }

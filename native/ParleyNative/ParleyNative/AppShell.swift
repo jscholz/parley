@@ -22,7 +22,7 @@ struct AppShell: View {
             let progress = max(0, min(1, ((drawerOpen ? width : 0) + drag) / width))
             ZStack(alignment: .leading) {
                 NavigationStack {
-                    ChatScreen(api: api, hub: hub, chatID: activeChatID, isNew: current == nil, agentLabel: agentLabel) { firstText in
+                    ChatScreen(api: api, hub: hub, chatID: activeChatID, isNew: current == nil, agentLabel: agentLabel, chats: chats) { firstText in
                         // The first message turns the blank screen into a real chat.
                         current = ChatSummary(chatID: freshChatID, source: "parley", title: nil, messageCount: 1,
                                               lastActiveAt: nil, firstUserMessage: firstText)
@@ -49,7 +49,9 @@ struct AppShell: View {
                     .allowsHitTesting(progress > 0.01)
                     .onTapGesture { setDrawer(false) }
 
-                DrawerView(chats: chats.chats, selected: current?.chatID, agentLabel: agentLabel,
+                DrawerView(chats: chats.chats, pinned: chats.pinned, unread: chats.unread, selected: current?.chatID, agentLabel: agentLabel,
+                           onTogglePin: { chat in Task { await chats.togglePin(chat.chatID, api: api) } },
+                           onMarkUnread: { chat in Task { await chats.markUnread(chat.chatID, api: api) } },
                            onSelect: { chat in current = chat; setDrawer(false) },
                            onNew: { startNewChat(); setDrawer(false) },
                            onMore: { showMore = true },
@@ -105,8 +107,12 @@ struct AppShell: View {
 /// The chat list, newest activity first.
 struct DrawerView: View {
     let chats: [ChatSummary]
+    var pinned: [String] = []
+    var unread: Set<String> = []
     let selected: String?
     let agentLabel: String
+    var onTogglePin: (ChatSummary) -> Void = { _ in }
+    var onMarkUnread: (ChatSummary) -> Void = { _ in }
     let onSelect: (ChatSummary) -> Void
     let onNew: () -> Void
     let onMore: () -> Void
@@ -117,6 +123,8 @@ struct DrawerView: View {
         let q = search.trimmingCharacters(in: .whitespaces)
         return q.isEmpty ? chats : chats.filter { $0.displayTitle.localizedCaseInsensitiveContains(q) }
     }
+
+    private var sections: [ChatSection] { ChatSection.group(visible, pinned: pinned, now: Date()) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -141,14 +149,24 @@ struct DrawerView: View {
             .padding(.vertical, Theme.Space.md)
 
             ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(visible) { chat in
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(sections) { section in
+                      Text(section.title)
+                        .font(Theme.Fonts.caption.weight(.semibold))
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                        .padding(.horizontal, Theme.Space.md)
+                        .padding(.top, Theme.Space.lg)
+                        .padding(.bottom, Theme.Space.xs)
+                      ForEach(section.chats) { chat in
                         Button { onSelect(chat) } label: {
                             HStack(alignment: .firstTextBaseline) {
-                                Text(chat.displayTitle).font(Theme.Fonts.body).lineLimit(1)
+                                if unread.contains(chat.chatID) {
+                                    Circle().fill(Theme.Colors.accent).frame(width: 8, height: 8).accessibilityLabel("Unread")
+                                }
+                                Text(chat.displayTitle).font(unread.contains(chat.chatID) ? Theme.Fonts.body.weight(.semibold) : Theme.Fonts.body).lineLimit(1)
                                 Spacer(minLength: Theme.Space.sm)
                                 if let date = chat.lastActive {
-                                    Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                                    Text(ChatSection.shortAge(date, now: Date()))
                                         .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                                 }
                             }
@@ -159,6 +177,11 @@ struct DrawerView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(pinned.contains(chat.chatID) ? "Unpin" : "Pin", systemImage: pinned.contains(chat.chatID) ? "pin.slash" : "pin") { onTogglePin(chat) }
+                            Button("Mark unread", systemImage: "envelope.badge") { onMarkUnread(chat) }
+                        }
+                      }
                     }
                 }
                 .padding(.horizontal, Theme.Space.sm)
