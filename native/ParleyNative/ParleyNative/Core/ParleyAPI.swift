@@ -194,6 +194,18 @@ struct ParleyAPI {
         _ = try await call("DELETE", chatPath(chat))
     }
 
+    /// Register this device for push. `bundleID` tells the server which app the token belongs to, so it is sent on
+    /// that app's topic (the Capacitor app and this one share the server).
+    func subscribePush(token: String, bundleID: String) async -> Bool {
+        var body: [String: Any] = ["platform": "ios", "token": token, "userAgent": "ParleyNative"]
+        if !bundleID.isEmpty { body["bundle_id"] = bundleID }
+        return (try? await call("POST", "notifications/subscribe-native", json: body)) != nil
+    }
+
+    func unsubscribePush(token: String) async {
+        _ = try? await call("POST", "notifications/unsubscribe-native", json: ["token": token])
+    }
+
     // MARK: Pinned messages
 
     /// Pinned messages, newest pin first: one chat's, or with `chat` nil every chat's (pins are shared by all devices).
