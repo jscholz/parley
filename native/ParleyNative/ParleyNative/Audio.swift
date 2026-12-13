@@ -18,7 +18,9 @@ final class AudioServices {
     }
 }
 
-/// Record a clip with the microphone; when stopped, the server transcribes it.
+/// Record a clip with the microphone; when stopped, the server transcribes it. Recording goes through the audio
+/// engine so the same samples that are saved also drive the waveform: each bar is the loudness (RMS) of its own
+/// eighth of a second, with no meter smoothing, which is how the web app's recorder bar behaves.
 @MainActor @Observable
 final class Dictation {
     enum State: Equatable {
@@ -28,14 +30,17 @@ final class Dictation {
     }
 
     private(set) var state: State = .idle
-    /// 0…1, for the level meter while recording.
-    private(set) var level: Double = 0
-    /// The last few seconds of levels, oldest first: the scrolling waveform.
+    /// The last five seconds, oldest first: one value per bar, 0…1.
     private(set) var levels: [Double] = []
-    static let waveformBars = 44
     private(set) var error: String?
-    private var recorder: AVAudioRecorder?
-    private var meter: Timer?
+    static let waveformBars = 40
+    /// Bars per second (the web app adds one every 8 frames at 60 fps).
+    private static let barsPerSecond = 7.5
+    /// Loudness that fills a bar. Speech with the system's voice processing off sits around 0.05–0.15 RMS.
+    private static let fullScale: Float = 0.1
+
+    private let engine = AVAudioEngine()
+    private var writer: AudioWriter?
     private var file: URL { FileManager.default.temporaryDirectory.appendingPathComponent("parley-dictation.m4a") }
 
     var isRecording: Bool { if case .recording = state { return true } else { return false } }
@@ -44,54 +49,55 @@ final class Dictation {
         guard state == .idle else { return }
         error = nil
         guard await AVAudioApplication.requestRecordPermission() else {
-            error = "Microphone access is off. Turn it on in Settings › Parley Native."
+            error = "Microphone access is off. Turn it on in Settings › Parley."
             return
         }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
             try session.setActive(true)
-            // Speech-sized AAC: small enough that a few minutes upload quickly, and a format the server accepts as is.
-            let recorder = try AVAudioRecorder(url: file, settings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 22_050, AVNumberOfChannelsKey: 1,
-                AVEncoderBitRateKey: 32_000, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-            ])
-            recorder.isMeteringEnabled = true
-            guard recorder.record() else { throw NSError(domain: "Parley", code: 1) }
-            self.recorder = recorder
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0 else { throw NSError(domain: "Parley", code: 2) }
+            try? FileManager.default.removeItem(at: file)
+            // Speech-sized AAC at the microphone's own rate: a format the server accepts as is.
+            let output = try AVAudioFile(forWriting: file, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate, AVNumberOfChannelsKey: format.channelCount,
+                AVEncoderBitRateKey: 40_000 * Int(format.channelCount),
+            ], commonFormat: .pcmFormatFloat32, interleaved: false)
+            let writer = AudioWriter(file: output, samplesPerBar: Int(format.sampleRate / Self.barsPerSecond), fullScale: Self.fullScale) { [weak self] level in
+                Task { @MainActor in self?.push(level) }
+            }
+            self.writer = writer
+            input.removeTap(onBus: 0)
+            input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in writer.take(buffer) }
+            engine.prepare()
+            try engine.start()
+            levels = []
             state = .recording(since: Date())
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            meter = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let recorder = self.recorder else { return }
-                    recorder.updateMeters()
-                    // The peak since the last reading, not the recorder's averaged level: the average decays over
-                    // a second or more, which made the bars taper off long after the voice stopped.
-                    // -42 dB…-6 dB mapped to 0…1, slightly curved so quiet speech still shows.
-                    let peak = max(0, min(1, (Double(recorder.peakPower(forChannel: 0)) + 42) / 36))
-                    self.level = peak * peak * (3 - 2 * peak)
-                    self.levels.append(self.level)
-                    if self.levels.count > Self.waveformBars { self.levels.removeFirst(self.levels.count - Self.waveformBars) }
-                }
-            }
         } catch {
             self.error = "Couldn't start recording."
             teardown()
         }
     }
 
+    private func push(_ level: Double) {
+        guard isRecording else { return }
+        levels.append(level)
+        if levels.count > Self.waveformBars { levels.removeFirst(levels.count - Self.waveformBars) }
+    }
+
     /// Throw the recording away.
     func cancel() {
         guard isRecording else { return }
-        recorder?.stop()
         teardown()
     }
 
     /// Stop and return the words. Nil if nothing was recorded or the server couldn't transcribe it (`error` says why).
     func finish(api: ParleyAPI, keyterms: [String]) async -> String? {
-        guard isRecording, let recorder else { return nil }
-        recorder.stop()
-        meter?.invalidate()
+        guard isRecording else { return nil }
+        stopEngine()
         state = .transcribing
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         defer { teardown() }
@@ -109,15 +115,62 @@ final class Dictation {
         }
     }
 
+    /// Stop capturing and close the file (closing is what makes it a complete, readable clip).
+    private func stopEngine() {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        writer?.close()
+        writer = nil
+    }
+
     private func teardown() {
-        meter?.invalidate()
-        meter = nil
-        recorder = nil
-        level = 0
+        stopEngine()
         levels = []
         state = .idle
         try? FileManager.default.removeItem(at: file)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+/// Runs on the audio thread: saves each buffer and reports the loudness of every bar's worth of samples.
+private final class AudioWriter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var file: AVAudioFile?
+    private let samplesPerBar: Int
+    private let fullScale: Float
+    private let onBar: (Double) -> Void
+    private var sumOfSquares: Float = 0
+    private var counted = 0
+
+    init(file: AVAudioFile, samplesPerBar: Int, fullScale: Float, onBar: @escaping (Double) -> Void) {
+        self.file = file
+        self.samplesPerBar = max(1, samplesPerBar)
+        self.fullScale = fullScale
+        self.onBar = onBar
+    }
+
+    func take(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let file else { return }
+        try? file.write(from: buffer)
+        guard let samples = buffer.floatChannelData?[0] else { return }
+        for i in 0..<Int(buffer.frameLength) {
+            sumOfSquares += samples[i] * samples[i]
+            counted += 1
+            if counted >= samplesPerBar {
+                let rms = (sumOfSquares / Float(counted)).squareRoot()
+                onBar(Double(min(1, rms / fullScale)))
+                sumOfSquares = 0
+                counted = 0
+            }
+        }
+    }
+
+    func close() {
+        lock.lock()
+        file = nil          // releasing the file finishes the AAC container
+        lock.unlock()
     }
 }
 
