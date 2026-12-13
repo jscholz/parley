@@ -19,7 +19,11 @@ struct TranscriptView: View {
         TranscriptList(items: store.items, hasMore: store.hasMore) {
             Task { await store.loadOlder(api: api) }
         }
-        .ignoresSafeArea()
+        // Under the navigation bar at the top; at the bottom it ends where the composer (and keyboard) begins.
+        .ignoresSafeArea(.container, edges: .top)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ComposerBar(error: store.sendError) { text in await store.send(text, api: api) }
+        }
         .navigationTitle(chat.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .overlay {
@@ -116,4 +120,45 @@ extension MarkdownUI.Theme {
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .markdownMargin(top: 8, bottom: 8)
         }
+}
+
+/// Text field and send button. Sits in the bottom safe area, so the system moves it with the keyboard and the
+/// transcript's bottom inset follows.
+private struct ComposerBar: View {
+    let error: String?
+    let send: (String) async -> Bool
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let error {
+                Text("Not sent: \(error)").font(.footnote).foregroundStyle(.red).padding(.horizontal, 6)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("Message", text: $text, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                Button {
+                    let outgoing = trimmed
+                    text = ""
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task {
+                        if await !send(outgoing), text.isEmpty { text = outgoing }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
+                }
+                .disabled(trimmed.isEmpty)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
 }

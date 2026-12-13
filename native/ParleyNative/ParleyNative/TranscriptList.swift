@@ -15,13 +15,14 @@ struct TranscriptList: UIViewRepresentable {
         var config = UICollectionLayoutListConfiguration(appearance: .plain)
         config.showsSeparators = false
         config.backgroundColor = .clear
-        let view = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: config))
+        let view = ResizeAwareCollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: config))
         view.backgroundColor = .systemBackground
         view.keyboardDismissMode = .interactive
         view.alwaysBounceVertical = true
         view.allowsSelection = false
         view.delegate = context.coordinator
         context.coordinator.attach(view)
+        view.onResize = { [weak coordinator = context.coordinator] in coordinator?.visibleAreaChanged() }
         return view
     }
 
@@ -40,6 +41,9 @@ struct TranscriptList: UIViewRepresentable {
         private var items: [TranscriptItem] = []
         private var byID: [Int: TranscriptItem] = [:]
         private var askedForOlder = false
+        /// The reader is at the newest row and wants to stay there. Only their own scrolling changes it, so a
+        /// growing reply, a new row or the keyboard never knocks the view off the bottom.
+        private var pinned = true
         /// How close to the bottom still counts as "reading the newest row".
         private let followSlack: CGFloat = 60
 
@@ -61,7 +65,7 @@ struct TranscriptList: UIViewRepresentable {
             guard let view, let dataSource, new != items else { return }
             let old = items
             let wasEmpty = old.isEmpty
-            let wasAtBottom = isAtBottom(view)
+            let wasAtBottom = pinned
             let anchor = wasEmpty || wasAtBottom ? nil : topAnchor(view)
             let changed = new.filter { item in byID[item.id].map { $0 != item } ?? false }.map(\.id)
 
@@ -117,12 +121,37 @@ struct TranscriptList: UIViewRepresentable {
 
         // MARK: Paging
 
+        func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) { visibleAreaChanged() }
+
+        /// The keyboard or the composer changed how much of the list shows: stay on the newest row if we were there.
+        func visibleAreaChanged() {
+            guard pinned, let view else { return }
+            scrollToBottom(view)
+        }
+
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating, let view {
+                pinned = isAtBottom(view)
+            }
             guard hasMore, !askedForOlder, !items.isEmpty else { return }
             if scrollView.contentOffset.y + scrollView.adjustedContentInset.top < 800 {
                 askedForOlder = true
                 onReachTop()
             }
+        }
+    }
+}
+
+/// Reports when its size changes (the keyboard appearing shrinks it).
+final class ResizeAwareCollectionView: UICollectionView {
+    var onResize: (() -> Void)?
+    private var lastSize: CGSize = .zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.size != lastSize {
+            lastSize = bounds.size
+            onResize?()
         }
     }
 }
