@@ -85,6 +85,7 @@ struct AppShell: View {
             }
         }
         .task {
+            StallWatch.shared.report(to: api.base)
             hub.start(api: api) { [chats, api] in Task { await chats.refresh(api: api) } }
             if let label = await api.agentLabel() { agentLabel = label }
             await chats.refresh(api: api)
