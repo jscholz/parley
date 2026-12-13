@@ -7,6 +7,8 @@ final class ChatListStore {
     /// Pinned chat ids, top first.
     private(set) var pinned: [String] = DiskCache.load([String].self, key: "pinned") ?? []
     private(set) var unread: Set<String> = []
+    /// How many unread messages each unread chat has (0 = marked unread by hand).
+    private(set) var unreadCounts: [String: Int] = [:]
     private(set) var error: String?
     private(set) var loadedOnce = false
 
@@ -23,12 +25,18 @@ final class ChatListStore {
             self.error = error.localizedDescription
         }
         if let pins = await pins { pinned = pins; DiskCache.save(pins, key: "pinned") }
-        if let list = await unreadChats { unread = Set(list.filter(\.isUnread).map(\.chatID)) }
+        if let list = await unreadChats { apply(list) }
         loadedOnce = true
     }
 
     func refreshUnread(api: ParleyAPI) async {
-        if let list = try? await api.unreadChats() { unread = Set(list.filter(\.isUnread).map(\.chatID)) }
+        if let list = try? await api.unreadChats() { apply(list) }
+    }
+
+    private func apply(_ list: [UnreadChat]) {
+        let live = list.filter(\.isUnread)
+        unread = Set(live.map(\.chatID))
+        unreadCounts = Dictionary(live.map { ($0.chatID, $0.unreadCount ?? 0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// New pins go to the bottom of the pinned list, as on the web.
@@ -72,6 +80,8 @@ final class TranscriptStore {
     private var pendingSends: [(id: String, text: String, date: Date, files: Int)] = []
     /// `parley_id`s of the messages pinned in this chat.
     private(set) var pinnedMessages: Set<String> = []
+    /// The pinned messages themselves, for the pins list.
+    private(set) var pins: [PinnedMessage] = []
     private(set) var sendError: String?
 
     init(chatID: String) {
@@ -144,19 +154,39 @@ final class TranscriptStore {
     }
 
     func loadPins(api: ParleyAPI) async {
-        if let pins = try? await api.pinnedMessages(chat: chatID) { pinnedMessages = pins }
+        if let list = try? await api.pinnedMessages(chat: chatID) {
+            pins = list
+            pinnedMessages = Set(list.map(\.key))
+        }
     }
 
     func togglePin(_ message: Message, role: String, api: ParleyAPI) async {
         guard let key = message.key else { return }
         let wasPinned = pinnedMessages.contains(key)
-        if wasPinned { pinnedMessages.remove(key) } else { pinnedMessages.insert(key) }
+        if wasPinned {
+            pinnedMessages.remove(key)
+            pins.removeAll { $0.key == key }
+        } else {
+            pinnedMessages.insert(key)
+            pins.append(PinnedMessage(key: key, role: role, text: message.text, date: message.date))
+        }
         do {
             if wasPinned { try await api.unpinMessage(chat: chatID, key: key) }
             else { try await api.pinMessage(chat: chatID, key: key, role: role, text: message.text, date: message.date) }
         } catch {
-            if wasPinned { pinnedMessages.insert(key) } else { pinnedMessages.remove(key) }
+            await loadPins(api: api)
         }
+    }
+
+    /// The drawn row for a pinned message, if that part of the chat is loaded.
+    func itemID(forKey key: String) -> Int? {
+        for item in items {
+            switch item {
+            case .user(let m), .assistant(let m): if m.key == key { return m.id }
+            default: continue
+            }
+        }
+        return nil
     }
 
     /// Apply one stream event for this chat. Saved rows stay the truth: when a turn ends (or the stream had a gap)

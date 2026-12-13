@@ -49,7 +49,7 @@ struct AppShell: View {
                     .allowsHitTesting(progress > 0.01)
                     .onTapGesture { setDrawer(false) }
 
-                DrawerView(chats: chats.chats, pinned: chats.pinned, unread: chats.unread, selected: current?.chatID, agentLabel: agentLabel,
+                DrawerView(chats: chats.chats, pinned: chats.pinned, unread: chats.unread, unreadCounts: chats.unreadCounts, selected: current?.chatID, agentLabel: agentLabel,
                            onTogglePin: { chat in Task { await chats.togglePin(chat.chatID, api: api) } },
                            onMarkUnread: { chat in Task { await chats.markUnread(chat.chatID, api: api) } },
                            onSelect: { chat in current = chat; setDrawer(false) },
@@ -109,6 +109,7 @@ struct DrawerView: View {
     let chats: [ChatSummary]
     var pinned: [String] = []
     var unread: Set<String> = []
+    var unreadCounts: [String: Int] = [:]
     let selected: String?
     let agentLabel: String
     var onTogglePin: (ChatSummary) -> Void = { _ in }
@@ -129,6 +130,7 @@ struct DrawerView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
+                Image("ParleyMark").resizable().scaledToFit().frame(width: 26, height: 26).foregroundStyle(Theme.Colors.accent)
                 Text("Parley").font(.system(.title2, design: .serif).weight(.semibold))
                 Spacer()
                 Button("New chat", systemImage: "square.and.pencil", action: onNew)
@@ -140,6 +142,13 @@ struct DrawerView: View {
             HStack(spacing: Theme.Space.sm) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.Colors.textSecondary)
                 TextField("Search chats", text: $search).autocorrectionDisabled()
+                if !search.isEmpty {
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
             }
             .font(Theme.Fonts.small)
             .padding(.horizontal, Theme.Space.md)
@@ -148,44 +157,46 @@ struct DrawerView: View {
             .padding(.horizontal, Theme.Space.lg)
             .padding(.vertical, Theme.Space.md)
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(sections) { section in
-                      Text(section.title)
-                        .font(Theme.Fonts.caption.weight(.semibold))
-                        .foregroundStyle(Theme.Colors.textSecondary)
-                        .padding(.horizontal, Theme.Space.md)
-                        .padding(.top, Theme.Space.lg)
-                        .padding(.bottom, Theme.Space.xs)
-                      ForEach(section.chats) { chat in
-                        Button { onSelect(chat) } label: {
-                            HStack(alignment: .firstTextBaseline) {
-                                if unread.contains(chat.chatID) {
-                                    Circle().fill(Theme.Colors.accent).frame(width: 8, height: 8).accessibilityLabel("Unread")
-                                }
-                                Text(chat.displayTitle).font(unread.contains(chat.chatID) ? Theme.Fonts.body.weight(.semibold) : Theme.Fonts.body).lineLimit(1)
-                                Spacer(minLength: Theme.Space.sm)
-                                if let date = chat.lastActive {
-                                    Text(ChatSection.shortAge(date, now: Date()))
-                                        .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
-                                }
+            List {
+                ForEach(sections) { section in
+                    Section {
+                        ForEach(section.chats) { chat in
+                            let isPinned = pinned.contains(chat.chatID)
+                            let isUnread = unread.contains(chat.chatID)
+                            Button { onSelect(chat) } label: {
+                                ChatRowLabel(chat: chat, pinned: isPinned, unread: isUnread, unreadCount: unreadCounts[chat.chatID] ?? 0)
                             }
-                            .padding(.horizontal, Theme.Space.md)
-                            .padding(.vertical, 11)
-                            .background(chat.chatID == selected ? Theme.Colors.surfaceRaised : .clear,
-                                        in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets(top: 2, leading: Theme.Space.sm, bottom: 2, trailing: Theme.Space.sm))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(
+                                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                                    .fill(chat.chatID == selected ? Theme.Colors.surfaceRaised : .clear)
+                                    .padding(.horizontal, Theme.Space.sm))
+                            // Swipe right to pin, left to mark unread; long-press offers the same.
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") { onTogglePin(chat) }
+                                    .tint(Theme.Colors.accent)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button("Unread", systemImage: "envelope.badge") { onMarkUnread(chat) }.tint(.gray)
+                            }
+                            .contextMenu {
+                                Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") { onTogglePin(chat) }
+                                Button("Mark unread", systemImage: "envelope.badge") { onMarkUnread(chat) }
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button(pinned.contains(chat.chatID) ? "Unpin" : "Pin", systemImage: pinned.contains(chat.chatID) ? "pin.slash" : "pin") { onTogglePin(chat) }
-                            Button("Mark unread", systemImage: "envelope.badge") { onMarkUnread(chat) }
-                        }
-                      }
+                    } header: {
+                        Text(section.title)
+                            .font(Theme.Fonts.caption.weight(.semibold))
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .textCase(nil)
                     }
+                    .listSectionSeparator(.hidden)
                 }
-                .padding(.horizontal, Theme.Space.sm)
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .refreshable { await onRefresh() }
 
             Button(action: onMore) {
@@ -206,6 +217,47 @@ struct DrawerView: View {
         }
         .foregroundStyle(Theme.Colors.text)
         .background(Theme.Colors.surface.ignoresSafeArea())
+    }
+}
+
+/// One chat in the list: title, how stale and how big it is, and on the right a pin mark and the unread count.
+private struct ChatRowLabel: View {
+    let chat: ChatSummary
+    let pinned: Bool
+    let unread: Bool
+    let unreadCount: Int
+
+    private var meta: String {
+        let age = chat.lastActive.map { ChatSection.shortAge($0, now: Date()) }
+        return [age, ChatSection.workSummary(chat)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(spacing: Theme.Space.sm) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(chat.displayTitle)
+                    .font(unread ? Theme.Fonts.body.weight(.semibold) : Theme.Fonts.body)
+                    .lineLimit(1)
+                Text(meta).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(1)
+            }
+            Spacer(minLength: Theme.Space.sm)
+            if unread {
+                Text(unreadCount > 0 ? String(unreadCount) : " ")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Theme.Colors.onAccent)
+                    .padding(.horizontal, 6)
+                    .frame(minWidth: 20, minHeight: 20)
+                    .background(Theme.Colors.accent, in: Capsule())
+                    .accessibilityLabel(unreadCount > 0 ? "\(unreadCount) unread" : "Unread")
+            }
+            if pinned {
+                Image(systemName: "pin.fill").font(.system(size: 12)).foregroundStyle(Theme.Colors.textSecondary)
+                    .accessibilityLabel("Pinned")
+            }
+        }
+        .padding(.horizontal, Theme.Space.md)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
     }
 }
 
