@@ -65,6 +65,9 @@ struct MessageRow: Codable, Identifiable, Hashable {
 struct MessagePage: Codable {
     let messages: [MessageRow]
     let hasMore: Bool?
+    /// Cursor for the page before this one. Row ids are NOT in order (some rows carry time-based ids), so the
+    /// server's cursor is the only safe way to page.
+    let firstId: Int?
     /// The agent is in the middle of a turn in this chat right now.
     let turnActive: Bool?
 }

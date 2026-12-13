@@ -61,7 +61,10 @@ struct TranscriptList: UIViewRepresentable {
             }
         }
 
-        func apply(_ new: [TranscriptItem]) {
+        func apply(_ incoming: [TranscriptItem]) {
+            // The list refuses duplicate identifiers by crashing; whatever the data, never hand it any.
+            var seen = Set<Int>()
+            let new = incoming.filter { seen.insert($0.id).inserted }
             guard let view, let dataSource, new != items else { return }
             let old = items
             let wasEmpty = old.isEmpty

@@ -31,6 +31,7 @@ final class TranscriptStore {
     private(set) var error: String?
     private(set) var loadedOnce = false
     private var rows: [MessageRow] = []
+    private var olderCursor: Int?
     static let pageSize = 100
 
     // Live turn, not yet in the saved rows.
@@ -45,8 +46,8 @@ final class TranscriptStore {
     init(chatID: String) {
         self.chatID = chatID
         if let cached = DiskCache.load([MessageRow].self, key: DiskCache.chatKey(chatID)) {
-            rows = cached
-            items = TranscriptItem.fold(cached)
+            rows = Self.unique(cached)
+            items = TranscriptItem.fold(rows)
             hasMore = true
         }
     }
@@ -54,11 +55,7 @@ final class TranscriptStore {
     func refresh(api: ParleyAPI) async {
         do {
             let page = try await api.messages(chat: chatID, limit: Self.pageSize)
-            // Keep any older pages already loaded; replace everything from the page's first row onward.
-            let firstNew = page.messages.first?.id ?? Int.max
-            let hadOlder = rows.contains { $0.id < firstNew }
-            rows = rows.filter { $0.id < firstNew } + page.messages
-            if !hadOlder { hasMore = page.hasMore ?? false }
+            merge(newest: page)
             if page.turnActive == true { working = true } else if liveReplies.isEmpty && liveTools.isEmpty { working = false }
             rebuild()
             error = nil
@@ -71,19 +68,40 @@ final class TranscriptStore {
     }
 
     func loadOlder(api: ParleyAPI) async {
-        guard hasMore, !loadingOlder, let first = rows.first?.id else { return }
+        guard hasMore, !loadingOlder, let first = olderCursor ?? rows.first?.id else { return }
         loadingOlder = true
         defer { loadingOlder = false }
         do {
             let page = try await api.messages(chat: chatID, before: first, limit: Self.pageSize)
             let known = Set(rows.map(\.id))
-            rows = page.messages.filter { !known.contains($0.id) } + rows
+            rows = Self.unique(page.messages.filter { !known.contains($0.id) }) + rows
+            olderCursor = page.firstId ?? page.messages.first?.id
             hasMore = (page.hasMore ?? false) && !page.messages.isEmpty
             rebuild()
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Put the newest page under whatever older pages are loaded. Rows are matched by id, never compared by id:
+    /// ids are not in order. If the page no longer overlaps what we hold (more than a page arrived meanwhile),
+    /// start again from the page alone rather than leave a hole in the middle.
+    private func merge(newest page: MessagePage) {
+        let fresh = Self.unique(page.messages)
+        let freshIDs = Set(fresh.map(\.id))
+        if let overlap = rows.firstIndex(where: { freshIDs.contains($0.id) }), overlap > 0 {
+            rows = Array(rows[..<overlap]) + fresh
+        } else {
+            rows = fresh
+            olderCursor = page.firstId ?? fresh.first?.id
+            hasMore = page.hasMore ?? false
+        }
+    }
+
+    private static func unique(_ rows: [MessageRow]) -> [MessageRow] {
+        var seen = Set<Int>()
+        return rows.filter { seen.insert($0.id).inserted }
     }
 
     /// Show the message at once, then hand it to the server. Returns false if it could not be sent (the bubble is
