@@ -124,6 +124,11 @@ struct ParleyAPI {
         return (voice, settings["stt_keyterms"] as? [String] ?? [])
     }
 
+    /// Full-text search across every chat, on the server (the same search the web app uses).
+    func search(_ query: String, limit: Int = 30) async throws -> SearchResults {
+        SearchResults.parse(try await call("GET", "search", query: [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: String(limit))]))
+    }
+
     // MARK: Chat list state
 
     /// Pinned chat ids, top first. Stored server-side as one synced setting holding a JSON array.

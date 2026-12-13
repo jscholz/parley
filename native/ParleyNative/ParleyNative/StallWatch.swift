@@ -35,7 +35,10 @@ final class StallWatch: NSObject {
             (UIApplication.willResignActiveNotification, "app inactive"), (UITextField.textDidBeginEditingNotification, "text field began editing"),
             (UITextView.textDidBeginEditingNotification, "text view began editing"),
         ] {
-            center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.mark(label) }
+            center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.mark(label)
+                if label == "app active" { self?.tick() }      // start counting afresh on return
+            }
         }
     }
 
@@ -57,6 +60,12 @@ final class StallWatch: NSObject {
     }
 
     private func check() {
+        // The screen does not refresh while the app is in the background or behind a system sheet; that is not a stall.
+        lock.lock()
+        let inactive = trail.last(where: { $0.1 == "app active" || $0.1 == "app inactive" })?.1 == "app inactive"
+        if inactive { lastTick = CACurrentMediaTime(); stalledSince = nil }
+        lock.unlock()
+        if inactive { return }
         lock.lock()
         let silent = CACurrentMediaTime() - lastTick
         let since = stalledSince
