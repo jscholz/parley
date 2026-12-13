@@ -27,7 +27,7 @@ struct ParleyAPI {
         return try await get(MessagePage.self, endpoint("sessions/\(segment)/messages", query: query))
     }
 
-    private func endpoint(_ path: String, query: [URLQueryItem]) -> URL {
+    func endpoint(_ path: String, query: [URLQueryItem]) -> URL {
         var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         let root = parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath
         parts.percentEncodedPath = root + "/api/parley/" + path

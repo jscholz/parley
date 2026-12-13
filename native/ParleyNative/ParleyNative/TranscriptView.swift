@@ -4,11 +4,14 @@ import SwiftUI
 struct TranscriptView: View {
     let api: ParleyAPI
     let chat: ChatSummary
+    let hub: LiveHub
     @State private var store: TranscriptStore
+    @Environment(\.scenePhase) private var scenePhase
 
-    init(api: ParleyAPI, chat: ChatSummary) {
+    init(api: ParleyAPI, chat: ChatSummary, hub: LiveHub) {
         self.api = api
         self.chat = chat
+        self.hub = hub
         _store = State(initialValue: TranscriptStore(chatID: chat.chatID))
     }
 
@@ -30,7 +33,15 @@ struct TranscriptView: View {
                 }
             }
         }
-        .task { await store.refresh(api: api) }
+        .task {
+            hub.listen(chat: chat.chatID) { [store, api] event in store.receive(event, api: api) }
+            await store.refresh(api: api)
+        }
+        .onDisappear { hub.stopListening(chat: chat.chatID) }
+        .onChange(of: scenePhase) { _, phase in
+            // Back from the background: whatever happened meanwhile is in the saved rows.
+            if phase == .active { Task { await store.refresh(api: api) } }
+        }
     }
 }
 
@@ -55,6 +66,12 @@ struct TranscriptItemView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .tools(_, let names):
             ToolRunView(names: names)
+        case .working:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Working…").font(.footnote).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

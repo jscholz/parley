@@ -65,6 +65,8 @@ struct MessageRow: Codable, Identifiable, Hashable {
 struct MessagePage: Codable {
     let messages: [MessageRow]
     let hasMore: Bool?
+    /// The agent is in the middle of a turn in this chat right now.
+    let turnActive: Bool?
 }
 
 /// What the transcript draws: rows folded into user bubbles, assistant text and one line per run of tool activity.
@@ -72,10 +74,12 @@ enum TranscriptItem: Identifiable, Hashable {
     case user(id: Int, text: String, date: Date?)
     case assistant(id: Int, text: String)
     case tools(id: Int, names: [String])
+    /// The agent is working and has not produced the next piece yet.
+    case working(id: Int)
 
     var id: Int {
         switch self {
-        case .user(let id, _, _), .assistant(let id, _), .tools(let id, _): return id
+        case .user(let id, _, _), .assistant(let id, _), .tools(let id, _), .working(let id): return id
         }
     }
 
@@ -108,7 +112,36 @@ enum TranscriptItem: Identifiable, Hashable {
         return out
     }
 
-    private static func stripSpeakerPrefix(_ s: String) -> String {
-        s.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// What the user typed, without the notes hermes appends for the model when files are attached
+    /// (same rules as the web client's `stripAttachmentNotes`), plus a one-line mention of the attachments.
+    static func stripSpeakerPrefix(_ raw: String) -> String {
+        var text = raw
+        for pattern in [
+            #"\s*<\s*memory-context\s*>[\s\S]*?</\s*memory-context\s*>\s*"#,
+            #"(?m)^\[PDF attached: [^\n]*\](?:\n[\s\S]*?)?\n\[end of PDF: [^\n]*\]$"#,
+            #"(?m)^\[File attached: [^\n]*\](?:\n[\s\S]*?)?\n\[end of file: [^\n]*\]$"#,
+            #"(?m)^\[Audio attached: [^\n]*\](?:\n[\s\S]*?)?\n\[end of audio: [^\n]*\]$"#,
+        ] {
+            text = text.replacingOccurrences(of: pattern, with: "\n\n", options: [.regularExpression, .caseInsensitive])
+        }
+        var attachments = raw.components(separatedBy: "[PDF attached: ").count - 1
+            + raw.components(separatedBy: "[File attached: ").count - 1
+            + raw.components(separatedBy: "[Audio attached: ").count - 1
+        let noteLine = #"^\[(?:Image attached(?: at)?: [^\]\n]*|screenshot|\d+ (?:images?|pages?|files?|attachments?)|image content removed[^\]\n]*)\]$"#
+        var kept: [String] = []
+        for line in text.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.range(of: noteLine, options: [.regularExpression, .caseInsensitive]) != nil {
+                if trimmed.lowercased().hasPrefix("[image attached") { attachments += 1 }
+                continue
+            }
+            kept.append(line)
+        }
+        text = kept.joined(separator: "\n")
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard attachments > 0 else { return text }
+        let note = attachments == 1 ? "📎 1 attachment" : "📎 \(attachments) attachments"
+        return text.isEmpty ? note : text + "\n" + note
     }
 }
