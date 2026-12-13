@@ -1,82 +1,49 @@
 import SwiftUI
 
-/// The app's frame: one chat on screen (a new one by default), the chat list in a drawer that slides in from the
-/// left, and everything that is not chat behind "More".
+/// Where the app can be: the chat list is the root, and one chat is pushed on top of it.
+enum ChatRoute: Hashable {
+    case saved(ChatSummary)
+    /// A chat that has not been sent to yet, with its client-minted id.
+    case fresh(String)
+
+    var chatID: String {
+        switch self {
+        case .saved(let chat): return chat.chatID
+        case .fresh(let id): return id
+        }
+    }
+}
+
+/// The app's frame: the chat list is a full page, a chat slides in over it, and swiping from the left edge goes
+/// back. The app opens on a new chat (the list is one swipe behind it), so a quick question needs no navigation.
+/// Everything that is not chat sits behind "More".
 struct AppShell: View {
     let api: ParleyAPI
     @State private var chats = ChatListStore()
     @State private var hub = LiveHub()
-    /// The saved chat on screen; nil while the screen shows a chat that has not been sent to yet.
-    @State private var current: ChatSummary?
-    @State private var freshChatID = AppShell.mintChatID()
-    @State private var drawerOpen = UserDefaults.standard.bool(forKey: "drawer")
-    @State private var drag: CGFloat = 0
+    @State private var path: [ChatRoute] = UserDefaults.standard.bool(forKey: "drawer") ? [] : [.fresh(AppShell.mintChatID())]
     @State private var showMore = UserDefaults.standard.bool(forKey: "more")
     @AppStorage("agentLabel") private var agentLabel = "Parley"
 
-    private var activeChatID: String { current?.chatID ?? freshChatID }
-
     var body: some View {
-        GeometryReader { geo in
-            let width = min(geo.size.width * 0.86, 360)
-            let progress = max(0, min(1, ((drawerOpen ? width : 0) + drag) / width))
-            ZStack(alignment: .leading) {
-                NavigationStack {
-                    ChatScreen(api: api, hub: hub, chatID: activeChatID, isNew: current == nil, agentLabel: agentLabel, chats: chats) { firstText in
-                        // The first message turns the blank screen into a real chat.
-                        current = ChatSummary(chatID: freshChatID, source: "parley", title: nil, messageCount: 1,
-                                              lastActiveAt: nil, firstUserMessage: firstText)
+        NavigationStack(path: $path) {
+            ChatListPage(chats: chats.chats, pinned: chats.pinned, unread: chats.unread, unreadCounts: chats.unreadCounts, agentLabel: agentLabel,
+                         onTogglePin: { chat in Task { await chats.togglePin(chat.chatID, api: api) } },
+                         onMarkUnread: { chat in Task { await chats.markUnread(chat.chatID, api: api) } },
+                         onSelect: { chat in open(.saved(chat)) },
+                         onNew: { open(.fresh(AppShell.mintChatID())) },
+                         onMore: { showMore = true },
+                         onRefresh: { await chats.refresh(api: api) })
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: ChatRoute.self) { route in
+                    ChatScreen(api: api, hub: hub, route: route, agentLabel: agentLabel, chats: chats) {
+                        // "New chat" from inside a chat replaces it, so back still lands on the list.
+                        path = [.fresh(AppShell.mintChatID())]
                     }
-                    .id(activeChatID)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("Chats", systemImage: "line.3.horizontal") { setDrawer(true) }
-                        }
-                        ToolbarItem(placement: .principal) {
-                            Text(current?.displayTitle ?? "").font(Theme.Fonts.small.weight(.semibold)).lineLimit(1)
-                        }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("New chat", systemImage: "square.and.pencil") { startNewChat() }
-                                .disabled(current == nil)
-                        }
-                    }
+                    .id(route.chatID)
                 }
-                .tint(Theme.Colors.text)   // bar icons are neutral; green is kept for send, links and selection
-
-                Color.black.opacity(0.45 * progress)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(progress > 0.01)
-                    .onTapGesture { setDrawer(false) }
-
-                DrawerView(chats: chats.chats, pinned: chats.pinned, unread: chats.unread, unreadCounts: chats.unreadCounts, selected: current?.chatID, agentLabel: agentLabel,
-                           onTogglePin: { chat in Task { await chats.togglePin(chat.chatID, api: api) } },
-                           onMarkUnread: { chat in Task { await chats.markUnread(chat.chatID, api: api) } },
-                           onSelect: { chat in current = chat; setDrawer(false) },
-                           onNew: { startNewChat(); setDrawer(false) },
-                           onMore: { showMore = true },
-                           onRefresh: { await chats.refresh(api: api) })
-                    .frame(width: width)
-                    .offset(x: (progress - 1) * width)
-            }
-            // Swipe right anywhere to open the chat list, left to close it. Mostly-vertical drags are left to scrolling.
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 20)
-                    .onChanged { value in
-                        guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
-                        drag = drawerOpen ? min(0, value.translation.width) : max(0, value.translation.width)
-                    }
-                    .onEnded { value in
-                        let moved = drag
-                        let fling = value.predictedEndTranslation.width
-                        withAnimation(.snappy(duration: 0.25)) {
-                            if drawerOpen { if moved < -60 || fling < -200 { drawerOpen = false } }
-                            else if moved > 60 || (moved > 0 && fling > 200) { drawerOpen = true }
-                            drag = 0
-                        }
-                    }
-            )
         }
+        .tint(Theme.Colors.text)   // bar icons are neutral; green is kept for send, links and selection
         .background(Theme.Colors.bg)
         .sheet(isPresented: $showMore) { MoreSheet() }
         .task {
@@ -84,20 +51,16 @@ struct AppShell: View {
             if let label = await api.agentLabel() { agentLabel = label }
             await chats.refresh(api: api)
             // Test hook: `-openChat <n>` on launch opens the n-th chat, so a build can be checked without taps.
-            if let n = Int(UserDefaults.standard.string(forKey: "openChat") ?? ""), current == nil, chats.chats.indices.contains(n) {
-                current = chats.chats[n]
+            if let n = Int(UserDefaults.standard.string(forKey: "openChat") ?? ""), chats.chats.indices.contains(n),
+               !UserDefaults.standard.bool(forKey: "drawer") {
+                path = [.saved(chats.chats[n])]
             }
         }
     }
 
-    private func setDrawer(_ open: Bool) {
+    private func open(_ route: ChatRoute) {
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-        withAnimation(.snappy(duration: 0.25)) { drawerOpen = open }
-    }
-
-    private func startNewChat() {
-        current = nil
-        freshChatID = AppShell.mintChatID()
+        path = [route]
     }
 
     /// Chat ids are minted by the client, in the same form the web app uses.
@@ -105,12 +68,11 @@ struct AppShell: View {
 }
 
 /// The chat list, newest activity first.
-struct DrawerView: View {
+struct ChatListPage: View {
     let chats: [ChatSummary]
     var pinned: [String] = []
     var unread: Set<String> = []
     var unreadCounts: [String: Int] = [:]
-    let selected: String?
     let agentLabel: String
     var onTogglePin: (ChatSummary) -> Void = { _ in }
     var onMarkUnread: (ChatSummary) -> Void = { _ in }
@@ -169,10 +131,7 @@ struct DrawerView: View {
                             .buttonStyle(.plain)
                             .listRowInsets(EdgeInsets(top: 2, leading: Theme.Space.sm, bottom: 2, trailing: Theme.Space.sm))
                             .listRowSeparator(.hidden)
-                            .listRowBackground(
-                                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                                    .fill(chat.chatID == selected ? Theme.Colors.surfaceRaised : .clear)
-                                    .padding(.horizontal, Theme.Space.sm))
+                            .listRowBackground(Color.clear)
                             // Swipe right to pin, left to mark unread; long-press offers the same.
                             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                 Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") { onTogglePin(chat) }
@@ -216,7 +175,7 @@ struct DrawerView: View {
             .buttonStyle(.plain)
         }
         .foregroundStyle(Theme.Colors.text)
-        .background(Theme.Colors.surface.ignoresSafeArea())
+        .background(Theme.Colors.bg.ignoresSafeArea())
     }
 }
 
