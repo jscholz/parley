@@ -28,7 +28,8 @@ struct AppShell: View {
     @State private var infoFor: ChatSummary?
     @State private var showPins = false
     /// The screen "More" opens on, when it is opened for one in particular.
-    @State private var moreStart: MoreSheet.Screen?
+    /// Test hook: `-more YES -moreScreen tasks` opens More on one screen.
+    @State private var moreStart: MoreSheet.Screen? = MoreSheet.Screen(rawValue: UserDefaults.standard.string(forKey: "moreScreen") ?? "")
     @State private var attention = AttentionCenter()
     @State private var docs = DocShelfStore(device: ChatListStore.deviceID)
     @State private var showAttention = false
@@ -670,7 +671,7 @@ private struct ChatInfoSheet: View {
 /// Everything that is not chat. Each row is one optional feature; a feature the server does not offer is simply
 /// not listed (the server says which it has).
 struct MoreSheet: View {
-    enum Screen: Hashable { case meetings, documents, activity }
+    enum Screen: String, Hashable { case meetings, documents, activity, tasks, usage, skills, settings }
 
     let api: ParleyAPI
     let docs: DocShelfStore
@@ -697,17 +698,17 @@ struct MoreSheet: View {
                 }
                 Section {
                     if features.isEmpty || features.contains("jobs") {
-                        NavigationLink { TasksScreen(api: api) } label: { Label("Tasks", systemImage: "clock.arrow.2.circlepath") }
+                        NavigationLink(value: Screen.tasks) { Label("Tasks", systemImage: "clock.arrow.2.circlepath") }
                     }
                     if features.isEmpty || features.contains("usage") {
-                        NavigationLink { UsageScreen(api: api) } label: { Label("Usage", systemImage: "chart.bar") }
+                        NavigationLink(value: Screen.usage) { Label("Usage", systemImage: "chart.bar") }
                     }
                     if features.isEmpty || features.contains("skills") {
-                        NavigationLink { SkillsScreen(api: api) } label: { Label("Skills", systemImage: "square.stack.3d.up") }
+                        NavigationLink(value: Screen.skills) { Label("Skills", systemImage: "square.stack.3d.up") }
                     }
                 }
                 Section {
-                    NavigationLink { SettingsScreen(api: api) } label: { Label("Settings", systemImage: "gearshape") }
+                    NavigationLink(value: Screen.settings) { Label("Settings", systemImage: "gearshape") }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -720,6 +721,10 @@ struct MoreSheet: View {
                 case .meetings: MeetingsScreen(api: api, openChat: openChat)
                 case .documents: DocumentsScreen(store: docs, api: api)
                 case .activity: ActivityScreen(api: api, chatTitle: chatTitle, openChat: openChat)
+                case .tasks: TasksScreen(api: api)
+                case .usage: UsageScreen(api: api)
+                case .skills: SkillsScreen(api: api)
+                case .settings: SettingsScreen(api: api)
                 }
             }
         }
@@ -728,5 +733,4 @@ struct MoreSheet: View {
         .onAppear { if let startAt { path = [startAt] } }
         .task { features = await api.features() }
     }
-}
 }
