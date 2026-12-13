@@ -244,6 +244,20 @@ struct HealthItem: Codable, Identifiable, Hashable {
     let worst: String?
     let report: String?
     let integration: Integration?
+
+    /// One line of a health report: "OK   backup_growth — local repo 8.57 GB, +46 MB since the previous run".
+    struct Check: Hashable { let status: String; let name: String; let detail: String }
+
+    /// The report's checks whose name starts with `prefix`, in order.
+    func checks(prefix: String) -> [Check] {
+        (report ?? "").split(separator: "\n").compactMap { line in
+            let words = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+            guard words.count == 2, ["OK", "WARN", "FAIL"].contains(String(words[0])) else { return nil }
+            let rest = words[1].trimmingCharacters(in: .whitespaces)
+            guard rest.hasPrefix(prefix), let dash = rest.range(of: " — ") else { return nil }
+            return Check(status: String(words[0]), name: String(rest[..<dash.lowerBound]), detail: String(rest[dash.upperBound...]))
+        }
+    }
 }
 
 /// What the Parley data folder holds (`GET /api/parley/storage`).

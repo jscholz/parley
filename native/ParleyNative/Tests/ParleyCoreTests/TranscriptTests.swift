@@ -483,6 +483,17 @@ final class InsightsTests: XCTestCase {
     }
 }
 
+final class HealthChecksTests: XCTestCase {
+    func testBackupLinesAreReadOutOfTheReport() throws {
+        let json = #"{"id":"hermes","name":"hermes health","worst":"WARN","report":"⚠️ hermes health — galatea\nWARN prompt_head — 21872 head tokens\nOK   backup_age — last run 5h ago ok=True\nOK   backup_growth — local repo 8.57 GB, +46 MB since the previous run\nnot a check line"}"#
+        let item = try JSONDecoder().decode(HealthItem.self, from: Data(json.utf8))
+        let checks = item.checks(prefix: "backup_")
+        XCTAssertEqual(checks.map(\.name), ["backup_age", "backup_growth"])
+        XCTAssertEqual(checks.last?.detail, "local repo 8.57 GB, +46 MB since the previous run")
+        XCTAssertEqual(item.checks(prefix: "prompt").first?.status, "WARN")
+    }
+}
+
 final class MeetingLedgerTests: XCTestCase {
     private func entry(registered: Bool = false, activated: Bool = false, stop: Bool = false) -> LedgerEntry {
         LedgerEntry(id: "cap_1_abcdef", title: "T", linkedChat: "parley:x", mintedSession: true, createdAt: 1,
