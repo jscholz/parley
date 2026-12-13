@@ -99,6 +99,15 @@ export function isTextMime(mime: string | undefined | null): boolean {
   const m = (mime || '').split(';')[0].trim().toLowerCase();
   return m.startsWith('text/') || TEXT_APP_MIMES.has(m);
 }
+/** Anything that is not an image, video, PDF, text or audio file: a zip,
+ *  a spreadsheet, a binary (2026-12-13). The plugin keeps a durable copy
+ *  and hermes tells the agent where it is saved ("The user sent a
+ *  document: … It is saved at: …"); nothing is shown to the model, so no
+ *  model capability is needed. */
+export function isOtherFileMime(mime: string | undefined | null): boolean {
+  const m = String(mime || '').split(';')[0].trim().toLowerCase();
+  return !(m.startsWith('image/') || m.startsWith('video/') || m === 'application/pdf' || isTextMime(m) || isAudioMime(m));
+}
 /** The MIME we send for a text-like file, or null when it is not one. */
 export function textMimeFor(file: { type: string; name: string }): string | null {
   const m = (file.type || '').split(';')[0].trim().toLowerCase();
@@ -217,7 +226,7 @@ export function hasPending() { return pending.length > 0; }
 export function toSendPayload() {
   const items = pending.slice();
   return Promise.all(items.map(async (a) => {
-    const type = a.mimeType?.startsWith('video/') ? 'video' : isTextMime(a.mimeType) ? 'file' : isAudioMime(a.mimeType) ? 'audio' : 'image';
+    const type = a.mimeType?.startsWith('video/') ? 'video' : (isTextMime(a.mimeType) || isOtherFileMime(a.mimeType)) ? 'file' : isAudioMime(a.mimeType) ? 'audio' : 'image';
     const base = { type, mimeType: a.mimeType, fileName: a.fileName };
     if (a.size > UPLOAD_THRESHOLD) {
       const uploadId = await uploadLarge(a.file);
@@ -277,10 +286,9 @@ export async function add(file) {
   const isImage = !isText && !isAudio && file.type.startsWith('image/');
   const isVideo = !isText && !isAudio && file.type.startsWith('video/');
   const isPdf = !isText && !isAudio && file.type === 'application/pdf';
-  if (!isImage && !isVideo && !isPdf && !isText && !isAudio) {
-    rejectAttachment('Only image, video, PDF, text, and audio attachments are supported');
-    return;
-  }
+  // Everything else is sent as a plain file for the agent to open with
+  // its tools (2026-12-13; was rejected before).
+  const isOther = !isImage && !isVideo && !isPdf && !isText && !isAudio;
   if (isAudio && file.size > AUDIO_MAX_BYTES) {
     rejectAttachment(`Audio too large — ${(file.size / 1_000_000).toFixed(1)}MB exceeds the ${AUDIO_MAX_BYTES / 1_000_000}MB limit for audio`);
     return;
@@ -303,9 +311,10 @@ export async function add(file) {
   }
   try {
     if (isImage) file = await maybeDownscaleImage(file);
-    const kindLabel = isVideo ? 'video' : (isPdf ? 'document' : isText ? 'file' : isAudio ? 'audio' : 'image');
+    const kindLabel = isVideo ? 'video' : (isPdf ? 'document' : (isText || isOther) ? 'file' : isAudio ? 'audio' : 'image');
     const ext = isPdf
       ? 'pdf'
+      : isOther ? (file.name.includes('.') ? file.name.split('.').pop()! : 'bin')
       : (isText || isAudio) ? (file.name.split('.').pop() || (isAudio ? 'ogg' : 'txt'))
         : (file.type.split('/')[1] || (isVideo ? 'mp4' : 'jpg')).split(';')[0];
     // Large files skip base64 — reading a 57 MB PDF into a data URL
@@ -320,7 +329,7 @@ export async function add(file) {
       file,
       dataUrl,
       previewUrl,
-      mimeType: textMime || audioMime || file.type,
+      mimeType: textMime || audioMime || file.type || (isOther ? 'application/octet-stream' : ''),
       fileName: file.name || `${kindLabel}-${Date.now()}.${ext}`,
       size: file.size,
     });
@@ -380,13 +389,13 @@ function renderChips() {
       placeholder.textContent = '♪ ' + ((String(att.fileName || '').split('.').pop() || 'audio').toUpperCase().slice(0, 4));
       chip.appendChild(placeholder);
       chip.classList.add('chip-pdf', 'chip-audio');
-    } else if (isTextMime(att.mimeType)) {
-      // Text file: the extension is the glyph (MD / TXT / JSON …).
+    } else if (isTextMime(att.mimeType) || isOtherFileMime(att.mimeType)) {
+      // Text or any other file: the extension is the glyph (MD / ZIP …).
       const placeholder = document.createElement('div');
       placeholder.className = 'chip-pdf-label chip-file-label';
       placeholder.title = att.fileName;
       const ext = String(att.fileName || '').split('.').pop() || 'txt';
-      placeholder.textContent = ext.length <= 4 ? ext.toUpperCase() : 'TXT';
+      placeholder.textContent = ext.length <= 4 ? ext.toUpperCase() : (isTextMime(att.mimeType) ? 'TXT' : 'FILE');
       chip.appendChild(placeholder);
       chip.classList.add('chip-pdf', 'chip-file');
     } else {
@@ -428,7 +437,7 @@ export function updateModelGate() {
   const canImage = modelCaps.canAttachFiles();
   const canPdf = modelCaps.canAttachPdf();
   // Text attachments need no model capability — they ride in the turn's text.
-  const keep = (a) => ((isTextMime(a.mimeType) || isAudioMime(a.mimeType)) ? true : a.mimeType === 'application/pdf' ? canPdf : canImage);
+  const keep = (a) => ((isTextMime(a.mimeType) || isAudioMime(a.mimeType) || isOtherFileMime(a.mimeType)) ? true : a.mimeType === 'application/pdf' ? canPdf : canImage);
   const kept = pending.filter(keep);
   if (kept.length === pending.length) return;
   const dropped = pending.length - kept.length;
