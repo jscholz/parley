@@ -30,6 +30,7 @@ struct AppShell: View {
     /// A pinned message to scroll to once its chat is on screen.
     @State private var jumpKey: String?
     @AppStorage("agentLabel") private var agentLabel = "Parley"
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -76,6 +77,20 @@ struct AppShell: View {
         .tint(Theme.Colors.text)   // bar icons are neutral; green is kept for send, links and selection
         .background(Theme.Colors.bg)
         .sheet(isPresented: $showMore) { MoreSheet() }
+        // A tapped notification opens its chat.
+        .onChange(of: PushRouter.shared.openChatID) { _, chatID in
+            guard let chatID else { return }
+            PushRouter.shared.openChatID = nil
+            let chat = chats.chats.first { $0.chatID == chatID }
+                ?? ChatSummary(chatID: chatID, source: "parley", title: nil, messageCount: nil, lastActiveAt: nil, firstUserMessage: nil)
+            showPins = false
+            showMore = false
+            path = [.saved(chat)]
+        }
+        .onChange(of: path) { _, new in PushRouter.shared.visibleChatID = new.last?.chatID }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await chats.refresh(api: api) } }
+        }
         .sheet(isPresented: $showPins) {
             PinsSheet(pins: chats.allPins, currentChat: path.last?.chatID,
                       title: { id in chats.chats.first { $0.chatID == id }?.displayTitle ?? "Another chat" },
@@ -108,6 +123,7 @@ struct AppShell: View {
             hub.start(api: api) { [chats, api] in Task { await chats.refresh(api: api) } }
             if let label = await api.agentLabel() { agentLabel = label }
             await audio.loadSettings(api: api)
+            await PushRouter.shared.enable()
             await chats.refresh(api: api)
             // Test hook: `-openChat <n>` on launch opens the n-th chat, so a build can be checked without taps.
             if let n = Int(UserDefaults.standard.string(forKey: "openChat") ?? ""), chats.chats.indices.contains(n),
@@ -545,6 +561,12 @@ struct MoreSheet: View {
                             Text("Soon").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                         }
                         .foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                }
+                Section("Notifications") {
+                    LabeledContent("Push", value: PushRouter.shared.status)
+                    if PushRouter.shared.status != "On" {
+                        Button("Turn on") { Task { await PushRouter.shared.enable() } }
                     }
                 }
                 Section("Server") {

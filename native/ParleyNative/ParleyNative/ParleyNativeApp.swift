@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct ParleyNativeApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     init() { StallWatch.shared.start() }
 
     var body: some Scene {
