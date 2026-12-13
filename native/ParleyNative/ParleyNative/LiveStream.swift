@@ -1,0 +1,116 @@
+import Foundation
+import Observation
+
+/// One event from the proxy's persistent stream (`GET /api/parley/stream`). Only the fields the spike reads.
+struct Envelope: Decodable {
+    let type: String
+    let chatID: String?
+    let messageID: String?
+    let text: String?
+    let toolName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case type, text
+        case chatID = "chat_id"
+        case messageID = "message_id"
+        case toolName = "tool_name"
+    }
+}
+
+enum LiveEvent {
+    case envelope(Envelope)
+    /// The connection was re-established and the server could not replay everything missed: refetch what is on screen.
+    case gap
+}
+
+/// Reads the server-sent-event stream and reconnects for as long as the task lives.
+struct LiveStream {
+    let api: ParleyAPI
+
+    func events() -> AsyncStream<LiveEvent> {
+        AsyncStream { continuation in
+            let task = Task {
+                let config = URLSessionConfiguration.default
+                config.timeoutIntervalForRequest = 90      // the server sends a keep-alive comment well inside this
+                config.timeoutIntervalForResource = .infinity
+                let session = URLSession(configuration: config)
+                var cursor: Int?
+                var failures = 0
+                while !Task.isCancelled {
+                    do {
+                        // First connection: only what happens from now on. Afterwards: resume from the last event seen.
+                        let query = cursor.map { [URLQueryItem(name: "last_event_id", value: String($0))] }
+                            ?? [URLQueryItem(name: "live_only", value: "1")]
+                        var request = URLRequest(url: api.endpoint("stream", query: query))
+                        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                        let (bytes, response) = try await session.bytes(for: request)
+                        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                        if failures > 0 { continuation.yield(.gap) }
+                        failures = 0
+                        var pendingID: Int?
+                        var eventName = ""
+                        // Every frame is `id:` (optional), `event:`, then one `data:` line of JSON, so the data line
+                        // completes the frame; blank separator lines are not needed (and `lines` drops them).
+                        for try await line in bytes.lines {
+                            if line.hasPrefix("id:") {
+                                pendingID = Int(line.dropFirst(3).trimmingCharacters(in: .whitespaces))
+                            } else if line.hasPrefix("event:") {
+                                eventName = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                            } else if line.hasPrefix("data:") {
+                                let data = Data(line.dropFirst(5).utf8)
+                                if eventName == "replay_gap" {
+                                    continuation.yield(.gap)
+                                } else if let envelope = try? JSONDecoder().decode(Envelope.self, from: data) {
+                                    continuation.yield(.envelope(envelope))
+                                }
+                                if let id = pendingID { cursor = id }
+                                pendingID = nil
+                                eventName = ""
+                            }
+                        }
+                    } catch is CancellationError {
+                        break
+                    } catch {
+                        failures += 1
+                    }
+                    if cursor == nil { failures = max(failures, 1) }   // nothing to resume from: whatever was missed, refetch
+                    try? await Task.sleep(for: .seconds(min(1 << min(failures, 3), 8)))
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
+/// The app's one stream connection, fanned out to whichever transcripts are open.
+@MainActor @Observable
+final class LiveHub {
+    private var listeners: [String: (LiveEvent) -> Void] = [:]
+    private var onAnyActivity: (() -> Void)?
+    private var task: Task<Void, Never>?
+
+    func start(api: ParleyAPI, onActivity: @escaping () -> Void) {
+        onAnyActivity = onActivity
+        guard task == nil else { return }
+        task = Task { [weak self] in
+            for await event in LiveStream(api: api).events() {
+                self?.dispatch(event)
+            }
+        }
+    }
+
+    func listen(chat: String, _ handler: @escaping (LiveEvent) -> Void) { listeners[chat] = handler }
+    func stopListening(chat: String) { listeners[chat] = nil }
+
+    private func dispatch(_ event: LiveEvent) {
+        switch event {
+        case .gap:
+            listeners.values.forEach { $0(.gap) }
+            onAnyActivity?()
+        case .envelope(let envelope):
+            if let chat = envelope.chatID { listeners[chat]?(event) }
+            if ["reply_final", "user_message", "turn_end", "session_changed"].contains(envelope.type) { onAnyActivity?() }
+        }
+    }
+}
