@@ -111,6 +111,9 @@ final class TranscriptActions {
     let markUnreadFrom: (Date?) -> Void
     /// Show what a run of tool steps did.
     var showTools: ([ToolStep]) -> Void = { _ in }
+    /// Read a reply aloud, or stop reading it.
+    var togglePlay: (Message) -> Void = { _ in }
+    var audio: AudioServices?
 
     init(api: ParleyAPI, store: TranscriptStore, markUnreadFrom: @escaping (Date?) -> Void) {
         self.api = api

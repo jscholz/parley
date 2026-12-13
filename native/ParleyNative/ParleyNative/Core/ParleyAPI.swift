@@ -41,7 +41,7 @@ struct ParleyAPI {
     static let inlineLimit = 5 * 1024 * 1024
 
     /// Hand one user message to the agent. The server answers as soon as it is queued; the reply arrives on the stream.
-    func send(chat: String, text: String, messageID: String, attachments: [OutgoingAttachment] = []) async throws {
+    func send(chat: String, text: String, messageID: String, attachments: [OutgoingAttachment] = [], voice: Bool = false) async throws {
         var items: [[String: Any]] = []
         for file in attachments {
             var item: [String: Any] = ["type": file.kind, "mimeType": file.mimeType, "fileName": file.fileName]
@@ -54,6 +54,7 @@ struct ParleyAPI {
         }
         var body: [String: Any] = ["chat_id": chat, "text": text, "user_message_id": messageID]
         if !items.isEmpty { body["attachments"] = items }
+        if voice { body["voice"] = true }      // "this text was dictated": the agent reads speech-to-text slips charitably
         _ = try await call("POST", "messages", json: body, timeout: 120)
     }
 
@@ -68,6 +69,59 @@ struct ParleyAPI {
             throw APIError.badStatus(0)
         }
         return id
+    }
+
+    // MARK: Audio
+
+    enum AudioError: LocalizedError {
+        case transcription(String)
+        var errorDescription: String? {
+            switch self { case .transcription(let reason): return reason }
+        }
+    }
+
+    private func rootEndpoint(_ path: String, query: [URLQueryItem] = []) -> URL {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        let root = parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath
+        parts.percentEncodedPath = root + "/" + path
+        parts.queryItems = query.isEmpty ? nil : query
+        return parts.url!
+    }
+
+    /// A recorded clip → its words. The body is the raw audio; `keyterms` are names worth getting right.
+    func transcribe(_ audio: Data, mimeType: String, keyterms: [String] = []) async throws -> String {
+        var request = URLRequest(url: rootEndpoint("transcribe", query: keyterms.prefix(60).map { URLQueryItem(name: "keyterms", value: $0) }))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 130
+        request.setValue(mimeType, forHTTPHeaderField: "Content-Type")
+        let (data, _) = try await session.upload(for: request, from: audio)
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard object?["ok"] as? Bool == true, let transcript = object?["transcript"] as? String else {
+            throw AudioError.transcription(object?["error"] as? String ?? "The server could not transcribe the recording.")
+        }
+        return transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Text (at most 2,000 characters) → MP3 audio in the given voice.
+    func speech(for text: String, voice: String) async throws -> Data {
+        var request = URLRequest(url: rootEndpoint("tts"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "model": voice])
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw APIError.badStatus(http.statusCode) }
+        return data
+    }
+
+    /// The synced settings audio needs: the reading voice and the vocabulary hints for transcription.
+    func audioSettings() async -> (voice: String, keyterms: [String]) {
+        guard let data = try? await call("GET", "prefs"),
+              let settings = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["settings"] as? [String: Any] else {
+            return ("aura-2-thalia-en", [])
+        }
+        let voice = (settings["voice"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "aura-2-thalia-en"
+        return (voice, settings["stt_keyterms"] as? [String] ?? [])
     }
 
     // MARK: Chat list state

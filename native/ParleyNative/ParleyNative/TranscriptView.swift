@@ -10,6 +10,7 @@ struct ChatScreen: View {
     let isNew: Bool
     let agentLabel: String
     let chats: ChatListStore
+    let audio: AudioServices
     @Binding var jumpKey: String?
     let onShowPins: () -> Void
     let onNewChat: () -> Void
@@ -22,8 +23,9 @@ struct ChatScreen: View {
     @State private var title: String
     @Environment(\.scenePhase) private var scenePhase
 
-    init(api: ParleyAPI, hub: LiveHub, route: ChatRoute, agentLabel: String, chats: ChatListStore, jumpKey: Binding<String?>,
-         onShowPins: @escaping () -> Void, onNewChat: @escaping () -> Void) {
+    init(api: ParleyAPI, hub: LiveHub, route: ChatRoute, agentLabel: String, chats: ChatListStore, audio: AudioServices,
+         jumpKey: Binding<String?>, onShowPins: @escaping () -> Void, onNewChat: @escaping () -> Void) {
+        self.audio = audio
         _jumpKey = jumpKey
         self.onShowPins = onShowPins
         let chatID = route.chatID
@@ -69,9 +71,9 @@ struct ChatScreen: View {
                 }
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
             }
-            ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError) { text, files in
+            ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError, api: api, audio: audio) { text, files, voice in
                 if title.isEmpty { title = text.isEmpty ? "Attachment" : text }
-                return await store.send(text, attachments: files, api: api)
+                return await store.send(text, attachments: files, voice: voice, api: api)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
         }
@@ -97,6 +99,10 @@ struct ChatScreen: View {
         }
         .onAppear {
             actions.showTools = { toolSteps = $0 }
+            actions.audio = audio
+            actions.togglePlay = { [audio, api, agentLabel] message in
+                audio.player.toggle(message, api: api, voice: audio.voice, title: agentLabel)
+            }
             takeJump()
         }
         .onChange(of: store.items.count) { takeJump() }
@@ -124,6 +130,7 @@ struct ChatScreen: View {
             }
         }
         .onDisappear {
+            audio.dictation.cancel()
             hub.stopListening(chat: chatID)
             Task { await api.reportVisibility(visible: false, chat: nil) }
         }
@@ -289,6 +296,18 @@ private struct MessageActions: View {
                     }
                     .accessibilityLabel(pinned ? "Unpin" : "Pin")
                 }
+                if role == "assistant", let player = actions.audio?.player {
+                    let playing = player.playingID == message.id
+                    Button { actions.togglePlay(message) } label: {
+                        if playing && player.loading {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: playing ? "stop.fill" : "play").foregroundStyle(playing ? Theme.Colors.accent : Theme.Colors.textSecondary)
+                        }
+                    }
+                    .frame(width: 18)
+                    .accessibilityLabel(playing ? "Stop reading" : "Read aloud")
+                }
                 if role == "assistant", message.date != nil {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -443,7 +462,12 @@ private struct ComposerBar: View {
     let chatID: String
     let placeholder: String
     let error: String?
-    let send: (String, [OutgoingAttachment]) async -> Bool
+    let api: ParleyAPI
+    let audio: AudioServices
+    /// Text, files, and whether the text was dictated.
+    let send: (String, [OutgoingAttachment], Bool) async -> Bool
+    /// The draft holds words that came from dictation and have not been sent yet.
+    @State private var dictated = false
     /// The text and its undo buffer, kept per chat across launches.
     @State private var draft = ComposerDraft()
     private var text: String { draft.text }
@@ -462,6 +486,20 @@ private struct ComposerBar: View {
             if let error {
                 Text("Not sent: \(error)").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
             }
+            if let problem = audio.dictation.error {
+                Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
+            }
+            if audio.dictation.state != .idle {
+                RecordingBar(dictation: audio.dictation) {
+                    audio.dictation.cancel()
+                } insert: {
+                    Task { await takeDictation(sendNow: false) }
+                } sendNow: {
+                    Task { await takeDictation(sendNow: true) }
+                }
+                .frame(minHeight: 52)
+                .floatingGlass(cornerRadius: 26)
+            } else {
             VStack(alignment: .leading, spacing: 0) {
                 if !files.isEmpty {
                     AttachmentChips(files: files) { file in files.removeAll { $0.id == file.id } }
@@ -494,6 +532,11 @@ private struct ComposerBar: View {
                         }
                         Button { showCamera = true } label: { BareIcon(symbol: "camera") }
                             .accessibilityLabel("Camera")
+                        Button {
+                            audio.player.stop()
+                            Task { await audio.dictation.start() }
+                        } label: { BareIcon(symbol: "mic") }
+                            .accessibilityLabel("Dictate")
                     } else {
                         Button {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -502,17 +545,7 @@ private struct ComposerBar: View {
                             .accessibilityLabel("Clear")
                     }
                     Button {
-                        let outgoing = trimmed
-                        let outgoingFiles = files
-                        draft.text = ""
-                        files = []
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        Task {
-                            if await !send(outgoing, outgoingFiles), draft.text.isEmpty, files.isEmpty {
-                                draft.text = outgoing
-                                files = outgoingFiles
-                            }
-                        }
+                        submit()
                     } label: {
                         // The one filled control: grey until there is something to send, then the accent.
                         Image(systemName: "arrow.up.circle.fill")
@@ -530,6 +563,7 @@ private struct ComposerBar: View {
             .frame(minHeight: 52)
             .floatingGlass(cornerRadius: 26)
             .animation(.snappy(duration: 0.18), value: canSend)
+            }
         }
         .padding(.horizontal, Theme.Space.md)
         .padding(.top, Theme.Space.sm)
@@ -571,6 +605,66 @@ private struct ComposerBar: View {
 }
 
 /// A composer control: the glyph alone, with a comfortable touch area and no button plate.
+private extension ComposerBar {
+    func submit() {
+        let outgoing = trimmed
+        let outgoingFiles = files
+        let wasDictated = dictated
+        draft.text = ""
+        files = []
+        dictated = false
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Task {
+            if await !send(outgoing, outgoingFiles, wasDictated), draft.text.isEmpty, files.isEmpty {
+                draft.text = outgoing
+                files = outgoingFiles
+                dictated = wasDictated
+            }
+        }
+    }
+
+    /// Stop recording and put the words in the composer (after whatever is there), or send them straight away.
+    func takeDictation(sendNow: Bool) async {
+        guard let words = await audio.dictation.finish(api: api, keyterms: audio.keyterms) else { return }
+        let existing = draft.text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        draft.text = existing.isEmpty ? words : existing + " " + words
+        dictated = true
+        if sendNow { submit() }
+    }
+}
+
+/// The composer while dictating: discard, a timer with a level meter, then "put it in the composer" or "send it".
+private struct RecordingBar: View {
+    let dictation: Dictation
+    let cancel: () -> Void
+    let insert: () -> Void
+    let sendNow: () -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.Space.sm) {
+            if case .recording(let since) = dictation.state {
+                Button(action: cancel) { BareIcon(symbol: "trash") }.accessibilityLabel("Discard recording")
+                Circle().fill(Theme.Colors.danger).frame(width: 9, height: 9)
+                    .scaleEffect(0.8 + dictation.level * 0.9)
+                    .animation(.linear(duration: 0.08), value: dictation.level)
+                Text(since, style: .timer).font(Theme.Fonts.body.monospacedDigit()).foregroundStyle(Theme.Colors.text)
+                Spacer()
+                Button(action: insert) { BareIcon(symbol: "checkmark") }.accessibilityLabel("Stop and put the text in the composer")
+                Button(action: sendNow) {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).symbolRenderingMode(.palette)
+                        .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent).frame(width: 40, height: 44)
+                }
+                .accessibilityLabel("Stop and send")
+            } else {
+                ProgressView().padding(.leading, Theme.Space.md)
+                Text("Transcribing…").font(Theme.Fonts.body).foregroundStyle(Theme.Colors.textSecondary)
+                Spacer()
+            }
+        }
+        .padding(.horizontal, Theme.Space.sm)
+    }
+}
+
 private struct BareIcon: View {
     let symbol: String
 
