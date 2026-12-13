@@ -27,6 +27,16 @@ struct ParleyAPI {
         return try await get(MessagePage.self, endpoint("sessions/\(segment)/messages", query: query))
     }
 
+    /// The agent's display name, from the server's `/config`.
+    func agentLabel() async -> String? {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        let root = parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath
+        parts.percentEncodedPath = root + "/config"
+        guard let url = parts.url, let (data, _) = try? await session.data(from: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object["agentLabel"] as? String
+    }
+
     /// Hand one user message to the agent. The server answers as soon as it is queued; the reply arrives on the stream.
     func send(chat: String, text: String, messageID: String) async throws {
         var request = URLRequest(url: endpoint("messages", query: []))

@@ -3,7 +3,13 @@ import SwiftUI
 @main
 struct ParleyNativeApp: App {
     var body: some Scene {
-        WindowGroup { RootView() }
+        WindowGroup {
+            RootView()
+                .tint(Theme.Colors.accent)
+                // `-appearance dark|light` on launch pins the mode (used for screenshots).
+                .preferredColorScheme(
+                    ["dark": ColorScheme.dark, "light": ColorScheme.light][UserDefaults.standard.string(forKey: "appearance") ?? ""])
+        }
     }
 }
 
@@ -13,7 +19,7 @@ struct RootView: View {
 
     var body: some View {
         if let url = URL(string: serverURL), url.scheme != nil, url.host != nil {
-            ChatListView(api: ParleyAPI(base: url))
+            AppShell(api: ParleyAPI(base: url))
         } else {
             ServerSetupView()
         }

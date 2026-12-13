@@ -1,0 +1,35 @@
+/* Generated from design/tokens.json by scripts/gen-design-tokens.mjs. Do not edit. */
+:root {
+  --p-bg: #1b1b1a;
+  --p-surface: #242423;
+  --p-surface-raised: #2f2f2d;
+  --p-text: #ececea;
+  --p-text-secondary: #9c9b96;
+  --p-separator: #ffffff14;
+  --p-accent: #5dae78;
+  --p-on-accent: #0e1a12;
+  --p-danger: #d9695f;
+  --p-text-caption: 13px;
+  --p-text-small: 15px;
+  --p-text-body: 17px;
+  --p-text-title: 20px;
+  --p-text-display: 28px;
+  --p-space-xs: 4px;
+  --p-space-sm: 8px;
+  --p-space-md: 12px;
+  --p-space-lg: 16px;
+  --p-space-xl: 24px;
+  --p-radius-control: 12px;
+  --p-radius-bubble: 22px;
+}
+:root[data-theme="light"] {
+  --p-bg: #faf9f6;
+  --p-surface: #ffffff;
+  --p-surface-raised: #efede7;
+  --p-text: #1a1a18;
+  --p-text-secondary: #6a6862;
+  --p-separator: #00000014;
+  --p-accent: #2f7d4f;
+  --p-on-accent: #ffffff;
+  --p-danger: #b3413a;
+}

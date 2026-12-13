@@ -16,7 +16,7 @@ struct TranscriptList: UIViewRepresentable {
         config.showsSeparators = false
         config.backgroundColor = .clear
         let view = ResizeAwareCollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: config))
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = UIColor(Theme.Colors.bg)
         view.keyboardDismissMode = .interactive
         view.alwaysBounceVertical = true
         view.allowsSelection = false
@@ -52,8 +52,8 @@ struct TranscriptList: UIViewRepresentable {
             let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Int> { [weak self] cell, _, id in
                 guard let item = self?.byID[id] else { return }
                 cell.contentConfiguration = UIHostingConfiguration { TranscriptItemView(item: item) }
-                    .margins(.horizontal, 16)
-                    .margins(.vertical, 7)
+                    .margins(.horizontal, Theme.Space.lg)
+                    .margins(.vertical, 9)
                 cell.backgroundConfiguration = .clear()
             }
             dataSource = UICollectionViewDiffableDataSource<Int, Int>(collectionView: view) { view, indexPath, id in
