@@ -82,11 +82,10 @@ test('places that cannot read a CSS variable carry the dark background token', (
   assert.equal(manifest.theme_color.toLowerCase(), bg, 'manifest theme_color');
 });
 
-test('the CAP host picker loads the tokens and its fallbacks equal the dark tokens', () => {
-  const html = read('mobile/webdir/index.html');
-  assert.ok(html.includes('href="styles/tokens.generated.css"'), 'host picker links the tokens stylesheet');
-  const fallbacks = [...html.matchAll(/var\(--p-([a-z-]+),\s*(#[0-9a-fA-F]{6,8})\)/g)];
-  assert.ok(fallbacks.length >= 6, 'host picker aliases found');
-  const byKebab = Object.fromEntries(Object.entries<any>(tokens.color).map(([n, c]) => [kebab(n), c.dark.toLowerCase()]));
-  for (const [, name, hex] of fallbacks) assert.equal(hex.toLowerCase(), byKebab[name], `fallback for --p-${name}`);
+test('the iOS app\'s generated theme is current', () => {
+  const swift = read('mobile/ios/ParleyNative/Theme.generated.swift');
+  for (const [name, c] of Object.entries<any>(tokens.color)) {
+    const hex = (h: string) => '0x' + h.replace('#', '').toUpperCase().padEnd(8, 'F');
+    assert.ok(swift.includes(`static let ${name} = Color(light: ${hex(c.light)}, dark: ${hex(c.dark)})`), `Swift theme has ${name}`);
+  }
 });

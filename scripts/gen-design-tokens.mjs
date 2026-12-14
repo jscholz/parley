@@ -53,7 +53,7 @@ const writeIfDirExists = (rel, text) => {
   fs.writeFileSync(file, text);
   written.push(path.basename(rel));
 };
-writeIfDirExists('native/ParleyNative/ParleyNative/Theme.generated.swift', swift);
+writeIfDirExists('mobile/ios/ParleyNative/Theme.generated.swift', swift);
 
 const kebab = (s) => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
 const vars = (mode) => [
