@@ -329,6 +329,10 @@ async function pushDoc(id: string, opts?: { immediate?: boolean }): Promise<void
       capture_id: m.id,
       // Meeting length without loading audio (field 2026-09-19).
       duration_ms: captureDurationMs(m),
+      // Transcript card (docs/ARTIFACTS.md): still being written, and
+      // when the meeting began — where its card sits in the chat.
+      live,
+      started_at: m.started_at,
     } as any);
   } catch (e) {
     console.warn(`[capture-transcribe] doc push failed for ${id}: ${String(e)}`);

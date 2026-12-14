@@ -15,6 +15,23 @@ import type { UpstreamAgent } from './upstream.ts';
  *  outputs (file reads, search hits) whole and cuts that page to ~150 KB. */
 export const TOOL_PREVIEW_CHARS = 2048;
 
+/** `artifact` of a card row: {doc_id, title, format, path?, source?,
+ *  capture_id?, live?}. null for any other row or a malformed object. */
+function shapeArtifact(it: any): Record<string, unknown> | null {
+  const a = it?.artifact;
+  if (it?.kind !== 'artifact' || !a || typeof a !== 'object') return null;
+  if (typeof a.doc_id !== 'string' || typeof a.title !== 'string') return null;
+  return {
+    doc_id: a.doc_id,
+    title: a.title,
+    format: typeof a.format === 'string' && a.format ? a.format : 'text',
+    ...(typeof a.path === 'string' && a.path ? { path: a.path } : {}),
+    ...(typeof a.source === 'string' && a.source ? { source: a.source } : {}),
+    ...(typeof a.capture_id === 'string' && a.capture_id ? { capture_id: a.capture_id } : {}),
+    ...(typeof a.live === 'boolean' ? { live: a.live } : {}),
+  };
+}
+
 /** One upstream item → the wire row the PWA consumes. Pure; exported for
  *  the tests. */
 export function shapeHistoryItem(it: any): Record<string, unknown> {
@@ -29,6 +46,9 @@ export function shapeHistoryItem(it: any): Record<string, unknown> {
     ...(it.parley_id ? { parley_id: it.parley_id } : {}),
     ...(Array.isArray(it.attachments) && it.attachments.length ? { attachments: it.attachments } : {}),
     ...(it.kind ? { kind: it.kind } : {}),
+    // Artifact card (docs/ARTIFACTS.md): the document or meeting this
+    // row stands for. Shaped field by field — unknown keys do not pass.
+    ...(shapeArtifact(it) ? { artifact: shapeArtifact(it) } : {}),
   };
   if (it.role === 'tool' && typeof it.content === 'string' && it.content.length > TOOL_PREVIEW_CHARS) {
     row.content = it.content.slice(0, TOOL_PREVIEW_CHARS);

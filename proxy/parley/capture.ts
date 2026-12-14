@@ -33,6 +33,8 @@ import { readEnv } from '../env.mjs';
 import { dataHome } from '../dataHome.mjs';
 
 import { pushEnvelope } from './stream.ts';
+import { docIdFor } from './docShelf.ts';
+import { lookupArtifacts, syncCaptureArtifact, type CaptureArtifactInput, type CaptureSyncResult } from './artifacts.ts';
 import { setAuditFileResolver, recordCaptureEvent } from './captureAudit.ts';
 
 export interface SegmentMeta {
@@ -374,6 +376,10 @@ export interface CaptureSummary {
   segment_count: number;
   total_bytes: number;
   duration_ms: number;
+  /** The meeting's transcript card in `linked_chat` (docs/ARTIFACTS.md):
+   *  GET …/sessions/{linked_chat}/messages?around=<artifact_id>. Set by
+   *  the list/detail handlers, absent when the meeting has no card. */
+  artifact_id?: string;
 }
 
 /** Meeting length from the MANIFEST — wall clock when the capture has
@@ -1112,6 +1118,7 @@ async function patchCaptureLocked(id: string, patch: {
 }): Promise<CaptureManifest> {
   const m = await readManifest(id);
   if (typeof patch.title === 'string' && patch.title.trim()) m.title = patch.title.trim();
+  const linkChanged = patch.linkedChat !== undefined && patch.linkedChat !== m.linked_chat;
   if (patch.linkedChat !== undefined) m.linked_chat = patch.linkedChat;
   if (typeof patch.diarize === 'boolean') {
     // Diarize can only be toggled before the pipeline consumed it.
@@ -1121,7 +1128,7 @@ async function patchCaptureLocked(id: string, patch: {
     m.diarize = patch.diarize;
   }
   await saveManifest(m);
-  notifyChanged(m, 'patched');
+  notifyChanged(m, 'patched', { linkChanged });
   try { hooks?.onPatched?.(m); } catch { /* hook errors never break patch */ }
   return m;
 }
@@ -1486,9 +1493,12 @@ export async function listCaptures(opts?: { includeDiscarded?: boolean }): Promi
  *  records, list refreshes) rides the same fanout as everything else.
  *  `kind` distinguishes lifecycle steps so clients can badge/update
  *  without refetching on every segment. */
+type CaptureChangeKind = 'created' | 'activated' | 'patched' | 'stopped' | 'completed' | 'discarded' | 'restored' | 'deleted' | 'stalled' | 'recovered' | 'reopened';
+
 function notifyChanged(
   m: CaptureManifest,
-  kind: 'created' | 'activated' | 'patched' | 'stopped' | 'completed' | 'discarded' | 'restored' | 'deleted' | 'stalled' | 'recovered' | 'reopened',
+  kind: CaptureChangeKind,
+  opts?: { linkChanged?: boolean },
 ): void {
   try {
     pushEnvelope({
@@ -1498,6 +1508,111 @@ function notifyChanged(
       capture: summarize(m),
     } as any);
   } catch { /* fanout unavailable (unit tests) — state on disk is still truth */ }
+  syncArtifact(m, kind, opts);
+}
+
+// ── Transcript card (docs/ARTIFACTS.md) ────────────────────────────────
+//
+// A meeting has ONE card in its linked chat, made when the recording
+// starts and placed at started_at. Every lifecycle step that reaches
+// notifyChanged re-states what the card should be; the agent's message
+// store (artifacts.ts → POST /v1/artifacts/capture) makes it so and says
+// what changed, which goes out as `capture_changed {kind: 'artifact'}` —
+// the only notice a client gets at the start of a recording, when no
+// doc_show exists yet.
+
+/** What the meeting's card should be after `kind`, or null when this
+ *  step says nothing about it. Pure; exported for the tests.
+ *
+ *  A card is MADE only when a recording starts, when a chat is linked,
+ *  or while the meeting is still running (the agent was down at the
+ *  start). Any other step keeps an existing card in step and never
+ *  makes one — so a rename or a storage sweep of a meeting from before
+ *  cards existed does not put a card into an old chat. */
+export function captureArtifactState(
+  m: CaptureManifest,
+  kind: CaptureChangeKind,
+  opts?: { linkChanged?: boolean; force?: boolean },
+): CaptureArtifactInput | null {
+  if (kind === 'created' || kind === 'stalled' || kind === 'recovered') return null;
+  if (kind === 'deleted') return { capture_id: m.id, chat_id: null, present: false, purge: true };
+  // Never activated = never announced = never had a card. Nor has a
+  // meeting without a chat, unless this step is what took the chat away.
+  if (m.status === 'pending' || (!m.activated_at && !m.segments.length && !opts?.force)) return null;
+  if (!m.linked_chat && !opts?.linkChanged) return null;
+  const present = !!m.linked_chat
+    && m.status !== 'discarded'
+    && !(m.status === 'failed' && m.segments.length === 0);
+  if (!present) return { capture_id: m.id, chat_id: m.linked_chat, present: false };
+  const live = m.status === 'recording' || m.status === 'transcribing';
+  const file = transcriptFilePath(m.id);
+  return {
+    capture_id: m.id,
+    chat_id: m.linked_chat,
+    present: true,
+    create: kind === 'activated' || !!opts?.linkChanged || !!opts?.force || live,
+    title: displayTitle(m),
+    live,
+    doc_id: docIdFor(file, displayTitle(m)),
+    path: file,
+    format: 'markdown',
+    started_at: m.started_at,
+  };
+}
+
+// Per-capture order: "activated" must reach the store before "stopped".
+const artifactTails = new Map<string, Promise<unknown>>();
+
+function syncArtifact(m: CaptureManifest, kind: CaptureChangeKind, opts?: { linkChanged?: boolean; force?: boolean }): Promise<CaptureSyncResult | null> {
+  const want = captureArtifactState(m, kind, opts);
+  if (!want) return Promise.resolve(null);
+  const summary = summarize(m);
+  const tail = artifactTails.get(m.id) ?? Promise.resolve();
+  const next = tail.then(async () => {
+    const r = await syncCaptureArtifact(want);
+    if (r && r.artifact_id && r.chat_id && r.cause !== 'none' && r.cause !== 'unchanged') {
+      try {
+        pushEnvelope({
+          type: 'capture_changed',
+          kind: 'artifact',
+          chat_id: r.chat_id,
+          capture: { ...summary, ...(r.cause === 'removed' ? {} : { artifact_id: r.artifact_id }) },
+          artifact_id: r.artifact_id,
+          artifact_cause: r.cause,
+          ...(r.previous_chat_id ? { previous_chat_id: r.previous_chat_id } : {}),
+        } as any);
+      } catch { /* fanout unavailable */ }
+    }
+    return r;
+  }).catch(() => null);
+  const stored = next.then(() => { if (artifactTails.get(m.id) === stored) artifactTails.delete(m.id); });
+  artifactTails.set(m.id, stored);
+  return next;
+}
+
+/** Give meetings from before cards existed their card (at the time each
+ *  started, in its linked chat). Idempotent — a meeting that has a card
+ *  keeps it. NOT called at startup or from any route: run it on purpose.
+ *  Returns what happened per capture. */
+export async function backfillCaptureArtifacts(opts?: { ids?: string[] }): Promise<Array<{ id: string; cause: string; artifact_id: string | null }>> {
+  const out: Array<{ id: string; cause: string; artifact_id: string | null }> = [];
+  for (const row of await listCaptures()) {
+    if (opts?.ids && !opts.ids.includes(row.id)) continue;
+    let m: CaptureManifest;
+    try { m = await readManifest(row.id); } catch { continue; }
+    if (!m.linked_chat || m.status === 'pending') { out.push({ id: m.id, cause: 'skipped', artifact_id: null }); continue; }
+    const r = await syncArtifact(m, 'patched', { force: true });
+    out.push({ id: m.id, cause: r ? r.cause : 'unavailable', artifact_id: r ? r.artifact_id : null });
+  }
+  return out;
+}
+
+/** `artifact_id` for capture rows going out over HTTP. */
+async function withArtifactIds<T extends { id: string }>(rows: T[]): Promise<Array<T & { artifact_id?: string }>> {
+  if (!rows.length) return rows;
+  const found = await lookupArtifacts({ captureIds: rows.map((r) => r.id) });
+  if (!found) return rows;
+  return rows.map((r) => (found.captures[r.id] ? { ...r, artifact_id: found.captures[r.id].artifact_id } : r));
 }
 
 // ── HTTP handlers (server.ts dispatch) ─────────────────────────────────
@@ -1801,7 +1916,7 @@ export async function handleCaptureMark(
 export async function handleCaptureList(req: IncomingMessage, res: ServerResponse): Promise<void> {
   try {
     const includeDiscarded = /[?&]include=discarded\b/.test(req.url || '');
-    sendJson(res, 200, { captures: await listCaptures({ includeDiscarded }) });
+    sendJson(res, 200, { captures: await withArtifactIds(await listCaptures({ includeDiscarded })) });
   } catch (err) { sendError(res, err); }
 }
 
@@ -1809,7 +1924,7 @@ export async function handleCaptureList(req: IncomingMessage, res: ServerRespons
 export async function handleCaptureGet(
   _req: IncomingMessage, res: ServerResponse, id: string,
 ): Promise<void> {
-  try { sendJson(res, 200, { capture: await getCapture(id) }); }
+  try { sendJson(res, 200, { capture: (await withArtifactIds([await getCapture(id)]))[0] }); }
   catch (err) { sendError(res, err); }
 }
 
