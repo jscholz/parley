@@ -93,7 +93,12 @@ struct ChatScreen: View {
             }
             ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError ?? store.notice, api: api, audio: audio,
                         restoredText: $restoredText, sharedDraft: chats.drafts[chatID],
-                        onDraftChange: { text in Task { await chats.noteDraft(chatID, text: text, api: api) } }) { text, files, voice in
+                        onDraftChange: { text in Task { await chats.noteDraft(chatID, text: text, api: api) } },
+                        onRecordMeeting: {
+                            audio.player.stop()
+                            // The transcript is filed in this chat; a chat with nothing in it yet is created for it.
+                            Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: store.items.isEmpty) }
+                        }) { text, files, voice in
                 if title.isEmpty { title = text.isEmpty ? "Attachment" : text }
                 return await store.send(text, attachments: files, voice: voice, api: api)
             }
@@ -653,6 +658,8 @@ private struct ComposerBar: View {
     var sharedDraft: String? = nil
     /// Called a moment after the text stops changing, to share the draft with the other devices.
     var onDraftChange: (String) -> Void = { _ in }
+    /// Start recording a meeting into this chat.
+    var onRecordMeeting: () -> Void = {}
     /// Text, files, and whether the text was dictated.
     let send: (String, [OutgoingAttachment], Bool) async -> Bool
     /// The draft holds words that came from dictation and have not been sent yet.
@@ -680,6 +687,9 @@ private struct ComposerBar: View {
             if let problem = audio.dictation.error {
                 Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
             }
+            if let problem = MeetingRecorder.shared.error {
+                Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
+            }
             if let problem = audio.call.error {
                 Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
             }
@@ -705,6 +715,10 @@ private struct ComposerBar: View {
                         Button("Camera", systemImage: "camera") { showCamera = true }
                         Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
                         Button("Files", systemImage: "folder") { showFiles = true }
+                        if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
+                            Divider()
+                            Button("Record a meeting", systemImage: "record.circle") { onRecordMeeting() }
+                        }
                     } label: {
                         BareIcon(symbol: "plus")
                     }
