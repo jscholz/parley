@@ -35,20 +35,33 @@ export type RecorderBarOpts = {
   onCancel: () => void;
 };
 
-const WAVE_DOTS = 40;
+/** Bars are drawn the way the native app draws them (2026-12-14, aligned on
+ *  request): thin capsules at a fixed pitch, as many as fit the width, the
+ *  newest on the right; a quiet bar is a short grey stub, a voiced one rises
+ *  in the accent colour. The history holds enough samples for a wide bar. */
+const WAVE_HISTORY = 160;
+const BAR_WIDTH = 3;
+const BAR_PITCH = 6;
+/** Loudness that fills the height: speech with AGC off sits around 0.05-0.15
+ *  RMS (the same full scale as the native app's 0.1). */
+const FULL_SCALE = 0.1;
+/** Below this fraction of full scale a bar is silence: grey stub. */
+const VOICED = 0.04;
 /** Sample a new bar every N rAFs (slows scroll without dropping fps). */
 const FRAMES_PER_SAMPLE = 8;
 
 /** Mount a recorder bar. Caller drives audio; this module only renders. */
 export function mount(opts: RecorderBarOpts): RecorderBar {
   const startTime = Date.now();
-  const waveHistory = new Float32Array(WAVE_DOTS);
+  const waveHistory = new Float32Array(WAVE_HISTORY);
   let wavePos = 0;
   let frameCount = 0;
   let analyser: AnalyserNode | null = null;
   let animFrame: number | null = null;
   let timerInterval: ReturnType<typeof setInterval> | null = null;
   let destroyed = false;
+  /** Read once: a per-frame getComputedStyle forces style work 60 times a second. */
+  let palette: { voiced: string; quiet: string } | null = null;
 
   const barEl = document.createElement('div');
   barEl.className = 'memo-bar';
@@ -110,44 +123,50 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
         sum += v * v;
       }
       const rms = Math.sqrt(sum / data.length);
-      waveHistory[wavePos % WAVE_DOTS] = rms;
+      waveHistory[wavePos % WAVE_HISTORY] = rms;
       wavePos++;
     }
 
+    // Draw at the screen's pixel density so the capsules stay crisp.
     const rect = canvasEl.getBoundingClientRect();
-    if (rect.width > 0 && canvasEl.width !== Math.round(rect.width)) {
-      canvasEl.width = Math.round(rect.width);
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    const cssH = rect.height || canvasEl.height;
+    if (rect.width > 0 && canvasEl.width !== Math.round(rect.width * dpr)) {
+      canvasEl.width = Math.round(rect.width * dpr);
+      canvasEl.height = Math.round(cssH * dpr);
     }
 
     const ctx = canvasEl.getContext('2d');
     if (!ctx) return;
-    const w = canvasEl.width;
-    const h = canvasEl.height;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = canvasEl.width / dpr;
+    const h = canvasEl.height / dpr;
     ctx.clearRect(0, 0, w, h);
 
-    const dotSpacing = w / WAVE_DOTS;
-    const style = getComputedStyle(document.documentElement);
-    const color = style.getPropertyValue('--primary').trim() || '#6b8f5e';
-
-    for (let i = 0; i < WAVE_DOTS; i++) {
-      const idx = (wavePos + i) % WAVE_DOTS;
-      const amp = waveHistory[idx];
-      // Visual gain — calibrated for AGC=OFF. With AGC=ON the mic
-      // pipeline compressed voice to ~0.3-0.5 RMS peaks and a 4x
-      // multiplier sufficed. With AGC=OFF (see audio/shared/capture.ts)
-      // voice RMS
-      // peaks at ~0.1-0.15, so the bars looked barely-visible. 10x
-      // restores the perceived amplitude; clamp at h to prevent visual
-      // overflow on loud peaks.
-      const barH = Math.min(h, Math.max(2, amp * h * 10));
-      const x = i * dotSpacing + dotSpacing / 2;
-      const y = (h - barH) / 2;
-
-      ctx.fillStyle = color;
+    if (!palette) {
+      const style = getComputedStyle(document.documentElement);
+      palette = {
+        voiced: style.getPropertyValue('--primary').trim() || 'currentColor',
+        quiet: style.getPropertyValue('--muted').trim() || 'currentColor',
+      };
+    }
+    const count = Math.max(1, Math.min(WAVE_HISTORY, Math.floor(w / BAR_PITCH)));
+    const left = w - count * BAR_PITCH + (BAR_PITCH - BAR_WIDTH) / 2;
+    for (let i = 0; i < count; i++) {
+      // Oldest on the left, newest at the right edge.
+      const age = count - 1 - i;
+      const sample = wavePos - 1 - age;
+      const amp = sample >= 0 ? waveHistory[sample % WAVE_HISTORY] : 0;
+      const level = Math.min(1, amp / FULL_SCALE);
+      const voiced = level > VOICED;
+      const barH = voiced ? Math.max(BAR_WIDTH, level * h) : BAR_WIDTH;
+      ctx.globalAlpha = voiced ? 1 : 0.45;
+      ctx.fillStyle = voiced ? palette.voiced : palette.quiet;
       ctx.beginPath();
-      (ctx as any).roundRect(x - 1.5, y, 3, barH, 1.5);
+      (ctx as any).roundRect(left + i * BAR_PITCH, (h - barH) / 2, BAR_WIDTH, barH, BAR_WIDTH / 2);
       ctx.fill();
     }
+    ctx.globalAlpha = 1;
 
     animFrame = requestAnimationFrame(drawWaveform);
   }
