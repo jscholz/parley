@@ -7205,7 +7205,7 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .task-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); }
 .task-dot[data-tone="muted"] { background: color-mix(in srgb, var(--muted) 55%, transparent); }
 .task-dot[data-tone="bad"] { background: var(--danger); }
-.task-dot[data-tone="warn"] { background: var(--warn, #e0a100); animation: cron-run-pulse 1.2s ease-in-out infinite; }
+.task-dot[data-tone="warn"] { background: var(--approval); animation: cron-run-pulse 1.2s ease-in-out infinite; }
 #tasks-summary { margin: 0 2px 12px; }
 #tasks-summary:empty { display: none; }
 .cron-job.task-detail { background: transparent; border: 0; border-radius: 0; padding: 0; gap: 14px; }
@@ -7267,9 +7267,9 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 
 /* Usage. The three kinds are a categorical palette checked per theme
    (lightness band, chroma, colour-blind separation between neighbours in
-   the stack: input / cache read / output). */
-:root { --usage-input: #5a9e4b; --usage-cache: #6c8fd0; --usage-output: #cf6f2e; }
-:root[data-theme="light"] { --usage-input: #3f7f3a; --usage-cache: #5b7fc0; --usage-output: #c2620f; }
+   the stack: input / cache read / output). The values are the chart tokens
+   in design/tokens.json. */
+:root { --usage-input: var(--p-chart-input); --usage-cache: var(--p-chart-cache); --usage-output: var(--p-chart-output); }
 .usage-body { margin-top: 14px; transition: opacity .15s; }
 .usage-body.usage-stale { opacity: .45; }
 .usage-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -7296,7 +7296,7 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .usage-tip {
   position: absolute; top: 0; z-index: 2; pointer-events: none; min-width: 150px; padding: 8px 10px;
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px;
-  box-shadow: 0 6px 18px rgba(0,0,0,.25); font-size: calc(var(--content-size) - 2px);
+  box-shadow: 0 6px 18px var(--p-shadow); font-size: calc(var(--content-size) - 2px);
 }
 .usage-tip[hidden] { display: none; }
 .usage-tip-day { font-weight: 600; margin-bottom: 4px; }
