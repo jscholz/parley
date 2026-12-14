@@ -98,6 +98,11 @@ TTS_FRAME_BYTES = TTS_FRAME_SAMPLES * 2
 # concept has to be threaded through three modules.
 HALT_TAIL_GRACE_S = 0.2
 
+# How often an active TTS round refreshes PeerSession.last_active (same
+# figure as stt_bridge.PEER_ACTIVITY_MARK_S; not imported so this module
+# stays independent of stt_bridge).
+PEER_ACTIVITY_MARK_S = 5.0
+
 # Cap text queue so a runaway delta stream doesn't OOM us.
 MAX_TEXT_QUEUE = 1024
 # PCM frame queue cap. The producer (synth feed loop) blocks via
@@ -186,17 +191,24 @@ async def _run_tts(peer, voice_config: VoiceConfig, text_queue, track) -> None:
             if not first:
                 continue
 
+            # Whether this round's end-of-reply marker has been taken
+            # off the queue. Decides what a halt may still drain below.
+            eor_seen = False
+
             async def _iter_with_first() -> AsyncIterator[str]:
+                nonlocal eor_seen
                 yield first
                 while True:
                     chunk = await text_queue.get()
                     if chunk is None:
+                        eor_seen = True
                         return
                     if chunk:
                         yield chunk
 
             buf = bytearray()
             halted = False
+            last_activity_mark_at = 0.0
             # Diagnostic counters — frames_fed is the one signal that
             # tells us whether synth() actually produced audio for this
             # round, separate from whether the round was halted.
@@ -258,6 +270,20 @@ async def _run_tts(peer, voice_config: VoiceConfig, text_queue, track) -> None:
                             frames_fed += 1
                         except Exception as e:  # pragma: no cover
                             logger.warning("[tts-bridge] track.feed_async failed: %s", e)
+                    # Speaking is activity: keep the registry's idle
+                    # sweep (peer.PEER_TTL_SECONDS) off this peer.
+                    now = time.monotonic()
+                    if now - last_activity_mark_at >= PEER_ACTIVITY_MARK_S:
+                        last_activity_mark_at = now
+                        touch = getattr(peer, "touch", None)
+                        if touch is not None:
+                            touch()
+                if track.halt_event.is_set():
+                    # A barge that landed after the provider's last
+                    # chunk (or while it was waiting for text that the
+                    # barge then silenced) is still a barge on THIS
+                    # round: its tail must not be flushed below.
+                    halted = True
                 if halted:
                     # Drop any partial buffer — don't flush halted
                     # audio to the now-empty queue. Drain text_queue
@@ -265,9 +291,14 @@ async def _run_tts(peer, voice_config: VoiceConfig, text_queue, track) -> None:
                     # (None) so leftover deltas from the halted reply
                     # don't bleed into the next round. Then clear the
                     # event so the next reply's synth loop runs free.
+                    # If the terminator was already consumed, whatever
+                    # is queued belongs to a LATER reply — leave it.
+                    # (Text that arrives for the halted reply after
+                    # this point is kept out of the queue at the
+                    # source: reply_mute.py.)
                     buf.clear()
                     drained = 0
-                    while True:
+                    while not eor_seen:
                         try:
                             item = text_queue.get_nowait()
                         except asyncio.QueueEmpty:

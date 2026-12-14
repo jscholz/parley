@@ -4,23 +4,25 @@ Data-channel inbound listener: PWA → bridge control messages.
 The PWA sends JSON envelopes over the same RTCDataChannel used for
 outbound transcripts.  Schema:
 
-    {type: 'dispatch', text: '<utterance to send to the agent>'}
+    {type: 'dispatch', text: '<utterance>', user_message_id?: '<id>'}
 
-        Bridge calls stt_bridge.dispatch_to_agent(peer, text).  The bridge
-        POSTs to the parley proxy and streams the reply back as
-        assistant transcript envelopes.
+        The client ended the user's turn.  Bridge calls
+        stt_bridge.dispatch_to_agent(peer, text), which POSTs the turn to
+        the parley proxy; the reply is spoken from the peer's
+        /api/parley/stream subscription.  Also lifts any barge mute.
 
     {type: 'interrupt'}
 
-        Reserved for future barge-in support.  V1 logs and ignores.
+        Reserved.  Logged and ignored — barge-in is {type: 'barge'}.
 
     {type: 'barge'}
 
-        Client-side BargeWindow detected sustained mic activity during
-        TTS playback.  Bridge halts the outbound TTS track (drains queue,
-        flips is_active() False so the mic→STT loop resumes on next
-        frame).  Mirrors the previous bridge-side VAD path; the client
-        is now the single source of truth for barge detection.
+        The client detected the user talking over the agent.  Bridge
+        halts the outbound TTS track (drops queued audio; is_active()
+        stays True for the short post-halt tail, then the mic→STT path
+        reopens) and mutes the rest of the interrupted turn's replies
+        until the next dispatch (reply_mute.py).  The client is the
+        single source of truth for barge detection.
 
     {type: 'barge-vad-query'}
 
@@ -30,8 +32,11 @@ outbound transcripts.  Schema:
         When False (fresh install with no torch), the client falls back to
         client-side Silero so realtime barge still fires.
 
-Signaling.handle_offer wires this listener via attach(peer) right after
-the data channel is opened by the browser.
+Every well-formed message also counts as activity for the peer
+registry's idle sweep.
+
+signaling.handle_offer calls attach(peer) while building the peer; the
+handler is bound when the client's data channel arrives.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ from __future__ import annotations
 import json
 import logging
 
+import reply_mute
 import stt_bridge
 
 logger = logging.getLogger(__name__)
@@ -102,6 +108,12 @@ def _handle_inbound(peer, raw) -> None:
     if not isinstance(payload, dict):
         return
 
+    # Any well-formed message from the client is proof of a live call;
+    # keep the registry's idle sweep (peer.PEER_TTL_SECONDS) off it.
+    touch = getattr(peer, "touch", None)
+    if touch is not None:
+        touch()
+
     msg_type = payload.get("type")
     if msg_type == "dispatch":
         text = (payload.get("text") or "").strip()
@@ -119,6 +131,9 @@ def _handle_inbound(peer, raw) -> None:
             text[:120] + ("..." if len(text) > 120 else ""),
             f" (umsg={user_message_id})" if user_message_id else "",
         )
+        # A new user turn: replies that start from here on are spoken
+        # again, whatever an earlier barge silenced (reply_mute.py).
+        reply_mute.for_peer(peer).on_dispatch()
         import asyncio
         asyncio.create_task(
             stt_bridge.dispatch_to_agent(peer, text, user_message_id=user_message_id),
@@ -169,6 +184,10 @@ def _handle_inbound(peer, raw) -> None:
                 peer.peer_id,
             )
             return
+        # Halting stops what is queued; this stops what the agent has
+        # not sent yet. Without it the rest of a still-streaming reply
+        # started a new TTS round right after the interruption.
+        reply_mute.for_peer(peer).on_barge()
         try:
             tts_track.halt()
             logger.info("[dispatch-listener] peer %s barge halted TTS", peer.peer_id)

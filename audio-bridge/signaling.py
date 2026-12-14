@@ -1,15 +1,20 @@
 """
 HTTP signaling endpoints for the WebRTC voice transport.
 
-Mounted onto the existing api_server aiohttp Application by
-:func:`mount_routes`.  No separate port; same authentication policy as
-the rest of /v1/.
+Registered on the audio bridge's aiohttp Application by
+:func:`register_routes` (bridge.py).  Clients do not call these
+directly: the parley proxy forwards ``/api/rtc/*`` here.
 
 Routes:
 
     POST /v1/rtc/offer
         Body: { "sdp": "<offer SDP>", "type": "offer", "mode": "stream"|"talk",
-                "session_id": "<optional hermes session id>" }
+                "chat_id": "<parley chat id>",        # optional; routes turns
+                                                      # via /api/parley/messages
+                "conv_name": "<conversation name>",   # optional; legacy route
+                                                      # (old name: session_id)
+                "keyterms": ["..."],                  # optional STT vocabulary
+                "voice": "<tts voice id>" }           # optional TTS voice
         Returns: { "peer_id": "...", "sdp": "<answer SDP>", "type": "answer",
                    "mode": "stream"|"talk" }
 
@@ -31,6 +36,10 @@ Routes:
         Batch transcription path (one-shot voice memos).  Routes through
         the same STTProvider as the streaming WebRTC path so swapping
         provider in voice config affects both.
+
+    POST /v1/transcribe-diarized
+        Body: one contiguous audio file
+        Returns: { "ok": true, "utterances": [{speaker, start, text}], ... }
 
 Trickle ICE: the client may post candidates after the answer is
 received.  Empty candidate string ("end of candidates") is a no-op.
@@ -206,7 +215,7 @@ async def handle_offer(request: "web.Request") -> "web.Response":
 
     # Defer to bridge modules to install ontrack / outbound track wiring.
     # The dispatch listener handles inbound DataChannel control messages
-    # ({type:'dispatch', text} from the PWA).
+    # ({type:'dispatch'|'barge'|'barge-vad-query'} from the client).
     import stt_bridge
     import tts_bridge
     import dispatch_listener
