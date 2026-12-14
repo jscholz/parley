@@ -4174,6 +4174,26 @@
     display: flex; flex-wrap: wrap; gap: 6px;
     padding: 12px 14px 0;
   }
+  /* Quoted passages waiting to be sent (composer.appendQuote): a muted block
+     with a bar, above the text box, the reply typed below — as Claude does. */
+  .composer-quotes { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 0; }
+  .composer-quotes[hidden] { display: none; }
+  .composer-quote {
+    display: flex; align-items: flex-start; gap: 8px;
+    border-left: 3px solid var(--border-strong);
+    padding: 2px 0 2px 10px;
+    color: var(--muted);
+  }
+  .composer-quote-text {
+    flex: 1; min-width: 0;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .composer-quote-remove {
+    flex: none; border: 0; background: none; color: var(--muted);
+    font-size: 16px; line-height: 1; padding: 0 2px; cursor: pointer;
+  }
+  .composer-quote-remove:hover { color: var(--fg); }
   /* Live STT interim preview inside the composer. Shown below the textarea
      when autoSend is off and the mic is delivering non-final partials.
      Small, faded, italic — visible feedback without fighting the textarea. */

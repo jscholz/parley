@@ -2822,6 +2822,8 @@ async function boot() {
     titleFor: (id) => sessionDrawer.getTitleForChat?.(id) ?? null,
   });
   void composerDrafts.hydrateDrafts();
+  // Unsent quote blocks are kept with the draft when leaving a chat.
+  composerDrafts.onBeforeLeave(() => composer.flushQuotes());
   // Cross-device drafts (2026-11-03): pulls after the IDB hydrate, pushes
   // on local edits, follows drafts_changed envelopes.
   initDraftSync();
@@ -3060,6 +3062,8 @@ async function boot() {
   });
 
   function sendTypedMessage() {
+    // Quote blocks above the text box become `> ` lines ahead of the reply.
+    composer.flushQuotes();
     const text = composerInput.value.trim();
     const hasAttachments = attachments.hasPending();
 

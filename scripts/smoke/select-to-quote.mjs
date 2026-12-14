@@ -1,26 +1,16 @@
-// Select-to-quote (P1): selecting text in a transcript bubble floats a
-// "Quote" button; pressing it inserts the selection as a markdown
-// blockquote into the composer, caret parked below for the reply.
+// Select-to-quote: selecting text in a transcript bubble floats a "Quote"
+// button; pressing it puts the passage in a quote block ABOVE the text box
+// (2026-12-14, as Claude does) and the reply is typed below; on send the
+// quotes become `> ` lines ahead of the reply.
 //
-// This smoke drives the full path:
-//   1. Programmatically select text inside a seed bubble's .text span and
-//      dispatch mouseup (mirrors what a real drag-select fires).
-//   2. Assert the .quote-fab appears.
-//   3. Press it (pointerdown — the handler the button listens on) and
-//      assert the composer value gained `> <selected text>` plus a blank
-//      line below for the reply.
-//   4. Select a SECOND passage, quote again, and assert both quotes
-//      accumulate as distinct `> ` blocks in the one composer message.
-//   5. Pre-fill the composer and park the caret mid-text, quote again, and
-//      assert the block lands AT THE CARET (not appended at the bottom)
-//      with blank-line padding and the caret parked after the block.
-//   6. Park the caret between two paragraphs and assert the existing blank
-//      line is reused (no stacked double blanks).
+// Drives: select → Quote → a block appears (the text box stays empty);
+// a second quote adds a second block; × removes one; Enter sends one
+// message whose text is the remaining quote as `> …` then the reply; the
+// blocks are gone after the send.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
-
+import { waitForReady, openSidebar, clickRow, assert, pollUntil } from './lib.mjs';
 export const NAME = 'select-to-quote';
-export const DESCRIPTION = 'transcript selection → Quote button → markdown blockquote in composer; quotes accumulate';
+export const DESCRIPTION = 'transcript selection → Quote → quote block above the composer; blocks accumulate and can be removed; sending prefixes them as > lines';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -80,108 +70,42 @@ export default async function run({ page, log }) {
     () => /quick brown fox/.test(document.getElementById('transcript')?.textContent || ''),
     null, { timeout: 4_000, polling: 50 },
   );
-  log('chat opened ✓');
+  const blocks = () => page.evaluate(() => [...document.querySelectorAll('#composer-quotes .composer-quote-text')].map((e) => e.textContent));
 
-  // First quote: "quick brown fox".
   const first = await selectInBubble(page, 4, 15);
   assert(first === 'quick brown fox', `unexpected first selection: "${first}"`);
-  log(`selected: "${first}"`);
   await pressQuoteFab(page);
+  await pollUntil(page, () => document.querySelectorAll('#composer-quotes .composer-quote').length === 1, null,
+    { timeout: 3_000, label: 'the first quote block did not appear' });
+  assert((await page.inputValue('#composer-input')) === '', 'the quote must not be typed into the text box');
+  log('quote shown as a block above the text box ✓');
 
-  await page.waitForFunction(
-    () => (document.getElementById('composer-input')?.value || '').includes('> quick brown fox'),
-    null, { timeout: 3_000, polling: 50 },
-  );
-  const afterFirst = await page.inputValue('#composer-input');
-  assert(afterFirst.startsWith('> quick brown fox'), `composer missing quote block: ${JSON.stringify(afterFirst)}`);
-  assert(/\n\n$/.test(afterFirst), `expected a blank line below the quote for the reply: ${JSON.stringify(afterFirst)}`);
-  log('first quote inserted as blockquote with reply space ✓');
-
-  // The fab should hide and the selection clear after quoting.
-  const fabHidden = await page.evaluate(() => {
-    const fab = document.querySelector('.quote-fab');
-    return !fab || fab.style.display === 'none';
-  });
-  assert(fabHidden, 'quote-fab should hide after pressing it');
-
-  // Type a reply, then accumulate a SECOND quote.
-  await page.evaluate(() => {
-    const el = document.getElementById('composer-input');
-    el.value += 'my reply to the first';
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  const second = await selectInBubble(page, 44, 8); // "Pack my "
-  log(`selected: "${second}"`);
+  const second = await selectInBubble(page, 35, 8);
+  assert(second === 'lazy dog', `unexpected second selection: "${second}"`);
   await pressQuoteFab(page);
+  await pollUntil(page, () => document.querySelectorAll('#composer-quotes .composer-quote').length === 2, null,
+    { timeout: 3_000, label: 'the second quote block did not appear' });
+  assert(JSON.stringify(await blocks()) === JSON.stringify(['quick brown fox', 'lazy dog']), `blocks: ${JSON.stringify(await blocks())}`);
 
-  await page.waitForFunction(
-    (sel) => {
-      const v = document.getElementById('composer-input')?.value || '';
-      return (v.match(/^> /gm) || []).length >= 2 && v.includes('> ' + sel.trim());
-    },
-    second,
-    { timeout: 3_000, polling: 50 },
-  );
-  const afterSecond = await page.inputValue('#composer-input');
-  const quoteLines = (afterSecond.match(/^> /gm) || []).length;
-  assert(quoteLines >= 2, `expected ≥2 quote lines after accumulating, got ${quoteLines}: ${JSON.stringify(afterSecond)}`);
-  assert(afterSecond.includes('my reply to the first'), 'reply text between quotes was lost');
-  log('second quote accumulated into the same message ✓');
+  await page.click('#composer-quotes .composer-quote:nth-child(2) .composer-quote-remove');
+  await pollUntil(page, () => document.querySelectorAll('#composer-quotes .composer-quote').length === 1, null,
+    { timeout: 3_000, label: '× did not remove the quote' });
+  log('blocks accumulate and × removes one ✓');
 
-  // Cursor-position insertion: caret parked mid-text → quote lands there,
-  // not at the bottom.
-  await page.evaluate(() => {
-    const el = document.getElementById('composer-input');
-    el.value = 'before after';
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.focus();
-    el.setSelectionRange(7, 7); // between "before " and "after"
-    el.blur();
+  await page.fill('#composer-input', 'my reply');
+  await page.focus('#composer-input');
+  await page.keyboard.press('Enter');
+  await pollUntil(page, () => {
+    const t = document.getElementById('transcript')?.textContent || '';
+    return t.includes('quick brown fox') && t.includes('my reply') && document.querySelectorAll('#composer-quotes .composer-quote').length === 0;
+  }, null, { timeout: 5_000, label: 'send did not carry the quote and clear the blocks' });
+  // The user's own lines are `.line.s0` (speaker 0) in this renderer; read the last one.
+  const sent = await page.evaluate(() => {
+    const users = [...document.querySelectorAll('#transcript .line.s0, #transcript .line.user')];
+    return users.length ? users[users.length - 1].textContent : '';
   });
-  const third = await selectInBubble(page, 35, 8); // "lazy dog"
-  assert(third === 'lazy dog', `unexpected third selection: "${third}"`);
-  await pressQuoteFab(page);
-
-  await page.waitForFunction(
-    () => (document.getElementById('composer-input')?.value || '').includes('> lazy dog'),
-    null, { timeout: 3_000, polling: 50 },
-  );
-  const cursorState = await page.evaluate(() => {
-    const el = document.getElementById('composer-input');
-    return { value: el.value, ss: el.selectionStart, se: el.selectionEnd, focused: document.activeElement === el };
-  });
-  assert(cursorState.value === 'before \n\n> lazy dog\n\nafter',
-    `quote should land at the caret with blank-line padding: ${JSON.stringify(cursorState.value)}`);
-  const expectedCaret = cursorState.value.indexOf('after', 8);
-  assert(cursorState.ss === expectedCaret && cursorState.se === expectedCaret,
-    `caret should sit after the inserted block (want ${expectedCaret}, got ${cursorState.ss}..${cursorState.se})`);
-  assert(cursorState.focused, 'composer should be focused after quote insertion');
-  log('quote inserted at caret with padding, caret parked below ✓');
-
-  // Between paragraphs: the existing blank line is reused, no double blanks.
-  await page.evaluate(() => {
-    const el = document.getElementById('composer-input');
-    el.value = 'para1\n\npara2';
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.focus();
-    el.setSelectionRange(5, 5); // end of "para1"
-    el.blur();
-  });
-  const fourth = await selectInBubble(page, 16, 3); // "fox"
-  assert(fourth === 'fox', `unexpected fourth selection: "${fourth}"`);
-  await pressQuoteFab(page);
-
-  await page.waitForFunction(
-    () => (document.getElementById('composer-input')?.value || '').includes('> fox'),
-    null, { timeout: 3_000, polling: 50 },
-  );
-  const paraState = await page.evaluate(() => {
-    const el = document.getElementById('composer-input');
-    return { value: el.value, ss: el.selectionStart };
-  });
-  assert(paraState.value === 'para1\n\n> fox\n\npara2',
-    `expected single blank lines around quote between paragraphs: ${JSON.stringify(paraState.value)}`);
-  assert(paraState.ss === paraState.value.indexOf('para2'),
-    `caret should sit before "para2" (got ${paraState.ss})`);
-  log('between-paragraph insertion reuses blank lines, no stacking ✓');
+  assert(/quick brown fox/.test(sent) && /my reply/.test(sent), `sent bubble: ${JSON.stringify(sent)}`);
+  assert(!/lazy dog/.test(sent), 'the removed quote must not be sent');
+  assert((await page.inputValue('#composer-input')) === '', 'composer empty after send');
+  log('send carries the quote then the reply, and clears the blocks ✓');
 }

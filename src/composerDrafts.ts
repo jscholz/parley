@@ -287,9 +287,15 @@ function flushDraft(chatId: string): void {
  *  incoming chat's draft. Called from sessionDrawer's view-changed
  *  effects on EVERY commit — the boundChatId guard makes same-chat
  *  repaints free. */
+/** Run before the bound chat's text is saved on leaving it (the composer moves
+ *  unsent quote blocks into the text, so they are kept with the draft). */
+let beforeLeave: (() => void) | null = null;
+export function onBeforeLeave(cb: (() => void) | null): void { beforeLeave = cb; }
+
 export function switchTo(chatId: string | null): void {
   if (!textareaRef || chatId === boundChatId) return;
   if (boundChatId) {
+    beforeLeave?.();
     saveDraft(boundChatId, textareaRef.value);
     flushDraft(boundChatId);
   }
@@ -315,6 +321,7 @@ export function switchTo(chatId: string | null): void {
 export function stashAndClear(): void {
   if (!textareaRef) return;
   if (boundChatId) {
+    beforeLeave?.();
     saveDraft(boundChatId, textareaRef.value);
     flushDraft(boundChatId);
   }

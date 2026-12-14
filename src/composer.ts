@@ -337,33 +337,71 @@ export function formatQuoteBlock(quoted: string, existing: string): { value: str
   return { value, caret: value.length };
 }
 
-/** Insert a selected passage as a markdown blockquote at the composer's
- *  caret (replacing any selected range) and park the caret below it for the
- *  reply. formatQuoteBlock supplies the lead separator (blank line unless at
- *  start-of-text / already after one) and the trailing blank line; when text
- *  already follows the caret its leading newlines count toward that blank
- *  line, so inserting between paragraphs doesn't stack double blanks. Goes
- *  through insertAtCursor so undo survives and 'input' fires for autoResize +
- *  send-button-state. A never-focused textarea reports its caret at the end,
- *  so the old append-at-bottom behavior still falls out naturally. */
-export function appendQuote(quoted: string) {
+/** Quoted passages waiting to be sent, shown as blocks above the text box
+ *  (as Claude does, 2026-12-14) rather than as `> ` lines inside it: the
+ *  reply is typed below, and the quotes become markdown only when the
+ *  message is sent (flushQuotes) or the chat is left with them unsent. */
+let pendingQuotes: string[] = [];
+let quotesEl: HTMLElement | null = null;
+
+function renderQuotes(): void {
   const el = inputEl;
   if (!el) return;
+  if (!quotesEl) {
+    quotesEl = document.createElement('div');
+    quotesEl.id = 'composer-quotes';
+    quotesEl.className = 'composer-quotes';
+    el.parentElement?.insertBefore(quotesEl, el);
+  }
+  quotesEl.replaceChildren(...pendingQuotes.map((q, i) => {
+    const row = document.createElement('div');
+    row.className = 'composer-quote';
+    const text = document.createElement('div');
+    text.className = 'composer-quote-text';
+    text.textContent = q;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'composer-quote-remove';
+    remove.setAttribute('aria-label', 'Remove quote');
+    remove.textContent = '×';
+    remove.addEventListener('click', () => {
+      pendingQuotes.splice(i, 1);
+      renderQuotes();
+      onChange();
+      inputEl?.focus();
+    });
+    row.append(text, remove);
+    return row;
+  }));
+  quotesEl.hidden = pendingQuotes.length === 0;
+}
+
+/** Quote a selected passage into the reply: it shows as a block above the
+ *  text box and the caret goes to the text box. */
+export function appendQuote(quoted: string) {
   const t = quoted.trim();
-  if (!t) return;
-  const val = el.value;
-  const start = el.selectionStart ?? val.length;
-  const end = el.selectionEnd ?? val.length;
-  const before = val.slice(0, start);
-  const after = val.slice(end);
-  const { value } = formatQuoteBlock(t, before);
-  let insert = value.slice(before.length); // separator + blockquote + '\n\n'
-  const afterNl = after.match(/^\n{1,2}/)?.[0].length ?? 0;
-  if (afterNl) insert = insert.slice(0, insert.length - afterNl);
-  const caret = start + insert.length + afterNl;
-  insertAtCursor(insert, caret);
-  el.setSelectionRange(caret, caret);
+  if (!t || !inputEl) return;
+  pendingQuotes.push(t);
+  renderQuotes();
+  onChange();
+  if (mayStealFocus(inputEl)) inputEl.focus();
   diag('composer quote:', JSON.stringify({ len: t.length, text: t.slice(0, 60) }));
+}
+
+/** Quotes waiting in the composer, for tests and the send-button state. */
+export function quoteCount(): number { return pendingQuotes.length; }
+
+/** Move the waiting quotes into the text as markdown blockquotes (before the
+ *  typed reply) and clear the blocks. Called right before a send reads the
+ *  text, and before the chat's draft is saved on leaving it. */
+export function flushQuotes(): void {
+  const el = inputEl;
+  if (!el || pendingQuotes.length === 0) return;
+  const block = pendingQuotes.map((q) => formatQuoteBlock(q, '').value).join('');
+  pendingQuotes = [];
+  renderQuotes();
+  el.value = block + el.value.replace(/^\n+/, '');
+  el.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /** Show an interim (non-final) STT preview just below the composer. No-op
@@ -385,5 +423,5 @@ export function clearInterim() {
 /** True if the composer has any user-visible content. Used by voice.ts to
  *  skip speaker prefixes + paragraph breaks on an empty composer. */
 export function hasContent(): boolean {
-  return !!(inputEl && inputEl.value.length > 0);
+  return pendingQuotes.length > 0 || !!(inputEl && inputEl.value.length > 0);
 }

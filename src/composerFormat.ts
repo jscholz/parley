@@ -5,8 +5,9 @@
  *  - ⌘/Ctrl+B, ⌘/Ctrl+I, ⌘/Ctrl+E wrap the selection in **, _ or ` (again to
  *    unwrap); with nothing selected they insert the pair and put the caret
  *    between.
- *  - A newline (Shift+Enter, or Enter where Enter does not send) on a list,
- *    numbered-list or quote line starts the next item; on an EMPTY item it
+ *  - A newline (Shift+Enter, or Enter where Enter does not send) on a list
+ *    or numbered-list line starts the next item (quotes are blocks above the
+ *    text box, see composer.appendQuote, so they do not continue); on an EMPTY item it
  *    ends the list instead.
  *  - Pasting a single URL over selected text makes it a link: [text](url).
  *
@@ -36,7 +37,7 @@ export function wrapSelection(value: string, start: number, end: number, marker:
   return { from: start, to: end, text: marker + sel + marker, selStart: m, selEnd: m + sel.length };
 }
 
-const LIST = /^(\s*)(?:([-*+])|(\d+)([.)])|(>))\s(.*)$/;
+const LIST = /^(\s*)(?:([-*+])|(\d+)([.)]))\s(.*)$/;
 
 /** What a newline at `caret` should do on the current line. null = an ordinary
  *  newline. Otherwise the replacement for value[from, caret). */
@@ -47,12 +48,12 @@ export function continueList(value: string, caret: number): { from: number; text
   if (caret - lineStart < line.length) return null;   // only at the end of the line
   const m = LIST.exec(line);
   if (!m) return null;
-  const [, indent, bullet, num, delim, quote, rest] = m;
+  const [, indent, bullet, num, delim, rest] = m;
   if (!rest.trim()) {
     // An empty item ends the list: drop its marker, leave an empty line.
     return { from: lineStart, text: '' };
   }
-  const next = bullet ? `${bullet} ` : num ? `${Number(num) + 1}${delim} ` : `${quote} `;
+  const next = bullet ? `${bullet} ` : `${Number(num) + 1}${delim} `;
   return { from: caret, text: `\n${indent}${next}` };
 }
 
