@@ -20,6 +20,7 @@
 import { diag } from './util/log.ts';
 import { isTouchPrimary } from './util/mobileTooltips.ts';
 import { diffEdit, shiftPoint } from './util/textAnchor.ts';
+import { install as installFormatting } from './composerFormat.ts';
 
 let inputEl: HTMLTextAreaElement | null = null;
 let interimEl: HTMLElement | null = null;
@@ -67,6 +68,12 @@ export function init(opts: {
 }) {
   inputEl = opts.input;
   interimEl = opts.interim ?? null;
+  if (inputEl) {
+    // ⌘B/⌘I/⌘E, list continuation, URL-over-selection → link. Same rule as
+    // main.ts for when Enter is a newline: iOS (Enter never sends there).
+    const iosComposer = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent);
+    installFormatting(inputEl, { replace: replaceRange, enterIsNewline: () => iosComposer });
+  }
   if (opts.onChange) onChange = opts.onChange;
   if (opts.onSubmit) onSubmit = opts.onSubmit;
 
@@ -199,6 +206,16 @@ function mayStealFocus(el: HTMLTextAreaElement): boolean {
   if (typeof document === 'undefined') return true;
   if (document.activeElement === el) return true;
   return !isTouchPrimary();
+}
+
+/** Replace value[from, to) with `text`, keeping the undo stack, then select
+ *  [selStart, selEnd). Used by the markdown helpers (composerFormat.ts). */
+function replaceRange(from: number, to: number, text: string, selStart: number, selEnd: number) {
+  const el = inputEl;
+  if (!el) return;
+  el.setSelectionRange(from, to);
+  insertAtCursor(text, from + text.length);
+  el.setSelectionRange(selStart, selEnd);
 }
 
 function insertAtCursor(text: string, fallbackCaret: number) {
