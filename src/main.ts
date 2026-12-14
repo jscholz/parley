@@ -1215,7 +1215,9 @@ async function boot() {
     // recording doc to the companion session so the user can ask
     // questions about it") — same drill path as a pin jump, no target
     // message: land on the session's tail.
-    onOpenChat: (chatId) => { void drillToChatMessage(chatId, null); },
+    // … or, when the document has a transcript card there, on the card.
+    onOpenChat: (chatId, artifactId) => { void drillToChatMessage(chatId, artifactId ?? null); },
+    getViewedChatId: () => switchCtl.viewedId(),
   });
   // Meeting-capture pill + entry points (mic menu item, ?capture=start,
   // capture_control envelopes) — app-global chrome, survives session

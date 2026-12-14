@@ -172,6 +172,9 @@ export interface ConversationItem {
   /** Notification discriminator (cron / reminder / approval). Surfaces
    *  the appropriate emoji + label in the projection. */
   kind?: string;
+  /** Artifact card rows (role 'notification', kind 'artifact' —
+   *  docs/ARTIFACTS.md): the document or meeting the card opens. */
+  artifact?: ArtifactRef;
   /** Gap-marker metadata (role==='gap' only). Explicit boundary ids so
    *  the projection emits a stable GapBubbleSpec without depending on
    *  the row's array neighbours (durable is timestamp-sorted downstream,
@@ -185,6 +188,20 @@ export interface ConversationItem {
    *  Projection normalizes. */
   timestamp?: number;
   created_at?: number;
+}
+
+/** What an artifact card points at, as the messages API and the live
+ *  envelopes carry it (docs/ARTIFACTS.md → "The row"). */
+export interface ArtifactRef {
+  doc_id: string;
+  title: string;
+  format: string;
+  path?: string;
+  /** 'capture' = a meeting transcript. */
+  source?: string;
+  capture_id?: string;
+  /** Meetings only: recording, or the transcript is still being written. */
+  live?: boolean;
 }
 
 /**
@@ -210,6 +227,7 @@ export type BubbleSpec =
   | UserBubbleSpec
   | AssistantBubbleSpec
   | NotificationBubbleSpec
+  | ArtifactCardSpec
   | ActivityRowSpec
   | GapBubbleSpec
   | SystemLineSpec
@@ -337,6 +355,25 @@ export interface NotificationBubbleSpec {
    *  card prefers these over parsing the prompt text. */
   command?: string;
   reason?: string;
+}
+
+/** A document shown in the chat, or a meeting recorded in it, drawn as a
+ *  card that opens the document (docs/ARTIFACTS.md). Not a message: it
+ *  never anchors the "New" divider, never counts as the agent having
+ *  spoken, and carries none of a bubble's actions. */
+export interface ArtifactCardSpec {
+  kind: 'artifact';
+  /** The card's id (`art_…`, the row's parley_id) — `?around=` lands here. */
+  key: string;
+  timestamp: number;
+  docId: string;
+  title: string;
+  format: string;
+  path?: string;
+  source?: string;
+  captureId?: string;
+  /** A meeting that is still recording / transcribing. */
+  live: boolean;
 }
 
 export interface ActivityRowSpec {

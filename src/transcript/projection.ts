@@ -43,6 +43,7 @@ export function userIdentityText(text: string): string {
 import type {
   ActivityRowSpec,
   ActivityTool,
+  ArtifactCardSpec,
   AssistantBubbleSpec,
   BubbleSpec,
   ChatState,
@@ -66,6 +67,9 @@ export function project(state: ChatState): BubbleSpec[] {
   const userKeys = new Set<string>();
   const assistantKeys = new Set<string>();
   const notificationKeys = new Set<string>();
+  // Artifact cards by id (`art_…`). Durable rows own a card; a live
+  // doc_show in `inflight` only adds one the durable page does not hold yet.
+  const artifactByKey = new Map<string, ArtifactCardSpec>();
   const activityByKey = new Map<string, ActivityRowSpec>();
   // Content multiset for inflight dedup. Tracks durable assistant
   // rows by content so an inflight envelope whose text matches a
@@ -264,6 +268,15 @@ export function project(state: ChatState): BubbleSpec[] {
       } else {
         row.tools.push({ callId, name: item.tool_name || inferToolNameFromResult(item.content), args: {}, result: item.content, ...trunc });
       }
+    } else if (isArtifactItem(item)) {
+      // A document shown here / a meeting recorded here (docs/ARTIFACTS.md).
+      // Stored as a notification row so a client that predates cards shows
+      // a line; it is NOT a notification — a card, keyed by its `art_…` id.
+      const key = String(item.parley_id || item.id);
+      if (artifactByKey.has(key)) continue;
+      const spec = artifactSpecFromItem(item, key, ts);
+      artifactByKey.set(key, spec);
+      pushDurableSpec(spec);
     } else if (item.role === 'notification') {
       const key = String(item.parley_id || item.id);
       if (notificationKeys.has(key)) continue;
@@ -484,6 +497,30 @@ export function project(state: ChatState): BubbleSpec[] {
         });
         break;
       }
+      case 'doc_show': {
+        // A live showing whose card the durable page does not hold yet
+        // (store.applyArtifactShow keeps at most one per card id, and
+        // drops it once a durable page carries the row). Walked in
+        // arrival order, so the card sits after the user message and the
+        // tool call that caused it and before the reply that follows.
+        const key = typeof env.artifact_id === 'string' ? env.artifact_id : '';
+        if (!key || artifactByKey.has(key)) break;
+        const spec: ArtifactCardSpec = {
+          kind: 'artifact',
+          key,
+          timestamp: inflightTs++,
+          docId: env.doc_id || '',
+          title: env.title || 'Document',
+          format: env.format || 'text',
+          ...(env.path ? { path: env.path } : {}),
+          ...(env.source ? { source: env.source } : {}),
+          ...(env.capture_id ? { captureId: env.capture_id } : {}),
+          live: env.live === true,
+        };
+        artifactByKey.set(key, spec);
+        specs.push(spec);
+        break;
+      }
       // typing / image / session_changed / error — projection ignores;
       // they don't produce bubbles.
     }
@@ -612,7 +649,8 @@ export function project(state: ChatState): BubbleSpec[] {
   }
 
   // ── 4b'. "New" divider (2026-10-13): above the first conversation row
-  // newer than the unread pointer. Status/system/turn rows don't anchor it.
+  // newer than the unread pointer. Status/system/turn rows don't anchor it,
+  // and neither does an artifact card (it is never unread).
   if (typeof state.unreadFrom === 'number' && state.unreadFrom > 0) {
     const anchor = specs.findIndex((s) =>
       (s.kind === 'user' || s.kind === 'assistant' || s.kind === 'notification' || s.kind === 'activityRow')
@@ -773,6 +811,30 @@ function isNotificationLikeItem(item: ConversationItem): boolean {
   return CRONJOB_RESPONSE_RE.test(c);
 }
 
+/** An artifact card row: both discriminators, per docs/ARTIFACTS.md. */
+export function isArtifactItem(item: ConversationItem): boolean {
+  return item.role === 'notification' && item.kind === 'artifact';
+}
+
+function artifactSpecFromItem(item: ConversationItem, key: string, ts: number): ArtifactCardSpec {
+  const a = item.artifact;
+  // A row without the `artifact` object (not expected) still draws a card:
+  // the fallback text is "<emoji> **Title**".
+  const fallbackTitle = (item.content || '').replace(/\*\*/g, '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+  return {
+    kind: 'artifact',
+    key,
+    timestamp: ts,
+    docId: a?.doc_id || '',
+    title: a?.title || fallbackTitle || 'Document',
+    format: a?.format || 'text',
+    ...(a?.path ? { path: a.path } : {}),
+    ...(a?.source ? { source: a.source } : {}),
+    ...(a?.capture_id ? { captureId: a.capture_id } : {}),
+    live: a?.live === true,
+  };
+}
+
 function stripCronBoilerplate(text: string, kind: string | undefined): string {
   if (kind !== 'cron' && !CRONJOB_RESPONSE_RE.test(text)) return text;
   const headerRe = /^Cronjob Response:\s*(.+?)\s*\n\(job_id:\s*([^)]+)\)\s*\n-+\s*\n+([\s\S]*?)(?:\n+To stop or manage this job[^\n]*\.?\s*)?$/;
@@ -905,6 +967,9 @@ function kindOrder(s: BubbleSpec): number {
   switch (s.kind) {
     case 'user': return 0;
     case 'activityRow': return 1;
+    // After the user message and the tool call that showed it, before the
+    // reply that follows.
+    case 'artifact': return 1.5;
     case 'assistant': return 2;
     case 'notification': return 3;
     case 'gap': return 4;

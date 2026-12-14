@@ -38,7 +38,7 @@ import { approvalFromEnvelope } from '../notifications/approvalText.ts';
 import {
   APPROVAL_ACTION_LABELS, APPROVAL_RESOLUTION_LABELS, sendApprovalAction,
 } from '../notifications/approvalActions.ts';
-import type { TurnStatusSpec, ActivityRowSpec, ActivityTool, AssistantBubbleSpec, BubbleSpec, GapBubbleSpec, MemoCardSpec, NotificationBubbleSpec, SystemLineSpec, UserBubbleSpec } from './types.ts';
+import type { ArtifactCardSpec, TurnStatusSpec, ActivityRowSpec, ActivityTool, AssistantBubbleSpec, BubbleSpec, GapBubbleSpec, MemoCardSpec, NotificationBubbleSpec, SystemLineSpec, UserBubbleSpec } from './types.ts';
 
 const KEY_ATTR = 'data-key';
 
@@ -188,12 +188,99 @@ function createForSpec(spec: BubbleSpec, batch: boolean): HTMLElement | null {
     case 'user':       return createUser(spec, batch);
     case 'assistant':  return createAssistant(spec, batch);
     case 'notification': return createNotification(spec, batch);
+    case 'artifact':   return createArtifactCard(spec);
     case 'activityRow': return createActivityRow(spec);
     case 'gap':        return createGap(spec);
     case 'systemLine': return createSystemLine(spec);
     case 'memoCard':   return createMemoCard(spec);
     case 'turnStatus': return createTurnStatus(spec);
     case 'unreadDivider': return createUnreadDivider();
+  }
+}
+
+// ── Artifact card (docs/ARTIFACTS.md) ──────────────────────────────────
+// A document shown in the chat, or a meeting recorded in it: a raised
+// card — icon tile, title, one quiet line saying what it is, chevron —
+// that opens the document in the right drawer. Same anatomy as the
+// native app's ArtifactCard. Not a `.line`: carets, pins, "mark unread
+// from here", play, fork and ↑/↓ message navigation all skip it. The
+// click is delegated (pins/drawer.ts) and reads the row's dataset, so a
+// card restored from the boot HTML snapshot opens too.
+
+const ARTIFACT_ICON_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+const ARTIFACT_ICONS: Record<string, string> = {
+  meeting: `${ARTIFACT_ICON_OPEN}<path d="M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10.5v3"/></svg>`,
+  html: `${ARTIFACT_ICON_OPEN}<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.9 5.2 3.9 8.5s-1.3 6.1-3.9 8.5c-2.6-2.4-3.9-5.2-3.9-8.5S9.4 5.9 12 3.5z"/></svg>`,
+  doc: `${ARTIFACT_ICON_OPEN}<path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4M9.8 12h5.4M9.8 15.5h5.4"/></svg>`,
+};
+const ARTIFACT_CHEVRON = '<svg class="artifact-card-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>';
+
+/** What the card is and the line under its title. An unknown future
+ *  `format` is a generic document. Exported for the unit test. */
+export function artifactCardLabel(spec: Pick<ArtifactCardSpec, 'source' | 'captureId' | 'format' | 'live'>): { icon: 'meeting' | 'html' | 'doc'; subtitle: string } {
+  if (spec.source === 'capture' || spec.captureId) {
+    return { icon: 'meeting', subtitle: spec.live ? 'Meeting · recording…' : 'Meeting transcript' };
+  }
+  if (spec.format === 'html') return { icon: 'html', subtitle: 'Web page' };
+  if (spec.format === 'text') return { icon: 'doc', subtitle: 'Text' };
+  return { icon: 'doc', subtitle: 'Document' };
+}
+
+function createArtifactCard(spec: ArtifactCardSpec): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'artifact-row';
+  applyArtifactCard(row, spec);
+  return row;
+}
+
+/** Create and update are one function: it rebuilds nothing that is
+ *  already right, and repairs a row that came from the HTML snapshot. */
+function applyArtifactCard(row: HTMLElement, spec: ArtifactCardSpec): void {
+  const { icon, subtitle } = artifactCardLabel(spec);
+  const meeting = icon === 'meeting';
+  const live = meeting && spec.live;
+  let card = row.querySelector(':scope > .artifact-card') as HTMLButtonElement | null;
+  if (!card) {
+    card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'artifact-card';
+    card.innerHTML = '<span class="artifact-card-icon"></span>'
+      + '<span class="artifact-card-body"><span class="artifact-card-title"></span><span class="artifact-card-sub"></span></span>'
+      + ARTIFACT_CHEVRON;
+    row.appendChild(card);
+  }
+  const data: Record<string, string> = {
+    artifactKind: icon,
+    docId: spec.docId,
+    title: spec.title,
+    format: spec.format,
+    path: spec.path || '',
+    source: spec.source || '',
+    captureId: spec.captureId || '',
+  };
+  for (const [k, v] of Object.entries(data)) if (row.dataset[k] !== v) row.dataset[k] = v;
+  row.classList.toggle('is-live', live);
+  const iconEl = card.querySelector('.artifact-card-icon') as HTMLElement;
+  if (iconEl.dataset.icon !== icon) { iconEl.dataset.icon = icon; iconEl.innerHTML = ARTIFACT_ICONS[icon]; }
+  const titleEl = card.querySelector('.artifact-card-title') as HTMLElement;
+  if (titleEl.textContent !== spec.title) titleEl.textContent = spec.title;
+  const subEl = card.querySelector('.artifact-card-sub') as HTMLElement;
+  if (subEl.textContent !== subtitle) subEl.textContent = subtitle;
+  const aria = `Open ${spec.title} — ${subtitle}`;
+  if (card.getAttribute('aria-label') !== aria) card.setAttribute('aria-label', aria);
+  // The quiet line above a meeting that is recording right now. Client
+  // text, not a stored row; gone the moment the recording finishes.
+  let note = row.querySelector(':scope > .artifact-note') as HTMLElement | null;
+  if (live) {
+    const text = `Recording started. The transcript builds as you talk, and you can keep messaging ${getAgentSpeaker()} while it records.`;
+    if (!note) {
+      note = document.createElement('div');
+      note.className = 'artifact-note';
+      row.insertBefore(note, card);
+    }
+    if (note.textContent !== text) note.textContent = text;
+  } else {
+    note?.remove();
   }
 }
 
@@ -642,6 +729,7 @@ function updateForSpec(el: HTMLElement, spec: BubbleSpec): void {
     case 'user':       return updateUser(el, spec);
     case 'assistant':  return updateAssistant(el, spec);
     case 'notification': return updateNotification(el, spec);
+    case 'artifact':   return applyArtifactCard(el, spec);
     case 'activityRow': return updateActivityRow(el, spec);
     case 'gap':        return updateGap(el, spec);
     case 'systemLine':

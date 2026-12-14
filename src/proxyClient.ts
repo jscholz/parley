@@ -56,6 +56,7 @@ import { fetchWithTimeout } from './util/fetchWithTimeout.ts';
 import * as reachability from './net/reachability.ts';
 import { isDevMode } from './util/devMode.ts';
 import { SUBSCRIBED_ENVELOPE_TYPES } from './envelopeTypes.ts';
+import { noteCaptureArtifact, noteDocShown } from './transcript/artifactLive.ts';
 
 let subs: any = null;
 let connected = false;
@@ -926,6 +927,14 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
       // store. isReplay gates the drawer auto-open: a ring-replayed
       // push (boot / reconnect without a cursor) must still SET the
       // doc but never yank the drawer open again.
+      //
+      // The showing's transcript card (docs/ARTIFACTS.md) goes into the
+      // chat's transcript from this same envelope — live only: a replayed
+      // showing is history, and history comes with the page.
+      if (env?._replay !== true && typeof env?.artifact_id === 'string') {
+        const did = noteDocShown(chatId, env);
+        log(`[artifact] doc_show chat=${chatId} card=${env.artifact_id} new=${env.artifact_new === true} → ${did}`);
+      }
       subs?.onToolEvent?.({
         kind: 'doc.show',
         payload: {
@@ -945,6 +954,9 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
           source: typeof env.source === 'string' ? env.source : undefined,
           captureId: typeof env.capture_id === 'string' ? env.capture_id : undefined,
           durationMs: typeof env.duration_ms === 'number' ? env.duration_ms : undefined,
+          // Where this showing sits in the conversation ("Show in chat").
+          artifactId: typeof env.artifact_id === 'string' ? env.artifact_id : undefined,
+          artifactChatId: typeof env.artifact_id === 'string' ? chatId : undefined,
         },
         conversation: chatId,
         isReplay: env?._replay === true,
@@ -985,6 +997,12 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
       // Ring replays must never re-trigger a start/stop — a stale
       // 'start' replayed on boot would grab the mic unprompted.
       if (env?._replay === true) return;
+      // A meeting's transcript card appeared, changed, moved or went
+      // (docs/ARTIFACTS.md) — straight into the transcript store.
+      if (env.type === 'capture_changed' && env?.kind === 'artifact') {
+        noteCaptureArtifact(chatId, env);
+        log(`[artifact] capture_changed chat=${chatId} card=${env.artifact_id} cause=${env.artifact_cause}`);
+      }
       // A deleted capture takes its shelf docs with it (2026-07-13
       // nit — same "delete means gone" contract as chats). The proxy's
       // notifyChanged carries the lifecycle stage in `kind`

@@ -13,8 +13,8 @@ import { createPinsModule, type PinClickHandler } from '../rightDrawer/modules/p
 import { createDocModule, type DocModule } from '../rightDrawer/modules/doc.ts';
 import { initDocTabs } from '../rightDrawer/docTabs.ts';
 import { initDocFullscreen } from '../rightDrawer/docFullscreen.ts';
-import { hydrateDoc, listDocs, selectDoc, setDoc } from '../rightDrawer/docStore.ts';
-import { initDocShelfSync } from '../rightDrawer/docShelfSync.ts';
+import { hydrateDoc, listDocs, selectDoc, setDoc, setDocArtifact } from '../rightDrawer/docStore.ts';
+import { initDocShelfSync, openDocByRef, type DocRef } from '../rightDrawer/docShelfSync.ts';
 import { apiUrl } from '../apiBase.ts';
 import { reconcileStaleCaptureDocs, installStaleLiveReconcileTriggers } from '../rightDrawer/docReconcile.ts';
 import { totalUnreadCount } from '../notifications/badge.ts';
@@ -93,6 +93,33 @@ export async function openCaptureTranscript(captureId: string): Promise<boolean>
     showPinStatus(`Could not load the transcript: ${(e as Error)?.message || e}`);
     return false;
   }
+}
+
+/** Open what a transcript card points at (docs/ARTIFACTS.md) in the
+ *  reader — the shelf's own path: select it when it is on the shelf,
+ *  otherwise fetch the cached document (or the meeting's transcript) and
+ *  shelve it. A meeting goes through openCaptureTranscript so it gets the
+ *  same progress title and the same "not available yet" notices as every
+ *  other way of opening one. */
+export async function openArtifact(ref: DocRef): Promise<boolean> {
+  if (ref.captureId) {
+    const ok = await openCaptureTranscript(ref.captureId);
+    if (ok && ref.artifactId) {
+      const doc = listDocs().find((d) => d.captureId === ref.captureId);
+      if (doc) setDocArtifact(doc.id, ref.artifactId, ref.chatId);
+    }
+    return ok;
+  }
+  const opened = await openDocByRef(ref);
+  if (!opened) {
+    showPinStatus('That document is no longer available — ask the agent to show it again.', 'info');
+    return false;
+  }
+  if (opened.selected) {
+    docModuleRef?.setView('reader');
+    drawerHost?.select('doc', { open: true });
+  }
+  return true;
 }
 
 function defaultDrawerWidthPx(): number {
@@ -211,7 +238,9 @@ export function initPinDrawer(opts: {
   /** Doc reader → companion session ("Open chat", 2026-08-26): capture
    *  docs know their chat (doc_show chat_id); this routes the link
    *  through the same drill machinery pin jumps use. */
-  onOpenChat?: (chatId: string) => void;
+  onOpenChat?: (chatId: string, artifactId?: string | null) => void;
+  /** The chat on screen — a clicked transcript card belongs to it. */
+  getViewedChatId?: () => string | null;
 }): void {
   if (drawerEl) return;
   drawerEl = document.getElementById('pin-drawer');
@@ -441,6 +470,21 @@ export function initPinDrawer(opts: {
     ev.preventDefault();
     const captureId = (a.getAttribute('href') || '').slice(5);
     void openCaptureTranscript(captureId);
+  });
+  // Transcript artifact cards (transcript/reconciler.ts): click or Enter
+  // opens the document here. Delegated, and read from the row's dataset,
+  // so a card restored from the boot HTML snapshot works too.
+  document.addEventListener('click', (ev) => {
+    const card = (ev.target as HTMLElement | null)?.closest?.('#transcript .artifact-card');
+    const row = card?.closest('.artifact-row') as HTMLElement | null;
+    if (!row) return;
+    ev.preventDefault();
+    const d = row.dataset;
+    void openArtifact({
+      docId: d.docId || undefined, title: d.title || 'Document', format: d.format || undefined,
+      path: d.path || undefined, source: d.source || undefined, captureId: d.captureId || undefined,
+      chatId: opts.getViewedChatId?.() || undefined, artifactId: row.getAttribute('data-key') || undefined,
+    });
   });
   // Header "Transcript" button (headerTitle.ts) and anything else that
   // wants a meeting's transcript on screen without importing this module.

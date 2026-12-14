@@ -22,7 +22,7 @@ import { apiUrl } from '../apiBase.ts';
 import { log } from '../util/log.ts';
 import {
   listDocs, tabOrderDocs, setDoc, removeDoc, setTabOrder, snapshotDocs, type DocState,
-  closedDocs, setClosedDocs, type ClosedDocMeta,
+  closedDocs, setClosedDocs, type ClosedDocMeta, setDocArtifact, selectDoc, docIdFor,
 } from './docStore.ts';
 import { planInbound } from './docShelfMerge.ts';
 import { ensureDeviceId as sharedDeviceId } from '../util/deviceId.ts';
@@ -102,8 +102,9 @@ function schedulePush(): void {
 async function fetchContent(meta: any): Promise<Parameters<typeof setDoc>[0] | null> {
   // Agent-pushed docs: the proxy cached the doc_show payload by id.
   try {
-    const res = await fetch(apiUrl(`/api/parley/docs/${encodeURIComponent(meta.id)}`));
-    if (res.ok) {
+    // (No id: a meeting known only by its capture — the fallback below.)
+    const res = meta.id ? await fetch(apiUrl(`/api/parley/docs/${encodeURIComponent(meta.id)}`)) : null;
+    if (res && res.ok) {
       const d = await res.json();
       if (typeof d?.content === 'string') {
         return {
@@ -112,6 +113,9 @@ async function fetchContent(meta: any): Promise<Parameters<typeof setDoc>[0] | n
           source: d.source || meta.source, captureId: d.capture_id || meta.captureId,
           displayedAt: typeof d.displayed_at === 'number' ? d.displayed_at : undefined,
           durationMs: typeof d.duration_ms === 'number' ? d.duration_ms : undefined,
+          ...(typeof d.artifact_id === 'string' && d.artifact_id
+            ? { artifactId: d.artifact_id, artifactChatId: typeof d.artifact_chat_id === 'string' ? d.artifact_chat_id : (d.chat_id || meta.chatId) }
+            : {}),
         };
       }
     }
@@ -176,6 +180,10 @@ async function applyRemote(remote: any): Promise<void> {
     lastSeenVersion = Math.max(lastSeenVersion, remote.version);
     saveKnown(remoteIds);
     setClosedDocs(Array.isArray(remote.closed) ? remote.closed : []);
+    // Each entry's most recent transcript card, for "Open chat".
+    for (const [id, meta] of Object.entries(remoteDocs)) {
+      if (meta && typeof meta.artifactId === 'string') setDocArtifact(id, meta.artifactId, typeof meta.artifactChatId === 'string' ? meta.artifactChatId : meta.chatId);
+    }
   } finally {
     applying = false;
   }
@@ -249,4 +257,76 @@ export async function reopenClosedDoc(meta: ClosedDocMeta): Promise<boolean> {
   setClosedDocs(closedDocs().filter((c) => c.id !== meta.id));
   setDoc(payload, { autoOpen: true });
   return true;
+}
+
+/** What a transcript card (or anything else holding a document's shelf
+ *  identity) needs to put that document in the reader. */
+export interface DocRef {
+  docId?: string;
+  title: string;
+  format?: string;
+  path?: string;
+  source?: string;
+  captureId?: string;
+  chatId?: string;
+  /** The card that was clicked, when one was — remembered on the doc so
+   *  "Open chat" comes back to it. */
+  artifactId?: string;
+}
+
+/** Open a document by reference, the way the shelf does on another
+ *  device: already on the shelf → make it the reader's doc; otherwise
+ *  fetch its cached content (GET /docs/{id}, or the capture's transcript)
+ *  and shelve it. Resolves to the shelf id, `selected` when nothing had
+ *  to be fetched, or null when there is no content to show. */
+export async function openDocByRef(ref: DocRef): Promise<{ id: string; selected: boolean } | null> {
+  const local = listDocs().find((d) =>
+    (!!ref.docId && d.id === ref.docId) || (!!ref.captureId && d.captureId === ref.captureId));
+  if (local) {
+    selectDoc(local.id);
+    if (ref.artifactId) setDocArtifact(local.id, ref.artifactId, ref.chatId);
+    return { id: local.id, selected: true };
+  }
+  const now = Date.now();
+  const payload = await fetchContent({
+    id: ref.docId || '', title: ref.title, path: ref.path, format: ref.format || 'text',
+    source: ref.source, captureId: ref.captureId, chatId: ref.chatId, updatedAt: now, closedAt: now,
+  });
+  if (!payload) { log(`[doc-shelf] open: no content for ${ref.docId || ref.captureId} (${ref.title})`); return null; }
+  if (ref.docId) setClosedDocs(closedDocs().filter((c) => c.id !== ref.docId));
+  setDoc({ ...payload, ...(ref.artifactId ? { artifactId: ref.artifactId, artifactChatId: ref.chatId ?? payload.chatId } : {}) }, { autoOpen: true });
+  return { id: docIdFor(payload.path, payload.title || 'Document'), selected: false };
+}
+
+/** Where a shelf doc's most recent card is, asked fresh (the card may
+ *  have moved, gone, or a newer showing may exist). The server's answer
+ *  wins, including "no card"; what the doc was last told is used only
+ *  when the server could not be asked. Bounded: a slow proxy must not
+ *  stall "Open chat". */
+export async function resolveDocArtifact(doc: DocState, timeoutMs = 1500): Promise<{ chatId: string; artifactId: string } | null> {
+  type Ref = { chatId: string; artifactId: string };
+  /** undefined = could not ask; null = asked, no card. */
+  const ask = async (url: string, pick: (d: any) => { chatId?: unknown; artifactId?: unknown }): Promise<Ref | null | undefined> => {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const res = await fetch(apiUrl(url), { signal: ctl.signal });
+      if (!res.ok) return undefined;
+      const got = pick(await res.json());
+      return typeof got.artifactId === 'string' && got.artifactId && typeof got.chatId === 'string' && got.chatId
+        ? { chatId: got.chatId, artifactId: got.artifactId } : null;
+    } catch { return undefined; } finally { clearTimeout(t); }
+  };
+  let fresh = await ask(`/api/parley/docs/${encodeURIComponent(doc.id)}`,
+    (d) => ({ artifactId: d?.artifact_id, chatId: d?.artifact_chat_id }));
+  if (fresh === undefined && doc.captureId) {
+    fresh = await ask(`/api/parley/captures/${encodeURIComponent(doc.captureId)}`, (d) => {
+      const c = d?.capture && typeof d.capture === 'object' ? d.capture : d;
+      return { artifactId: c?.artifact_id, chatId: c?.linked_chat };
+    });
+  }
+  if (fresh) { setDocArtifact(doc.id, fresh.artifactId, fresh.chatId); return fresh; }
+  if (fresh === null) return null;
+  return doc.artifactId && (doc.artifactChatId || doc.chatId)
+    ? { chatId: (doc.artifactChatId || doc.chatId)!, artifactId: doc.artifactId } : null;
 }

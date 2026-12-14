@@ -41,6 +41,24 @@ import * as http from 'node:http';
  */
 
 export async function installMockBackend(page) {
+  // Artifact card rows, kept the way the plugin keeps them: one row per
+  // card id, in time order among the chat's messages.
+  const dropArtifactRow = (chatId, artifactId) => {
+    const chat = chats.get(chatId);
+    if (chat) chat.messages = chat.messages.filter((m) => m.parley_id !== artifactId);
+  };
+  const mirrorArtifactRow = (chatId, artifactId, create, artifact, atMs) => {
+    const chat = chats.get(chatId);
+    if (!chat) return;
+    const row = chat.messages.find((m) => m.parley_id === artifactId);
+    if (row) { row.artifact = { ...row.artifact, ...artifact }; return; }
+    if (!create) return;
+    const ts = atMs / 1000;
+    const fresh = { role: 'notification', kind: 'artifact', parley_id: artifactId, content: `📄 **${artifact.title}**`, timestamp: ts, artifact };
+    let at = chat.messages.length;
+    while (at > 0 && (chat.messages[at - 1].timestamp ?? 0) > ts) at--;
+    chat.messages.splice(at, 0, fresh);
+  };
   const chats = new Map();          // chat_id → MockChat
   /** Mirrors the real proxy's inflight cache. Tests opt in via
    *  setInflight(chatId, [...]) to simulate a chat with envelopes
@@ -564,6 +582,9 @@ export async function installMockBackend(page) {
       // assistant bubble and the drill won't find the `notif:${sk}`
       // key. Pass through so smokes can seed durable approvals/crons.
       if (m.kind) out.kind = m.kind;
+      // Artifact card rows (docs/ARTIFACTS.md): role 'notification',
+      // kind 'artifact', the document/meeting in `artifact`.
+      if (m.artifact) out.artifact = m.artifact;
       return out;
     }) : [];
     // Around (deep-drill) window takes precedence over before-paging.
@@ -2086,7 +2107,33 @@ export async function installMockBackend(page) {
       if (env && env.type === 'doc_show' && typeof env.content === 'string') {
         const id = docIdFor(typeof env.path === 'string' ? env.path : undefined, env.title || 'Document');
         docCache.set(id, { id, title: env.title || 'Document', content: env.content, format: env.format || 'text',
-          path: env.path, chat_id: env.chat_id, source: env.source, capture_id: env.capture_id, displayed_at: env.displayed_at });
+          path: env.path, chat_id: env.chat_id, source: env.source, capture_id: env.capture_id, displayed_at: env.displayed_at,
+          // As the proxy's cache: the card of the showing it was written from.
+          ...(env.artifact_id ? { artifact_id: env.artifact_id, artifact_chat_id: env.chat_id } : {}) });
+      }
+      // Artifact cards: the real proxy writes the card ROW before it fans
+      // the envelope out, so a later /messages page carries it. Mirror
+      // that for both envelopes that announce a card.
+      if (env && env.type === 'doc_show' && env.artifact_id && env._replay !== true) {
+        const meeting = env.source === 'capture';
+        mirrorArtifactRow(env.chat_id, env.artifact_id, env.artifact_new === true, {
+          doc_id: env.doc_id || docIdFor(typeof env.path === 'string' ? env.path : undefined, env.title || 'Document'),
+          title: String(env.title || 'Document').replace(/\s*\(live\)\s*$/i, ''), format: env.format || 'text',
+          ...(env.path ? { path: env.path } : {}), ...(env.source ? { source: env.source } : {}),
+          ...(env.capture_id ? { capture_id: env.capture_id } : {}), ...(typeof env.live === 'boolean' ? { live: env.live } : {}),
+        }, (meeting && env.started_at) || env.displayed_at || Date.now());
+      }
+      if (env && env.type === 'capture_changed' && env.kind === 'artifact' && env.artifact_id) {
+        const cap = env.capture || {};
+        const cause = env.artifact_cause;
+        if (cause === 'removed') dropArtifactRow(env.chat_id, env.artifact_id);
+        else {
+          if (cause === 'moved' && env.previous_chat_id) dropArtifactRow(env.previous_chat_id, env.artifact_id);
+          mirrorArtifactRow(env.chat_id, env.artifact_id, cause !== 'updated', {
+            title: cap.title || 'Meeting', format: 'markdown', source: 'capture', capture_id: cap.id,
+            live: cap.status === 'recording' || cap.status === 'transcribing',
+          }, cap.started_at || Date.now());
+        }
       }
       // Tool-row durability (opt-in): mirror hermes persisting the
       // turn's tool activity so the post-final durable refresh carries
