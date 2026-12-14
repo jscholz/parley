@@ -42,6 +42,7 @@
     "build": "node scripts/build.mjs",
     "build:cap": "node scripts/build.mjs && node scripts/build-cap.mjs",
     "watch": "node scripts/build.mjs --watch",
+    "tokens": "node scripts/gen-design-tokens.mjs",
     "start": "npm run build && node scripts/start-all.mjs",
     "start:proxy": "npm run build && node --experimental-strip-types --disable-warning=ExperimentalWarning server.ts",
     "start:dev": "node scripts/build.mjs --watch & node --experimental-strip-types --disable-warning=ExperimentalWarning --watch server.ts",
