@@ -30,6 +30,13 @@ struct ChatScreen: View {
     @State private var title: String
     @Environment(\.scenePhase) private var scenePhase
 
+    /// The chat's items, plus the meeting's line and card while one is being recorded into this chat.
+    private var shownItems: [TranscriptItem] {
+        let recorder = MeetingRecorder.shared
+        guard recorder.isBusy, recorder.chatID == chatID else { return store.items }
+        return store.items + TranscriptItem.recordingOverlay(items: store.items, captureID: recorder.captureID, title: recorder.title, agent: agentLabel)
+    }
+
     init(api: ParleyAPI, hub: LiveHub, route: ChatRoute, agentLabel: String, chats: ChatListStore, audio: AudioServices,
          jumpKey: Binding<String?>, onShowPins: @escaping () -> Void,
          onForked: @escaping (String, String, String, Int) -> Void, onNewChat: @escaping () -> Void) {
@@ -61,7 +68,7 @@ struct ChatScreen: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             Theme.Colors.bg.ignoresSafeArea()
-            if store.items.isEmpty {
+            if shownItems.isEmpty {
                 Group {
                     if isNew {
                         VStack(spacing: Theme.Space.xl) {
@@ -90,7 +97,7 @@ struct ChatScreen: View {
             } else {
                 // The list runs under the navigation bar and under the floating composer; the keyboard still
                 // shrinks it, and the composer's height is handed over as a bottom inset.
-                TranscriptList(items: store.items, hasMore: store.hasMore, bottomInset: composerHeight, actions: actions, jumpTo: $jumpTo,
+                TranscriptList(items: shownItems, hasMore: store.hasMore, bottomInset: composerHeight, actions: actions, jumpTo: $jumpTo,
                                hasNewer: store.hasNewer, onReachBottom: { Task { await store.loadNewer(api: api) } }) {
                     Task { await store.loadOlder(api: api) }
                 }
@@ -308,6 +315,9 @@ struct TranscriptItemView: View {
             ToolRunView(steps: steps) { actions.showTools(steps) }
         case .working:
             WorkingMark().frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
+        case .note(_, let text):
+            Text(text).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
         case .artifact(_, _, let artifact, let date):
             ArtifactCard(artifact: artifact) { DocOpener.shared.open(artifact.shelfDoc(chat: actions.store.chatID, date: date)) }
         }
