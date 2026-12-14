@@ -1,6 +1,7 @@
 // Copied from mobile/ios/App/App/SegmentUploader.swift (the Capacitor app's recorder), unchanged below this line.
 // Keep the two in step until the Capacitor app is retired; fixes belong in both.
 import Foundation
+import Network
 import UIKit
 
 /// Uploader → plugin callbacks (delivered on the uploader's queue).
@@ -71,7 +72,20 @@ final class SegmentUploader: NSObject {
         var lastLane: String? = nil
         var lastAttemptAt: TimeInterval? = nil
         var lastSuccessAt: TimeInterval? = nil
+        /// The last few failures, oldest first: when, which lane, and what went wrong. Kept so a meeting whose
+        /// uploads stalled can be diagnosed afterwards (2026-12-14: only the LAST error was kept, and the
+        /// success that ended the stall erased it).
+        var recentErrors: [[String: Any]] = []
+        /// Failures in a row since the last success.
+        var failStreak = 0
     }
+
+    /// While the server cannot be reached, nothing is retried before this time (one shared back-off, instead of
+    /// every waiting file retrying on its own: 781 attempts in an hour on 2026-12-14). A change of network or
+    /// coming to the foreground clears it.
+    private var offlineUntil: TimeInterval = 0
+    private var offlineBackoff: TimeInterval = 0
+    private let pathMonitor = NWPathMonitor()
 
     private lazy var foregroundSession: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -96,12 +110,22 @@ final class SegmentUploader: NSObject {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(onForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         nc.addObserver(self, selector: #selector(onBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        // A new route (Wi-Fi joined, VPN back, signal returned): try at once.
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            self?.queue.async { [weak self] in
+                guard let self else { return }
+                self.offlineUntil = 0
+                self.kickLocked(reason: "network")
+            }
+        }
+        pathMonitor.start(queue: queue)
     }
 
     // MARK: - Lifecycle
 
     @objc private func onForeground() {
-        queue.async { [self] in kickLocked(reason: "foreground") }   // kick reclaims daemon tasks itself
+        queue.async { [self] in offlineUntil = 0; kickLocked(reason: "foreground") }   // kick reclaims daemon tasks itself
     }
 
     @objc private func onBackground() {
@@ -233,6 +257,9 @@ final class SegmentUploader: NSObject {
             if let v = stats.lastLane { out["last_lane"] = v }
             if let v = stats.lastAttemptAt { out["last_attempt_at"] = Int(v * 1000) }
             if let v = stats.lastSuccessAt { out["last_success_at"] = Int(v * 1000) }
+            out["fail_streak"] = stats.failStreak
+            if !stats.recentErrors.isEmpty { out["recent_errors"] = stats.recentErrors }
+            if offlineUntil > Date().timeIntervalSince1970 { out["offline_until"] = Int(offlineUntil * 1000) }
             if let first = rows.first(where: { !$0.parked }) { out["next_seq"] = first.seq; out["next_capture"] = first.captureId }
             return out
         }
@@ -296,6 +323,8 @@ final class SegmentUploader: NSObject {
             NSLog("[Parley] upload: reclaimed \(held.count) file(s) from the background session")
         }
         let now = Date().timeIntervalSince1970
+        // Server unreachable a moment ago: wait for the shared back-off (or a network change) before trying again.
+        if now < offlineUntil && reason != "network" && reason != "foreground" { return }
         let due = pendingRowsLocked().filter { !$0.parked && $0.nextAt <= now && !inFlight.contains($0.metaURL.path) }
         let slots = max(0, maxConcurrent - inFlight.count)
         for row in due.prefix(slots) {
@@ -391,6 +420,12 @@ final class SegmentUploader: NSObject {
             let text = "\(error.domain) \(error.code): \(error.localizedDescription)"
             stats.failed += 1
             stats.lastError = text
+            noteFailureLocked(text, code: error.code, lane: lane)
+            if offline {
+                offlineBackoff = min(120, max(5, offlineBackoff * 2))
+                offlineUntil = Date().timeIntervalSince1970 + offlineBackoff
+                queue.asyncAfter(deadline: .now() + offlineBackoff + 0.5) { [weak self] in self?.queue.async { self?.kickLocked(reason: "offline-retry") } }
+            }
             delegate?.uploader(self, networkOnline: !offline)
             scheduleRetryLocked(m: &m, at: metaURL)
             delegate?.uploader(self, didFail: captureId, seq: seq, status: 0, parked: false, error: text)
@@ -403,6 +438,9 @@ final class SegmentUploader: NSObject {
             try? FileManager.default.removeItem(at: metaURL)
             stats.uploaded += 1
             stats.lastError = nil
+            stats.failStreak = 0
+            offlineBackoff = 0
+            offlineUntil = 0
             stats.lastSuccessAt = Date().timeIntervalSince1970
             delegate?.uploader(self, didUpload: captureId, seq: seq)
             NSLog("[Parley] upload acked (\(lane)) capture=\(captureId) seq=\(seq)")
@@ -411,6 +449,7 @@ final class SegmentUploader: NSObject {
         let text = body.flatMap { String(data: $0, encoding: .utf8) } ?? ""
         stats.failed += 1
         stats.lastError = "HTTP \(status) \(text.prefix(160))"
+        noteFailureLocked(stats.lastError ?? "", code: status, lane: lane)
         if status == 409 && text.range(of: "sha256 mismatch", options: .caseInsensitive) != nil {
             // The sidecar's checksum does not match the file the server
             // received. The file on disk is complete now (the first recorder
@@ -446,6 +485,13 @@ final class SegmentUploader: NSObject {
         try? FileManager.default.removeItem(at: metaURL)
         delegate?.uploader(self, didFail: captureId, seq: seq, status: status, parked: false, error: stats.lastError)
         NSLog("[Parley] upload dropped (\(status)) capture=\(captureId) seq=\(seq)")
+    }
+
+    /// Remember a failure (the last 12), with the time and lane.
+    private func noteFailureLocked(_ text: String, code: Int, lane: String) {
+        stats.failStreak += 1
+        stats.recentErrors.append(["at": Int(Date().timeIntervalSince1970 * 1000), "lane": lane, "code": code, "error": String(text.prefix(200))])
+        if stats.recentErrors.count > 12 { stats.recentErrors.removeFirst(stats.recentErrors.count - 12) }
     }
 
     private func scheduleRetryLocked(m: inout [String: Any], at metaURL: URL) {
