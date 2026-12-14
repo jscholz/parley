@@ -768,3 +768,43 @@ def test_structured_exec_approval_prompt_becomes_an_approval_card(plugin):
     assert env["actions"][0] == {"label": "Allow Once", "choice": "once", "style": "primary"}
     assert isinstance(env["expires_at"], int) and env["expires_at"] > time.time() * 1000
     assert "approval-chat" in adapter._known_chat_ids
+
+
+def test_cron_delivery_is_shown_once_and_reaches_the_agent_once(plugin, tmp_path):
+    """2026-12-14: a scheduled job's output appeared twice — Parley wrote it
+    into hermes' history as an assistant row AND hermes' delivery mirror wrote
+    it as a "[Cron delivery: …]" user turn. Now hermes' mirror is the agent's
+    only copy, Parley keeps only its display row (the cron card), and the
+    mirror turn is not shown as a user bubble."""
+    import importlib
+
+    state = importlib.import_module(f"{plugin.__name__}.parley_state")
+    db_mod = importlib.import_module(f"{plugin.__name__}.parley_db")
+
+    chat_id = "cron-once"
+    adapter = _make_envelope_routing_adapter(plugin)
+    adapter._state_db_path = _make_current_schema_state_db(tmp_path / "state.db", chat_id=chat_id)
+    adapter._parley_db = db_mod.ParleyDB(tmp_path / "parley.db")
+    adapter._event_subscribers.add(asyncio.Queue())   # a connected client, as in production
+
+    content = ("Cronjob Response: Knee follow-up\n(job_id: 83843fb19f7f)\n-------------\n\n"
+               "**MyChart has new appointment information.**")
+    result = asyncio.run(adapter.send(chat_id, content))
+    assert result.success is True
+
+    with sqlite3.connect(adapter._state_db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0, \
+            "Parley must not write cron output into the agent's history"
+        # hermes' own mirror (what cron.mirror_delivery writes).
+        session_id = conn.execute("SELECT id FROM sessions LIMIT 1").fetchone()[0]
+        conn.execute("INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, 'user', ?, ?)",
+                     (session_id, "[Cron delivery: Knee follow-up]\n**MyChart has new appointment information.**", time.time()))
+
+    row = adapter._parley_db.fetchone("SELECT kind, agent_row_id FROM msg_links WHERE id = ?", (result.message_id,))
+    assert row["kind"] == "cron" and row["agent_row_id"] is None
+
+    history = state.list_messages_for_chat_with_state_db_source(adapter._parley_db, adapter._state_db_path, chat_id, "parley")
+    shown = [(i.get("role"), i.get("kind")) for i in history["items"]]
+    assert shown == [("assistant", "cron")], f"one cron card and nothing else: {shown}"
+
+    adapter._parley_db.close()

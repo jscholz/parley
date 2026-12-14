@@ -2499,6 +2499,9 @@ def reconcile_from_state_db(
     unlinked = db.fetchall(
         "SELECT id, role, content, tool_call_id FROM msg_links "
         "WHERE chat_id = ? AND agent_row_id IS NULL "
+        # Cron cards are Parley-owned display rows with no hermes twin (the
+        # agent's copy is hermes' own delivery mirror): never link them.
+        "AND COALESCE(kind, '') != 'cron' "
         "ORDER BY created_at ASC, rowid ASC",
         (chat_id,),
     )
