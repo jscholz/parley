@@ -36,6 +36,7 @@
   --p-space-xl: 24px;
   --p-radius-control: 12px;
   --p-radius-bubble: 22px;
+  --p-radius-composer: 26px;
 }
 :root[data-theme="light"] {
   --p-bg: #faf9f6;
