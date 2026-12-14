@@ -996,6 +996,7 @@ without it looks alive but never pushes anything.
 | activity | `GET /v1/activity`<br>`POST /v1/activity`<br>`POST /v1/activity/resolve`<br>`POST /v1/activity/seen`<br>`POST /v1/activity/clear`<br>`DELETE /v1/activity/{item_id}` | optional | 502 → Activity tray empty (phase 2: 404 → hide). | ARCHITECTURE |
 | questions | `POST /v1/questions/{question_id}` | optional | 404 = question lapsed; pop-up closes. | src/questionPopup.ts header |
 | user-settings | `GET /v1/user-settings`<br>`POST /v1/user-settings` | optional | 502 → synced prefs stay local to the device. | src/settings.ts |
+| artifacts | `POST /v1/artifacts/show`<br>`POST /v1/artifacts/capture`<br>`POST /v1/artifacts/lookup` | optional | 404 / timeout → no transcript cards: doc_show goes out without artifact_id, shelf and capture rows carry no jump-back id. Documents and meetings work as before. | docs/ARTIFACTS.md |
 | transcript-ops | `GET /v1/transcript/health`<br>`POST /v1/transcript/repair`<br>`POST /v1/transcript/adopt-orphans` | optional | Ops-only (health digests, repair scripts); the proxy never calls these. | backends/hermes/README |
 
 ---

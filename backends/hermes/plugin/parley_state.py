@@ -737,8 +737,14 @@ def upsert_msg_link(db, *, id: str, chat_id: str, role: str, content: str,
                     kind: Optional[str] = None,
                     tool_name: Optional[str] = None,
                     tool_call_id: Optional[str] = None,
-                    tool_calls: Optional[str] = None) -> None:
+                    tool_calls: Optional[str] = None,
+                    created_at: Optional[float] = None) -> None:
+    """``created_at`` places a NEW row at an explicit moment (artifact
+    cards sit where the document was shown, not where the write landed).
+    It is write-once: an update of an existing row never moves it — the
+    v3 read orders by it and treats it as frozen."""
     now = time.time()
+    created = float(created_at) if created_at is not None else now
     db.exec(
         "INSERT INTO msg_links (id, chat_id, role, content, kind, tool_name, "
         "                       tool_call_id, tool_calls, "
@@ -754,7 +760,7 @@ def upsert_msg_link(db, *, id: str, chat_id: str, role: str, content: str,
         "  status = excluded.status, "
         "  agent_row_id = COALESCE(excluded.agent_row_id, msg_links.agent_row_id)",
         (id, chat_id, role, content, kind, tool_name, tool_call_id, tool_calls,
-         now, now, status, agent_row_id),
+         created, now, status, agent_row_id),
     )
 
 
@@ -906,6 +912,8 @@ def list_messages_for_chat(
             # JSON to populate tool-row names + args on reload.
             item["tool_calls"] = r["tool_calls"]
         items.append(item)
+    from .parley_artifacts import attach_artifacts as _art
+    _art(db, items, chat_id=chat_id)
     return {"items": items, "first_id": first_id, "has_more": has_more}
 
 
@@ -1705,8 +1713,29 @@ def _build_chronological_items(
         )
     except Exception:
         unlinked = []
+    # A BOUNDED read holds only part of the state.db history. When the
+    # fetch came back full (more rows lie beyond it), an envelope-only row
+    # that sorts past the window's far edge belongs to a page this read
+    # does not cover: served here it would sit next to rows it is not next
+    # to, and — once it became a page's first/last id — move the cursor
+    # across the history in between. Artifact cards (parley_artifacts.py)
+    # made this matter: they stay envelope-only for good and are spread
+    # through the whole transcript, where the set used to be a few recent
+    # rows waiting for their link.
+    edge_older = edge_newer = None
+    if fetch_limit is not None and rows and len(rows) >= fetch_limit:
+        keys = [(int(r["timestamp"]) if r["timestamp"] else 0, int(r["id"])) for r in rows]
+        if direction == "newer":
+            edge_newer = max(keys)
+        else:
+            edge_older = min(keys)
     for r in unlinked:
         ts = float(r["created_at"]) if r["created_at"] is not None else 0.0
+        sort_key = (int(ts) if ts else 0, int(ts * 1000) if ts else 0)
+        if edge_older is not None and sort_key < edge_older:
+            continue
+        if edge_newer is not None and sort_key > edge_newer:
+            continue
         item = {
             "id": int(ts * 1000) if ts else 0,
             "object": "message",
@@ -1735,6 +1764,9 @@ def _build_chronological_items(
     from .parley_user_uploads import attach_user_attachments as _att, clean_user_rows as _clean
     _clean(items)
     _att(parley_db, items, chat_id=chat_id)
+    # Artifact cards (parley_artifacts.py) carry their structured part.
+    from .parley_artifacts import attach_artifacts as _art
+    _art(parley_db, items, chat_id=chat_id)
     return items
 
 
@@ -1982,6 +2014,8 @@ def _build_v3_items(parley_db, state_db_path, chat_id: str) -> tuple:
     from .parley_user_uploads import attach_user_attachments as _att, clean_user_rows as _clean
     _clean(items)
     _att(parley_db, items, chat_id=chat_id)
+    from .parley_artifacts import attach_artifacts as _art
+    _art(parley_db, items, chat_id=chat_id)
     return items, cursor_index
 
 

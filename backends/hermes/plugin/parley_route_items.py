@@ -724,7 +724,7 @@ def _find_item_row(parley_db, chat_id: str, item_id: str):
         as_int = int(item_id)
     except (TypeError, ValueError):
         pass
-    cols = "id AS parley_id, role, content, tool_name, tool_call_id, created_at, agent_row_id"
+    cols = "id AS parley_id, role, content, kind, tool_name, tool_call_id, created_at, agent_row_id"
     if as_int is not None:
         row = parley_db.fetchone(
             f"SELECT {cols} FROM msg_links WHERE chat_id = ? AND agent_row_id = ?",
@@ -777,4 +777,8 @@ async def handle_get_item(adapter, request: "web.Request") -> "web.Response":
         body["tool_name"] = row["tool_name"]
     if row["tool_call_id"]:
         body["tool_call_id"] = row["tool_call_id"]
+    if row["kind"]:
+        body["kind"] = row["kind"]
+        from .parley_artifacts import attach_artifacts
+        attach_artifacts(parley_db, [body], chat_id=chat_id)
     return web.json_response(body)

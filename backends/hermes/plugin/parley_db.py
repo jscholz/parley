@@ -282,6 +282,39 @@ CREATE TABLE IF NOT EXISTS msg_attachments (
   PRIMARY KEY (user_message_id, idx)
 );
 
+-- Inline artifact cards (2026-12-14; parley_artifacts.py, docs/ARTIFACTS.md).
+-- One row per CARD: a document shown in a chat, or a meeting recording
+-- started in it. `id` is the card's msg_links row id (art_*); that
+-- transcript row (role='notification', kind='artifact') carries only the
+-- fallback text, this table the structured part the items read attaches
+-- as `artifact`. `removed_at` set = the card is withdrawn (its capture was
+-- discarded / lost its chat): the msg_links row is deleted and this row
+-- kept, so a restore puts the card back at the same id and time.
+CREATE TABLE IF NOT EXISTS artifacts (
+  id          TEXT PRIMARY KEY,
+  chat_id     TEXT NOT NULL,
+  doc_id      TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  format      TEXT NOT NULL DEFAULT 'text',
+  path        TEXT,
+  source      TEXT,
+  capture_id  TEXT,
+  live        INTEGER NOT NULL DEFAULT 0,
+  created_at  REAL NOT NULL,     -- == the msg_links row's; never moves
+  updated_at  REAL NOT NULL,
+  -- When the showing this card last took in happened (the doc_show's
+  -- displayed_at). An equal or older showing is a replay — the plugin's
+  -- event ring re-sends recent doc_shows to a restarted proxy — and must
+  -- neither make a second card nor roll this one back.
+  shown_at    REAL,
+  removed_at  REAL
+);
+CREATE INDEX IF NOT EXISTS idx_artifacts_chat_doc ON artifacts(chat_id, doc_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_artifacts_doc ON artifacts(doc_id, created_at);
+-- A meeting has exactly one card, whatever chat it is in.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_capture ON artifacts(capture_id)
+  WHERE capture_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS unread_state (
   chat_id        TEXT PRIMARY KEY,
   last_read_at   REAL,
