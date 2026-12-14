@@ -64,7 +64,9 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
 
     // MARK: Start and stop
 
-    func start(title: String? = nil, linkedChat: String? = nil) async {
+    /// `linkedChat`: the chat the transcript is filed in; nil gives the meeting a chat of its own. `newChat`: that
+    /// chat does not exist on the server yet (a fresh, unsent chat), so the server creates it.
+    func start(title: String? = nil, linkedChat: String? = nil, newChat: Bool = false) async {
         guard phase == .idle, let api else { return }
         error = nil
         guard await AVAudioApplication.requestRecordPermission() else {
@@ -75,7 +77,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         let now = Date()
         let entry = LedgerEntry(id: MeetingLedger.mintCaptureID(now: now),
                                 title: title?.trimmingCharacters(in: .whitespaces).nilIfEmpty ?? MeetingLedger.defaultTitle(now: now),
-                                linkedChat: linkedChat ?? MeetingLedger.mintChatID(), mintedSession: linkedChat == nil,
+                                linkedChat: linkedChat ?? MeetingLedger.mintChatID(), mintedSession: linkedChat == nil || newChat,
                                 createdAt: now.timeIntervalSince1970 * 1000)
         ledger.append(entry)
         save()

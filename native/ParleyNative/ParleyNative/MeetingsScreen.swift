@@ -147,7 +147,7 @@ struct RecordingPill: View {
                 .background(Theme.Colors.surfaceRaised, in: Capsule())
             }
             .buttonStyle(.plain)
-            .padding(.bottom, Theme.Space.xs)
+            .padding(.vertical, Theme.Space.xs)
         }
     }
 }

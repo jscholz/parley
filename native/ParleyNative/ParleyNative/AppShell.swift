@@ -96,17 +96,17 @@ struct AppShell: View {
             }
         }
         // While a meeting is being recorded a small bar sits over everything; it opens the Meetings screen.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if path.isEmpty { RecordingPill(recorder: MeetingRecorder.shared) { moreStart = .meetings; showMore = true } }
-        }
         // Approvals and questions, and a document just shown, are offered above whatever is on screen (over the
         // top edge, so the composer stays where it is).
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
+                // While a meeting is being recorded this shows on every screen; it opens the Meetings screen.
+                RecordingPill(recorder: MeetingRecorder.shared) { moreStart = .meetings; showMore = true }
                 AttentionBar(center: attention, chatTitle: chatTitle) { showAttention = true }
                 FreshDocumentBar(store: docs) { doc in docs.dismissFresh(); readingDoc = doc }
             }
             .animation(.snappy, value: attention.count)
+            .animation(.snappy, value: MeetingRecorder.shared.phase)
             .animation(.snappy, value: docs.fresh)
         }
         .sheet(isPresented: $showAttention) {
