@@ -1,0 +1,215 @@
+import SwiftUI
+import UIKit
+
+/// The transcript's scrolling list. UIKit rather than a SwiftUI lazy stack because a chat needs three things a lazy
+/// stack only approximates: open exactly at the bottom, keep the reader's place when an older page arrives above,
+/// and follow the bottom while a reply grows. Rows are still SwiftUI, hosted in the cells.
+struct TranscriptList: UIViewRepresentable {
+    let items: [TranscriptItem]
+    let hasMore: Bool
+    /// Height of whatever floats over the bottom of the list (the composer), so the last row can scroll clear of it.
+    var bottomInset: CGFloat = 0
+    let actions: TranscriptActions
+    /// Set to a row's id to scroll it into view (a pinned message picked from the list); cleared once done.
+    var jumpTo: Binding<Int?> = .constant(nil)
+    /// The rows are a window with newer messages not loaded: reaching the bottom asks for more instead of pinning.
+    var hasNewer = false
+    var onReachBottom: () -> Void = {}
+    let onReachTop: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UICollectionView {
+        var config = UICollectionLayoutListConfiguration(appearance: .plain)
+        config.showsSeparators = false
+        config.backgroundColor = .clear
+        let view = ResizeAwareCollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: config))
+        view.backgroundColor = UIColor(Theme.Colors.bg)
+        view.keyboardDismissMode = .interactive
+        view.alwaysBounceVertical = true
+        view.allowsSelection = false
+        view.delegate = context.coordinator
+        context.coordinator.actions = actions
+        context.coordinator.attach(view)
+        view.onResize = { [weak coordinator = context.coordinator] in coordinator?.visibleAreaChanged() }
+        return view
+    }
+
+    func updateUIView(_ view: UICollectionView, context: Context) {
+        context.coordinator.onReachTop = onReachTop
+        context.coordinator.actions = actions
+        context.coordinator.hasMore = hasMore
+        context.coordinator.hasNewer = hasNewer
+        context.coordinator.onReachBottom = onReachBottom
+        if view.contentInset.bottom != bottomInset {
+            view.contentInset.bottom = bottomInset
+            view.verticalScrollIndicatorInsets.bottom = bottomInset
+        }
+        context.coordinator.apply(items)
+        if let target = jumpTo.wrappedValue {
+            context.coordinator.scroll(toItem: target)
+            DispatchQueue.main.async { jumpTo.wrappedValue = nil }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UICollectionViewDelegate {
+        var onReachTop: () -> Void = {}
+        var actions: TranscriptActions?
+        var hasMore = false
+        var hasNewer = false { didSet { if hasNewer { pinned = false } else if oldValue { askedForNewer = false } } }
+        var onReachBottom: () -> Void = {}
+        private var askedForNewer = false
+        private weak var view: UICollectionView?
+        private var dataSource: UICollectionViewDiffableDataSource<Int, Int>?
+        private var items: [TranscriptItem] = []
+        private var byID: [Int: TranscriptItem] = [:]
+        private var askedForOlder = false
+        /// The reader is at the newest row and wants to stay there. Only their own scrolling changes it, so a
+        /// growing reply, a new row or the keyboard never knocks the view off the bottom.
+        private var pinned = true
+        private var sizeObservation: NSKeyValueObservation?
+        /// How close to the bottom still counts as "reading the newest row".
+        private let followSlack: CGFloat = 60
+
+        func attach(_ view: UICollectionView) {
+            self.view = view
+            // Rows are measured as they appear and can grow afterwards (a streaming reply, a picture arriving):
+            // whenever the content's height changes while the reader is on the newest row, stay there.
+            sizeObservation = view.observe(\.contentSize, options: [.old, .new]) { [weak self] view, change in
+                guard change.oldValue?.height != change.newValue?.height else { return }
+                MainActor.assumeIsolated {
+                    guard let self, self.pinned, !view.isDragging, !view.isDecelerating else { return }
+                    self.scrollToBottom(view)
+                }
+            }
+            let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Int> { [weak self] cell, _, id in
+                guard let self, let item = self.byID[id], let actions = self.actions else { return }
+                cell.contentConfiguration = UIHostingConfiguration { TranscriptItemView(item: item).environment(actions) }
+                    .margins(.horizontal, 20)
+                    .margins(.vertical, 12)
+                cell.backgroundConfiguration = .clear()
+            }
+            dataSource = UICollectionViewDiffableDataSource<Int, Int>(collectionView: view) { view, indexPath, id in
+                view.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: id)
+            }
+        }
+
+        func apply(_ incoming: [TranscriptItem]) {
+            // The list refuses duplicate identifiers by crashing; whatever the data, never hand it any.
+            var seen = Set<Int>()
+            let new = incoming.filter { seen.insert($0.id).inserted }
+            guard let view, let dataSource, new != items else { return }
+            let old = items
+            let wasEmpty = old.isEmpty
+            let wasAtBottom = pinned && !hasNewer
+            askedForNewer = false
+            let anchor = wasEmpty || wasAtBottom ? nil : topAnchor(view)
+            let changed = new.filter { item in byID[item.id].map { $0 != item } ?? false }.map(\.id)
+
+            items = new
+            byID = Dictionary(new.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            askedForOlder = false
+
+            var snapshot = NSDiffableDataSourceSnapshot<Int, Int>()
+            snapshot.appendSections([0])
+            snapshot.appendItems(new.map(\.id))
+            snapshot.reconfigureItems(changed)
+            dataSource.apply(snapshot, animatingDifferences: false)
+            view.layoutIfNeeded()
+
+            if wasEmpty {
+                view.scrollToItem(at: IndexPath(item: new.count - 1, section: 0), at: .bottom, animated: false)
+                view.layoutIfNeeded()
+            }
+            if wasEmpty || wasAtBottom {
+                scrollToBottom(view)
+                // Cells are measured as they come on screen; one more pass lands on the true bottom.
+                DispatchQueue.main.async { [weak self, weak view] in
+                    guard let self, let view else { return }
+                    view.layoutIfNeeded()
+                    self.scrollToBottom(view)
+                }
+            } else if let anchor {
+                restore(anchor, in: view)
+            }
+        }
+
+        /// Bring one row to the middle of the screen and stop following the bottom.
+        func scroll(toItem id: Int) {
+            guard let view, let indexPath = dataSource?.indexPath(for: id) else { return }
+            pinned = false
+            view.scrollToItem(at: indexPath, at: .centeredVertically, animated: true)
+        }
+
+        // MARK: Position
+
+        private func isAtBottom(_ view: UICollectionView) -> Bool {
+            let visibleBottom = view.contentOffset.y + view.bounds.height - view.adjustedContentInset.bottom
+            return visibleBottom >= view.contentSize.height - followSlack
+        }
+
+        private func scrollToBottom(_ view: UICollectionView) {
+            guard !items.isEmpty else { return }
+            let bottom = view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom
+            let top = -view.adjustedContentInset.top
+            let target = max(top, bottom)
+            if abs(view.contentOffset.y - target) > 0.5 { view.contentOffset.y = target }
+        }
+
+        /// The first row on screen and how far its top is from the top of the viewport.
+        private func topAnchor(_ view: UICollectionView) -> (id: Int, offset: CGFloat)? {
+            guard let indexPath = view.indexPathsForVisibleItems.min(),
+                  let id = dataSource?.itemIdentifier(for: indexPath),
+                  let frame = view.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
+            return (id, frame.minY - view.contentOffset.y)
+        }
+
+        private func restore(_ anchor: (id: Int, offset: CGFloat), in view: UICollectionView) {
+            guard let indexPath = dataSource?.indexPath(for: anchor.id),
+                  let frame = view.layoutAttributesForItem(at: indexPath)?.frame else { return }
+            view.contentOffset.y = frame.minY - anchor.offset
+        }
+
+        // MARK: Paging
+
+        func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) { visibleAreaChanged() }
+
+        /// The keyboard or the composer changed how much of the list shows: stay on the newest row if we were there.
+        func visibleAreaChanged() {
+            guard pinned, let view else { return }
+            StallWatch.shared.mark("list resized (keyboard or composer)")
+            scrollToBottom(view)
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating, let view {
+                pinned = !hasNewer && isAtBottom(view)
+            }
+            if hasNewer, !askedForNewer, !items.isEmpty,
+               scrollView.contentOffset.y + scrollView.bounds.height > scrollView.contentSize.height - 700 {
+                askedForNewer = true
+                onReachBottom()
+            }
+            guard hasMore, !askedForOlder, !items.isEmpty else { return }
+            if scrollView.contentOffset.y + scrollView.adjustedContentInset.top < 800 {
+                askedForOlder = true
+                onReachTop()
+            }
+        }
+    }
+}
+
+/// Reports when its size changes (the keyboard appearing shrinks it).
+final class ResizeAwareCollectionView: UICollectionView {
+    var onResize: (() -> Void)?
+    private var lastSize: CGSize = .zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.size != lastSize {
+            lastSize = bounds.size
+            onResize?()
+        }
+    }
+}
