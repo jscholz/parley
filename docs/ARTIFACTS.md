@@ -106,9 +106,12 @@ makes a card.
   card back. Purging the meeting forgets it.
 - A meeting with no linked chat has no card.
 - Meetings recorded before cards existed have none. They get one only
-  when a chat is linked to them, or through the explicit backfill
-  (`backfillCaptureArtifacts()` in `proxy/parley/capture.ts`, never run
-  automatically).
+  when a chat is linked to them, or through the explicit backfill, never
+  run automatically: `node scripts/backfill-artifact-cards.mjs` (a dry
+  run; `--apply` to write, `--since <date>`, `--limit N`). It asks the
+  running proxy (`POST /api/parley/captures/backfill-artifacts`, local
+  callers only), creates a card only for a finished meeting that has a
+  chat and a transcript and no card yet, and can be run again safely.
 
 ## Live updates
 

@@ -45,6 +45,7 @@ export {
   handleCapturePurge,
   handleCapturePurgeAudio,
   handleCaptureControl,
+  handleCaptureBackfill,
   listCaptures,
   sweepCaptures,
 } from './capture.ts';
