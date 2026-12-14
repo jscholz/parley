@@ -27,6 +27,7 @@ struct AppShell: View {
     @State private var showMore = UserDefaults.standard.bool(forKey: "more")
     @State private var infoFor: ChatSummary?
     @State private var showPins = false
+    @State private var shelfTab = ShelfTab(rawValue: UserDefaults.standard.string(forKey: "shelf") ?? "") ?? .documents
     /// The screen "More" opens on, when it is opened for one in particular.
     /// Test hook: `-more YES -moreScreen tasks` opens More on one screen.
     @State private var moreStart: MoreSheet.Screen? = MoreSheet.Screen(rawValue: UserDefaults.standard.string(forKey: "moreScreen") ?? "")
@@ -140,24 +141,7 @@ struct AppShell: View {
                 Task { await docs.refresh(api: api) }
             }
         }
-        .sheet(isPresented: $showPins) {
-            PinsSheet(pins: chats.allPins, currentChat: path.last?.chatID,
-                      title: { id in chats.chats.first { $0.chatID == id }?.displayTitle ?? "Another chat" },
-                      api: api) { pin in
-                // Go to the message: open its chat if needed, then scroll to it once it is loaded.
-                showPins = false
-                jumpKey = pin.key
-                if path.last?.chatID != pin.chatID, let chat = chats.chats.first(where: { $0.chatID == pin.chatID }) {
-                    path = [.saved(chat)]
-                }
-            } unpin: { pin in
-                Task {
-                    try? await api.unpinMessage(chat: pin.chatID, key: pin.key)
-                    await chats.refreshPins(api: api)
-                }
-            }
-            .task { await chats.refreshPins(api: api) }
-        }
+        .sheet(isPresented: $showPins) { shelfSheet }
         .sheet(item: $infoFor) { chat in
             ChatInfoSheet(chat: chat, pinned: chats.pinned.contains(chat.chatID)) { title in
                 await chats.rename(chat.chatID, to: title, api: api)
@@ -187,12 +171,49 @@ struct AppShell: View {
                 jumpKey = key
                 path = [.saved(ChatSummary(chatID: chat, source: "parley", title: "Search hit", messageCount: nil, lastActiveAt: nil, firstUserMessage: nil))]
             }
+            if UserDefaults.standard.string(forKey: "shelf") != nil { showPins = true }
             // Test hook: `-openChat <n>` on launch opens the n-th chat, so a build can be checked without taps.
             if let n = Int(UserDefaults.standard.string(forKey: "openChat") ?? ""), chats.chats.indices.contains(n),
                !UserDefaults.standard.bool(forKey: "drawer") {
                 path = [.saved(chats.chats[n])]
             }
         }
+    }
+
+    /// Documents, pinned messages and activity, behind the tray icon.
+    private var shelfSheet: some View {
+    ShelfSheet(tab: $shelfTab, docCount: docs.shelf.docs.count, pinCount: chats.allPins.count) {
+        NavigationStack {
+            DocumentsScreen(store: docs, api: api)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showPins = false } } }
+        }
+    } pins: {
+        PinsSheet(pins: chats.allPins, currentChat: path.last?.chatID,
+                  title: { id in chats.chats.first { $0.chatID == id }?.displayTitle ?? "Another chat" },
+                  api: api) { pin in
+            // Go to the message: open its chat if needed, then scroll to it once it is loaded.
+            showPins = false
+            jumpKey = pin.key
+            if path.last?.chatID != pin.chatID, let chat = chats.chats.first(where: { $0.chatID == pin.chatID }) {
+                path = [.saved(chat)]
+            }
+        } unpin: { pin in
+            Task {
+                try? await api.unpinMessage(chat: pin.chatID, key: pin.key)
+                await chats.refreshPins(api: api)
+            }
+        }
+    } activity: {
+        NavigationStack {
+            ActivityScreen(api: api, chatTitle: chatTitle) { chatID, title in
+                showPins = false
+                openChat(chatID, title: title)
+            }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showPins = false } } }
+        }
+    }
+    .tint(Theme.Colors.accent)
+    .task { await chats.refreshPins(api: api) }
     }
 
     private var chatTitle: (String) -> String {
@@ -261,8 +282,8 @@ struct ChatListPage: View {
                 Image("ParleyMark").resizable().scaledToFit().frame(width: 26, height: 26).foregroundStyle(Theme.Colors.accent)
                 Text("Parley").font(.system(.title2, design: .serif).weight(.semibold))
                 Spacer()
-                if pinCount > 0 {
-                    Button("Pinned messages", systemImage: "pin", action: onPins)
+                if true {
+                    Button("Documents, pins and activity", systemImage: "tray.full", action: onPins)
                         .labelStyle(.iconOnly).font(.title3).tint(Theme.Colors.text)
                         .padding(.trailing, Theme.Space.md)
                 }
@@ -732,5 +753,37 @@ struct MoreSheet: View {
         .presentationDetents([.large])
         .onAppear { if let startAt { path = [startAt] } }
         .task { features = await api.features() }
+    }
+}
+
+/// The shelf: what sits beside the chats rather than in them. Documents the agent has shown (the same list as the
+/// desktop's side panel), pinned messages, and recent activity, one tap from any screen.
+enum ShelfTab: String, CaseIterable { case documents, pins, activity }
+
+struct ShelfSheet<Documents: View, Pins: View, Activity: View>: View {
+    @Binding var tab: ShelfTab
+    let docCount: Int
+    let pinCount: Int
+    @ViewBuilder let documents: () -> Documents
+    @ViewBuilder let pins: () -> Pins
+    @ViewBuilder let activity: () -> Activity
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Shelf", selection: $tab) {
+                Text(docCount > 0 ? "Documents \(docCount)" : "Documents").tag(ShelfTab.documents)
+                Text(pinCount > 0 ? "Pins \(pinCount)" : "Pins").tag(ShelfTab.pins)
+                Text("Activity").tag(ShelfTab.activity)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, Theme.Space.lg).padding(.top, Theme.Space.lg).padding(.bottom, Theme.Space.sm)
+            switch tab {
+            case .documents: documents()
+            case .pins: pins()
+            case .activity: activity()
+            }
+        }
+        .background(Theme.Colors.bg)
+        .presentationDetents([.large])
     }
 }

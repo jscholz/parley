@@ -110,10 +110,8 @@ struct ChatScreen: View {
                     .tint(Theme.Colors.text)
                     .disabled(isNew && store.items.isEmpty)
             }
-            if !chats.allPins.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Pinned messages", systemImage: "pin", action: onShowPins).tint(Theme.Colors.text)
-                }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Documents, pins and activity", systemImage: "tray.full", action: onShowPins).tint(Theme.Colors.text)
             }
         }
         .sheet(isPresented: Binding(get: { toolSteps != nil }, set: { if !$0 { toolSteps = nil } })) {
