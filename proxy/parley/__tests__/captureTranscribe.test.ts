@@ -597,6 +597,18 @@ test('activation pushes the live transcript doc at once — empty, honest, then 
   await seg(m.id, 0, 0);
   await waitFor(async () => pushed.some((p) => /words of segment 0/.test(String(p.content))));
   const filled = pushed[pushed.length - 1];
-  assert.match(String(filled.content), /updates roughly every minute/);
+  assert.match(String(filled.content), /new lines arrive about a minute after they are spoken/);
   assert.doesNotMatch(String(filled.content), /first words land/);
+});
+
+test('liveParagraphs: short paragraphs, every word kept, in order', async () => {
+  const { liveParagraphs } = await import('../captureTranscribe.ts');
+  const text = 'So this is the line. It feeds the press. Then it goes to QA. After QA it ships. Questions? Yes, one.';
+  const paras = liveParagraphs(text);
+  assert.ok(paras.length >= 2, 'more than one paragraph');
+  assert.equal(paras.join(' '), text, 'nothing changed, dropped or reordered');
+  assert.ok(paras.every((p) => p.split(/(?<=[.!?])\s+/).length <= 3));
+  assert.deepEqual(liveParagraphs('no punctuation at all here'), ['no punctuation at all here']);
+  const long = Array.from({ length: 90 }, (_, i) => `w${i}`).join(' ') + '. Next.';
+  assert.equal(liveParagraphs(long).join(' '), long);
 });

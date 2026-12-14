@@ -245,6 +245,24 @@ export function fmtLocalStamp(ms: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+/** Cut one segment's text into readable paragraphs: sentences grouped up to
+ *  three at a time or about 60 words, whichever comes first. Words are
+ *  never changed, dropped or reordered. */
+export function liveParagraphs(text: string): string[] {
+  const sentences = text.trim().split(/(?<=[.!?…])\s+(?=["“'(\[]?[A-Z0-9])/).filter(Boolean);
+  const out: string[] = [];
+  let cur: string[] = [];
+  let words = 0;
+  for (const s of sentences) {
+    const n = s.split(/\s+/).length;
+    if (cur.length && (cur.length >= 3 || words + n > 60)) { out.push(cur.join(' ')); cur = []; words = 0; }
+    cur.push(s);
+    words += n;
+  }
+  if (cur.length) out.push(cur.join(' '));
+  return out.length ? out : [text.trim()];
+}
+
 export async function rebuildTranscript(id: string): Promise<string> {
   const m = await getCapture(id);
   const live = m.status === 'recording' || m.status === 'transcribing';
@@ -264,7 +282,14 @@ export async function rebuildTranscript(id: string): Promise<string> {
       lines.push(`**[MARK ${fmtOffset(marks[markIdx].t_ms)}]**`, '');
       markIdx += 1;
     }
-    if (text) lines.push(`**[+${fmtOffset(seg.t0_ms)}]** ${text}`, '');
+    if (text) {
+      // A segment is ~45 s of speech: shown as short paragraphs rather than
+      // one block, with the segment's time on the first (the reader seeks
+      // audio from that **[+m:ss]** token).
+      const paras = liveParagraphs(text);
+      lines.push(`**[+${fmtOffset(seg.t0_ms)}]** ${paras[0]}`, '');
+      for (const para of paras.slice(1)) lines.push(para, '');
+    }
   }
   while (markIdx < marks.length) {
     lines.push(`**[MARK ${fmtOffset(marks[markIdx].t_ms)}]**`, '');
@@ -277,7 +302,7 @@ export async function rebuildTranscript(id: string): Promise<string> {
   lines[2] = live
     ? (transcribed === 0
       ? '_Live transcript — recording in progress; the first words land in about a minute._'
-      : '_Live transcript — recording in progress; updates roughly every minute._')
+      : '_Live transcript — recording in progress; new lines arrive about a minute after they are spoken, and speakers are added when it ends._')
     : `_Recorded ${fmtLocalStamp(m.started_at)} · ${fmtOffset((m.ended_at ?? m.started_at) - m.started_at)}_`;
   const note = live ? null : coverageNote(m);
   if (note) lines.splice(4, 0, note, '');
@@ -296,7 +321,9 @@ export async function rebuildTranscript(id: string): Promise<string> {
 async function pushDoc(id: string, opts?: { immediate?: boolean }): Promise<void> {
   if (!cfg) return;
   const j = job(id);
-  const debounce = cfg.pushDebounceMs ?? 20_000;
+  // Segments land every ~45 s, so this only coalesces bursts (a backlog
+  // flushing after a dropout); a single new segment shows within seconds.
+  const debounce = cfg.pushDebounceMs ?? 5_000;
   const due = Date.now() - j.lastPushAt >= debounce;
   if (!opts?.immediate && !due) {
     if (j.pushTimer == null) {
