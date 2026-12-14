@@ -1504,6 +1504,17 @@ const requestHandler: http.RequestListener = async (req, res) => {
     if (req.method === 'GET' && /^\/api\/parley\/skills(?:\?.*)?$/.test(req.url)) {
       return parley.handleParleySkills(req, res);
     }
+    // The agent's own text files (memory, SKILL.md) — proxy/parley/agentFiles.ts.
+    if (/^\/api\/parley\/skills\/file(?:\?.*)?$/.test(req.url)) {
+      if (req.method === 'GET') return parley.handleParleySkillFileRead(req, res);
+      if (req.method === 'PUT') return parley.handleParleySkillFileWrite(req, res);
+    }
+    if (req.method === 'GET' && /^\/api\/parley\/memory(?:\?.*)?$/.test(req.url)) {
+      return parley.handleParleyMemoryList(req, res);
+    }
+    const memoryFile = /^\/api\/parley\/memory\/([^/?]+)(?:\?.*)?$/.exec(req.url);
+    if (memoryFile && req.method === 'GET') return parley.handleParleyMemoryRead(req, res, decodeURIComponent(memoryFile[1]));
+    if (memoryFile && req.method === 'PUT') return parley.handleParleyMemoryWrite(req, res, decodeURIComponent(memoryFile[1]));
     if (req.method === 'GET' && /^\/api\/parley\/jobs(?:\?.*)?$/.test(req.url)) {
       return parley.handleParleyJobsList(req, res);
     }

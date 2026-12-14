@@ -1,7 +1,7 @@
 """Read-only insight routes for Parley clients: usage and skills.
 
     GET /v1/usage?days=30   token and cost usage: daily buckets, per model, totals
-    GET /v1/skills          the agent's skills: name, description, category, enabled
+    GET /v1/skills          the agent's skills: name, description, category, enabled, source, editable
 
 Both read through hermes' own APIs — the persistence reader the dashboard
 uses for usage (never a hand-opened sqlite connection on the live
@@ -75,11 +75,20 @@ def read_usage(state_db_path: Any, days: int, *, now: float | None = None, opene
     }
 
 
+def _skill_catalog() -> List[Dict[str, Any]]:
+    """hermes' catalog with where each skill came from (parley_route_agent_files.skill_index)."""
+    try:
+        from .parley_route_agent_files import skill_index
+    except ImportError:
+        from parley_route_agent_files import skill_index  # type: ignore
+    return skill_index()
+
+
 def read_skills(*, catalog=None, disabled=None) -> List[Dict[str, Any]]:
-    """Every loadable skill with whether it is enabled, sorted by category then name."""
+    """Every loadable skill with whether it is enabled, where it came from (``source``) and
+    whether its SKILL.md may be edited from a client, sorted by category then name."""
     if catalog is None:
-        from tools.skills_tool import find_all_skills  # type: ignore
-        catalog = find_all_skills(skip_disabled=True)
+        catalog = _skill_catalog()
     if disabled is None:
         try:
             from hermes_cli.config import load_config  # type: ignore
@@ -91,6 +100,7 @@ def read_skills(*, catalog=None, disabled=None) -> List[Dict[str, Any]]:
     rows = [{
         "name": str(s.get("name") or ""), "description": str(s.get("description") or "")[:600],
         "category": str(s.get("category") or ""), "enabled": s.get("name") not in disabled,
+        "source": str(s.get("source") or ""), "editable": bool(s.get("editable")),
     } for s in catalog if s.get("name")]
     return sorted(rows, key=lambda r: (r["category"], r["name"]))
 

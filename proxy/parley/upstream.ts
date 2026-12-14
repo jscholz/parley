@@ -268,6 +268,14 @@ export interface UpstreamAgent {
   /** Optional read-only insight routes. null when the agent has none (404). */
   getUsage?(days: number): Promise<any | null>;
   listSkills?(): Promise<any | null>;
+  /** Optional: the agent's own text files (memory, SKILL.md). The list is null when the agent
+   *  has none (404); reads and writes throw UpstreamHTTPError with the agent's status and body
+   *  (404 unknown, 403 read-only, 409 changed since `base_hash`, 413, 422). */
+  listMemoryFiles?(): Promise<any | null>;
+  readMemoryFile?(id: string): Promise<any>;
+  writeMemoryFile?(id: string, edit: { content: string; base_hash: string }): Promise<any>;
+  readSkillFile?(name: string): Promise<any>;
+  writeSkillFile?(name: string, edit: { content: string; base_hash: string }): Promise<any>;
   updateJob(id: string, body: unknown): Promise<any>;
   /** "Model for all jobs" — resolves the value and clears every per-job
    *  pin server-side; returns the listJobs-shaped payload. Throws
@@ -528,6 +536,32 @@ export class HTTPAgentUpstream implements UpstreamAgent {
     if (r.status === 404) return null;
     if (!r.ok) throw new Error(`upstream listSkills: HTTP ${r.status}`);
     return await r.json();
+  }
+
+  async listMemoryFiles(): Promise<any | null> {
+    const r = await fetch(`${this.url}/v1/memory`, { headers: this.headers() });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`upstream listMemoryFiles: HTTP ${r.status}`);
+    return await r.json();
+  }
+
+  private async agentFile(path: string, edit?: { content: string; base_hash: string }): Promise<any> {
+    const r = await fetch(`${this.url}${path}`, edit
+      ? { method: 'PUT', headers: { ...this.headers(), 'content-type': 'application/json' }, body: JSON.stringify(edit) }
+      : { headers: this.headers() });
+    let parsed: any;
+    try { parsed = await r.json(); } catch { parsed = null; }
+    if (!r.ok) throw new UpstreamHTTPError(r.status, parsed);
+    return parsed;
+  }
+
+  readMemoryFile(id: string): Promise<any> { return this.agentFile(`/v1/memory/${encodeURIComponent(id)}`); }
+  writeMemoryFile(id: string, edit: { content: string; base_hash: string }): Promise<any> {
+    return this.agentFile(`/v1/memory/${encodeURIComponent(id)}`, edit);
+  }
+  readSkillFile(name: string): Promise<any> { return this.agentFile(`/v1/skills/file?name=${encodeURIComponent(name)}`); }
+  writeSkillFile(name: string, edit: { content: string; base_hash: string }): Promise<any> {
+    return this.agentFile(`/v1/skills/file?name=${encodeURIComponent(name)}`, edit);
   }
 
   async listJobs(): Promise<any | null> {
