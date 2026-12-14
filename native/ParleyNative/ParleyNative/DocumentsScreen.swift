@@ -98,6 +98,16 @@ struct DocumentReader: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.Colors.bg)
+        .toolbar {
+            // Back to where this came up in its chat.
+            if let chat = doc.artifactChatId ?? doc.chatId {
+                ToolbarItem(placement: .bottomBar) {
+                    Button { DocOpener.shared.showInChat(chat, key: doc.artifactId, title: doc.title) } label: {
+                        Label("Show in chat", systemImage: "bubble.left.and.text.bubble.right").labelStyle(.titleAndIcon)
+                    }
+                }
+            }
+        }
         // The store's copy changes when the agent shows the document again (a live transcript does, repeatedly).
         .task(id: store.contents[doc.id]) {
             content = await store.content(for: doc, api: api)
@@ -183,8 +193,12 @@ struct FreshDocumentBar: View {
 final class DocOpener {
     static let shared = DocOpener()
     private(set) var request: ShelfDoc?
+    /// "Show in chat": the chat to open and the card in it to land on.
+    private(set) var jump: Jump?
+    struct Jump: Equatable { let chat: String; let key: String?; let title: String }
     func open(_ doc: ShelfDoc) { request = doc }
-    func taken() { request = nil }
+    func showInChat(_ chat: String, key: String?, title: String) { jump = Jump(chat: chat, key: key, title: title) }
+    func taken() { request = nil; jump = nil }
 }
 
 /// The card in a chat where a document or a meeting came up. Tapping opens it in the viewer.

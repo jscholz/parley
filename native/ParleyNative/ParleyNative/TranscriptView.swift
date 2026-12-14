@@ -318,8 +318,8 @@ struct TranscriptItemView: View {
         case .note(_, let text):
             Text(text).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
-        case .artifact(_, _, let artifact, let date):
-            ArtifactCard(artifact: artifact) { DocOpener.shared.open(artifact.shelfDoc(chat: actions.store.chatID, date: date)) }
+        case .artifact(_, let key, let artifact, let date):
+            ArtifactCard(artifact: artifact) { DocOpener.shared.open(artifact.shelfDoc(chat: actions.store.chatID, date: date, card: key)) }
         }
     }
 }

@@ -132,6 +132,16 @@ struct AppShell: View {
             DocOpener.shared.taken()
             readingDoc = doc
         }
+        // "Show in chat" from a document: close whatever is over the chats, open the chat, land on the card.
+        .onChange(of: DocOpener.shared.jump) { _, jump in
+            guard let jump else { return }
+            DocOpener.shared.taken()
+            readingDoc = nil
+            showPins = false
+            showMore = false
+            jumpKey = jump.key
+            openChat(jump.chat, title: jump.title)
+        }
         // A tapped notification opens its chat.
         .onChange(of: PushRouter.shared.openChatID) { _, chatID in
             guard let chatID else { return }

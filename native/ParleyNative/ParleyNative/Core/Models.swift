@@ -100,9 +100,12 @@ struct MessageRow: Codable, Identifiable, Hashable {
 
         var isMeeting: Bool { source == "capture" || captureID != nil }
         /// The same document as the shelf knows it.
-        func shelfDoc(chat: String, date: Date?) -> ShelfDoc {
-            ShelfDoc(id: docID, title: title, path: path, format: format, source: source, captureId: captureID, chatId: chat,
-                     updatedAt: (date ?? Date()).timeIntervalSince1970 * 1000)
+        func shelfDoc(chat: String, date: Date?, card: String? = nil) -> ShelfDoc {
+            var doc = ShelfDoc(id: docID, title: title, path: path, format: format, source: source, captureId: captureID, chatId: chat,
+                               updatedAt: (date ?? Date()).timeIntervalSince1970 * 1000)
+            doc.artifactId = card
+            doc.artifactChatId = card == nil ? nil : chat
+            return doc
         }
     }
 

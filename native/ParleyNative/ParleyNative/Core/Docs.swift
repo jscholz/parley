@@ -12,6 +12,9 @@ struct ShelfDoc: Codable, Identifiable, Hashable {
     var chatId: String?
     var updatedAt: Double
     var closedAt: Double?
+    /// The card for this document in a chat (the most recent one), for "Show in chat".
+    var artifactId: String?
+    var artifactChatId: String?
 
     init(id: String, title: String, path: String? = nil, format: String = "text", source: String? = nil,
          captureId: String? = nil, chatId: String? = nil, updatedAt: Double) {
@@ -30,6 +33,8 @@ struct ShelfDoc: Codable, Identifiable, Hashable {
         chatId = try? c.decode(String.self, forKey: .chatId)
         updatedAt = (try? c.decode(Double.self, forKey: .updatedAt)) ?? 0
         closedAt = try? c.decode(Double.self, forKey: .closedAt)
+        artifactId = try? c.decode(String.self, forKey: .artifactId)
+        artifactChatId = try? c.decode(String.self, forKey: .artifactChatId)
     }
 
     var isMeeting: Bool { source == "capture" }
