@@ -31,6 +31,7 @@ struct ChatScreen: View {
     /// The bar's title: the chat's saved title, or for a new chat its first message once sent.
     @State private var title: String
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(AttentionCenter.self) private var attention
 
     /// The chat's items, plus the meeting's line and card while one is being recorded into this chat.
     private var shownItems: [TranscriptItem] {
@@ -164,6 +165,11 @@ struct ChatScreen: View {
             actions.showTools = { toolSteps = $0 }
             actions.rewind = { rewindTarget = $0 }
             actions.quote = { message in quotes.append(message.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            actions.pendingApproval = { [attention] key in attention.approval(id: key) }
+            actions.answerApproval = { [attention, api] approval, choice in
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                Task { await attention.answer(approval, choice, api: api) }
+            }
             actions.fork = { [store, api] message in
                 let original = chatID
                 Task { await store.fork(from: message, title: title.isEmpty ? "Chat" : title, api: api) { copy, forkTitle, undo in
@@ -318,6 +324,10 @@ struct TranscriptItemView: View {
             ToolRunView(steps: steps) { actions.showTools(steps) }
         case .working:
             WorkingMark().frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
+        case .approval(_, let key, let text, let date):
+            InlineApproval(text: text, date: date, pending: key.flatMap { actions.pendingApproval($0) }) { choice in
+                if let key, let approval = actions.pendingApproval(key) { actions.answerApproval(approval, choice) }
+            }
         case .note(_, let text):
             Text(text).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
@@ -1050,5 +1060,57 @@ private extension View {
             self.background(.regularMaterial, in: shape)
                 .overlay(shape.strokeBorder(Theme.Colors.separator))
         }
+    }
+}
+
+/// An approval request where the agent paused in the chat: the command, and while it is still waiting, the answer
+/// buttons. Once answered (here, from the banner, the notification or another device) only the request remains.
+private struct InlineApproval: View {
+    let text: String
+    let date: Date?
+    let pending: Approval?
+    let answer: (Approval.Answer) -> Void
+
+    private var command: String? {
+        let parts = text.components(separatedBy: "```")
+        guard parts.count >= 3 else { return nil }
+        let block = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        return block.isEmpty ? nil : block
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            Label(pending == nil ? "Approval requested" : "Waiting for your approval", systemImage: "exclamationmark.shield")
+                .font(Theme.Fonts.small.weight(.semibold))
+                .foregroundStyle(pending == nil ? Theme.Colors.textSecondary : Color.orange)
+            if let command {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(command).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).padding(Theme.Space.sm)
+                }
+                .background(Theme.Colors.bg, in: RoundedRectangle(cornerRadius: 8))
+            } else {
+                Text(text).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.textSecondary).lineLimit(6)
+            }
+            if let pending {
+                HStack(spacing: Theme.Space.sm) {
+                    Button("Allow once") { answer(.once) }.buttonStyle(.borderedProminent)
+                    Button("For this chat") { answer(.session) }.buttonStyle(.bordered)
+                    Button("Deny", role: .destructive) { answer(.deny) }.buttonStyle(.bordered)
+                    Spacer(minLength: 0)
+                    if let expires = pending.expires {
+                        Text(expires, style: .timer).font(Theme.Fonts.caption.monospacedDigit()).foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(Theme.Space.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.control))
+        .overlay(alignment: .leading) {
+            if pending != nil { RoundedRectangle(cornerRadius: 2).fill(Color.orange).frame(width: 3).padding(.vertical, Theme.Space.sm) }
+        }
+        .padding(.vertical, Theme.Space.xs)
+        .tint(Theme.Colors.accent)
     }
 }

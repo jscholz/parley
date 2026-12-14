@@ -792,3 +792,13 @@ final class UnmatchedTwinTests: XCTestCase {
         XCTAssertEqual(TranscriptMerge.dropTwins(matched).count, 1)
     }
 }
+
+final class InlineApprovalFoldTests: XCTestCase {
+    func testAnApprovalRowBecomesItsOwnItem() throws {
+        let json = ##"[{"id":1,"role":"user","content":"try it","parley_id":"umsg_1","timestamp":1},{"id":2,"role":"assistant","kind":"approval","content":"⚠️ Hermes wants to run a command\n\n```\nrm -rf x\n```","parley_id":"notif_1","timestamp":2},{"id":3,"role":"assistant","content":"Done.","parley_id":"msg_3","timestamp":3}]"##
+        let items = TranscriptItem.fold(try JSONDecoder().decode([MessageRow].self, from: Data(json.utf8)))
+        XCTAssertEqual(items.count, 3)
+        guard case .approval(let id, let key, let text, _) = items[1] else { return XCTFail("approval item expected") }
+        XCTAssertEqual(id, 2); XCTAssertEqual(key, "notif_1"); XCTAssertTrue(text.contains("rm -rf x"))
+    }
+}

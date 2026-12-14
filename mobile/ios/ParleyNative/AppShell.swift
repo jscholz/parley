@@ -55,7 +55,7 @@ struct AppShell: View {
                          },
                          onPins: { showPins = true },
                          searchServer: { query in (try? await api.search(query)) ?? SearchResults() },
-                         meetings: chats.meetings, drafts: Set(chats.drafts.keys),
+                         meetings: chats.meetings, drafts: Set(chats.drafts.keys), waiting: attention.waitingChats,
                          onOpenHit: { chatID, key, title in
                              // Open at once, even for a chat too old to be in the list; the chat screen shows its
                              // spinner and then scrolls to the message.
@@ -88,6 +88,7 @@ struct AppShell: View {
                         path = [.fresh(AppShell.mintChatID())]
                     }
                     .id(route.chatID)
+                    .environment(attention)
                 }
         }
         .tint(Theme.Colors.text)   // bar icons are neutral; green is kept for send, links and selection
@@ -280,6 +281,8 @@ struct ChatListPage: View {
     var searchServer: (String) async -> SearchResults = { _ in SearchResults() }
     var meetings: Set<String> = []
     var drafts: Set<String> = []
+    /// Chats (bare ids) whose agent is waiting on an answer.
+    var waiting: Set<String> = []
     var onOpenHit: (String, String?, String) -> Void = { _, _, _ in }
     let onSelect: (ChatSummary) -> Void
     let onNew: () -> Void
@@ -373,7 +376,8 @@ struct ChatListPage: View {
                             let isPinned = pinned.contains(chat.chatID)
                             let isUnread = unread.contains(chat.chatID)
                             Button { searching = false; onSelect(chat) } label: {
-                                ChatRowLabel(chat: chat, pinned: isPinned, unread: isUnread, unreadCount: unreadCounts[chat.chatID] ?? 0)
+                                ChatRowLabel(chat: chat, pinned: isPinned, unread: isUnread, unreadCount: unreadCounts[chat.chatID] ?? 0,
+                                             waiting: waiting.contains(AttentionCenter.bare(chat.chatID)))
                             }
                             .buttonStyle(.plain)
                             .listRowInsets(EdgeInsets(top: 2, leading: Theme.Space.sm, bottom: 2, trailing: Theme.Space.sm))
@@ -544,6 +548,8 @@ private struct ChatRowLabel: View {
     let pinned: Bool
     let unread: Bool
     let unreadCount: Int
+    /// The agent in this chat is waiting on an answer (an approval or a question).
+    var waiting = false
 
     private var meta: String {
         let age = chat.lastActive.map { ChatSection.shortAge($0, now: Date()) }
@@ -559,6 +565,10 @@ private struct ChatRowLabel: View {
                 Text(meta).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(1)
             }
             Spacer(minLength: Theme.Space.sm)
+            if waiting {
+                Image(systemName: "exclamationmark.shield.fill").foregroundStyle(Color.orange)
+                    .accessibilityLabel("Waiting for your answer")
+            }
             if unread {
                 Text(unreadCount > 0 ? String(unreadCount) : " ")
                     .font(.caption2.weight(.bold))

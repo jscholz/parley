@@ -69,6 +69,8 @@ struct MessageRow: Codable, Identifiable, Hashable {
     var truncated: Bool = false
     /// Set on a row that marks where a document or meeting came up in the chat.
     var artifact: Artifact? = nil
+    /// "approval", "cron", "artifact"… for rows that are not ordinary messages.
+    var kind: String? = nil
 
     /// A document the agent showed, or a meeting recording: what the card in the chat opens.
     struct Artifact: Codable, Hashable {
@@ -117,7 +119,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, role, content, timestamp, toolName, attachments, truncated, artifact
+        case id, role, content, timestamp, toolName, attachments, truncated, artifact, kind
         case parleyID = "parley_id", toolCallID = "tool_call_id", toolCalls = "tool_calls"
     }
 
@@ -140,6 +142,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
         toolCallID = try? c.decode(String.self, forKey: .toolCallID)
         truncated = (try? c.decode(Bool.self, forKey: .truncated)) ?? false
         artifact = try? c.decode(Artifact.self, forKey: .artifact)
+        kind = try? c.decode(String.self, forKey: .kind)
         // From the server: [{id, function: {name, arguments}}]. From our own cache: [{id, name, arguments}].
         struct Wire: Decodable {
             struct Function: Decodable { let name: String?; let arguments: String? }
@@ -253,11 +256,13 @@ enum TranscriptItem: Identifiable, Hashable {
     case artifact(id: Int, key: String?, artifact: MessageRow.Artifact, date: Date?)
     /// A quiet line from the app itself (not a message): "Recording started…".
     case note(id: Int, text: String)
+    /// The agent asked permission to run a command; answered from the card while it is still waiting.
+    case approval(id: Int, key: String?, text: String, date: Date?)
 
     var id: Int {
         switch self {
         case .user(let m), .assistant(let m): return m.id
-        case .tools(let id, _), .working(let id), .artifact(let id, _, _, _), .note(let id, _): return id
+        case .tools(let id, _), .working(let id), .artifact(let id, _, _, _), .note(let id, _), .approval(let id, _, _, _): return id
         }
     }
 
@@ -300,7 +305,9 @@ enum TranscriptItem: Identifiable, Hashable {
                 let text = row.content.trimmingCharacters(in: .whitespacesAndNewlines)
                 if text.isEmpty { continue }
                 flush()
-                if let cron = Message.splitCron(text) {
+                if row.kind == "approval" {
+                    out.append(.approval(id: row.id, key: row.parleyID, text: text, date: row.date))
+                } else if let cron = Message.splitCron(text) {
                     out.append(.assistant(Message(id: row.id, key: row.parleyID, text: cron.body, date: row.date, cronJob: cron.job)))
                 } else {
                     out.append(.assistant(Message(id: row.id, key: row.parleyID, text: text, date: row.date)))
@@ -319,7 +326,7 @@ enum TranscriptItem: Identifiable, Hashable {
             switch out[i] {
             case .user(var message):
                 if agentAfter { message.delivery = .seen; out[i] = .user(message) }
-            case .assistant, .tools, .working:
+            case .assistant, .tools, .working, .approval:
                 agentAfter = true
             case .artifact, .note:
                 break

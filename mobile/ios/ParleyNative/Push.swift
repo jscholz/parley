@@ -47,6 +47,12 @@ final class PushRouter {
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        // Approval notifications carry Allow / Deny. Allowing a command needs the phone unlocked; denying does not.
+        let allow = UNNotificationAction(identifier: "ALLOW", title: "Allow once", options: [.authenticationRequired])
+        let deny = UNNotificationAction(identifier: "DENY", title: "Deny", options: [.destructive])
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: "PARLEY_APPROVAL", actions: [allow, deny], intentIdentifiers: [], options: []),
+        ])
         return true
     }
 
@@ -75,9 +81,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return [.banner, .list, .sound, .badge]
     }
 
-    /// A notification was tapped: open its chat.
+    /// A notification was tapped: open its chat. Or one of its buttons was: answer the approval without opening
+    /// the app (the same as tapping it in the app: the answer is sent to the chat, the request marked resolved).
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let chat = response.notification.request.content.userInfo["chat_id"] as? String else { return }
+        let info = response.notification.request.content.userInfo
+        guard let chat = info["chat_id"] as? String else { return }
+        let action = response.actionIdentifier
+        if action == "ALLOW" || action == "DENY",
+           let base = URL(string: UserDefaults.standard.string(forKey: "serverURL") ?? ""), base.host != nil {
+            let api = ParleyAPI(base: base)
+            let answer: Approval.Answer = action == "ALLOW" ? .once : .deny
+            let chatID = chat.contains(":") ? chat : "parley:" + chat
+            try? await api.send(chat: chatID, text: answer.rawValue, messageID: TranscriptStore.mintMessageID())
+            if let id = info["parley_id"] as? String { await api.resolveActivity(id, resolution: answer.resolution) }
+            return
+        }
         await MainActor.run { PushRouter.shared.openChatID = chat }
     }
 }

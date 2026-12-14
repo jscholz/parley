@@ -624,3 +624,19 @@ def test_new_wording_is_still_an_approval_prompt_with_a_usable_preview():
     assert preview.startswith("Security scan — [HIGH] Inline interpreter with suspicious payload:")
     assert "python3 -c" in preview
     assert "```" not in preview and "Reply" not in preview and "NOT run" not in preview
+
+
+def test_approval_push_carries_the_action_category_and_id():
+    """The native app shows Allow / Deny on an approval notification and needs
+    the approval's id to answer it from the lock screen (2026-12-14)."""
+    from .. import parley_apns
+    from ..parley_dispatcher import _build_payload
+    env = {"type": "notification", "kind": "approval", "chat_id": "c1", "parley_id": "notif_1797289713897_2f335e",
+           "content": "⚠️ Hermes wants to run a command that needs your OK\n\n```\nrm -rf x\n```"}
+    p = _build_payload(env)
+    assert p["category"] == "PARLEY_APPROVAL" and p["parley_id"] == "notif_1797289713897_2f335e"
+    apns = parley_apns.build_payload(p)
+    assert apns["aps"]["category"] == "PARLEY_APPROVAL"
+    assert apns["parley_id"] == "notif_1797289713897_2f335e" and apns["chat_id"] == "c1"
+    other = _build_payload({"type": "notification", "kind": "cron", "chat_id": "c1", "parley_id": "n2", "content": "x"})
+    assert "category" not in other and "category" not in parley_apns.build_payload(other)["aps"]

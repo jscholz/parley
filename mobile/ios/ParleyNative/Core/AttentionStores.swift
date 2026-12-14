@@ -13,6 +13,14 @@ final class AttentionCenter {
 
     var count: Int { questions.count + approvals.count }
 
+    /// Chats (bare ids, without "parley:") whose agent is waiting on an answer.
+    var waitingChats: Set<String> { Set(approvals.map { Self.bare($0.chatID) } + questions.map { Self.bare($0.chatID) }) }
+
+    /// The pending approval with this id (a transcript row's parley_id), if it is still waiting.
+    func approval(id: String) -> Approval? { approvals.first { $0.id == id } }
+
+    static func bare(_ chat: String) -> String { chat.hasPrefix("parley:") ? String(chat.dropFirst(7)) : chat }
+
     func receive(_ event: LiveEvent, api: ParleyAPI, now: Date = Date()) {
         guard case .envelope(let envelope) = event else {
             Task { await recover(api: api) }

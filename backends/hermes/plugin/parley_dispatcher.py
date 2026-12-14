@@ -377,6 +377,12 @@ def _build_payload(env: Dict, *, body_override: Optional[str] = None,
     }
     if isinstance(badge, int):
         payload["badge"] = badge
+    if kind == "approval" and message_id:
+        # Lets the native app answer from the lock screen: the notification
+        # gets Allow / Deny buttons (category), and the answer is tied to
+        # this approval (parley_id). Web push ignores both.
+        payload["category"] = "PARLEY_APPROVAL"
+        payload["parley_id"] = message_id
     return payload
 
 
