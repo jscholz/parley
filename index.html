@@ -383,14 +383,16 @@
       <!-- What the agent has been doing and what it knows (2026-12-14): the
            same four screens as the native app. Last in the list, so on a
            phone (sections stacked, folded) they sit under the settings
-           proper. Each one fetches when it is looked at. "Memory" here is
+           proper. Each one fetches when it is looked at. "Memory files" is
            the agent's memory FILES (target memory-files); the memory
-           provider's settings stay in the Agent pane (2026-09-27). -->
-      <div class="settings-nav-sep" role="separator"></div>
-      <button type="button" class="settings-nav-btn" data-target="tasks">Tasks</button>
-      <button type="button" class="settings-nav-btn" data-target="usage">Usage</button>
-      <button type="button" class="settings-nav-btn" data-target="skills">Skills</button>
-      <button type="button" class="settings-nav-btn" data-target="memory-files">Memory</button>
+           provider's settings stay in the Agent pane (2026-09-27).
+           Advanced mode only, as Cron was: `/cron`, `/cron run <job>` and
+           any deep link still open them (showSection turns Advanced on). -->
+      <div class="settings-nav-sep" role="separator" data-advanced></div>
+      <button type="button" class="settings-nav-btn" data-target="tasks" data-advanced>Tasks</button>
+      <button type="button" class="settings-nav-btn" data-target="usage" data-advanced>Usage</button>
+      <button type="button" class="settings-nav-btn" data-target="skills" data-advanced>Skills</button>
+      <button type="button" class="settings-nav-btn" data-target="memory-files" data-advanced>Memory files</button>
       <!-- Advanced mode (2026-10-26: "the settings menu is pretty overwhelming").
            Off by default: sections and rows marked data-advanced — and agent
            rows the agent flags `advanced` — stay hidden; a per-section hint
@@ -778,7 +780,7 @@
     </div>
   </div>
 
-  <div class="settings-group ins" id="settings-group-tasks" data-section="tasks" hidden>
+  <div class="settings-group ins" id="settings-group-tasks" data-section="tasks" hidden data-advanced>
     <div class="group-label">Tasks</div>
     <!--
       Scheduled jobs the agent declares over the optional /v1/jobs
@@ -800,19 +802,19 @@
 
   <!-- Usage / Skills / Memory: rendered by src/usageSettings.ts,
        src/skillsSettings.ts and src/memorySettings.ts into their hosts. -->
-  <div class="settings-group ins" id="settings-group-usage" data-section="usage" hidden>
+  <div class="settings-group ins" id="settings-group-usage" data-section="usage" hidden data-advanced>
     <div class="group-label">Usage</div>
     <div id="usage-host"><div class="hint ins-note">Loading usage…</div></div>
   </div>
 
-  <div class="settings-group ins" id="settings-group-skills" data-section="skills" hidden>
+  <div class="settings-group ins" id="settings-group-skills" data-section="skills" hidden data-advanced>
     <div class="group-label">Skills</div>
     <div id="skills-host"><div class="hint ins-note">Loading skills…</div></div>
   </div>
 
-  <div class="settings-group ins" id="settings-group-memory-files" data-section="memory-files" hidden>
-    <div class="group-label">Memory</div>
-    <div id="memory-host"><div class="hint ins-note">Loading memory…</div></div>
+  <div class="settings-group ins" id="settings-group-memory-files" data-section="memory-files" hidden data-advanced>
+    <div class="group-label">Memory files</div>
+    <div id="memory-host"><div class="hint ins-note">Loading memory files…</div></div>
   </div>
 
     </div><!-- /.settings-content -->
