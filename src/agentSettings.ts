@@ -19,6 +19,7 @@
  */
 
 import * as backend from './backend.ts';
+import { settingRow, sliderReadout } from './settings/row.ts';
 
 export interface AgentSettingOption {
   value: string;
@@ -115,79 +116,42 @@ function formatReadonlyValue(def: AgentSettingDef): string {
   }
 }
 
-/** Render one SettingDef into a `.row` element. Returns null when the
- *  type is unknown so the caller can skip silently — forks may declare
- *  new types we don't render here (no harm done; they just don't show). */
-/** A setting's description is help, not content: it lives behind an ⓘ
- *  next to the label — native tooltip on hover, tap to reveal the line
- *  under the row on touch screens (his 2026-09-28 review: the pane read as
- *  a wall of prose with the hints inline). The `.hint` element stays in
- *  the DOM, hidden, so tests and screen readers still find the text. */
-/** Hints the user has opened, by setting id. load() re-renders every row
- *  (panel open/close, reconnect), so the open state must outlive the DOM
- *  node or a tapped hint vanishes on the next refresh. */
-const openHints = new Set<string>();
-
-function attachHint(row: HTMLElement, label: HTMLElement, def: AgentSettingDef): void {
-  if (!def.description) return;
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'agent-hint-btn';
-  btn.textContent = 'ⓘ';
-  btn.title = def.description;
-  btn.setAttribute('aria-label', `About ${def.label}`);
-  btn.setAttribute('aria-expanded', 'false');
-  const hint = document.createElement('span');
-  hint.className = 'hint';
-  hint.id = `agent-hint-${def.id}`;
-  hint.textContent = def.description;
-  btn.setAttribute('aria-controls', hint.id);
-  if (openHints.has(def.id)) {
-    row.classList.add('hint-open');
-    btn.setAttribute('aria-expanded', 'true');
-  }
-  btn.onclick = (e) => {
-    e.preventDefault(); e.stopPropagation();
-    const open = row.classList.toggle('hint-open');
-    if (open) openHints.add(def.id); else openHints.delete(def.id);
-    btn.setAttribute('aria-expanded', String(open));
-  };
-  label.appendChild(btn);
-  row.appendChild(hint);
-}
-
+/** Render one SettingDef into a settings row (src/settings/row.ts — the
+ *  same anatomy as every hand-written row: label + muted description on
+ *  the left, one control on the right; a `string-list` is a wide row with
+ *  its chip editor under the label). Nothing here looks at `def.id`: the
+ *  `type` alone picks the control, so a fork's rows render like ours.
+ *  Returns null when the type is unknown so the caller can skip silently —
+ *  forks may declare new types we don't render here (no harm done; they
+ *  just don't show). */
 function renderRow(def: AgentSettingDef): HTMLElement | null {
-  const row = document.createElement('div');
-  row.className = 'row';
-  row.dataset.agentSetting = def.id;
-
-  const label = document.createElement('label');
-  label.textContent = def.label;
-  row.appendChild(label);
+  const inputId = `agent-set-${def.id}`;
+  const descriptionId = `agent-hint-${def.id}`;
+  const finish = (opts: { wide?: boolean; labelled?: boolean }, ...controls: HTMLElement[]): HTMLElement => {
+    const { row, hint } = settingRow({
+      label: def.label, description: def.description, descriptionId,
+      forId: opts.labelled === false ? undefined : inputId, wide: opts.wide,
+    }, ...controls);
+    row.dataset.agentSetting = def.id;
+    if (hint) for (const c of controls) if (c.id === inputId) c.setAttribute('aria-describedby', descriptionId);
+    return row;
+  };
 
   if (def.readonly) {
     // Value line, never an input: whatever `type` says, we only ever
     // need a display string here (formatReadonlyValue covers all five).
-    // No htmlFor — a <span> isn't labelable and there's nothing to
-    // focus. `agent-setting-value` + `cron-job-meta` for the exact
-    // muted/mono treatment the Cron and Health cards already use for
-    // "here's a fact, not a control" text.
+    // No htmlFor — a <span> isn't labelable and there's nothing to focus.
     const val = document.createElement('span');
-    val.className = 'agent-setting-value cron-job-meta';
+    val.className = 'agent-setting-value';
     val.dataset.agentSettingValue = def.id;
     val.textContent = formatReadonlyValue(def);
-    row.appendChild(val);
-    attachHint(row, label, def);
-    return row;
+    return finish({ labelled: false }, val);
   }
-
-  label.htmlFor = `agent-set-${def.id}`;
-  let input: HTMLElement | null = null;
 
   switch (def.type) {
     case 'enum': {
       const sel = document.createElement('select');
-      sel.id = `agent-set-${def.id}`;
+      sel.id = inputId;
       const opts = def.options ?? [];
       // If ANY option carries a group, render as <optgroup> blocks so
       // visually-similar IDs (e.g. `gpt-5.4 (Codex)` vs `gpt-5.4 (Copilot)`
@@ -227,44 +191,35 @@ function renderRow(def: AgentSettingDef): HTMLElement | null {
       }
       sel.value = String(def.value ?? '');
       sel.onchange = () => onSubmit(def, sel.value, sel);
-      input = sel;
-      break;
+      return finish({}, sel);
     }
     case 'toggle': {
       const cb = document.createElement('input');
       cb.type = 'checkbox';
-      cb.id = `agent-set-${def.id}`;
+      cb.id = inputId;
       cb.checked = !!def.value;
       cb.onchange = () => onSubmit(def, cb.checked, cb);
-      input = cb;
-      break;
+      return finish({}, cb);
     }
     case 'slider': {
-      const wrap = document.createElement('div');
-      wrap.style.display = 'contents';
       const range = document.createElement('input');
       range.type = 'range';
-      range.id = `agent-set-${def.id}`;
+      range.id = inputId;
       range.min = String(def.min ?? 0);
       range.max = String(def.max ?? 100);
       range.step = String(def.step ?? 1);
       range.value = String(def.value ?? def.min ?? 0);
-      const valSpan = document.createElement('span');
-      valSpan.className = 'val';
-      valSpan.textContent = String(range.value);
+      const valSpan = sliderReadout(String(range.value));
       range.oninput = () => { valSpan.textContent = range.value; };
       // Commit on `change` (release), not `input` — slider drag would
       // POST per-frame otherwise. Each release = one POST.
       range.onchange = () => onSubmit(def, Number(range.value), range);
-      wrap.appendChild(range);
-      wrap.appendChild(valSpan);
-      input = wrap;
-      break;
+      return finish({}, range, valSpan);
     }
     case 'text': {
       const txt = document.createElement('input');
       txt.type = 'text';
-      txt.id = `agent-set-${def.id}`;
+      txt.id = inputId;
       txt.value = String(def.value ?? '');
       if (def.placeholder) txt.placeholder = def.placeholder;
       // Commit on blur or Enter — typing every keystroke would POST
@@ -272,8 +227,7 @@ function renderRow(def: AgentSettingDef): HTMLElement | null {
       const commit = () => onSubmit(def, txt.value, txt);
       txt.onblur = commit;
       txt.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); txt.blur(); } };
-      input = txt;
-      break;
+      return finish({}, txt);
     }
     case 'string-list': {
       // Chip-list editor: each entry renders as a removable chip;
@@ -281,17 +235,13 @@ function renderRow(def: AgentSettingDef): HTMLElement | null {
       // entire updated list to the agent on each add/remove (full
       // replacement; the contract doesn't have a partial-update
       // shape and the lists are small enough to round-trip whole).
-      // Returns a `display: contents` wrapper so the chips + input
-      // share row layout with the label.
-      row.classList.add('row-wide');
-      const wrap = document.createElement('div');
-      wrap.style.display = 'contents';
+      // A wide row: the chips + input sit under the label at full width.
       const chips = document.createElement('div');
       chips.className = 'keyterms-chips';
       chips.setAttribute('aria-label', def.label);
       const txt = document.createElement('input');
       txt.type = 'text';
-      txt.id = `agent-set-${def.id}`;
+      txt.id = inputId;
       txt.autocomplete = 'off';
       txt.spellcheck = false;
       if (def.placeholder) txt.placeholder = def.placeholder;
@@ -328,19 +278,11 @@ function renderRow(def: AgentSettingDef): HTMLElement | null {
           void onSubmit(def, next, chips, renderChips);
         }
       };
-      wrap.appendChild(chips);
-      wrap.appendChild(txt);
-      input = wrap;
-      break;
+      return finish({ wide: true }, chips, txt);
     }
     default:
       return null;
   }
-
-  row.appendChild(input);
-
-  attachHint(row, label, def);
-  return row;
 }
 
 /** POST the new value to the agent. Optimistic — the caller already

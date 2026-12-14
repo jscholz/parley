@@ -93,7 +93,8 @@ export function onShown(node: HTMLElement, fn: () => void): void {
 /** A list→page swap inside one settings section: the page starts at the top of the panel, and
  *  going back returns the list to where it was. */
 export function pageScroll(node: HTMLElement): { enter(): void; leave(): void } {
-  const scroller = () => node.closest<HTMLElement>('.settings-inner');
+  // Desktop scrolls the content pane; a phone scrolls the whole sheet.
+  const scroller = () => node.closest<HTMLElement>(window.innerWidth >= 700 ? '.settings-content' : '.settings-inner');
   let saved = 0;
   return {
     enter() {

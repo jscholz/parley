@@ -13,6 +13,7 @@
 import { apiUrl } from './apiBase.ts';
 import { confirmDialog } from './confirmDialog.ts';
 import { toast } from './toast.ts';
+import { settingRow } from './settings/row.ts';
 
 interface CategoryStat { bytes: number; files: number; oldest: number | null; items: number }
 interface Policy { captureAudioTtlDays: number; uploadsTtlDays: number; maxTotalMb: number; autoSweep: boolean }
@@ -168,30 +169,29 @@ function render(host: HTMLElement): void {
 
   // Policy.
   const pol = el('div', 'storage-policy');
-  pol.appendChild(el('div', 'group-label', 'Automatic cleanup'));
-  const auto = el('label', 'storage-policy-row');
+  pol.appendChild(el('div', 'settings-subhead', 'Automatic cleanup'));
+  // Policy rows are the shared settings row (src/settings/row.ts): label +
+  // description on the left, one control on the right.
   const autoCb = el('input');
   autoCb.type = 'checkbox'; autoCb.checked = r.policy.autoSweep; autoCb.dataset.role = 'autoSweep';
+  autoCb.id = 'storage-policy-autoSweep';
   autoCb.onchange = () => void savePolicy({ autoSweep: autoCb.checked }).then(() => toast(autoCb.checked ? 'Automatic cleanup on' : 'Automatic cleanup off')).catch((e) => toast(String(e?.message ?? e), 'err'));
-  auto.appendChild(autoCb);
-  auto.appendChild(el('span', '', 'Sweep daily under the rules below (only meeting audio and attachments are ever swept; transcripts are kept)'));
-  pol.appendChild(auto);
+  pol.appendChild(settingRow({
+    label: 'Sweep daily', forId: autoCb.id,
+    description: 'Under the rules below. Only meeting audio and attachments are ever swept; transcripts are kept.',
+  }, autoCb).row);
   const numRow = (label: string, key: keyof Policy, unit: string, hint: string) => {
-    const row = el('label', 'storage-policy-row');
-    row.appendChild(el('span', 'storage-policy-label', label));
     const inp = el('input');
     inp.type = 'number'; inp.min = '0'; inp.step = '1';
     inp.value = String(r.policy[key]);
     inp.dataset.role = key;
+    inp.id = `storage-policy-${key}`;
     inp.onchange = () => {
       const v = Math.max(0, Math.floor(Number(inp.value) || 0));
       inp.value = String(v);
       void savePolicy({ [key]: v } as Partial<Policy>).then(() => load()).catch((e) => toast(String(e?.message ?? e), 'err'));
     };
-    row.appendChild(inp);
-    row.appendChild(el('span', 'storage-policy-unit', unit));
-    row.appendChild(el('span', 'hint', hint));
-    pol.appendChild(row);
+    pol.appendChild(settingRow({ label, forId: inp.id, description: hint }, inp, el('span', 'storage-policy-unit', unit)).row);
   };
   numRow('Keep meeting audio for', 'captureAudioTtlDays', 'days', '0 = forever. The transcript is never touched.');
   numRow('Keep attachments for', 'uploadsTtlDays', 'days', '0 = forever. The chat still shows that a file was sent.');

@@ -59,6 +59,7 @@ import * as switchCtl from './switchController.ts';
 import * as cmdkPalette from './cmdkPalette.ts';
 import * as reachability from './net/reachability.ts';
 import * as hotkeysHelp from './hotkeysHelp.ts';
+import * as sidebarMenu from './sidebarMenu.ts';
 import { initPinDrawer, openAllDocs } from './pins/drawer.ts';
 import { initCapturePill, hotkeyToggleMeetingCapture } from './capture/pill.ts';
 import { initMeetingsIndex } from './capture/meetingsIndex.ts';
@@ -613,7 +614,7 @@ async function boot() {
   // loadConfig() boots from the cached snapshot and refreshes in the
   // background; if the fresh one differs (renamed app, new agent
   // capabilities), re-run the two things boot applies once.
-  onConfigChanged(() => { applyCapabilitiesAtBoot(); applySkinning(); });
+  onConfigChanged(() => { applyCapabilitiesAtBoot(); applySkinning(); sidebarMenu.applyIdentity(); });
   try {
     await loadConfig();
   } catch (e: any) {
@@ -1059,6 +1060,11 @@ async function boot() {
   // Pure UI; binds a document-level keydown listener and renders a
   // lazy <dialog> on first open. No deps on backend/proxy state.
   hotkeysHelp.init();
+  // Sidebar footer: one identity row → menu (Settings, shortcuts, About, Refresh).
+  sidebarMenu.init({
+    onHotkeys: () => hotkeysHelp.open(),
+    hotkeysShortcut: /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘/' : 'Ctrl+/',
+  });
   const composerHotkeysHint = document.getElementById('composer-hotkeys-hint') as HTMLButtonElement | null;
   if (composerHotkeysHint) {
     const isAppleHost = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');

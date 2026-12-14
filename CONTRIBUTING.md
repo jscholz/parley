@@ -225,6 +225,23 @@ own names to tokens (`--bg: var(--p-bg)`), so component rules keep using
 - Tokens are static. Never drive a root custom property per frame or on
   scroll/drag (see the 2026-10-28 notes in `styles/app.css`).
 
+## Settings rows
+
+Every setting in the Settings dialog is one row with one anatomy:
+`.row > .row-text (label + muted .hint) + .row-control (ONE control)`, the
+control at the row's right edge. `index.html` writes that markup for Parley's
+own settings; rows built at runtime (the agent's `/v1/settings/schema`,
+storage policy) come from `src/settings/row.ts`, so they are the same DOM.
+
+- One control per row. A group of toggles is a `.row-sublist` of rows, not a grid.
+- A slider is a range with its `.val` readout to its right, at the one fixed
+  width the stylesheet gives it. Do not size a slider per row.
+- A multi-line editor (chip list) makes the row `.row-wide`: it sits under the
+  label at full width.
+- Tiering is the row's own `data-advanced` flag; the nav search
+  (`src/settings/search.ts`) is a client filter over the rendered rows.
+- `scripts/smoke/settings-row-anatomy.mjs` measures all of the above.
+
 ## PR guidelines
 
 - Small, focused PRs.

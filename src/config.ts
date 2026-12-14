@@ -166,7 +166,7 @@ export function applySkinning() {
   const sbInfo = document.getElementById('sb-info');
   if (sbInfo) {
     sbInfo.title = `About ${name}`;
-    const label = sbInfo.querySelector('.sb-label');
+    const label = sbInfo.querySelector('.sb-menu-label');
     if (label) label.textContent = `About ${name}`;
   }
 
