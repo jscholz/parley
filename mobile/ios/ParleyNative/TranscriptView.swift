@@ -26,6 +26,8 @@ struct ChatScreen: View {
     @State private var viewedImage: ViewedImage?
     /// Text handed back to the composer (a rewound message, to edit and re-send).
     @State private var restoredText: String?
+    /// Passages quoted into the reply, shown above the text box; sent as "> " lines before it.
+    @State private var quotes: [String] = []
     /// The bar's title: the chat's saved title, or for a new chat its first message once sent.
     @State private var title: String
     @Environment(\.scenePhase) private var scenePhase
@@ -114,7 +116,7 @@ struct ChatScreen: View {
                 }
             }
             ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError ?? store.notice, api: api, audio: audio,
-                        restoredText: $restoredText, sharedDraft: chats.drafts[chatID],
+                        restoredText: $restoredText, quotes: $quotes, sharedDraft: chats.drafts[chatID],
                         onDraftChange: { text in Task { await chats.noteDraft(chatID, text: text, api: api) } },
                         onRecordMeeting: {
                             audio.player.stop()
@@ -161,6 +163,7 @@ struct ChatScreen: View {
         .onAppear {
             actions.showTools = { toolSteps = $0 }
             actions.rewind = { rewindTarget = $0 }
+            actions.quote = { message in quotes.append(message.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
             actions.fork = { [store, api] message in
                 let original = chatID
                 Task { await store.fork(from: message, title: title.isEmpty ? "Chat" : title, api: api) { copy, forkTitle, undo in
@@ -429,6 +432,7 @@ private struct MessageActions: View {
                     if role == "user" {
                         // Two things, one of them destructive: behind a menu.
                         Menu {
+                            Button("Quote in reply", systemImage: "text.quote") { actions.quote(message) }
                             Button("Fork from here", systemImage: "arrow.triangle.branch") { actions.fork(message) }
                             Button("Rewind to here", systemImage: "arrow.uturn.backward", role: .destructive) { actions.rewind(message) }
                         } label: {
@@ -436,11 +440,13 @@ private struct MessageActions: View {
                         }
                         .accessibilityLabel("Fork or rewind")
                     } else {
-                        // A reply can only be forked from: no menu for one item.
-                        Button { actions.fork(message) } label: {
-                            Image(systemName: "arrow.triangle.branch").frame(width: 18, height: 18).contentShape(Rectangle())
+                        Menu {
+                            Button("Quote in reply", systemImage: "text.quote") { actions.quote(message) }
+                            Button("Fork from here", systemImage: "arrow.triangle.branch") { actions.fork(message) }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 18, height: 18).contentShape(Rectangle())
                         }
-                        .accessibilityLabel("Fork from here")
+                        .accessibilityLabel("Quote or fork")
                     }
                 }
                 if role == "user" { DeliveryMark(delivery: message.delivery) }
@@ -688,6 +694,8 @@ private struct ComposerBar: View {
     let audio: AudioServices
     /// Text to put back in the composer (after whatever is there); cleared once taken.
     @Binding var restoredText: String?
+    /// Quoted passages, shown as blocks above the text box (as Claude does).
+    @Binding var quotes: [String]
     /// The draft for this chat saved from another device, if any.
     var sharedDraft: String? = nil
     /// Called a moment after the text stops changing, to share the draft with the other devices.
@@ -711,7 +719,7 @@ private struct ComposerBar: View {
     @FocusState private var focused: Bool
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { !trimmed.isEmpty || !files.isEmpty }
+    private var canSend: Bool { !trimmed.isEmpty || !files.isEmpty || !quotes.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
@@ -741,6 +749,23 @@ private struct ComposerBar: View {
                 .floatingGlass(cornerRadius: Theme.Radius.composer)
             } else {
             VStack(alignment: .leading, spacing: 0) {
+                if !quotes.isEmpty {
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                        ForEach(Array(quotes.enumerated()), id: \.offset) { index, quote in
+                            HStack(alignment: .top, spacing: Theme.Space.sm) {
+                                RoundedRectangle(cornerRadius: 1.5).fill(Theme.Colors.textSecondary.opacity(0.5)).frame(width: 3)
+                                Text(quote).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.textSecondary).lineLimit(3)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Button { quotes.remove(at: index) } label: {
+                                    Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(Theme.Colors.textSecondary).padding(4)
+                                }
+                                .accessibilityLabel("Remove quote")
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, Theme.Space.md).padding(.top, Theme.Space.md)
+                }
                 if !files.isEmpty {
                     AttachmentChips(files: files) { file in files.removeAll { $0.id == file.id } }
                 }
@@ -839,7 +864,14 @@ private struct ComposerBar: View {
                 Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
             }
         }
-        .onChange(of: draft) { _, new in new.save(chat: chatID) }
+        .onChange(of: draft) { old, new in
+            // A newline typed at the end of a list or quote line continues it (cheap: only when the text grew by "\n").
+            if new.text.count == old.text.count + 1, let continued = ComposerMarkdown.continueList(old: old.text, new: new.text) {
+                draft.text = continued
+                return
+            }
+            new.save(chat: chatID)
+        }
         // Share the draft with the other devices once typing pauses (also when it is emptied by a send or a clear).
         .task(id: draft.text) {
             guard loadedDraft else { return }
@@ -889,16 +921,20 @@ private struct ComposerBar: View {
 /// A composer control: the glyph alone, with a comfortable touch area and no button plate.
 private extension ComposerBar {
     func submit() {
-        let outgoing = trimmed
+        let outgoingQuotes = quotes
+        let outgoing = (outgoingQuotes.map(ComposerMarkdown.quote).joined() + trimmed).trimmingCharacters(in: .whitespacesAndNewlines)
+        let typed = trimmed
         let outgoingFiles = files
         let wasDictated = dictated
         draft.text = ""
         files = []
+        quotes = []
         dictated = false
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         Task {
             if await !send(outgoing, outgoingFiles, wasDictated), draft.text.isEmpty, files.isEmpty {
-                draft.text = outgoing
+                draft.text = typed
+                quotes = outgoingQuotes
                 files = outgoingFiles
                 dictated = wasDictated
             }

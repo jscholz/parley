@@ -430,6 +430,32 @@ enum TranscriptMerge {
     }
 }
 
+/// Markdown helpers for the composer (the same rules as the web composer's composerFormat.ts).
+enum ComposerMarkdown {
+    /// A message (or part of one) as a quote block ready for a reply: each line prefixed with "> ", then a blank line.
+    static func quote(_ text: String) -> String {
+        let lines = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines)
+        return lines.map { "> " + $0 }.joined(separator: "\n") + "\n\n"
+    }
+
+    /// The text after typing a newline at the end of `old`: a list or numbered-list line continues on the
+    /// new line; an empty item ends the list instead. nil when nothing should change (an ordinary newline).
+    static func continueList(old: String, new: String) -> String? {
+        guard new == old + "\n" else { return nil }
+        let line = old.components(separatedBy: "\n").last ?? ""
+        guard let m = line.wholeMatch(of: #/(\s*)(?:([-*+])|(\d+)([.)]))\s(.*)/#) else { return nil }
+        let indent = String(m.1)
+        if m.5.trimmingCharacters(in: .whitespaces).isEmpty {
+            return String(old.dropLast(line.count))      // empty item: drop its marker, no new item
+        }
+        let next: String
+        if let bullet = m.2 { next = "\(bullet) " }
+        else if let num = m.3, let n = Int(num), let delim = m.4 { next = "\(n + 1)\(delim) " }
+        else { return nil }
+        return new + indent + next
+    }
+}
+
 /// The chat list, cut into Pinned and then by how recently each chat was active. Order inside a section is the
 /// order given (the server's: newest activity first); pinned chats keep the pin order.
 struct ChatSection: Identifiable, Equatable {

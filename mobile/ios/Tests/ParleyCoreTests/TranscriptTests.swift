@@ -752,3 +752,19 @@ final class RecordingOverlayTests: XCTestCase {
         XCTAssertTrue(TranscriptItem.recordingOverlay(items: [], captureID: nil, title: "t", agent: "a").isEmpty, "no recording, no overlay")
     }
 }
+
+final class ComposerMarkdownTests: XCTestCase {
+    func testQuoteBlock() {
+        XCTAssertEqual(ComposerMarkdown.quote("first line\nsecond\n"), "> first line\n> second\n\n")
+    }
+
+    func testListsContinueCountAndEnd() {
+        XCTAssertEqual(ComposerMarkdown.continueList(old: "intro\n- one", new: "intro\n- one\n"), "intro\n- one\n- ")
+        XCTAssertEqual(ComposerMarkdown.continueList(old: "  9. ninth", new: "  9. ninth\n"), "  9. ninth\n  10. ")
+        XCTAssertNil(ComposerMarkdown.continueList(old: "> said", new: "> said\n"), "quotes are blocks above the text box; they do not continue")
+        XCTAssertEqual(ComposerMarkdown.continueList(old: "a\n- one\n- ", new: "a\n- one\n- \n"), "a\n- one\n", "an empty item ends the list")
+        XCTAssertNil(ComposerMarkdown.continueList(old: "plain", new: "plain\n"))
+        XCTAssertNil(ComposerMarkdown.continueList(old: "- one", new: "- onex"), "not a newline")
+        XCTAssertNil(ComposerMarkdown.continueList(old: "- one", new: "- o\nne"), "newline not at the end")
+    }
+}
