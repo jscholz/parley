@@ -1,0 +1,401 @@
+import Foundation
+
+/// Read-only client for the Parley proxy. Stage 1 of the spike needs two calls.
+struct ParleyAPI {
+    let base: URL
+    var session: URLSession = .shared
+
+    enum APIError: LocalizedError {
+        case badStatus(Int)
+        var errorDescription: String? {
+            switch self { case .badStatus(let code): return "The server answered HTTP \(code)." }
+        }
+    }
+
+    func chats(limit: Int = 200) async throws -> [ChatSummary] {
+        let url = endpoint("sessions", query: [URLQueryItem(name: "limit", value: String(limit))])
+        return try await get(ChatListResponse.self, url).sessions
+    }
+
+    /// Newest `limit` rows; or the rows before `before`; or after `after`; or a window around one message
+    /// (`around` takes a message's `parley_id` or row id). Rows come in display order.
+    func messages(chat: String, before: Int? = nil, after: Int? = nil, around: String? = nil, limit: Int = 100) async throws -> MessagePage {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let before { query.append(URLQueryItem(name: "before", value: String(before))) }
+        if let after { query.append(URLQueryItem(name: "after", value: String(after))) }
+        if let around { query.append(URLQueryItem(name: "around", value: around)) }
+        // Chat ids contain ':' — legal in a path segment, but keep it one segment whatever the id holds.
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        let segment = chat.addingPercentEncoding(withAllowedCharacters: allowed) ?? chat
+        return try await get(MessagePage.self, endpoint("sessions/\(segment)/messages", query: query))
+    }
+
+    /// The agent's display name, from the server's `/config`.
+    func agentLabel() async -> String? {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        let root = parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath
+        parts.percentEncodedPath = root + "/config"
+        guard let url = parts.url, let (data, _) = try? await session.data(from: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object["agentLabel"] as? String
+    }
+
+    /// Files up to this size travel inside the message; larger ones are uploaded first.
+    static let inlineLimit = 5 * 1024 * 1024
+
+    /// Which optional feature families this server's agent offers ("jobs", "usage", "skills", …), from `/config`.
+    /// Empty when unknown, in which case callers show everything and let each screen report what it finds.
+    func features() async -> Set<String> {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        let root = parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath
+        parts.percentEncodedPath = root + "/config"
+        guard let url = parts.url, let (data, _) = try? await session.data(from: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let agent = object["agent"] as? [String: Any], let capabilities = agent["capabilities"] as? [String: Any],
+              let extensions = capabilities["extensions"] as? [String] else { return [] }
+        return Set(extensions)
+    }
+
+    /// Hand one user message to the agent. The server answers as soon as it is queued; the reply arrives on the stream.
+    func send(chat: String, text: String, messageID: String, attachments: [OutgoingAttachment] = [], voice: Bool = false) async throws {
+        var items: [[String: Any]] = []
+        for file in attachments {
+            var item: [String: Any] = ["type": file.kind, "mimeType": file.mimeType, "fileName": file.fileName]
+            if file.data.count <= Self.inlineLimit {
+                item["content"] = "data:\(file.mimeType);base64," + file.data.base64EncodedString()
+            } else {
+                item["uploadId"] = try await upload(file)
+            }
+            items.append(item)
+        }
+        var body: [String: Any] = ["chat_id": chat, "text": text, "user_message_id": messageID]
+        if !items.isEmpty { body["attachments"] = items }
+        if voice { body["voice"] = true }      // "this text was dictated": the agent reads speech-to-text slips charitably
+        _ = try await call("POST", "messages", json: body, timeout: 120)
+    }
+
+    private func upload(_ file: OutgoingAttachment) async throws -> String {
+        var request = URLRequest(url: endpoint("upload", query: []))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 300
+        request.setValue(file.mimeType, forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await session.upload(for: request, from: file.data)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw APIError.badStatus(http.statusCode) }
+        guard let id = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["upload_id"] as? String else {
+            throw APIError.badStatus(0)
+        }
+        return id
+    }
+
+    // MARK: Audio
+
+    enum AudioError: LocalizedError {
+        case transcription(String)
+        var errorDescription: String? {
+            switch self { case .transcription(let reason): return reason }
+        }
+    }
+
+    private func rootEndpoint(_ path: String, query: [URLQueryItem] = []) -> URL {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        let root = parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath
+        parts.percentEncodedPath = root + "/" + path
+        parts.queryItems = query.isEmpty ? nil : query
+        return parts.url!
+    }
+
+    /// A recorded clip → its words. The body is the raw audio; `keyterms` are names worth getting right.
+    func transcribe(_ audio: Data, mimeType: String, keyterms: [String] = []) async throws -> String {
+        var request = URLRequest(url: rootEndpoint("transcribe", query: keyterms.prefix(60).map { URLQueryItem(name: "keyterms", value: $0) }))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 130
+        request.setValue(mimeType, forHTTPHeaderField: "Content-Type")
+        let (data, _) = try await session.upload(for: request, from: audio)
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard object?["ok"] as? Bool == true, let transcript = object?["transcript"] as? String else {
+            throw AudioError.transcription(object?["error"] as? String ?? "The server could not transcribe the recording.")
+        }
+        return transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Text (at most 2,000 characters) → MP3 audio in the given voice.
+    func speech(for text: String, voice: String) async throws -> Data {
+        var request = URLRequest(url: rootEndpoint("tts"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "model": voice])
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw APIError.badStatus(http.statusCode) }
+        return data
+    }
+
+    /// The request `speech(for:voice:)` makes, for callers that want to read the audio as it downloads.
+    func speechRequest(for text: String, voice: String) -> URLRequest {
+        var request = URLRequest(url: rootEndpoint("tts"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["text": text, "model": voice])
+        return request
+    }
+
+    /// One saved reply read aloud by the server as a single MP3 stream (it prepares the text, synthesizes ahead and
+    /// keeps the result, so a second request is served whole and at once).
+    func savedSpeechRequest(chat: String, message: String, voice: String) -> URLRequest {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        let path = [chat, message].map { $0.addingPercentEncoding(withAllowedCharacters: allowed) ?? $0 }.joined(separator: "/")
+        var request = URLRequest(url: endpoint("speech/" + path, query: [URLQueryItem(name: "voice", value: voice)]))
+        request.timeoutInterval = 60
+        return request
+    }
+
+    /// The synced settings audio needs: the reading voice and the vocabulary hints for transcription.
+    func audioSettings() async -> (voice: String, keyterms: [String]) {
+        guard let data = try? await call("GET", "prefs"),
+              let settings = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["settings"] as? [String: Any] else {
+            return ("aura-2-thalia-en", [])
+        }
+        let voice = (settings["voice"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "aura-2-thalia-en"
+        return (voice, settings["stt_keyterms"] as? [String] ?? [])
+    }
+
+    /// Full-text search across every chat, on the server (the same search the web app uses).
+    func search(_ query: String, limit: Int = 30) async throws -> SearchResults {
+        SearchResults.parse(try await call("GET", "search", query: [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: String(limit))]))
+    }
+
+    /// Unsent composer text per chat, shared by all devices. Empty text is a deliberate "cleared".
+    func drafts() async -> [String: (text: String, updatedAt: Double)] {
+        guard let data = try? await call("GET", "drafts"),
+              let rows = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["drafts"] as? [String: [String: Any]] else { return [:] }
+        return rows.compactMapValues { row in
+            guard let text = row["text"] as? String else { return nil }
+            return (text, (row["updatedAt"] as? NSNumber)?.doubleValue ?? 0)
+        }
+    }
+
+    /// Save a chat's draft for the other devices. The newest edit wins on the server.
+    func saveDraft(chat: String, text: String, device: String) async {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/:"))
+        let segment = chat.addingPercentEncoding(withAllowedCharacters: allowed) ?? chat
+        _ = try? await call("PUT", "drafts/\(segment)", json: ["text": text, "updatedAt": Int(Date().timeIntervalSince1970 * 1000), "by": device])
+    }
+
+    /// Chats that have a meeting recording.
+    func meetingChats() async -> Set<String> {
+        guard let data = try? await call("GET", "captures", query: [URLQueryItem(name: "limit", value: "500")]),
+              let captures = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["captures"] as? [[String: Any]] else { return [] }
+        return Set(captures.compactMap { $0["linked_chat"] as? String })
+    }
+
+    // MARK: Tasks, usage, skills, settings
+
+    func jobs() async throws -> [Job] {
+        try JSONDecoder().decode(JobList.self, from: try await call("GET", "jobs")).data
+    }
+
+    /// Pause (false) or resume (true) a job. Returns the job as it now is.
+    func setJob(_ id: String, enabled: Bool) async throws -> Job {
+        try JSONDecoder().decode(Job.self, from: try await call("POST", "jobs/\(id)", json: ["enabled": enabled]))
+    }
+
+    /// Run a job now, outside its schedule.
+    func runJob(_ id: String) async throws -> Job {
+        try JSONDecoder().decode(Job.self, from: try await call("POST", "jobs/\(id)/run", json: [:], timeout: 30))
+    }
+
+    func usage(days: Int) async throws -> UsageReport {
+        try JSONDecoder().decode(UsageReport.self, from: try await call("GET", "usage", query: [URLQueryItem(name: "days", value: String(days))]))
+    }
+
+    func skills() async throws -> [Skill] {
+        struct List: Decodable { let data: [Skill] }
+        return try JSONDecoder().decode(List.self, from: try await call("GET", "skills")).data
+    }
+
+    /// The agent's settings rows. Which rows exist is the agent's decision.
+    func settingsSchema() async throws -> [SettingDef] {
+        struct List: Decodable { let data: [SettingDef] }
+        return try JSONDecoder().decode(List.self, from: try await call("GET", "settings/schema")).data
+    }
+
+    /// Write one settings row. Returns the row as the agent now has it.
+    func setSetting(_ id: String, value: JSONValue) async throws -> SettingDef {
+        try JSONDecoder().decode(SettingDef.self, from: try await call("POST", "settings/\(id)", json: ["value": value.plain]))
+    }
+
+    func health() async throws -> [HealthItem] {
+        struct List: Decodable { let data: [HealthItem] }
+        return try JSONDecoder().decode(List.self, from: try await call("GET", "health")).data
+    }
+
+    func storage() async throws -> StorageReport {
+        try JSONDecoder().decode(StorageReport.self, from: try await call("GET", "storage"))
+    }
+
+    /// The vocabulary hints for transcription, with the stamp needed to save a change without clobbering another device's.
+    func keyterms() async throws -> (terms: [String], updatedAt: Any?) {
+        let data = try await call("GET", "prefs/stt_keyterms")
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        return (object["value"] as? [String] ?? [], object["updated_at"])
+    }
+
+    func setKeyterms(_ terms: [String], baseUpdatedAt: Any?) async throws {
+        var body: [String: Any] = ["value": terms]
+        if let baseUpdatedAt, !(baseUpdatedAt is NSNull) { body["base_updated_at"] = baseUpdatedAt }
+        _ = try await call("PUT", "prefs/stt_keyterms", json: body)
+    }
+
+    // MARK: Chat list state
+
+    /// Pinned chat ids, top first. Stored server-side as one synced setting holding a JSON array.
+    func pinnedChats() async throws -> [String] {
+        let data = try await call("GET", "prefs")
+        guard let settings = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["settings"] as? [String: Any],
+              let raw = settings["pinnedSessions"] as? String, let list = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String]
+        else { return [] }
+        return list
+    }
+
+    func setPinnedChats(_ ids: [String]) async throws {
+        let value = ids.isEmpty ? "" : String(data: try JSONSerialization.data(withJSONObject: ids), encoding: .utf8) ?? ""
+        _ = try await call("PUT", "prefs/pinnedSessions", json: ["value": value])
+    }
+
+    func unreadChats() async throws -> [UnreadChat] {
+        struct Response: Decodable { let chats: [UnreadChat] }
+        return try JSONDecoder().decode(Response.self, from: try await call("GET", "notifications/unread")).chats
+    }
+
+    /// The chat was opened or is being read: move its read pointer to now.
+    func markSeen(chat: String) async {
+        _ = try? await call("POST", "notifications/seen", json: ["chat_id": chat])
+    }
+
+    /// Mark a chat unread, optionally from a given message's time.
+    func markUnread(chat: String, from date: Date? = nil) async throws {
+        var body: [String: Any] = ["chat_id": chat, "marked": true]
+        if let date { body["from_ts"] = Int(date.timeIntervalSince1970) }
+        _ = try await call("POST", "notifications/mark", json: body)
+    }
+
+    /// Tell the server which chat is on screen, so it does not also push a notification for it. The server forgets
+    /// after 10 s, so this is repeated while a chat stays in view.
+    func reportVisibility(visible: Bool, chat: String?) async {
+        var body: [String: Any] = ["state": visible ? "visible" : "hidden"]
+        if let chat { body["chat_id"] = chat }
+        _ = try? await call("POST", "notifications/visibility", json: body)
+    }
+
+    private func chatPath(_ chat: String) -> String {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        return "sessions/" + (chat.addingPercentEncoding(withAllowedCharacters: allowed) ?? chat)
+    }
+
+    func renameChat(_ chat: String, title: String) async throws {
+        _ = try await call("PATCH", chatPath(chat), json: ["title": title])
+    }
+
+    /// Deletes the chat on the server for every device. Cannot be undone.
+    func deleteChat(_ chat: String) async throws {
+        _ = try await call("DELETE", chatPath(chat))
+    }
+
+    /// Register this device for push. `bundleID` tells the server which app the token belongs to, so it is sent on
+    /// that app's topic (the Capacitor app and this one share the server).
+    func subscribePush(token: String, bundleID: String) async -> Bool {
+        var body: [String: Any] = ["platform": "ios", "token": token, "userAgent": "ParleyNative"]
+        if !bundleID.isEmpty { body["bundle_id"] = bundleID }
+        return (try? await call("POST", "notifications/subscribe-native", json: body)) != nil
+    }
+
+    func unsubscribePush(token: String) async {
+        _ = try? await call("POST", "notifications/unsubscribe-native", json: ["token": token])
+    }
+
+    // MARK: Pinned messages
+
+    /// Pinned messages, newest pin first: one chat's, or with `chat` nil every chat's (pins are shared by all devices).
+    func pinnedMessages(chat: String?) async throws -> [PinnedMessage] {
+        let data = try await call("GET", "pins", query: chat.map { [URLQueryItem(name: "chat_id", value: $0)] } ?? [])
+        let pins = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["pins"] as? [[String: Any]] ?? []
+        return pins.compactMap { pin in
+            guard let key = pin["msgId"] as? String else { return nil }
+            let ms = (pin["timestamp"] as? NSNumber)?.doubleValue
+            return PinnedMessage(chatID: pin["chatId"] as? String ?? chat ?? "", key: key, role: pin["role"] as? String ?? "assistant",
+                                 text: pin["text"] as? String ?? "", date: ms.map { Date(timeIntervalSince1970: $0 < 1e12 ? $0 : $0 / 1000) },
+                                 pinnedAt: (pin["pinnedAt"] as? NSNumber)?.doubleValue ?? 0)
+        }.sorted { $0.pinnedAt > $1.pinnedAt }
+    }
+
+    func pinMessage(chat: String, key: String, role: String, text: String, date: Date?) async throws {
+        _ = try await call("POST", "pins", json: [
+            "chat_id": chat, "msg_id": key, "role": role, "text": String(text.prefix(16000)),
+            "timestamp": Int((date ?? Date()).timeIntervalSince1970 * 1000),
+        ])
+    }
+
+    func unpinMessage(chat: String, key: String) async throws {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        let c = chat.addingPercentEncoding(withAllowedCharacters: allowed) ?? chat
+        let k = key.addingPercentEncoding(withAllowedCharacters: allowed) ?? key
+        _ = try await call("DELETE", "pins/\(c)/\(k)")
+    }
+
+    /// Absolute URL for a server path such as an attachment's `url`.
+    func absolute(_ path: String) -> URL? {
+        if path.hasPrefix("http") { return URL(string: path) }
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        let root = parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath
+        parts.percentEncodedPath = root + path
+        return parts.url
+    }
+
+    @discardableResult
+    private func call(_ method: String, _ path: String, query: [URLQueryItem] = [], json: [String: Any]? = nil, timeout: TimeInterval = 20) async throws -> Data {
+        var request = URLRequest(url: endpoint(path, query: query))
+        request.httpMethod = method
+        request.timeoutInterval = timeout
+        if let json {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: json)
+        }
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw APIError.badStatus(http.statusCode) }
+        return data
+    }
+
+    /// A call whose status the caller wants to read for itself: the body and the HTTP status, 0 when the server
+    /// could not be reached.
+    func raw(_ method: String, _ path: String, query: [URLQueryItem] = [], json: [String: Any]? = nil, headers: [String: String] = [:], timeout: TimeInterval = 20) async -> (data: Data, status: Int) {
+        var request = URLRequest(url: endpoint(path, query: query))
+        request.httpMethod = method
+        request.timeoutInterval = timeout
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        if let json {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: json)
+        }
+        guard let (data, response) = try? await session.data(for: request) else { return (Data(), 0) }
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    func endpoint(_ path: String, query: [URLQueryItem]) -> URL {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        let root = parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath
+        parts.percentEncodedPath = root + "/api/parley/" + path
+        parts.queryItems = query.isEmpty ? nil : query
+        return parts.url!
+    }
+
+    private func get<T: Decodable>(_ type: T.Type, _ url: URL) async throws -> T {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw APIError.badStatus(http.statusCode)
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}

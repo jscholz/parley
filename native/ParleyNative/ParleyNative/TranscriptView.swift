@@ -1,0 +1,1018 @@
+import MarkdownUI
+import PhotosUI
+import SwiftUI
+
+/// One chat: transcript above, composer below. A chat that has never been sent to shows a greeting instead.
+struct ChatScreen: View {
+    let api: ParleyAPI
+    let hub: LiveHub
+    let chatID: String
+    let isNew: Bool
+    let agentLabel: String
+    let chats: ChatListStore
+    let audio: AudioServices
+    @Binding var jumpKey: String?
+    let onShowPins: () -> Void
+    /// (the chat forked from, the copy, its title, turns to undo in the copy)
+    let onForked: (String, String, String, Int) -> Void
+    let onNewChat: () -> Void
+    @State private var store: TranscriptStore
+    @State private var actions: TranscriptActions
+    @State private var composerHeight: CGFloat = 64
+    @State private var jumpTo: Int?
+    @State private var toolSteps: [ToolStep]?
+    @State private var fetchingAround = false
+    @State private var rewindTarget: Message?
+    @State private var viewedImage: ViewedImage?
+    /// Text handed back to the composer (a rewound message, to edit and re-send).
+    @State private var restoredText: String?
+    /// The bar's title: the chat's saved title, or for a new chat its first message once sent.
+    @State private var title: String
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// The chat's items, plus the meeting's line and card while one is being recorded into this chat.
+    private var shownItems: [TranscriptItem] {
+        let recorder = MeetingRecorder.shared
+        guard recorder.isBusy, recorder.chatID == chatID else { return store.items }
+        return store.items + TranscriptItem.recordingOverlay(items: store.items, captureID: recorder.captureID, title: recorder.title, agent: agentLabel)
+    }
+
+    init(api: ParleyAPI, hub: LiveHub, route: ChatRoute, agentLabel: String, chats: ChatListStore, audio: AudioServices,
+         jumpKey: Binding<String?>, onShowPins: @escaping () -> Void,
+         onForked: @escaping (String, String, String, Int) -> Void, onNewChat: @escaping () -> Void) {
+        self.audio = audio
+        self.onForked = onForked
+        _jumpKey = jumpKey
+        self.onShowPins = onShowPins
+        let chatID = route.chatID
+        self.api = api
+        self.hub = hub
+        self.chatID = chatID
+        self.agentLabel = agentLabel
+        self.chats = chats
+        self.onNewChat = onNewChat
+        if case .saved(let chat) = route {
+            isNew = false
+            _title = State(initialValue: chat.displayTitle)
+        } else {
+            isNew = true
+            _title = State(initialValue: "")
+        }
+        let store = TranscriptStore(chatID: chatID)
+        _store = State(initialValue: store)
+        _actions = State(initialValue: TranscriptActions(api: api, store: store) { [chats] date in
+            Task { await chats.markUnread(chatID, from: date, api: api) }
+        })
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Theme.Colors.bg.ignoresSafeArea()
+            if shownItems.isEmpty {
+                Group {
+                    if isNew {
+                        VStack(spacing: Theme.Space.xl) {
+                            Greeting()
+                            // One press from a cold launch: record a meeting into this new chat.
+                            if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
+                                Button {
+                                    audio.player.stop()
+                                    Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: true) }
+                                } label: {
+                                    Label("Record a meeting", systemImage: "record.circle")
+                                        .font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.text)
+                                        .padding(.horizontal, Theme.Space.lg).frame(height: 44)
+                                        .background(Theme.Colors.surfaceRaised, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    } else if let error = store.error {
+                        ContentUnavailableView("Couldn't load this chat", systemImage: "exclamationmark.triangle", description: Text(error))
+                    } else if !store.loadedOnce {
+                        ProgressView()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                // The list runs under the navigation bar and under the floating composer; the keyboard still
+                // shrinks it, and the composer's height is handed over as a bottom inset.
+                TranscriptList(items: shownItems, hasMore: store.hasMore, bottomInset: composerHeight, actions: actions, jumpTo: $jumpTo,
+                               hasNewer: store.hasNewer, onReachBottom: { Task { await store.loadNewer(api: api) } }) {
+                    Task { await store.loadOlder(api: api) }
+                }
+                .ignoresSafeArea(.container, edges: [.top, .bottom])
+                if store.hasNewer {
+                    // Reading further back (from a search hit or a pin): one tap returns to the newest message.
+                    Button { Task { await store.jumpToLatest(api: api) } } label: {
+                        Label("Latest", systemImage: "arrow.down").font(Theme.Fonts.small.weight(.semibold))
+                            .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.sm)
+                    }
+                    .floatingGlass(cornerRadius: 20)
+                    .tint(Theme.Colors.text)
+                    .padding(.bottom, composerHeight + Theme.Space.sm)
+                }
+            }
+            ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError ?? store.notice, api: api, audio: audio,
+                        restoredText: $restoredText, sharedDraft: chats.drafts[chatID],
+                        onDraftChange: { text in Task { await chats.noteDraft(chatID, text: text, api: api) } },
+                        onRecordMeeting: {
+                            audio.player.stop()
+                            // The transcript is filed in this chat; a chat with nothing in it yet is created for it.
+                            Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: store.items.isEmpty) }
+                        }) { text, files, voice in
+                if title.isEmpty { title = text.isEmpty ? "Attachment" : text }
+                return await store.send(text, attachments: files, voice: voice, api: api)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+        }
+        .tint(Theme.Colors.accent)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(title).font(Theme.Fonts.small.weight(.semibold)).lineLimit(1)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("New chat", systemImage: "square.and.pencil", action: onNewChat)
+                    .tint(Theme.Colors.text)
+                    .disabled(isNew && store.items.isEmpty)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Documents, pins and activity", systemImage: "tray.full", action: onShowPins).tint(Theme.Colors.text)
+            }
+        }
+        .sheet(isPresented: Binding(get: { toolSteps != nil }, set: { if !$0 { toolSteps = nil } })) {
+            ToolStepsSheet(steps: toolSteps ?? [])
+        }
+        .fullScreenCover(item: $viewedImage) { ImageViewer(image: $0) }
+        .confirmationDialog("Rewind to this message?", isPresented: Binding(get: { rewindTarget != nil }, set: { if !$0 { rewindTarget = nil } }),
+                            titleVisibility: .visible, presenting: rewindTarget) { message in
+            Button("Rewind", role: .destructive) {
+                Task {
+                    if await store.rewind(to: message, api: api) { restoredText = message.text }
+                }
+            }
+        } message: { message in
+            let later = max(0, store.rewindCount(to: message) - 1)
+            Text(later == 0
+                 ? "\(agentLabel) forgets this message and its reply. The text comes back to the composer so you can change it and send again."
+                 : "\(agentLabel) forgets this message, its reply, and the \(later) later turn\(later == 1 ? "" : "s"). The text comes back to the composer so you can change it and send again.")
+        }
+        .onAppear {
+            actions.showTools = { toolSteps = $0 }
+            actions.rewind = { rewindTarget = $0 }
+            actions.fork = { [store, api] message in
+                let original = chatID
+                Task { await store.fork(from: message, title: title.isEmpty ? "Chat" : title, api: api) { copy, forkTitle, undo in
+                    onForked(original, copy, forkTitle, undo)
+                } }
+            }
+            actions.showImage = { url, name in viewedImage = ViewedImage(url: url, name: name) }
+            actions.audio = audio
+            actions.togglePlay = { [audio, api, agentLabel, chatID] message in
+                audio.player.toggle(message, chat: chatID, api: api, voice: audio.voice, title: agentLabel)
+            }
+            takeJump()
+        }
+        .onChange(of: store.items.count) { takeJump() }
+        .onChange(of: store.loadedOnce) { takeJump() }
+        .onChange(of: jumpKey) { takeJump() }
+        .task {
+            hub.listen(chat: chatID) { [store, api] event in store.receive(event, api: api) }
+            guard !isNew else { return }
+            await store.refresh(api: api)
+            await store.loadPins(api: api)
+        }
+        // While this chat is on screen: keep its read pointer current and tell the server it is being watched, so
+        // the phone does not also get a push for it. The server forgets after 10 s, hence the repeat.
+        .task(id: scenePhase) {
+            guard scenePhase == .active else {
+                await api.reportVisibility(visible: false, chat: nil)
+                return
+            }
+            if !store.items.isEmpty { await store.refresh(api: api) }
+            while !Task.isCancelled {
+                if !store.items.isEmpty {
+                    await api.reportVisibility(visible: true, chat: chatID)
+                    await chats.markSeen(chatID, api: api)
+                }
+                try? await Task.sleep(for: .seconds(8))
+            }
+        }
+        .onDisappear {
+            audio.dictation.cancel()
+            hub.stopListening(chat: chatID)
+            Task { await api.reportVisibility(visible: false, chat: nil) }
+        }
+    }
+
+    /// Scroll to the message asked for (a pin or a search hit). If it is not in the loaded rows, load the part of
+    /// the chat around it first.
+    private func takeJump() {
+        guard let key = jumpKey else { return }
+        if let id = store.itemID(forKey: key) {
+            jumpKey = nil
+            // Give the list a moment to lay the rows out before scrolling to one.
+            Task { try? await Task.sleep(for: .milliseconds(150)); jumpTo = id }
+        } else if store.loadedOnce, !fetchingAround {
+            fetchingAround = true
+            Task {
+                let found = await store.loadAround(key, api: api)
+                fetchingAround = false
+                if !found { jumpKey = nil } else { takeJump() }
+            }
+        }
+    }
+}
+
+private struct Greeting: View {
+    var body: some View {
+        VStack(spacing: Theme.Space.lg) {
+            Image("ParleyMark").resizable().scaledToFit().frame(width: 44, height: 44).foregroundStyle(Theme.Colors.accent)
+            Text("What's on your mind?")
+                .font(.system(.title, design: .serif))
+                .foregroundStyle(Theme.Colors.text)
+        }
+        .padding(.bottom, 80)
+    }
+}
+
+/// The Parley mark, breathing, while the agent works.
+private struct WorkingMark: View {
+    @State private var on = false
+
+    var body: some View {
+        Image("ParleyMark").resizable().scaledToFit()
+            .frame(width: 20, height: 20)
+            .foregroundStyle(Theme.Colors.accent)
+            .opacity(on ? 1 : 0.35)
+            .scaleEffect(on ? 1 : 0.86)
+            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: on)
+            .onAppear { on = true }
+            .accessibilityLabel("Working")
+    }
+}
+
+/// "18:11" today, "12 Dec, 18:11" otherwise.
+func messageTime(_ date: Date) -> String {
+    Calendar.current.isDateInToday(date)
+        ? date.formatted(date: .omitted, time: .shortened)
+        : date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+}
+
+struct TranscriptItemView: View {
+    let item: TranscriptItem
+    @Environment(TranscriptActions.self) private var actions
+
+    var body: some View {
+        switch item {
+        case .user(let message):
+            VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+                if !message.attachments.isEmpty {
+                    AttachmentGrid(files: message.attachments, api: actions.api) { url, name in actions.showImage(url, name) }
+                }
+                if !message.text.isEmpty {
+                    Text(message.text)
+                        .font(.system(size: TextSize.points))
+                        .foregroundStyle(Theme.Colors.text)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, Theme.Space.lg)
+                        .padding(.vertical, 10)
+                        .background(Theme.Colors.userBubble, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+                }
+                MessageActions(message: message, role: "user")
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 56)
+        case .assistant(let message):
+            if let job = message.cronJob {
+                // A scheduled job's output: a card with an accent edge, so it reads as a report, not a reply.
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Label("Scheduled", systemImage: "clock").font(.caption2.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
+                        .textCase(.uppercase)
+                    Text(job).font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.text)
+                    Markdown(message.text)
+                        .markdownTheme(.parley)
+                        .textSelection(.enabled)
+                    MessageActions(message: message, role: "assistant")
+                }
+                .padding(Theme.Space.md)
+                .padding(.leading, Theme.Space.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.Colors.surface)
+                .overlay(alignment: .leading) { Theme.Colors.accent.frame(width: 3) }
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            } else {
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Markdown(message.text)
+                        .markdownTheme(.parley)
+                        .textSelection(.enabled)
+                    if !message.pending { MessageActions(message: message, role: "assistant") }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        case .tools(_, let steps):
+            ToolRunView(steps: steps) { actions.showTools(steps) }
+        case .working:
+            WorkingMark().frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
+        case .note(_, let text):
+            Text(text).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
+        case .artifact(_, let key, let artifact, let date):
+            ArtifactCard(artifact: artifact) { DocOpener.shared.open(artifact.shelfDoc(chat: actions.store.chatID, date: date, card: key)) }
+        }
+    }
+}
+
+/// Photos and files sent with a message.
+private struct AttachmentGrid: View {
+    let files: [RowAttachment]
+    let api: ParleyAPI
+    var open: (URL, String?) -> Void = { _, _ in }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+            ForEach(Array(files.enumerated()), id: \.offset) { _, file in
+                if file.isImage, file.purged != true, let path = file.thumbUrl ?? file.url, let url = api.absolute(path) {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            Theme.Colors.surfaceRaised.overlay { if phase.error == nil { ProgressView() } else { Image(systemName: "photo") } }
+                        }
+                    }
+                    .frame(width: 200, height: 200)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        // The full image, not the thumbnail, unless only the thumbnail is something a phone can draw.
+                        let type = file.mimeType ?? ""
+                        let drawable = type.contains("jp") || type.contains("png") || type.contains("gif") || type.contains("webp")
+                        let chosen: String = (drawable ? file.url : file.thumbUrl) ?? path
+                        if let target = api.absolute(chosen) { open(target, file.fileName) }
+                    }
+                } else {
+                    Label(file.fileName ?? "File", systemImage: file.purged == true ? "doc.badge.clock" : "doc")
+                        .font(Theme.Fonts.small)
+                        .lineLimit(1)
+                        .padding(.horizontal, Theme.Space.md)
+                        .padding(.vertical, Theme.Space.sm)
+                        .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                }
+            }
+        }
+    }
+}
+
+/// The small row under a message: copy, pin, the time, and (for replies) "mark unread from here".
+private struct MessageActions: View {
+    let message: Message
+    let role: String
+    @Environment(TranscriptActions.self) private var actions
+    @State private var copied = false
+    @State private var markedUnread = false
+
+    var body: some View {
+        HStack(spacing: Theme.Space.lg) {
+            if message.pending {
+                DeliveryMark(delivery: message.delivery)
+                Text(message.delivery == .accepted ? "Sent" : "Sending…").font(.caption2)
+            } else {
+                Button {
+                    UIPasteboard.general.string = message.text
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    copied = true
+                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                }
+                .accessibilityLabel("Copy")
+                if message.key != nil {
+                    let pinned = actions.isPinned(message)
+                    Button { actions.togglePin(message, role: role) } label: {
+                        Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? Theme.Colors.accent : Theme.Colors.textSecondary)
+                    }
+                    .accessibilityLabel(pinned ? "Unpin" : "Pin")
+                }
+                if role == "assistant", let player = actions.audio?.player {
+                    let current = player.playingID == message.id
+                    Button { actions.togglePlay(message) } label: {
+                        if current && player.loading {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: current && !player.paused ? "pause.fill" : "play")
+                                .foregroundStyle(current ? Theme.Colors.accent : Theme.Colors.textSecondary)
+                        }
+                    }
+                    .frame(width: 18)
+                    .accessibilityLabel(current && !player.paused ? "Pause reading" : "Read aloud")
+                    if current {
+                        // Playhead: drag or tap to move through the reply; the cross stops.
+                        Scrubber(progress: player.progress) { player.seek(to: $0) }
+                            .frame(width: 90, height: 18)
+                        Button { player.stop() } label: { Image(systemName: "xmark") }
+                            .accessibilityLabel("Stop reading")
+                    }
+                }
+                if role == "assistant", message.date != nil {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        actions.markUnreadFrom(message.date)
+                        markedUnread = true
+                        Task { try? await Task.sleep(for: .seconds(1.5)); markedUnread = false }
+                    } label: {
+                        Image(systemName: markedUnread ? "checkmark" : "envelope.badge")
+                    }
+                    .accessibilityLabel("Mark unread from here")
+                }
+                if message.key != nil {
+                    if role == "user" {
+                        // Two things, one of them destructive: behind a menu.
+                        Menu {
+                            Button("Fork from here", systemImage: "arrow.triangle.branch") { actions.fork(message) }
+                            Button("Rewind to here", systemImage: "arrow.uturn.backward", role: .destructive) { actions.rewind(message) }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 18, height: 18).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Fork or rewind")
+                    } else {
+                        // A reply can only be forked from: no menu for one item.
+                        Button { actions.fork(message) } label: {
+                            Image(systemName: "arrow.triangle.branch").frame(width: 18, height: 18).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Fork from here")
+                    }
+                }
+                if role == "user" { DeliveryMark(delivery: message.delivery) }
+                if let date = message.date {
+                    Text(messageTime(date)).font(.caption2)
+                }
+            }
+        }
+        .font(.system(size: 14))
+        .foregroundStyle(Theme.Colors.textSecondary)
+        .buttonStyle(.plain)
+        .padding(.horizontal, role == "user" ? Theme.Space.xs : 0)
+    }
+}
+
+/// How far one of the user's messages has got: a clock while leaving, one tick once the server has it, two once it
+/// is saved, two in the accent colour once the agent has started on it.
+private struct DeliveryMark: View {
+    let delivery: Message.Delivery?
+
+    var body: some View {
+        switch delivery {
+        case .sending:
+            Image(systemName: "clock").accessibilityLabel("Sending")
+        case .accepted:
+            Image(systemName: "checkmark").accessibilityLabel("Sent")
+        case .delivered:
+            ticks.accessibilityLabel("Delivered")
+        case .seen:
+            ticks.foregroundStyle(Theme.Colors.accent).accessibilityLabel("Seen by the agent")
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private var ticks: some View {
+        HStack(spacing: -5) {
+            Image(systemName: "checkmark")
+            Image(systemName: "checkmark")
+        }
+        .font(.system(size: 11, weight: .semibold))
+    }
+}
+
+struct ViewedImage: Identifiable {
+    let url: URL
+    let name: String?
+    var id: URL { url }
+}
+
+/// A photo full screen: pinch to zoom, drag to move when zoomed, double-tap to toggle, share from the corner.
+private struct ImageViewer: View {
+    let image: ViewedImage
+    @State private var scale: CGFloat = 1
+    @State private var base: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            AsyncImage(url: image.url) { phase in
+                if let picture = phase.image {
+                    picture.resizable().scaledToFit()
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .gesture(MagnifyGesture()
+                            .onChanged { scale = max(1, min(6, base * $0.magnification)) }
+                            .onEnded { _ in
+                                base = scale
+                                if scale == 1 { withAnimation(.snappy) { offset = .zero; baseOffset = .zero } }
+                            })
+                        .simultaneousGesture(DragGesture()
+                            .onChanged { value in
+                                guard scale > 1 else { return }
+                                offset = CGSize(width: baseOffset.width + value.translation.width, height: baseOffset.height + value.translation.height)
+                            }
+                            .onEnded { value in
+                                if scale > 1 { baseOffset = offset } else if abs(value.translation.height) > 120 { dismiss() }
+                            })
+                        .onTapGesture(count: 2) {
+                            withAnimation(.snappy) {
+                                scale = scale > 1 ? 1 : 2.5
+                                base = scale
+                                offset = .zero
+                                baseOffset = .zero
+                            }
+                        }
+                } else if phase.error != nil {
+                    ContentUnavailableView("Couldn't load the image", systemImage: "photo").foregroundStyle(.white)
+                } else {
+                    ProgressView().tint(.white)
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .overlay(alignment: .top) {
+            HStack {
+                Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
+                    .accessibilityLabel("Close")
+                Spacer()
+                ShareLink(item: image.url) { Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
+            }
+            .tint(.white)
+            .padding(.horizontal, Theme.Space.sm)
+        }
+        .statusBarHidden()
+    }
+}
+
+/// One line for a run of tool steps; tap to see what each one did.
+private struct ToolRunView: View {
+    let steps: [ToolStep]
+    let open: () -> Void
+
+    private var summary: String {
+        var seen: [String] = []
+        for step in steps where !seen.contains(step.name) { seen.append(step.name) }
+        let shown = seen.prefix(3).joined(separator: ", ")
+        let more = seen.count > 3 ? " +\(seen.count - 3)" : ""
+        return steps.count == 1 ? shown : "\(steps.count) steps · \(shown)\(more)"
+    }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: "wrench.and.screwdriver")
+                Text(summary).lineLimit(1)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+            }
+            .font(Theme.Fonts.caption)
+            .foregroundStyle(Theme.Colors.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// What the agent did between two messages: each tool, what it was asked, and the start of what came back.
+private struct ToolStepsSheet: View {
+    let steps: [ToolStep]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(Array(steps.enumerated()), id: \.element.id) { index, step in
+                DisclosureGroup {
+                    if let result = step.result {
+                        Text(result + (step.truncated ? "\n…" : ""))
+                            .font(.system(.footnote, design: .monospaced))
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .textSelection(.enabled)
+                    } else {
+                        Text("No output yet.").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(index + 1). \(step.name)").font(Theme.Fonts.small.weight(.semibold))
+                        if !step.argumentSummary.isEmpty {
+                            Text(step.argumentSummary).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(3)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(steps.count == 1 ? "1 step" : "\(steps.count) steps")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .tint(Theme.Colors.accent)
+        .presentationDetents([.medium, .large])
+    }
+}
+
+extension MarkdownUI.Theme {
+    /// Body text in the system font at the reader's text size; monospace only for code.
+    static var parley: MarkdownUI.Theme { MarkdownUI.Theme()
+        .text {
+            ForegroundColor(Theme.Colors.text)
+            FontSize(TextSize.points)
+        }
+        .link { ForegroundColor(Theme.Colors.accent) }
+        .strong { FontWeight(.semibold) }
+        .paragraph { configuration in
+            configuration.label.relativeLineSpacing(.em(0.26)).markdownMargin(top: 0, bottom: 16)
+        }
+        .heading1 { configuration in
+            configuration.label.markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.4)) }.markdownMargin(top: 20, bottom: 10)
+        }
+        .heading2 { configuration in
+            configuration.label.markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.2)) }.markdownMargin(top: 18, bottom: 8)
+        }
+        .heading3 { configuration in
+            configuration.label.markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.05)) }.markdownMargin(top: 16, bottom: 6)
+        }
+        .listItem { configuration in
+            configuration.label.markdownMargin(top: .em(0.4))
+        }
+        .code {
+            FontFamilyVariant(.monospaced)
+            FontSize(.em(0.88))
+            BackgroundColor(Theme.Colors.surfaceRaised)
+        }
+        .codeBlock { configuration in
+            ScrollView(.horizontal, showsIndicators: false) {
+                configuration.label
+                    .markdownTextStyle {
+                        FontFamilyVariant(.monospaced)
+                        FontSize(.em(0.85))
+                    }
+                    .padding(Theme.Space.md)
+            }
+            .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            .markdownMargin(top: 8, bottom: 14)
+        }
+        .table { configuration in
+            // Wide tables scroll sideways instead of squeezing their columns.
+            ScrollView(.horizontal, showsIndicators: false) {
+                configuration.label
+                    .fixedSize(horizontal: false, vertical: true)
+                    .markdownTableBorderStyle(.init(color: Theme.Colors.separator))
+                    .markdownTableBackgroundStyle(.alternatingRows(Color.clear, Theme.Colors.surface))
+            }
+            .markdownMargin(top: 8, bottom: 14)
+        }
+        .tableCell { configuration in
+            configuration.label
+                .markdownTextStyle { if configuration.row == 0 { FontWeight(.semibold) } }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 90, maxWidth: 240, alignment: .leading)
+                .padding(.vertical, 7)
+                .padding(.horizontal, 11)
+        }
+    }
+}
+
+/// A floating pill that grows with the text: attach on the left, camera and send on the right. Send is always
+/// there, grey until there is something to send.
+private struct ComposerBar: View {
+    let chatID: String
+    let placeholder: String
+    let error: String?
+    let api: ParleyAPI
+    let audio: AudioServices
+    /// Text to put back in the composer (after whatever is there); cleared once taken.
+    @Binding var restoredText: String?
+    /// The draft for this chat saved from another device, if any.
+    var sharedDraft: String? = nil
+    /// Called a moment after the text stops changing, to share the draft with the other devices.
+    var onDraftChange: (String) -> Void = { _ in }
+    /// Start recording a meeting into this chat.
+    var onRecordMeeting: () -> Void = {}
+    /// Text, files, and whether the text was dictated.
+    let send: (String, [OutgoingAttachment], Bool) async -> Bool
+    /// The draft holds words that came from dictation and have not been sent yet.
+    @State private var dictated = false
+    @State private var loadedDraft = false
+    @State private var lastShared = ""
+    /// The text and its undo buffer, kept per chat across launches.
+    @State private var draft = ComposerDraft()
+    private var text: String { draft.text }
+    @State private var files: [OutgoingAttachment] = []
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showPhotos = false
+    @State private var showFiles = false
+    @State private var showCamera = false
+    @FocusState private var focused: Bool
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSend: Bool { !trimmed.isEmpty || !files.isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            if let error {
+                Text(error).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).padding(.horizontal, Theme.Space.md)
+            }
+            if let problem = audio.dictation.error {
+                Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
+            }
+            if let problem = MeetingRecorder.shared.error {
+                Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
+            }
+            if let problem = audio.call.error {
+                Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
+            }
+            if audio.call.isActive && audio.call.chatID == chatID {
+                CallBar(call: audio.call).floatingGlass(cornerRadius: Theme.Radius.composer)
+            } else if audio.dictation.state != .idle {
+                RecordingBar(dictation: audio.dictation) {
+                    audio.dictation.cancel()
+                } insert: {
+                    Task { await takeDictation(sendNow: false) }
+                } sendNow: {
+                    Task { await takeDictation(sendNow: true) }
+                }
+                .frame(minHeight: 52)
+                .floatingGlass(cornerRadius: Theme.Radius.composer)
+            } else {
+            VStack(alignment: .leading, spacing: 0) {
+                if !files.isEmpty {
+                    AttachmentChips(files: files) { file in files.removeAll { $0.id == file.id } }
+                }
+                HStack(alignment: .bottom, spacing: Theme.Space.xs) {
+                    Menu {
+                        Button("Camera", systemImage: "camera") { showCamera = true }
+                        Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
+                        Button("Files", systemImage: "folder") { showFiles = true }
+                        if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
+                            Divider()
+                            Button("Record a meeting", systemImage: "record.circle") { onRecordMeeting() }
+                        }
+                    } label: {
+                        BareIcon(symbol: "plus")
+                    }
+                    .accessibilityLabel("Attach")
+                    TextField(placeholder, text: $draft.text, axis: .vertical)
+                        .font(Theme.Fonts.body)
+                        .lineLimit(1...8)
+                        .focused($focused)
+                        .padding(.horizontal, Theme.Space.xs)
+                        .padding(.vertical, 13)
+                        .onChange(of: focused) { _, isFocused in
+                            if isFocused { StallWatch.shared.mark("composer focused, keyboard coming up") }
+                        }
+                    if trimmed.isEmpty {
+                        if draft.canRestore {
+                            // Undo for the clear button: brings the cleared text back, however long ago.
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                _ = draft.restore()
+                            } label: { BareIcon(symbol: "arrow.uturn.backward") }
+                                .accessibilityLabel("Restore cleared text")
+                        }
+                        Button {
+                            audio.player.stop()
+                            Task { await audio.dictation.start() }
+                        } label: { BareIcon(symbol: "mic") }
+                            .accessibilityLabel("Dictate")
+                    } else {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            _ = draft.clear()
+                        } label: { BareIcon(symbol: "xmark") }
+                            .accessibilityLabel("Clear")
+                    }
+                    if !canSend && !audio.call.isActive {
+                        // Nothing to send: the same spot starts a hands-free call in this chat.
+                        Button {
+                            audio.player.stop()
+                            focused = false
+                            Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
+                        } label: {
+                            Image(systemName: "waveform.circle.fill")
+                                .font(.system(size: 30))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent)
+                                .frame(width: 40, height: 44)
+                        }
+                        .accessibilityLabel("Start a hands-free call")
+                    } else {
+                    Button {
+                        submit()
+                    } label: {
+                        // The one filled control: grey until there is something to send, then the accent.
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 30))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(canSend ? Theme.Colors.onAccent : Theme.Colors.bg,
+                                             canSend ? Theme.Colors.accent : Theme.Colors.textSecondary.opacity(0.6))
+                            .frame(width: 40, height: 44)
+                    }
+                    .disabled(!canSend)
+                    .accessibilityLabel("Send")
+                    }
+                }
+            }
+            .padding(.horizontal, Theme.Space.sm)
+            .frame(minHeight: 52)
+            .floatingGlass(cornerRadius: Theme.Radius.composer)
+            .animation(.snappy(duration: 0.18), value: canSend)
+            }
+        }
+        .padding(.horizontal, Theme.Space.md)
+        .padding(.top, Theme.Space.sm)
+        .padding(.bottom, Theme.Space.sm)
+        .onAppear {
+            draft = ComposerDraft.load(chat: chatID)
+            // Nothing typed here, but a draft was left on another device: pick it up.
+            if draft.text.isEmpty, let sharedDraft, !sharedDraft.isEmpty { draft.text = sharedDraft }
+            lastShared = draft.text
+            loadedDraft = true
+            if let seeded = UserDefaults.standard.string(forKey: "draft"), draft.text.isEmpty { draft.text = seeded }   // screenshot hook
+            // Test hook: `-call YES` starts a hands-free call as soon as the chat opens.
+            if UserDefaults.standard.bool(forKey: "call"), !audio.call.isActive {
+                Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
+            }
+        }
+        .onChange(of: draft) { _, new in new.save(chat: chatID) }
+        // Share the draft with the other devices once typing pauses (also when it is emptied by a send or a clear).
+        .task(id: draft.text) {
+            guard loadedDraft else { return }
+            try? await Task.sleep(for: .milliseconds(900))
+            if !Task.isCancelled, draft.text != lastShared {
+                lastShared = draft.text
+                onDraftChange(draft.text)
+            }
+        }
+        .onChange(of: restoredText) { _, text in
+            guard let text, !text.isEmpty else { return }
+            let existing = draft.text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            draft.text = existing.isEmpty ? text : existing + "\n\n" + text
+            restoredText = nil
+        }
+        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 8, matching: .images)
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            Task {
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self), let file = AttachmentPrep.image(data, name: nil) {
+                        files.append(file)
+                    }
+                }
+            }
+        }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { files.append(contentsOf: urls.compactMap(AttachmentPrep.file(at:))) }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                CameraPicker { image in
+                    if let data = image.jpegData(compressionQuality: 0.9), let file = AttachmentPrep.image(data, name: "photo.jpg") {
+                        files.append(file)
+                    }
+                }
+                .ignoresSafeArea()
+            } else {
+                ContentUnavailableView("No camera on this device", systemImage: "camera")
+                    .onTapGesture { showCamera = false }
+            }
+        }
+    }
+}
+
+/// A composer control: the glyph alone, with a comfortable touch area and no button plate.
+private extension ComposerBar {
+    func submit() {
+        let outgoing = trimmed
+        let outgoingFiles = files
+        let wasDictated = dictated
+        draft.text = ""
+        files = []
+        dictated = false
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Task {
+            if await !send(outgoing, outgoingFiles, wasDictated), draft.text.isEmpty, files.isEmpty {
+                draft.text = outgoing
+                files = outgoingFiles
+                dictated = wasDictated
+            }
+        }
+    }
+
+    /// Stop recording and put the words in the composer (after whatever is there), or send them straight away.
+    func takeDictation(sendNow: Bool) async {
+        guard let words = await audio.dictation.finish(api: api, keyterms: audio.keyterms) else { return }
+        let existing = draft.text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        draft.text = existing.isEmpty ? words : existing + " " + words
+        dictated = true
+        if sendNow { submit() }
+    }
+}
+
+/// The composer while dictating: discard, a timer with a level meter, then "put it in the composer" or "send it".
+private struct RecordingBar: View {
+    let dictation: Dictation
+    let cancel: () -> Void
+    let insert: () -> Void
+    let sendNow: () -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.Space.sm) {
+            if case .recording(let since) = dictation.state {
+                Button(action: cancel) { BareIcon(symbol: "trash") }.accessibilityLabel("Discard recording")
+                Waveform(levels: dictation.levels)
+                    .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+                Text(since, style: .timer).font(Theme.Fonts.small.monospacedDigit()).foregroundStyle(Theme.Colors.textSecondary)
+                Button(action: insert) { BareIcon(symbol: "checkmark") }.accessibilityLabel("Stop and put the text in the composer")
+                Button(action: sendNow) {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).symbolRenderingMode(.palette)
+                        .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent).frame(width: 40, height: 44)
+                }
+                .accessibilityLabel("Stop and send")
+            } else {
+                ProgressView().padding(.leading, Theme.Space.md)
+                Text("Transcribing…").font(Theme.Fonts.body).foregroundStyle(Theme.Colors.textSecondary)
+                Spacer()
+            }
+        }
+        .padding(.horizontal, Theme.Space.sm)
+    }
+}
+
+/// The voice as it is spoken, as in the web app's recorder bar: one bar per moment, newest on the right, height in
+/// proportion to loudness (no smoothing, so it stops when the voice stops), a dot for silence.
+private struct Waveform: View {
+    let levels: [Double]
+
+    var body: some View {
+        GeometryReader { geo in
+            let count = Dictation.waveformBars
+            let step = geo.size.width / CGFloat(count)
+            HStack(alignment: .center, spacing: 0) {
+                ForEach(0..<count, id: \.self) { i in
+                    let sample = i - (count - levels.count)
+                    let level = sample >= 0 ? levels[sample] : 0
+                    Capsule()
+                        .fill(level > 0.04 ? Theme.Colors.accent : Theme.Colors.textSecondary.opacity(0.6))
+                        .frame(width: 3, height: max(3, geo.size.height * CGFloat(level)))
+                        .frame(width: step)
+                }
+            }
+            .frame(height: geo.size.height)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A thin track with a filled part; tap or drag anywhere on it to move.
+private struct Scrubber: View {
+    let progress: Double
+    let seek: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.Colors.textSecondary.opacity(0.3)).frame(height: 3)
+                Capsule().fill(Theme.Colors.accent).frame(width: max(3, geo.size.width * progress), height: 3)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onEnded { value in
+                seek(Double(value.location.x / max(1, geo.size.width)))
+            })
+        }
+        .accessibilityLabel("Position in the reply")
+    }
+}
+
+private struct BareIcon: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 20, weight: .regular))
+            .foregroundStyle(Theme.Colors.text)
+            .frame(width: 40, height: 44)
+            .contentShape(Rectangle())
+    }
+}
+
+private extension View {
+    /// Glass on iOS 26, the nearest material before it.
+    @ViewBuilder func floatingGlass(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(iOS 26.0, *) {
+            // Tinted with the page colour so the placeholder stays readable over transcript text.
+            self.glassEffect(.regular.tint(Theme.Colors.bg.opacity(0.6)), in: shape)
+        } else {
+            self.background(.regularMaterial, in: shape)
+                .overlay(shape.strokeBorder(Theme.Colors.separator))
+        }
+    }
+}
