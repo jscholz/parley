@@ -53,21 +53,33 @@ struct SettingsScreen: View {
                 if let profile = row("runtime_profile") { SettingRow(def: profile, save: save) }
             }
             Section {
-                ForEach(keyterms, id: \.self) { term in Text(term) }
-                    .onDelete { offsets in keyterms.remove(atOffsets: offsets); saveKeyterms() }
-                HStack {
-                    TextField("Add a name or term", text: $newTerm).autocorrectionDisabled().onSubmit(addTerm)
-                    Button("Add", action: addTerm).disabled(newTerm.trimmingCharacters(in: .whitespaces).isEmpty)
+                NavigationLink {
+                    List {
+                    Section {
+                        ForEach(keyterms, id: \.self) { term in Text(term) }
+                            .onDelete { offsets in keyterms.remove(atOffsets: offsets); saveKeyterms() }
+                        HStack {
+                            TextField("Add a name or term", text: $newTerm).autocorrectionDisabled().onSubmit(addTerm)
+                            Button("Add", action: addTerm).disabled(newTerm.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                    } header: { Text("Dictation vocabulary") } footer: {
+                        Text("Names and terms the transcriber should get right. Shared with the web app. Swipe to remove.")
+                    }
+                    }
+                    .navigationTitle("Dictation vocabulary")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .scrollContentBackground(.hidden)
+                    .background(Theme.Colors.bg)
+                    .tint(Theme.Colors.accent)
+                } label: {
+                    LabeledContent("Dictation vocabulary", value: keyterms.isEmpty ? "None" : "\(keyterms.count) terms")
                 }
-            } header: { Text("Dictation vocabulary") } footer: {
-                Text("Names and terms the transcriber should get right. Shared with the web app. Swipe to remove.")
-            }
-            Section("Notifications") {
-                LabeledContent("Push", value: PushRouter.shared.status)
-                if PushRouter.shared.status != "On" { Button("Turn on") { Task { await PushRouter.shared.enable() } } }
-            }
+                LabeledContent("Notifications", value: PushRouter.shared.status)
+                if PushRouter.shared.status != "On" { Button("Turn on notifications") { Task { await PushRouter.shared.enable() } } }
             if !health.isEmpty {
-                Section("Integrations") {
+                let failing = health.filter { $0.worst != "OK" }.count
+                NavigationLink {
+                    List {
                     ForEach(health) { item in
                         HStack {
                             Circle().fill(item.worst == "OK" ? Theme.Colors.accent : item.worst == "FAIL" ? Theme.Colors.danger : Color.orange).frame(width: 8, height: 8)
@@ -76,7 +88,15 @@ struct SettingsScreen: View {
                             Text(item.worst == "OK" ? "OK" : item.worst == "FAIL" ? "Failing" : "Warning").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                         }
                     }
+                    }
+                    .navigationTitle("Integrations")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .scrollContentBackground(.hidden)
+                    .background(Theme.Colors.bg)
+                } label: {
+                    LabeledContent("Integrations", value: failing == 0 ? "All \(health.count) OK" : "\(failing) of \(health.count) need attention")
                 }
+            }
             }
             if let storage {
                 Section {
