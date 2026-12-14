@@ -407,6 +407,9 @@ final class TranscriptStore {
                     liveTools = []
                 }
             }
+        case "doc_show", "capture_changed":
+            // A document was shown or a meeting started, stopped or moved: its card is a row in this chat.
+            Task { await refresh(api: api) }
         case "tool_call":
             working = true
             liveTools.append(envelope.toolName ?? "tool")

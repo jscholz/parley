@@ -176,7 +176,11 @@ struct MeetingDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let chat = capture.linkedChat {
-                ToolbarItem(placement: .topBarTrailing) { Button { openChat(chat, capture.title) } label: { Image(systemName: "bubble.left.and.text.bubble.right") } }
+                ToolbarItem(placement: .bottomBar) {
+                    Button { DocOpener.shared.showInChat(chat, key: capture.artifactID, title: capture.title) } label: {
+                        Label("Show in chat", systemImage: "bubble.left.and.text.bubble.right").labelStyle(.titleAndIcon)
+                    }
+                }
             }
         }
         .task {
