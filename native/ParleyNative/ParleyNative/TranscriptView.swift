@@ -308,6 +308,8 @@ struct TranscriptItemView: View {
             ToolRunView(steps: steps) { actions.showTools(steps) }
         case .working:
             WorkingMark().frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
+        case .artifact(_, _, let artifact, let date):
+            ArtifactCard(artifact: artifact) { DocOpener.shared.open(artifact.shelfDoc(chat: actions.store.chatID, date: date)) }
         }
     }
 }

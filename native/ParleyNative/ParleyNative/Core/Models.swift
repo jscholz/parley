@@ -67,6 +67,44 @@ struct MessageRow: Codable, Identifiable, Hashable {
     var toolCalls: [ToolCall] = []
     /// On a tool row: the result was cut to a preview by the server.
     var truncated: Bool = false
+    /// Set on a row that marks where a document or meeting came up in the chat.
+    var artifact: Artifact? = nil
+
+    /// A document the agent showed, or a meeting recording: what the card in the chat opens.
+    struct Artifact: Codable, Hashable {
+        let docID: String
+        var title: String
+        var format: String
+        var path: String?
+        var source: String?
+        var captureID: String?
+        /// A meeting still being recorded or transcribed.
+        var live: Bool
+
+        enum CodingKeys: String, CodingKey { case title, format, path, source, live; case docID = "doc_id", captureID = "capture_id" }
+
+        init(docID: String, title: String, format: String = "markdown", path: String? = nil, source: String? = nil, captureID: String? = nil, live: Bool = false) {
+            self.docID = docID; self.title = title; self.format = format; self.path = path; self.source = source; self.captureID = captureID; self.live = live
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            docID = (try? c.decode(String.self, forKey: .docID)) ?? ""
+            title = (try? c.decode(String.self, forKey: .title)) ?? "Document"
+            format = (try? c.decode(String.self, forKey: .format)) ?? "text"
+            path = try? c.decode(String.self, forKey: .path)
+            source = try? c.decode(String.self, forKey: .source)
+            captureID = try? c.decode(String.self, forKey: .captureID)
+            live = (try? c.decode(Bool.self, forKey: .live)) ?? false
+        }
+
+        var isMeeting: Bool { source == "capture" || captureID != nil }
+        /// The same document as the shelf knows it.
+        func shelfDoc(chat: String, date: Date?) -> ShelfDoc {
+            ShelfDoc(id: docID, title: title, path: path, format: format, source: source, captureId: captureID, chatId: chat,
+                     updatedAt: (date ?? Date()).timeIntervalSince1970 * 1000)
+        }
+    }
 
     struct ToolCall: Codable, Hashable {
         let id: String
@@ -76,7 +114,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, role, content, timestamp, toolName, attachments, truncated
+        case id, role, content, timestamp, toolName, attachments, truncated, artifact
         case parleyID = "parley_id", toolCallID = "tool_call_id", toolCalls = "tool_calls"
     }
 
@@ -98,6 +136,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
         attachments = (try? c.decode([RowAttachment].self, forKey: .attachments)) ?? []
         toolCallID = try? c.decode(String.self, forKey: .toolCallID)
         truncated = (try? c.decode(Bool.self, forKey: .truncated)) ?? false
+        artifact = try? c.decode(Artifact.self, forKey: .artifact)
         // From the server: [{id, function: {name, arguments}}]. From our own cache: [{id, name, arguments}].
         struct Wire: Decodable {
             struct Function: Decodable { let name: String?; let arguments: String? }
@@ -207,11 +246,13 @@ enum TranscriptItem: Identifiable, Hashable {
     case tools(id: Int, steps: [ToolStep])
     /// The agent is working and has not produced the next piece yet.
     case working(id: Int)
+    /// Where a document or a meeting came up: a card that opens it.
+    case artifact(id: Int, key: String?, artifact: MessageRow.Artifact, date: Date?)
 
     var id: Int {
         switch self {
         case .user(let m), .assistant(let m): return m.id
-        case .tools(let id, _), .working(let id): return id
+        case .tools(let id, _), .working(let id), .artifact(let id, _, _, _): return id
         }
     }
 
@@ -246,6 +287,9 @@ enum TranscriptItem: Identifiable, Hashable {
                 } else {
                     out.append(.assistant(Message(id: row.id, key: row.parleyID, text: text, date: row.date)))
                 }
+            case "notification" where row.artifact != nil:
+                flush()
+                if let artifact = row.artifact { out.append(.artifact(id: row.id, key: row.parleyID, artifact: artifact, date: row.date)) }
             default:
                 continue
             }
@@ -259,6 +303,8 @@ enum TranscriptItem: Identifiable, Hashable {
                 if agentAfter { message.delivery = .seen; out[i] = .user(message) }
             case .assistant, .tools, .working:
                 agentAfter = true
+            case .artifact:
+                break
             }
         }
         return out
