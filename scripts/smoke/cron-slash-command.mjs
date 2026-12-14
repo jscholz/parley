@@ -2,17 +2,17 @@
 // own /cron is cli_only and never dispatched by the gateway, so Parley
 // routes it to its cron surface instead of sending it to the model:
 //
-//   /cron                      → Settings opens on the Cron section
+//   /cron                      → Settings opens on the Tasks section
 //   /cron run <job> [-- note]  → the job fires now (POST …/run with the
 //                                note), a status line confirms, and the
-//                                panel opens on the live run row
+//                                panel opens on that job's page, live run row showing
 //   /cron run <ambiguous>      → an error status names the candidates;
 //                                nothing is sent upstream
 
 import { waitForReady, pollUntil, assert } from './lib.mjs';
 
 export const NAME = 'cron-slash-command';
-export const DESCRIPTION = '/cron opens Settings › Cron; /cron run <job> -- note fires the job with the note and shows the live run row; nothing goes to the model';
+export const DESCRIPTION = '/cron opens Settings › Tasks; /cron run <job> -- note fires the job with the note and shows the live run row; nothing goes to the model';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -41,12 +41,12 @@ export default async function run({ page, log, mock }) {
     return m.isCommand('/cron');
   }, null, { timeout: 8_000, label: '/cron never entered the command catalog' });
 
-  // 1. Bare /cron opens Settings on Cron.
+  // 1. Bare /cron opens Settings on Tasks.
   await typeCommand(page, '/cron');
   await page.waitForFunction(() => document.getElementById('settings')?.classList.contains('on'), null, { timeout: 5_000 });
-  await page.waitForSelector('.settings-group[data-section="cron"]:not([hidden])', { timeout: 5_000 });
+  await page.waitForSelector('.settings-group[data-section="tasks"]:not([hidden])', { timeout: 5_000 });
   assert(mock.getLastJobPost() === null, 'bare /cron posts nothing');
-  log('/cron opened Settings › Cron ✓');
+  log('/cron opened Settings › Tasks ✓');
   // Close the panel again for the next step.
   await page.evaluate(() => {
     const p = document.getElementById('settings'); p?.classList.remove('on');
@@ -65,8 +65,8 @@ export default async function run({ page, log, mock }) {
   const post = mock.getLastJobPost();
   assert(post && post.id === 'job-c' && post.action === 'run', `fired job-c via /run: ${JSON.stringify(post)}`);
   assert(post.body?.note === 'only the morning items', `note posted: ${JSON.stringify(post.body)}`);
-  await page.waitForSelector('#cron-jobs-host .cron-job[data-cron-job="job-c"] .cron-run[data-role="latest-run"][data-run-status="running"]', { timeout: 5_000 });
-  const meta = await page.textContent('#cron-jobs-host .cron-job[data-cron-job="job-c"] .cron-run[data-role="latest-run"] .cron-run-meta');
+  await page.waitForSelector('#task-detail .cron-job[data-cron-job="job-c"] .cron-run[data-role="latest-run"][data-run-status="running"]', { timeout: 5_000 });
+  const meta = await page.textContent('#task-detail .cron-job[data-cron-job="job-c"] .cron-run[data-role="latest-run"] .cron-run-meta');
   assert(meta.includes('note: only the morning items'), `run row shows the note: "${meta}"`);
   // Nothing reached the model: no user bubble with the command text.
   const bubbles = await page.$$eval('#transcript .line.s0', (els) => els.map((e) => e.textContent || ''));

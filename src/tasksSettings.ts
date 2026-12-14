@@ -1,40 +1,51 @@
 /**
- * @fileoverview Settings › Cron — renders the agent's scheduled jobs from
- * the optional /v1/jobs extension (docs/ABSTRACT_AGENT_PROTOCOL.md
- * "Optional scheduled-jobs extension") and posts edits back.
+ * @fileoverview Settings › Tasks — the agent's scheduled jobs from the
+ * optional /v1/jobs extension (docs/ABSTRACT_AGENT_PROTOCOL.md "Optional
+ * scheduled-jobs extension"), as a list that reads like a day and a page
+ * per job. Same layout as the native app's Tasks screen; it replaced the
+ * card-per-job "Cron" section (2026-12-14) and kept everything that could do.
  *
- * Generic on purpose: the agent supplies the job list AND the option
- * catalogs (where a job can deliver, which models it may pin), so this
- * module never encodes hermes concepts. An agent without a scheduler
- * returns 404 and the section shows "not supported".
+ * The list: filter chips (All / Live / Paused / Errors, with counts), then
+ * the jobs grouped "Ran recently", "Later today", "Tomorrow", "Later",
+ * "Paused" (tasksModel.ts). Under it, the fleet-wide "Model for all jobs"
+ * (POST /v1/jobs/model): one action that repoints every job and clears
+ * every per-job pin; shows the shared pin, or "Mixed" when jobs disagree.
  *
- * Per job: name, schedule, next/last run, status pill, enable toggle,
- * delivery target picker, model pin picker (blank = follow the agent's
- * default), "Run now" / "Run with note…", a deep link to the Parley chat
- * it reports to, and — the 2026-09-12 redesign — a RUN ROW that answers
- * "did the button do anything?": it appears the instant Run now is
- * pressed (the agent fires immediately and returns the run), ticks while
- * running, flips in place on the `job_run` stream envelope, and offers a
- * Console (the agent's own record of the run: prompt, tool calls,
- * results, errors, final text — read live, stored nowhere on our side)
- * plus a History of recent runs.
+ * A job's page: status, schedule in words, next run, Run now / Pause, "Run
+ * with note…", the link to the chat it reports to, its prompt, its
+ * configuration (where it delivers and which model it is pinned to are
+ * pickers; the agent supplies both option lists), the last run, History,
+ * and Delete. Run now answers "did the button do anything?" with a RUN ROW
+ * that appears at once, ticks while running, flips in place on the
+ * `job_run` stream envelope, and opens a Console: the agent's own record of
+ * the run, read live and stored nowhere on our side.
  *
- * At the top of the section: "Model for all jobs" (POST /v1/jobs/model) —
- * repoints every job at one model in a single action and clears every
- * per-job pin. Shows the shared pin when every job agrees, or "Mixed"
- * (cronJobsModel.bulkModelHeader) when they don't.
+ * Generic on purpose: nothing here encodes hermes concepts. An agent
+ * without a scheduler returns 404 and the section says so.
  *
  * Same refresh policy as agentSettings.ts: load() on panel open and close.
  */
 
-import * as backend from './backend.ts';
+import { confirmDialog } from './confirmDialog.ts';
 import {
   type ConsoleLine, type ConsolePage, type JobDef, type JobOption, type JobsPayload, type RunView,
   bulkModelHeader, chatLinkFor, consolePrefix, formatConsoleTime, groupOptions, isRunActive, jobsSummary,
-  mergeJob, relativeTime, runLabel, runMeta, runTone, statusText, statusTone, withCurrentOption,
+  mergeJob, runLabel, runMeta, runTone, withCurrentOption,
 } from './cronJobsModel.ts';
+import { backButton, choiceRow, el, fact, getAdapter, group, pageScroll } from './insightsUi.ts';
+import {
+  TASK_FILTERS, type TaskFilter, type TaskStatus, describeSchedule, filterCounts, filterTasks, groupTasks, isPaused,
+  taskLine, taskStatus, tookWords, untilWords,
+} from './tasksModel.ts';
 
 let payload: JobsPayload | null = null;
+let filter: TaskFilter = 'All';
+/** The job whose page is open; null = the list. */
+let openJobId: string | null = null;
+/** A job to open as soon as the list has loaded (`/cron run <job>`). */
+let pendingJobId: string | null = null;
+
+const STATUS_TONE: Record<TaskStatus, string> = { Running: 'warn', Paused: 'muted', Error: 'bad', Active: 'ok' };
 
 // Not a real model id — a placeholder <option> shown only when jobs
 // disagree on their pin (cronJobsModel.bulkModelHeader's 'mixed' case).
@@ -61,18 +72,6 @@ const consoles = new Map<string, ConsoleState>();
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 let liveBound = false;
 
-async function getAdapter(): Promise<any> {
-  const mod: any = await import('./proxyClient.ts');
-  return (backend as any).adapter ?? mod.proxyClientAdapter;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
-
 function select(id: string, options: JobOption[], value: string, onChange: (v: string) => void): HTMLSelectElement {
   const sel = el('select');
   sel.id = id;
@@ -92,7 +91,7 @@ function select(id: string, options: JobOption[], value: string, onChange: (v: s
 }
 
 function cardFor(jobId: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`#cron-jobs-host .cron-job[data-cron-job="${jobId}"]`);
+  return document.querySelector<HTMLElement>(`#task-detail .cron-job[data-cron-job="${CSS.escape(jobId)}"]`);
 }
 
 async function submit(job: JobDef, body: Record<string, unknown>, card: HTMLElement) {
@@ -102,11 +101,6 @@ async function submit(job: JobDef, body: Record<string, unknown>, card: HTMLElem
     const updated: JobDef = await adapter.updateJob(job.id, body);
     if (payload) payload.data = mergeJob(payload.data, updated);
     renderCard(updated, card);
-    // A per-job pin can flip the header between a shared value and "Mixed".
-    if ('model' in body) {
-      const bulkHost = document.getElementById('cron-bulk-model-host');
-      if (bulkHost) renderBulkModelControl(bulkHost);
-    }
   } catch (e: any) {
     renderCard(job, card); // revert the controls to the last known state
     try { window.alert(`Couldn't update ${job.name}: ${e?.message ?? e}`); } catch {}
@@ -125,12 +119,11 @@ async function runNow(job: JobDef, card: HTMLElement, note?: string) {
     const updated: JobDef = await adapter.runJob(job.id, note ? { note } : {});
     if (payload) payload.data = mergeJob(payload.data, updated);
     renderCard(updated, card);
-    renderSummary();
     ensureTicking();
   } catch (e: any) {
     const msg = String(e?.message ?? e);
     if (/409|already running/i.test(msg)) {
-      renderCard(job, card, 'Already running — see the run row below.');
+      renderCard(job, card, 'Already running — see the run row.');
     } else {
       try { window.alert(`Couldn't run ${job.name}: ${msg}`); } catch {}
     }
@@ -140,9 +133,11 @@ async function runNow(job: JobDef, card: HTMLElement, note?: string) {
 }
 
 async function deleteJob(job: JobDef, card: HTMLElement) {
-  // Permanent and not undoable from here — always confirm. Tests accept the dialog.
-  let ok = true;
-  try { ok = window.confirm(`Delete the scheduled job "${job.name}"? This cannot be undone.`); } catch {}
+  // Permanent and not undoable from here — always confirm.
+  const ok = await confirmDialog({
+    title: `Delete "${job.name}"?`, body: 'The scheduled job is removed from the agent. This cannot be undone.',
+    confirmLabel: 'Delete job', danger: true,
+  });
   if (!ok) return;
   card.classList.add('cron-job-busy');
   try {
@@ -150,14 +145,7 @@ async function deleteJob(job: JobDef, card: HTMLElement) {
     await adapter.deleteJob(job.id);
     if (payload) payload.data = payload.data.filter((j) => j.id !== job.id);
     closeConsole(job.id);
-    card.remove();
-    const bulkHost = document.getElementById('cron-bulk-model-host');
-    if (bulkHost) renderBulkModelControl(bulkHost); // header may change, or clear on zero jobs
-    renderSummary();
-    if (payload && payload.data.length === 0) {
-      const group = document.getElementById('settings-group-cron');
-      if (group) setPlaceholder(group, 'No scheduled jobs yet.');
-    }
+    showList();
   } catch (e: any) {
     card.classList.remove('cron-job-busy');
     try { window.alert(`Couldn't delete ${job.name}: ${e?.message ?? e}`); } catch {}
@@ -222,17 +210,22 @@ function refreshRunRow(job: JobDef) {
   if (!host) return;
   host.innerHTML = '';
   if (job.last_run) host.appendChild(renderRunRow(job, job.last_run, { latest: true }));
-  const pill = card.querySelector<HTMLElement>('[data-role="status"]');
-  if (pill) {
-    pill.textContent = statusText(job);
-    pill.className = `cron-pill cron-pill-${statusTone(job)}`;
-  }
-  card.dataset.state = statusText(job);
+  paintStatus(card, job);
   // Run now / Run with note follow the run: disabled while one is active.
   const active = isRunActive(job.last_run);
   for (const b of card.querySelectorAll<HTMLButtonElement>('.cron-actions [data-role="run"], .cron-actions [data-role="run-with-note"]')) {
     b.disabled = active;
     b.title = active ? 'Already running' : (b.dataset.role === 'run' ? 'Fire this job now' : '');
+  }
+}
+
+function paintStatus(card: HTMLElement, job: JobDef) {
+  const status = taskStatus(job);
+  card.dataset.state = status;
+  const pill = card.querySelector<HTMLElement>('[data-role="status"]');
+  if (pill) {
+    pill.textContent = status;
+    pill.className = `cron-pill cron-pill-${STATUS_TONE[status]}`;
   }
 }
 
@@ -267,8 +260,8 @@ function onJobRunEnvelope(ev: Event) {
     return;
   }
   job.last_run = run;
-  refreshRunRow(job);
-  renderSummary();
+  if (openJobId === jobId) refreshRunRow(job);
+  else if (openJobId === null) renderList();
   if (isRunActive(run)) ensureTicking();
   const con = consoles.get(jobId);
   if (con && con.runId === run.id) void pollConsole(con, /*immediate*/ true);
@@ -381,34 +374,78 @@ async function loadHistory(job: JobDef, list: HTMLElement) {
   }
 }
 
-// ── card ─────────────────────────────────────────────────────────────
+// ── a job's page ─────────────────────────────────────────────────────
+
+function dateTime(iso: string | null | undefined): string {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(t)) return '';
+  return new Date(t).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
 
 function renderCard(job: JobDef, card: HTMLElement, notice?: string) {
   const consoleWasOpen = consoles.get(job.id);
   card.innerHTML = '';
   card.dataset.cronJob = job.id;
-  card.dataset.state = statusText(job);
+  const paused = isPaused(job);
 
+  const top = el('div', 'task-top');
   const head = el('div', 'cron-job-head');
-  const title = el('div', 'cron-job-title', job.name);
-  const pill = el('span', `cron-pill cron-pill-${statusTone(job)}`, statusText(job));
+  head.appendChild(el('h3', 'cron-job-title task-title', job.name));
+  const pill = el('span', 'cron-pill');
   pill.dataset.role = 'status';
-  head.appendChild(title); head.appendChild(pill);
-  card.appendChild(head);
-
-  const meta = el('div', 'cron-job-meta');
-  const bits: string[] = [job.schedule];
-  if (job.enabled && job.next_run_at) bits.push(`next ${relativeTime(job.next_run_at)}`);
-  if (job.last_run_at && !job.last_run) bits.push(`last ${relativeTime(job.last_run_at)}${job.last_status ? ` (${job.last_status})` : ''}`);
-  if (job.model) bits.push(`pinned to ${job.model}`);
-  meta.textContent = bits.filter(Boolean).join(' · ');
-  card.appendChild(meta);
-
-  if (job.last_error && !(job.last_run && job.last_run.error)) {
-    const err = el('div', 'cron-job-error', job.last_error);
-    err.title = job.last_error;
-    card.appendChild(err);
+  head.appendChild(pill);
+  top.appendChild(head);
+  const words = el('div', 'task-words', describeSchedule(job.schedule));
+  words.dataset.role = 'schedule-words';
+  top.appendChild(words);
+  if (job.next_run_at && !paused) {
+    const next = el('div', 'task-next', untilWords(job.next_run_at));
+    next.dataset.role = 'next-run';
+    top.appendChild(next);
+    top.appendChild(el('div', 'task-next-at', `Next run · ${dateTime(job.next_run_at)}`));
   }
+  card.appendChild(top);
+  paintStatus(card, job);
+
+  const actions = el('div', 'cron-actions task-actions');
+  const run = el('button', 'cron-btn cron-btn-primary', 'Run now');
+  run.type = 'button'; run.dataset.role = 'run';
+  run.disabled = isRunActive(job.last_run);
+  run.title = run.disabled ? 'Already running' : 'Fire this job now';
+  run.onclick = () => void runNow(job, card);
+  actions.appendChild(run);
+  const toggle = el('button', 'cron-btn', paused ? 'Resume' : 'Pause');
+  toggle.type = 'button'; toggle.dataset.role = 'toggle';
+  toggle.title = paused ? 'Put this job back on its schedule' : 'Stop this job from running on its schedule';
+  toggle.onclick = () => void submit(job, { enabled: paused }, card);
+  actions.appendChild(toggle);
+  const withNote = el('button', 'cron-btn', 'Run with note…');
+  withNote.type = 'button'; withNote.dataset.role = 'run-with-note';
+  withNote.disabled = run.disabled;
+  actions.appendChild(withNote);
+  const link = chatLinkFor(job);
+  if (link) {
+    const a = el('a', 'cron-link', link.label);
+    a.href = link.href; a.dataset.role = 'chat-link';
+    actions.appendChild(a);
+  }
+  card.appendChild(actions);
+
+  // "Run with note…" reveals a one-line input: the note rides along as a
+  // one-off addition to the prompt for this run only.
+  const noteRow = el('div', 'cron-note-row');
+  noteRow.hidden = true;
+  const noteInput = document.createElement('input');
+  noteInput.type = 'text'; noteInput.placeholder = 'One-off note for this run (e.g. "only Slack today")';
+  noteInput.dataset.role = 'run-note';
+  const noteGo = el('button', 'cron-btn cron-btn-primary', 'Run');
+  noteGo.type = 'button'; noteGo.dataset.role = 'run-note-go';
+  noteGo.onclick = () => { const n = noteInput.value.trim(); void runNow(job, card, n || undefined); };
+  noteInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); noteGo.click(); } };
+  noteRow.appendChild(noteInput); noteRow.appendChild(noteGo);
+  card.appendChild(noteRow);
+  withNote.onclick = () => { noteRow.hidden = !noteRow.hidden; if (!noteRow.hidden) noteInput.focus(); };
+  if (notice) card.appendChild(el('div', 'hint cron-job-notice', notice));
 
   // Latest run — the feedback line. Empty host when the agent has no runs.
   const runHost = el('div');
@@ -423,68 +460,39 @@ function renderCard(job: JobDef, card: HTMLElement, notice?: string) {
     consoleHost.appendChild(consoleWasOpen.el);
   }
 
-  const controls = el('div', 'cron-job-controls');
-  const enabledWrap = el('label', 'cron-ctl');
-  const cb = document.createElement('input');
-  cb.type = 'checkbox'; cb.checked = job.enabled; cb.dataset.role = 'enabled';
-  cb.onchange = () => void submit(job, { enabled: cb.checked }, card);
-  enabledWrap.appendChild(cb); enabledWrap.appendChild(document.createTextNode(' enabled'));
-  controls.appendChild(enabledWrap);
+  if (job.prompt) {
+    const promptList = group(card, 'Prompt');
+    const pre = el('pre', 'task-prompt', job.prompt);
+    pre.dataset.role = 'prompt';
+    promptList.appendChild(pre);
+  }
 
-  const deliverWrap = el('label', 'cron-ctl');
-  deliverWrap.appendChild(document.createTextNode('reports to '));
+  const config = group(card, 'Configuration');
+  fact(config, 'Schedule', job.schedule || '—', 'schedule').querySelector('.ins-fact-value')?.classList.add('ins-mono');
   const deliverSel = select(`cron-deliver-${job.id}`, payload?.options.deliver ?? [], job.deliver,
     (v) => void submit(job, { deliver: v }, card));
   deliverSel.dataset.role = 'deliver';
-  deliverWrap.appendChild(deliverSel);
-  controls.appendChild(deliverWrap);
-
-  const modelWrap = el('label', 'cron-ctl');
-  modelWrap.appendChild(document.createTextNode('model '));
+  fact(config, 'Deliver', deliverSel);
   const modelSel = select(`cron-model-${job.id}`, payload?.options.model ?? [], job.model,
     (v) => void submit(job, { model: v }, card));
   modelSel.dataset.role = 'model';
-  modelWrap.appendChild(modelSel);
-  controls.appendChild(modelWrap);
+  fact(config, 'Model', modelSel);
+  if (job.skills?.length) fact(config, 'Skills', job.skills.join(', '), 'skills');
 
-  const actions = el('div', 'cron-actions');
-  const run = el('button', 'cron-btn cron-btn-primary', 'Run now');
-  run.type = 'button'; run.dataset.role = 'run';
-  run.disabled = isRunActive(job.last_run);
-  run.title = run.disabled ? 'Already running' : 'Fire this job now';
-  run.onclick = () => void runNow(job, card);
-  actions.appendChild(run);
-  const withNote = el('button', 'cron-btn', 'Run with note…');
-  withNote.type = 'button'; withNote.dataset.role = 'run-with-note';
-  withNote.disabled = run.disabled;
-  actions.appendChild(withNote);
-  const link = chatLinkFor(job);
-  if (link) {
-    const a = el('a', 'cron-link', link.label);
-    a.href = link.href; a.dataset.role = 'chat-link';
-    actions.appendChild(a);
+  const lastAt = job.last_run?.finished_at || job.last_run?.started_at || job.last_run_at;
+  if (lastAt) {
+    const last = group(card, 'Last run');
+    fact(last, 'When', dateTime(lastAt));
+    fact(last, 'Result', job.last_run?.status || job.last_status || '—', 'last-result');
+    const took = tookWords(job.last_run?.duration_ms);
+    if (took && !isRunActive(job.last_run)) fact(last, 'Took', took);
+    const error = job.last_error || job.last_run?.error;
+    if (error) {
+      const err = el('div', 'cron-job-error task-error', error);
+      err.dataset.role = 'last-error';
+      last.appendChild(err);
+    }
   }
-  const del = el('button', 'cron-btn cron-btn-danger', 'Delete');
-  del.type = 'button'; del.dataset.role = 'delete';
-  del.onclick = () => void deleteJob(job, card);
-  actions.appendChild(del);
-  controls.appendChild(actions);
-
-  // "Run with note…" reveals a one-line input: the note rides along as a
-  // one-off addition to the prompt for this run only.
-  const noteRow = el('div', 'cron-note-row');
-  noteRow.hidden = true;
-  const noteInput = document.createElement('input');
-  noteInput.type = 'text'; noteInput.placeholder = 'One-off note for this run (e.g. "only Slack today")';
-  noteInput.dataset.role = 'run-note';
-  const noteGo = el('button', 'cron-btn cron-btn-primary', 'Run');
-  noteGo.type = 'button'; noteGo.dataset.role = 'run-note-go';
-  noteGo.onclick = () => { const n = noteInput.value.trim(); void runNow(job, card, n || undefined); };
-  noteInput.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); noteGo.click(); } };
-  noteRow.appendChild(noteInput); noteRow.appendChild(noteGo);
-  controls.appendChild(noteRow);
-  withNote.onclick = () => { noteRow.hidden = !noteRow.hidden; if (!noteRow.hidden) noteInput.focus(); };
-  card.appendChild(controls);
 
   // History: recent runs, fetched when opened.
   const hist = document.createElement('details');
@@ -498,16 +506,97 @@ function renderCard(job: JobDef, card: HTMLElement, notice?: string) {
   hist.addEventListener('toggle', () => { if (hist.open) void loadHistory(job, hlist); });
   card.appendChild(hist);
 
-  if (job.prompt) {
-    const det = document.createElement('details');
-    det.className = 'cron-job-prompt';
-    const sum = document.createElement('summary');
-    sum.textContent = job.skills.length ? `prompt · skills: ${job.skills.join(', ')}` : 'prompt';
-    det.appendChild(sum);
-    det.appendChild(el('pre', undefined, job.prompt));
-    card.appendChild(det);
+  const foot = el('div', 'task-foot');
+  const del = el('button', 'cron-btn cron-btn-danger', 'Delete job');
+  del.type = 'button'; del.dataset.role = 'delete';
+  del.onclick = () => void deleteJob(job, card);
+  foot.appendChild(del);
+  card.appendChild(foot);
+}
+
+let scroll: ReturnType<typeof pageScroll> | null = null;
+
+/** Open one job's page in place of the list. */
+function showJob(jobId: string) {
+  const job = payload?.data.find((j) => j.id === jobId);
+  const detail = document.getElementById('task-detail');
+  const list = document.getElementById('tasks-list-view');
+  if (!job || !detail || !list) return;
+  const entering = openJobId === null;
+  if (openJobId !== jobId) closeAllConsoles();
+  openJobId = jobId;
+  detail.innerHTML = '';
+  detail.appendChild(backButton('Tasks', showList));
+  const card = el('div', 'cron-job task-detail');
+  renderCard(job, card);
+  detail.appendChild(card);
+  list.hidden = true;
+  detail.hidden = false;
+  if (entering) { scroll = pageScroll(detail); scroll.enter(); }
+  if (isRunActive(job.last_run)) ensureTicking();
+}
+
+/** Back to the list (re-rendered: a job's status may have changed on its page). */
+function showList() {
+  const detail = document.getElementById('task-detail');
+  const list = document.getElementById('tasks-list-view');
+  const wasOpen = openJobId !== null;
+  closeAllConsoles();
+  openJobId = null;
+  if (detail) { detail.hidden = true; detail.innerHTML = ''; }
+  if (list) list.hidden = false;
+  renderCronBody();
+  if (wasOpen) scroll?.leave();
+}
+
+/** Open Settings › Tasks on one job's page — now, or once the list has loaded. */
+export function openJob(jobId: string): void {
+  pendingJobId = jobId;
+  if (payload?.data.some((j) => j.id === jobId)) { pendingJobId = null; showJob(jobId); }
+}
+
+// ── the list ─────────────────────────────────────────────────────────
+
+function renderList() {
+  const chipsHost = document.getElementById('tasks-chips');
+  const host = document.getElementById('cron-jobs-host');
+  if (!host || !payload) return;
+  const jobs = payload.data;
+  const counts = filterCounts(jobs);
+  if (chipsHost) {
+    chipsHost.innerHTML = '';
+    chipsHost.appendChild(choiceRow('chips', 'task-filter', TASK_FILTERS.map((f) => ({ value: f, label: f, count: counts[f] })), filter,
+      (f) => { filter = f; renderList(); }));
   }
-  if (notice) card.appendChild(el('div', 'hint cron-job-notice', notice));
+  host.innerHTML = '';
+  host.dataset.filter = filter;
+  const now = new Date();
+  const shown = filterTasks(jobs, filter);
+  for (const section of groupTasks(shown, now)) {
+    const list = group(host, section.title);
+    for (const job of section.jobs) {
+      const status = taskStatus(job);
+      const row = el('button', 'ins-row task-row');
+      row.type = 'button';
+      row.dataset.task = job.id;
+      row.dataset.status = status;
+      const dot = el('span', 'task-dot');
+      dot.dataset.tone = STATUS_TONE[status];
+      row.appendChild(dot);
+      const text = el('span', 'ins-row-text');
+      text.appendChild(el('span', 'ins-row-title', job.name));
+      text.appendChild(el('span', 'ins-row-sub', status === 'Running' ? 'Running now' : taskLine(job, section.title, now.getTime())));
+      row.appendChild(text);
+      row.appendChild(el('span', 'ins-row-chevron', '›'));
+      row.onclick = () => showJob(job.id);
+      list.appendChild(row);
+    }
+  }
+  if (shown.length === 0) {
+    const empty = el('div', 'ins-empty', filter === 'Errors' ? 'No errors' : 'Nothing here');
+    empty.dataset.role = 'empty';
+    host.appendChild(empty);
+  }
 }
 
 function setPlaceholder(host: HTMLElement, text: string) {
@@ -574,69 +663,66 @@ function renderBulkModelControl(host: HTMLElement) {
   ctl.appendChild(sel);
   wrap.appendChild(ctl);
   wrap.appendChild(el('div', 'hint cron-bulk-model-hint',
-    'Sets every job at once and clears any individual pin — use a per-job picker below to override just one.'));
+    'Sets every job at once and clears any individual pin. To override just one, open the job and pick its model.'));
   host.appendChild(wrap);
 }
 
-/** The one-line header above the cards: counts, running, failed today,
+/** The one-line footer under the list: counts, running, failed today,
  *  next fire — plus the fleet default the unpinned jobs follow. */
 function renderSummary() {
-  const host = document.getElementById('cron-jobs-host');
-  const summary = host?.querySelector<HTMLElement>('.cron-summary');
+  const summary = document.getElementById('tasks-summary');
   if (!summary || !payload) return;
-  summary.textContent = `${jobsSummary(payload.data)} · unpinned jobs follow the agent default (${payload.default_model || 'unset'})`;
+  summary.textContent = payload.data.length
+    ? `${jobsSummary(payload.data)} · unpinned jobs follow the agent default (${payload.default_model || 'unset'})` : '';
 }
 
-/** Rebuild the bulk-model control, the summary line and every job card
- *  from the current `payload`. Shared by the initial load() and every
- *  bulk-model submit, so both paths render off one response shape. */
+/** Rebuild the list (chips, groups, summary, the bulk-model control) from
+ *  the current `payload`. Shared by load(), every bulk-model submit and
+ *  the way back from a job's page, so all render off one response shape. */
 function renderCronBody() {
   const bulkHost = document.getElementById('cron-bulk-model-host');
   const host = document.getElementById('cron-jobs-host');
   if (!host) return;
-  closeAllConsoles();
   if (bulkHost) renderBulkModelControl(bulkHost);
-  host.innerHTML = '';
-  if (!payload || payload.data.length === 0) return;
-  const summary = el('div', 'hint cron-summary');
-  summary.dataset.role = 'summary';
-  host.appendChild(summary);
+  const empty = !payload || payload.data.length === 0;
+  const chips = document.getElementById('tasks-chips');
+  if (chips) chips.hidden = empty;
+  if (empty) { host.innerHTML = ''; renderSummary(); return; }
+  renderList();
   renderSummary();
-  for (const job of payload.data) {
-    const card = el('div', 'cron-job');
-    renderCard(job, card);
-    host.appendChild(card);
-  }
-  if (payload.data.some((j) => isRunActive(j.last_run))) ensureTicking();
-  try { window.dispatchEvent(new CustomEvent('cron-jobs-loaded', { detail: { count: payload.data.length } })); } catch {}
+  if (payload!.data.some((j) => isRunActive(j.last_run))) ensureTicking();
+  try { window.dispatchEvent(new CustomEvent('cron-jobs-loaded', { detail: { count: payload!.data.length } })); } catch {}
 }
 
-/** Fetch + render. Idempotent; errors leave the previous render in place. */
+/** Fetch + render. Idempotent; errors leave the previous render in place.
+ *  A job's page stays open across a refresh (the panel reloads on open and
+ *  close) and is redrawn from the fresh data. */
 export async function load() {
   bindLive();
   const host = document.getElementById('cron-jobs-host');
-  const group = document.getElementById('settings-group-cron');
-  const bulkHost = document.getElementById('cron-bulk-model-host');
-  if (!host || !group) return;
+  const section = document.getElementById('settings-group-tasks');
+  if (!host || !section) return;
   const adapter = await getAdapter();
   if (!adapter?.listJobs) return;
   let fresh: JobsPayload | null;
   try { fresh = await adapter.listJobs(); } catch { return; }
   payload = fresh;
-  if (fresh === null) {
-    setPlaceholder(group, 'This agent does not expose scheduled jobs.');
-    host.innerHTML = '';
-    if (bulkHost) bulkHost.innerHTML = '';
+  const ph = section.querySelector<HTMLElement>('[data-cron-placeholder]');
+  if (fresh === null || fresh.data.length === 0) {
+    setPlaceholder(section, fresh === null ? 'This agent does not expose scheduled jobs.' : 'No scheduled jobs yet.');
+    if (openJobId !== null) showList(); else renderCronBody();
     return;
   }
-  const ph = group.querySelector<HTMLElement>('[data-cron-placeholder]');
   // `.row` is display:flex, which beats the `hidden` attribute — hide explicitly.
   if (ph) { ph.hidden = true; ph.style.display = 'none'; }
-  if (payload.data.length === 0) {
-    setPlaceholder(group, 'No scheduled jobs yet.');
-    host.innerHTML = '';
-    if (bulkHost) bulkHost.innerHTML = '';
+  const wanted = pendingJobId ?? openJobId;
+  pendingJobId = null;
+  if (wanted && fresh.data.some((j) => j.id === wanted)) {
+    const card = openJobId === wanted ? cardFor(wanted) : null;
+    // Typing a note or reading the console: leave the page alone, only the status moves.
+    if (card && (consoles.has(wanted) || card.contains(document.activeElement))) refreshRunRow(fresh.data.find((j) => j.id === wanted)!);
+    else showJob(wanted);
     return;
   }
-  renderCronBody();
+  if (openJobId !== null) showList(); else renderCronBody();
 }

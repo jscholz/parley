@@ -1,6 +1,6 @@
 /**
- * @fileoverview Pure helpers for the Settings › Cron section (no DOM), so
- * the logic is unit-testable under node. Rendering lives in cronSettings.ts.
+ * @fileoverview Pure helpers for the Settings › Tasks section (no DOM), so
+ * the logic is unit-testable under node. Rendering lives in tasksSettings.ts.
  *
  * Types mirror docs/ABSTRACT_AGENT_PROTOCOL.md "Optional scheduled-jobs
  * extension" — the agent owns the data; these helpers only shape it for
@@ -153,7 +153,7 @@ export function mergeJob(jobs: JobDef[], updated: JobDef): JobDef[] {
  *  pin every job carries (possibly '' = follow the agent default), or
  *  'mixed' when jobs disagree — which is not a value the picker can
  *  select, so the caller renders a placeholder rather than a real option.
- *  Pure classification only; cronSettings.ts builds the actual <select>. */
+ *  Pure classification only; tasksSettings.ts builds the actual <select>. */
 export type BulkModelHeader = { kind: 'uniform'; value: string } | { kind: 'mixed' };
 
 export function bulkModelHeader(jobs: Pick<JobDef, 'model'>[]): BulkModelHeader {

@@ -18,7 +18,7 @@ export const SUBSCRIBED_ENVELOPE_TYPES = [
   'turn_start', 'turn_end',
   // Ephemeral working indicator (plugin-converted gateway heartbeat).
   'status',
-  // Scheduled-job run state changes (Settings › Cron live row).
+  // Scheduled-job run state changes (Settings › Tasks live row).
   'job_run',
   'notification', 'session_changed', 'error',
   'tool_call', 'tool_result', 'user_message',

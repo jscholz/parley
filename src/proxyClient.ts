@@ -1171,7 +1171,7 @@ export const proxyClientAdapter = {
     sessions: true,           // chat_id provides multi-session semantics
     models: false,            // legacy hardcoded picker — superseded by `agentSettings`
     agentSettings: true,      // /api/parley/settings/* schema-driven panel (model picker etc.)
-    cronJobs: true,           // /api/parley/jobs — Settings › Cron (scheduled-jobs extension)
+    cronJobs: true,           // /api/parley/jobs — Settings › Tasks (scheduled-jobs extension)
     healthChecks: true,       // /api/parley/health — Settings › Health (health extension)
     toolEvents: true,         // tool_call / tool_result envelopes (Phase 3); image is also tool-like
 
@@ -1868,7 +1868,7 @@ export const proxyClientAdapter = {
     return await r.json();
   },
 
-  /** Scheduled-jobs extension (Settings › Cron). GET /api/parley/jobs →
+  /** Scheduled-jobs extension (Settings › Tasks). GET /api/parley/jobs →
    *  JobsPayload, or null when the agent has no scheduler (404). */
   async listJobs(): Promise<any | null> {
     try {
@@ -1901,6 +1901,46 @@ export const proxyClientAdapter = {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model }),
     });
     if (!r.ok) throw new Error(await errorMessage(r));
+    return r.json();
+  },
+
+  /** GET /api/parley/usage?days=N → UsageReport, or null when the agent has none (404). Throws otherwise. */
+  async getUsage(days: number): Promise<any | null> {
+    const r = await fetch(`${apiBase()}/usage?days=${encodeURIComponent(String(days))}`);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(await errorMessage(r));
+    return r.json();
+  },
+
+  /** GET /api/parley/skills → {data: Skill[]}, or null when the agent has none (404). */
+  async listSkills(): Promise<any | null> {
+    const r = await fetch(`${apiBase()}/skills`);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(await errorMessage(r));
+    return r.json();
+  },
+
+  /** GET /api/parley/memory → {data: MemoryFile[]}, or null when the agent has none (404). */
+  async listMemoryFiles(): Promise<any | null> {
+    const r = await fetch(`${apiBase()}/memory`);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(await errorMessage(r));
+    return r.json();
+  },
+
+  /** One of the agent's text files — a memory file by id or a skill's SKILL.md by name — with its
+   *  content and hash. With `edit`, saves it: the agent refuses with 409 (error.status) when the
+   *  file no longer matches `base_hash`, 403 when it is read-only. */
+  async agentFile(ref: { kind: 'memory' | 'skill'; id: string }, edit?: { content: string; base_hash: string }): Promise<any> {
+    const path = ref.kind === 'memory' ? `/memory/${encodeURIComponent(ref.id)}` : `/skills/file?name=${encodeURIComponent(ref.id)}`;
+    const r = await fetch(`${apiBase()}${path}`, edit
+      ? { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(edit) }
+      : undefined);
+    if (!r.ok) {
+      const err = new Error(await errorMessage(r)) as Error & { status?: number };
+      err.status = r.status;
+      throw err;
+    }
     return r.json();
   },
 

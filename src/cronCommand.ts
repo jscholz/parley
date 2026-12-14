@@ -4,10 +4,10 @@
  * hermes has a `/cron` command, but it is `cli_only` (TUI/desktop
  * terminal): the gateway never dispatches it, so exposing the catalog
  * entry would just send "/cron …" to the model as text. Parley owns the
- * cron surface (Settings › Cron over `/v1/jobs`), so the command is
+ * cron surface (Settings › Tasks over `/v1/jobs`), so the command is
  * handled here and routed to that surface:
  *
- *   /cron                    open Settings › Cron
+ *   /cron                    open Settings › Tasks
  *   /cron list               same
  *   /cron run <job> [-- note] fire a job now (by id or name), with an
  *                            optional one-off note, then open the panel

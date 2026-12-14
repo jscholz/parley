@@ -1,11 +1,12 @@
-// Phone settings sheet: sections fold, the × stays reachable, Cron is last
+// Phone settings sheet: sections fold, the × stays reachable, the long
+// agent sections (Tasks — once Cron — Usage, Skills, Memory) come last
 // (field 2026-10-12: "the settings menu in CAP is massive and tough to
 // browse — fold sections, demote cron to the end, and make it dismissable
 // without scrolling all the way back to the top").
 import { waitForReady, pollUntil, assert } from './lib.mjs';
 
 export const NAME = 'settings-mobile-fold-and-pinned-close';
-export const DESCRIPTION = 'Phone settings: sections fold and remember it, the close button stays on screen while scrolled, Cron is the last section';
+export const DESCRIPTION = 'Phone settings: sections fold and remember it, the close button stays on screen while scrolled, Tasks/Usage/Skills/Memory are the last sections';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 export const MOBILE = true;   // phone layout only
@@ -14,7 +15,7 @@ const open = (page) => page.evaluate(() => (document.getElementById('sb-settings
 
 export default async function run({ page, log }) {
   // Every section must exist for this layout test: Advanced mode on
-  // (basic mode hides Hotkeys / Storage / Cron, 2026-10-26).
+  // (basic mode hides Hotkeys / Storage, 2026-10-26).
   await page.addInitScript(() => { try { localStorage.setItem('parley.settings.advanced', '1'); } catch {} });
   await waitForReady(page);
   await page.evaluate(() => localStorage.removeItem('parley.settings.openSections'));
@@ -22,7 +23,7 @@ export default async function run({ page, log }) {
   await pollUntil(page, () => document.getElementById('settings')?.classList.contains('on'), null, { timeout: 4000, label: 'settings did not open' });
 
   const order = await page.evaluate(() => [...document.querySelectorAll('#settings .settings-group[data-section]')].map((g) => g.dataset.section));
-  assert(order[order.length - 1] === 'cron', `cron must be the last section, got ${order.join(',')}`);
+  assert(order.slice(-4).join() === 'tasks,usage,skills,memory-files', `the agent sections must come last, got ${order.join(',')}`);
   log(`section order: ${order.join(' › ')} ✓`);
 
   const folded = await page.evaluate(() => [...document.querySelectorAll('#settings .settings-group')].every((g) => g.classList.contains('folded')));

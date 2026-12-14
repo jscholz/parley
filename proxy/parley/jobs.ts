@@ -1,4 +1,4 @@
-// Parley proxy — scheduled-jobs extension (the Settings › Cron section).
+// Parley proxy — scheduled-jobs extension (the Settings › Tasks section).
 //
 //   GET  /api/parley/jobs                → upstream GET  /v1/jobs
 //   POST /api/parley/jobs/{id}           → upstream POST /v1/jobs/{id}   {enabled?, deliver?, model?}

@@ -378,8 +378,17 @@
       <button type="button" class="settings-nav-btn" data-target="voice">Voice</button>
       <button type="button" class="settings-nav-btn" data-target="interaction" data-advanced>Hotkeys</button>
       <button type="button" class="settings-nav-btn" data-target="meetings">Meetings</button>
-      <!-- Cron last (2026-10-12): long, rarely touched, and it buried everything below it. -->
-      <button type="button" class="settings-nav-btn" data-target="cron" data-advanced>Cron</button>
+      <!-- What the agent has been doing and what it knows (2026-12-14): the
+           same four screens as the native app. Last in the list, so on a
+           phone (sections stacked, folded) they sit under the settings
+           proper. Each one fetches when it is looked at. "Memory" here is
+           the agent's memory FILES (target memory-files); the memory
+           provider's settings stay in the Agent pane (2026-09-27). -->
+      <div class="settings-nav-sep" role="separator"></div>
+      <button type="button" class="settings-nav-btn" data-target="tasks">Tasks</button>
+      <button type="button" class="settings-nav-btn" data-target="usage">Usage</button>
+      <button type="button" class="settings-nav-btn" data-target="skills">Skills</button>
+      <button type="button" class="settings-nav-btn" data-target="memory-files">Memory</button>
       <!-- Advanced mode (2026-10-26: "the settings menu is pretty overwhelming").
            Off by default: sections and rows marked data-advanced — and agent
            rows the agent flags `advanced` — stay hidden; a per-section hint
@@ -767,23 +776,41 @@
     </div>
   </div>
 
-  <div class="settings-group" id="settings-group-cron" data-section="cron" hidden data-advanced>
-    <div class="group-label">Cron</div>
+  <div class="settings-group ins" id="settings-group-tasks" data-section="tasks" hidden>
+    <div class="group-label">Tasks</div>
     <!--
       Scheduled jobs the agent declares over the optional /v1/jobs
-      extension (docs/ABSTRACT_AGENT_PROTOCOL.md). Rendered at runtime
-      by src/cronSettings.ts: one card per job with enable toggle,
-      delivery target, model pin, Run now, and a link to the chat it
-      reports to. The placeholder stays until a successful response.
-
-      cron-bulk-model-host: "Model for all jobs" (POST /v1/jobs/model) —
-      repoints every job at one model and clears per-job pins in one
-      action. Empty until load() has jobs to show; hidden again on 404
-      or an empty job list.
+      extension (docs/ABSTRACT_AGENT_PROTOCOL.md). Rendered at runtime by
+      src/tasksSettings.ts: a list grouped by when each job runs, which
+      opens to a page per job (#task-detail). The placeholder stays until
+      a successful response. cron-bulk-model-host: "Model for all jobs"
+      (POST /v1/jobs/model); empty on 404 or an empty job list.
     -->
     <div class="row row-wide" data-cron-placeholder><span class="hint">Loading scheduled jobs…</span></div>
-    <div id="cron-bulk-model-host"></div>
-    <div id="cron-jobs-host" class="cron-jobs"></div>
+    <div id="tasks-list-view">
+      <div id="tasks-chips"></div>
+      <div id="cron-jobs-host" class="ins-groups"></div>
+      <div id="tasks-summary" class="hint cron-summary" data-role="summary"></div>
+      <div id="cron-bulk-model-host"></div>
+    </div>
+    <div id="task-detail" hidden></div>
+  </div>
+
+  <!-- Usage / Skills / Memory: rendered by src/usageSettings.ts,
+       src/skillsSettings.ts and src/memorySettings.ts into their hosts. -->
+  <div class="settings-group ins" id="settings-group-usage" data-section="usage" hidden>
+    <div class="group-label">Usage</div>
+    <div id="usage-host"><div class="hint ins-note">Loading usage…</div></div>
+  </div>
+
+  <div class="settings-group ins" id="settings-group-skills" data-section="skills" hidden>
+    <div class="group-label">Skills</div>
+    <div id="skills-host"><div class="hint ins-note">Loading skills…</div></div>
+  </div>
+
+  <div class="settings-group ins" id="settings-group-memory-files" data-section="memory-files" hidden>
+    <div class="group-label">Memory</div>
+    <div id="memory-host"><div class="hint ins-note">Loading memory…</div></div>
   </div>
 
     </div><!-- /.settings-content -->

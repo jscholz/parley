@@ -4,7 +4,10 @@
 
 import * as backend from './backend.ts';
 import * as agentSettings from './agentSettings.ts';
-import * as cronSettings from './cronSettings.ts';
+import * as tasksSettings from './tasksSettings.ts';
+import * as usageSettings from './usageSettings.ts';
+import * as skillsSettings from './skillsSettings.ts';
+import * as memorySettings from './memorySettings.ts';
 import * as statusSettings from './statusSettings.ts';
 import { supports } from './capabilities.ts';
 import { isDevMode, setDevMode } from './util/devMode.ts';
@@ -760,6 +763,20 @@ export function applyVisuals() {
 // open the panel to a section without reaching into the DOM themselves.
 let openPanelFn: (() => void) | null = null;
 let showSectionFn: ((target: string) => void) | null = null;
+
+let closePanelFn: (() => void) | null = null;
+
+/** Close the Settings panel (subject to the close guards below). No-op before hydrate. */
+export function closeSettings(): void { closePanelFn?.(); }
+
+/** Something in the panel that would be lost by closing it (an unsaved edit). A guard returns
+ *  true when closing is fine; one that returns false owns the follow-up — it asks the user and
+ *  calls closeSettings() again once there is nothing left to lose. */
+const closeGuards = new Set<() => boolean>();
+export function addCloseGuard(guard: () => boolean): () => void {
+  closeGuards.add(guard);
+  return () => { closeGuards.delete(guard); };
+}
 
 /** Open Settings to a nav target ("cron", "agent", …). No-op before hydrate. */
 export function openSettingsTo(target: string): void {
@@ -1534,18 +1551,19 @@ export function hydrate(handlers: {
     // Replaces the legacy refreshModelState path; the agent now declares
     // what's user-tunable via /v1/settings/schema.
     agentSettings.load().catch(() => {});
-    cronSettings.load().catch(() => {});
+    tasksSettings.load().catch(() => {});
     statusSettings.load().catch(() => {});
     storageSettings.load().catch(() => {});
     modelHandlers.reloadKeyterms?.();
   };
   const closePanel = () => {
+    for (const guard of closeGuards) if (!guard()) return;
     // Re-fetch the schema on close so changes made by parallel clients
     // (CLI, sibling tab) surface the next time the panel opens. Cheap:
     // one HTTP roundtrip; runs after the close animation starts so it
     // doesn't block the dismiss.
     agentSettings.load().catch(() => {});
-    cronSettings.load().catch(() => {});
+    tasksSettings.load().catch(() => {});
     statusSettings.load().catch(() => {});
     storageSettings.load().catch(() => {});
     // Suppress toolbar clicks for a brief delay AFTER close to cover the
@@ -1570,6 +1588,10 @@ export function hydrate(handlers: {
   if (btnSet) btnSet.onclick = openPanel;
 
   openPanelFn = openPanel;
+  closePanelFn = closePanel;
+  usageSettings.init();
+  skillsSettings.init();
+  memorySettings.init();
   // Wire the section-nav buttons (desktop two-column shell). Click swaps
   // which `.settings-group[data-section]` is visible; mobile breakpoint
   // CSS overrides this and shows them all stacked. See index.html
@@ -1670,7 +1692,8 @@ export function hydrate(handlers: {
   window.addEventListener('agent-schema-loaded', applyAdvanced);
   // Section ids that moved under another nav button keep working as deep
   // links: Health became the "System checks" group of Integrations (2026-10-26).
-  const SECTION_ALIASES: Record<string, string> = { health: 'integrations' };
+  // Cron became Tasks (2026-12-14); `/cron` and old deep links still land there.
+  const SECTION_ALIASES: Record<string, string> = { health: 'integrations', cron: 'tasks' };
   const showSection = (rawTarget: string) => {
     const target = SECTION_ALIASES[rawTarget] || rawTarget;
     // A deep link into an advanced section (/cron, Settings › Storage from a
