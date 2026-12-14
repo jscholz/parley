@@ -384,22 +384,41 @@ enum TranscriptMerge {
         /// Seconds, whichever unit the row came with.
         func seconds(_ row: MessageRow) -> Double? { row.timestamp.map { $0 < 1e12 ? $0 : $0 / 1000 } }
         let candidates = rows.enumerated().filter { $0.element.role == "user" || $0.element.role == "assistant" }
-        let saved = candidates.filter { isSaved($0.element) }
-        guard !saved.isEmpty, saved.count < candidates.count else { return rows }
         var drop = Set<Int>()
         var claimed = Set<Int>()        // each saved row accounts for at most one provisional twin
-        for (position, row) in candidates where !isSaved(row) {
+        let saved = candidates.filter { isSaved($0.element) }
+        if !saved.isEmpty, saved.count < candidates.count {
+            for (position, row) in candidates where !isSaved(row) {
+                let mine = text(row)
+                guard !mine.isEmpty else { continue }
+                let twin = saved.first { other in
+                    guard !claimed.contains(other.element.id), other.element.role == row.role, text(other.element) == mine else { return false }
+                    // Close in time when both say when; otherwise close in the list (the copies sit next to each other).
+                    if let a = seconds(row), let b = seconds(other.element) { return abs(a - b) <= 120 }
+                    return abs(other.offset - position) <= 6
+                }
+                if let twin {
+                    claimed.insert(twin.element.id)
+                    drop.insert(row.id)
+                }
+            }
+        }
+        // The reverse case: the server has not yet matched Parley's copy (named, millisecond id) to hermes' stored
+        // row (small id, no name) — for 10-40 s after a turn ends. Keep the named copy: pins, actions and jumps
+        // need the name (2026-12-14, a reply showed twice after an approval). Both must say when, and agree.
+        let named = candidates.filter { $0.element.parleyID != nil && $0.element.id >= 100_000_000_000 && !drop.contains($0.element.id) }
+        for (_, row) in named {
+            guard let at = seconds(row) else { continue }
             let mine = text(row)
             guard !mine.isEmpty else { continue }
-            let twin = saved.first { other in
-                guard !claimed.contains(other.element.id), other.element.role == row.role, text(other.element) == mine else { return false }
-                // Close in time when both say when; otherwise close in the list (the copies sit next to each other).
-                if let a = seconds(row), let b = seconds(other.element) { return abs(a - b) <= 120 }
-                return abs(other.offset - position) <= 6
-            }
-            if let twin {
-                claimed.insert(twin.element.id)
-                drop.insert(row.id)
+            if let stored = candidates.first(where: { other in
+                let o = other.element
+                guard o.parleyID == nil, o.id < 100_000_000_000, o.role == row.role, !drop.contains(o.id), !claimed.contains(o.id),
+                      let b = seconds(o), abs(at - b) <= 120 else { return false }
+                return text(o) == mine
+            }) {
+                claimed.insert(stored.element.id)
+                drop.insert(stored.element.id)
             }
         }
         return drop.isEmpty ? rows : rows.filter { !drop.contains($0.id) }

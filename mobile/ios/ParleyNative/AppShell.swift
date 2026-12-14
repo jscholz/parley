@@ -93,7 +93,7 @@ struct AppShell: View {
         .tint(Theme.Colors.text)   // bar icons are neutral; green is kept for send, links and selection
         .background(Theme.Colors.bg)
         .sheet(isPresented: $showMore) {
-            MoreSheet(api: api, docs: docs, chatTitle: chatTitle, startAt: moreStart) { chatID, title in
+            MoreSheet(api: api, docs: docs, chatTitle: chatTitle, attention: attention, startAt: moreStart) { chatID, title in
                 showMore = false
                 openChat(chatID, title: title)
             }
@@ -105,7 +105,7 @@ struct AppShell: View {
             VStack(spacing: 0) {
                 // While a meeting is being recorded this shows on every screen; it opens the Meetings screen.
                 RecordingPill(recorder: MeetingRecorder.shared) { showRecording = true }
-                AttentionBar(center: attention, chatTitle: chatTitle) { showAttention = true }
+                AttentionBar(center: attention, api: api, chatTitle: chatTitle) { showAttention = true }
                 FreshDocumentBar(store: docs) { doc in docs.dismissFresh(); readingDoc = doc }
             }
             .animation(.snappy, value: attention.count)
@@ -236,7 +236,7 @@ struct AppShell: View {
         }
     } activity: {
         NavigationStack {
-            ActivityScreen(api: api, chatTitle: chatTitle) { chatID, title in
+            ActivityScreen(api: api, chatTitle: chatTitle, attention: attention) { chatID, title in
                 showPins = false
                 openChat(chatID, title: title)
             }
@@ -730,6 +730,7 @@ struct MoreSheet: View {
     let api: ParleyAPI
     let docs: DocShelfStore
     let chatTitle: (String) -> String
+    var attention: AttentionCenter? = nil
     var startAt: Screen?
     let openChat: (String, String) -> Void
     @State private var features: Set<String> = []
@@ -773,7 +774,7 @@ struct MoreSheet: View {
                 switch screen {
                 case .meetings: MeetingsScreen(api: api, openChat: openChat)
                 case .documents: DocumentsScreen(store: docs, api: api, openChat: openChat)
-                case .activity: ActivityScreen(api: api, chatTitle: chatTitle, openChat: openChat)
+                case .activity: ActivityScreen(api: api, chatTitle: chatTitle, attention: attention, openChat: openChat)
                 case .tasks: TasksScreen(api: api)
                 case .usage: UsageScreen(api: api)
                 case .skills: SkillsScreen(api: api)
