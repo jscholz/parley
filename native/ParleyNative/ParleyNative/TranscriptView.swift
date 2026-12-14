@@ -680,7 +680,12 @@ private struct ComposerBar: View {
             if let problem = audio.dictation.error {
                 Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
             }
-            if audio.dictation.state != .idle {
+            if let problem = audio.call.error {
+                Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
+            }
+            if audio.call.isActive && audio.call.chatID == chatID {
+                CallBar(call: audio.call).floatingGlass(cornerRadius: 26)
+            } else if audio.dictation.state != .idle {
                 RecordingBar(dictation: audio.dictation) {
                     audio.dictation.cancel()
                 } insert: {
@@ -734,6 +739,21 @@ private struct ComposerBar: View {
                         } label: { BareIcon(symbol: "xmark") }
                             .accessibilityLabel("Clear")
                     }
+                    if !canSend && !audio.call.isActive {
+                        // Nothing to send: the same spot starts a hands-free call in this chat.
+                        Button {
+                            audio.player.stop()
+                            focused = false
+                            Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
+                        } label: {
+                            Image(systemName: "waveform.circle.fill")
+                                .font(.system(size: 30))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent)
+                                .frame(width: 40, height: 44)
+                        }
+                        .accessibilityLabel("Start a hands-free call")
+                    } else {
                     Button {
                         submit()
                     } label: {
@@ -747,6 +767,7 @@ private struct ComposerBar: View {
                     }
                     .disabled(!canSend)
                     .accessibilityLabel("Send")
+                    }
                 }
             }
             .padding(.horizontal, Theme.Space.sm)
