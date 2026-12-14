@@ -33,7 +33,7 @@ The PWA only ever talks to the proxy and the audio bridge — never to the agent
               │   /v1/*                  │    │   streams TTS over WebRTC   │
               │ - SSE multiplexer (mem)  │    │                             │
               │ - utility endpoints      │    │ Turn-based mode:            │
-              │   (/gen-image, /weather, │    │ - serves /v1/transcribe     │
+              │   (/gen-image,           │    │ - serves /v1/transcribe     │
               │   /link-preview)         │    │   (HTTP, one-shot STT)      │
               │ - injects auth tokens    │    │ - no WebRTC peer at all     │
               │   for upstream calls     │    │                             │
@@ -125,7 +125,6 @@ Every HTTP+SSE endpoint parley speaks, with a one-line purpose and a classificat
 | `POST /transcribe` | proxy-utility | Audio blob → transcript. Forwards to audio-bridge `POST /v1/transcribe`. Honors `?keyterms=` for per-user STT biasing. |
 | `/api/rtc/*` | proxy-passthrough | WebRTC signaling (offer / ICE / answer). Reverse-proxy onto the audio bridge's `/v1/rtc/*`. |
 | `POST /gen-image` | proxy-utility | Gemini image generation. |
-| `GET /weather` | proxy-utility | Open-Meteo proxy, ambient-clock card. |
 | `GET /link-preview` | proxy-utility | OG metadata for a URL (link cards). |
 | `GET /screenshot` | proxy-utility | Persistent-Chromium screenshot for sites with no OG. |
 | `GET /config` | proxy-utility | Runtime config (gateway token, app name, theme, model picker prefs). |
@@ -177,7 +176,7 @@ WebRTC audio processing (aiortc + STT/TTS pipelines) lives on a long-lived Pytho
 - **Decouples app server from agent runtime.** Hermes restarts (or GIL stalls) don't take down the chat UI; static asset serving keeps working. The proxy is single-purpose Node, fast to restart.
 - **Centralized auth.** The browser never holds the upstream bearer token; the proxy injects it on every outbound call.
 - **Multiplexing.** PWA sees one persistent `/api/parley/stream` even when there are N concurrent chats with reply streams in flight. The proxy translates that to per-turn `/v1/responses` streams against the upstream and fans envelopes back tagged with `chat_id`.
-- **Utility endpoints.** `/gen-image`, `/weather`, `/link-preview`, `/transcribe` — none of these belong in an agent backend, but they belong somewhere.
+- **Utility endpoints.** `/gen-image`, `/link-preview`, `/transcribe` — none of these belong in an agent backend, but they belong somewhere.
 
 The proxy owns no durable state. That stays in the upstream.
 

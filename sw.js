@@ -174,7 +174,7 @@ self.addEventListener('fetch', (e) => {
   // and keyterms. Caching these silently stales dynamic server state —
   // e.g. the model picker would read a cached model ref after a /set.
   if (url.pathname.startsWith('/api/')) return;
-  if (['/config', '/tts', '/gen-image', '/weather', '/link-preview',
+  if (['/config', '/tts', '/gen-image', '/link-preview',
        '/spotify-check', '/screenshot', '/canvas/show', '/transcribe'].includes(url.pathname)) return;
   if (url.origin !== self.location.origin) return;
 

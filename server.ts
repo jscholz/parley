@@ -6,7 +6,6 @@
  * - GET /config        → runtime config (gateway token) from env
  * - POST /tts          → Deepgram Aura TTS proxy (audio/mp3)
  * - POST /gen-image    → Gemini image generation
- * - GET  /weather      → Open-Meteo weather proxy
  * - GET  /link-preview → OG metadata for a URL
  * - GET  /spotify-check → Spotify oEmbed validation
  * - POST /transcribe   → batch STT (forwards to audio-bridge /v1/transcribe)
@@ -425,70 +424,6 @@ async function handleLinkPreview(req, res) {
     console.error('link-preview err:', e.message);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ url: target, title: null, description: null, image: null, siteName: null, error: e.message }));
-  }
-}
-
-// Weather fallback coords. London is the last-resort fallback — users
-// see a real city's weather rather than a broken card on Null Island.
-// Resolution order (handleWeather): explicit ?lat/?lon → explicit config
-// coords → ?tz-derived coords (browser timezone) → London.
-const CONFIG_WEATHER_LAT = cfgVal('PARLEY_WEATHER_LAT', 'weather.lat', '') as string;
-const CONFIG_WEATHER_LON = cfgVal('PARLEY_WEATHER_LON', 'weather.lon', '') as string;
-const FALLBACK_WEATHER_LAT = 51.5074;
-const FALLBACK_WEATHER_LON = -0.1278;
-
-// Geocode an IANA timezone to approximate coords by its representative
-// city (the last path segment: "America/New_York" → "New York"). The
-// browser already hands us its timezone for the clock, so weather can
-// piggyback on it with no geolocation permission prompt. Cached per tz.
-const tzGeocodeCache = new Map<string, { lat: number; lon: number } | null>();
-async function geocodeTimezone(tz: string): Promise<{ lat: number; lon: number } | null> {
-  if (tzGeocodeCache.has(tz)) return tzGeocodeCache.get(tz)!;
-  const city = tz.split('/').pop()?.replace(/_/g, ' ').trim();
-  if (!city) { tzGeocodeCache.set(tz, null); return null; }
-  try {
-    const r = await fetch(
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`,
-      { signal: AbortSignal.timeout(5000) },
-    );
-    const data = await r.json();
-    const hit = data?.results?.[0];
-    const coords = hit ? { lat: hit.latitude, lon: hit.longitude } : null;
-    tzGeocodeCache.set(tz, coords);
-    return coords;
-  } catch {
-    tzGeocodeCache.set(tz, null);
-    return null;
-  }
-}
-
-async function handleWeather(req, res) {
-  const url = new URL(req.url, `http://${req.headers.host}`);
-  const qLat = url.searchParams.get('lat');
-  const qLon = url.searchParams.get('lon');
-  const tz = url.searchParams.get('tz');
-
-  let lat: number, lon: number;
-  if (qLat && qLon) {
-    lat = parseFloat(qLat); lon = parseFloat(qLon);
-  } else if (CONFIG_WEATHER_LAT && CONFIG_WEATHER_LON) {
-    lat = parseFloat(CONFIG_WEATHER_LAT); lon = parseFloat(CONFIG_WEATHER_LON);
-  } else if (tz) {
-    const geo = await geocodeTimezone(tz);
-    lat = geo ? geo.lat : FALLBACK_WEATHER_LAT;
-    lon = geo ? geo.lon : FALLBACK_WEATHER_LON;
-  } else {
-    lat = FALLBACK_WEATHER_LAT; lon = FALLBACK_WEATHER_LON;
-  }
-
-  const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,wind_speed_10m,is_day&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=auto&forecast_days=5`;
-  try {
-    const r = await fetch(omUrl);
-    const data = await r.json();
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=600' });
-    res.end(JSON.stringify(data));
-  } catch (e) {
-    res.writeHead(502); res.end('weather fetch failed');
   }
 }
 
@@ -1738,7 +1673,6 @@ const requestHandler: http.RequestListener = async (req, res) => {
   if (req.method === 'POST' && req.url.startsWith('/tts')) return handleTts(req, res);
   if (req.method === 'POST' && req.url.startsWith('/gen-image')) return handleGenImage(req, res);
   if (req.method === 'POST' && (req.url === '/transcribe' || req.url.startsWith('/transcribe?'))) return handleTranscribe(req, res);
-  if (req.method === 'GET' && req.url.startsWith('/weather')) return handleWeather(req, res);
   if (req.method === 'GET' && req.url.startsWith('/link-preview')) return handleLinkPreview(req, res);
   if (req.method === 'GET' && req.url.startsWith('/spotify-check')) return handleSpotifyCheck(req, res);
   if (req.method === 'GET' && req.url.startsWith('/screenshot')) return handleScreenshot(req, res);

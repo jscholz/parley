@@ -80,16 +80,6 @@
  */
 
 /**
- * @typedef {Object} WeatherPayload
- * @property {number} temp_c - Current temperature.
- * @property {number} weather_code - WMO weather code.
- * @property {string} description - Human-readable conditions.
- * @property {number} [high_c] - Daily high.
- * @property {number} [low_c] - Daily low.
- * @property {string} [location] - City / place name.
- */
-
-/**
  * @typedef {Object} LoadingPayload
  * @property {string} [message] - e.g. "Generating image…"
  */

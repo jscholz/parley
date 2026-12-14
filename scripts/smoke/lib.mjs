@@ -429,7 +429,7 @@ export async function clickNewChat(page, { timeout = 5_000 } = {}) {
  *  click so the caller can compute round-trip timings.
  *
  *  Uses programmatic click via DOM rather than Playwright's mouse
- *  click — at our test viewport the ambient weather widget can
+ *  click — at our test viewport the ambient clock widget can
  *  overlap the send button, causing Playwright's intercept-detection
  *  to retry forever. End users hit Enter (which dispatches a
  *  programmatic click anyway), so this matches that path. */
