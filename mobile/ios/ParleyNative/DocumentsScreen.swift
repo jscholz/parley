@@ -82,7 +82,8 @@ struct DocumentReader: View {
                         .navigationTitle(content.title).navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .topBarTrailing) { ShareLink(item: content.content) { Image(systemName: "square.and.arrow.up") } } }
                 } else {
-                    DocumentView(title: content.title, text: content.content, markdown: content.format == "markdown")
+                    DocumentView(title: content.title, text: content.content, markdown: content.format == "markdown",
+                                 meeting: doc.captureId.map { ($0, api, nil) })
                 }
             } else if loaded {
                 if doc.captureId != nil {

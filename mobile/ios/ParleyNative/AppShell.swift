@@ -195,6 +195,11 @@ struct AppShell: View {
                 path = [.saved(ChatSummary(chatID: chat, source: "parley", title: "Search hit", messageCount: nil, lastActiveAt: nil, firstUserMessage: nil))]
             }
             if UserDefaults.standard.string(forKey: "shelf") != nil { showPins = true }
+            // Test hook: `-openMeeting <capture id>` opens that meeting's transcript in the reader.
+            if let capture = UserDefaults.standard.string(forKey: "openMeeting") {
+                readingDoc = ShelfDoc(id: "meeting-" + capture, title: "Meeting", format: "markdown", source: "capture", captureId: capture,
+                                      updatedAt: Date().timeIntervalSince1970 * 1000)
+            }
             // Test hook: `-openChat <n>` on launch opens the n-th chat, so a build can be checked without taps.
             if let n = Int(UserDefaults.standard.string(forKey: "openChat") ?? ""), chats.chats.indices.contains(n),
                !UserDefaults.standard.bool(forKey: "drawer") {

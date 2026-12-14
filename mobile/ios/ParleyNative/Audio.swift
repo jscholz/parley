@@ -8,6 +8,13 @@ final class AudioServices {
     let dictation = Dictation()
     let player = ReplyPlayer()
     let call = CallSession()
+
+    init() {
+        // The meeting player and the reply reader never talk over each other.
+        NotificationCenter.default.addObserver(forName: .parleyMeetingAudioStarted, object: nil, queue: .main) { [player] _ in
+            MainActor.assumeIsolated { player.stop() }
+        }
+    }
     /// The reading voice and the vocabulary hints, from the synced settings.
     private(set) var voice = "aura-2-thalia-en"
     private(set) var keyterms: [String] = []
@@ -265,6 +272,7 @@ final class ReplyPlayer {
 
     private func start(_ message: Message, chat: String, api: ParleyAPI, voice: String, title: String) {
         stop()
+        if MeetingAudio.shared.playing { MeetingAudio.shared.toggle() }
         let cleaned = SpeechText.clean(message.text)
         // A saved message is prepared and read by the server as one stream; anything else is cut up here.
         let saved = message.key.flatMap { $0.hasPrefix("msg_") ? api.savedSpeechRequest(chat: chat, message: $0, voice: voice) : nil }
