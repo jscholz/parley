@@ -205,6 +205,26 @@ hermes (used when validating that mock matches reality).
 - Minimal comments; prefer well-named identifiers. Comments explain *why* not *what*.
 - No emoji in committed code unless the feature is explicitly about emoji.
 
+## Design tokens
+
+Colours, the five spacing steps, the type sizes and the control/bubble radii
+live in `design/tokens.json`, shared with the native app. `npm run tokens`
+generates `styles/tokens.generated.css` (the `--p-*` variables; never edit it
+by hand) and, where the native project exists, its Swift constants. The page
+loads that file before `styles/app.css`, whose theme layer only **aliases** its
+own names to tokens (`--bg: var(--p-bg)`), so component rules keep using
+`var(--bg)`, `var(--primary)`, `var(--danger)` and friends.
+
+- Need a new shade? Add a token (light **and** dark, with a `use`), run
+  `npm run tokens`, alias it in the theme layer. No literal colour in the theme
+  layer, and no per-theme override further down — `test/design-tokens.test.ts`
+  fails on either, and on a generated file that is stale.
+- Text must hold 4.5:1 on `bg`, `surface`, `surfaceRaised` and `userBubble`.
+  Coloured text on a tint of the same colour does not; use the solid fill with
+  its `on…` token instead.
+- Tokens are static. Never drive a root custom property per frame or on
+  scroll/drag (see the 2026-10-28 notes in `styles/app.css`).
+
 ## PR guidelines
 
 - Small, focused PRs.

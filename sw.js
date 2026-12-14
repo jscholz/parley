@@ -101,6 +101,7 @@ const BOOT_HEAL_WINDOW_MS = 8000;
 const APP_SHELL = [
   '/',
   '/index.html',
+  '/styles/tokens.generated.css',
   '/styles/app.css',
   '/manifest.json',
   '/assets/icon.png',

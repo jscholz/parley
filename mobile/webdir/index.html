@@ -4,18 +4,26 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
 <title>Parley — Server</title>
+<!-- Design tokens (design/tokens.json → npm run tokens; build:cap copies styles/
+     next to this file). The page must still paint if that file is missing, so
+     each alias below carries the dark token's value as its fallback —
+     test/design-tokens.test.ts fails when a fallback drifts from the token. -->
+<link rel="stylesheet" href="styles/tokens.generated.css" />
 <style>
-  /* Self-contained — no shared CSS, no JS framework. The bundled
-     bootstrap should boot fast and not depend on the real app's
-     toolchain. */
+  /* No JS framework and no app stylesheet: the bundled bootstrap should
+     boot fast and not depend on the real app's toolchain. It is always
+     dark — it shows before any theme setting can be read — and its
+     background is the app's dark background, so handing over to the app
+     does not flash. */
   :root {
-    --bg: #0a0a0a;
-    --fg: #e8e8e8;
-    --muted: #9a9a9a;
-    --primary: #6c9;
-    --primary-dim: rgba(102, 204, 153, 0.1);
-    --error: #c44;
-    --border: rgba(255,255,255,0.12);
+    --bg: var(--p-bg, #1b1b1a);
+    --fg: var(--p-text, #ececea);
+    --muted: var(--p-text-secondary, #9c9b96);
+    --primary: var(--p-accent, #8db582);
+    --on-primary: var(--p-on-accent, #10180e);
+    --primary-dim: var(--p-accent-soft, #8db58224);
+    --error: var(--p-danger, #e07e75);
+    --border: var(--p-border-strong, #ffffff2e);
     --font-mono: ui-monospace, 'SF Mono', Menlo, Monaco, monospace;
     --font-sans: -apple-system, system-ui, 'Helvetica Neue', sans-serif;
   }
@@ -68,7 +76,7 @@
   input[type=url] {
     width: 100%;
     padding: 14px 16px; font-size: 16px;
-    background: rgba(255,255,255,0.04);
+    background: var(--p-fill, #ffffff0d);
     border: 1px solid var(--border);
     border-radius: 12px;
     color: var(--fg);
@@ -82,7 +90,7 @@
   button {
     width: 100%;
     padding: 14px 20px; font-size: 16px; font-weight: 600;
-    background: var(--primary); color: #000;
+    background: var(--primary); color: var(--on-primary);
     border: 0; border-radius: 12px;
     cursor: pointer;
     transition: opacity 120ms ease;
@@ -101,7 +109,7 @@
   }
   .footnote code {
     font-family: var(--font-mono);
-    background: rgba(255,255,255,0.06);
+    background: var(--p-fill, #ffffff0d);
     padding: 1px 5px; border-radius: 4px;
   }
 
