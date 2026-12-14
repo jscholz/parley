@@ -69,11 +69,6 @@ server:
     cert_file: ~          # env override: PARLEY_HTTPS_CERT_FILE
     key_file: ~           # env override: PARLEY_HTTPS_KEY_FILE
 
-# Ambient corner widget — leave null to use browser geolocation.
-weather:
-  lat: ~
-  lon: ~
-
 # ─────────────────────────────────────────────────────────────────────
 # 2. FRONTEND-TUNABLE SEEDS (no restart; chip UI writes here)
 # ─────────────────────────────────────────────────────────────────────

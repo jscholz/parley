@@ -1770,9 +1770,8 @@ async function boot() {
   [imageCard, videoCard, audioCard, attachmentCard, youtubeCard, spotifyCard, linksCard, markdownCard, loadingCard]
     .forEach(registerCard);
 
-  // Ambient clock + weather — mounted in the right-drawer rail.
-  // Renders in compact mode (vertical stack: clock above, temp/icon
-  // below) so it fits the 48px rail column. When the user clicks the
+  // Ambient clock — mounted in the right-drawer rail. Renders in compact
+  // mode (time above, timezone below) so it fits the 48px rail column. When the user clicks the
   // widget, the drawer expands (drawer.toggle); CSS adapts the
   // widget's layout to the wider content area. Hidden via @media
   // on mobile (rail itself is hidden there).

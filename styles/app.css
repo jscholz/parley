@@ -3297,8 +3297,7 @@
 
   /* BOTTOM — always visible HUD, mirror of .sidebar-bottom. The
    * sidebar's bottom slot holds icon-buttons (Refresh/About/Settings);
-   * the pin drawer's bottom slot holds the ambient clock + weather
-   * widget. Both are always-visible persistent affordances anchored
+   * the pin drawer's bottom slot holds the ambient clock. Both are always-visible persistent affordances anchored
    * to the bottom of the drawer column. */
   .pin-drawer-bottom {
     display: flex; flex-direction: column;
@@ -3334,8 +3333,8 @@
   /* Ambient widget mounts inside .pin-drawer-bottom as a normal flow
    * item. Two visual states, both in-flow:
    *   - compact (drawer in rail, 48px wide): small vertical stack
-   *   - expanded (drawer open, ~360px wide): grid with clock + date
-   *     row and a forecast strip below
+   *   - expanded (drawer open, ~360px wide): the clock and the date
+   *     on one row
    * No absolute positioning needed — the parent .pin-drawer-bottom
    * IS the bottom of the drawer column, so the widget sits naturally
    * where it should. */
@@ -3363,17 +3362,7 @@
     color: var(--fg);
     letter-spacing: 0.02em;
   }
-  #pin-drawer .ambient-widget.ambient-in-drawer .ambient-weather {
-    border-left: none; padding-left: 0;
-    display: flex; flex-direction: column; align-items: center;
-    gap: 2px; font-size: 10px;
-  }
-  #pin-drawer .ambient-widget.ambient-in-drawer .ambient-temp {
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-  }
-
-  /* Expanded (drawer open) — clock + date row + forecast strip. The
+  /* Expanded (drawer open) — clock + date row. The
    * widget is a normal flow item inside .pin-drawer-bottom — no
    * absolute positioning, no left-offset gymnastics, no z-index. The
    * bottom slot is itself the bottom of the drawer column, parallel
@@ -3389,18 +3378,11 @@
     align-items: stretch;
     gap: 6px;
   }
-  /* Row 1: clock (left) + date (right). Row 2: forecast strip. The
-   * grid template explicitly sets `1fr auto` so col 1 stretches to
-   * fill the panel and col 2 is just wide enough for "FRIDAY 15 MAY"
-   * — without it the implicit-grid sizing was content-only (~170px)
-   * and the forecast row, which spans cols 1 / -1, was confined to
-   * that 170px instead of the full ~300px panel. That caused the
-   * forecast cols to wrap vertically instead of sitting in a row. */
+  /* One row: clock (left) + date (right). `1fr auto` so col 1 stretches
+   * to fill the panel and col 2 is just wide enough for "FRIDAY 15 MAY". */
   #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded {
     display: grid;
     grid-template-columns: 1fr auto;
-    grid-template-rows: auto auto;
-    row-gap: 6px;
   }
   #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-clock {
     grid-row: 1;
@@ -3422,153 +3404,6 @@
     color: var(--muted);
     margin: 0;
     align-self: center;
-  }
-  /* 5-day forecast strip (or fewer columns when the drawer is too
-   * narrow to fit five). Sits in row 2 of the expanded grid — the
-   * The old "current conditions" row was removed because the same
-   * data is in today's forecast column. Each column
-   * shows day-name, icon, hi (stacked above) and lo (below). High/
-   * low are ALWAYS stacked vertically regardless of column width, so
-   * the layout doesn't shift when the drawer resizes. Container
-   * queries hide extra columns when there isn't room for 5. */
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded {
-    grid-template-rows: auto auto;
-    container-type: inline-size;
-    container-name: amb;
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-forecast {
-    grid-row: 2;
-    grid-column: 1 / -1;
-    /* Flex with space-between so the FIRST col's content sits flush
-     * with the parent's left edge (clock alignment) and the LAST col
-     * sits flush with the right edge (date alignment). Cols size to
-     * their natural content width; the gap is the remaining space
-     * distributed between them. The earlier `repeat(5, 1fr)` grid
-     * centered each col's text within its slot, leaving FRI offset
-     * right of the clock and TUE offset left of the date.
-     *
-     * flex-direction MUST be explicit: an earlier legacy rule at
-     * `.ambient-widget.expanded .amb-forecast` (lower specificity,
-     * for the floating-widget mode this in-drawer mode replaced)
-     * sets flex-direction: column. Because that's a different
-     * property than what this rule sets, it survives the cascade
-     * and stacks cols vertically. Verified 2026-05-15 via playwright
-     * inspection: flex-direction was column, justify-content was
-     * space-between (my value), col widths ~30px stacked one per
-     * row. Setting flex-direction here explicitly. */
-    display: flex;
-    flex-direction: row;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 8px;
-    margin: 4px 0 0;
-    max-width: none;
-    overflow: hidden;
-    cursor: pointer;
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-forecast-col {
-    display: flex; flex-direction: column; align-items: center;
-    gap: 1px; padding: 4px 6px;
-    font: 500 11px/1.1 var(--font-mono);
-    color: var(--muted);
-    min-width: 0;
-    border-radius: 4px;
-    flex: 0 0 auto;  /* natural content width; flex grid layout */
-  }
-  /* First col text-aligns left so "FRI" is flush with "13:44"; the
-   * VISUALLY-LAST col text-aligns right so it's flush with "FRIDAY
-   * 15 MAY". Container queries drop cols from the right at progressively
-   * narrower widths, AND promote the next col to the visually-last
-   * right-aligned style so the right edge stays anchored to the date.
-   *
-   * Threshold math: each col needs ~52px (FRI / icon / 18° / 11°
-   * stacked) plus ~8px gap. 5 cols ≈ 292px container; 4 cols ≈ 240px;
-   * 3 cols ≈ 188px. Below that, only 2 cols (today + tomorrow). */
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-forecast-col:first-child {
-    align-items: flex-start;
-    padding-left: 0;
-  }
-  /* 5-col case: col 5 is visually-last */
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-forecast-col:nth-child(5) {
-    align-items: flex-end;
-    padding-right: 0;
-  }
-  @container amb (max-width: 292px) {
-    .amb-forecast .amb-forecast-col:nth-child(5) { display: none; }
-    /* col 4 becomes visually-last; right-align it. */
-    .amb-forecast .amb-forecast-col:nth-child(4) {
-      align-items: flex-end;
-      padding-right: 0;
-    }
-  }
-  @container amb (max-width: 240px) {
-    .amb-forecast .amb-forecast-col:nth-child(4) { display: none; }
-    .amb-forecast .amb-forecast-col:nth-child(3) {
-      align-items: flex-end;
-      padding-right: 0;
-    }
-  }
-  @container amb (max-width: 188px) {
-    .amb-forecast .amb-forecast-col:nth-child(3) { display: none; }
-    .amb-forecast .amb-forecast-col:nth-child(2) {
-      align-items: flex-end;
-      padding-right: 0;
-    }
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-forecast-col.is-today {
-    background: color-mix(in srgb, var(--primary) 8%, transparent);
-    color: var(--fg);
-    /* The today column carries more content than future-day columns
-     * (NOW label + live temp + icon + condition word + hi/lo pair),
-     * so let it claim more horizontal space. The other cols stay
-     * `flex: 0 0 auto` (natural content width) and the strip's
-     * justify-content: space-between distributes the remaining gap. */
-    flex: 1 1 auto;
-    align-items: flex-start;
-    padding: 4px 8px;
-    gap: 2px;
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-forecast-col.is-today .amb-fc-day {
-    color: var(--muted);
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-forecast-col.is-today .amb-fc-now {
-    font: 600 18px/1 var(--font-mono);
-    color: var(--fg);
-    font-variant-numeric: tabular-nums;
-    margin-top: 1px;
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-forecast-col.is-today .amb-fc-icon {
-    font-size: 18px; margin: 2px 0;
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-forecast-col.is-today .amb-fc-desc {
-    font-size: 10px; text-transform: lowercase;
-    color: var(--muted);
-    line-height: 1.1;
-    /* Wrap in narrow drawers; the strip's container queries already
-     * drop future cols when there's not enough room, but the today
-     * col stays — let its description wrap onto a second line if
-     * needed (e.g. "heavy drizzle" in a 188px-wide drawer). */
-    white-space: normal;
-    max-width: 100%;
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-forecast-col.is-today .amb-fc-hilo {
-    font: 500 10px/1.1 var(--font-mono);
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-    letter-spacing: 0.04em;
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-fc-day {
-    text-transform: uppercase; letter-spacing: 0.05em;
-    font-size: 10px;
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-fc-icon {
-    font-size: 16px; margin: 1px 0;
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-fc-hi {
-    color: var(--fg); font-variant-numeric: tabular-nums; font-size: 12px;
-  }
-  #pin-drawer:not(.collapsed) .ambient-widget.ambient-in-drawer.expanded .amb-fc-lo {
-    color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11px;
   }
   /* Old rules removed 2026-05-16 — both compensated for the absolute-
    * positioned expanded-ambient widget that the structural refactor
@@ -5289,7 +5124,7 @@
   }
   @keyframes spin { to { transform: rotate(360deg); } }
 
-  /* ── Ambient widget (desktop only) — small floating clock+weather ──
+  /* ── Ambient widget (desktop only) — small floating clock ──
      Styling intent: ambient HUD, not a modal. Glassmorphism background
      + flattened type hierarchy + capped opacity so it can sit
      persistently in the corner without pulling focus. */
@@ -5319,11 +5154,6 @@
     font-variant-numeric: tabular-nums; font-weight: 600;
     color: var(--fg);
   }
-  .ambient-widget .ambient-weather {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding-left: 10px; border-left: 1px solid var(--border);
-  }
-  .ambient-widget .ambient-temp { font-variant-numeric: tabular-nums; }
   /* Subtle timezone label sitting just right of the clock. Tucked
    * closer than the flex gap and dimmed so it reads as a footnote to
    * the time, not a peer of it. */
@@ -5359,41 +5189,6 @@
     text-transform: uppercase; color: var(--muted);
     text-align: center; margin-top: 6px;
   }
-  /* Fill, not frame (B3): a bordered card inside the bordered widget —
-     and inside the bordered drawer again in the in-drawer variant. The
-     --bg fill is a step off the widget's surface in both themes and
-     already marks "now" apart from the forecast rows. */
-  .ambient-widget.expanded .amb-current {
-    margin-top: 14px; padding: 10px 12px;
-    background: var(--bg); border: none; border-radius: 10px;
-    display: flex; align-items: center; gap: 12px;
-  }
-  .ambient-widget.expanded .amb-icon { font-size: 18px; line-height: 1; }
-  .ambient-widget.expanded .amb-cur-temp {
-    font: 500 14px/1.2 var(--font-mono); color: var(--fg);
-    font-variant-numeric: tabular-nums; letter-spacing: 0.04em;
-  }
-  .ambient-widget.expanded .amb-cur-desc {
-    font: 400 11px/1.3 var(--font-mono); color: var(--muted);
-    letter-spacing: 0.05em; text-transform: uppercase; margin-top: 3px;
-  }
-  .ambient-widget.expanded .amb-forecast {
-    margin-top: 10px; display: flex; flex-direction: column; gap: 2px;
-  }
-  .ambient-widget.expanded .amb-forecast-row {
-    display: grid; grid-template-columns: 1fr auto auto; align-items: center;
-    gap: 10px; padding: 4px 4px;
-    font: 500 12px/1 var(--font-mono); color: var(--muted);
-  }
-  .ambient-widget.expanded .amb-fc-day {
-    text-transform: uppercase; letter-spacing: 0.06em;
-  }
-  .ambient-widget.expanded .amb-fc-icon { font-size: 16px; }
-  .ambient-widget.expanded .amb-fc-temps {
-    color: var(--fg); font-variant-numeric: tabular-nums; font-size: 12px;
-  }
-  .ambient-widget.expanded .amb-fc-lo { color: var(--muted); margin-left: 2px; }
-
   /* Hide threshold tuned to clear the composer's right-side action
      buttons. Chat column is max-width:760px centered; widget at
      right:16px starts overlapping the composer's right edge once the
