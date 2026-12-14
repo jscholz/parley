@@ -117,6 +117,9 @@ final class TranscriptActions {
     var fork: (Message) -> Void = { _ in }
     /// Put a message into the composer as a quote, to reply to it.
     var quote: (Message) -> Void = { _ in }
+    /// The approval with this id if it is still waiting for an answer.
+    var pendingApproval: (String) -> Approval? = { _ in nil }
+    var answerApproval: (Approval, Approval.Answer) -> Void = { _, _ in }
     /// Show a photo full screen.
     var showImage: (URL, String?) -> Void = { _, _ in }
     /// Read a reply aloud, or stop reading it.

@@ -133,8 +133,11 @@ def build_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     badge = payload.get("badge")
     if isinstance(badge, int):
         aps["badge"] = badge
+    category = payload.get("category")
+    if isinstance(category, str) and category:
+        aps["category"] = category      # action buttons on the notification (native app)
     out: Dict[str, Any] = {"aps": aps}
-    for k in ("url", "chat_id"):
+    for k in ("url", "chat_id", "parley_id"):
         v = payload.get(k)
         if isinstance(v, str) and v:
             out[k] = v
