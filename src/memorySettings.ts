@@ -1,5 +1,5 @@
 /**
- * @fileoverview Settings › Memory — the agent's built-in memory files
+ * @fileoverview Settings › Memory files — the agent's built-in memory files
  * (`GET /api/parley/memory`: for hermes, MEMORY.md and USER.md), each opening
  * to the same viewer and plain-text editor as a skill's SKILL.md
  * (agentFileEditor.ts). The agent rewrites these files itself as it learns,
@@ -50,7 +50,7 @@ function render(host: HTMLElement) {
     row.onclick = () => {
       list.hidden = true;
       openFile = openAgentFile(file, { kind: 'memory', id: f.id, title: f.label || f.name }, {
-        backLabel: 'Memory',
+        backLabel: 'Memory files',
         onClosed: () => { openFile = null; list.hidden = false; void load(); },
       });
     };

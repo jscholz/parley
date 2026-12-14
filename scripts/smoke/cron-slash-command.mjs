@@ -41,10 +41,14 @@ export default async function run({ page, log, mock }) {
     return m.isCommand('/cron');
   }, null, { timeout: 8_000, label: '/cron never entered the command catalog' });
 
-  // 1. Bare /cron opens Settings on Tasks.
+  // 1. Bare /cron opens Settings on Tasks — from basic mode.
+  assert(await page.evaluate(() => !document.body.classList.contains('settings-advanced')), 'starts in basic mode');
   await typeCommand(page, '/cron');
   await page.waitForFunction(() => document.getElementById('settings')?.classList.contains('on'), null, { timeout: 5_000 });
-  await page.waitForSelector('.settings-group[data-section="tasks"]:not([hidden])', { timeout: 5_000 });
+  // Tasks sits behind Advanced mode (2026-12-14, as Cron did): the command
+  // is intent, so it turns Advanced on and the section is really on screen.
+  await page.waitForSelector('.settings-group[data-section="tasks"]:not([hidden]):not(.adv-hidden)', { state: 'visible', timeout: 5_000 });
+  assert(await page.evaluate(() => document.body.classList.contains('settings-advanced')), '/cron turns Advanced mode on so Tasks shows');
   assert(mock.getLastJobPost() === null, 'bare /cron posts nothing');
   log('/cron opened Settings › Tasks ✓');
   // Close the panel again for the next step.
