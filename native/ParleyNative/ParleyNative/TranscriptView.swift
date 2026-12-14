@@ -786,6 +786,10 @@ private struct ComposerBar: View {
             lastShared = draft.text
             loadedDraft = true
             if let seeded = UserDefaults.standard.string(forKey: "draft"), draft.text.isEmpty { draft.text = seeded }   // screenshot hook
+            // Test hook: `-call YES` starts a hands-free call as soon as the chat opens.
+            if UserDefaults.standard.bool(forKey: "call"), !audio.call.isActive {
+                Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
+            }
         }
         .onChange(of: draft) { _, new in new.save(chat: chatID) }
         // Share the draft with the other devices once typing pauses (also when it is emptied by a send or a clear).

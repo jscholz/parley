@@ -321,7 +321,9 @@ struct ChatListPage: View {
                     HStack(spacing: Theme.Space.sm) {
                         FilterChip(title: "All", count: 0, on: filter == .all) { filter = .all }
                         FilterChip(title: "Meetings", count: 0, on: filter == .meetings) { filter = .meetings }
-                        FilterChip(title: "Unread", count: chats.filter { unread.contains($0.chatID) }.count, on: filter == .unread) { filter = .unread }
+                        // The same number as the app icon's badge: unread messages, not chats that have some.
+                        FilterChip(title: "Unread", count: chats.filter { unread.contains($0.chatID) }.reduce(0) { $0 + max(unreadCounts[$1.chatID] ?? 1, 1) },
+                                   on: filter == .unread) { filter = .unread }
                         FilterChip(title: "Drafts", count: chats.filter { drafts.contains($0.chatID) }.count, on: filter == .drafts) { filter = .drafts }
                     }
                     .padding(.horizontal, Theme.Space.lg)
