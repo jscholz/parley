@@ -38,6 +38,7 @@
     --debug-fg: var(--primary);
     --radius: var(--p-radius-control);
     --radius-bubble: var(--p-radius-bubble);
+    --radius-composer: var(--p-radius-composer);   /* the message pill; the native composer uses the same token */
     --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, 'Segoe UI', sans-serif;
     --font-mono: ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, monospace;
     --content-size: 15px;          /* main readable text; slider-adjustable */
@@ -204,7 +205,7 @@
     background: var(--surface);
   }
   .sb-section-title {
-    font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+    font-size: var(--p-text-caption); font-weight: 600; text-transform: none; letter-spacing: 0;
     color: var(--muted); padding: 6px 8px 4px;
   }
   .sb-icon-btn {
@@ -620,8 +621,10 @@
    * sat in identical rows with nothing marking the boundary. */
   .sessions-list li.sess-bucket {
     padding: 16px 10px 4px; margin: 0;
-    font-size: 11px; font-weight: 600;
-    letter-spacing: 0.07em; text-transform: uppercase;
+    /* "Pinned", "Today": caption size, semibold, sentence case — as the
+       native list's section headers (2026-12-14; was small caps). */
+    font-size: var(--p-text-caption); font-weight: 600;
+    letter-spacing: 0; text-transform: none;
     color: var(--muted); background: none;
     cursor: default; pointer-events: none;
   }
@@ -1662,9 +1665,9 @@
   }
   #settings .settings-group:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
   #settings .group-label {
-    font: 600 calc(var(--content-size) - 3px)/1 var(--font-mono);
-    letter-spacing: 0.1em; text-transform: uppercase;
-    color: var(--primary); opacity: 0.7; padding: 4px 0 8px;
+    font: 600 var(--content-size)/1 var(--font-sans);
+    letter-spacing: 0; text-transform: none;
+    color: var(--muted); padding: 4px 0 8px;
   }
   /* Sub-heading for an agent-declared `group` within one settings
    * section (docs/LOCAL_MODE.md §1 — hermes' runtime_profile sits under
@@ -1675,8 +1678,8 @@
    * as `.group-label`, muted instead of primary-tinted so it reads as
    * subordinate to the section it's inside. */
   #settings .agent-setting-group-heading {
-    font: 600 calc(var(--content-size) - 3px)/1 var(--font-mono);
-    letter-spacing: 0.08em; text-transform: uppercase;
+    font: 600 var(--p-text-caption)/1 var(--font-sans);
+    letter-spacing: 0; text-transform: none;
     color: var(--muted); padding: 10px 0 4px;
   }
   /* ── Two-column shell (desktop only) ────────────────────────────────
@@ -1798,6 +1801,16 @@
      so they can't tab-focus, fire events, or be announced by
      screen readers. No CSS gate here — declarative attributes
      are the single source of truth. */
+  /* Plain buttons in Settings rows had no rule of their own and rendered
+     as the browser's grey default; they are the same quiet control as
+     the Tasks buttons. */
+  #settings .settings-btn {
+    appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center;
+    background: var(--surface-subtle-2); color: var(--fg); border: 1px solid var(--border);
+    border-radius: var(--radius-sm); padding: 5px var(--space-3); font: inherit; font-size: calc(var(--content-size) - 1px);
+    line-height: 1.3; cursor: pointer;
+  }
+  #settings .settings-btn:hover { border-color: var(--border-strong); }
   #settings .settings-action-btn {
     background: var(--bg); color: var(--fg); border: 1px solid var(--border);
     border-radius: 8px; padding: 5px 12px; font-size: var(--content-size);
@@ -2371,10 +2384,9 @@
   .line.s0 > .bubble {
     max-width: 100%;
     background: var(--user-bubble);
-    /* Hairline border so the bubble reads as a raised surface, not a
-       flat tint fading into the background (UX-polish 2026-08-11). */
-    border: 1px solid var(--border-subtle);
-    padding: var(--space-3) var(--space-4);
+    /* No edge: the userBubble token is the wash, as in the native app. */
+    border: none;
+    padding: 10px var(--space-4);
     border-radius: var(--radius-bubble);
   }
   .line.s0 > .msg-foot { order: 99; margin-top: 4px; padding-right: 2px; max-width: none; }   /* may run left past a narrow bubble rather than wrap */
@@ -3726,13 +3738,13 @@
   .line.s0 .msg-foot { justify-content: flex-end; }
   .line .msg-foot .act {
     position: static; display: inline-flex; align-items: center; justify-content: center;
-    width: 26px; height: 24px; padding: 0; margin: 0;
+    width: 30px; height: 24px; padding: 0; margin: 0;   /* 30 + 2 gap: the native row's 14pt icon on a 16pt gap */
     background: none; border: none; border-radius: 5px; color: var(--muted);
     cursor: pointer; opacity: 0; transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
     z-index: auto;
   }
   .line .msg-foot .act svg { width: 16px; height: 16px; }
-  .line:hover .msg-foot .act, .line.actions-open .msg-foot .act { opacity: 0.6; }
+  .line:hover .msg-foot .act, .line.actions-open .msg-foot .act { opacity: 0.8; }
   .line .msg-foot .act:hover { opacity: 1; color: var(--fg); background: var(--surface); }
   .line .msg-foot .act.pinned, .line.pinned .msg-foot .pin-btn { opacity: 0.9; color: var(--primary); }
   .line.agent.tts-active .msg-foot .play-btn, .line.agent.tts-playing .msg-foot .play-btn,
@@ -3757,10 +3769,11 @@
   /* Hover after a scroll settles (hoverAfterScroll.ts): the browser does
      not re-evaluate :hover for a stationary pointer, so the message that
      scrolled under it is marked by hand until the mouse moves. */
-  .line.hover-sim .msg-foot .act { opacity: 0.6; }
+  .line.hover-sim .msg-foot .act { opacity: 0.8; }
   /* "8 minutes ago" (the tooltip holds the full date-time); the HH:MM and
      date spans stay in the DOM for day headers and tests, unseen here. */
-  .line .msg-foot .line-ts .line-ts-rel { opacity: 0.55; font-family: var(--font-sans, inherit); font-size: 11px; letter-spacing: 0; }
+  /* Secondary text at full strength, 11px: the native row's time. */
+  .line .msg-foot .line-ts .line-ts-rel { opacity: 0.85; font-family: var(--font-sans, inherit); font-size: 11px; letter-spacing: 0; }
   .line .msg-foot .line-ts .line-ts-time, .line .msg-foot .line-ts.has-date .line-ts-date { display: none; }
   .line .msg-foot .turn-ack {
     display: inline-flex; align-items: center; font-size: 0; letter-spacing: 0; padding: 0;
@@ -3776,7 +3789,7 @@
        of the Claude and ChatGPT apps (field 2026-11-05: tap-to-reveal
        "is probably not obvious to people"). The row hangs below the
        message, so it costs no space inside the bubble. */
-    .line .msg-foot .act { opacity: 0.45; }
+    .line .msg-foot .act { opacity: 0.8; }   /* the row is already secondary text; the native row shows it undimmed */
     .line .msg-foot .line-ts { padding: 4px 0; }
   }
 
@@ -4257,9 +4270,13 @@
        overlay their own top-right corner as of 2026-08-31). */
     position: relative;
     margin: 10px 14px;
+    /* One object with the native app's composer (2026-12-14): the raised
+       surface, a hairline edge, the composer radius token. No accent
+       outline on focus — the caret says where you are; the edge only
+       firms up a step. */
     background: var(--surface-2);
     border: 1px solid var(--border);
-    border-radius: calc(var(--radius) * 1.25);
+    border-radius: var(--radius-composer);
     /* overflow: visible (default) — the mic-mode-menu pops upward
        from inside .composer-actions, and overflow:hidden was clipping
        all but its bottom row. The textarea + attachments inside have
@@ -4267,7 +4284,7 @@
        corners; visible is safe here. */
     transition: border-color .15s ease;
   }
-  .composer:focus-within { border-color: var(--primary); }
+  .composer:focus-within { border-color: var(--border-strong); }
   @media (hover: none) and (pointer: coarse) {
     .composer { margin-bottom: 25px; }
   }
@@ -4302,7 +4319,7 @@
     max-height: var(--composer-textarea-max, 40vh);
     overflow-y: auto;
     background: transparent; color: var(--fg); border: none;
-    padding: 12px 14px 4px; line-height: 1.45;
+    padding: 14px 18px 4px; line-height: 1.45;
     font-family: var(--font-sans); font-size: var(--content-size);
     outline: none; width: 100%; box-sizing: border-box;
   }
@@ -4314,22 +4331,21 @@
   }
 
   .composer-actions {
-    display: grid;
-    grid-template-columns: auto minmax(44px, 1fr) auto;
+    display: flex;
     align-items: center;
-    column-gap: 8px;
-    padding: 4px 8px 8px;
+    gap: 4px;
+    padding: 4px 10px 8px;
   }
   .composer-attachments {
     display: flex; flex-wrap: wrap; gap: 6px;
-    padding: 8px 10px 0;
+    padding: 12px 14px 0;
   }
   /* Live STT interim preview inside the composer. Shown below the textarea
      when autoSend is off and the mic is delivering non-final partials.
      Small, faded, italic — visible feedback without fighting the textarea. */
   .composer-interim {
     font-style: italic; color: var(--muted);
-    padding: 0 12px 4px; min-height: 0;
+    padding: 0 18px 4px; min-height: 0;
     max-height: 0; overflow: hidden;
     transition: max-height 0.15s ease;
     font-size: 0.85em;
@@ -4343,7 +4359,7 @@
      distinct tile without a rule. */
   .attachment-chip {
     position: relative; width: 48px; height: 48px; border-radius: 8px;
-    overflow: hidden; background: var(--surface-2); border: none;
+    overflow: hidden; background: var(--surface); border: none;   /* a step off the composer's raised fill */
     flex-shrink: 0;
   }
   .attachment-chip img,
@@ -4368,6 +4384,17 @@
   .composer-actions-right { display: flex; align-items: center; gap: 4px; }
   .composer-actions-mid { justify-content: center; min-width: 0; }
   .composer-actions-right { justify-content: flex-end; }
+  /* "+" leads the row, as in the native composer: + · (camera) · call ·
+     … · mic · send. Order only — the right-hand group dissolves into the
+     row (display: contents) so its buttons can be placed; the DOM, and so
+     the tab order and main.ts's send-button re-homing, is unchanged. */
+  .composer-actions-right { display: contents; }
+  .composer-actions > .composer-actions-left { order: 3; }
+  .composer-actions > .composer-actions-mid { order: 4; flex: 1 1 44px; }
+  .composer-actions #btn-attach { order: 1; }
+  .composer-actions #btn-camera { order: 2; }
+  .composer-actions .mic-mode-wrap { order: 5; }
+  .composer-actions #composer-send { order: 6; }
   .composer-hotkeys-hint {
     border: 1px solid transparent;
     background: none;
@@ -4427,16 +4454,17 @@
   /* Icon buttons on the left + camera (attach, new-chat, camera): small, bare */
   .composer .icon-btn {
     padding: 0; background: none; border: none; cursor: pointer;
-    color: var(--muted); border-radius: 8px;
+    color: var(--fg); border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
     width: 36px; height: 36px;
     transition: color .15s, background .15s;
   }
   .composer .icon-btn:hover:not(:disabled) {
-    color: var(--fg); background: var(--surface);
+    background: var(--surface-subtle-2);
   }
   .composer .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
-  .composer .icon-btn svg { width: 22px; height: 22px; }
+  /* The native composer's bare icons: 20pt, regular weight, text colour. */
+  .composer .icon-btn svg { width: 20px; height: 20px; stroke-width: 1.8; }
   /* Desktop has no real rear camera — `capture="environment"` is ignored
      there, so the button just opens a file picker identical to attach. Hide it. */
   @media (hover: hover) and (pointer: fine) {
@@ -4446,13 +4474,13 @@
   /* Mic button: no chrome at all, stand-alone icon */
   .composer .icon-btn-plain {
     padding: 0; background: none; border: none; cursor: pointer;
-    color: var(--muted);
+    color: var(--fg);
     display: flex; align-items: center; justify-content: center;
     width: 36px; height: 36px;
     transition: color .15s;
   }
   .composer .icon-btn-plain:hover { color: var(--fg); }
-  .composer .icon-btn-plain svg { width: 22px; height: 22px; }
+  .composer .icon-btn-plain svg { width: 20px; height: 20px; stroke-width: 1.8; }
   /* Composer mic icon swap: shows the stop glyph while a voice path is
      active (call open / memo recording / dictation / listen). The mic
      dispatcher's "voiceActive defensive → stopVoice" branch makes a
@@ -4526,14 +4554,14 @@
   .composer #btn-call {
     background: none; border: none; cursor: pointer;
     padding: 6px;
-    color: var(--muted);
+    color: var(--fg);
     display: flex; align-items: center; justify-content: center;
     width: 36px; height: 36px;
     border-radius: 50%;
     transition: color .15s, background .15s;
   }
   .composer #btn-call:hover { color: var(--fg); }
-  .composer #btn-call svg { width: 22px; height: 22px; }
+  .composer #btn-call svg { width: 20px; height: 20px; stroke-width: 1.8; }
   /* Call-active = green (telephony "pickup" convention), distinct from
      mic-active = red ("recording"). Different colors on the two buttons
      so the user can tell at a glance which is the live one — both red
@@ -4824,20 +4852,26 @@
     outline-offset: 1px;
   }
 
-  /* Send: circle, paper-airplane icon. Grey when idle, green when active. */
+  /* Send: the one filled control, as in the native app — a 30px disc with
+     an up arrow, grey (secondary text at 60%, glyph in the page colour)
+     until there is something to send, then the accent. The disc is drawn
+     smaller than the 36px button so the target stays the size it was. */
   .composer .send-btn {
     padding: 0; border: none; cursor: pointer;
     width: 36px; height: 36px; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
-    background: var(--muted); color: var(--bg);
-    transition: background .15s, opacity .15s;
+    background: none; color: var(--bg); position: relative; isolation: isolate;
   }
-  .composer .send-btn.active {
-    background: var(--primary); color: var(--primary-fg);
+  .composer .send-btn::before {
+    content: ''; position: absolute; inset: 3px; border-radius: 50%; z-index: -1;
+    background: color-mix(in srgb, var(--muted) 60%, transparent);
+    transition: background .15s;
   }
+  .composer .send-btn.active { color: var(--primary-fg); }
+  .composer .send-btn.active::before { background: var(--primary); }
   .composer .send-btn.active:hover { filter: brightness(1.08); }
-  .composer .send-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-  .composer .send-btn svg { width: 18px; height: 18px; }
+  .composer .send-btn:disabled { cursor: not-allowed; }
+  .composer .send-btn svg { width: 17px; height: 17px; }
   /* Batch-dictation: the relocated send button ends the recording and
      drops the transcript into the composer without sending, so it wears
      a checkmark (accept) instead of the paper-plane (send). */
@@ -4914,6 +4948,12 @@
    * synchronous-hide of composer-actions the scaleX implied a size
    * change that visually reinforced the (now-fixed) "extra row" jump. */
   @keyframes memo-fade-in { from { opacity: 0; } to { opacity: 1; } }
+  /* Inside the composer pill the bar sits inset, with the pill's inner
+     radius, so its corners stay within the pill's own. */
+  .composer > .memo-bar {
+    width: calc(100% - 16px); max-width: calc(100% - 16px); margin: 0 8px 8px;
+    border-radius: calc(var(--radius-composer) - 8px);
+  }
   .memo-btn {
     background: none; border: none; color: var(--muted); cursor: pointer;
     padding: 4px; border-radius: 6px; display: flex; align-items: center;
@@ -6504,22 +6544,22 @@ body.doc-fullscreen-open { overflow: hidden; }
    does not re-wrap rows per frame — on a phone that minimum (320px) is
    wider than the drawer itself, so content clipped at its right edge. */
 @media (max-width: 699px) { #sidebar .sidebar-content { min-width: 0; } }
+/* The native app's chip (2026-12-14): a capsule with a fill and no outline,
+   caption size, medium weight; selected = the user-bubble wash with primary
+   text. The resting fill is the raised surface because the drawer itself
+   sits on --surface (the native list sits on the page colour). */
 .sess-lens-chip {
   flex: none; display: inline-flex; align-items: center; gap: 5px;
-  padding: 4px 11px; border-radius: 999px; cursor: pointer;
-  font: inherit; font-size: 12.5px; line-height: 1.3;
-  color: var(--muted); background: transparent;
-  border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
+  padding: 5px var(--space-3); border-radius: var(--radius-pill); cursor: pointer;
+  font: inherit; font-size: var(--p-text-caption); font-weight: 500; line-height: 1.3;
+  color: var(--muted); background: var(--surface-2);
+  border: 1px solid transparent;
 }
-.sess-lens-chip:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg) 32%, transparent); }
-.sess-lens-chip.active {
-  color: var(--fg);
-  background: color-mix(in srgb, var(--primary) 22%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
-}
-.sess-lens-count { font-size: 11.5px; opacity: 0.8; font-variant-numeric: tabular-nums; }
+.sess-lens-chip:hover { color: var(--fg); }
+.sess-lens-chip.active { color: var(--fg); background: var(--user-bubble); }
+.sess-lens-count { font-size: inherit; font-variant-numeric: tabular-nums; }
 .sess-lens-count[hidden] { display: none; }
-@media (pointer: coarse) { .sess-lens-chip { padding: 6px 13px; font-size: 13.5px; } }
+@media (pointer: coarse) { .sess-lens-chip { padding: 7px var(--space-3); } }
 #sidebar.collapsed .sess-lens { display: none; }
 .doc-player-purge {
   display: flex; color: var(--muted); flex: none; padding: 7px;
@@ -6873,8 +6913,8 @@ a.cron-btn { text-decoration: none; display: inline-flex; align-items: center; }
    only — on phones every label is a fold toggle and must look like one. */
 @media (min-width: 700px) {
   #settings .settings-shell .settings-group[data-nav-target] .group-label {
-    display: block; font-size: calc(var(--content-size) - 2px); color: var(--muted);
-    text-transform: uppercase; letter-spacing: .06em; margin: 4px 0 2px;
+    display: block; font-size: var(--p-text-caption); color: var(--muted);
+    text-transform: none; letter-spacing: 0; margin: 4px 0 2px;
   }
 }
 
@@ -7120,17 +7160,15 @@ body:not(.settings-advanced) #settings .settings-group [data-advanced] { display
 .ins-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 12px; }
 .ins-chip {
   appearance: none; -webkit-appearance: none; flex: none; display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px 12px; border-radius: var(--radius-pill); cursor: pointer;
-  font: inherit; font-size: calc(var(--content-size) - 2px); line-height: 1.3;
-  color: var(--muted); background: transparent;
-  border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
+  padding: 5px var(--space-3); border-radius: var(--radius-pill); cursor: pointer;
+  font: inherit; font-size: var(--p-text-caption); font-weight: 500; line-height: 1.3;
+  color: var(--muted); background: var(--surface-2);
+  border: 1px solid transparent;
 }
-.ins-chip:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg) 32%, transparent); }
-.ins-chip.active {
-  color: var(--fg); background: color-mix(in srgb, var(--primary) 22%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
-}
-.ins-chip-count { font-size: calc(var(--content-size) - 3px); opacity: .8; font-variant-numeric: tabular-nums; }
+.ins-chip:hover { color: var(--fg); }
+.ins-chip.active { color: var(--fg); background: var(--user-bubble); }
+.ins-chip-count { font-size: inherit; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .ins-chip { padding: 7px var(--space-3); } }
 .ins-seg {
   display: inline-flex; max-width: 100%; padding: 2px; gap: 2px; border-radius: 9px;
   background: var(--surface-subtle-2); border: 1px solid var(--border-subtle);
@@ -7144,19 +7182,24 @@ body:not(.settings-advanced) #settings .settings-group [data-advanced] { display
 .ins-groups { display: flex; flex-direction: column; }
 .ins-group { margin: 0 0 14px; min-width: 0; }
 .ins-group-title {
-  margin: 0 0 6px 2px; font: 600 calc(var(--content-size) - 3px)/1.2 var(--font-sans);
-  letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+  margin: 0 0 6px 2px; font: 600 var(--p-text-caption)/1.2 var(--font-sans);
+  letter-spacing: 0; text-transform: none; color: var(--muted);
 }
 .ins-list {
   background: var(--surface-subtle); border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md); overflow: hidden;
+  border-radius: var(--radius); overflow: hidden;
 }
 .ins-row {
   appearance: none; -webkit-appearance: none; width: 100%; box-sizing: border-box; margin: 0;
   display: flex; align-items: center; gap: 12px; padding: 10px 14px; min-height: 48px;
   background: transparent; border: 0; border-radius: 0; color: var(--fg); font: inherit; text-align: left;
 }
-.ins-list > :not(:first-child) { border-top: 1px solid var(--border-subtle); }
+/* Inset divider, as in the native grouped list: it starts at the text,
+   not at the card's edge. */
+.ins-list > :not(:first-child) { position: relative; }
+.ins-list > :not(:first-child)::before {
+  content: ''; position: absolute; top: 0; left: 14px; right: 0; height: 1px; background: var(--border-subtle); pointer-events: none;
+}
 button.ins-row { cursor: pointer; }
 button.ins-row:hover { background: var(--surface-subtle-2); }
 button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
