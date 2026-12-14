@@ -1551,19 +1551,26 @@ def apply_hindsight_setting(sid: str, value: Any) -> Dict[str, Any]:
 
 # Advanced-mode classification (2026-10-26, "hide most of the crazy stuff
 # by default"). The AGENT decides what is advanced — Parley only honours
-# the flag. Basic = the model picker and nothing else from this plugin.
+# the flag. Basic = the model picker and the runtime profile (local/cloud,
+# 2026-12-14: it is one of the few rows the native app shows up front, and
+# the web app's basic tier now shows the same set); everything else from
+# this plugin is advanced.
 _ADVANCED_GROUPS = frozenset({_FILES_GROUP, _HINDSIGHT_GROUP, _RUNTIME_GROUP})
-_ADVANCED_IDS = frozenset({"preferred_models", "runtime_profile"})
+_ADVANCED_IDS = frozenset({"preferred_models"})
+# Rows that stay basic even though their group is advanced.
+_BASIC_IDS = frozenset({"model", "runtime_profile"})
 
 
 def mark_advanced(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Stamp ``advanced: True`` on memory / runtime / power-user rows; the
-    model picker stays basic. Idempotent; never removes a flag a builder
-    set itself."""
+    model picker and the runtime profile stay basic. Idempotent; never
+    removes a flag a builder set itself."""
     for row in rows:
         if not isinstance(row, dict):
             continue
         if row.get("advanced"):
+            continue
+        if row.get("id") in _BASIC_IDS:
             continue
         if row.get("group") in _ADVANCED_GROUPS or row.get("id") in _ADVANCED_IDS:
             row["advanced"] = True

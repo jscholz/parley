@@ -1652,16 +1652,43 @@ export function hydrate(handlers: {
   // them all (class, not [hidden] — the phone layout forces [hidden]
   // groups visible) and leaves a one-line hint per section so nothing
   // feels lost. Per device, remembered.
+  //
+  // The tier of a section is DERIVED, not listed (2026-12-14): a group
+  // with nothing basic left in it hides in basic mode, and so does a nav
+  // button all of whose groups are hidden. So the flag on each row is the
+  // only thing that decides — a fork whose agent publishes one basic row
+  // into "Voice phrases" or "Interaction" gets that section, with that
+  // row, in basic mode, without touching this file.
   const ADV_KEY = 'parley.settings.advanced';
   const advToggle = panel?.querySelector<HTMLInputElement>('#settings-advanced-toggle') ?? null;
   const readAdvanced = (): boolean => { try { return localStorage.getItem(ADV_KEY) === '1'; } catch { return false; } };
+  /** Nothing in the group survives basic mode: it is marked advanced as a
+   *  whole, or every child besides its label and the hint is. */
+  const advancedOnly = (group: HTMLElement): boolean => {
+    if (group.hasAttribute('data-advanced')) return true;
+    let marked = 0;
+    for (const el of Array.from(group.children)) {
+      if (el.classList.contains('group-label') || el.classList.contains('settings-advanced-hint')) continue;
+      if (!el.hasAttribute('data-advanced')) return false;
+      marked += 1;
+    }
+    return marked > 0;
+  };
+  const advancedOnlyTarget = (target: string, btn?: HTMLElement): boolean => {
+    if (btn?.hasAttribute('data-advanced')) return true;
+    const owned = groups.filter((g) => navTargetOf(g) === target);
+    return owned.length > 0 && owned.every(advancedOnly);
+  };
   const applyAdvanced = () => {
     const on = readAdvanced();
     document.body.classList.toggle('settings-advanced', on);
     if (advToggle) advToggle.checked = on;
+    const phone = isPhone();
     for (const group of groups) {
-      const wholeGroup = group.hasAttribute('data-advanced');
-      const rows = Array.from(group.querySelectorAll<HTMLElement>('.row[data-advanced]'));
+      const wholeGroup = advancedOnly(group);
+      // Rows a phone never shows (hotkeys) are not "more" there.
+      const rows = Array.from(group.querySelectorAll<HTMLElement>('.row[data-advanced]'))
+        .filter((r) => !(phone && r.hasAttribute('data-desktop-only')));
       group.classList.toggle('adv-hidden', !on && wholeGroup);
       let hint = group.querySelector<HTMLElement>(':scope > .settings-advanced-hint');
       const n = rows.length;
@@ -1678,7 +1705,7 @@ export function hydrate(handlers: {
       }
     }
     for (const btn of navBtns) {
-      btn.classList.toggle('adv-hidden', !on && btn.hasAttribute('data-advanced'));
+      btn.classList.toggle('adv-hidden', !on && advancedOnlyTarget(btn.dataset.target || '', btn));
     }
     // The section on screen may have just vanished: fall back to the first.
     const active = navBtns.find((b) => b.classList.contains('active'));
@@ -1699,7 +1726,7 @@ export function hydrate(handlers: {
     // A deep link into an advanced section (/cron, Settings › Storage from a
     // digest) is intent: turn Advanced mode on rather than show nothing.
     const targetBtn = navBtns.find((b) => b.dataset.target === target);
-    if (targetBtn?.hasAttribute('data-advanced') && !readAdvanced()) {
+    if (advancedOnlyTarget(target, targetBtn) && !readAdvanced()) {
       try { localStorage.setItem(ADV_KEY, '1'); } catch { /* private mode */ }
       applyAdvanced();
     }

@@ -24,7 +24,11 @@ export function MOCK_SETUP(mock) {
 export default async function run({ page, log, mock }) {
   await waitForReady(page);
   await openSettingsSection(page, 'integrations');
-  await page.waitForSelector('[data-role="int-add"]', { timeout: 5_000 });
+  // Integration STATUS is basic; adding one is an Advanced-mode flow (2026-12-14).
+  await page.waitForSelector('[data-role="int-add"]', { state: 'attached', timeout: 5_000 });
+  assert(!(await page.isVisible('[data-role="int-add"]')), '"Add integration" is hidden in basic mode');
+  await page.click('#settings-advanced-toggle');
+  await page.waitForSelector('[data-role="int-add"]', { state: 'visible', timeout: 5_000 });
   // The Add button renders before the list resolves; under full-suite load
   // the placeholder can still read "Loading…" here. Wait for the verdict.
   const empty = await page.waitForFunction(
