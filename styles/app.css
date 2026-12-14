@@ -7172,3 +7172,57 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   .ins-fact select.ins-fact-value { max-width: 58%; }
   .task-actions .cron-link { margin-left: 0; flex-basis: 100%; }
 }
+
+/* ── Artifact card (docs/ARTIFACTS.md, 2026-12-14) ───────────────────
+   A document shown in the chat, or a meeting recorded in it, as a row of
+   the transcript: a raised card — icon tile, title, one quiet line,
+   chevron — that opens the document in the right drawer. The native
+   app's ArtifactCard, through the same tokens: surfaceRaised card,
+   control radius, bg icon tile, accent glyph (danger while a meeting is
+   recording). Not a `.line`: no speaker, no footer, no actions. */
+.artifact-row {
+  display: flex; flex-direction: column; align-items: flex-start;
+  gap: var(--space-2);
+  /* Left edge on the agent's text column (a reply's 14px padding + its
+     2px track rail); on a phone the generic non-row inset applies. */
+  margin: var(--space-1) 0 var(--space-4) var(--space-4);
+  max-width: 900px;
+}
+.artifact-card {
+  display: flex; align-items: center; gap: var(--space-3);
+  width: 100%; max-width: 420px;
+  padding: var(--space-3);
+  border: 0; border-radius: var(--radius);
+  background: var(--surface-2); color: var(--fg);
+  font: inherit; text-align: left; cursor: pointer;
+  transition: background .15s;
+}
+.artifact-card:hover { background: color-mix(in srgb, var(--fg) 6%, var(--surface-2)); }
+.artifact-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.artifact-card-icon {
+  flex: 0 0 40px; width: 40px; height: 40px;
+  display: grid; place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--bg); color: var(--primary);
+}
+.artifact-card-icon svg { width: 22px; height: 22px; }
+.artifact-card-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.artifact-card-title {
+  font-size: 14px; font-weight: 600; line-height: 1.3;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere;
+}
+.artifact-card-sub { font-size: 12px; line-height: 1.3; color: var(--muted); }
+.artifact-card-chevron { flex: 0 0 16px; width: 16px; height: 16px; color: var(--muted); }
+.artifact-row.is-live .artifact-card-icon,
+.artifact-row.is-live .artifact-card-sub { color: var(--danger); }
+/* "Recording started. …" — one quiet line above a meeting that is live. */
+.artifact-note {
+  max-width: 420px;
+  font-size: 12px; line-height: 1.45; color: var(--muted);
+}
+.artifact-row.search-target-flash .artifact-card { animation: artifact-target-flash 1.5s ease-out; }
+@keyframes artifact-target-flash {
+  from { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 60%, transparent); }
+  to { box-shadow: 0 0 0 3px transparent; }
+}

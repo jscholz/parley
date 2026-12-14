@@ -45,7 +45,7 @@ import { loadSortable } from '../sortableLoader.ts';
 import { formatRelativeTime } from './common.ts';
 import { mountRecentlyDeletedSection } from './recentlyDeleted.ts';
 import { closedDocs, type ClosedDocMeta } from '../docStore.ts';
-import { reopenClosedDoc } from '../docShelfSync.ts';
+import { reopenClosedDoc, resolveDocArtifact } from '../docShelfSync.ts';
 import { externalLinkTarget } from '../../native/externalLinks.ts';
 import type { DocShelfSnapshot } from '../docStore.ts';
 import { log } from '../../util/log.ts';
@@ -71,7 +71,9 @@ export function createDocModule(opts: {
    *  pin jumps use ("a link from the meeting recording doc to the
    *  companion session so the user can ask questions about it",
    *  2026-08-26). */
-  onOpenChat?: (chatId: string) => void;
+  /** `artifactId`: the document's transcript card in that chat, when it
+   *  has one — the chat opens AT the card (docs/ARTIFACTS.md). */
+  onOpenChat?: (chatId: string, artifactId?: string | null) => void;
 }): DocModule {
   let view: DocView = 'reader';
   // Temporary Undo after a close / clear-all (field nit 2026-10-22). An
@@ -475,7 +477,13 @@ export function createDocModule(opts: {
       openChat.setAttribute('aria-label', 'Open the companion chat session');
       openChat.title = 'Open chat';
       openChat.onclick = () => {
-        opts.onOpenChat?.(doc.chatId!);
+        // Show in chat: land on the document's card where there is one
+        // (the place in the conversation where it was shown / recorded);
+        // just the chat otherwise.
+        void resolveDocArtifact(doc).then((ref) => {
+          if (ref) opts.onOpenChat?.(ref.chatId, ref.artifactId);
+          else opts.onOpenChat?.(doc.chatId!, null);
+        });
         // Mobile: the main view is what the user asked for — same
         // close-on-drill the pin jump uses (pins.ts).
         if (window.innerWidth < 700) ctx.close();

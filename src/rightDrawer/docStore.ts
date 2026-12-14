@@ -43,6 +43,11 @@ export interface DocPayload {
   /** For capture docs: meeting length in ms from the capture manifest
    *  — shown before any audio loads (field 2026-09-19). */
   durationMs?: number;
+  /** The document's most recent transcript card and the chat it is in
+   *  (docs/ARTIFACTS.md → "Jumping back from a document"), as last told:
+   *  by the doc_show that pushed it, the shelf, or GET /docs/{id}. */
+  artifactId?: string;
+  artifactChatId?: string;
 }
 
 export interface DocState extends DocPayload {
@@ -261,6 +266,10 @@ export function setDoc(payload: DocPayload, opts?: { autoOpen?: boolean;
     source: payload.source ?? existing?.source,
     captureId: payload.captureId ?? existing?.captureId,
     durationMs: payload.durationMs ?? existing?.durationMs,
+    ...((payload.artifactId ?? existing?.artifactId)
+      ? { artifactId: payload.artifactId ?? existing?.artifactId,
+          artifactChatId: payload.artifactId ? (payload.artifactChatId ?? payload.chatId) : existing?.artifactChatId }
+      : {}),
     receivedAt: existing?.receivedAt ?? displayedAt ?? now,
     updatedAt,
   };
@@ -278,6 +287,16 @@ export function setDoc(payload: DocPayload, opts?: { autoOpen?: boolean;
   // same stamp; flagging that as 'push' lit a false dot every reconnect.
   const fresh = !existing || existing.content !== content || existing.updatedAt !== updatedAt;
   notify(opts?.autoOpen !== false && !opts?.silent, fresh && !opts?.silent ? 'push' : 'change');
+}
+
+/** Record where a shelf doc's card is (shelf sync, a card click, a
+ *  lookup). Quiet: nothing on screen depends on it until "Open chat". */
+export function setDocArtifact(id: string, artifactId: string | undefined, artifactChatId: string | undefined): void {
+  const d = docs.find((x) => x.id === id);
+  if (!d || !artifactId || (d.artifactId === artifactId && d.artifactChatId === artifactChatId)) return;
+  d.artifactId = artifactId;
+  d.artifactChatId = artifactChatId;
+  persist();
 }
 
 /** User taps a shelf row — make it the reader's doc. */

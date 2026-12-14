@@ -125,7 +125,15 @@ export type ParleyEnvelope =
    *  transcript card (docs/ARTIFACTS.md): `artifact_id`, `artifact_cause`
    *  (created | updated | moved | restored | removed), `chat_id` = the
    *  chat the card is in, `previous_chat_id` on a move. */
-  | { type: 'capture_changed'; chat_id: string; [k: string]: unknown }
+  | {
+      type: 'capture_changed'; chat_id: string;
+      /** Lifecycle stage, or `'artifact'` for a transcript-card report. */
+      kind?: string;
+      artifact_id?: string;
+      artifact_cause?: 'created' | 'updated' | 'moved' | 'restored' | 'removed';
+      previous_chat_id?: string;
+      [k: string]: unknown;
+    }
   | { type: 'capture_control'; chat_id: string; [k: string]: unknown };
 
 export type EnvelopeType = ParleyEnvelope['type'];

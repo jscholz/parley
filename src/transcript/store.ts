@@ -17,6 +17,7 @@
  */
 
 import type {
+  ArtifactRef,
   ChatState,
   ConversationItem,
   Decoration,
@@ -165,6 +166,11 @@ function dropCompletedTurnEnvelopes(
   for (const d of durable) {
     if (d.parley_id) durableParleyIds.add(d.parley_id);
   }
+  // A live artifact card the durable page now carries: durable owns it.
+  if (envs.some((e) => isArtifactShow(e) && durableParleyIds.has(e.artifact_id!))) {
+    envs = envs.filter((e) => !(isArtifactShow(e) && durableParleyIds.has(e.artifact_id!)));
+    if (envs.length === 0) return envs;
+  }
   // Walk from end; find the most recent reply_final whose message_id
   // IS present in durable. Only completed turns whose mirror has
   // landed are safe to drop. Everything earlier (and everything since)
@@ -245,6 +251,7 @@ export function prependDurable(
   const fresh = items.filter(it => !isDup(it, existingIds));
   if (fresh.length) s.durable = fresh.concat(s.durable);
   s.pagination = { ...s.pagination, firstId: pagination.firstId, hasMore: pagination.hasMore };
+  pruneConfirmedArtifactShows(s);
   notify(chatId);
 }
 
@@ -265,6 +272,7 @@ export function appendDurable(
   const fresh = items.filter(it => !isDup(it, existingIds));
   if (fresh.length) s.durable = s.durable.concat(fresh);
   s.pagination = { ...s.pagination, lastId: pagination.lastId, hasMoreNewer: pagination.hasMoreNewer };
+  pruneConfirmedArtifactShows(s);
   notify(chatId);
 }
 
@@ -339,6 +347,7 @@ export function spliceWindow(
         hasMoreNewer: !!windowPagination.hasMoreNewer,
       };
     }
+    pruneConfirmedArtifactShows(s);
     notify(chatId);
     return 'merged';
   }
@@ -359,6 +368,7 @@ export function spliceWindow(
       hasMoreNewer: !!windowPagination.hasMoreNewer,
     };
   }
+  pruneConfirmedArtifactShows(s);
   notify(chatId);
   return 'spliced';
 }
@@ -492,8 +502,148 @@ export function setInflight(chatId: string, envelopes: ParleyEnvelope[]): void {
     // Nothing to merge in; preserve what live SSE captured.
     return;
   }
-  s.inflight = envelopes.slice();
+  // The snapshot is the agent's turn buffer; a live artifact card is
+  // proxy-made and never in it. Keep the ones no durable page carries yet.
+  const durableIds = new Set(s.durable.map((d) => d.parley_id).filter(Boolean));
+  const incomingIds = new Set(envelopes.filter(isArtifactShow).map((e) => e.artifact_id));
+  const keep = s.inflight.filter((e) =>
+    isArtifactShow(e) && !durableIds.has(e.artifact_id) && !incomingIds.has(e.artifact_id));
+  s.inflight = envelopes.concat(keep);
   notify(chatId);
+}
+
+// ── Artifact cards, live (docs/ARTIFACTS.md → "Live updates") ─────────
+//
+// A card is a durable row; these keep the transcript in step between
+// pages, from the envelopes alone:
+//   - a card a durable page already holds is patched in that row;
+//   - a NEW card at the end of the conversation rides `inflight` as a
+//     slim `doc_show` envelope, so it takes its place in arrival order
+//     (after the user message and tool call that showed it, before the
+//     reply) — inflight rows have no real timestamps to sort a durable
+//     row among. It is dropped the moment a durable page carries the row
+//     (dropCompletedTurnEnvelopes) and survives a turn-buffer snapshot
+//     (setInflight);
+//   - a card that belongs EARLIER than the loaded tail (a meeting
+//     restored or re-linked into this chat) is inserted into `durable`
+//     at its time, when that time is inside what is loaded.
+
+type ArtifactShowEnvelope = Extract<ParleyEnvelope, { type: 'doc_show' }>;
+
+function isArtifactShow(e: ParleyEnvelope): e is ArtifactShowEnvelope {
+  return e.type === 'doc_show' && typeof e.artifact_id === 'string' && !!e.artifact_id;
+}
+
+/** Drop live cards a just-merged page carries (load-earlier / load-later). */
+function pruneConfirmedArtifactShows(s: ChatState): void {
+  if (!s.inflight.some(isArtifactShow)) return;
+  const ids = new Set(s.durable.map((d) => d.parley_id).filter(Boolean));
+  s.inflight = s.inflight.filter((e) => !(isArtifactShow(e) && ids.has(e.artifact_id)));
+}
+
+export interface LiveArtifactCard {
+  /** `art_…` — the row's parley_id. */
+  artifactId: string;
+  /** Where it sits (ms): `displayed_at`, or a meeting's `started_at`. */
+  timestampMs: number;
+  artifact: ArtifactRef;
+}
+
+function artifactRowOf(card: LiveArtifactCard): ConversationItem {
+  return {
+    // Card rows page by their creation stamp, like every row Parley owns.
+    id: card.timestampMs,
+    role: 'notification',
+    kind: 'artifact',
+    parley_id: card.artifactId,
+    content: `**${card.artifact.title}**`,
+    timestamp: card.timestampMs,
+    artifact: card.artifact,
+  };
+}
+
+function artifactEnvelopeOf(chatId: string, card: LiveArtifactCard): ArtifactShowEnvelope {
+  const a = card.artifact;
+  return {
+    type: 'doc_show', chat_id: chatId, title: a.title, content: '', format: a.format,
+    doc_id: a.doc_id, displayed_at: card.timestampMs,
+    artifact_id: card.artifactId, artifact_new: true,
+    ...(a.path ? { path: a.path } : {}),
+    ...(a.source ? { source: a.source } : {}),
+    ...(a.capture_id ? { capture_id: a.capture_id } : {}),
+    ...(typeof a.live === 'boolean' ? { live: a.live } : {}),
+  };
+}
+
+/** Insert or update a card from a live envelope. `insert: false` only
+ *  updates a card the chat already holds (`artifact_new: false`: an
+ *  unknown card is further up than what is loaded). */
+export function upsertArtifactCard(
+  chatId: string, card: LiveArtifactCard, opts: { insert: boolean },
+): 'updated' | 'inserted' | 'ignored' {
+  const s = opts.insert ? getState(chatId) : peekState(chatId);
+  if (!s || !card.artifactId) return 'ignored';
+  const di = s.durable.findIndex((d) => d.parley_id === card.artifactId);
+  if (di >= 0) {
+    const prev = s.durable[di];
+    s.durable[di] = { ...prev, artifact: { ...(prev.artifact ?? {}), ...card.artifact } as ArtifactRef };
+    notify(chatId);
+    return 'updated';
+  }
+  const ii = s.inflight.findIndex((e) => isArtifactShow(e) && e.artifact_id === card.artifactId);
+  if (ii >= 0) {
+    const prev = s.inflight[ii] as ArtifactShowEnvelope;
+    const merged: LiveArtifactCard = {
+      ...card,
+      timestampMs: prev.displayed_at ?? card.timestampMs,
+      artifact: {
+        doc_id: prev.doc_id || '', title: prev.title, format: prev.format || 'text',
+        ...(prev.path ? { path: prev.path } : {}),
+        ...(prev.source ? { source: prev.source } : {}),
+        ...(prev.capture_id ? { capture_id: prev.capture_id } : {}),
+        ...(typeof prev.live === 'boolean' ? { live: prev.live } : {}),
+        ...card.artifact,
+      },
+    };
+    s.inflight = s.inflight.slice();
+    s.inflight[ii] = artifactEnvelopeOf(chatId, merged);
+    notify(chatId);
+    return 'updated';
+  }
+  if (!opts.insert) return 'ignored';
+  // A floating jump window does not reach the tail: the page that
+  // connects it will bring the card.
+  if (s.pagination.hasMoreNewer) return 'ignored';
+  const real = s.durable.filter((d) => d.role !== 'gap');
+  let newest = 0;
+  for (const d of real) newest = Math.max(newest, normTs(d));
+  if (real.length && card.timestampMs < newest) {
+    // Earlier than the loaded tail. Above everything loaded with more
+    // history to page: scrolling up will fetch it in place.
+    if (card.timestampMs < minNormTs(real) && s.pagination.hasMore) return 'ignored';
+    let at = 0;
+    for (let i = 0; i < s.durable.length; i++) {
+      if (normTs(s.durable[i]) <= card.timestampMs) at = i + 1;
+    }
+    s.durable = [...s.durable.slice(0, at), artifactRowOf(card), ...s.durable.slice(at)];
+  } else {
+    s.inflight = [...s.inflight, artifactEnvelopeOf(chatId, card)];
+  }
+  notify(chatId);
+  return 'inserted';
+}
+
+/** Withdraw a card (meeting discarded, unlinked, or moved to another chat). */
+export function removeArtifactCard(chatId: string, artifactId: string): boolean {
+  const s = peekState(chatId);
+  if (!s || !artifactId) return false;
+  const durable = s.durable.filter((d) => d.parley_id !== artifactId);
+  const inflight = s.inflight.filter((e) => !(isArtifactShow(e) && e.artifact_id === artifactId));
+  if (durable.length === s.durable.length && inflight.length === s.inflight.length) return false;
+  s.durable = durable;
+  s.inflight = inflight;
+  notify(chatId);
+  return true;
 }
 
 /** Append a single envelope (live SSE). The projection orders by
