@@ -46,6 +46,18 @@ final class ChatListStore {
         let live = list.filter(\.isUnread)
         unread = Set(live.map(\.chatID))
         unreadCounts = Dictionary(live.map { ($0.chatID, $0.unreadCount ?? 0) }, uniquingKeysWith: { first, _ in first })
+        badgeTotal = Self.badgeTotal(list)
+        onBadgeTotal?(badgeTotal)
+    }
+
+    /// The app icon's number: unread messages, a chat marked unread counting as one. The same formula as the
+    /// server's badge push and the web app's badge, so all three show the same number.
+    private(set) var badgeTotal = 0
+    /// Set by the app to put `badgeTotal` on the icon whenever it changes.
+    var onBadgeTotal: ((Int) -> Void)?
+
+    static func badgeTotal(_ list: [UnreadChat]) -> Int {
+        list.filter(\.isUnread).reduce(0) { $0 + max($1.unreadCount ?? 0, ($1.markedUnread ?? false) ? 1 : 0) }
     }
 
     /// New pins go to the bottom of the pinned list, as on the web.

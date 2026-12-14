@@ -392,6 +392,14 @@ if (typeof window !== 'undefined') {
   // macOS PWA windows can be visible-but-unfocused for hours; refresh
   // on focus so the dock number catches up with reads made elsewhere.
   window.addEventListener('focus', () => requestRefresh());
+  // Backstop: an unread change can be missed (a dropped stream, a refresh
+  // discarded because it raced a local write), and then this number sat
+  // apart from the phone's until the next event (2026-12-14: web 8, phone 9,
+  // server 7). While the page is visible, re-read the server once a minute.
+  // One small GET; the diff gate keeps it from repainting when nothing moved.
+  setInterval(() => {
+    if (document?.visibilityState === 'visible') requestRefresh();
+  }, 60_000);
 }
 
 // ── Test seams (node:test, no DOM) ───────────────────────────────────
