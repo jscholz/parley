@@ -1722,6 +1722,16 @@ def _build_chronological_items(
     # made this matter: they stay envelope-only for good and are spread
     # through the whole transcript, where the set used to be a few recent
     # rows waiting for their link.
+    #
+    # The keys compared are the merged sort key, (second, id), exactly as
+    # the re-sort below and the callers' cursor filters use it. Its id
+    # part is a state.db row id for one kind of row and an epoch-millis
+    # stamp for the other ON PURPOSE: inside one second every envelope-
+    # only row sorts after every state.db row. So a row sharing the edge
+    # row's second is kept at the older edge (it sorts after the edge row,
+    # inside the window) and held back at the newer edge (state.db rows of
+    # that second may lie beyond the window, and it sorts after them; the
+    # next page serves it). Pinned in tests/test_artifacts.py.
     edge_older = edge_newer = None
     if fetch_limit is not None and rows and len(rows) >= fetch_limit:
         keys = [(int(r["timestamp"]) if r["timestamp"] else 0, int(r["id"])) for r in rows]
