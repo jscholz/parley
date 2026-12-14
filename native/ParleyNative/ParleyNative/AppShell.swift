@@ -126,6 +126,12 @@ struct AppShell: View {
             .tint(Theme.Colors.accent)
         }
         .onChange(of: showMore) { _, shown in if !shown { moreStart = nil } }
+        // A document card was tapped in a chat.
+        .onChange(of: DocOpener.shared.request) { _, doc in
+            guard let doc else { return }
+            DocOpener.shared.taken()
+            readingDoc = doc
+        }
         // A tapped notification opens its chat.
         .onChange(of: PushRouter.shared.openChatID) { _, chatID in
             guard let chatID else { return }

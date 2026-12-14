@@ -717,3 +717,22 @@ final class CallLogicTests: XCTestCase {
         XCTAssertTrue(turn.isEmpty)
     }
 }
+
+final class ArtifactRowTests: XCTestCase {
+    func testAnArtifactRowBecomesACardAndOtherNotificationsStayOut() throws {
+        let json = ##"[{"id":1,"role":"user","content":"show me the plan","timestamp":100,"parley_id":"umsg_1"},{"id":101000,"role":"notification","kind":"artifact","content":"📄 **Plan**","timestamp":101,"parley_id":"art_abc","artifact":{"doc_id":"2b606","title":"Plan","format":"markdown","path":"/tmp/plan.md"}},{"id":102000,"role":"notification","kind":"cron","content":"ran","timestamp":102,"parley_id":"notif_1"},{"id":103000,"role":"notification","kind":"artifact","content":"📄 **Standup (live)**","timestamp":103,"parley_id":"art_m","artifact":{"doc_id":"9","title":"Standup","format":"markdown","source":"capture","capture_id":"cap_1","live":true}},{"id":2,"role":"assistant","content":"Here it is.","timestamp":104,"parley_id":"msg_2"}]"##
+        let rows = try JSONDecoder().decode([MessageRow].self, from: Data(json.utf8))
+        let items = TranscriptItem.fold(rows)
+        XCTAssertEqual(items.count, 4, "user, card, meeting card, reply; the cron notification is not a transcript item")
+        guard case .artifact(let id, let key, let artifact, _) = items[1] else { return XCTFail("expected a card") }
+        XCTAssertEqual(id, 101000)
+        XCTAssertEqual(key, "art_abc")
+        XCTAssertEqual(artifact.docID, "2b606")
+        XCTAssertFalse(artifact.isMeeting)
+        guard case .artifact(_, _, let meeting, _) = items[2] else { return XCTFail("expected a meeting card") }
+        XCTAssertTrue(meeting.isMeeting && meeting.live)
+        let doc = meeting.shelfDoc(chat: "parley:x", date: nil)
+        XCTAssertEqual(doc.captureId, "cap_1")
+        XCTAssertEqual(doc.chatId, "parley:x")
+    }
+}

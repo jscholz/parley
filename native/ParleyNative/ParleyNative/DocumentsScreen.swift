@@ -167,3 +167,45 @@ struct FreshDocumentBar: View {
         }
     }
 }
+
+/// Asks the app to open a document in the viewer, from wherever a card for it is tapped.
+@MainActor @Observable
+final class DocOpener {
+    static let shared = DocOpener()
+    private(set) var request: ShelfDoc?
+    func open(_ doc: ShelfDoc) { request = doc }
+    func taken() { request = nil }
+}
+
+/// The card in a chat where a document or a meeting came up. Tapping opens it in the viewer.
+struct ArtifactCard: View {
+    let artifact: MessageRow.Artifact
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Theme.Space.md) {
+                Image(systemName: artifact.isMeeting ? "waveform" : artifact.format == "html" ? "globe" : "doc.text")
+                    .font(.title3).foregroundStyle(artifact.live ? Theme.Colors.danger : Theme.Colors.accent)
+                    .frame(width: 40, height: 40).background(Theme.Colors.bg, in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(artifact.title).font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.text).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(subtitle).font(Theme.Fonts.caption).foregroundStyle(artifact.live ? Theme.Colors.danger : Theme.Colors.textSecondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.Colors.textSecondary)
+            }
+            .padding(Theme.Space.md)
+            .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.control))
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: 420, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, Theme.Space.xs)
+    }
+
+    private var subtitle: String {
+        if artifact.isMeeting { return artifact.live ? "Meeting · recording…" : "Meeting transcript" }
+        return artifact.format == "markdown" ? "Document" : artifact.format == "html" ? "Web page" : "Text"
+    }
+}
