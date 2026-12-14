@@ -681,6 +681,13 @@ def register_routes(app: web.Application, ctx) -> None:
         from parley_route_health import register_health_routes  # type: ignore
     register_health_routes(app, ctx)
     app.router.add_post("/v1/user-settings", lambda r: handle_user_settings(ctx, r))
+    # Inline artifact cards (2026-12-14): the proxy records every shown
+    # document and meeting as a transcript row here.
+    try:
+        from .parley_artifacts import register_artifact_routes
+    except ImportError:
+        from parley_artifacts import register_artifact_routes  # type: ignore
+    register_artifact_routes(app, ctx)
     # Capability discovery (audit phase 2): computed from the router at
     # request time, so it is always what is actually registered.
     try:

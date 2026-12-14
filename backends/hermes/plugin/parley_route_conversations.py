@@ -793,6 +793,7 @@ def delete_conversation_sync(
             for table in (
                 "msg_links", "pins", "unread_state",
                 "activity_items", "conversation_titles", "replay_dups",
+                "artifacts",
             ):
                 try:
                     cur = sk_db.exec(

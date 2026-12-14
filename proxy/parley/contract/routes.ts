@@ -86,6 +86,9 @@ export const UPSTREAM_ROUTES: readonly UpstreamRouteFamily[] = [
     degrade: '404 = question lapsed; pop-up closes.', doc: 'src/questionPopup.ts header' },
   { family: 'user-settings', routes: ['GET /v1/user-settings', 'POST /v1/user-settings'], support: 'optional',
     degrade: '502 → synced prefs stay local to the device.', doc: 'src/settings.ts' },
+  { family: 'artifacts', routes: ['POST /v1/artifacts/show', 'POST /v1/artifacts/capture', 'POST /v1/artifacts/lookup'], support: 'optional',
+    degrade: '404 / timeout → no transcript cards: doc_show goes out without artifact_id, shelf and capture rows carry no jump-back id. Documents and meetings work as before.',
+    doc: 'docs/ARTIFACTS.md' },
   { family: 'transcript-ops', routes: ['GET /v1/transcript/health', 'POST /v1/transcript/repair', 'POST /v1/transcript/adopt-orphans'],
     support: 'optional', degrade: 'Ops-only (health digests, repair scripts); the proxy never calls these.', doc: 'backends/hermes/README' },
 ];
