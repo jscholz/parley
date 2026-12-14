@@ -3,29 +3,57 @@ import SwiftUI
 /// The bar that appears, wherever you are in the app, when the agent is waiting on you: an approval or a question.
 struct AttentionBar: View {
     let center: AttentionCenter
+    let api: ParleyAPI
     let chatTitle: (String) -> String
     let open: () -> Void
+    @State private var busy = false
 
     var body: some View {
         if center.count > 0 {
-            Button(action: open) {
-                HStack(spacing: Theme.Space.sm) {
-                    Image(systemName: center.approvals.isEmpty ? "questionmark.bubble.fill" : "exclamationmark.shield.fill")
-                        .foregroundStyle(Color.orange)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(headline).font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.text)
-                        Text(detail).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(1)
+            HStack(spacing: Theme.Space.sm) {
+                // The text opens the full review (all pending items, "allow for this chat", the full command).
+                Button(action: open) {
+                    HStack(spacing: Theme.Space.sm) {
+                        Image(systemName: center.approvals.isEmpty ? "questionmark.bubble.fill" : "exclamationmark.shield.fill")
+                            .foregroundStyle(Color.orange)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(headline).font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.text)
+                            Text(detail).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
-                    Text("Review").font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.md)
-                .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.control))
-                .padding(.horizontal, Theme.Space.md).padding(.bottom, Theme.Space.xs)
+                .buttonStyle(.plain)
+                // One approval waiting: answer it right here.
+                if center.count == 1, let approval = center.approvals.first {
+                    Button { answer(approval, .deny) } label: {
+                        Text("Deny").font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.danger)
+                            .padding(.horizontal, Theme.Space.md).frame(height: 34)
+                            .background(Theme.Colors.bg, in: Capsule())
+                    }
+                    Button { answer(approval, .once) } label: {
+                        Text("Allow").font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.onAccent)
+                            .padding(.horizontal, Theme.Space.md).frame(height: 34)
+                            .background(Theme.Colors.accent, in: Capsule())
+                    }
+                } else {
+                    Button("Review", action: open).font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
+                }
             }
             .buttonStyle(.plain)
+            .disabled(busy)
+            .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.md)
+            .background(Theme.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.control))
+            .padding(.horizontal, Theme.Space.md).padding(.bottom, Theme.Space.xs)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+
+    private func answer(_ approval: Approval, _ choice: Approval.Answer) {
+        busy = true
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Task { await center.answer(approval, choice, api: api); busy = false }
     }
 
     private var headline: String {
@@ -201,6 +229,7 @@ private struct QuestionCard: View {
 struct ActivityScreen: View {
     let api: ParleyAPI
     let chatTitle: (String) -> String
+    var attention: AttentionCenter? = nil
     let openChat: (String, String) -> Void
     @State private var items: [ActivityItem] = []
     @State private var loaded = false
@@ -227,6 +256,18 @@ struct ActivityScreen: View {
                                     if item.kind == "approval" {
                                         Text(outcome(item)).font(Theme.Fonts.caption.weight(.semibold))
                                             .foregroundStyle(item.isPendingApproval ? Color.orange : Theme.Colors.textSecondary)
+                                        // Missed it? Answer it from here.
+                                        if item.isPendingApproval, let attention, let chat = item.chatId {
+                                            let approval = attention.approvals.first { $0.id == item.id }
+                                                ?? Approval(id: item.id, chatID: chat, text: item.body, created: item.created)
+                                            HStack(spacing: Theme.Space.sm) {
+                                                Button("Allow once") { answer(approval, .once, attention) }.buttonStyle(.borderedProminent)
+                                                Button("For this chat") { answer(approval, .session, attention) }.buttonStyle(.bordered)
+                                                Button("Deny", role: .destructive) { answer(approval, .deny, attention) }.buttonStyle(.bordered)
+                                            }
+                                            .controlSize(.small)
+                                            .padding(.top, 2)
+                                        }
                                     }
                                 }
                             }
@@ -247,6 +288,14 @@ struct ActivityScreen: View {
     private func load() async {
         if let fresh = try? await api.activity(limit: 200) { items = fresh.sorted { $0.created > $1.created } }
         loaded = true
+    }
+
+    private func answer(_ approval: Approval, _ choice: Approval.Answer, _ attention: AttentionCenter) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Task {
+            await attention.answer(approval, choice, api: api)
+            await load()
+        }
     }
 
     private func symbol(_ item: ActivityItem) -> String {

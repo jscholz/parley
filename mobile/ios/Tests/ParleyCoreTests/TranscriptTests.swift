@@ -778,3 +778,17 @@ final class TranscriptSeekTests: XCTestCase {
         XCTAssertEqual(TranscriptSeek.linkify("no times here"), "no times here")
     }
 }
+
+final class UnmatchedTwinTests: XCTestCase {
+    func testAReplyReadBeforeTheServerMatchedItsTwoCopiesShowsOnce() throws {
+        // The rows the server returned for the approval test chat in the 10-40 s before linking.
+        let json = ##"[{"id":253915,"role":"assistant","content":"✅ Approval received, and the harmless test completed.","timestamp":1797289730},{"id":1797289730183,"role":"assistant","content":"✅ Approval received, and the harmless test completed.","timestamp":1797289730,"parley_id":"msg_1369c6b27a5d798a5294"}]"##
+        let rows = try JSONDecoder().decode([MessageRow].self, from: Data(json.utf8))
+        let kept = TranscriptMerge.dropTwins(rows)
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertEqual(kept.first?.parleyID, "msg_1369c6b27a5d798a5294", "the copy with the message's name is kept")
+        // After the server matched them, it returns one stored row with the name: nothing to drop.
+        let matched = try JSONDecoder().decode([MessageRow].self, from: Data(##"[{"id":253915,"role":"assistant","content":"x","timestamp":1,"parley_id":"msg_1"}]"##.utf8))
+        XCTAssertEqual(TranscriptMerge.dropTwins(matched).count, 1)
+    }
+}
