@@ -2,7 +2,7 @@
  * @fileoverview Pure helpers for Settings › Tasks (no DOM): how a list of
  * scheduled jobs reads as a day — what ran lately, what is still to come —
  * and a cron expression in plain words. Same cuts and wording as the native
- * app's Tasks screen (native/ParleyNative Core/Insights.swift `Schedule`).
+ * app's Tasks screen (mobile/ios/ParleyNative/Core/Insights.swift `Schedule`).
  * Run rows, the console and the option pickers stay in cronJobsModel.ts.
  */
 import { type JobDef, isRunActive, relativeTime } from './cronJobsModel.ts';
