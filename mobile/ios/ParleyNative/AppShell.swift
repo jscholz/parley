@@ -1,5 +1,6 @@
 import MarkdownUI
 import SwiftUI
+import UserNotifications
 
 /// Where the app can be: the chat list is the root, and one chat is pushed on top of it.
 enum ChatRoute: Hashable {
@@ -174,6 +175,9 @@ struct AppShell: View {
             StallWatch.shared.report(to: api.base)
             hub.start(api: api) { [chats, api] in Task { await chats.refresh(api: api) } }
             MeetingRecorder.shared.attach(api: api)
+            // The icon shows the server's unread total whenever the app has it, so it cannot drift from the web
+            // badge between badge pushes.
+            chats.onBadgeTotal = { total in UNUserNotificationCenter.current().setBadgeCount(total) }
             hub.watch("attention+docs") { [attention, docs, api] event in
                 attention.receive(event, api: api)
                 docs.receive(event, api: api)
