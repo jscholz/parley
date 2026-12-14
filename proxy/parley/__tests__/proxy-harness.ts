@@ -338,6 +338,10 @@ export class FakeAgent {
       this.json(res, 200, c);
       return;
     }
+    if (url.pathname === '/v1/memory' || url.pathname.startsWith('/v1/memory/') || url.pathname === '/v1/skills/file') {
+      void this.handleAgentFile(req, res, method, url);
+      return;
+    }
     if (url.pathname === '/v1/jobs' && method === 'GET') {
       if (this.jobs === null) { this.json(res, 404, { error: { message: 'no scheduler' } }); return; }
       this.json(res, 200, {
@@ -357,6 +361,35 @@ export class FakeAgent {
       return;
     }
     this.json(res, 404, { error: 'no route' });
+  }
+
+  /** Agent text files — null = the agent has none (404). Keys: `memory:<id>` / `skill:<name>`. */
+  public agentFiles: Map<string, { content: string; editable: boolean }> | null = null;
+  public lastAgentFileWrite: { key: string; body: any } | null = null;
+
+  private async handleAgentFile(req: http.IncomingMessage, res: http.ServerResponse, method: string, url: URL): Promise<void> {
+    const { createHash } = await import('node:crypto');
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+    if (this.agentFiles === null) { this.json(res, 404, { error: 'no route' }); return; }
+    if (url.pathname === '/v1/memory') {
+      const data = [...this.agentFiles].filter(([k]) => k.startsWith('memory:')).map(([k, f]) => ({ id: k.slice(7), editable: f.editable, size: f.content.length }));
+      this.json(res, 200, { object: 'list', data });
+      return;
+    }
+    const key = url.pathname === '/v1/skills/file' ? `skill:${url.searchParams.get('name')}` : `memory:${decodeURIComponent(url.pathname.slice('/v1/memory/'.length))}`;
+    const file = this.agentFiles.get(key);
+    if (!file) { this.json(res, 404, { error: { type: 'not_found', message: 'no such file' } }); return; }
+    if (method === 'PUT') {
+      const body = await this.readJson(req);
+      this.lastAgentFileWrite = { key, body };
+      if (!file.editable) { this.json(res, 403, { error: { type: 'read_only', message: 'read-only' } }); return; }
+      if (body.base_hash !== hash(file.content)) {
+        this.json(res, 409, { error: { type: 'conflict', message: 'changed elsewhere' }, hash: hash(file.content) });
+        return;
+      }
+      file.content = body.content;
+    }
+    this.json(res, 200, { object: 'agent_file', id: key.split(':')[1], content: file.content, hash: hash(file.content), editable: file.editable });
   }
 
   private async handleJobsBulkModel(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -563,6 +596,15 @@ export async function startRig(opts: { mode?: FakeMode } = {}): Promise<ProxyRig
     if (oauthCb) return parley.handleParleyOAuthCallback(req, res, decodeURIComponent(oauthCb[1]));
     const healthRun = method === 'POST' && path.match(/^\/api\/parley\/health\/([^/]+)\/run$/);
     if (healthRun) return parley.handleParleyHealthRun(req, res, decodeURIComponent(healthRun[1]));
+    if (method === 'GET' && path === '/api/parley/usage') return parley.handleParleyUsage(req, res);
+    if (method === 'GET' && path === '/api/parley/skills') return parley.handleParleySkills(req, res);
+    // Agent text files — mirrors server.ts.
+    if (path === '/api/parley/skills/file' && method === 'GET') return parley.handleParleySkillFileRead(req, res);
+    if (path === '/api/parley/skills/file' && method === 'PUT') return parley.handleParleySkillFileWrite(req, res);
+    if (method === 'GET' && path === '/api/parley/memory') return parley.handleParleyMemoryList(req, res);
+    const memoryFile = path.match(/^\/api\/parley\/memory\/([^/]+)$/);
+    if (memoryFile && method === 'GET') return parley.handleParleyMemoryRead(req, res, decodeURIComponent(memoryFile[1]));
+    if (memoryFile && method === 'PUT') return parley.handleParleyMemoryWrite(req, res, decodeURIComponent(memoryFile[1]));
     if (method === 'GET' && path === '/api/parley/jobs') {
       return parley.handleParleyJobsList(req, res);
     }

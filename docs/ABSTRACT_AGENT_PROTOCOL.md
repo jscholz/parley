@@ -773,7 +773,7 @@ Optional; parley tolerates 404.
 Reference implementation: `backends/hermes/plugin/parley_route_jobs.py`
 over hermes' `cron.jobs` store (the same store `hermes cron …` and the
 hermes dashboard mutate). Proxy forwarders: `proxy/parley/jobs.ts`
-(`/api/parley/jobs*`). Renderer: `src/cronSettings.ts`.
+(`/api/parley/jobs*`). Renderer: `src/tasksSettings.ts` (Settings › Tasks).
 
 ## Optional capability discovery — `GET /v1/capabilities`
 
@@ -977,7 +977,11 @@ without it looks alive but never pushes anything.
 | gateway | `GET /v1/gateway/conversations` | optional | 404 → channel-only drawer from /v1/conversations. | ABSTRACT_AGENT_PROTOCOL §gateway |
 | settings | `GET /v1/settings/schema`<br>`POST /v1/settings/{id}` | optional | 404 → Settings hides the Agent group. | ABSTRACT_AGENT_PROTOCOL §settings |
 | commands | `GET /v1/commands` | optional | 404 → no slash-command autocomplete. | ARCHITECTURE |
-| jobs | `GET /v1/jobs`<br>`POST /v1/jobs/{job_id}`<br>`POST /v1/jobs/model`<br>`POST /v1/jobs/{job_id}/run`<br>`GET /v1/jobs/{job_id}/runs`<br>`GET /v1/jobs/{job_id}/runs/{run_id}`<br>`GET /v1/jobs/{job_id}/runs/{run_id}/console`<br>`DELETE /v1/jobs/{job_id}` | optional | 404 → Settings hides Cron. | ABSTRACT_AGENT_PROTOCOL §jobs |
+| jobs | `GET /v1/jobs`<br>`POST /v1/jobs/{job_id}`<br>`POST /v1/jobs/model`<br>`POST /v1/jobs/{job_id}/run`<br>`GET /v1/jobs/{job_id}/runs`<br>`GET /v1/jobs/{job_id}/runs/{run_id}`<br>`GET /v1/jobs/{job_id}/runs/{run_id}/console`<br>`DELETE /v1/jobs/{job_id}` | optional | 404 → Settings › Tasks says the agent has no scheduled jobs. | ABSTRACT_AGENT_PROTOCOL §jobs |
+| usage | `GET /v1/usage` | optional | 404 → the Usage screen says the agent does not report usage (native: hidden). | backends/hermes/plugin/parley_route_insights.py |
+| skills | `GET /v1/skills` | optional | 404 → the Skills screen says the agent does not list its skills (native: hidden). | backends/hermes/plugin/parley_route_insights.py |
+| skill-files | `GET /v1/skills/file`<br>`PUT /v1/skills/file` | optional | 404 → a skill row shows its description only (no SKILL.md viewer or editor). | backends/hermes/plugin/parley_route_agent_files.py |
+| memory | `GET /v1/memory`<br>`GET /v1/memory/{file_id}`<br>`PUT /v1/memory/{file_id}` | optional | 404 → the Memory screen says the agent has no editable memory files. | backends/hermes/plugin/parley_route_agent_files.py |
 | health | `GET /v1/health`<br>`POST /v1/health/{check_id}/run` | optional | 404 → Settings hides Health checks (liveness still works via GET /health). | ABSTRACT_AGENT_PROTOCOL §health |
 | models | `GET /v1/parley/auxiliary-models`<br>`GET /v1/parley/model-capabilities` | optional | Any failure → null → attach button follows the primary model only. | ARCHITECTURE |
 | upload | `POST /v1/parley/upload` | optional | Status passthrough → the send fails with the upstream status. | ARCHITECTURE |

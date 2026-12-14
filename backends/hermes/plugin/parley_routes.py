@@ -668,6 +668,12 @@ def register_routes(app: web.Application, ctx) -> None:
     except ImportError:
         from parley_route_insights import register_insights_routes  # type: ignore
     register_insights_routes(app, ctx)
+    # Memory files and SKILL.md, read and edit — see parley_route_agent_files.py.
+    try:
+        from .parley_route_agent_files import register_agent_file_routes
+    except ImportError:
+        from parley_route_agent_files import register_agent_file_routes  # type: ignore
+    register_agent_file_routes(app, ctx)
     # Health extension (Parley "Health" settings section) — see parley_route_health.py.
     try:
         from .parley_route_health import register_health_routes
