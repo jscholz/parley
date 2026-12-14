@@ -1225,6 +1225,11 @@ const requestHandler: http.RequestListener = async (req, res) => {
     if (req.method === 'POST' && req.url === '/api/parley/captures/control') {
       return parley.handleCaptureControl(req, res);
     }
+    // Transcript-card backfill (scripts/backfill-artifact-cards.mjs):
+    // local caller only, a dry run unless the body says apply.
+    if (req.method === 'POST' && req.url === '/api/parley/captures/backfill-artifacts') {
+      return parley.handleCaptureBackfill(req, res);
+    }
     const capSegment = req.method === 'POST'
       && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/segments\/(\d+)$/);
     if (capSegment) {

@@ -30,7 +30,7 @@ import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readEnv } from '../env.mjs';
-import { dataHome } from '../dataHome.mjs';
+import { dataHome, isLiveDataHome } from '../dataHome.mjs';
 
 import { pushEnvelope } from './stream.ts';
 import { docIdFor } from './docShelf.ts';
@@ -1590,19 +1590,81 @@ function syncArtifact(m: CaptureManifest, kind: CaptureChangeKind, opts?: { link
   return next;
 }
 
+export interface CaptureBackfillOptions {
+  ids?: string[];
+  /** The backfill tool's rules (scripts/backfill-artifact-cards.mjs):
+   *  only FINISHED meetings with a transcript on disk, and only those
+   *  the store has no card for. A meeting that has a card is not
+   *  re-stated, and when the store cannot be asked nothing is written.
+   *  Implied by `dryRun`. Without it every linked, activated meeting is
+   *  re-stated to the store, as before. */
+  missingOnly?: boolean;
+  /** Report what would be created; write nothing. */
+  dryRun?: boolean;
+  /** At most this many cards created (or reported as would-be) per run. */
+  limit?: number;
+  /** Only meetings that started at or after this instant (epoch ms). */
+  since?: number;
+}
+
+export interface CaptureBackfillRow {
+  id: string;
+  /** created | would_create | exists | skipped | unavailable — or, without
+   *  `missingOnly`, whatever the store answered (created / updated / …). */
+  cause: string;
+  artifact_id: string | null;
+  /** Why a row was skipped: no_chat | pending | in_progress | discarded |
+   *  failed | no_transcript | before_since | limit. */
+  reason?: string;
+}
+
+async function hasTranscript(id: string): Promise<boolean> {
+  try { return (await fs.stat(transcriptFilePath(id))).size > 0; } catch { return false; }
+}
+
 /** Give meetings from before cards existed their card (at the time each
  *  started, in its linked chat). Idempotent — a meeting that has a card
- *  keeps it. NOT called at startup or from any route: run it on purpose.
- *  Returns what happened per capture. */
-export async function backfillCaptureArtifacts(opts?: { ids?: string[] }): Promise<Array<{ id: string; cause: string; artifact_id: string | null }>> {
-  const out: Array<{ id: string; cause: string; artifact_id: string | null }> = [];
-  for (const row of await listCaptures()) {
+ *  keeps it. NOT called at startup; run it on purpose (the tool is
+ *  scripts/backfill-artifact-cards.mjs, through handleCaptureBackfill).
+ *  Returns what happened per capture, newest first. */
+export async function backfillCaptureArtifacts(opts?: CaptureBackfillOptions): Promise<CaptureBackfillRow[]> {
+  const strict = !!(opts?.missingOnly || opts?.dryRun);
+  const limit = typeof opts?.limit === 'number' && opts.limit >= 0 ? Math.floor(opts.limit) : Infinity;
+  const out: CaptureBackfillRow[] = [];
+  const skip = (id: string, reason: string) => { out.push({ id, cause: 'skipped', artifact_id: null, reason }); };
+  const wanted: CaptureManifest[] = [];
+  for (const row of await listCaptures({ includeDiscarded: strict })) {
     if (opts?.ids && !opts.ids.includes(row.id)) continue;
     let m: CaptureManifest;
     try { m = await readManifest(row.id); } catch { continue; }
-    if (!m.linked_chat || m.status === 'pending') { out.push({ id: m.id, cause: 'skipped', artifact_id: null }); continue; }
+    if (typeof opts?.since === 'number' && m.started_at < opts.since) { skip(m.id, 'before_since'); continue; }
+    if (m.status === 'pending') { skip(m.id, 'pending'); continue; }
+    if (strict) {
+      if (m.status === 'discarded' || m.status === 'failed') { skip(m.id, m.status); continue; }
+      // A running meeting gets (or has) its card from its own lifecycle.
+      if (m.status !== 'complete') { skip(m.id, 'in_progress'); continue; }
+    }
+    if (!m.linked_chat) { skip(m.id, 'no_chat'); continue; }
+    if (strict && !(await hasTranscript(m.id))) { skip(m.id, 'no_transcript'); continue; }
+    wanted.push(m);
+    out.push({ id: m.id, cause: 'unavailable', artifact_id: null });
+  }
+  const slot = new Map(out.map((r, i) => [r.id, i]));
+  const put = (r: CaptureBackfillRow) => { out[slot.get(r.id)!] = r; };
+  let have: Record<string, { artifact_id: string }> = {};
+  if (strict && wanted.length) {
+    const found = await lookupArtifacts({ captureIds: wanted.map((m) => m.id) });
+    if (!found) return out;                 // cannot tell who is missing one → write nothing
+    have = found.captures;
+  }
+  let made = 0;
+  for (const m of wanted) {
+    if (have[m.id]) { put({ id: m.id, cause: 'exists', artifact_id: have[m.id].artifact_id }); continue; }
+    if (made >= limit) { put({ id: m.id, cause: 'skipped', artifact_id: null, reason: 'limit' }); continue; }
+    if (opts?.dryRun) { made += 1; put({ id: m.id, cause: 'would_create', artifact_id: null }); continue; }
     const r = await syncArtifact(m, 'patched', { force: true });
-    out.push({ id: m.id, cause: r ? r.cause : 'unavailable', artifact_id: r ? r.artifact_id : null });
+    if (r && (r.cause === 'created' || r.cause === 'restored')) made += 1;
+    put({ id: m.id, cause: r ? r.cause : 'unavailable', artifact_id: r ? r.artifact_id : null });
   }
   return out;
 }
@@ -1969,6 +2031,59 @@ export async function handleCaptureTranscript(
       path: transcriptFilePath(id),
       chat_id: m.linked_chat,
       started_at: m.started_at,
+    });
+  } catch (err) { sendError(res, err); }
+}
+
+/** The caller is a process on this machine: a loopback socket and no
+ *  forwarding proxy in front (tailscale serve / funnel and any reverse
+ *  proxy add X-Forwarded-For). */
+function isLocalCaller(req: IncomingMessage): boolean {
+  const addr = String(req.socket?.remoteAddress || '');
+  const loopback = addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+  return loopback && !req.headers['x-forwarded-for'] && !req.headers['x-forwarded-host'];
+}
+
+/** POST /api/parley/captures/backfill-artifacts — {apply?, limit?, since?, ids?}.
+ *  The transcript-card backfill (docs/ARTIFACTS.md), for
+ *  scripts/backfill-artifact-cards.mjs. It runs inside the proxy because
+ *  the proxy is the only writer of cards: the same upstream call, and
+ *  the same per-capture ordering, as a live recording's own steps.
+ *
+ *  A DRY RUN unless the body says `apply: true` exactly. Machine-local
+ *  callers only — no client has a reason to call this. */
+export async function handleCaptureBackfill(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  try {
+    if (!isLocalCaller(req)) throw new CaptureError(403, 'backfill-artifacts is for a local caller only');
+    const body = await readJson(req);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new CaptureError(400, 'body must be an object');
+    for (const key of Object.keys(body)) {
+      if (!['apply', 'limit', 'since', 'ids'].includes(key)) throw new CaptureError(400, `unknown field: ${key}`);
+    }
+    if (body.apply !== undefined && typeof body.apply !== 'boolean') throw new CaptureError(400, 'apply must be true or false');
+    if (body.limit !== undefined && !(Number.isInteger(body.limit) && body.limit >= 0)) throw new CaptureError(400, 'limit must be a whole number');
+    if (body.since !== undefined && !(typeof body.since === 'number' && Number.isFinite(body.since))) throw new CaptureError(400, 'since must be epoch milliseconds');
+    if (body.ids !== undefined && !(Array.isArray(body.ids) && body.ids.every((x: unknown) => typeof x === 'string'))) throw new CaptureError(400, 'ids must be a list of capture ids');
+    const dryRun = body.apply !== true;
+    const rows = await backfillCaptureArtifacts({
+      missingOnly: true, dryRun,
+      ...(body.limit !== undefined ? { limit: body.limit } : {}),
+      ...(body.since !== undefined ? { since: body.since } : {}),
+      ...(body.ids !== undefined ? { ids: body.ids } : {}),
+    });
+    const byId = new Map((await listCaptures({ includeDiscarded: true })).map((c) => [c.id, c]));
+    const summary: Record<string, number> = { scanned: rows.length, created: 0, would_create: 0, exists: 0, skipped: 0, unavailable: 0 };
+    for (const r of rows) summary[r.cause] = (summary[r.cause] || 0) + 1;
+    sendJson(res, 200, {
+      ok: true,
+      dry_run: dryRun,
+      data_home: isLiveDataHome() ? 'live' : 'isolated',
+      captures_dir: capturesDir(),
+      summary,
+      rows: rows.map((r) => {
+        const c = byId.get(r.id);
+        return { ...r, title: c ? c.title : '', linked_chat: c ? c.linked_chat : null, started_at: c ? c.started_at : 0 };
+      }),
     });
   } catch (err) { sendError(res, err); }
 }
