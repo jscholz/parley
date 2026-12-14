@@ -399,15 +399,22 @@ private struct MessageActions: View {
                     .accessibilityLabel("Mark unread from here")
                 }
                 if message.key != nil {
-                    Menu {
-                        Button("Fork from here", systemImage: "arrow.triangle.branch") { actions.fork(message) }
-                        if role == "user" {
+                    if role == "user" {
+                        // Two things, one of them destructive: behind a menu.
+                        Menu {
+                            Button("Fork from here", systemImage: "arrow.triangle.branch") { actions.fork(message) }
                             Button("Rewind to here", systemImage: "arrow.uturn.backward", role: .destructive) { actions.rewind(message) }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 18, height: 18).contentShape(Rectangle())
                         }
-                    } label: {
-                        Image(systemName: "ellipsis").frame(width: 18, height: 18).contentShape(Rectangle())
+                        .accessibilityLabel("Fork or rewind")
+                    } else {
+                        // A reply can only be forked from: no menu for one item.
+                        Button { actions.fork(message) } label: {
+                            Image(systemName: "arrow.triangle.branch").frame(width: 18, height: 18).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Fork from here")
                     }
-                    .accessibilityLabel("Fork or rewind")
                 }
                 if role == "user" { DeliveryMark(delivery: message.delivery) }
                 if let date = message.date {
