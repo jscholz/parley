@@ -1,6 +1,7 @@
 import AVFoundation
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// Recording a meeting. The microphone and the audio files are `NativeRecorder`'s job and getting the files to the
 /// server is `SegmentUploader`'s (both shared with the Capacitor app); this class is the part that used to be
@@ -35,6 +36,11 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     private var syncing = false
     private var loop: Task<Void, Never>?
     private var lastHealth = Date.distantPast
+    /// When an audio file last reached the server (or recording began).
+    private var lastUploadAt = Date()
+    /// The "recording is safe, waiting for a connection" notice is showing.
+    private var backlogNoticeShown = false
+    private static let backlogNoticeID = "parley.meeting.backlog"
     private static let ledgerURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("parley-meetings/ledger.json")
 
@@ -99,6 +105,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         self.title = entry.title
         chatID = entry.linkedChat
         startedAt = now
+        lastUploadAt = now
         phase = .recording
         UIApplication.shared.isIdleTimerDisabled = true
         UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -192,6 +199,29 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
             save()
         }
         if isRecording { await pingHealth(force: false) }
+        updateBacklogNotice()
+    }
+
+    /// The server warns when it stops hearing from the phone, but it cannot tell an offline phone from a stopped
+    /// one. The phone can: while it is recording and its audio is piling up unsent, it says so itself, once, and
+    /// withdraws the notice when it has caught up (2026-12-14: a meeting recorded fine for an hour with no route
+    /// to the server, and the only message was the server's "may not be recording").
+    private func updateBacklogNotice(now: Date = Date()) {
+        let center = UNUserNotificationCenter.current()
+        let waiting = pendingUploads
+        if backlogNoticeShown && (waiting <= 1 || !isBusy) {
+            backlogNoticeShown = false
+            center.removeDeliveredNotifications(withIdentifiers: [Self.backlogNoticeID])
+            return
+        }
+        guard !backlogNoticeShown, isRecording, waiting >= 3, now.timeIntervalSince(lastUploadAt) >= 4 * 60 else { return }
+        backlogNoticeShown = true
+        let content = UNMutableNotificationContent()
+        content.title = "Recording is safe on your phone"
+        let minutes = max(1, waiting * 45 / 60)
+        content.body = "Parley's server can't be reached. About \(minutes) min of audio is waiting and will upload when the connection is back. Keep recording."
+        content.threadIdentifier = "parley.meeting"
+        center.add(UNNotificationRequest(identifier: Self.backlogNoticeID, content: content, trigger: nil))
     }
 
     /// What the recorder looks like right now, every 30 s: the server keeps it with the meeting, and it is the
@@ -252,7 +282,10 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     nonisolated func recorder(_ r: NativeRecorder, journal line: String) {}
 
     nonisolated func uploader(_ u: SegmentUploader, didUpload captureId: String, seq: Int) {
-        Task { @MainActor in self.refreshPending() }
+        Task { @MainActor in
+            self.lastUploadAt = Date()
+            self.refreshPending()
+        }
     }
 
     nonisolated func uploader(_ u: SegmentUploader, didFail captureId: String, seq: Int, status: Int, parked: Bool, error: String?) {
