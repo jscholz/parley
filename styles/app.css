@@ -225,6 +225,61 @@
   .sb-icon-btn:hover svg { color: var(--fg); }
   .sb-label { font-size: 14px; display: none; }
   #sidebar.expanded .sb-label { display: inline; }
+  /* ── Footer: one identity row that opens a menu (src/sidebarMenu.ts) ──
+   * Expanded: mark · agent · app · chevron. Collapsed rail: the mark alone,
+   * still the menu button. */
+  .sb-account { width: 100%; }
+  .sb-account-mark {
+    position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%;
+    background: var(--primary-soft);
+  }
+  .sb-account-mark .wm-bars {
+    position: absolute; inset: 4px; display: block; background-color: var(--primary);
+    mask: url(/assets/icon.svg) center/contain no-repeat;
+    -webkit-mask: url(/assets/icon.svg) center/contain no-repeat;
+  }
+  #sidebar.expanded .sb-account-text {
+    display: flex; align-items: baseline; gap: 6px; flex: 1; min-width: 0;
+    overflow: hidden; text-align: left;
+  }
+  .sb-account-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+  .sb-account-app { color: var(--muted); flex: none; }
+  .sb-account-app::before { content: '·'; margin-right: 6px; }
+  #sidebar.expanded .sb-account-chev { display: inline-flex; flex: none; }
+  .sb-account-chev svg { transition: transform 0.12s ease; }
+  .sb-account[aria-expanded="true"] { background: var(--surface-2); }
+  .sb-account[aria-expanded="true"] .sb-account-chev svg { transform: rotate(180deg); }
+  .sb-account:focus-visible, .sb-menu-item:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  /* The menu: body-level and fixed (the rail and the phone drawer would
+   * clip it); sidebarMenu.ts places it above the row, kept on screen. */
+  .sb-menu {
+    position: fixed; z-index: 9000; left: 8px; top: 8px;
+    min-width: 248px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto;
+    display: flex; flex-direction: column; gap: 2px;
+    background: var(--surface); color: var(--fg);
+    border: 1px solid var(--border); border-radius: var(--radius-lg);
+    padding: var(--space-2); box-shadow: 0 8px 28px var(--p-shadow);
+  }
+  .sb-menu[hidden] { display: none; }
+  .sb-menu-head {
+    padding: var(--space-2) var(--space-3) var(--space-1); color: var(--muted);
+    font-size: var(--p-text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .sb-menu-head:empty { display: none; }
+  .sb-menu-item {
+    display: flex; align-items: center; gap: var(--space-3); width: 100%;
+    padding: var(--space-2) var(--space-3); min-height: 36px;
+    border: none; border-radius: var(--radius-md); background: transparent; color: var(--fg);
+    font: inherit; font-size: 14px; text-align: left; cursor: pointer; white-space: nowrap;
+  }
+  .sb-menu-item svg { flex: none; color: var(--muted); }
+  .sb-menu-item:hover, .sb-menu-item:focus-visible { background: var(--surface-2); }
+  .sb-menu-item:hover svg, .sb-menu-item:focus-visible svg { color: var(--fg); }
+  .sb-menu-label { flex: 1; min-width: 0; }
+  .sb-menu-kbd { font: inherit; font-size: var(--p-text-caption); color: var(--muted); }
+  .sb-menu-kbd:empty { display: none; }
+  .sb-menu-sep { height: 1px; margin: var(--space-1) var(--space-3); background: var(--border); flex: none; }
+  @media (pointer: coarse) { .sb-menu-item { min-height: 44px; } }
   /* Collapsed sessions-list just hides (the rail shows no text anyway). */
   #sidebar.collapsed .sessions-list { display: none; }
   /* Off-screen session rows skip style + layout (like transcript rows):
@@ -1508,378 +1563,183 @@
   .fake-lock-player.playing .glyph-play { display: none; }
   .fake-lock-player.playing .glyph-pause { display: block; }
 
-  /* ── Settings panel (modal overlay, same shape as .info-panel) ── */
+  /* ── Settings panel ──────────────────────────────────────────────────
+   * A dialog in two panes (2026-12-14): a title bar, a nav column (search,
+   * sections with icons, Advanced mode at the foot) and a content pane of
+   * ROWS. Phone: a bottom sheet, sections stacked and foldable.
+   * Markup: index.html #settings; row anatomy: src/settings/row.ts. */
   #settings {
     display: none;
     position: fixed; inset: 0; z-index: 9998;
     background: var(--scrim); backdrop-filter: blur(4px);
-    align-items: flex-start; justify-content: center;
-    padding: 40px 20px 20px;
+    align-items: center; justify-content: center;
+    padding: var(--space-6) var(--space-5);
   }
   #settings.on { display: flex; }
   .settings-inner {
     background: var(--surface); color: var(--fg);
-    /* Match the chat column's readable-line-width cap so the modal feels
-     * like the same surface as the transcript on desktop. Mobile: full
-     * width (minus panel padding) so rows fit without horizontal scroll. */
-    max-width: 900px; width: 100%; max-height: calc(100vh - 60px);
+    max-width: 980px; width: 100%;
     box-sizing: border-box;
-    overflow-y: auto; overflow-x: hidden;
-    padding: 22px 22px 20px; border-radius: 14px;
+    border-radius: var(--radius-lg);
     border: 1px solid var(--border);
     position: relative;
   }
-  /* Mobile: tighter min-widths on form elements so a label+input row fits
-   * in a phone viewport without sideways scroll. Also soft-cap the label
-   * so long labels wrap rather than reserve desktop-sized space. */
-  @media (max-width: 699px) {
-    /* Bottom-sheet shape on mobile (Claude-app style) — anchors to
-     * bottom edge, slides up from offscreen on open, slides down on
-     * close, swipe-down-to-dismiss on the drag handle. The drag-handle
-     * affordance + animation telegraphs the swipe gesture without a
-     * tutorial. Desktop (>699px) keeps the centered modal feel. */
-    #settings {
-      padding: 0;
-      align-items: flex-end;
-      justify-content: stretch;
-    }
-    .settings-inner {
-      padding: 14px 16px 14px;
-      max-width: 100%;
-      width: 100%;
-      max-height: 92vh;
-      border-radius: 16px 16px 0 0;
-      /* Slide-up animation. The .on class on the parent flips the
-       * transform from offscreen → onscreen. Cubic-bezier mirrors the
-       * iOS sheet timing curve. JS-driven swipe overrides this
-       * inline; transition is restored on touchend. */
-      transform: translateY(100%);
-      transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1);
-    }
-    #settings.on .settings-inner { transform: translateY(0); }
-    /* Drag handle bar at the top — telegraphs the swipe gesture and
-     * doubles as the touch target the swipe handler listens on. */
-    .settings-handle {
-      width: 36px; height: 4px; border-radius: 2px;
-      background: var(--border-strong, var(--border));
-      margin: 4px auto 10px;
-      /* Visual bar stays 36×4px; the actual hit area is much larger
-       * so the swipe-down-to-close gesture is discoverable without
-       * having to land precisely on the bar. background-clip: content-box
-       * confines the background paint to the original 36×4 size. The
-       * negative margin claws the visual layout back so the panel
-       * spacing is unchanged.
-       *
-       * Was 8px 24px (~52×20px hit) — too small; users were reaching
-       * for the X button instead. Now ~80% of viewport-width × ~44px. */
-      padding: 20px 40vw; box-sizing: content-box;
-      margin: -16px auto -6px;
-      background-clip: content-box;
-      cursor: grab;
-      touch-action: none; /* the swipe handler manages this gesture */
-    }
-    /* Keep the X upper-right; nudge closer to the corner since the
-     * drag handle occupies the visual top-center. */
-    #settings .info-close { top: 6px; right: 6px; }
-    #settings label { min-width: 0; flex-shrink: 1; }
-    #settings .text-input,
-    #settings input[type=text],
-    #settings textarea,
-    #settings select { min-width: 0; max-width: 100%; }
-    #settings .row { gap: 8px; flex-wrap: wrap; }
-    #settings .row[data-agent-setting]:not(.row-wide),
-    #settings .row[data-agent-setting]:not(.row-wide):has(input[type=range]) {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-    #settings .row[data-agent-setting]:not(.row-wide):has(input[type=range]) > input[type=range] { grid-column: 1 / -1; }
-    /* Hint drops to its own line below the input on phones — the third
-       column has no width to spare for prose, and squeezing it produced
-       one-word-per-line wrapping. Mirrors the .row-wide treatment. */
-    #settings .row .hint {
-      flex-basis: 100%;
-      margin-left: 0;
-      margin-top: 2px;
-      font-size: calc(var(--content-size) - 3px);
-    }
-    /* Mobile: drop the two-column shell entirely. Nav hides, content
-     * column stretches full width, all groups become visible (override
-     * the desktop `[hidden]` attr selector). Restores the Phase 1
-     * stacked-scroll behavior. Group labels reappear so users still
-     * see section names while scrolling. */
-    #settings .settings-shell {
-      display: block;
-    }
-    #settings .settings-nav { display: none; }
-    #settings .settings-shell .settings-group[hidden] {
-      display: block !important;
-    }
-    #settings .settings-shell .settings-group {
-      padding-bottom: 10px; margin-bottom: 10px;
-      border-bottom: 1px solid var(--border);
-    }
-    #settings .settings-shell .settings-group:last-child {
-      border-bottom: none; margin-bottom: 0; padding-bottom: 0;
-    }
-    /* group-label visible by default — desktop @media wraps the
-     * suppression rule, so we don't need a re-show override here. */
-    #settings .settings-header {
-      top: -14px; margin: -14px -16px 0; padding: 14px 16px 1px;
-      border-bottom: 1px solid var(--border);
-    }
-    #settings .settings-header .settings-title { margin-bottom: 10px; }
-    /* Foldable sections (field 2026-10-12: "massive and tough to
-     * browse"). The section label is the toggle; folded = label only.
-     * Fold state persists per section (settings.ts). */
-    #settings .settings-group > .group-label {
-      cursor: pointer; display: flex; align-items: center; gap: 8px;
-      padding: 14px 0; min-height: 48px; box-sizing: border-box;
-      -webkit-tap-highlight-color: transparent;
-    }
-    #settings .settings-group > .group-label::after {
-      content: ''; margin-left: auto; width: 7px; height: 7px;
-      border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
-      transform: rotate(45deg); transition: transform 0.15s ease;
-      margin-right: 4px;
-    }
-    #settings .settings-group.folded > .group-label::after { transform: rotate(-45deg); }
-    #settings .settings-shell .settings-group.folded {
-      padding-bottom: 0; margin-bottom: 0;
-    }
-    #settings .settings-group.folded > :not(.group-label) { display: none !important; }
-  }
-  .settings-title {
-    margin: 0 0 14px; font-size: 20px; font-weight: 600;
-  }
-  /* Pinned header: title + × stay reachable however far the sheet is
-   * scrolled. Negative margins + matching padding let it cover the
-   * scroller's own top padding so content never peeks above it. */
-  #settings .settings-header {
-    position: sticky; top: -22px; z-index: 20;
-    margin: -22px -22px 0; padding: 22px 22px 1px;
-    background: var(--surface);
-  }
-  #settings .settings-header .settings-title { margin-bottom: 12px; }
-  #settings .settings-group {
-    padding-bottom: 10px; margin-bottom: 10px;
-    border-bottom: 1px solid var(--border);
-  }
-  #settings .settings-group:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
-  #settings .group-label {
-    font: 600 var(--content-size)/1 var(--font-sans);
-    letter-spacing: 0; text-transform: none;
-    color: var(--muted); padding: 4px 0 8px;
-  }
-  /* Sub-heading for an agent-declared `group` within one settings
-   * section (docs/LOCAL_MODE.md §1 — hermes' runtime_profile sits under
-   * "Runtime" inside Agent). Deliberately NOT hidden by the desktop
-   * two-column @media rule below that hides `.group-label` — unlike the
-   * section label (redundant with the nav on desktop), this is the only
-   * place the sub-grouping is visible at all. Same font/case treatment
-   * as `.group-label`, muted instead of primary-tinted so it reads as
-   * subordinate to the section it's inside. */
-  #settings .agent-setting-group-heading {
-    font: 600 var(--p-text-caption)/1 var(--font-sans);
-    letter-spacing: 0; text-transform: none;
-    color: var(--muted); padding: 10px 0 4px;
-  }
-  /* ── Two-column shell (desktop only) ────────────────────────────────
-   * Left nav lists section names, clicking swaps which group is
-   * visible. Active group is the only one without [hidden]; the rest
-   * collapse to display:none via the attribute. Wrapped in a min-width
-   * media so the rules don't fight the mobile @media block — on mobile
-   * the shell gets default block layout, the nav defaults to flex but
-   * is hidden by the mobile rules below, and the [hidden] groups are
-   * un-hidden by `display: block !important` in the mobile block. */
+  .settings-title { margin: 0; font-size: calc(var(--content-size) + 2px); font-weight: 600; }
+  #settings .settings-header { position: relative; background: var(--surface); z-index: 20; }
+
+  /* ── Desktop: fixed-height dialog, each pane scrolls on its own ── */
   @media (min-width: 700px) {
+    .settings-inner {
+      height: min(780px, calc(100vh - 2 * var(--space-6)));
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    #settings .settings-header {
+      flex: none; padding: var(--space-4) var(--space-5);
+      border-bottom: 1px solid var(--border);
+    }
+    #settings .settings-header .info-close { top: 50%; right: var(--space-3); transform: translateY(-50%); width: 36px; height: 36px; }
     #settings .settings-shell {
-      display: grid;
-      grid-template-columns: 168px 1fr;
-      gap: 20px;
-      align-items: start;
+      flex: 1; min-height: 0;
+      display: grid; grid-template-columns: 232px minmax(0, 1fr);
     }
-    /* Inside the desktop two-column shell, each section's group renders
-     * as the only thing in the content pane — no inter-group separator
-     * needed (the only-section-visible-at-a-time UX makes borders look
-     * like dead lines under nothing). */
-    #settings .settings-shell .settings-group {
-      border-bottom: none; padding-bottom: 0; margin-bottom: 0;
-    }
-    /* The desktop nav already shows the section name; suppress the
-     * in-group label to avoid duplication. Mobile keeps the label
-     * visible via the natural rule. */
-    #settings .settings-shell .group-label { display: none; }
     #settings .settings-nav {
       display: flex; flex-direction: column; gap: 2px;
-      position: sticky; top: 0;
+      padding: var(--space-4) var(--space-3);
+      border-right: 1px solid var(--border);
+      overflow-y: auto; min-height: 0;
     }
-    #settings .settings-nav-btn {
-      text-align: left;
-      background: transparent;
-      color: var(--fg); opacity: 0.75;
-      border: none;
-      padding: 8px 12px;
-      border-radius: 8px;
-      font: inherit;
-      font-size: var(--content-size);
-      cursor: pointer;
+    #settings .settings-content {
+      min-width: 0; min-height: 0; overflow-y: auto;
+      padding: 0 var(--space-6) var(--space-6);
     }
-    #settings .settings-nav-btn:hover { background: var(--bg); opacity: 1; }
-    #settings .settings-nav-btn.active {
-      background: var(--bg);
-      color: var(--primary);
-      opacity: 1;
-      font-weight: 600;
-    }
-    #settings .settings-content { min-width: 0; }
+    /* One section on screen at a time, so no rule between groups; the
+     * groups that share a nav button (Voice) are told apart by their
+     * headings. */
+    #settings .settings-shell .settings-group + .settings-group .group-label { padding-top: var(--space-6); }
   }
-  /* Mobile-default for the nav buttons: they're hidden via the parent
-   * .settings-nav { display: none } in the mobile media block, so the
-   * button styles only need to apply at desktop sizes (above). Group
-   * label, group separators, and `[hidden]` reset all live in the
-   * mobile @media block above. */
-  #settings .text-input {
-    flex: 1; min-width: 200px; background: var(--bg); color: var(--fg);
-    border: 1px solid var(--border); border-radius: 6px;
-    padding: 4px 8px; font-size: var(--content-size); font-family: var(--font-sans);
+  #settings .settings-nav-btn {
+    display: flex; align-items: center; gap: var(--space-3);
+    text-align: left; background: transparent; color: var(--fg);
+    border: none; border-radius: var(--radius-md);
+    padding: var(--space-2) var(--space-3);
+    font: inherit; font-size: var(--content-size); cursor: pointer;
   }
-  #settings .text-input:focus { outline: none; border-color: var(--primary); }
+  #settings .settings-nav-btn svg { flex: none; color: var(--muted); }
+  #settings .settings-nav-btn:hover { background: var(--surface-subtle-2); }
+  #settings .settings-nav-btn.active { background: var(--surface-2); font-weight: 500; }
+  #settings .settings-nav-btn.active svg, #settings .settings-nav-btn:hover svg { color: var(--fg); }
+  #settings .settings-nav-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  #settings .settings-nav-div, #settings .settings-nav-sep {
+    height: 1px; margin: var(--space-2) var(--space-3); background: var(--border); flex: none;
+  }
+  /* A divider with nothing visible after it (basic mode hides whole
+   * sections) would be a dead line. */
+  #settings .settings-nav-div:has(+ .adv-hidden + .adv-hidden + .adv-hidden) { display: none; }
+  #settings .settings-search {
+    display: flex; align-items: center; gap: var(--space-2);
+    background: var(--surface-subtle-2); border-radius: var(--radius-md);
+    padding: 0 var(--space-3); margin-bottom: var(--space-3); color: var(--muted);
+    border: 1px solid transparent; flex: none;
+  }
+  #settings .settings-search:focus-within { border-color: var(--primary); }
+  #settings .settings-search svg { flex: none; }
+  #settings .settings-search input {
+    flex: 1; min-width: 0; width: 100%; background: transparent; border: none; outline: none;
+    color: var(--fg); font: inherit; font-size: var(--content-size); padding: var(--space-2) 0;
+    appearance: none; -webkit-appearance: none;
+  }
+  #settings .settings-search input::placeholder { color: var(--muted); }
+  #settings .settings-search-empty { padding: var(--space-5) 0; }
+
+  /* ── Section headings ── */
+  #settings .group-label {
+    font: 600 calc(var(--content-size) + 2px)/1.3 var(--font-sans);
+    letter-spacing: 0; text-transform: none; color: var(--fg);
+    padding: var(--space-5) 0 var(--space-2);
+  }
+  /* A sub-heading inside a section: an agent-declared `group`
+   * (docs/LOCAL_MODE.md §1 — hermes' runtime_profile sits under "Runtime"
+   * inside Agent), or a section's own sub-part. Subordinate to the
+   * section heading: smaller and muted. */
+  #settings .agent-setting-group-heading, #settings .settings-subhead {
+    font: 600 var(--p-text-caption)/1.3 var(--font-sans);
+    letter-spacing: 0; text-transform: none;
+    color: var(--muted); padding: var(--space-5) 0 var(--space-1);
+  }
+
+  /* ── Settings rows ───────────────────────────────────────────────────
+   * .row = .row-text (label + muted .hint) | .row-control (ONE control at
+   * the right edge). Hairline between rows. The same rule for every
+   * section and for rows built at runtime (src/settings/row.ts). */
+  #settings .row {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-5); align-items: center;
+    padding: var(--space-3) 0; min-height: 56px;
+    border-top: 1px solid var(--row-rule, transparent);
+  }
+  /* The hairline goes BETWEEN rows: a row draws one only when a row that
+   * is on screen comes before it — so the first row under a heading has
+   * none even when the rows ahead of it are hidden by Advanced mode. */
+  body.settings-advanced #settings .row ~ .row,
+  body:not(.settings-advanced) #settings .row:not([data-advanced]) ~ .row { --row-rule: var(--border); }
+  #settings .group-label + .row,
+  #settings .agent-setting-group-heading + .row,
+  #settings .settings-subhead + .row { border-top-color: transparent; }
+  #settings .row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  #settings label { color: var(--fg); font-size: var(--content-size); font-weight: 500; }
+  #settings .hint { color: var(--muted); font-size: calc(var(--content-size) - 2px); line-height: 1.4; }
+  #settings .row-control {
+    display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3);
+    min-width: 0; max-width: 100%;
+  }
+  #settings .row-dash { color: var(--muted); }
+  /* The row's block below both columns (a log, a report). */
+  #settings .row-below { grid-column: 1 / -1; margin-top: var(--space-3); }
+  /* Multi-line editors (chip lists): the control drops under the label
+   * at full width instead of being squeezed into the control column. */
+  #settings .row-wide { grid-template-columns: minmax(0, 1fr); }
+  #settings .row-wide > .row-control {
+    justify-content: flex-start; flex-wrap: wrap; margin-top: var(--space-3);
+  }
+  #settings .row-wide > .row-control > input[type=text] { flex: 1 1 100%; width: 100%; }
+  /* A sub-list of rows under a heading row (push categories): indented,
+   * each still one label and one control. */
+  #settings .row-sublist { padding-left: var(--space-5); }
+  #settings .row-sublist > .row { min-height: 48px; }
+  #settings .row-sublist > .row:first-child { --row-rule: var(--border); }
+  /* A whole row toggles its checkbox (settings.ts), so it reads as one target. */
+  #settings .row:has(.row-control > input[type=checkbox]:not(:disabled)) { cursor: pointer; }
+  #settings .row:has(.row-control > input[type=checkbox]) label { cursor: inherit; }
+
+  /* ── Controls ── */
+  #settings select, #settings input[type=text], #settings input[type=number],
+  #settings input[type=time], #settings textarea {
+    background: var(--surface-subtle-2); color: var(--fg); border: 1px solid var(--border);
+    border-radius: var(--radius-md); padding: 6px var(--space-3);
+    font-size: var(--content-size); font-family: var(--font-sans); min-width: 0;
+  }
+  #settings select:focus, #settings input[type=text]:focus, #settings input[type=number]:focus,
+  #settings input[type=time]:focus, #settings textarea:focus { outline: none; border-color: var(--primary); }
+  #settings textarea { font-family: var(--font-mono); font-size: var(--p-text-caption); resize: vertical; }
+  #settings .row-control > select { max-width: 280px; }
+  #settings .row:not(.row-wide) > .row-control > input[type=text] { width: 240px; }
+  #settings .row-control > input[type=number] { width: 96px; text-align: right; }
   /* Hotkey-capture input — click to focus, press a key combo, the
      keydown handler in settings.ts formats and saves. Read-only so
      typing doesn't fight the capture. Visual cue: dashed border on
      focus to signal "we're listening for keys", solid otherwise. */
-  #settings .hotkey-input {
-    flex: 1; min-width: 200px; background: var(--bg); color: var(--fg);
-    border: 1px solid var(--border); border-radius: 6px;
-    padding: 4px 8px; font-size: var(--content-size);
-    font-family: var(--font-mono); cursor: pointer;
-    user-select: none;
+  #settings .hotkey-input { font-family: var(--font-mono); cursor: pointer; user-select: none; text-align: center; }
+  #settings .row:not(.row-wide) > .row-control > .hotkey-input { width: 200px; }
+  #settings .hotkey-input:focus { border-style: dashed; background: var(--surface-2); }
+  /* SLIDERS — one treatment everywhere: the range sits in the control
+   * column at a fixed width, its value readout to its right. Never the
+   * full row, never left-justified after the label. */
+  #settings input[type=range] { accent-color: var(--primary); margin: 0; }
+  #settings .row-control > input[type=range] { width: 200px; flex: none; }
+  #settings .val {
+    color: var(--muted); font-family: var(--font-mono); font-size: var(--p-text-caption);
+    min-width: 44px; text-align: right; font-variant-numeric: tabular-nums;
   }
-  #settings .hotkey-input:focus {
-    outline: none; border-style: dashed; border-color: var(--primary);
-    background: var(--surface-2);
-  }
-  #settings .row { display: flex; align-items: center; gap: 12px; padding: 7px 0; }
-  /* Agent-declared rows (src/agentSettings.ts renderRow): label | control on
-     a fixed grid so toggles, selects and value lines line up down the pane.
-     The description is help, not content: an ⓘ after the label carries it
-     as a tooltip; tapping the ⓘ (touch screens have no hover) reveals the
-     `.hint` line under the row. Slider rows add a narrow column for the
-     value readout (the range and readout are separate grid children). The
-     string-list row (chips + input) stays a wrapped flex row. */
-  #settings .row[data-agent-setting]:not(.row-wide) {
-    display: grid; grid-template-columns: 220px minmax(220px, 1fr);
-    column-gap: 16px; align-items: center;
-  }
-  #settings .row[data-agent-setting]:not(.row-wide):has(input[type=range]) {
-    grid-template-columns: 220px minmax(180px, 1fr) 3.5em;
-  }
-  #settings .row[data-agent-setting]:not(.row-wide) > label { min-width: 0; }
-  #settings .row[data-agent-setting]:not(.row-wide) > select,
-  #settings .row[data-agent-setting]:not(.row-wide) > input[type=text],
-  #settings .row[data-agent-setting]:not(.row-wide) > input[type=range] { width: 100%; justify-self: stretch; }
-  #settings .row[data-agent-setting]:not(.row-wide) > .agent-setting-value { min-width: 0; }
-  #settings .row[data-agent-setting]:not(.row-wide) > .val { text-align: right; font-family: var(--font-mono); }
-  #settings .row[data-agent-setting] > .hint { display: none; }
-  #settings .row[data-agent-setting].hint-open > .hint {
-    display: block; grid-column: 1 / -1; margin: 2px 0 4px; min-width: 0;
-  }
-  #settings .agent-hint-btn {
-    background: none; border: none; color: var(--muted); opacity: 0.6;
-    font-size: calc(var(--content-size) - 1px); line-height: 1; padding: 0 4px; margin-left: 2px;
-    cursor: help; vertical-align: middle;
-  }
-  #settings .agent-hint-btn:hover, #settings .row.hint-open .agent-hint-btn { opacity: 1; color: var(--primary); }
-  #settings .row[data-agent-setting]:not(.row-wide) > label { min-width: 0; }
-  #settings .row[data-agent-setting]:not(.row-wide) > select,
-  #settings .row[data-agent-setting]:not(.row-wide) > input[type=text],
-  #settings .row[data-agent-setting]:not(.row-wide) > input[type=range] { width: 100%; justify-self: stretch; }
-  #settings .row[data-agent-setting]:not(.row-wide) > .agent-setting-value { min-width: 0; }
-  #settings .row[data-agent-setting]:not(.row-wide) > .hint { margin: 0; min-width: 0; }
-  /* Platform-specific UI uses data-platform="cap|pwa|desktop|mobile"
-     attributes on individual elements. applyPlatformGates() in
-     main.ts removes non-matching elements from the DOM at boot
-     so they can't tab-focus, fire events, or be announced by
-     screen readers. No CSS gate here — declarative attributes
-     are the single source of truth. */
-  /* Plain buttons in Settings rows had no rule of their own and rendered
-     as the browser's grey default; they are the same quiet control as
-     the Tasks buttons. */
-  #settings .settings-btn {
-    appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center;
-    background: var(--surface-subtle-2); color: var(--fg); border: 1px solid var(--border);
-    border-radius: var(--radius-sm); padding: 5px var(--space-3); font: inherit; font-size: calc(var(--content-size) - 1px);
-    line-height: 1.3; cursor: pointer;
-  }
-  #settings .settings-btn:hover { border-color: var(--border-strong); }
-  #settings .settings-action-btn {
-    background: var(--bg); color: var(--fg); border: 1px solid var(--border);
-    border-radius: 8px; padding: 5px 12px; font-size: var(--content-size);
-    cursor: pointer;
-  }
-  #settings .settings-action-btn:hover { background: var(--surface); }
-  #settings .row:has(input[type=checkbox]) { cursor: pointer; }
-
-  /* Push categories — collapsible per-kind toggle grid.
-   * Lives inline below the trigger row in the Notifications group.
-   * One row per push kind, 2 columns on desktop, 1 column on mobile.
-   * Each cell is an emoji + label + checkbox lined up; full row is
-   * clickable. */
-  #settings .push-categories-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px 14px;
-    padding: 4px 0 8px 162px;  /* indent matches the label column */
-  }
-  @media (max-width: 699px) {
-    #settings .push-categories-grid {
-      grid-template-columns: 1fr;
-      padding-left: 0;  /* mobile: full-width, no left rail */
-    }
-  }
-  #settings .push-categories-grid .push-cat {
-    display: flex; align-items: center; gap: 8px;
-    font-size: var(--content-size); font-weight: 500; color: var(--fg);
-    cursor: pointer; padding: 6px 4px; min-width: 0;
-    border-radius: 6px;
-  }
-  #settings .push-categories-grid .push-cat:hover { background: var(--surface); }
-  #settings .push-categories-grid .push-cat .cat-emoji {
-    font-size: 1.05em; min-width: 1.2em; text-align: center;
-  }
-  #settings .push-categories-grid .push-cat input[type=checkbox] {
-    margin: 0; flex-shrink: 0;
-  }
-  /* Trigger button — chevron rotates when expanded. The button itself
-   * reuses .settings-btn styling (whichever existing rule paints it). */
-  #settings #set-push-categories-toggle .chevron {
-    display: inline-block;
-    margin-left: 6px;
-    transition: transform 0.12s ease;
-  }
-  #settings #set-push-categories-toggle[aria-expanded="true"] .chevron {
-    transform: rotate(180deg);
-  }
-  #settings label { color: var(--fg); min-width: 150px; font-size: var(--content-size); font-weight: 500; }
-  #settings select, #settings input[type=range], #settings input[type=text], #settings textarea {
-    background: var(--bg); color: var(--fg); border: 1px solid var(--border);
-    border-radius: 8px; padding: 5px 10px; font-size: var(--content-size); font-family: var(--font-sans);
-  }
-  #settings input[type=text], #settings textarea { flex: 1; min-width: 140px; }
-  #settings textarea { font-family: var(--font-mono); font-size: 13px; resize: vertical; }
-  #settings select:focus, #settings input[type=range]:focus, #settings input[type=text]:focus { outline: none; border-color: var(--primary); }
-  /* Wide rows — e.g. the keyterms input with a hint span underneath — stack
-     the hint below on its own row instead of trying to fit on the side. */
-  #settings .row-wide { flex-wrap: wrap; }
-  #settings .row-wide .hint {
-    /* Align with the row's left edge (= where the label and input start
-       once the row has wrapped). The 162px indent that used to be here
-       only made sense for an UN-wrapped layout where a left label column
-       took 150px + gap; in the actual wrapped layout it left the hint
-       hanging in space. */
-    flex-basis: 100%; margin-left: 0; margin-top: 4px;
-    font-family: var(--font-mono); font-size: 11px; color: var(--muted);
-  }
-  #settings input[type=range] { flex: 1; min-width: 140px; accent-color: var(--primary); }
   /* Range-slider thumb sized for finger hit-test on iOS. Native thumb is
    * ~16px which is too small to grab without precise tap; users end up
    * tapping the bar (jump-to-value) instead of grabbing+dragging. Bigger
@@ -1898,7 +1758,7 @@
     border-radius: 50%;
     background: var(--primary);
     border: 2px solid var(--surface);
-    box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+    box-shadow: 0 1px 3px var(--p-shadow);
     cursor: grab;
   }
   #settings input[type=range]::-webkit-slider-thumb:active,
@@ -1912,10 +1772,9 @@
     border-radius: 50%;
     background: var(--primary);
     border: 2px solid var(--surface);
-    box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+    box-shadow: 0 1px 3px var(--p-shadow);
     cursor: grab;
   }
-  #settings .val { color: var(--muted); font-family: var(--font-mono); font-size: 12px; min-width: 48px; }
   /* iOS-style toggle pill. The native checkbox is still there (so JS +
      keyboard + screen-reader all keep working) — we just repaint it
      as a 44x24 pill with a sliding thumb. Off = muted track, on =
@@ -1940,7 +1799,7 @@
     width: 18px; height: 18px;
     border-radius: 50%;
     background: #fff;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+    box-shadow: 0 1px 3px var(--p-shadow);
     transition: transform 0.2s cubic-bezier(.4,2,.6,1);
   }
   #settings input[type=checkbox]:checked {
@@ -1950,11 +1809,151 @@
   #settings input[type=checkbox]:checked::before {
     transform: translateX(20px);
   }
+  #settings input[type=checkbox]:disabled { opacity: 0.5; cursor: default; }
   #settings input[type=checkbox]:focus-visible {
     outline: 2px solid var(--primary);
     outline-offset: 2px;
   }
-  #settings .hint { color: var(--muted); font-size: calc(var(--content-size) - 2px); }
+  /* Platform-specific UI uses data-platform="cap|pwa|desktop|mobile"
+     attributes on individual elements. applyPlatformGates() in
+     main.ts removes non-matching elements from the DOM at boot
+     so they can't tab-focus, fire events, or be announced by
+     screen readers. No CSS gate here — declarative attributes
+     are the single source of truth. */
+  #settings .settings-btn {
+    appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center;
+    background: var(--surface-subtle-2); color: var(--fg); border: 1px solid var(--border);
+    border-radius: var(--radius-md); padding: 6px var(--space-3); font: inherit; font-size: calc(var(--content-size) - 1px);
+    line-height: 1.3; cursor: pointer; white-space: nowrap;
+  }
+  #settings .settings-btn:hover { border-color: var(--border-strong); }
+  #settings .settings-link { color: var(--accent); font-size: calc(var(--content-size) - 1px); }
+  /* Push categories roll-up button — chevron rotates when the list is open. */
+  #settings #set-push-categories-toggle .chevron {
+    display: inline-block; margin-left: 6px; transition: transform 0.12s ease;
+  }
+  #settings #set-push-categories-toggle[aria-expanded="true"] .chevron { transform: rotate(180deg); }
+  /* A read-only value (agent `readonly` rows): a fact, not a control. */
+  #settings .agent-setting-value {
+    color: var(--muted); font-size: calc(var(--content-size) - 1px);
+    text-align: right; max-width: 380px; min-width: 0; overflow-wrap: anywhere; user-select: text;
+  }
+  #settings .settings-diagnostics {
+    font-family: var(--font-mono); font-size: 11px; max-height: 180px; overflow-y: auto;
+    white-space: pre-wrap; margin-bottom: 0; color: var(--muted);
+    background: var(--surface-subtle); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3);
+  }
+
+  /* ── Search (src/settings/search.ts) ── */
+  #settings.searching .settings-shell .settings-group:not(.search-empty):not(.adv-hidden) { display: block !important; }
+  #settings.searching .settings-group.search-empty,
+  #settings.searching .search-miss { display: none !important; }
+  #settings.searching .row { border-top-color: transparent; }
+  #settings.searching .row:not(.search-miss) ~ .row:not(.search-miss) { border-top-color: var(--border); }
+  #settings.searching .row-sublist[hidden]:has(.row:not(.search-miss)) { display: block; }
+  #settings.searching .settings-nav-btn.active { background: transparent; font-weight: 400; }
+  #settings.searching .settings-advanced-hint { display: none; }
+
+  /* ── Phone: bottom sheet, sections stacked and foldable ──────────────
+   * Bottom-sheet shape (Claude-app style) — anchors to the bottom edge,
+   * slides up on open, swipe-down-to-dismiss on the drag handle. */
+  @media (max-width: 699px) {
+    #settings { padding: 0; align-items: flex-end; justify-content: stretch; }
+    .settings-inner {
+      padding: 14px 16px 14px;
+      max-width: 100%;
+      width: 100%;
+      max-height: 92vh;
+      overflow-y: auto; overflow-x: hidden;
+      border-radius: 16px 16px 0 0;
+      /* Slide-up animation. The .on class on the parent flips the
+       * transform from offscreen → onscreen. Cubic-bezier mirrors the
+       * iOS sheet timing curve. JS-driven swipe overrides this
+       * inline; transition is restored on touchend. */
+      transform: translateY(100%);
+      transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+    }
+    #settings.on .settings-inner { transform: translateY(0); }
+    /* Drag handle bar at the top — telegraphs the swipe gesture and
+     * doubles as the touch target the swipe handler listens on. */
+    .settings-handle {
+      width: 36px; height: 4px; border-radius: 2px;
+      background: var(--border-strong, var(--border));
+      /* Visual bar stays 36×4px; the actual hit area is much larger
+       * so the swipe-down-to-close gesture is discoverable without
+       * having to land precisely on the bar. background-clip: content-box
+       * confines the background paint to the original 36×4 size. The
+       * negative margin claws the visual layout back so the panel
+       * spacing is unchanged.
+       *
+       * Was 8px 24px (~52×20px hit) — too small; users were reaching
+       * for the X button instead. Now ~80% of viewport-width × ~44px. */
+      padding: 20px 40vw; box-sizing: content-box;
+      margin: -16px auto -6px;
+      background-clip: content-box;
+      cursor: grab;
+      touch-action: none; /* the swipe handler manages this gesture */
+    }
+    /* Pinned header: title + × stay reachable however far the sheet is
+     * scrolled. Negative margins + matching padding let it cover the
+     * scroller's own top padding so content never peeks above it. */
+    #settings .settings-header {
+      position: sticky; top: -14px; margin: -14px -16px 0; padding: 14px 16px 1px;
+      border-bottom: 1px solid var(--border);
+    }
+    #settings .settings-header .settings-title { margin-bottom: 10px; font-size: var(--p-text-title); }
+    /* Keep the X upper-right; nudge closer to the corner since the
+     * drag handle occupies the visual top-center. */
+    #settings .info-close { top: 6px; right: 6px; }
+    /* No nav column: its buttons and dividers go, search stays on top of
+     * the stack and Advanced mode becomes the footer row. All groups are
+     * visible (override the desktop [hidden]). */
+    #settings .settings-shell { display: flex; flex-direction: column; }
+    #settings .settings-nav { display: contents; }
+    #settings .settings-nav .settings-nav-btn,
+    #settings .settings-nav .settings-nav-div,
+    #settings .settings-nav .settings-nav-sep { display: none; }
+    #settings .settings-search { order: -1; margin: var(--space-3) 0 0; }
+    #settings .settings-shell .settings-group[hidden] { display: block !important; }
+    #settings .settings-shell .settings-group { border-bottom: 1px solid var(--border); }
+    /* Foldable sections (field 2026-10-12: "massive and tough to
+     * browse"). The section label is the toggle; folded = label only.
+     * Fold state persists per section (settings.ts). */
+    #settings .settings-group > .group-label {
+      cursor: pointer; display: flex; align-items: center; gap: 8px;
+      padding: 14px 0; min-height: 48px; box-sizing: border-box;
+      font-size: var(--content-size);
+      -webkit-tap-highlight-color: transparent;
+    }
+    #settings .settings-group > .group-label::after {
+      content: ''; margin-left: auto; width: 7px; height: 7px;
+      border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+      transform: rotate(45deg); transition: transform 0.15s ease;
+      margin-right: 4px; color: var(--muted);
+    }
+    #settings .settings-group.folded > .group-label::after { transform: rotate(-45deg); }
+    /* Search unfolds whatever it finds. */
+    #settings:not(.searching) .settings-group.folded > :not(.group-label) { display: none !important; }
+    #settings .settings-group:not(.folded) { padding-bottom: var(--space-3); }
+    /* Rows: a small control (toggle, short select, button) stays at the
+     * right edge; a wide one (slider, text, a value line) stacks under
+     * its label at full width. */
+    #settings .row { column-gap: var(--space-3); }
+    #settings .row:has(> .row-control > input[type=range]),
+    #settings .row:has(> .row-control > input[type=text]),
+    #settings .row:has(> .row-control > input[type=time]),
+    #settings .row:has(> .row-control > .agent-setting-value) { grid-template-columns: minmax(0, 1fr); }
+    #settings .row:has(> .row-control > input[type=range]) > .row-control,
+    #settings .row:has(> .row-control > input[type=text]) > .row-control,
+    #settings .row:has(> .row-control > input[type=time]) > .row-control,
+    #settings .row:has(> .row-control > .agent-setting-value) > .row-control { justify-content: flex-start; margin-top: var(--space-2); }
+    #settings .row-control > input[type=range] { width: auto; flex: 1; min-width: 0; }
+    #settings .row > .row-control > input[type=text],
+    #settings .row:not(.row-wide) > .row-control > input[type=text] { width: 100%; flex: 1; }
+    #settings .row-control > select { max-width: 46vw; }
+    #settings .agent-setting-value { text-align: left; max-width: 100%; }
+    #settings .row-sublist { padding-left: var(--space-4); }
+  }
 
   /* Keyterms chip input — single-line entry + flex-wrap chip list. One
    * chip per term; Enter/comma commits the input; × removes. Persists
@@ -1962,8 +1961,9 @@
    * as before, just a different UI over it). */
   .keyterms-chips {
     display: flex; flex-wrap: wrap; gap: 6px;
-    width: 100%; margin-bottom: 6px;
+    width: 100%;
   }
+  .keyterms-chips:empty { display: none; }
   .kt-chip {
     display: inline-flex; align-items: center; gap: 4px;
     padding: 3px 4px 3px 8px; border-radius: 12px;
@@ -1976,7 +1976,6 @@
     padding: 0 4px; border-radius: 50%;
   }
   .kt-chip-x:hover { background: var(--surface-2); color: var(--fg); }
-  #set-stt-keyterms { flex: 1; min-width: 160px; }
 
   /* ── Transcript ── */
   .transcript {
@@ -6671,11 +6670,34 @@ body.doc-fullscreen-open { overflow: hidden; }
 .int-setup-body code { font-family: var(--font-mono); font-size: calc(var(--content-size) - 2px); }
 .int-custom-note .hint code { font-family: var(--font-mono); font-size: calc(var(--content-size) - 3px); }
 a.cron-btn { text-decoration: none; display: inline-flex; align-items: center; }
-.int-summary-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.int-summary-row:empty, .int-summary-row .hint:empty { display: none; }
-.int-summary-row:has(.int-add-btn) { display: flex; }
-.int-add-status-row .hint:empty { display: none; }
-.int-add-status-row:has(.hint:empty) { display: none; }
+/* Notes and placeholders that sit among rows but are not settings. */
+#settings .row.row-note { display: block; border-top: none; min-height: 0; padding: var(--space-2) 0; }
+#settings .row.row-note:has(.hint:empty) { display: none; }
+#settings .int-summary-row { border-top: none; min-height: 0; padding-top: 0; }
+#settings .int-summary-row:not(:has(.hint:not(:empty))):not(:has(.int-add-btn)) { display: none; }
+body:not(.settings-advanced) #settings .int-summary-row:has(.hint:empty) { display: none; }
+/* Status items as rows (2026-12-14): name, state and facts on the left,
+   the item's actions at the right edge, a hairline between items; the
+   report and setup notes open underneath at full width. Settings only —
+   the Tasks pages keep the card. */
+#settings .cron-jobs:has(> .health-check) { gap: 0; }
+#settings .health-check {
+  background: transparent; border: 0; border-top: 1px solid var(--border); border-radius: 0;
+  padding: var(--space-3) 0; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-5); row-gap: 2px; align-items: center;
+}
+#settings .health-check:first-child { border-top-color: transparent; }
+#settings .health-check > * { grid-column: 1 / -1; min-width: 0; }
+#settings .health-check > .cron-job-head { grid-column: 1; justify-content: flex-start; }
+#settings .health-check > .cron-job-meta, #settings .health-check > .int-desc { grid-column: 1; font-family: var(--font-sans); }
+#settings .health-check > .cron-job-controls {
+  grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2);
+}
+#settings .health-check > .health-report, #settings .health-check > .cron-job-notice { margin-top: var(--space-2); }
+#settings .health-check .cron-job-title { font-weight: 500; }
+@media (max-width: 699px) {
+  #settings .health-check > .cron-job-controls { grid-column: 1 / -1; grid-row: auto; justify-content: flex-start; margin-top: var(--space-2); }
+}
 .cron-job-busy-soft .cron-job-controls { opacity: .6; }
 .int-flow { display: flex; align-items: center; gap: 10px; }
 .int-flow-cancel { margin-left: auto; }
@@ -6701,16 +6723,6 @@ a.cron-btn { text-decoration: none; display: inline-flex; align-items: center; }
 @media (max-width: 640px) {
   .cron-job-controls { grid-template-columns: 1fr; }
   .cron-btn-danger { margin-left: 0; }
-}
-
-/* Merged "Voice" tab: the three groups stack, so their labels come back as
-   sub-headings (the desktop shell hides group labels elsewhere). Desktop
-   only — on phones every label is a fold toggle and must look like one. */
-@media (min-width: 700px) {
-  #settings .settings-shell .settings-group[data-nav-target] .group-label {
-    display: block; font-size: var(--p-text-caption); color: var(--muted);
-    text-transform: none; letter-spacing: 0; margin: 4px 0 2px;
-  }
 }
 
 /* Playback audit badge (2026-10-11): a play bar that started without a tap
@@ -6903,14 +6915,13 @@ a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cu
 .storage-table .storage-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .storage-cat-name { font-weight: 600; }
 .storage-actions { text-align: right; white-space: nowrap; }
-.storage-policy { display: flex; flex-direction: column; gap: 8px; }
-.storage-policy-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-.storage-policy-label { min-width: 190px; }
-.storage-policy-row input[type="number"] { width: 92px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--fg); font: inherit; }
+#settings .storage-table th:first-child, #settings .storage-table td:first-child { padding-left: 0; }
+#settings .storage-table th:last-child, #settings .storage-table td:last-child { padding-right: 0; }
+.storage-policy { display: flex; flex-direction: column; }
+.storage-policy .cron-job-controls { margin-top: var(--space-3); }
 .storage-policy-unit { color: var(--muted); }
 @media (max-width: 699px) {
   .storage-table th:nth-child(3), .storage-table td:nth-child(3) { display: none; }
-  .storage-policy-label { min-width: 0; flex-basis: 100%; }
 }
 /* Attachment swept by the storage policy: the chip stays, greyed. */
 .pdf-chip.purged { opacity: 0.55; cursor: default; text-decoration: line-through; }
@@ -6923,25 +6934,24 @@ a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cu
 
 /* ── Settings › Advanced mode (src/settings.ts; 2026-10-26) ── */
 #settings .settings-advanced {
-  display: flex; align-items: center; gap: 8px;
-  margin-top: auto; padding: 10px 12px 4px;
-  font-size: 12px; color: var(--muted); cursor: pointer; user-select: none;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex: none;
+  margin-top: auto; padding: var(--space-3) var(--space-3) 0; border-top: 1px solid var(--border);
+  font-size: calc(var(--content-size) - 1px); font-weight: 400; color: var(--muted); cursor: pointer; user-select: none;
 }
 #settings .settings-advanced input { margin: 0; }
-body.settings-advanced #settings .settings-advanced { color: var(--primary); }
+/* Room above the foot when the list reaches it (Advanced on, short window). */
+#settings .settings-nav-btn[data-target="memory-files"] { margin-bottom: var(--space-3); }
+body.settings-advanced #settings .settings-advanced { color: var(--fg); }
 #settings .adv-hidden { display: none !important; }
 /* Rows that only make sense with a keyboard (hotkeys) do not exist at phone width. */
-@media (max-width: 699px) { #settings [data-desktop-only] { display: none !important; } }
+@media (max-width: 699px) { #settings [data-desktop-only], .sb-menu [data-desktop-only] { display: none !important; } }
 body:not(.settings-advanced) #settings .settings-nav-sep[data-advanced] { display: none; }
 #settings .settings-shell .settings-group.adv-hidden { display: none !important; }
 body:not(.settings-advanced) #settings .settings-group [data-advanced] { display: none !important; }
-#settings .settings-advanced-hint { margin: 6px 0 2px; font-size: 11px; opacity: 0.8; }
+#settings .settings-advanced-hint { padding: var(--space-3) 0 0; border-top: 1px solid var(--border); margin-top: var(--space-2); }
 @media (max-width: 699px) {
-  /* The nav column is hidden on phones; keep the toggle as a footer row. */
-  #settings .settings-nav { display: flex; }
-  #settings .settings-nav .settings-nav-btn { display: none; }
-  #settings .settings-shell { display: flex; flex-direction: column; }
-  #settings .settings-nav { order: 99; padding-top: 6px; border-top: 1px solid var(--border); }
+  /* No nav column on a phone: the toggle is the sheet's footer row. */
+  #settings .settings-advanced { order: 99; padding: var(--space-3) 0 0; border-top: none; }
 }
 
 
@@ -6949,11 +6959,9 @@ body:not(.settings-advanced) #settings .settings-group [data-advanced] { display
    One look for the four sections that show what the agent does and knows:
    titled groups of rows on the quiet card surface, a list that opens to a
    page with a back button. Same card language as the Health cards above. */
-#settings .settings-nav-sep { height: 1px; margin: 8px 12px; background: var(--border); }
-@media (max-width: 699px) { #settings .settings-nav-sep { display: none; } }
 #settings .settings-group.ins { min-width: 0; }
 /* The phone sheet's pinned header would cover the top of a section scrolled into view. */
-@media (max-width: 699px) { #settings .settings-group.ins { scroll-margin-top: 84px; } }
+@media (max-width: 699px) { #settings .settings-group { scroll-margin-top: 84px; } }
 .ins-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 12px; }
 .ins-chip {
   appearance: none; -webkit-appearance: none; flex: none; display: inline-flex; align-items: center; gap: 6px;

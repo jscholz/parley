@@ -16,7 +16,7 @@
 // otherwise-advanced section (here: "Voice phrases") brings that section
 // back in basic mode.
 
-import { waitForReady, assert } from './lib.mjs';
+import { waitForReady, openSettingsPanel, assert } from './lib.mjs';
 
 export const NAME = 'settings-advanced-mode';
 export const DESCRIPTION = 'Settings hides advanced sections/rows (incl. agent rows flagged advanced) until the bottom-left Advanced mode toggle is on; the choice persists';
@@ -68,7 +68,7 @@ const probe = (page) => page.evaluate(() => {
 
 export default async function run({ page, log, mock }) {
   await waitForReady(page);
-  await page.click('#sb-settings');
+  await openSettingsPanel(page);
   await page.waitForFunction(() => document.getElementById('settings')?.classList.contains('on'), null, { timeout: 4000 });
   await page.waitForFunction(() => document.querySelector('#settings [data-agent-setting="memory_enabled"], #settings [data-agent-setting="model"]'), null, { timeout: 5000 }).catch(() => {});
   await page.click('.settings-nav-btn[data-target="display"]');
@@ -121,7 +121,7 @@ export default async function run({ page, log, mock }) {
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await waitForReady(page);
-  await page.click('#sb-settings');
+  await openSettingsPanel(page);
   await page.waitForFunction(() => document.getElementById('settings')?.classList.contains('on'), null, { timeout: 4000 });
   const after = await probe(page);
   assert(after.advanced && after.toggleChecked === true && after.navHotkeys, `advanced mode persists across reload: ${JSON.stringify(after)}`);
@@ -134,7 +134,7 @@ export default async function run({ page, log, mock }) {
   await page.evaluate(() => { localStorage.setItem('parley.settings.advanced', '0'); });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await waitForReady(page);
-  await page.click('#sb-settings');
+  await openSettingsPanel(page);
   await page.waitForFunction(() => document.getElementById('settings')?.classList.contains('on'), null, { timeout: 4000 });
   await page.waitForSelector('#settings [data-agent-setting="fork_phrase"]', { state: 'attached', timeout: 5000 });
   await page.click('.settings-nav-btn[data-target="voice"]');

@@ -2,6 +2,7 @@
  * @fileoverview Settings — persist, hydrate, apply. One source of truth.
  */
 
+import { applySearch } from './settings/search.ts';
 import * as backend from './backend.ts';
 import * as agentSettings from './agentSettings.ts';
 import * as tasksSettings from './tasksSettings.ts';
@@ -1529,7 +1530,8 @@ export function hydrate(handlers: {
     });
   }
 
-  // Settings panel toggle — button moved into the sidebar bottom (#sb-settings).
+  // Settings panel toggle — #sb-settings, an item of the sidebar footer menu
+  // (src/sidebarMenu.ts; it was a footer button until 2026-12-14).
   // Panel is a modal overlay (same shape as #info-panel); close via X button,
   // Esc key, or backdrop click.
   const btnSet = $any('sb-settings');
@@ -1717,6 +1719,29 @@ export function hydrate(handlers: {
   });
   // Agent rows render asynchronously; re-apply when they land.
   window.addEventListener('agent-schema-loaded', applyAdvanced);
+  // ── Search (src/settings/search.ts): a client-side filter over the
+  // rendered rows. Re-applied when rows change under it (agent schema
+  // landing, Advanced mode flipping); cleared by picking a section.
+  const searchInput = panel?.querySelector<HTMLInputElement>('#settings-search') ?? null;
+  const searchEmpty = panel?.querySelector<HTMLElement>('#settings-search-empty') ?? null;
+  const runSearch = () => {
+    if (!panel || !searchInput) return;
+    const q = searchInput.value;
+    const shown = applySearch(panel, q, readAdvanced());
+    if (searchEmpty) searchEmpty.hidden = !(q.trim() && shown === 0);
+  };
+  const clearSearch = () => {
+    if (!searchInput || !searchInput.value) return;
+    searchInput.value = '';
+    runSearch();
+  };
+  searchInput?.addEventListener('input', runSearch);
+  // Esc in a non-empty search clears it instead of closing the panel.
+  searchInput?.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && searchInput.value) { e.stopPropagation(); clearSearch(); }
+  });
+  window.addEventListener('agent-schema-loaded', runSearch);
+  advToggle?.addEventListener('change', runSearch);
   // Section ids that moved under another nav button keep working as deep
   // links: Health became the "System checks" group of Integrations (2026-10-26).
   // Cron became Tasks (2026-12-14); `/cron` and old deep links still land there.
@@ -1730,12 +1755,17 @@ export function hydrate(handlers: {
       try { localStorage.setItem(ADV_KEY, '1'); } catch { /* private mode */ }
       applyAdvanced();
     }
+    clearSearch();
     for (const btn of navBtns) {
-      btn.classList.toggle('active', btn.dataset.target === target);
+      const on = btn.dataset.target === target;
+      btn.classList.toggle('active', on);
+      if (on) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
     }
     for (const group of groups) {
       group.hidden = navTargetOf(group) !== target;
     }
+    // Desktop: the content pane scrolls on its own; a new section starts at its top.
+    if (!isPhone()) { const pane = panel?.querySelector<HTMLElement>('.settings-content'); if (pane) pane.scrollTop = 0; }
     // Phone: all groups are stacked, so "go to section" means unfold it
     // and bring it into view (/cron opens Settings → Cron).
     if (isPhone()) {
