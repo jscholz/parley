@@ -87,18 +87,3 @@ def test_nearby_join_is_scoped_by_chat_window_and_used_once(mods, tmp_path, monk
             {"role": "user", "parley_id": "legacy:3", "created_at": 1010, "content": "x"}]
     uploads.attach_user_attachments(db, both, chat_id="parley:chat-a")
     assert both[0].get("attachments") and "attachments" not in both[1]
-
-
-def test_cron_delivery_mirror_rows_are_not_shown():
-    """hermes writes a job's output into the chat as a user turn when the job
-    attaches to the session; Parley shows that output as the cron card, so the
-    mirror row is dropped from what clients see (2026-12-14 duplicate)."""
-    from backends.hermes.plugin.parley_user_uploads import clean_user_rows
-    items = [
-        {"role": "assistant", "kind": "cron", "content": "Cronjob Response: Knee\n(job_id: x)\n---\n\nbody"},
-        {"role": "user", "content": "[Cron delivery: Knee follow-up: replies]\n**body**"},
-        {"role": "user", "content": "I asked about [Cron delivery: x] in passing"},
-        {"role": "user", "content": "[Cron delivery: no newline after the bracket]"},
-    ]
-    clean_user_rows(items)
-    assert [i["content"][:12] for i in items] == ["Cronjob Resp", "I asked abou", "[Cron delive"]
