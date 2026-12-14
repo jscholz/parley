@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		AA0000000000000000000001 /* MarkdownUI in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000002 /* MarkdownUI */; };
+		AA0000000000000000000021 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000022 /* WebRTC */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +29,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000000000000000000001 /* MarkdownUI in Frameworks */,
+				AA0000000000000000000021 /* WebRTC in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -71,6 +73,7 @@
 			name = ParleyNative;
 			packageProductDependencies = (
 				AA0000000000000000000002 /* MarkdownUI */,
+				AA0000000000000000000022 /* WebRTC */,
 			);
 			productName = ParleyNative;
 			productReference = AA0000000000000000000004 /* ParleyNative.app */;
@@ -102,6 +105,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				AA0000000000000000000003 /* XCRemoteSwiftPackageReference "swift-markdown-ui" */,
+				AA0000000000000000000023 /* XCRemoteSwiftPackageReference "WebRTC" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AA0000000000000000000008 /* Products */;
@@ -263,6 +267,14 @@
 				minimumVersion = 2.4.1;
 			};
 		};
+		AA0000000000000000000023 /* XCRemoteSwiftPackageReference "WebRTC" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/stasel/WebRTC";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 159.0.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -270,6 +282,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = AA0000000000000000000003 /* XCRemoteSwiftPackageReference "swift-markdown-ui" */;
 			productName = MarkdownUI;
+		};
+		AA0000000000000000000022 /* WebRTC */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA0000000000000000000023 /* XCRemoteSwiftPackageReference "WebRTC" */;
+			productName = WebRTC;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -7,6 +7,7 @@ import SwiftUI
 final class AudioServices {
     let dictation = Dictation()
     let player = ReplyPlayer()
+    let call = CallSession()
     /// The reading voice and the vocabulary hints, from the synced settings.
     private(set) var voice = "aura-2-thalia-en"
     private(set) var keyterms: [String] = []

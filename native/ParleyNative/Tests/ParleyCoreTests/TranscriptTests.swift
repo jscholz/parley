@@ -653,3 +653,67 @@ final class DocsAndAttentionTests: XCTestCase {
         XCTAssertEqual(done.created.timeIntervalSince1970, 1_765_600_000, accuracy: 1)
     }
 }
+
+final class CallLogicTests: XCTestCase {
+    private func event(_ json: String) -> CallEvent { CallEvent.parse(Data(json.utf8)) }
+
+    func testBridgeMessagesAreRead() {
+        XCTAssertEqual(event(#"{"type":"transcript","text":"hello there","is_final":false,"role":"user"}"#), .userTranscript(text: "hello there", final: false))
+        XCTAssertEqual(event(#"{"type":"transcript","text":"","is_final":true,"role":"user"}"#), .userTranscript(text: "", final: true))
+        XCTAssertEqual(event(#"{"type":"transcript","text":"Sure.","is_final":false,"role":"assistant"}"#), .assistantSpeaking)
+        XCTAssertEqual(event(#"{"type":"transcript","text":"","is_final":true,"role":"assistant"}"#), .assistantDone)
+        XCTAssertEqual(event(#"{"type":"listening"}"#), .listening)
+        XCTAssertEqual(event(#"{"type":"tts-playing","active":true}"#), .ttsPlaying(true))
+        XCTAssertEqual(event(#"{"type":"speech-active","active":true}"#), .speechActive(true))
+        XCTAssertEqual(event(#"{"type":"barge-vad","available":true}"#), .bargeVAD(available: true))
+        XCTAssertEqual(event(#"{"type":"link-quality","state":"degraded","stalled_s":4}"#), .linkQuality(degraded: true))
+        XCTAssertEqual(event(#"{"type":"link-quality","state":"ok"}"#), .linkQuality(degraded: false))
+        XCTAssertEqual(event(#"{"type":"something-new"}"#), .unknown)
+        XCTAssertEqual(event("not json"), .unknown)
+    }
+
+    func testDispatchCarriesTheTextAndAnID() throws {
+        let object = try JSONSerialization.jsonObject(with: CallCommand.dispatch("turn the lights off", messageID: "umsg_1_a")) as? [String: String]
+        XCTAssertEqual(object, ["type": "dispatch", "text": "turn the lights off", "user_message_id": "umsg_1_a"])
+    }
+
+    func testTheSendWordEndsTheTurnAndIsRemoved() {
+        let now = Date()
+        var turn = CallTurn()
+        turn.hear("remind me to call", final: false, now: now)
+        XCTAssertEqual(turn.shown, "remind me to call")
+        XCTAssertNil(turn.endingWith(sendWord: "over"), "nothing final yet")
+        turn.hear("Remind me to call Sam", final: true, now: now)
+        turn.hear("", final: true, now: now)     // the transcriber's end-of-utterance marker
+        XCTAssertNil(turn.endingWith(sendWord: "over"))
+        turn.hear("at five. Over.", final: true, now: now)
+        XCTAssertEqual(turn.endingWith(sendWord: "over"), "Remind me to call Sam at five.")
+        XCTAssertEqual(turn.endingWith(sendWord: "OVER"), "Remind me to call Sam at five.")
+        XCTAssertNil(turn.endingWith(sendWord: ""), "no send word set")
+        // "over" inside a sentence, or as part of a word, does not end the turn.
+        var other = CallTurn()
+        other.hear("go over the plan with Rover", final: true, now: now)
+        XCTAssertNil(other.endingWith(sendWord: "over"))
+        // Still speaking after saying it: not the end.
+        turn.hear("and also", final: false, now: now)
+        XCTAssertNil(turn.endingWith(sendWord: "over"))
+        // The word alone sends nothing useful.
+        var bare = CallTurn()
+        bare.hear("Over.", final: true, now: now)
+        XCTAssertEqual(bare.endingWith(sendWord: "over"), "")
+    }
+
+    func testSilenceEndsTheTurnOnlyAfterSomethingWasSaid() {
+        let start = Date()
+        var turn = CallTurn()
+        XCTAssertNil(turn.afterSilence(of: 3, now: start.addingTimeInterval(60)), "silence before any speech sends nothing")
+        turn.hear("what's the weather", final: true, now: start)
+        XCTAssertNil(turn.afterSilence(of: 3, now: start.addingTimeInterval(2)))
+        XCTAssertEqual(turn.afterSilence(of: 3, now: start.addingTimeInterval(3.1)), "what's the weather")
+        XCTAssertNil(turn.afterSilence(of: 0, now: start.addingTimeInterval(600)), "0 = never send on silence")
+        turn.hear("in", final: false, now: start.addingTimeInterval(3))
+        XCTAssertNil(turn.afterSilence(of: 3, now: start.addingTimeInterval(7)), "a phrase is still open")
+        turn.clear()
+        XCTAssertTrue(turn.isEmpty)
+    }
+}
