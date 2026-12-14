@@ -27,6 +27,9 @@ final class CallSession {
     private(set) var error: String?
     private(set) var sendWord = "over"
     private(set) var silence: Double = 30
+    /// After the send word, wait this long before sending; carrying on speaking cancels it.
+    private var sendDelay: Double = 0
+    private var sendAt: Date?
 
     var isActive: Bool { phase != .idle }
 
@@ -78,6 +81,7 @@ final class CallSession {
         let settings = await api.callSettings()
         sendWord = settings.sendWord
         silence = settings.silence
+        sendDelay = settings.sendDelay
         UIApplication.shared.isIdleTimerDisabled = true
         await connect()
         startTicker()
@@ -268,7 +272,9 @@ final class CallSession {
             turn.hear(text, final: final, now: now)
             heard = turn.shown
             if phase == .thinking && !text.isEmpty { phase = .listening }
-            if final, let body = turn.endingWith(sendWord: sendWord) { dispatch(body) }
+            if final, let body = turn.endingWith(sendWord: sendWord) {
+                if sendDelay > 0 { sendAt = now.addingTimeInterval(sendDelay) } else { dispatch(body) }
+            }
         case .assistantSpeaking:
             phase = .speaking
         case .assistantDone:
@@ -298,6 +304,7 @@ final class CallSession {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         turn.clear()
         heard = ""
+        sendAt = nil
         guard !body.isEmpty, let channel, channel.readyState == .open else { return }
         channel.sendData(RTCDataBuffer(data: CallCommand.dispatch(body, messageID: TranscriptStore.mintMessageID()), isBinary: false))
         phase = .thinking
@@ -333,6 +340,11 @@ final class CallSession {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self, self.phase != .idle else { return }
                 let now = Date()
+                if let due = self.sendAt, now >= due {
+                    self.sendAt = nil
+                    // Still ends with the send word, and nothing more is being said: send it.
+                    if let body = self.turn.endingWith(sendWord: self.sendWord) { self.dispatch(body) }
+                }
                 if !self.ttsPlaying, let body = self.turn.afterSilence(of: self.silence, now: now) { self.dispatch(body) }
                 if self.silenced, now.timeIntervalSince(self.lastBarge) > 3 { self.restoreVolume() }
                 // The bridge drops a call ten minutes after the last candidate it was sent, however busy the call

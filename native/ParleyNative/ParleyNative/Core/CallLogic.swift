@@ -94,13 +94,15 @@ struct CallTurn: Equatable {
 }
 
 extension ParleyAPI {
-    /// The synced settings a call uses: the send word and how long a silence ends the turn.
-    func callSettings() async -> (sendWord: String, silence: Double) {
+    /// The synced settings a call uses: the send word, how long a silence ends the turn, and how long to wait after
+    /// the send word in case the user carries on speaking.
+    func callSettings() async -> (sendWord: String, silence: Double, sendDelay: Double) {
         let (data, status) = await raw("GET", "prefs")
         guard (200..<300).contains(status),
-              let settings = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["settings"] as? [String: Any] else { return ("over", 30) }
+              let settings = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["settings"] as? [String: Any] else { return ("over", 30, 0) }
         let word = (settings["commitPhrase"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "over"
         let silence = (settings["silenceSec"] as? Double) ?? (settings["silenceSec"] as? String).flatMap(Double.init) ?? 30
-        return (word, silence)
+        let delay = (settings["commitDelaySec"] as? Double) ?? (settings["commitDelaySec"] as? String).flatMap(Double.init) ?? 0
+        return (word, silence, delay)
     }
 }
