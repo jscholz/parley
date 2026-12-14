@@ -29,6 +29,7 @@
 // Drawer / UX / persistence tests don't care about LLM behavior and
 // run fine against the mock — orders of magnitude faster.
 
+import { createHash } from 'node:crypto';
 import * as http from 'node:http';
 
 /** @typedef {{
@@ -1487,6 +1488,72 @@ export async function installMockBackend(page) {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(job) });
   });
 
+  // /api/parley/usage, /skills, /skills/file, /memory — Settings › Usage,
+  // Skills and Memory. All null (404, "not supported") until a scenario
+  // configures them: setUsage(fn(days) → report), setSkills([...]),
+  // setAgentFiles({'memory:<id>'|'skill:<name>': {content, editable?, …}}).
+  // A save is compare-and-swap on the sha256 of the content, like the agent's.
+  let usageFor = null;                   // null | (days) => UsageReport
+  const usageRequests = [];              // every `days` asked for, in order
+  let skills = null;                     // null | Skill[]
+  let agentFiles = null;                 // null | Map<key, file>
+  const agentFileWrites = [];            // { key, body, status }
+  const fileHash = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
+  const fileView = (key, f) => {
+    const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+    return {
+      object: 'agent_file', kind, id, name: kind === 'memory' ? (f.name || `${id.toUpperCase()}.md`) : id, file: 'SKILL.md',
+      label: f.label, description: f.description, source: f.source || (kind === 'skill' ? 'user' : undefined),
+      editable: f.editable !== false, read_only_reason: f.editable === false ? (f.read_only_reason || 'Ships with hermes and is replaced on update.') : null,
+      content: f.content, hash: fileHash(f.content), size: f.content.length, path: f.path || `~/.hermes/${kind}/${id}`,
+      modified_at: f.modified_at ?? 1797000000, char_count: f.content.length, char_limit: kind === 'memory' ? (f.char_limit ?? 2200) : undefined,
+      exists: true, max_bytes: 262144,
+    };
+  };
+  const jsonReply = (route, status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route(/.*\/api\/parley\/usage(?:\?.*)?$/, async (route) => {
+    if (usageFor === null) return jsonReply(route, 404, { error: { message: 'agent does not implement /v1/usage' } });
+    const days = Number(new URL(route.request().url()).searchParams.get('days') || '30');
+    usageRequests.push(days);
+    return jsonReply(route, 200, usageFor(days));
+  });
+  await page.route(/.*\/api\/parley\/(?:skills|memory)(?:[/?].*)?$/, async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    const path = url.pathname.replace(/^.*\/api\/parley/, '');
+    if (path === '/skills') {
+      if (skills === null) return jsonReply(route, 404, { error: { message: 'agent does not implement /v1/skills' } });
+      return jsonReply(route, 200, { object: 'list', data: skills });
+    }
+    if (agentFiles === null) return jsonReply(route, 404, { error: { message: 'agent has no such files' } });
+    if (path === '/memory') {
+      const data = [...agentFiles].filter(([k]) => k.startsWith('memory:')).map(([k, f]) => {
+        const { content, hash, ...row } = fileView(k, f);
+        return row;
+      });
+      return jsonReply(route, 200, { object: 'list', data });
+    }
+    const key = path === '/skills/file' ? `skill:${url.searchParams.get('name')}` : `memory:${decodeURIComponent(path.slice('/memory/'.length))}`;
+    const file = agentFiles.get(key);
+    if (!file) return jsonReply(route, 404, { error: { type: 'not_found', message: 'no such file' } });
+    if (method === 'PUT') {
+      let body = {};
+      try { body = JSON.parse(route.request().postData() || '{}'); } catch {}
+      const refuse = (status, type, message, extra = {}) => {
+        agentFileWrites.push({ key, body, status });
+        return jsonReply(route, status, { error: { type, message }, ...extra });
+      };
+      if (file.editable === false) return refuse(403, 'read_only', `${key.split(':')[1]} is read-only.`);
+      if (body.base_hash !== fileHash(file.content)) {
+        return refuse(409, 'conflict', 'changed elsewhere since you opened it', { hash: fileHash(file.content) });
+      }
+      file.content = String(body.content);
+      file.modified_at = Math.floor(Date.now() / 1000);
+      agentFileWrites.push({ key, body, status: 200 });
+    }
+    return jsonReply(route, 200, fileView(key, file));
+  });
+
   await page.route(/.*\/api\/parley\/settings(?:\/.*)?/, async (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
@@ -2388,6 +2455,17 @@ export async function installMockBackend(page) {
       return f;
     },
     setFlowAutoSettle(ms) { flowAutoSettleMs = ms; },
+    /** Usage served at /api/parley/usage: a function of `days` (null = 404). */
+    setUsage(fn) { usageFor = fn; usageRequests.length = 0; },
+    getUsageRequests() { return [...usageRequests]; },
+    /** Skills served at /api/parley/skills (null = 404). */
+    setSkills(list) { skills = list; },
+    /** Agent text files: {'memory:<id>' | 'skill:<name>': {content, editable?, label?, …}} (null = 404). */
+    setAgentFiles(files) { agentFiles = files ? new Map(Object.entries(files)) : null; agentFileWrites.length = 0; },
+    /** Change a file behind the page's back (the agent wrote a memory; another tab saved). */
+    changeAgentFile(key, content) { const f = agentFiles?.get(key); if (f) f.content = content; },
+    getAgentFile(key) { return agentFiles?.get(key) ?? null; },
+    getAgentFileWrites() { return [...agentFileWrites]; },
     /** Scheduled jobs served at /api/parley/jobs (null = 404). */
     setJobs(list) { jobs = list; lastJobPost = null; lastBulkModelPost = null; defaultModel = 'gpt-6-astra'; },
     getLastJobPost() { return lastJobPost; },

@@ -2,7 +2,7 @@
 // overwhelming. lets add a toggle in the bottom left for 'advanced mode'
 // which exposes everything, but by default it hides most of the crazy
 // stuff eg all the hindsight memory settings"). Basic mode hides
-// advanced-only sections (Hotkeys, Cron, Storage), Parley rows marked
+// advanced-only sections (Hotkeys, Storage), Parley rows marked
 // data-advanced, and agent rows the agent flags `advanced: true` —
 // with a "N more in Advanced mode" hint. The toggle shows everything and
 // is remembered across reloads.
@@ -28,7 +28,7 @@ const probe = (page) => page.evaluate(() => {
   const rowVisible = (id) => vis(document.querySelector(`#settings [data-agent-setting="${id}"]`) || document.getElementById(id)?.closest('.row'));
   return {
     advanced: document.body.classList.contains('settings-advanced'),
-    navHotkeys: navVisible('interaction'), navCron: navVisible('cron'), navStorage: navVisible('storage'), navAgent: navVisible('agent'),
+    navHotkeys: navVisible('interaction'), navTasks: navVisible('tasks'), navStorage: navVisible('storage'), navAgent: navVisible('agent'),
     gutterRow: vis(document.getElementById('set-gutter')?.closest('.row')),
     fontRow: vis(document.getElementById('set-fontsize')?.closest('.row')),
     model: rowVisible('model'), memory: rowVisible('memory_enabled'),
@@ -47,7 +47,7 @@ export default async function run({ page, log }) {
   await page.click('.settings-nav-btn[data-target="display"]');
   const basic = await probe(page);
   assert(!basic.advanced && basic.toggleChecked === false, `basic mode by default: ${JSON.stringify(basic)}`);
-  assert(!basic.navHotkeys && !basic.navCron && !basic.navStorage && basic.navAgent, `advanced-only sections hidden from the nav, Agent stays: ${JSON.stringify(basic)}`);
+  assert(!basic.navHotkeys && !basic.navStorage && basic.navAgent && basic.navTasks, `advanced-only sections hidden from the nav; Agent and Tasks stay: ${JSON.stringify(basic)}`);
   assert(basic.fontRow && !basic.gutterRow, `Display: text size stays, transcript margin hidden: ${JSON.stringify(basic)}`);
   // Transcript margin, Reading width (2026-11-04), Spell check in composer
   // (2026-11-17), Developer mode.
@@ -62,7 +62,7 @@ export default async function run({ page, log }) {
 
   await page.click('#settings-advanced-toggle');
   const adv = await probe(page);
-  assert(adv.advanced && adv.navHotkeys && adv.navCron && adv.navStorage, `advanced mode shows every section: ${JSON.stringify(adv)}`);
+  assert(adv.advanced && adv.navHotkeys && adv.navTasks && adv.navStorage, `advanced mode shows every section: ${JSON.stringify(adv)}`);
   assert(adv.memory && adv.memHeading && adv.hintAgent === '', `agent rows + heading back, hint gone: ${JSON.stringify(adv)}`);
   await page.click('.settings-nav-btn[data-target="display"]');
   const advDisplay = await probe(page);

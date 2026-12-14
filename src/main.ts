@@ -1558,7 +1558,8 @@ async function boot() {
     if (e.key === 'Escape') {
       const settingsPanel = document.getElementById('settings');
       if (settingsPanel?.classList.contains('on')) {
-        settingsPanel.classList.remove('on');
+        // settings.ts closes its own panel on Esc (and may decline: an
+        // unsaved edit asks first). Taking the class off here went around that.
         e.preventDefault();
         return;
       }

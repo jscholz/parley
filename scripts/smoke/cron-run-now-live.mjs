@@ -1,7 +1,8 @@
 // Contract (cron run feedback, 2026-09-12 — his report: "I get zero
 // feedback for the status of the cron or that the button went through"):
 //
-//   1. Run now → the agent fires immediately; the card shows a run row
+//   1. Run now (on the job's page in Settings › Tasks) → the agent fires
+//      immediately; the page shows a run row
 //      "Running · 0:0N" at once, the pill reads running, Run now is
 //      disabled (a second press would be a 409).
 //   2. The Console opens on the running run and streams the agent's own
@@ -15,7 +16,7 @@
 import { waitForReady, openSettingsSection, assert } from './lib.mjs';
 
 export const NAME = 'cron-run-now-live';
-export const DESCRIPTION = 'Settings › Cron: Run now shows a live run row, streams a console, flips on the job_run envelope; Run with note posts the note; History lists runs';
+export const DESCRIPTION = 'Settings › Tasks: Run now shows a live run row, streams a console, flips on the job_run envelope; Run with note posts the note; History lists runs';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -38,11 +39,12 @@ export function MOCK_SETUP(mock) {
   ]);
 }
 
-const card = `#cron-jobs-host .cron-job[data-cron-job="${JOB}"]`;
+const card = `#task-detail .cron-job[data-cron-job="${JOB}"]`;
 
 export default async function run({ page, log, mock }) {
   await waitForReady(page);
-  await openSettingsSection(page, 'cron');
+  await openSettingsSection(page, 'tasks');
+  await page.click(`#cron-jobs-host .task-row[data-task="${JOB}"]`);
   await page.waitForSelector(card, { timeout: 5_000 });
   assert((await page.$(`${card} [data-role="latest-run"]`)) === null, 'no run row before the first run');
 
@@ -51,7 +53,7 @@ export default async function run({ page, log, mock }) {
   await page.waitForSelector(`${card} .cron-run[data-role="latest-run"][data-run-status="running"]`, { timeout: 3_000 });
   const label1 = await page.textContent(`${card} .cron-run[data-role="latest-run"] [data-role="run-label"]`);
   assert(/^Running/.test(label1), `run row reads Running, got "${label1}"`);
-  assert((await page.textContent(`${card} [data-role="status"]`)) === 'running', 'pill reads running');
+  assert((await page.textContent(`${card} [data-role="status"]`)) === 'Running', 'pill reads Running');
   assert(await page.$eval(`${card} .cron-actions [data-role="run"]`, (b) => b.disabled), 'Run now disabled while running');
   const meta1 = await page.textContent(`${card} .cron-run[data-role="latest-run"] .cron-run-meta`);
   assert(meta1.includes('manual'), `run meta says manual: "${meta1}"`);
@@ -87,7 +89,7 @@ export default async function run({ page, log, mock }) {
     card, { timeout: 5_000, polling: 200 },
   );
   assert(!(await page.$eval(`${card} .cron-actions [data-role="run"]`, (b) => b.disabled)), 'Run now re-enabled');
-  assert((await page.textContent(`${card} [data-role="status"]`)) !== 'running', 'pill leaves running');
+  assert((await page.textContent(`${card} [data-role="status"]`)) !== 'Running', 'pill leaves Running');
   log('job_run envelope flipped the row, console ended, button re-enabled ✓');
 
   // 4. Run with note.

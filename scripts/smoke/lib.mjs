@@ -462,6 +462,19 @@ export const SEL = {
 };
 
 /** Assert helper that throws with a useful failure message. */
+/** Save a screenshot when SMOKE_SHOTS names a directory (design review of a
+ *  UI change: `SMOKE_SHOTS=/tmp/shots npm run smoke:isolated -- settings-usage`;
+ *  add SMOKE_SHOTS_THEME=light for the light theme).
+ *  A no-op otherwise, so scenarios can call it freely. */
+export async function shot(page, name, { fullPage = false } = {}) {
+  const dir = process.env.SMOKE_SHOTS;
+  if (!dir) return;
+  const form = (page.viewportSize()?.width ?? 1280) < 700 ? 'phone' : 'desktop';
+  const theme = process.env.SMOKE_SHOTS_THEME;   // 'light' to review the other theme
+  if (theme) await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+  await page.screenshot({ path: `${dir}/${name}-${form}${theme ? `-${theme}` : ''}.png`, fullPage });
+}
+
 export function assert(cond, msg) {
   if (!cond) throw new Error(`assertion failed: ${msg}`);
 }
