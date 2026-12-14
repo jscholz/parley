@@ -1,71 +1,63 @@
+  /* ── Theme layer ───────────────────────────────────────────────
+     Every colour, the spacing steps and the control radius come from
+     design/tokens.json through styles/tokens.generated.css (the --p-*
+     variables, loaded before this file; the native app reads the same
+     tokens). The names below are this stylesheet's own vocabulary kept
+     as ALIASES of those tokens, so no rule further down needs to know
+     where a value comes from. Do not put a literal colour here: add a
+     token and run `npm run tokens`. Light and dark are chosen by
+     :root[data-theme] in the generated file — nothing here repeats
+     per theme except color-scheme. */
   :root {
-    /* Dark theme (default) */
-    --bg: #0a0a0a;
-    --surface: #141414;
-    --surface-2: #181818;
-    --border: #222;
-    --border-strong: #333;
-    --fg: #e8e8e8;
-    --muted: #8a8a8a;
-    --primary: hsl(108 18% 52%);          /* sage */
-    --primary-fg: #0a0a0a;
-    --primary-soft: hsl(108 18% 52% / 0.14);
-    --primary-glow: hsl(108 18% 52% / 0.25);
-    --danger: #c0504a;
+    --bg: var(--p-bg);
+    --surface: var(--p-surface);
+    --surface-2: var(--p-surface-raised);
+    --user-bubble: var(--p-user-bubble);
+    --border: var(--p-separator);
+    --border-strong: var(--p-border-strong);
+    --fg: var(--p-text);
+    --muted: var(--p-text-secondary);
+    --primary: var(--p-accent);           /* sage; a deployment may override via app.theme_primary */
+    --accent: var(--primary);
+    --primary-fg: var(--p-on-accent);
+    --primary-soft: var(--p-accent-soft);
+    --primary-glow: var(--p-accent-glow);
+    --danger: var(--p-danger);
+    --on-danger: var(--p-on-danger);
     /* Approval = "needs your decision" — one amber across the transcript
        card, the Activity tray row and the in-app banner (they used to
        disagree: orange card, red tray/banner). Not --danger: approval
        is a pause, not an error. */
-    --approval: #d99a2b;
-    --header-grad-top: #0f0f0f;
-    --header-grad-bot: #0a0a0a;
-    --debug-bg: rgba(0,0,0,0.93);
+    --approval: var(--p-warning);
+    --on-approval: var(--p-on-warning);
+    --ok: var(--p-success);
+    --scrim: var(--p-scrim);
+    --header-grad-top: var(--p-bg);
+    --header-grad-bot: var(--p-bg);
+    --debug-bg: color-mix(in srgb, var(--p-bg) 94%, transparent);
     --debug-fg: var(--primary);
-    --radius: 12px;
+    --radius: var(--p-radius-control);
+    --radius-bubble: var(--p-radius-bubble);
     --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, 'Segoe UI', sans-serif;
     --font-mono: ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, monospace;
     --content-size: 15px;          /* main readable text; slider-adjustable */
     --transcript-gutter: 12%;      /* per-side empty margin of the chat column; slider-adjustable */
     --pin-gutter: 18px;            /* room beside every message for the pinned bar; the column keeps at least this much gutter */
-    /* ── Design scale (2026-08-11 UX-polish experiment, branch
-       jredacted/ux-polish) ──────────────────────────────────────────
-       Consistent rhythm tokens so message layout stops relying on
-       ad-hoc per-rule values. Reversible: revert this block + the
-       rules that reference these tokens. */
-    --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 22px; --space-6: 32px;
+    /* ── Design scale ─────────────────────────────────────────────
+       Rhythm steps. 1-5 are the tokens' five spacing steps; --space-6
+       and the small/medium/large/pill radii have no token yet and stay
+       web-only. */
+    --space-1: var(--p-space-xs); --space-2: var(--p-space-sm); --space-3: var(--p-space-md); --space-4: var(--p-space-lg); --space-5: var(--p-space-xl); --space-6: 32px;
     --radius-sm: 6px; --radius-md: 10px; --radius-lg: 14px; --radius-pill: 999px;
     --msg-line: 1.66;              /* message body line-height (was 1.5 — too tight for prose; 1.72 read crowded w/ serif on mobile, eased to 1.66 for sans) */
     /* Alpha-layered surfaces for depth (flat solid hex read as no
-       depth). Dark theme values here; light overrides below. */
-    --surface-subtle: rgba(255,255,255,0.03);
-    --surface-subtle-2: rgba(255,255,255,0.05);
-    --border-subtle: rgba(255,255,255,0.09);
+       depth). */
+    --surface-subtle: var(--p-fill-subtle);
+    --surface-subtle-2: var(--p-fill);
+    --border-subtle: var(--p-separator);
     color-scheme: dark;
   }
-  :root[data-theme="light"] {
-    --bg: #f7f5f0;                        /* warm cream */
-    --surface: #ffffff;
-    --surface-2: #efede7;
-    --border: #e2dfd6;
-    --border-strong: #c7c3b7;
-    --fg: #1a1a1a;
-    --muted: #6a6760;
-    --primary: hsl(108 28% 34%);          /* deeper sage for contrast */
-    --primary-fg: #ffffff;
-    --primary-soft: hsl(108 28% 34% / 0.10);
-    --primary-glow: hsl(108 28% 34% / 0.20);
-    --danger: #9a3d35;
-    --approval: #b3721c;
-    --header-grad-top: #fbfaf5;
-    --header-grad-bot: #f7f5f0;
-    /* UX-polish alpha surfaces — dark-on-light (2026-08-11). */
-    --surface-subtle: rgba(0,0,0,0.028);
-    --surface-subtle-2: rgba(0,0,0,0.05);
-    --border-subtle: rgba(0,0,0,0.09);
-    --debug-bg: rgba(255,255,255,0.96);
-    --debug-fg: hsl(108 40% 28%);
-    color-scheme: light;
-  }
+  :root[data-theme="light"] { color-scheme: light; }
 
   /* Scrollbars — theme-aware everywhere */
   * { scrollbar-color: var(--border-strong) var(--bg); scrollbar-width: thin; }
@@ -154,7 +146,7 @@
     transition: background 120ms;
   }
   #sidebar-resizer:hover, #sidebar-resizer.dragging {
-    background: var(--primary, #7a9a7a);
+    background: var(--primary);
   }
   /* Hide the resizer when the sidebar is the rail or when the sidebar
    * is overlaying on mobile (its width is full-screen-ish, not user-
@@ -372,8 +364,8 @@
     grid-column: 3; grid-row: 1;
     font-family: var(--font-mono); font-size: 9.5px; font-weight: 700;
     letter-spacing: 0.08em;
-    color: #000;
-    background: var(--accent, #6c9);
+    color: var(--primary-fg);
+    background: var(--accent);
     border-radius: 3px;
     padding: 1px 5px;
     margin-left: 6px;
@@ -388,9 +380,9 @@
    * Long-press = also wipe IDB. */
   .header .dev-reload-btn {
     font-size: 18px; line-height: 1;
-    color: var(--accent, #6c9);
+    color: var(--accent);
     background: transparent;
-    border: 1px solid var(--accent, #6c9);
+    border: 1px solid var(--accent);
     border-radius: 6px;
     /* Keep the visible button modest but ensure the tappable surface
      * meets iOS's 44px guidance — without this it's ~24px tall and
@@ -540,7 +532,7 @@
   /* ── Info panel ── */
   .info-panel {
     position: fixed; inset: 0; z-index: 9998;
-    background: rgba(0,0,0,0.6); backdrop-filter: blur(4px);
+    background: var(--scrim); backdrop-filter: blur(4px);
     display: flex; align-items: center; justify-content: center;
     padding: 20px;
   }
@@ -618,7 +610,9 @@
     position: relative;  /* anchor for .sess-menu popover */
   }
   .sessions-list li:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
-  .sessions-list li.active { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+  /* Selected row = the raised surface (design token), on which the muted
+     meta line still holds 4.5:1; a 10% text wash did not. */
+  .sessions-list li.active { background: var(--surface-2); }
 
   /* Time-bucket headers (Today / Yesterday / This week / …). Small-caps
    * muted labels, not rows: no fill, no hover, and not clickable. The
@@ -667,7 +661,7 @@
     position: fixed;
     top: 0; right: 0; bottom: 0;
     left: var(--sidebar-width, 300px);
-    background: var(--bg, #1a1a1a);
+    background: var(--bg);
     z-index: 4;
     display: flex; align-items: center; justify-content: center;
     padding: 24px;
@@ -700,13 +694,13 @@
     color: var(--fg); cursor: pointer;
     font-size: 14px;
   }
-  .multi-select-card .ms-btn:hover { background: var(--surface-hover, var(--surface)); }
+  .multi-select-card .ms-btn:hover { background: var(--surface-2); }
   .multi-select-card .ms-btn-danger {
-    background: #c0392b;  /* tomato — semantic-danger across themes */
-    border-color: #a83327;
-    color: white;
+    background: var(--danger);
+    border-color: var(--danger);
+    color: var(--on-danger);
   }
-  .multi-select-card .ms-btn-danger:hover { background: #a83327; }
+  .multi-select-card .ms-btn-danger:hover { background: color-mix(in srgb, var(--danger) 86%, var(--fg)); }
   /* Mobile: the sidebar is an overlay, so the panel sits at left:0
    * (full-width minus a small inset). The drawer overlays on top
    * thanks to its higher z-index when expanded. */
@@ -742,7 +736,7 @@
   .sess-unread-chip {
     display: inline-block; vertical-align: middle; margin-left: 6px;
     min-width: 18px; padding: 0 6px; height: 16px; line-height: 16px;
-    border-radius: 8px; background: var(--primary, #4a90e2); color: white;
+    border-radius: 8px; background: var(--primary); color: var(--primary-fg);
     font-size: 10px; font-weight: 600; text-align: center;
   }
   /* Per-session nickname chip — leads the snippet so a user-named session
@@ -750,7 +744,7 @@
   .sess-nickname {
     display: inline-block; vertical-align: baseline; margin-right: 6px;
     padding: 0 6px; border-radius: 4px;
-    background: var(--surface-2, rgba(127,127,127,0.15));
+    background: var(--surface-2);
     color: var(--fg); font-weight: 600; font-size: 12px;
   }
   .sessions-list .sess-row { display: flex; align-items: flex-start; gap: 4px; }
@@ -779,8 +773,8 @@
     position: fixed; right: auto; margin-top: 0; z-index: 400;
   }
   .sess-menu button:hover { background: var(--surface-2); }
-  .sess-menu button.danger { color: #e66; }
-  .sess-menu button.danger:hover { background: rgba(230, 102, 102, 0.12); }
+  .sess-menu button.danger { color: var(--danger); }
+  .sess-menu button.danger:hover { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 
   /* ── Pinned-session region (top of the list) ──
    * Pinned rows get a faint tint so the region reads as "kept above the
@@ -811,7 +805,7 @@
     background: color-mix(in srgb, var(--fg) 6%, transparent);
   }
   .sessions-list li.sess-pinned.active {
-    background: color-mix(in srgb, var(--fg) 10%, transparent);
+    background: var(--surface-2);
   }
   /* Drag-reorder is driven by SortableJS in forceFallback mode: the picked
    * row is cloned into a floating element that tracks the pointer, while the
@@ -834,8 +828,8 @@
    * open, dimmed with a dashed outline so it reads as "drop here". */
   .sessions-list li.sess-drag-ghost {
     opacity: 0.45;
-    background: var(--surface-1, rgba(255, 255, 255, 0.04));
-    outline: 1px dashed var(--border, rgba(255, 255, 255, 0.18));
+    background: var(--surface-subtle-2);
+    outline: 1px dashed var(--border-strong);
     outline-offset: -2px;
     border-radius: 8px;
   }
@@ -947,7 +941,7 @@
     box-shadow: 0 12px 40px rgba(0,0,0,0.45);
     overflow: hidden;
   }
-  .cmdk-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+  .cmdk-dialog::backdrop { background: var(--scrim); }
   .cmdk-input-row {
     padding: 12px 14px;
     border-bottom: 1px solid var(--border);
@@ -1061,7 +1055,7 @@
     box-shadow: 0 12px 40px rgba(0,0,0,0.45);
     overflow: hidden;
   }
-  .hotkeys-help-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+  .hotkeys-help-dialog::backdrop { background: var(--scrim); }
   .hotkeys-help-header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 12px 14px;
@@ -1233,7 +1227,7 @@
     margin: 0;
   }
   .session-info-dialog::backdrop {
-    background: rgba(0, 0, 0, 0.55);
+    background: var(--scrim);
   }
   .session-info-body { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; }
   .session-info-row { display: contents; }
@@ -1276,9 +1270,9 @@
     display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px;
   }
   .session-identity-actions .ident-save {
-    background: var(--primary, #4a90e2); color: #fff; border-color: transparent;
+    background: var(--primary); color: var(--primary-fg); border-color: transparent;
   }
-  .session-identity-actions .ident-save:hover { filter: brightness(1.08); background: var(--primary, #4a90e2); }
+  .session-identity-actions .ident-save:hover { filter: brightness(1.08); background: var(--primary); }
 
   /* Announce-on-switch toast — a small bottom-center pill naming the
    * session you just switched into (per-session nickname). Distinct from
@@ -1377,10 +1371,10 @@
      (var(--fg)) for readability instead of being dyed the accent colour. */
   .toast-icon { display: inline-flex; flex: 0 0 auto; }
   .toast.err {
-    border-color: color-mix(in srgb, #e66 72%, var(--border));
+    border-color: color-mix(in srgb, var(--danger) 72%, var(--border));
     color: var(--fg);
   }
-  .toast.err .toast-icon { color: #ef6b6b; }
+  .toast.err .toast-icon { color: var(--danger); }
   /* Action toast ("Recording discarded · Undo", B1 pass): the base
      toast is pointer-events:none so stray taps fall through to the
      app — an actionable toast must take them again. */
@@ -1515,7 +1509,7 @@
   #settings {
     display: none;
     position: fixed; inset: 0; z-index: 9998;
-    background: rgba(0,0,0,0.6); backdrop-filter: blur(4px);
+    background: var(--scrim); backdrop-filter: blur(4px);
     align-items: flex-start; justify-content: center;
     padding: 40px 20px 20px;
   }
@@ -2068,7 +2062,7 @@
     border: none;
     border-radius: 8px;
     background: var(--danger);
-    color: #fff;
+    color: var(--on-danger);
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
@@ -2093,7 +2087,7 @@
     animation: search-target-flash 1.5s ease-out;
   }
   @keyframes search-target-flash {
-    from { background-color: color-mix(in srgb, var(--accent, #6c9) 22%, transparent); }
+    from { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
     to { background-color: transparent; }
   }
   /* Drag-and-drop attach: dashed border + dim overlay + centered hint
@@ -2103,18 +2097,18 @@
      .drag-over class is toggled from main.ts; ::before paints the
      hint without injecting DOM. */
   .main.drag-over {
-    outline: 2px dashed var(--accent, #6c9);
+    outline: 2px dashed var(--accent);
     outline-offset: -8px;
-    background: color-mix(in srgb, var(--accent, #6c9) 6%, transparent);
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
   }
   .main.drag-over::before {
     content: 'Drop image or PDF to attach';
     position: absolute; inset: 0;
     display: flex; align-items: center; justify-content: center;
-    font-family: var(--font-mono); font-size: 14px; color: var(--accent, #6c9);
+    font-family: var(--font-mono); font-size: 14px; color: var(--accent);
     pointer-events: none;
     z-index: 10;
-    background: color-mix(in srgb, var(--bg, #000) 50%, transparent);
+    background: color-mix(in srgb, var(--bg) 50%, transparent);
   }
   .line {
     margin-bottom: var(--space-4); max-width: 900px;
@@ -2188,21 +2182,21 @@
      send-failure they flip to `.failed` with a retry/dismiss row. */
   .line.pending { opacity: 0.5; transition: opacity 200ms ease; }
   .line.failed {
-    border-left: 2px solid #c44;
+    border-left: 2px solid var(--danger);
     padding-left: 8px;
-    background: rgba(200, 60, 60, 0.05);
+    background: color-mix(in srgb, var(--danger) 5%, transparent);
   }
   .line.failed .send-failed-row {
     display: flex; gap: 8px; align-items: center;
-    margin-top: 6px; font-size: 12px; color: #c44;
+    margin-top: 6px; font-size: 12px; color: var(--danger);
   }
   .line.failed .send-failed-row button {
-    border: 1px solid #c44; background: transparent; color: #c44;
+    border: 1px solid var(--danger); background: transparent; color: var(--danger);
     border-radius: 4px; padding: 2px 8px; cursor: pointer;
     font-family: var(--font-mono); font-size: 11px;
   }
   .line.failed .send-failed-row button:hover {
-    background: rgba(200, 60, 60, 0.1);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
   }
 
   /* hermes' per-message processing mark (👀 → ✓ / ✗), in the user
@@ -2224,11 +2218,11 @@
   .line .turn-ack[data-state="failed"], .line .turn-ack[data-state="failure"], .line .turn-ack[data-state="cancelled"] { letter-spacing: 0; padding-right: 0; }
   .line .turn-ack[data-state="pending"] { opacity: .7; }
   .line .turn-ack[data-state="seen"] { color: var(--primary); }
-  .line .turn-ack[data-state="failure"], .line .turn-ack[data-state="failed"] { color: #d55; }
+  .line .turn-ack[data-state="failure"], .line .turn-ack[data-state="failed"] { color: var(--danger); }
   .line .turn-notice {
     margin-top: 6px; font-size: 12px; color: var(--muted);
   }
-  .line .turn-notice[data-kind="failure"] { color: #c44; }
+  .line .turn-notice[data-kind="failure"] { color: var(--danger); }
   /* A long PDF the agent got as text + some page images (2026-10-20). */
   .line .attachment-notice {
     margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--muted);
@@ -2267,13 +2261,13 @@
   .line.foldable .text::after {
     content: ''; position: absolute; left: 0; right: 0; bottom: 0;
     height: 2.5em; pointer-events: none;
-    background: linear-gradient(to bottom, transparent, var(--bg, #000) 95%);
+    background: linear-gradient(to bottom, transparent, var(--bg) 95%);
   }
   .line.foldable.expanded .text { max-height: none; overflow: visible; }
   .line.foldable.expanded .text::after { display: none; }
   .bubble-fold-toggle {
     display: none; margin-top: 4px; padding: 6px 12px;
-    background: transparent; color: var(--accent, currentColor);
+    background: transparent; color: currentColor;
     border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
     border-radius: 4px; font-size: 12px; font-family: var(--font-mono);
     cursor: pointer; opacity: 0.85;
@@ -2302,7 +2296,7 @@
   }
   .line.s0 > .bubble > .bubble-fold-toggle:hover { color: var(--fg); text-decoration: underline; }
   .line.s0.foldable > .bubble .text::after {
-    background: linear-gradient(to bottom, transparent, var(--primary-soft) 95%);
+    background: linear-gradient(to bottom, transparent, var(--user-bubble) 95%);
   }
   /* Agent reply: sage speaker label + sage accents, no bubble fill,
      no left gutter. Identity carried by the label + play-bar up top.
@@ -2376,12 +2370,12 @@
   }
   .line.s0 > .bubble {
     max-width: 100%;
-    background: var(--primary-soft);
+    background: var(--user-bubble);
     /* Hairline border so the bubble reads as a raised surface, not a
        flat tint fading into the background (UX-polish 2026-08-11). */
     border: 1px solid var(--border-subtle);
     padding: var(--space-3) var(--space-4);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-bubble);
   }
   .line.s0 > .msg-foot { order: 99; margin-top: 4px; padding-right: 2px; max-width: none; }   /* may run left past a narrow bubble rather than wrap */
   .line.s0 > .send-failed-row, .line.s0 > .turn-notice { align-self: flex-end; }
@@ -2409,14 +2403,14 @@
   .pin-item-body ul, .doc-drawer-content ul, .pin-item-body ol , .doc-drawer-content ol { margin: 6px 0 6px 20px; }
   .line .text li, .pin-item-body li , .doc-drawer-content li { margin-bottom: 3px; }
   .line .text code, .pin-item-body code , .doc-drawer-content code {
-    font-family: var(--font-mono); background: var(--bg); padding: 1px 5px;
+    font-family: var(--font-mono); background: var(--surface-2); padding: 1px 5px;
     border-radius: 4px; font-size: 0.9em; color: var(--primary);
   }
-  .line .text pre, .pin-item-body pre , .doc-drawer-content pre { margin: var(--space-3) 0; padding: var(--space-3); background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow-x: auto; }
+  .line .text pre, .pin-item-body pre , .doc-drawer-content pre { margin: var(--space-3) 0; padding: var(--space-3); background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow-x: auto; }
   .line .text pre code, .pin-item-body pre code , .doc-drawer-content pre code { padding: 0; background: none; }
   /* Fenced code blocks: wrap long lines instead of clipping/scrolling, and
      give them a head row with a language label + copy button. */
-  .line .text .code-block, .pin-item-body .code-block , .doc-drawer-content .code-block { margin: var(--space-3) 0; background: var(--surface-subtle); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden; }
+  .line .text .code-block, .pin-item-body .code-block , .doc-drawer-content .code-block { margin: var(--space-3) 0; background: var(--surface-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden; }
   .line .text .code-block-head, .pin-item-body .code-block-head , .doc-drawer-content .code-block-head {
     display: flex; align-items: center; justify-content: space-between;
     gap: 8px; padding: 4px 8px 4px 12px; min-height: 26px;
@@ -2646,7 +2640,7 @@
     transition: background 120ms;
   }
   #pin-drawer-resizer:hover, #pin-drawer-resizer.dragging {
-    background: var(--primary, #7a9a7a);
+    background: var(--primary);
   }
   #pin-drawer.collapsed #pin-drawer-resizer { display: none; }
   body.pin-drawer-resizer-active,
@@ -2806,7 +2800,7 @@
   .doc-rail-tab.doc-rail-tab-drag-ghost { opacity: 0.35; }
   body > .doc-rail-tab-drag-floating {
     z-index: 1000;
-    background: var(--surface-2, #222);
+    background: var(--surface-2);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
     transform: scale(1.06);
     cursor: grabbing;
@@ -2819,7 +2813,7 @@
        fallback clone is positioned from left/top, so a -6px margin would
        shift the dragged row off the pointer. */
     margin: 0;
-    background: var(--surface-2, #222);
+    background: var(--surface-2);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
     cursor: grabbing;
     list-style: none;
@@ -2853,7 +2847,7 @@
   }
   .activity-count-banner.urgent {
     background: var(--danger);
-    color: #fff;
+    color: var(--on-danger);
   }
 
   /* CONTENT — scrollable middle, mirror of .sidebar-content. Opacity
@@ -3242,7 +3236,7 @@
   }
   .pin-drawer-item.expanded .pin-item-collapse-bar:hover .pin-item-collapse-btn { color: var(--fg); }
   .pin-item-collapse-bar:focus-visible {
-    outline: 2px solid var(--accent, currentColor); outline-offset: -2px;
+    outline: 2px solid currentColor; outline-offset: -2px;
   }
   .pin-item-collapse-btn {
     width: 22px; height: 22px; padding: 0; border: 0; background: transparent;
@@ -3776,7 +3770,7 @@
   .line .msg-foot .turn-ack svg { width: 18px; height: 18px; }
   .line .msg-foot .turn-ack[data-state="pending"] { opacity: 0.6; }
   .line .msg-foot .turn-ack[data-state="seen"] { color: var(--primary); }
-  .line .msg-foot .turn-ack[data-state="failure"], .line .msg-foot .turn-ack[data-state="failed"] { color: #d55; }
+  .line .msg-foot .turn-ack[data-state="failure"], .line .msg-foot .turn-ack[data-state="failed"] { color: var(--danger); }
   @media (hover: none) {
     /* No hover on a phone: the row is always on, dimmed — the convention
        of the Claude and ChatGPT apps (field 2026-11-05: tap-to-reveal
@@ -3794,7 +3788,7 @@
     position: relative;
     margin: 8px 0 8px auto;
     max-width: 72%;
-    background: rgba(201, 146, 44, 0.10);
+    background: color-mix(in srgb, var(--approval) 10%, transparent);
     border-radius: var(--radius);
     padding: 6px 0;
     transition: opacity 0.4s ease, background 0.4s ease;
@@ -3828,7 +3822,7 @@
      match the user bubble style. Symmetric rounded corners + sage fill,
      same max-width as .line.s0 so they stack cleanly with text bubbles. */
   .memo-card {
-    background: var(--primary-soft);
+    background: var(--user-bubble);
     border-radius: var(--radius);
     padding: 10px 14px;
     margin-left: auto;
@@ -3837,7 +3831,7 @@
     position: relative;
   }
   .memo-card.queued {
-    background: rgba(201, 146, 44, 0.10);
+    background: color-mix(in srgb, var(--approval) 10%, transparent);
   }
   .memo-card .memo-card-top {
     display: flex; align-items: center; gap: 10px;
@@ -3874,14 +3868,14 @@
     display: flex; align-items: center; gap: 6px;
     padding: 2px 10px 4px 12px;
     font: 500 10.5px/1 var(--font-mono); letter-spacing: 0.1em;
-    text-transform: uppercase; color: #c9922c; opacity: 0.7;
+    text-transform: uppercase; color: var(--approval); opacity: 0.7;
   }
   .draft-block .draft-header span { flex: 1; }
   .draft-block .draft-label-edit { display: none; }
   .draft-block.editing .draft-label-idle { display: none; }
   .draft-block.editing .draft-label-edit { display: inline; }
   .draft-block .draft-dismiss {
-    background: none; border: none; color: #c9922c; cursor: pointer;
+    background: none; border: none; color: var(--approval); cursor: pointer;
     font-size: 16px; line-height: 1; padding: 2px 4px; opacity: 0.6;
     transition: opacity 0.15s ease;
   }
@@ -3891,9 +3885,9 @@
     border-radius: 6px; transition: all 0.15s ease;
   }
   .draft-block .draft-send { color: var(--primary); }
-  .draft-block .draft-dismiss { color: #c9922c; }
+  .draft-block .draft-dismiss { color: var(--approval); }
   .draft-block .draft-send:hover { opacity: 1; border-color: var(--primary); }
-  .draft-block .draft-dismiss:hover { opacity: 1; border-color: #c9922c; }
+  .draft-block .draft-dismiss:hover { opacity: 1; border-color: var(--approval); }
   .draft-block .draft-text {
     padding: 8px 12px; font-size: var(--content-size); line-height: 1.55;
     color: var(--fg); white-space: pre-wrap; word-break: break-word;
@@ -3903,10 +3897,10 @@
   .draft-block .draft-text:empty::before {
     content: 'listening…'; color: var(--muted); font-style: italic;
   }
-  .draft-block .draft-text:hover { background: rgba(201, 146, 44, 0.06); }
+  .draft-block .draft-text:hover { background: color-mix(in srgb, var(--approval) 6%, transparent); }
   .draft-block .draft-text:focus {
-    outline: none; background: rgba(201, 146, 44, 0.1);
-    box-shadow: inset 0 0 0 1px rgba(201, 146, 44, 0.25);
+    outline: none; background: color-mix(in srgb, var(--approval) 10%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--approval) 25%, transparent);
   }
   .draft-block.flushing {
     opacity: 0.4; border-color: var(--border);
@@ -3986,8 +3980,8 @@
     max-width: 240px;
   }
   .line .line-attachments .pdf-chip:hover {
-    border-color: var(--accent, #6c9);
-    color: var(--accent, #6c9);
+    border-color: var(--accent);
+    color: var(--accent);
   }
   .line .line-attachments .pdf-chip svg {
     width: 14px; height: 14px; flex-shrink: 0;
@@ -4263,7 +4257,7 @@
        overlay their own top-right corner as of 2026-08-31). */
     position: relative;
     margin: 10px 14px;
-    background: var(--bg);
+    background: var(--surface-2);
     border: 1px solid var(--border);
     border-radius: calc(var(--radius) * 1.25);
     /* overflow: visible (default) — the mic-mode-menu pops upward
@@ -4312,7 +4306,7 @@
     font-family: var(--font-sans); font-size: var(--content-size);
     outline: none; width: 100%; box-sizing: border-box;
   }
-  .composer textarea::placeholder { color: #666; }
+  .composer textarea::placeholder { color: var(--muted); }
   /* Mobile: keep more chat visible; coarse-pointer breakpoint matches the
    * existing 699px cutoff used elsewhere in this file. */
   @media (max-width: 699px) {
@@ -4477,7 +4471,7 @@
      filling produces a muddled shape. White stroke on red background
      is the universal record-button look. */
   .composer #btn-mic.active {
-    color: #fff;
+    color: var(--on-danger);
     background: var(--danger);
     border-radius: 50%;
   }
@@ -4485,8 +4479,8 @@
     animation: mic-listening-pulse 1.4s ease-in-out infinite;
   }
   @keyframes mic-listening-pulse {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(192, 80, 74, 0.55); }
-    50%      { box-shadow: 0 0 0 6px rgba(192, 80, 74, 0); }
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 55%, transparent); }
+    50%      { box-shadow: 0 0 0 6px color-mix(in srgb, var(--danger) 0%, transparent); }
   }
   /* Listen mode — distinct slow pulse in the primary accent color so
      the user can tell at a glance "I'm in Listen, not in Memo or Call".
@@ -4498,8 +4492,8 @@
     border-radius: 50%;
   }
   @keyframes mic-listen-armed-pulse {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(107, 143, 94, 0.45); }
-    50%      { box-shadow: 0 0 0 5px rgba(107, 143, 94, 0); }
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 45%, transparent); }
+    50%      { box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 0%, transparent); }
   }
   /* Mic-owned call recovery (realtime dictation): the dropped peer is
      soft-reconnecting, and since the call was mic-initiated the amber
@@ -4509,8 +4503,8 @@
      #btn-call.link-degraded below. */
   .composer #btn-mic.reconnecting,
   .composer #btn-mic.link-degraded {
-    color: #1a1a1a;
-    background: #e0a92e;
+    color: var(--on-approval);
+    background: var(--approval);
     border-radius: 50%;
     animation: call-reconnecting-pulse 1.1s ease-in-out infinite;
   }
@@ -4545,7 +4539,7 @@
      so the user can tell at a glance which is the live one — both red
      was visually ambiguous. */
   .composer #btn-call.active {
-    color: #fff;
+    color: var(--primary-fg);
     background: var(--primary);
     border-radius: 50%;
   }
@@ -4566,8 +4560,8 @@
      after .active so it overrides the connected-green fill. */
   .composer #btn-call.reconnecting,
   .composer #btn-call.link-degraded {
-    color: #1a1a1a;
-    background: #e0a92e;
+    color: var(--on-approval);
+    background: var(--approval);
     animation: call-reconnecting-pulse 1.1s ease-in-out infinite;
   }
   @keyframes call-reconnecting-pulse {
@@ -4807,15 +4801,15 @@
     font-size: 11px;
     padding: 4px 8px;
     border-radius: 4px;
-    border: 1px solid var(--border, #444);
+    border: 1px solid var(--border);
     background: transparent;
-    color: var(--muted, #888);
+    color: var(--muted);
     cursor: pointer;
     font-family: inherit;
   }
   .mic-mode-menu .mic-vad-option[aria-checked="true"] {
     background: var(--primary);
-    color: var(--bg, #000);
+    color: var(--bg);
     border-color: var(--primary);
   }
   .mic-mode-menu .mic-vad-option:focus-visible {
@@ -4910,11 +4904,11 @@
    * swap to red — same anchor + font so it reads as a state swap,
    * not a layout shift. Releasing in this state discards the blob. */
   .memo-bar.memo-bar-ptt.discard-armed {
-    box-shadow: 0 0 0 2px var(--danger, #c0504a) inset;
+    box-shadow: 0 0 0 2px var(--danger) inset;
   }
   .memo-bar.memo-bar-ptt.discard-armed::before {
     content: 'RELEASE TO DISCARD';
-    color: var(--danger, #c0504a);
+    color: var(--danger);
   }
   /* opacity-only fade — was scaleX(0.95→1), but combined with the
    * synchronous-hide of composer-actions the scaleX implied a size
@@ -5054,7 +5048,7 @@
   .scroll-to-bottom-badge {
     position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px;
     padding: 0 4px; border-radius: 8px; background: var(--primary);
-    color: #fff; font: 600 10px/16px var(--font-sans); text-align: center;
+    color: var(--primary-fg); font: 600 10px/16px var(--font-sans); text-align: center;
     display: none;
   }
   .scroll-to-bottom.has-unread .scroll-to-bottom-badge { display: block; }
@@ -5387,7 +5381,7 @@
   border-radius: 0 6px 6px 0;
   background: color-mix(in srgb, var(--fg) 3%, transparent);
   font-size: 13px;
-  color: var(--muted, #aaa);
+  color: var(--muted);
 }
 .activity-row .ar-icon {
   width: 14px;
@@ -5472,7 +5466,7 @@
   font-size: 12.5px;
 }
 .tool-row-summary .tool-detail {
-  color: var(--muted, #888);
+  color: var(--muted);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12.5px;
 }
@@ -5480,7 +5474,7 @@
   margin-left: auto;
   flex: 0 0 auto;
   font-size: 11.5px;
-  color: var(--muted, #888);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 /* Fill, not frame (B3): these sit inside .activity-row, which is itself
@@ -5512,12 +5506,12 @@
 }
 .tool-result-arrow {
   display: inline-block;
-  color: var(--muted, #888);
+  color: var(--muted);
   margin-right: 6px;
 }
 .tool-result-empty {
   font-style: italic;
-  color: var(--muted, #888);
+  color: var(--muted);
 }
 .tool-result-truncated {
   display: block;
@@ -5525,7 +5519,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--muted, #888);
+  color: var(--muted);
   font: inherit;
   font-size: 10.5px;
   text-align: left;
@@ -5535,7 +5529,7 @@
 .tool-result-truncated-hint {
   display: block;
   margin-top: 4px;
-  color: var(--muted, #888);
+  color: var(--muted);
   font-size: 10.5px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -5550,7 +5544,7 @@
   appearance: none;
   background: transparent;
   border: 1px solid var(--border);
-  color: var(--muted, #888);
+  color: var(--muted);
   font-size: 11px;
   padding: 2px 6px;
   margin: 4px 6px 0 0;
@@ -5571,7 +5565,7 @@
   position: fixed;
   inset: 0;
   z-index: 1000;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--scrim);
   align-items: center;
   justify-content: center;
   padding: max(env(safe-area-inset-top), 24px) 18px max(env(safe-area-inset-bottom), 24px);
@@ -5686,7 +5680,7 @@
   box-shadow: 0 8px 40px rgba(0, 0, 0, 0.45);
 }
 .sk-confirm-title { font-weight: 700; font-size: 15px; margin-bottom: 8px; }
-.sk-confirm-body { font-size: 13px; color: var(--muted, #9a9a9a); line-height: 1.45; }
+.sk-confirm-body { font-size: 13px; color: var(--muted); line-height: 1.45; }
 .sk-confirm-actions {
   display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px;
 }
@@ -5696,20 +5690,20 @@
      is defined NOWHERE, so the fallback dark #1c1c1e always won and the
      light theme rendered dark-on-dark unreadable buttons (caught by the
      B1 render-verify pass). --surface-2 exists in both themes. */
-  border: 1px solid var(--border); background: var(--surface-2, #1c1c1e);
-  color: var(--fg, #eee);
+  border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--fg);
   /* 44px targets: this dialog is the last gate on destructive verbs and
      gets used at phone size (B1 — same HIG floor as the pill controls). */
   min-height: 44px;
 }
-.sk-confirm-cancel:focus-visible { outline: 2px solid var(--accent, #6ea8fe); outline-offset: 1px; }
+.sk-confirm-cancel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Solid danger fill with its on-colour: danger text on a 16% danger tint
+   measured 3.7-3.9:1 in both themes. */
 .sk-confirm-accept.danger {
-  border-color: color-mix(in srgb, #e5484d 55%, transparent);
-  background: color-mix(in srgb, #e5484d 16%, var(--surface-2, #1c1c1e));
-  color: #ff8589;
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--on-danger);
 }
-/* Light surface under the 16% red mix needs a DARK red for contrast. */
-:root[data-theme="light"] .sk-confirm-accept.danger { color: var(--danger); }
 
 .setup-wizard-overlay {
   position: fixed; inset: 0; z-index: 200;
@@ -5766,7 +5760,7 @@
 .setup-wizard-apply:disabled { opacity: 0.6; cursor: default; }
 .setup-wizard-result { font-size: 13px; color: var(--muted); }
 .setup-wizard-result.ok { color: var(--primary); }
-.setup-wizard-result.err { color: #e05d5d; }
+.setup-wizard-result.err { color: var(--danger); }
 .setup-wizard-footer { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 10px; }
 .setup-wizard-skip {
   background: none; border: none; cursor: pointer; font: inherit;
@@ -5800,7 +5794,7 @@ body.doc-fullscreen-open { overflow: hidden; }
   flex: none; display: flex; align-items: center; gap: 8px;
   padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
   border-bottom: 1px solid var(--border);
-  background: var(--surface-1, var(--bg));
+  background: var(--bg);
 }
 .doc-fullscreen-tabs {
   flex: 1; min-width: 0; display: flex; gap: 4px;
@@ -6028,7 +6022,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 /* Speaker anchors in capture transcripts (B2): diarized "**Name**"
    turn openers get the accent so a wall of text scans by speaker;
    timestamp/mark strongs (bracket-leading) stay default. */
-.doc-drawer-content strong.doc-speaker { color: var(--accent, #6c9); }
+.doc-drawer-content strong.doc-speaker { color: var(--accent); }
 
 /* ── Meeting-capture pill (src/capture/pill.ts; capture plan §3.4) ──
    App-global chrome docked above the composer. Deliberately LOUD —
@@ -6042,21 +6036,20 @@ body.doc-fullscreen-open { overflow: hidden; }
      now, and four 44px targets plus title/timer have to fit a phone. */
   margin: 0 auto 6px; padding: 4px 8px 4px 14px;
   max-width: min(560px, calc(100% - 24px));
-  background: color-mix(in srgb, #b3261e 14%, var(--surface-1, #1c1c1e));
-  border: 1px solid color-mix(in srgb, #b3261e 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
   border-radius: 999px;
   font-size: 13px;
-  box-shadow: 0 2px 12px rgba(179, 38, 30, 0.25);
-  /* The bg above is ALWAYS dark (--surface-1 is defined nowhere; the
-     #1c1c1e fallback wins in both themes), so the text/glyph colour
-     must be fixed light too — var(--fg) went near-black in light mode
-     and title + controls sank into the maroon (B1 render-verify). */
-  color: #e8e8e8;
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--danger) 25%, transparent);
+  /* The pill sits on --surface and follows the theme (it used to be
+     dark in both themes by accident of an undefined variable), so its
+     text is the theme's text colour. */
+  color: var(--fg);
 }
 .capture-pill[hidden] { display: none; }
 .capture-pill-dot {
   width: 10px; height: 10px; border-radius: 50%;
-  background: #e5484d; flex: none;
+  background: var(--danger); flex: none;
   animation: capture-pill-pulse 1.6s ease-in-out infinite;
 }
 /* Rewind undo window (2026-11-04): the /undo is held behind this for a
@@ -6089,19 +6082,19 @@ body.doc-fullscreen-open { overflow: hidden; }
   display: none;
 }
 .capture-pill.chunking .capture-pill-pie { display: block; }
-.capture-pill-pie .pie-ring { fill: none; stroke: rgba(255, 255, 255, 0.22); stroke-width: 1.5; }
+.capture-pill-pie .pie-ring { fill: none; stroke: var(--border-strong); stroke-width: 1.5; }
 .capture-pill-pie .pie-fill {
-  fill: none; stroke: #e8e8e8; stroke-width: 7;
+  fill: none; stroke: var(--fg); stroke-width: 7;
   stroke-dasharray: 0 100;   /* default; pill.ts drives it inline */
   transition: stroke-dasharray 0.9s linear;
 }
-.capture-pill-pie[data-chunk="sending"] .pie-ring { stroke: rgba(255, 255, 255, 0.5); }
+.capture-pill-pie[data-chunk="sending"] .pie-ring { stroke: var(--muted); }
 .capture-pill-pie[data-chunk="transcribing"] .pie-ring {
-  stroke: #f1c40f; stroke-dasharray: 4 3;
+  stroke: var(--approval); stroke-dasharray: 4 3;
   animation: capture-pie-ring-spin 1.6s linear infinite;
   transform-origin: 50% 50%;
 }
-.capture-pill-pie[data-chunk="landed"] .pie-ring { stroke: #5fbf7a; stroke-width: 2; }
+.capture-pill-pie[data-chunk="landed"] .pie-ring { stroke: var(--ok); stroke-width: 2; }
 @keyframes capture-pie-ring-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .capture-pill-pie .pie-fill { transition: none; }
@@ -6124,23 +6117,23 @@ body.doc-fullscreen-open { overflow: hidden; }
   font-size: 10px; font-weight: 700; letter-spacing: 0.05em;
   text-transform: uppercase;
   padding: 2px 7px; border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: #d8d8d8;
+  border: 1px solid var(--border-strong);
+  color: var(--muted);
   white-space: nowrap;
 }
 .capture-pill-state[hidden] { display: none; }
 /* Interrupted keeps its amber urgency on the chip too — but the word
    ("Reconnecting…") is what makes the state legible. */
 .capture-pill.interrupted .capture-pill-state {
-  border-color: color-mix(in srgb, #f1c40f 60%, transparent);
-  color: #f1c40f;
+  border-color: color-mix(in srgb, var(--approval) 60%, transparent);
+  color: var(--approval);
 }
 /* Offline (2026-10-05): same amber as interrupted — it is a "the server
    is not hearing this" state — but calmer: the recording itself is fine,
    audio buffers on the device and syncs when the network returns. */
 .capture-pill.offline .capture-pill-state {
-  border-color: color-mix(in srgb, #f1c40f 45%, transparent);
-  color: color-mix(in srgb, #f1c40f 85%, #fff);
+  border-color: color-mix(in srgb, var(--approval) 45%, transparent);
+  color: var(--approval);
 }
 /* Per-phase controls: hide the buttons that CANNOT ACT in the current
    phase (his report 2026-08-27 — the Stop button hanging outside the
@@ -6178,13 +6171,13 @@ body.doc-fullscreen-open { overflow: hidden; }
    absence caused the incident: the pill had no way to say "this went
    wrong", so it kept saying "recording" instead. */
 .capture-pill.failed {
-  border-color: color-mix(in srgb, #e5484d 70%, transparent);
-  background: color-mix(in srgb, #b3261e 18%, var(--surface-1, #1c1c1e));
+  border-color: color-mix(in srgb, var(--danger) 70%, transparent);
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface));
 }
-.capture-pill.failed .capture-pill-dot { background: #8a8a8a; animation: none; }
+.capture-pill.failed .capture-pill-dot { background: var(--muted); animation: none; }
 .capture-pill.failed .capture-pill-state {
-  border-color: color-mix(in srgb, #e5484d 70%, transparent);
-  color: #ff8589;
+  border-color: color-mix(in srgb, var(--danger) 70%, transparent);
+  color: var(--danger);
 }
 /* The failure text IS the state — it must not ellipsize. Every other
    phase keeps the title on one line because a meeting NAME degrades
@@ -6247,7 +6240,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 }
 .capture-pill-timer {
   /* Fixed light-muted: the pill bg is dark in both themes (above). */
-  font-variant-numeric: tabular-nums; color: #9a9a9a;
+  font-variant-numeric: tabular-nums; color: var(--muted);
   flex: none;
 }
 .capture-pill-btn {
@@ -6263,60 +6256,59 @@ body.doc-fullscreen-open { overflow: hidden; }
   display: inline-flex; align-items: center; justify-content: center;
   padding: 0; border-radius: 10px; flex: none;
 }
-.capture-pill-btn:hover { background: rgba(255, 255, 255, 0.08); }
-.capture-pill-btn.flashed { background: rgba(229, 72, 77, 0.4); }
+.capture-pill-btn:hover { background: var(--surface-subtle-2); }
+.capture-pill-btn.flashed { background: color-mix(in srgb, var(--danger) 40%, transparent); }
 /* Stop is the ~95% action — a LABELLED text button (never again a
    15px ■ one mis-read away from a destructive ✕), tinted the pill's
-   recording red. The pill container is red-dark in BOTH themes
-   (surface-1 falls back dark), so the fixed light-red text holds
-   contrast in light mode too. */
+   recording red. */
 .capture-pill-stop {
   font-size: 14px; font-weight: 700;
   padding: 0 16px;
-  color: #ff8589;
-  border: 1px solid color-mix(in srgb, #e5484d 60%, transparent);
-  background: color-mix(in srgb, #e5484d 20%, transparent);
+  /* Solid fill: danger-coloured text on a danger tint measured 3.2-4.2:1. */
+  color: var(--on-danger);
+  border: 1px solid var(--danger);
+  background: var(--danger);
   border-radius: 999px;
 }
-.capture-pill-stop:hover { background: color-mix(in srgb, #e5484d 32%, transparent); }
+.capture-pill-stop:hover { background: color-mix(in srgb, var(--danger) 86%, var(--fg)); }
 /* Interrupted (mic stolen by a call/Siri): amber, dot stops pulsing —
    visibly different from "recording fine". */
 .capture-pill.interrupted {
-  border-color: color-mix(in srgb, #f1c40f 55%, transparent);
-  background: color-mix(in srgb, #f1c40f 12%, var(--surface-1, #1c1c1e));
+  border-color: color-mix(in srgb, var(--approval) 55%, transparent);
+  background: color-mix(in srgb, var(--approval) 10%, var(--surface));
 }
 .capture-pill.interrupted .capture-pill-dot {
-  background: #f1c40f; animation: none;
+  background: var(--approval); animation: none;
 }
 /* Starting (mic acquisition/recorder start in flight — honest-UI,
    postmortem 2026-08-18): neutral gray, NO red, NO pulse. Nothing may
    look like "recording" until the recorder is proven live. */
 .capture-pill.starting {
-  border-color: var(--border, #333);
-  background: var(--surface-1, #1c1c1e);
+  border-color: var(--border);
+  background: var(--surface);
   box-shadow: none;
 }
-.capture-pill.starting .capture-pill-dot { background: #8a8a8a; animation: none; }
+.capture-pill.starting .capture-pill-dot { background: var(--muted); animation: none; }
 /* Finishing (uploader draining after stop): neutral, no red urgency. */
 .capture-pill.finishing {
-  border-color: var(--border, #333);
-  background: var(--surface-1, #1c1c1e);
+  border-color: var(--border);
+  background: var(--surface);
   box-shadow: none;
 }
-.capture-pill.finishing .capture-pill-dot { background: #6e6e6e; animation: none; }
+.capture-pill.finishing .capture-pill-dot { background: var(--muted); animation: none; }
 /* Paused (user-deliberate — mic RELEASED, OS indicator dark): calm
    neutral, dot solid gray. Visually distinct from amber 'interrupted'
    (involuntary, auto-resuming). */
 .capture-pill.paused {
-  border-color: var(--border, #333);
-  background: var(--surface-1, #1c1c1e);
+  border-color: var(--border);
+  background: var(--surface);
   box-shadow: none;
 }
 /* Hollow ring, not a filled dot (B2: state by FORM as well as text) —
    paused is the one deliberate "mic released" state, and an empty ring
    reads as "not capturing" even in grayscale. */
 .capture-pill.paused .capture-pill-dot {
-  background: transparent; border: 2px solid #8a8a8a;
+  background: transparent; border: 2px solid var(--muted);
   box-sizing: border-box; animation: none;
 }
 /* Pill buttons hold small stroke SVGs (matches the app's icon set —
@@ -6329,13 +6321,13 @@ body.doc-fullscreen-open { overflow: hidden; }
 /* Neutral, slightly dimmed — the glyph identifies the feature; RED is
    reserved for a live mic (capture pill). A red icon in a resting menu
    both screams and lies. */
-.mic-mode-menu .mic-menu-icon svg { width: 15px; height: 15px; color: var(--muted, #9a9a9a); }
+.mic-mode-menu .mic-menu-icon svg { width: 15px; height: 15px; color: var(--muted); }
 /* Capture-doc glyph on the Docs shelf (list rows + reader title) —
    same ring+dot record mark as the menu item; neutral for finished
    captures, red only while the capture is LIVE. */
 .doc-capture-glyph { display: inline-flex; vertical-align: -2px; margin-right: 7px; }
-.doc-capture-glyph svg { width: 13px; height: 13px; color: var(--muted, #9a9a9a); }
-.doc-capture-glyph.live svg { color: #e5484d; }
+.doc-capture-glyph svg { width: 13px; height: 13px; color: var(--muted); }
+.doc-capture-glyph.live svg { color: var(--danger); }
 /* [hidden] must beat the display:block above (UA [hidden] rule loses
    that specificity fight — caught by render-verify 2026-07-08). */
 .capture-pill-btn svg[hidden] { display: none; }
@@ -6374,7 +6366,7 @@ body.doc-fullscreen-open { overflow: hidden; }
   cursor: pointer; font-size: 14px; font-weight: 600; text-align: left;
 }
 .capture-sheet-row:hover { background: var(--surface-subtle-2); }
-.capture-sheet-row:focus-visible { outline: 2px solid var(--accent, #6ea8fe); outline-offset: 1px; }
+.capture-sheet-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .capture-sheet-sub { font-size: 12px; font-weight: 400; color: var(--muted); }
 .capture-sheet-discard { color: var(--danger); }
 @media (max-width: 699px) {
@@ -6389,7 +6381,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 }
 /* App-level record button (right rail): neutral glyph at rest, red
    while a capture is live — same color rule as the shelf + pill. */
-.capture-rail-btn.active-capture { color: #e5484d; }
+.capture-rail-btn.active-capture { color: var(--danger); }
 .capture-rail-btn.recording svg circle:last-child {
   animation: capture-pill-pulse 1.6s ease-in-out infinite;
   /* SVG transforms pivot on the viewBox origin unless the box is the
@@ -6413,9 +6405,9 @@ body.doc-fullscreen-open { overflow: hidden; }
   cursor: pointer;
 }
 .pin-drawer-status.info {
-  border-color: var(--border, #333);
-  background: var(--surface-2, #232323);
-  color: var(--muted, #b5b5b5);
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
 }
 /* ── Capture player strip (doc reader; §3.6 trust-but-verify) ── */
 /* Fill, not frame (B3). The strip was a bordered rounded-rect inside the
@@ -6438,7 +6430,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 .doc-player-note {
   min-width: 0;
   font-size: 11px; line-height: 1.35;
-  color: var(--danger, #c0504a);
+  color: var(--danger);
   padding: 0 2px 2px;
   overflow-wrap: anywhere;
 }
@@ -6448,17 +6440,17 @@ body.doc-fullscreen-open { overflow: hidden; }
    clock shows from the manifest before any audio loads. */
 .doc-player-loaded {
   display: inline-flex; align-items: center; gap: 6px; min-width: 0;
-  font-size: 11px; color: var(--muted, #9a9a9a); padding: 0 2px;
+  font-size: 11px; color: var(--muted); padding: 0 2px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .doc-player-loaded-dot {
   width: 7px; height: 7px; border-radius: 50%; flex: none;
-  background: var(--border-strong, #3a3a3a);
+  background: var(--border-strong);
 }
 .doc-player-loaded[data-level="partial"] .doc-player-loaded-dot {
-  background: color-mix(in srgb, var(--primary, #7fa86f) 55%, var(--border-strong, #3a3a3a));
+  background: color-mix(in srgb, var(--primary) 55%, var(--border-strong));
 }
-.doc-player-loaded[data-level="full"] .doc-player-loaded-dot { background: var(--primary, #7fa86f); }
+.doc-player-loaded[data-level="full"] .doc-player-loaded-dot { background: var(--primary); }
 .doc-player-strip[data-state="loading"] .doc-player-loaded-dot,
 .doc-player-strip[data-state="buffering"] .doc-player-loaded-dot,
 .doc-player-strip[data-state="loading"] .doc-player-time,
@@ -6471,23 +6463,23 @@ body.doc-fullscreen-open { overflow: hidden; }
 .doc-player-audio { display: none; }
 .doc-player-rate {
   background: color-mix(in srgb, var(--fg) 8%, transparent); border: none;
-  color: var(--muted, #aaa); border-radius: 6px; padding: 7px 9px;
+  color: var(--muted); border-radius: 6px; padding: 7px 9px;
   min-width: 36px;
   font: 12px/1 inherit; cursor: pointer; flex: none;
   transition: background 0.12s ease, color 0.12s ease;
 }
 .doc-player-rate:hover {
-  color: var(--fg, #eee);
+  color: var(--fg);
   background: color-mix(in srgb, var(--fg) 14%, transparent);
 }
 /* background/border/cursor resets matter now: this became a <button>
  * when the download menu landed (option B), and UA button chrome gave
  * it a filled box the old <a> never had. */
 .doc-player-download {
-  display: flex; color: var(--muted, #aaa); flex: none; padding: 7px;
+  display: flex; color: var(--muted); flex: none; padding: 7px;
   background: transparent; border: none; cursor: pointer; border-radius: 6px;
 }
-.doc-player-download:hover { color: var(--fg, #eee); background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.doc-player-download:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .doc-player-download svg { width: 16px; height: 16px; }
 /* Seekable transcript: timestamp tokens read as links. */
 .doc-capture-seekable strong { cursor: pointer; }
@@ -6495,7 +6487,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 
 /* Session-row meeting badge + the meetings lens toggle (field
    2026-07-09 #7). Same ring+dot record glyph as everywhere. */
-.sess-meeting-badge { display: inline-flex; align-items: center; gap: 2px; color: var(--muted, #9a9a9a); }
+.sess-meeting-badge { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); }
 .sess-meeting-badge svg { width: 11px; height: 11px; }
 /* Lens chips under the session filter (2026-10-20, WhatsApp-style):
    All · Meetings · Unread · Drafts. Active chip = sage tint. */
@@ -6516,24 +6508,24 @@ body.doc-fullscreen-open { overflow: hidden; }
   flex: none; display: inline-flex; align-items: center; gap: 5px;
   padding: 4px 11px; border-radius: 999px; cursor: pointer;
   font: inherit; font-size: 12.5px; line-height: 1.3;
-  color: var(--muted, #9a9a9a); background: transparent;
-  border: 1px solid color-mix(in srgb, var(--fg, #eee) 18%, transparent);
+  color: var(--muted); background: transparent;
+  border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
 }
-.sess-lens-chip:hover { color: var(--fg, #eee); border-color: color-mix(in srgb, var(--fg, #eee) 32%, transparent); }
+.sess-lens-chip:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg) 32%, transparent); }
 .sess-lens-chip.active {
-  color: var(--fg, #eee);
-  background: color-mix(in srgb, var(--primary, #8fbc8f) 22%, transparent);
-  border-color: color-mix(in srgb, var(--primary, #8fbc8f) 55%, transparent);
+  color: var(--fg);
+  background: color-mix(in srgb, var(--primary) 22%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
 }
 .sess-lens-count { font-size: 11.5px; opacity: 0.8; font-variant-numeric: tabular-nums; }
 .sess-lens-count[hidden] { display: none; }
 @media (pointer: coarse) { .sess-lens-chip { padding: 6px 13px; font-size: 13.5px; } }
 #sidebar.collapsed .sess-lens { display: none; }
 .doc-player-purge {
-  display: flex; color: var(--muted, #aaa); flex: none; padding: 7px;
+  display: flex; color: var(--muted); flex: none; padding: 7px;
   background: transparent; border: none; cursor: pointer; border-radius: 6px;
 }
-.doc-player-purge:hover { color: #e5484d; background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.doc-player-purge:hover { color: var(--danger); background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .doc-player-purge svg { width: 16px; height: 16px; }
 /* One-number rule (2026-07-10): the bell's badge is a NUMBER only for
    pending approvals; unread tray items render as this dot instead —
@@ -6552,7 +6544,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 .doc-player-play {
   width: 36px; height: 36px; border-radius: 50%; flex: none;
   border: none; cursor: pointer;
-  background: var(--primary, #7fa86f); color: var(--primary-fg, #10140e);
+  background: var(--primary); color: var(--primary-fg);
   display: inline-flex; align-items: center; justify-content: center;
   transition: transform 0.08s ease, filter 0.12s ease;
 }
@@ -6579,30 +6571,30 @@ body.doc-fullscreen-open { overflow: hidden; }
 .doc-player-bar.dragging .doc-player-bar-track,
 .doc-player-bar.dragging .doc-player-bar-buffered,
 .doc-player-bar.dragging .doc-player-bar-played { height: 6px; }
-.doc-player-bar-track { right: 0; background: var(--border-strong, #3a3a3a); }
+.doc-player-bar-track { right: 0; background: var(--border-strong); }
 .doc-player-bar-buffered { right: 0; background: transparent; }
 .doc-player-bar-buffered i {
   position: absolute; top: 0; bottom: 0; border-radius: 2px;
   background: color-mix(in srgb, var(--fg) 28%, transparent);
 }
-.doc-player-bar-played { width: 0; background: var(--primary, #7fa86f); }
+.doc-player-bar-played { width: 0; background: var(--primary); }
 .doc-player-bar:not(.dragging) .doc-player-bar-played { transition: width 0.12s linear, height 0.1s ease; }
 .doc-player-bar-thumb {
   position: absolute; top: 50%; left: 0; width: 14px; height: 14px;
   margin: -7px 0 0 -7px; border-radius: 50%; pointer-events: none;
-  background: var(--primary, #7fa86f);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bg, #111) 80%, transparent);
+  background: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bg) 80%, transparent);
   opacity: 0; transform: scale(0.6); transition: opacity 0.1s ease, transform 0.1s ease;
 }
 .doc-player-bar:hover .doc-player-bar-thumb,
 .doc-player-bar:focus-visible .doc-player-bar-thumb,
 .doc-player-bar.dragging .doc-player-bar-thumb { opacity: 1; transform: scale(1); }
-.doc-player-strip[data-state="error"] .doc-player-bar-track { background: color-mix(in srgb, var(--danger, #c0504a) 45%, var(--border-strong, #3a3a3a)); }
+.doc-player-strip[data-state="error"] .doc-player-bar-track { background: color-mix(in srgb, var(--danger) 45%, var(--border-strong)); }
 .doc-player-time {
   font-variant-numeric: tabular-nums; font-size: 12px;
-  color: var(--muted, #9a9a9a); flex: none;
+  color: var(--muted); flex: none;
 }
-.doc-player-time.previewing { color: var(--primary, #7fa86f); }
+.doc-player-time.previewing { color: var(--primary); }
 
 /* Duplicate-spinner guard (2026-07-10 walking-test report): while the
    full-area switch spinner (.transcript-loading) is armed, the edge
@@ -6782,8 +6774,8 @@ body.doc-fullscreen-open { overflow: hidden; }
   border-radius: 8px; background: var(--bg); border: 1px solid var(--border-subtle);
 }
 .cron-run-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
-.cron-run[data-tone="warn"] .cron-run-dot { background: var(--warn, #e0a100); animation: cron-run-pulse 1.2s ease-in-out infinite; }
-.cron-run[data-tone="ok"] .cron-run-dot { background: var(--ok, #2fae5c); }
+.cron-run[data-tone="warn"] .cron-run-dot { background: var(--approval); animation: cron-run-pulse 1.2s ease-in-out infinite; }
+.cron-run[data-tone="ok"] .cron-run-dot { background: var(--ok); }
 .cron-run[data-tone="bad"] .cron-run-dot { background: var(--danger); }
 @keyframes cron-run-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .cron-run-label { font-weight: 600; }
@@ -6818,7 +6810,7 @@ body.doc-fullscreen-open { overflow: hidden; }
   border: 1px solid transparent; text-transform: lowercase; letter-spacing: .02em; white-space: nowrap;
 }
 .cron-pill-ok { color: var(--primary); background: var(--primary-soft); }
-.cron-pill-warn { color: #c98a00; background: rgba(201,138,0,.12); }
+.cron-pill-warn { color: var(--approval); background: color-mix(in srgb, var(--approval) 12%, transparent); }
 .cron-pill-bad { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .cron-pill-muted { color: var(--muted); background: var(--surface-subtle); border-color: var(--border-subtle); }
 .cron-job-prompt summary, .health-report summary { cursor: pointer; font-size: calc(var(--content-size) - 2px); color: var(--muted); }
@@ -6829,7 +6821,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 .health-report-body { font-family: var(--font-mono); font-size: calc(var(--content-size) - 3px); max-height: 320px; overflow: auto; margin-top: 6px; }
 .health-line { white-space: pre-wrap; padding: 1px 0; }
 .health-line-fail { color: var(--danger); }
-.health-line-warn { color: #c98a00; }
+.health-line-warn { color: var(--approval); }
 .health-line-ok { opacity: .7; }
 /* Settings › Integrations cards (2026-10-26) */
 .int-kind {
@@ -6894,15 +6886,15 @@ a.cron-btn { text-decoration: none; display: inline-flex; align-items: center; }
   margin-left: 8px;
   font-size: 10px;
   letter-spacing: 0.02em;
-  color: var(--text-muted, #8a8f98);
+  color: var(--muted);
   white-space: nowrap;
 }
 
 /* Durable user attachments (user-upload lane, 2026-10-11): download links
    under the thumbnails of a user bubble rebuilt from history. */
 .line-attachment-downloads { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 4px; font-size: 12px; }
-.line-attachment-downloads .attachment-dl { color: var(--text-muted, #8a8f98); text-decoration: none; }
-.line-attachment-downloads .attachment-dl:hover { color: var(--text, #e6e6e6); text-decoration: underline; }
+.line-attachment-downloads .attachment-dl { color: var(--muted); text-decoration: none; }
+.line-attachment-downloads .attachment-dl:hover { color: var(--fg); text-decoration: underline; }
 
 /* "New" divider (2026-10-13, Slack-style): above the first unread message
    of a chat opened unread, or where "Mark unread from here" (U) was set. */
@@ -6925,20 +6917,20 @@ a.cron-btn { text-decoration: none; display: inline-flex; align-items: center; }
 a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 .phone-menu {
   z-index: 10000; min-width: 190px; padding: 4px;
-  background: var(--panel, #1c1c1c); border: 1px solid color-mix(in srgb, var(--fg, #eee) 16%, transparent);
+  background: var(--surface); border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent);
   border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   display: flex; flex-direction: column;
 }
 .phone-menu-item {
   display: block; text-align: left; padding: 9px 12px; border-radius: 7px;
-  font: inherit; font-size: 14px; color: var(--fg, #eee); text-decoration: none;
+  font: inherit; font-size: 14px; color: var(--fg); text-decoration: none;
   background: transparent; border: none; cursor: pointer;
 }
-.phone-menu-item:hover, .phone-menu-item:focus-visible { background: color-mix(in srgb, var(--fg, #eee) 9%, transparent); }
+.phone-menu-item:hover, .phone-menu-item:focus-visible { background: color-mix(in srgb, var(--fg) 9%, transparent); }
 
 /* Revealed row (header title click): a brief sage pulse. */
 @keyframes sess-reveal-pulse {
-  0%, 35% { background: color-mix(in srgb, var(--primary, #8fbc8f) 26%, transparent); }
+  0%, 35% { background: color-mix(in srgb, var(--primary) 26%, transparent); }
   100% { background: transparent; }
 }
 #sessions-list li.sess-reveal { animation: sess-reveal-pulse 1.3s ease-out; }
@@ -7002,30 +6994,30 @@ a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cu
 .capture-pill.syncing,
 .capture-pill.processing,
 .capture-pill.ready {
-  background: color-mix(in srgb, var(--primary) 10%, var(--surface-1, #1c1c1e));
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
   border-color: color-mix(in srgb, var(--primary) 40%, transparent);
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
 }
 .capture-pill.syncing .capture-pill-dot { background: var(--primary); }
-.capture-pill.syncing.waiting .capture-pill-dot { background: #f1c40f; animation: none; }
+.capture-pill.syncing.waiting .capture-pill-dot { background: var(--approval); animation: none; }
 .capture-pill.processing .capture-pill-dot { background: var(--primary); animation-duration: 1s; }
 .capture-pill.ready { cursor: pointer; }
-.capture-pill.ready .capture-pill-dot { background: #4caf50; animation: none; }
+.capture-pill.ready .capture-pill-dot { background: var(--ok); animation: none; }
 .capture-pill.ready:hover { border-color: color-mix(in srgb, var(--primary) 70%, transparent); }
 .capture-pill.syncing .capture-pill-state,
 .capture-pill.processing .capture-pill-state,
 .capture-pill.ready .capture-pill-state {
   border-color: color-mix(in srgb, var(--primary) 45%, transparent);
-  color: color-mix(in srgb, var(--primary) 85%, #fff);
+  color: var(--primary);
   text-transform: none; letter-spacing: 0; font-size: 11px;
 }
 .capture-pill.syncing.waiting .capture-pill-state {
-  border-color: color-mix(in srgb, #f1c40f 45%, transparent);
-  color: color-mix(in srgb, #f1c40f 85%, #fff);
+  border-color: color-mix(in srgb, var(--approval) 45%, transparent);
+  color: var(--approval);
 }
 .capture-pill.ready .capture-pill-state {
-  border-color: color-mix(in srgb, #4caf50 55%, transparent);
-  color: #9be29f;
+  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+  color: var(--ok);
 }
 .capture-pill.syncing #capture-pill-timer,
 .capture-pill.processing #capture-pill-timer,
@@ -7067,8 +7059,8 @@ a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cu
 .storage-disk { font-size: 12px; color: var(--muted); }
 .storage-bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--fg) 10%, transparent); margin-top: 4px; overflow: hidden; }
 .storage-bar-fill { height: 100%; background: var(--primary); border-radius: 3px; }
-.storage-bar-fill.warn { background: #f1c40f; }
-.storage-bar-fill.danger { background: #e5484d; }
+.storage-bar-fill.warn { background: var(--approval); }
+.storage-bar-fill.danger { background: var(--danger); }
 .storage-due { font-size: 13px; }
 .storage-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 14px; }
 .storage-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--border); }
