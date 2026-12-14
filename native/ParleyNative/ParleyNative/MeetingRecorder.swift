@@ -158,10 +158,10 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         guard let api, !syncing else { return }
         syncing = true
         defer { syncing = false }
-        refreshPending()
+        pendingUploads = await Self.pendingCount(nil)
         for entry in ledger {
             let recording = entry.id == captureID && isRecording
-            let pending = SegmentUploader.shared.pending(captureId: entry.id).count
+            let pending = await Self.pendingCount(entry.id)
             let step = MeetingLedger.nextStep(entry, recording: recording, pendingSegments: pending)
             guard step != .wait else { continue }
             let status = await api.captureStep(step, entry: entry)
@@ -199,13 +199,14 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         guard force || Date().timeIntervalSince(lastHealth) >= 30 else { return }
         lastHealth = Date()
         let s = await Task.detached { NativeRecorder.shared.status() }.value
+        let upload = await Task.detached { SegmentUploader.shared.diagnostics() }.value
         var snapshot: [String: Any] = [
             "phase": String(describing: phase), "engine": "native", "recorder_state": s.state.rawValue,
             "chunks": s.buffers, "sealed_segments": s.sealed, "pending_uploads": pendingUploads,
             "session_category": s.sessionCategory, "input_route": s.route, "interruptions": s.interruptions,
             "lost_ms": s.lostMs, "reacquire_attempts": s.reacquireAttempts, "recorder_app_state": s.appState,
             "app_state": UIApplication.shared.applicationState == .active ? "active" : UIApplication.shared.applicationState == .inactive ? "inactive" : "background",
-            "journal": s.journal, "upload": SegmentUploader.shared.diagnostics(),
+            "journal": s.journal, "upload": upload,
             "build": "native " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"),
         ]
         if let v = s.lastBufferAgeMs { snapshot["lastBufferAgeMs"] = v }
@@ -216,8 +217,14 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         await api.captureHealth(id, snapshot: snapshot)
     }
 
+    /// The uploader is only ever asked from off the main thread: its queue reads the app's state ON the main
+    /// thread, so waiting for it here would deadlock (it hung the app at launch on 2026-12-14).
     private func refreshPending() {
-        pendingUploads = SegmentUploader.shared.pending(captureId: nil).count
+        Task { pendingUploads = await Self.pendingCount(nil) }
+    }
+
+    private nonisolated static func pendingCount(_ captureID: String?) async -> Int {
+        await Task.detached { SegmentUploader.shared.pending(captureId: captureID).count }.value
     }
 
     private func save() { MeetingLedger.save(ledger, to: Self.ledgerURL) }
