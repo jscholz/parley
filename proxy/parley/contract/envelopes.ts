@@ -87,11 +87,20 @@ export type ParleyEnvelope =
       kind: string; question: string; choices?: string[];
       allow_free_text?: boolean; expires_at?: number | null; urgent?: boolean;
     }
-  // display_doc → Docs shelf push (hermes plugin + claude-code MCP shim).
+  // display_doc → Docs shelf push (hermes plugin + claude-code MCP shim),
+  // and the meeting pipeline's transcript pushes (proxy, source 'capture').
+  // The proxy adds the transcript card before fan-out (docs/ARTIFACTS.md):
+  // `artifact_id` is that row's parley_id (GET …/messages?around=<it>),
+  // `artifact_new` whether this showing made the row (insert a card) or
+  // refreshed an existing one (update it). Both absent when the agent
+  // keeps no cards. `live` / `started_at` / `duration_ms` ride capture
+  // pushes only.
   | {
       type: 'doc_show'; chat_id: string; title: string; content: string;
       format?: string; path?: string; doc_id?: string;
       displayed_at?: number; source?: string; capture_id?: string;
+      artifact_id?: string; artifact_new?: boolean;
+      live?: boolean; started_at?: number; duration_ms?: number;
     }
   // Cross-device SSOT sync: one device hit /seen, /mark, pin/unpin,
   // activity resolve/seen, or deleted a chat — other devices re-fetch
@@ -111,7 +120,11 @@ export type ParleyEnvelope =
   // Composer drafts sync (proxy drafts.ts): one chat's draft changed.
   | { type: 'drafts_changed'; chat_id: string; draft_chat_id: string; version?: number; by?: string; updated_at?: number }
   /** Meeting capture (proxy capture.ts): lifecycle state for
-   *  cross-device pills/lists, and the external-trigger control plane. */
+   *  cross-device pills/lists, and the external-trigger control plane.
+   *  `capture_changed` with `kind: 'artifact'` reports the meeting's
+   *  transcript card (docs/ARTIFACTS.md): `artifact_id`, `artifact_cause`
+   *  (created | updated | moved | restored | removed), `chat_id` = the
+   *  chat the card is in, `previous_chat_id` on a move. */
   | { type: 'capture_changed'; chat_id: string; [k: string]: unknown }
   | { type: 'capture_control'; chat_id: string; [k: string]: unknown };
 

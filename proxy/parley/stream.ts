@@ -70,7 +70,8 @@ import {
 } from './notifications/diagnostics.ts';
 import * as replyBuffer from './notifications/replyBuffer.ts';
 import type { ParleyEnvelope, UpstreamAgent } from './upstream.ts';
-import { cacheDocShow } from './docShelf.ts';
+import { cacheDocShow, docIdFor } from './docShelf.ts';
+import { artifactsReachable, recordDocShown } from './artifacts.ts';
 import { ENVELOPE_TYPES } from './contract/envelopes.ts';
 
 type Envelope = Record<string, unknown> & { type: string; chat_id?: string };
@@ -387,6 +388,44 @@ function maybeDispatchPush(env: Envelope, prevBroadcastAt: number, bodyOverride?
 export function pushEnvelope(env: ParleyEnvelope | Envelope): void {
   if (!env || typeof env.type !== 'string') return;
   if (!FANOUT_TYPES.has(env.type)) return;
+  // A shown document gets its transcript card first (artifacts.ts), so
+  // the envelope a client receives already names the row to draw.
+  if (env.type === 'doc_show' && typeof (env as any).chat_id === 'string' && (env as any).chat_id
+      && typeof (env as any).content === 'string' && artifactsReachable()) {
+    deferDocShow(env as Envelope);
+    return;
+  }
+  fanOut(env);
+}
+
+// doc_shows of one chat go out in the order they came in, each after its
+// card is known. The wait is bounded (artifacts.CALL_TIMEOUT_MS) and a
+// failure sends the envelope as it arrived — a document must never be
+// lost because its card could not be written.
+const docShowTails = new Map<string, Promise<void>>();
+function deferDocShow(env: Envelope): void {
+  const chatId = env.chat_id as string;
+  const tail = docShowTails.get(chatId) ?? Promise.resolve();
+  const next = tail.then(async () => {
+    let out: Envelope = env;
+    try {
+      const title = typeof env.title === 'string' && env.title ? env.title : 'Document';
+      const r = await recordDocShown(env, docIdFor(typeof env.path === 'string' ? env.path : undefined, title));
+      if (r && r.artifact_id) out = { ...env, artifact_id: r.artifact_id, artifact_new: r.created };
+    } catch { /* card is best-effort */ }
+    try { fanOut(out); } catch (e) { console.warn(`[parley] doc_show fan-out failed: ${String((e as Error)?.message || e)}`); }
+  });
+  const stored = next.then(() => { if (docShowTails.get(chatId) === stored) docShowTails.delete(chatId); });
+  docShowTails.set(chatId, stored);
+}
+
+/** Resolves when every doc_show accepted so far has been fanned out.
+ *  Tests await it; production never needs to. */
+export function docShowsSettled(): Promise<void> {
+  return Promise.all([...docShowTails.values()]).then(() => undefined);
+}
+
+function fanOut(env: ParleyEnvelope | Envelope): void {
   // Already answered — drop entirely (no fan-out, no ring entry, no
   // push). Covers the race where the answer beats the envelope.
   if (isResolvedQuestion(env as Envelope)) {

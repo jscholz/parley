@@ -185,6 +185,13 @@ export interface ConversationItem {
    *  styled notification instead of a regular reply. Absent on
    *  user-typed turns + regular replies. */
   kind?: string;
+  /** Artifact card (docs/ARTIFACTS.md): present on rows of role
+   *  'notification', kind 'artifact' — the document or meeting the row
+   *  stands for. */
+  artifact?: {
+    doc_id: string; title: string; format: string;
+    path?: string; source?: string; capture_id?: string; live?: boolean;
+  };
 }
 
 export interface UpstreamAgent {

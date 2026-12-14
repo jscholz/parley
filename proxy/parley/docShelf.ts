@@ -25,6 +25,7 @@ import * as path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dataHome } from '../dataHome.mjs';
 import { pushEnvelope } from './stream.ts';
+import { lookupArtifacts, type ArtifactLookup } from './artifacts.ts';
 
 export interface ShelfDoc {
   id: string;
@@ -34,6 +35,13 @@ export interface ShelfDoc {
   source?: string;
   captureId?: string;
   chatId?: string;
+  /** The document's most recent transcript card (docs/ARTIFACTS.md) —
+   *  "Show in chat" opens `artifactChatId` at
+   *  GET …/messages?around=<artifactId>. Filled in by GET /docs/shelf from
+   *  the agent's message store; a client may send it back, it is kept but
+   *  never trusted over the store. */
+  artifactId?: string;
+  artifactChatId?: string;
   updatedAt: number;
 }
 
@@ -63,6 +71,9 @@ export interface CachedDoc {
   capture_id?: string;
   displayed_at?: number;
   duration_ms?: number;
+  /** As on ShelfDoc.artifactId; `artifact_chat_id` is the chat it is in. */
+  artifact_id?: string;
+  artifact_chat_id?: string;
 }
 
 /** Sentinel chat id for the shelf envelope: stream.broadcast drops
@@ -123,6 +134,9 @@ async function writeShelf(s: ShelfState): Promise<void> {
   await fs.rename(tmp, shelfPath());
 }
 
+const ARTIFACT_ID_RE = /^art_[0-9a-f]{12,64}$/;
+const CHAT_ID_RE = /^[A-Za-z0-9._@:-]{1,128}$/;
+
 function sanitizeDoc(d: any): ShelfDoc | null {
   if (!d || typeof d !== 'object' || typeof d.id !== 'string' || !d.id) return null;
   return {
@@ -133,6 +147,8 @@ function sanitizeDoc(d: any): ShelfDoc | null {
     ...(typeof d.source === 'string' && d.source ? { source: d.source } : {}),
     ...(typeof d.captureId === 'string' && d.captureId ? { captureId: d.captureId } : {}),
     ...(typeof d.chatId === 'string' && d.chatId ? { chatId: d.chatId } : {}),
+    ...(typeof d.artifactId === 'string' && ARTIFACT_ID_RE.test(d.artifactId) ? { artifactId: d.artifactId } : {}),
+    ...(typeof d.artifactChatId === 'string' && CHAT_ID_RE.test(d.artifactChatId) ? { artifactChatId: d.artifactChatId } : {}),
     updatedAt: Number.isFinite(Number(d.updatedAt)) ? Number(d.updatedAt) : Date.now(),
   };
 }
@@ -255,6 +271,8 @@ export function cacheDocShow(env: any): void {
     ...(typeof env.capture_id === 'string' ? { capture_id: env.capture_id } : {}),
     ...(typeof env.displayed_at === 'number' ? { displayed_at: env.displayed_at } : {}),
     ...(typeof env.duration_ms === 'number' ? { duration_ms: env.duration_ms } : {}),
+    ...(typeof env.artifact_id === 'string' && ARTIFACT_ID_RE.test(env.artifact_id)
+      ? { artifact_id: env.artifact_id, ...(typeof env.chat_id === 'string' ? { artifact_chat_id: env.chat_id } : {}) } : {}),
   };
   const raw = JSON.stringify(doc);
   if (raw.length > MAX_CACHED_DOC_BYTES) return;
@@ -295,9 +313,27 @@ function readJson(req: IncomingMessage, maxBytes = 512 * 1024): Promise<any> {
   });
 }
 
+/** Shelf entries with their jump-back target, per the agent's message
+ *  store. When the store cannot be asked the entries go out as stored. */
+export function withArtifactRefs<T extends ShelfDoc>(docs: T[], found: ArtifactLookup | null): T[] {
+  if (!found) return docs;
+  return docs.map((d) => {
+    const ref = (d.captureId && found.captures[d.captureId]) || found.docs[d.id];
+    const { artifactId: _a, artifactChatId: _c, ...rest } = d;
+    return (ref ? { ...rest, artifactId: ref.artifact_id, artifactChatId: ref.chat_id } : rest) as T;
+  });
+}
+
 export async function handleShelfGet(_req: IncomingMessage, res: ServerResponse): Promise<void> {
   const s = await readShelf();
-  sendJson(res, 200, { ...s, closed: await pruneMissingClosed(s.closed) });
+  const closed = await pruneMissingClosed(s.closed);
+  const all = [...Object.values(s.docs), ...closed];
+  const found = all.length ? await lookupArtifacts({
+    docIds: all.map((d) => d.id),
+    captureIds: all.map((d) => d.captureId || '').filter(Boolean),
+  }) : null;
+  const docs = Object.fromEntries(withArtifactRefs(Object.values(s.docs), found).map((d) => [d.id, d]));
+  sendJson(res, 200, { ...s, docs, closed: withArtifactRefs(closed, found) });
 }
 
 export async function handleShelfPut(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -311,5 +347,14 @@ export async function handleShelfPut(req: IncomingMessage, res: ServerResponse):
 export async function handleDocGet(_req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
   const doc = await readCachedDoc(id);
   if (!doc) return sendJson(res, 404, { error: 'not_cached' });
+  // The cached file remembers the card of the showing it was written
+  // from; the store knows whether that is still the newest (or exists).
+  const found = await lookupArtifacts({ docIds: [doc.id], captureIds: doc.capture_id ? [doc.capture_id] : [] });
+  if (found) {
+    const ref = (doc.capture_id && found.captures[doc.capture_id]) || found.docs[doc.id];
+    delete doc.artifact_id;
+    delete doc.artifact_chat_id;
+    if (ref) { doc.artifact_id = ref.artifact_id; doc.artifact_chat_id = ref.chat_id; }
+  }
   sendJson(res, 200, doc);
 }
