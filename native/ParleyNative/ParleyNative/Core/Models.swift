@@ -248,12 +248,27 @@ enum TranscriptItem: Identifiable, Hashable {
     case working(id: Int)
     /// Where a document or a meeting came up: a card that opens it.
     case artifact(id: Int, key: String?, artifact: MessageRow.Artifact, date: Date?)
+    /// A quiet line from the app itself (not a message): "Recording started…".
+    case note(id: Int, text: String)
 
     var id: Int {
         switch self {
         case .user(let m), .assistant(let m): return m.id
-        case .tools(let id, _), .working(let id), .artifact(let id, _, _, _): return id
+        case .tools(let id, _), .working(let id), .artifact(let id, _, _, _), .note(let id, _): return id
         }
+    }
+
+    /// What to add to a chat's items while a meeting is being recorded into it: a line saying so and the meeting's
+    /// card, straight away, before the server has anything to show. Nothing once the server's own card is there.
+    static func recordingOverlay(items: [TranscriptItem], captureID: String?, title: String, agent: String) -> [TranscriptItem] {
+        guard let captureID else { return [] }
+        let known = items.contains { if case .artifact(_, _, let a, _) = $0 { return a.captureID == captureID } else { return false } }
+        if known { return [] }
+        return [
+            .note(id: Int.max - 11, text: "Recording started. The transcript builds as you talk, and you can keep messaging \(agent) while it records."),
+            .artifact(id: Int.max - 10, key: nil,
+                      artifact: MessageRow.Artifact(docID: "", title: title, format: "markdown", source: "capture", captureID: captureID, live: true), date: nil),
+        ]
     }
 
     /// Rows must be in display order. Empty assistant rows (pure tool-call carriers) and bookkeeping roles are dropped.
@@ -303,7 +318,7 @@ enum TranscriptItem: Identifiable, Hashable {
                 if agentAfter { message.delivery = .seen; out[i] = .user(message) }
             case .assistant, .tools, .working:
                 agentAfter = true
-            case .artifact:
+            case .artifact, .note:
                 break
             }
         }

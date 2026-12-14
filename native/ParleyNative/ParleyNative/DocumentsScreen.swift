@@ -85,8 +85,13 @@ struct DocumentReader: View {
                     DocumentView(title: content.title, text: content.content, markdown: content.format == "markdown")
                 }
             } else if loaded {
-                ContentUnavailableView("Couldn't open this document", systemImage: "doc.questionmark",
-                                       description: Text("The server no longer has its text. Ask the agent to show it again."))
+                if doc.captureId != nil {
+                    ContentUnavailableView("Nothing transcribed yet", systemImage: "waveform",
+                                           description: Text("The first lines appear about half a minute into a recording."))
+                } else {
+                    ContentUnavailableView("Couldn't open this document", systemImage: "doc.questionmark",
+                                           description: Text("The server no longer has its text. Ask the agent to show it again."))
+                }
             } else {
                 ProgressView()
             }
@@ -97,6 +102,11 @@ struct DocumentReader: View {
         .task(id: store.contents[doc.id]) {
             content = await store.content(for: doc, api: api)
             loaded = true
+            // The meeting being recorded right now: its transcript grows, so read it again every few seconds.
+            while let capture = doc.captureId, MeetingRecorder.shared.captureID == capture, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(8))
+                if let fresh = try? await api.captureTranscript(capture) { content = DocContent(title: doc.title, content: fresh, format: "markdown") }
+            }
         }
     }
 }
