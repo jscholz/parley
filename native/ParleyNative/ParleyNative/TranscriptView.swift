@@ -728,7 +728,7 @@ private struct ComposerBar: View {
                 Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
             }
             if audio.call.isActive && audio.call.chatID == chatID {
-                CallBar(call: audio.call).floatingGlass(cornerRadius: 26)
+                CallBar(call: audio.call).floatingGlass(cornerRadius: Theme.Radius.composer)
             } else if audio.dictation.state != .idle {
                 RecordingBar(dictation: audio.dictation) {
                     audio.dictation.cancel()
@@ -738,7 +738,7 @@ private struct ComposerBar: View {
                     Task { await takeDictation(sendNow: true) }
                 }
                 .frame(minHeight: 52)
-                .floatingGlass(cornerRadius: 26)
+                .floatingGlass(cornerRadius: Theme.Radius.composer)
             } else {
             VStack(alignment: .leading, spacing: 0) {
                 if !files.isEmpty {
@@ -820,7 +820,7 @@ private struct ComposerBar: View {
             }
             .padding(.horizontal, Theme.Space.sm)
             .frame(minHeight: 52)
-            .floatingGlass(cornerRadius: 26)
+            .floatingGlass(cornerRadius: Theme.Radius.composer)
             .animation(.snappy(duration: 0.18), value: canSend)
             }
         }
