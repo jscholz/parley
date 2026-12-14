@@ -34,6 +34,8 @@ struct AppShell: View {
     @State private var attention = AttentionCenter()
     @State private var docs = DocShelfStore(device: ChatListStore.deviceID)
     @State private var showAttention = false
+    /// The controls for the meeting being recorded (from the pill).
+    @State private var showRecording = false
     /// A document opened from the "new document" bar.
     @State private var readingDoc: ShelfDoc?
     /// A pinned message to scroll to once its chat is on screen.
@@ -101,7 +103,7 @@ struct AppShell: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 // While a meeting is being recorded this shows on every screen; it opens the Meetings screen.
-                RecordingPill(recorder: MeetingRecorder.shared) { moreStart = .meetings; showMore = true }
+                RecordingPill(recorder: MeetingRecorder.shared) { showRecording = true }
                 AttentionBar(center: attention, chatTitle: chatTitle) { showAttention = true }
                 FreshDocumentBar(store: docs) { doc in docs.dismissFresh(); readingDoc = doc }
             }
@@ -109,6 +111,7 @@ struct AppShell: View {
             .animation(.snappy, value: MeetingRecorder.shared.phase)
             .animation(.snappy, value: docs.fresh)
         }
+        .sheet(isPresented: $showRecording) { RecordingSheet(recorder: MeetingRecorder.shared) }
         .sheet(isPresented: $showAttention) {
             AttentionSheet(center: attention, api: api, chatTitle: chatTitle) { chatID in
                 showAttention = false
@@ -184,7 +187,10 @@ struct AppShell: View {
     private var shelfSheet: some View {
     ShelfSheet(tab: $shelfTab, docCount: docs.shelf.docs.count, pinCount: chats.allPins.count) {
         NavigationStack {
-            DocumentsScreen(store: docs, api: api)
+            DocumentsScreen(store: docs, api: api) { chatID, title in
+                showPins = false
+                openChat(chatID, title: title)
+            }
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showPins = false } } }
         }
     } pins: {
@@ -709,7 +715,6 @@ struct MoreSheet: View {
         NavigationStack(path: $path) {
             List {
                 Section {
-                    NavigationLink(value: Screen.meetings) { Label("Meetings", systemImage: "waveform") }
                     NavigationLink(value: Screen.documents) {
                         HStack {
                             Label("Documents", systemImage: "doc.text")
@@ -742,7 +747,7 @@ struct MoreSheet: View {
             .navigationDestination(for: Screen.self) { screen in
                 switch screen {
                 case .meetings: MeetingsScreen(api: api, openChat: openChat)
-                case .documents: DocumentsScreen(store: docs, api: api)
+                case .documents: DocumentsScreen(store: docs, api: api, openChat: openChat)
                 case .activity: ActivityScreen(api: api, chatTitle: chatTitle, openChat: openChat)
                 case .tasks: TasksScreen(api: api)
                 case .usage: UsageScreen(api: api)

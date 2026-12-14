@@ -63,7 +63,7 @@ struct MeetingsScreen: View {
     }
 }
 
-private struct MeetingRow: View {
+struct MeetingRow: View {
     let capture: Capture
 
     var body: some View {
@@ -152,7 +152,7 @@ struct RecordingPill: View {
     }
 }
 
-private struct MeetingDetail: View {
+struct MeetingDetail: View {
     let api: ParleyAPI
     let capture: Capture
     let openChat: (String, String) -> Void
@@ -183,5 +183,84 @@ private struct MeetingDetail: View {
             transcript = try? await api.captureTranscript(capture.id)
             loaded = true
         }
+    }
+}
+
+/// The meeting being recorded, from the pill: how it is going, Stop, Discard.
+struct RecordingSheet: View {
+    let recorder: MeetingRecorder
+    @State private var confirmDiscard = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
+            RecordingCard(recorder: recorder, confirmDiscard: $confirmDiscard)
+            if let error = recorder.error { Text(error).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger) }
+            Text("Recording carries on with the phone locked. Audio is sent as it is recorded and transcribed when you stop.")
+                .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+        }
+        .padding(Theme.Space.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Theme.Colors.bg)
+        .presentationDetents([.height(260)])
+        .onChange(of: recorder.phase) { _, phase in if phase == .idle { dismiss() } }
+        .confirmationDialog("Discard this recording?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard recording", role: .destructive) { Task { await recorder.discard() } }
+        } message: { Text("Nothing will be transcribed.") }
+    }
+}
+
+/// Every recorded meeting, inside the Documents tab: closed until asked for, loaded only then, searchable, and
+/// shown a page at a time so a long history stays quick.
+struct MeetingsLibrary: View {
+    let api: ParleyAPI
+    let openChat: (String, String) -> Void
+    @State private var expanded = false
+    @State private var captures: [Capture]?
+    @State private var query = ""
+    @State private var shown = 20
+
+    private var matches: [Capture] {
+        let all = (captures ?? []).filter { !$0.failed }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty ? all : all.filter { $0.title.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        Section {
+            Button {
+                withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                HStack {
+                    Label("Meetings", systemImage: "waveform").foregroundStyle(Theme.Colors.text)
+                    Spacer()
+                    if let captures { Text("\(captures.filter { !$0.failed }.count)").foregroundStyle(Theme.Colors.textSecondary) }
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.Colors.textSecondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                if captures == nil {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else {
+                    TextField("Search meetings", text: $query).autocorrectionDisabled()
+                    ForEach(matches.prefix(shown)) { capture in
+                        NavigationLink { MeetingDetail(api: api, capture: capture, openChat: openChat) } label: { MeetingRow(capture: capture) }
+                    }
+                    if matches.count > shown {
+                        Button("Show more (\(matches.count - shown) older)") { shown += 30 }
+                    } else if matches.isEmpty {
+                        Text(query.isEmpty ? "No meetings recorded yet." : "No meeting matches.").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                }
+            }
+        }
+        .task(id: expanded) {
+            guard expanded else { return }
+            if let fresh = try? await api.captures() { captures = fresh } else if captures == nil { captures = [] }
+        }
+        .onChange(of: query) { _, _ in shown = 20 }
     }
 }
