@@ -64,7 +64,22 @@ struct ChatScreen: View {
             if store.items.isEmpty {
                 Group {
                     if isNew {
-                        Greeting()
+                        VStack(spacing: Theme.Space.xl) {
+                            Greeting()
+                            // One press from a cold launch: record a meeting into this new chat.
+                            if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
+                                Button {
+                                    audio.player.stop()
+                                    Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: true) }
+                                } label: {
+                                    Label("Record a meeting", systemImage: "record.circle")
+                                        .font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.text)
+                                        .padding(.horizontal, Theme.Space.lg).frame(height: 44)
+                                        .background(Theme.Colors.surfaceRaised, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     } else if let error = store.error {
                         ContentUnavailableView("Couldn't load this chat", systemImage: "exclamationmark.triangle", description: Text(error))
                     } else if !store.loadedOnce {

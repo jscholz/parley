@@ -5,6 +5,8 @@ import WebKit
 struct DocumentsScreen: View {
     let store: DocShelfStore
     let api: ParleyAPI
+    /// Open the chat a meeting belongs to.
+    var openChat: (String, String) -> Void = { _, _ in }
 
     var body: some View {
         List {
@@ -12,8 +14,10 @@ struct DocumentsScreen: View {
             if !store.loaded {
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
             } else if open.isEmpty && store.shelf.closed.isEmpty {
-                ContentUnavailableView("No documents", systemImage: "doc.text",
-                                       description: Text("Files the agent shows you and meeting transcripts appear here, on every device.")).listRowBackground(Color.clear)
+                Section {
+                    Text("Nothing open. Files the agent shows you and meeting transcripts appear here, on every device.")
+                        .font(Theme.Fonts.small).foregroundStyle(Theme.Colors.textSecondary)
+                }
             }
             if !open.isEmpty {
                 Section {
@@ -33,6 +37,7 @@ struct DocumentsScreen: View {
                     }
                 }
             }
+            MeetingsLibrary(api: api, openChat: openChat)
         }
         .scrollContentBackground(.hidden)
         .background(Theme.Colors.bg)
