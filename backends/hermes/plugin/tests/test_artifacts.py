@@ -801,3 +801,123 @@ def test_schema_is_added_to_an_existing_database(tmp_path):
     finally:
         db.close()
     ParleyDB(path).close()   # reopening is a no-op
+
+
+# ── the bounded-read trim at a same-second page edge ───────────────────
+#
+# The v2 read trims envelope-only rows that sort past the far edge of a
+# full state.db window. It compares (second, id) keys whose second parts
+# are on different scales — a state.db row id against an epoch-millis
+# stamp — so inside one second every envelope-only row sorts after every
+# state.db row. That is the SAME key the merged sort and the cursor
+# filters use, so the trim cannot disagree with them; these pin it where
+# it would show: rows sharing the edge row's second.
+
+
+def _dense_chat(db, state_db, seconds):
+    """Every second holds three state.db rows, an unlinked user message
+    and a card, so any window edge falls among same-second rows."""
+    for s in range(seconds):
+        t = BASE + 100 + s
+        _add_msg(state_db, "user", f"u{s}", t + 0.10)
+        _add_msg(state_db, "assistant", f"a{s}", t + 0.50)
+        _add_msg(state_db, "assistant", f"b{s}", t + 0.90)
+        _user(db, f"umsg_pending{s:03d}", f"pending {s}", t + 0.30)
+        _show(db, at=t + 0.70, doc=f"d{s:07d}", title=f"Doc {s}", path=f"/w/{s}.md")
+
+
+def _ident(it):
+    return (it["id"], it.get("parley_id"))
+
+
+# The margin also has to cover the state.db rows of the CURSOR's second
+# that the SQL window re-fetches (three per second here); below that a
+# page can come back short of `limit` and say "no more" — a property of
+# the window budget, not of the trim.
+@pytest.mark.parametrize("margin", [state.ITEMS_FETCH_ELISION_MARGIN, 3, 4])
+@pytest.mark.parametrize("limit", [5, 6, 7, 20])
+def test_paging_a_chat_whose_edges_fall_inside_a_second_serves_every_row_once(db, state_db, monkeypatch, margin, limit):
+    monkeypatch.setattr(state, "ITEMS_FETCH_ELISION_MARGIN", margin)
+    _dense_chat(db, state_db, 40)
+    whole = state._build_chronological_items(db, state_db, CHAT, SRC)
+    assert len(whole) == 200 and len(_cards(whole)) == 40
+
+    # Backwards from the tail, as a chat open + "load earlier" does.
+    page = _v2(db, state_db, limit=limit)
+    older = list(page["items"])
+    while page["has_more"]:
+        page = _v2(db, state_db, limit=limit, before_id=page["first_id"])
+        assert page["items"], "a page that says there is more must move"
+        older = page["items"] + older
+    assert [_ident(i) for i in older] == [_ident(i) for i in whole]
+
+    # Forwards from the first row, as scrolling down from a jump does.
+    newer = [whole[0]]
+    cursor, more = whole[0]["id"], True
+    while more:
+        page = state.list_messages_after_for_chat_with_state_db_source(
+            db, state_db, CHAT, SRC, after_id=cursor, limit=limit)
+        assert page["items"]
+        newer += page["items"]
+        cursor, more = page["last_id"], page["has_more_newer"]
+    assert [_ident(i) for i in newer] == [_ident(i) for i in whole]
+
+
+def test_same_second_rows_at_the_older_edge_of_a_full_window_are_kept(db, state_db, monkeypatch):
+    """Tail read whose page reaches the window's oldest state.db row (the
+    rows in between are ones the read hides). An unlinked user message
+    and a card in that row's second sort after it — inside the window —
+    and are served, wherever in the second they really happened; a row
+    one second earlier sorts before it and belongs to the older page."""
+    monkeypatch.setattr(state, "ITEMS_FETCH_ELISION_MARGIN", 0)
+    beyond = _add_msg(state_db, "user", "beyond the window", BASE + 50.10)
+    edge = _add_msg(state_db, "assistant", "edge row", BASE + 50.80)
+    for i in range(3):
+        _add_msg(state_db, "user", "[CONTEXT COMPACTION] seed", BASE + 60.0 + i)
+    last = _add_msg(state_db, "assistant", "latest", BASE + 70.0)
+    _user(db, "umsg_sameSecond01", "sent in the edge second", BASE + 50.20)   # before the edge row in real time
+    card = _show(db, at=BASE + 50.95)["artifact_id"]
+    _user(db, "umsg_earlierSec01", "a second earlier", BASE + 49.90)
+
+    def ids(page):
+        return [it.get("parley_id") or it["id"] for it in page["items"]]
+
+    page = _v2(db, state_db, limit=4)          # window = the newest 5 state rows: edge … latest
+    assert ids(page) == [edge, "umsg_sameSecond01", card, last]
+    # What sorts before the edge row is on the page before it, once.
+    rest = _v2(db, state_db, limit=50, before_id=page["first_id"])
+    assert ids(rest) == ["umsg_earlierSec01", beyond]
+    whole = [it.get("parley_id") or it["id"] for it in state._build_chronological_items(db, state_db, CHAT, SRC)]
+    assert ids(rest) + ids(page) == whole
+
+
+def test_a_just_sent_message_in_the_newer_edge_second_waits_for_the_page_it_belongs_to(db, state_db, monkeypatch):
+    """After-cursor read with a full window. An unlinked user message and
+    a card in the same second as the window's newest state.db row sort
+    after every state.db row of that second — including one this window
+    did not reach — so they come with the next page, not this one, and
+    are never lost. A window that reaches the tail trims nothing."""
+    monkeypatch.setattr(state, "ITEMS_FETCH_ELISION_MARGIN", 0)
+    first = _add_msg(state_db, "user", "start", BASE + 10.0)
+    for i in range(3):
+        _add_msg(state_db, "assistant", f"mid {i}", BASE + 20.0 + i)
+    edge = _add_msg(state_db, "assistant", "edge row", BASE + 50.10)
+    past = _add_msg(state_db, "assistant", "same second, past the window", BASE + 50.60)
+    _user(db, "umsg_justSent0001", "just sent", BASE + 50.30)
+    card = _show(db, at=BASE + 50.40)["artifact_id"]
+
+    def after(cursor, limit):
+        page = state.list_messages_after_for_chat_with_state_db_source(
+            db, state_db, CHAT, SRC, after_id=cursor, limit=limit)
+        return page, [it.get("parley_id") or it["id"] for it in page["items"]]
+
+    page, ids = after(first, 3)                # window = the next 4 state rows, ending at `edge`
+    assert "umsg_justSent0001" not in ids and card not in ids and past not in ids
+    assert page["has_more_newer"] is True, "and the client is told to keep going"
+    nxt, more = after(page["last_id"], 50)
+    assert more == [edge, past, "umsg_justSent0001", card]
+    assert nxt["has_more_newer"] is False
+
+    # The ordinary delta poll (window not full) holds nothing back.
+    _, tail = after(first, 50)
+    assert tail[-4:] == [edge, past, "umsg_justSent0001", card]
