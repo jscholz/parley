@@ -529,6 +529,11 @@ by other clients changing the same agent state).
   Parley hides it unless the user turns on Settings › Advanced mode and
   shows "N more in Advanced mode" in the section. The agent owns this
   classification; Parley never decides which agent settings are advanced.
+  The tier of a whole section follows from its rows: a section in which
+  every row (built-in or agent-published) is advanced is hidden in basic
+  mode together with its nav entry, and one basic row from the agent
+  brings it back — so a fork changes what basic mode shows by setting
+  this flag, not by editing the client.
 - `readonly` (boolean, optional, default `false`) — the setting is
   reportable but not writable. The client renders it as a value line
   (label + current value) instead of an input, whatever `type` says,

@@ -7135,6 +7135,8 @@ a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cu
 #settings .settings-advanced input { margin: 0; }
 body.settings-advanced #settings .settings-advanced { color: var(--primary); }
 #settings .adv-hidden { display: none !important; }
+/* Rows that only make sense with a keyboard (hotkeys) do not exist at phone width. */
+@media (max-width: 699px) { #settings [data-desktop-only] { display: none !important; } }
 body:not(.settings-advanced) #settings .settings-nav-sep[data-advanced] { display: none; }
 #settings .settings-shell .settings-group.adv-hidden { display: none !important; }
 body:not(.settings-advanced) #settings .settings-group [data-advanced] { display: none !important; }
