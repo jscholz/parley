@@ -33,3 +33,24 @@ enum MarkdownChunks {
         return chunks
     }
 }
+
+/// Meeting transcripts carry timestamps — "**[+12:34]**" on live segments and "[12:34]" after a speaker name in the
+/// final transcript. These become links (parley-seek://<seconds>) so a tap can move the audio there.
+enum TranscriptSeek {
+    static let scheme = "parley-seek"
+
+    static func linkify(_ markdown: String) -> String {
+        let pattern = #/\[\+?((?:\d+:)?\d{1,2}:\d{2})\](?!\()/#
+        return markdown.replacing(pattern) { m in
+            let label = String(m.1)
+            guard let s = seconds(label) else { return String(m.0) }
+            return "[\(m.0.dropFirst().dropLast())](\(scheme)://\(s))"
+        }
+    }
+
+    static func seconds(_ clock: String) -> Int? {
+        let parts = clock.split(separator: ":").compactMap { Int($0) }
+        guard parts.count == clock.split(separator: ":").count, (2...3).contains(parts.count) else { return nil }
+        return parts.reduce(0) { $0 * 60 + $1 }
+    }
+}

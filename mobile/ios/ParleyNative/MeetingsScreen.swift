@@ -162,7 +162,8 @@ struct MeetingDetail: View {
     var body: some View {
         Group {
             if let transcript {
-                DocumentView(title: capture.title, text: transcript)
+                DocumentView(title: capture.title, text: transcript,
+                             meeting: (capture.id, api, capture.durationMs.map { $0 / 1000 }))
             } else if loaded {
                 ContentUnavailableView(capture.isLive ? "Still recording" : "No transcript yet", systemImage: "waveform",
                                        description: Text(capture.isLive ? "The transcript appears once the meeting is stopped." : "It may still be transcribing. Pull down on the list to check again."))

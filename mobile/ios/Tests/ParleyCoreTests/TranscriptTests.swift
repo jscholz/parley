@@ -768,3 +768,13 @@ final class ComposerMarkdownTests: XCTestCase {
         XCTAssertNil(ComposerMarkdown.continueList(old: "- one", new: "- o\nne"), "newline not at the end")
     }
 }
+
+final class TranscriptSeekTests: XCTestCase {
+    func testTimestampsBecomeSeekLinks() {
+        XCTAssertEqual(TranscriptSeek.linkify("**[+1:05]** hello"), "**[+1:05](parley-seek://65)** hello")
+        XCTAssertEqual(TranscriptSeek.linkify("**Speaker 1** [12:34]: hi"), "**Speaker 1** [12:34](parley-seek://754): hi")
+        XCTAssertEqual(TranscriptSeek.linkify("[1:02:03] long"), "[1:02:03](parley-seek://3723) long")
+        XCTAssertEqual(TranscriptSeek.linkify("a [real link](https://x.y) and [3:00](parley-seek://180)"), "a [real link](https://x.y) and [3:00](parley-seek://180)", "existing links untouched")
+        XCTAssertEqual(TranscriptSeek.linkify("no times here"), "no times here")
+    }
+}

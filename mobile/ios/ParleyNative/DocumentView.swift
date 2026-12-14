@@ -7,9 +7,26 @@ struct DocumentView: View {
     let title: String
     let text: String
     var markdown = true
+    /// A meeting transcript: the audio player sits at the top and timestamps seek it.
+    var meeting: (capture: String, api: ParleyAPI, duration: Double?)? = nil
     @State private var chunks: [String] = []
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let meeting {
+                MeetingAudioBar(audio: MeetingAudio.shared)
+                    .onAppear { MeetingAudio.shared.load(capture: meeting.capture, title: title, api: meeting.api, durationHint: meeting.duration) }
+            }
+            scroll
+        }
+        .environment(\.openURL, OpenURLAction { url in
+            guard url.scheme == TranscriptSeek.scheme, let s = Double(url.host() ?? "") else { return .systemAction }
+            MeetingAudio.shared.seek(to: s, play: true)
+            return .handled
+        })
+    }
+
+    private var scroll: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Space.md) {
                 if markdown {
@@ -29,6 +46,6 @@ struct DocumentView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { ShareLink(item: text) { Image(systemName: "square.and.arrow.up") } }
         }
-        .task(id: text) { chunks = MarkdownChunks.split(text) }
+        .task(id: text) { chunks = MarkdownChunks.split(meeting == nil ? text : TranscriptSeek.linkify(text)) }
     }
 }
