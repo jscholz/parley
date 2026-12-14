@@ -20,9 +20,24 @@ session shouldn't be able to fill the table forever).
 Why a registry, not a single global peer: even though we expect one
 phone at a time, swapping branches / reconnecting / phone-killing-pwa
 all leave a stale peer hanging while a fresh one comes in.  Keying
-sessions lets us garbage-collect old peers explicitly when their
-keep-alive expires or when a new offer arrives with the same
-``X-Parley-Replace-Peer`` header.
+sessions lets us garbage-collect old peers one by one.
+
+Peer lifetime.  A peer leaves the registry when:
+
+  * the client POSTs /v1/rtc/close;
+  * its PeerConnection reaches ``failed`` or ``closed`` (signaling.py);
+  * the registry is full and it is the least recently active peer;
+  * the idle sweep finds it inactive for PEER_TTL_SECONDS.
+
+"Active" means ``PeerSession.last_active`` was refreshed by ``touch()``.
+A live call refreshes it continuously: inbound mic frames
+(stt_bridge._pump_audio, every few seconds), every data-channel message
+from the client (dispatch_listener), outbound TTS (tts_bridge._run_tts)
+and trickle-ICE requests (PeerRegistry.get).  The sweep is therefore
+only for peers that are genuinely dead — typically an offer whose ICE
+never completed and never reported ``failed``.  Until 2026-12 only the
+ICE requests counted, so every call was torn down about ten minutes
+after it connected.
 """
 
 from __future__ import annotations
@@ -59,7 +74,7 @@ except ImportError:  # pragma: no cover
     AIORTC_AVAILABLE = False
 
 
-PEER_TTL_SECONDS = 600  # GC peers idle for 10 min
+PEER_TTL_SECONDS = 600  # GC peers with no activity (see module docstring) for 10 min
 MAX_CONCURRENT_PEERS = 4  # Cap to keep memory bounded if signalling misbehaves
 
 
@@ -96,6 +111,7 @@ class PeerSession:
     extra: Dict[str, object] = field(default_factory=dict)
 
     def touch(self) -> None:
+        """Mark the peer as in use; resets the idle sweep's clock."""
         self.last_active = time.time()
 
     async def close(self) -> None:

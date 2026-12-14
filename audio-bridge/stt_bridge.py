@@ -45,16 +45,27 @@ Per peer:
 
 Dispatch path:
 
-    The PWA decides when to send an utterance to the agent and posts a
-    {type: 'dispatch', text} envelope back over the data channel.  The
+    The client decides when to send an utterance to the agent and posts
+    a {type: 'dispatch', text} envelope back over the data channel.  The
     bridge's dispatch_listener (in dispatch_listener.py) handles those
-    messages and calls _dispatch_to_agent() here, which POSTs to
-    ``<proxy_url>/api/<backend>/responses`` and streams the SSE reply
-    back over the data channel as assistant transcript envelopes.
+    messages and calls dispatch_to_agent() here.
+
+    With a chat_id (the normal route) that is a plain POST to
+    ``<proxy_url>/api/parley/messages``; the reply does NOT come back on
+    that response.  It arrives on the peer's persistent subscription to
+    ``<proxy_url>/api/parley/stream?chat_id=X&live_only=1``
+    (_run_parley_stream / _ParleyStreamReader), which feeds the TTS text
+    queue for the whole call.  Without a chat_id (legacy) the bridge
+    POSTs to ``<proxy_url>/api/<backend>/responses`` and reads the reply
+    from that response's SSE body.
 
     Bridge → proxy → agent: the bridge does NOT POST directly to the
     agent backend.  The parley proxy is the sole parley→agent
     gateway.  proxy_url is stashed on the PeerSession at offer time.
+
+    After a barge-in, reply_mute.ReplyMute decides which replies may
+    still be spoken (none of the interrupted turn; the next turn's, yes).
+    See docs/PARLEY_AUDIO_PROTOCOL.md.
 """
 
 from __future__ import annotations
@@ -65,8 +76,10 @@ import logging
 import os
 import re
 import time
+import uuid
 from typing import Any, AsyncIterator, Dict, Optional
 
+import reply_mute
 from config import VoiceConfig
 from providers import Transcript, get_stt_provider
 
@@ -329,6 +342,19 @@ TTS_PLAYBACK_PING_S = 1.0
 RECOVERED_FINAL_DEDUP_S = 2.0
 
 
+# How often a continuous activity source (inbound mic frames, outbound
+# TTS frames) refreshes PeerSession.last_active. Anything far below
+# peer.PEER_TTL_SECONDS (600 s) would do.
+PEER_ACTIVITY_MARK_S = 5.0
+
+
+def _mark_active(peer) -> None:
+    """Tell the peer registry this peer is in use (test doubles may lack touch)."""
+    touch = getattr(peer, "touch", None)
+    if touch is not None:
+        touch()
+
+
 def _norm_for_dedup(text: str) -> str:
     """Loose comparison key for the recovered-final duplicate guard.
 
@@ -536,6 +562,7 @@ async def _pump_audio(track, pcm_q: "asyncio.Queue[Optional[bytes]]", peer) -> N
     bytes_pushed = 0
     started = time.time()
     last_frame_at: Optional[float] = None
+    last_activity_mark_at = 0.0
     frames_dropped = 0
     last_drop_log_at = 0.0
     # User-facing half of the same observation the gap log below makes.
@@ -553,6 +580,12 @@ async def _pump_audio(track, pcm_q: "asyncio.Queue[Optional[bytes]]", peer) -> N
             now_mono = time.monotonic()
             link.note_frame(now_mono)
             link.tick(now_mono)
+            # Arriving mic audio is what a live call looks like: keep the
+            # registry's idle sweep (peer.PEER_TTL_SECONDS) off this peer.
+            # Throttled — one clock read per frame is plenty.
+            if now_mono - last_activity_mark_at >= PEER_ACTIVITY_MARK_S:
+                last_activity_mark_at = now_mono
+                _mark_active(peer)
             if last_frame_at is not None and now_mono - last_frame_at >= RTP_GAP_LOG_S:
                 logger.warning(
                     "[stt-bridge] peer %s inbound mic RTP GAP: %.1fs with no "
@@ -1335,6 +1368,9 @@ class _ParleyStreamReader:
         # for that msgid so completed bubbles don't hold memory forever.
         self._prev_cumulative: Dict[str, str] = {}
         self._prev_stripped_for_tts: Dict[str, str] = {}
+        # Barge-in bookkeeping, shared with dispatch_listener through
+        # peer.extra: which replies may still reach the TTS queue.
+        self._mute = reply_mute.for_peer(peer)
 
     def _put_text(self, delta: str) -> None:
         if not delta or self.text_queue is None:
@@ -1401,6 +1437,11 @@ class _ParleyStreamReader:
             else:
                 tts_delta = new_stripped
             self._prev_stripped_for_tts[msgid] = new_stripped
+            # After a barge, the rest of the interrupted turn is not
+            # spoken (reply_mute.py). The cumulative trackers above keep
+            # advancing regardless, so nothing is replayed later.
+            if not self._mute.allows(msgid):
+                tts_delta = ""
             self._put_text(tts_delta)
             if self.peer.on_transcript is not None:
                 try: await self.peer.on_transcript(delta, False)
@@ -1414,7 +1455,7 @@ class _ParleyStreamReader:
             # sanitizes to empty here, so pre-fix it armed the gate with
             # no audio, no `listening` and therefore no clear: the mic
             # was dead for the rest of the call. No speakable text, no
-            # arming envelope.
+            # arming envelope. Same for a reply silenced by a barge.
             if not tts_delta:
                 return
             _send_data_channel(self.peer, {
@@ -1437,6 +1478,7 @@ class _ParleyStreamReader:
             # come in with fresh msgids.
             self._prev_cumulative.pop(msgid, None)
             self._prev_stripped_for_tts.pop(msgid, None)
+            self._mute.finish(msgid)
             # Forward end-of-reply to the data channel for the PWA
             # streaming-cursor drop. (PWA also has its own subscriber;
             # this is parity with the legacy per-utterance path.)
@@ -1564,11 +1606,12 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
     carried:
 
     - **chat_id present** (hermes-gateway backend): POST
-      <proxy_url>/api/parley/messages with {chat_id, text}. The proxy
-      forwards via WebSocket to the hermes parley platform adapter;
-      the SSE response carries `event: <envelope_type>` frames with the
-      adapter envelope (reply_delta / reply_final / typing / etc) as the
-      data payload.
+      <proxy_url>/api/parley/messages with {chat_id, text, voice: true,
+      user_message_id?}. The proxy hands the turn to the agent and
+      answers 200/202 with no reply in the body; the reply envelopes
+      (reply_delta / reply_final) arrive on the peer's persistent
+      /api/parley/stream subscription (_run_parley_stream), which owns
+      both sinks below for this route.
 
     - **chat_id absent** (legacy): POST <proxy_url>/api/<backend>/responses
       with the OpenAI Responses API body. The proxy forwards to the
@@ -1580,16 +1623,19 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
     1. The peer's TTS bridge (talk mode) — registers a queue under
        peer.extra["tts_text_queue"]; we push text deltas into it.
 
-    2. The data channel — the PWA renders the assistant bubble from
-       these envelopes.  A terminal {role:'assistant', is_final:true}
-       fires after the stream completes so the PWA can drop the
-       streaming-cursor on the bubble.
+    2. The data channel — {type:'transcript', role:'assistant'}
+       envelopes, sent only for text that is going to be spoken, plus a
+       terminal {role:'assistant', is_final:true} per reply.  The client
+       uses them to know a spoken reply is under way; it renders the
+       reply text from its own /api/parley/stream subscription.
     """
     proxy_url = (peer.extra.get("proxy_url") or "http://127.0.0.1:3001").rstrip("/")
     chat_id = peer.extra.get("chat_id")
     if chat_id:
         url = f"{proxy_url}/api/parley/messages"
-        body: Dict[str, Any] = {"chat_id": chat_id, "text": utterance}
+        # voice: true — this turn was spoken, not typed. The proxy
+        # (proxy/parley/messages.ts) passes it on to the agent.
+        body: Dict[str, Any] = {"chat_id": chat_id, "text": utterance, "voice": True}
         if user_message_id:
             body["user_message_id"] = user_message_id
         route = "parley-platform"
@@ -1637,6 +1683,10 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
     # PWA's transcript renderer appends, doesn't replace) and the TTS
     # text-queue gets only the new tokens.
     current_event: Optional[str] = None
+    # Legacy route only: this POST's reply, as reply_mute knows it. (On
+    # the chat_id route _ParleyStreamReader keys replies by message_id.)
+    mute = reply_mute.for_peer(peer)
+    reply_key = f"responses:{uuid.uuid4().hex}"
     prev_cumulative: str = ""
     # Stripped mirror of prev_cumulative — what the TTS queue has
     # actually consumed so far. Diffing against this rather than the
@@ -1675,16 +1725,18 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
         if event_name == "response.output_text.delta":
             delta = chunk.get("delta") or ""
             if delta:
-                if text_queue is not None:
+                speak = mute.allows(reply_key)
+                if speak and text_queue is not None:
                     try: text_queue.put_nowait(delta)
                     except asyncio.QueueFull: pass
                 if peer.on_transcript is not None:
                     try: await peer.on_transcript(delta, False)
                     except Exception: pass
-                _send_data_channel(peer, {
-                    "type": "transcript", "text": delta,
-                    "is_final": False, "role": "assistant",
-                })
+                if speak:
+                    _send_data_channel(peer, {
+                        "type": "transcript", "text": delta,
+                        "is_final": False, "role": "assistant",
+                    })
             return False
         if event_name == "response.completed":
             logger.info(
@@ -1716,6 +1768,8 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
             else:
                 tts_delta = new_stripped
             prev_stripped_for_tts = new_stripped
+            if not mute.allows(reply_key):
+                tts_delta = ""
             if tts_delta and text_queue is not None:
                 try: text_queue.put_nowait(tts_delta)
                 except asyncio.QueueFull: pass
@@ -1777,9 +1831,12 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
                             peer.peer_id, resp.status, err,
                         )
                         return
-                    async for raw in resp.content:
-                        if await _process_sse_frame(raw):
-                            break
+                    try:
+                        async for raw in resp.content:
+                            if await _process_sse_frame(raw):
+                                break
+                    finally:
+                        mute.finish(reply_key)
                 # Legacy-route end-of-reply housekeeping. Parley-
                 # platform route doesn't run this finally because the
                 # persistent stream owns the lifecycle.
