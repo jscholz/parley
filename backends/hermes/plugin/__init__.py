@@ -2390,6 +2390,16 @@ class ParleyAdapter(BasePlatformAdapter):
         existing_sk_id = env.get("parley_id")
         if isinstance(existing_sk_id, str) and existing_sk_id.startswith("notif_"):
             return
+        sk_id = f"notif_{int(time.time() * 1000)}_{secrets.token_hex(3)}"
+        env["parley_id"] = sk_id
+        # A scheduled job's output reaches the agent through hermes' own
+        # delivery mirror (cron.mirror_delivery / per-job attach_to_session:
+        # a "[Cron delivery: <job>]" turn, written in the role hermes chose
+        # for provider compatibility). Writing it here as well gave the
+        # agent — and the transcript — every delivery twice (2026-12-14).
+        # Parley keeps only its display row (parley.db, the cron card).
+        if env.get("kind") == "cron":
+            return
         session_id = self._resolve_session_id_for_chat(chat_id_bare)
         if not session_id:
             logger.warning(
@@ -2397,8 +2407,6 @@ class ParleyAdapter(BasePlatformAdapter):
                 chat_id_bare,
             )
             return
-        sk_id = f"notif_{int(time.time() * 1000)}_{secrets.token_hex(3)}"
-        env["parley_id"] = sk_id
         try:
             with contextlib.closing(
                 sqlite3.connect(self._state_db_path, timeout=5.0)

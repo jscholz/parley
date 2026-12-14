@@ -233,8 +233,23 @@ def strip_memory_context(text: str) -> str:
     return _MEMORY_CONTEXT_RE.sub("\n\n", text).strip()
 
 
+# hermes' cron delivery mirror: "[Cron delivery: <job>]\n<output>", written
+# into the chat's history as a USER-role turn so the agent has the output as
+# context (cron/scheduler_delivery.py; user role because an assistant-role
+# insert breaks strict alternation on some providers). It is the agent's
+# copy, not something the user said; Parley displays the same delivery as
+# its cron card. So it is not shown as a user bubble.
+_CRON_MIRROR = re.compile(r"^\[Cron delivery: [^\]\n]+\]\n")
+
+
+def is_cron_mirror(item: Dict[str, Any]) -> bool:
+    return item.get("role") == "user" and isinstance(item.get("content"), str) and bool(_CRON_MIRROR.match(item["content"]))
+
+
 def clean_user_rows(items: List[Dict[str, Any]]) -> None:
-    """Mutates `items`: user rows lose hermes' injected memory block."""
+    """Mutates `items`: user rows lose hermes' injected memory block; hermes'
+    cron delivery mirrors (the agent's context copy) are not shown."""
+    items[:] = [it for it in items if not is_cron_mirror(it)]
     for it in items:
         if it.get("role") == "user" and isinstance(it.get("content"), str):
             it["content"] = strip_memory_context(it["content"])
