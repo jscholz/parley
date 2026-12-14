@@ -91,7 +91,7 @@ private struct TaskRow: View {
                 Group {
                     if recent, let last = job.lastRunDate {
                         let age = ChatSection.shortAge(last, now: Date())
-                        Text((age == "now" ? "Ran just now" : "Ran \(age) ago") + (job.hasError ? " · failed" : ""))
+                        Text((age == "now" ? "Ran just now" : age.first?.isNumber == true && age.last?.isLetter == true ? "Ran \(age) ago" : "Ran \(age)") + (job.hasError ? " · failed" : ""))
                     } else if let next = job.nextRun, !job.isPaused {
                         Text(next.formatted(date: .omitted, time: .shortened) + " · " + Schedule.describe(job.schedule))
                     } else {
