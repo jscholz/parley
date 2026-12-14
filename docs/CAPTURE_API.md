@@ -224,6 +224,12 @@ reads transcripts natively — that's the backend-neutrality trick.
 - `capture_control` `{action, title?, capture_id?}`
 - `doc_show` with `source: "capture"` + `capture_id` — the live
   transcript pushes (the PWA's Docs shelf renders these with a player).
+  They also carry `live`, `started_at` and the meeting's transcript card
+  (`artifact_id`, `artifact_new`).
+- `capture_changed` `{kind: "artifact", chat_id, artifact_id, artifact_cause, capture}`
+  — the meeting's card in its linked chat was created / updated / moved /
+  removed / restored. `GET /captures` and `GET /captures/{id}` carry
+  `artifact_id`. See [ARTIFACTS.md](ARTIFACTS.md).
 
 ## Client architecture: orchestrator + engine (2026-11-16)
 
