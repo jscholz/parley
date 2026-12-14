@@ -233,8 +233,23 @@ def strip_memory_context(text: str) -> str:
     return _MEMORY_CONTEXT_RE.sub("\n\n", text).strip()
 
 
+# hermes mirrors a scheduled job's output into the chat's history as a USER
+# turn, "[Cron delivery: <job>]\n<output>", when the job has
+# attach_to_session (cron/scheduler_delivery.py) — so the agent remembers it.
+# Parley already shows that output as the cron card (a notification row), so
+# the mirror is a second copy and is not shown (2026-12-14). The agent's
+# history is untouched.
+_CRON_MIRROR = re.compile(r"^\[Cron delivery: [^\]\n]+\]\n")
+
+
+def is_cron_mirror(item: Dict[str, Any]) -> bool:
+    return item.get("role") == "user" and isinstance(item.get("content"), str) and bool(_CRON_MIRROR.match(item["content"]))
+
+
 def clean_user_rows(items: List[Dict[str, Any]]) -> None:
-    """Mutates `items`: user rows lose hermes' injected memory block."""
+    """Mutates `items`: user rows lose hermes' injected memory block, and
+    hermes' cron-delivery mirrors are dropped (shown already as cron cards)."""
+    items[:] = [it for it in items if not is_cron_mirror(it)]
     for it in items:
         if it.get("role") == "user" and isinstance(it.get("content"), str):
             it["content"] = strip_memory_context(it["content"])
