@@ -18,13 +18,13 @@ test('wrap: bold, italic, code around a selection, and back', () => {
   assert.equal(empty.from + empty.selStart, 2, 'caret between the pair');
 });
 
-test('lists continue, numbered lists count, quotes continue, an empty item ends the list', () => {
+test('lists continue, numbered lists count, an empty item ends the list', () => {
   const bullet = 'intro\n- first';
   assert.deepEqual(continueList(bullet, bullet.length), { from: bullet.length, text: '\n- ' });
   const num = '  9. ninth';
   assert.deepEqual(continueList(num, num.length), { from: num.length, text: '\n  10. ' });
   const q = '> quoted line';
-  assert.deepEqual(continueList(q, q.length), { from: q.length, text: '\n> ' });
+  assert.equal(continueList(q, q.length), null, 'quotes do not continue');
   const ended = 'a\n- one\n- ';
   assert.deepEqual(continueList(ended, ended.length), { from: 8, text: '' }, 'empty item: marker removed');
   assert.equal(continueList('plain text', 10), null);
