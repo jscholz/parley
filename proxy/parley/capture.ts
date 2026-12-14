@@ -516,13 +516,33 @@ export function __setStallNotifierForTest(fn: StallNotifier | null): void {
   stallNotifier = fn ?? defaultStallNotifier;
 }
 
-async function warnStalledCapture(m: CaptureManifest, silentForMs: number): Promise<void> {
+/** The words of the warning. The server cannot tell a phone that stopped
+ *  recording from a phone that has no connection to it — both look like
+ *  silence (2026-12-14: a 68-minute meeting recorded perfectly on a locked
+ *  phone in a factory with no route to the server, while this warning said
+ *  it "may not be recording"). When the phone's last report said it was
+ *  recording, say what is actually known: we have not heard from it. */
+export function stallWarningText(m: CaptureManifest, silentForMs: number, lastHealth: any): { title: string; body: string } {
   const mins = Math.max(1, Math.round(silentForMs / 60000));
-  const body = m.segments.length === 0
-    ? `No audio has reached the server since it started ${mins}m ago. Open Parley to check.`
-    : `Audio stopped arriving ${mins}m ago (${m.segments.length} segments saved). Open Parley to check.`;
-  const payload: StallWarningPayload = {
+  const got = m.segments.length;
+  if (lastHealth && lastHealth.recorder_state === 'recording') {
+    return {
+      title: `"${m.title}": no contact with your phone for ${mins}m`,
+      body: `${got ? `${got} segment${got === 1 ? '' : 's'} received so far. ` : ''}If the phone is only offline it keeps recording and uploads when it reconnects. If it shows no orange mic dot, open Parley.`,
+    };
+  }
+  return {
     title: `\u26a0\ufe0f "${m.title}" may not be recording`,
+    body: got === 0
+      ? `No audio has reached the server since it started ${mins}m ago. Open Parley to check.`
+      : `Audio stopped arriving ${mins}m ago (${got} segments saved). Open Parley to check.`,
+  };
+}
+
+async function warnStalledCapture(m: CaptureManifest, silentForMs: number): Promise<void> {
+  const { title, body } = stallWarningText(m, silentForMs, await getHealth(m.id));
+  const payload: StallWarningPayload = {
+    title,
     body,
     chat_id: m.linked_chat || undefined,
     // Stable tag: a stall that persists across sweeps must not stack
@@ -594,6 +614,22 @@ async function sweepLocked(opts?: { supersedePending?: boolean }): Promise<void>
             void warnStalledCapture(m, audioSilentFor);
           }
           if (Date.now() - await lastActivityMs(m) <= STALE_RECORDING_MS) return;
+          // The phone's LAST word was "recording" and it never said stop:
+          // most likely it is still recording with no route to us. Finalising
+          // now transcribes a fragment and sends the agent a half meeting
+          // (2026-12-14: healed at 17:42 on 2 of 91 segments). Hold the heal
+          // while that report is recent enough to believe; a phone that
+          // really died is still finalised, later.
+          if (await phoneLastSaidRecording(m.id)) {
+            if (!healDeferredAudited.has(`${m.id}:silent`)) {
+              healDeferredAudited.add(`${m.id}:silent`);
+              void audit(m, 'heal-deferred', {
+                actor: { source: 'sweep' },
+                reason: `no contact, but the phone's last report said it was recording — waiting up to ${Math.round(PHONE_SILENT_HEAL_MS / 3600000)}h before finalising`,
+              });
+            }
+            return;
+          }
           // A capture with NO segments here but audio ON THE DEVICE (the
           // client's health pings reported sealed segments / chunks) is a
           // meeting whose uploads never arrived — field 2026-11-17: 83
@@ -1090,6 +1126,28 @@ export async function clientProvablyRecording(id: string, now: number = Date.now
   if (h.recorder_state !== 'recording') return false;
   if (h.track_ready_state && h.track_ready_state !== 'live') return false;
   if (typeof h.chunks_advanced_at !== 'number' || now - h.chunks_advanced_at > CLIENT_PROOF_MS) return false;
+  return true;
+}
+
+/** How long the sweep keeps believing a phone whose last health report
+ *  said "recording" and which has not been heard from since. */
+export const PHONE_SILENT_HEAL_MS = 3 * 60 * 60 * 1000;
+
+/** The phone's last report said it was recording, and that report is
+ *  younger than PHONE_SILENT_HEAL_MS. Weaker than clientProvablyRecording
+ *  (which needs a FRESH, advancing report): this is "no evidence it
+ *  stopped", used only to hold back the terminal verdict. */
+export async function phoneLastSaidRecording(id: string, now: number = Date.now()): Promise<boolean> {
+  const h = await getHealth(id);
+  if (!h || typeof h.at !== 'number' || now - h.at > PHONE_SILENT_HEAL_MS) return false;
+  if (h.recorder_state !== 'recording') return false;
+  if (h.track_ready_state && h.track_ready_state !== 'live') return false;
+  if (h.phase && !['recording', 'interrupted', 'starting'].includes(String(h.phase))) return false;
+  // Only a phone that went QUIET: one still pinging can be reached, so a
+  // frozen counter there means a stuck recorder, which the heal is for.
+  if (now - h.at <= CLIENT_PROOF_MS) return false;
+  // …and that was still capturing audio when it went quiet.
+  if (typeof h.chunks_advanced_at !== 'number' || h.at - h.chunks_advanced_at > CLIENT_PROOF_MS) return false;
   return true;
 }
 

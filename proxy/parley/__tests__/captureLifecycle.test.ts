@@ -400,3 +400,59 @@ test('normal stop unchanged: activate → segments → stop → complete, audio 
   await fs.access(path.join(dir, m.id, 'seg', '0.m4a'));
   await fs.access(path.join(dir, m.id, 'seg', '1.m4a'));
 });
+
+// ── 2026-12-14: a phone with no route to the server is not a stopped phone ──
+
+async function stageSilentPhone(healthAgeMs: number, health: Record<string, unknown>) {
+  const m = await createCapture({ title: 'Factory tour', linkedChat: 'parley:abc' });
+  await activateCapture(m.id);
+  await putSegment(m.id, 0, Buffer.from('real audio'), { t0Ms: 0, mime: 'audio/mp4' });
+  const hp = path.join(dir, m.id, 'health.json');
+  await fs.writeFile(hp, JSON.stringify({ ...health, at: Date.now() - healthAgeMs, chunks_advanced_at: Date.now() - healthAgeMs }));
+  // Nothing heard for 20 minutes: past the 10-minute heal.
+  const mp = path.join(dir, m.id, 'manifest.json');
+  const raw = JSON.parse(await fs.readFile(mp, 'utf8'));
+  raw.last_segment_at = Date.now() - 20 * 60 * 1000;
+  raw.activated_at = Date.now() - 21 * 60 * 1000;
+  raw.started_at = Date.now() - 22 * 60 * 1000;   // the heal's clock is max(manifest mtime, started_at)
+  raw.stalled_since = Date.now() - 18 * 60 * 1000;   // already warned: the warning's save would reset the activity clock
+  await fs.writeFile(mp, JSON.stringify(raw));
+  const old = new Date(Date.now() - 20 * 60 * 1000);
+  await fs.utimes(mp, old, old);
+  return m;
+}
+
+test('sweep holds the heal while the phone last said it was recording (offline, not stopped)', async () => {
+  const m = await stageSilentPhone(15 * 60 * 1000, { phase: 'recording', recorder_state: 'recording', chunks: 100 });
+  await sweepCaptures();
+  const after = await getCapture(m.id);
+  assert.equal(after.status, 'recording', 'not finalised on a fragment');
+  // The audit write is fire-and-forget: poll for it.
+  let found = false;
+  for (let i = 0; i < 40 && !found; i++) {
+    const trail = await readCaptureAudit();
+    found = JSON.stringify(trail.filter((e: any) => JSON.stringify(e).includes(m.id))).includes('last report said it was recording');
+    if (!found) await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.ok(found, 'the deferral is audited');
+});
+
+test('sweep still heals when the phone said it stopped, or has been silent for hours', async () => {
+  const stopped = await stageSilentPhone(15 * 60 * 1000, { phase: 'finishing', recorder_state: 'stopped', chunks: 100 });
+  await sweepCaptures();
+  assert.notEqual((await getCapture(stopped.id)).status, 'recording');
+  const gone = await stageSilentPhone(4 * 60 * 60 * 1000, { phase: 'recording', recorder_state: 'recording', chunks: 100 });
+  await sweepCaptures();
+  assert.notEqual((await getCapture(gone.id)).status, 'recording', 'a phone silent for 4h is finalised');
+});
+
+test('stall warning says "no contact" when the phone last reported recording, and "may not be recording" otherwise', async () => {
+  const { stallWarningText } = await import('../capture.ts');
+  const m = { title: 'Factory tour', segments: [{}, {}] } as unknown as CaptureManifest;
+  const offline = stallWarningText(m, 3 * 60 * 1000, { recorder_state: 'recording' });
+  assert.match(offline.title, /no contact with your phone for 3m/);
+  assert.doesNotMatch(offline.title + offline.body, /may not be recording/);
+  assert.match(offline.body, /2 segments received/);
+  const unknown = stallWarningText(m, 3 * 60 * 1000, null);
+  assert.match(unknown.title, /may not be recording/);
+});
