@@ -806,6 +806,11 @@ private struct ComposerBar: View {
                         Button("Camera", systemImage: "camera") { showCamera = true }
                         Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
                         Button("Files", systemImage: "folder") { showFiles = true }
+                        // The system paste control: reads the clipboard without an "Allow paste?" prompt. Images,
+                        // PDFs and files become attachments (the text box itself only takes pasted text).
+                        PasteButton(supportedContentTypes: [.image, .pdf, .movie, .audio, .data]) { providers in
+                            Task { @MainActor in files.append(contentsOf: await AttachmentPrep.pasted(providers)) }
+                        }
                         if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
                             Divider()
                             Button("Record a meeting", systemImage: "record.circle") { onRecordMeeting() }
