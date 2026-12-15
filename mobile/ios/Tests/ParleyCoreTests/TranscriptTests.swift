@@ -839,3 +839,23 @@ final class HermesEventTests: XCTestCase {
         XCTAssertEqual(label, "3 background tasks finished")
     }
 }
+
+final class HealthTests: XCTestCase {
+    /// The server's real /health payload (trimmed): system checks and integrations with their actions, links and
+    /// run state decode, and a report splits into status lines for the detail screen.
+    func testHealthPayloadDecodesWithActionsAndLines() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "health", withExtension: "json", subdirectory: "Fixtures"))
+        struct List: Decodable { let data: [HealthItem] }
+        let items = try JSONDecoder().decode(List.self, from: Data(contentsOf: url)).data
+        let hermes = try XCTUnwrap(items.first { $0.id == "hermes" })
+        XCTAssertNil(hermes.integration)
+        XCTAssertEqual(hermes.canRun, true)
+        XCTAssertNotNil(hermes.lastRunAt)
+        XCTAssertTrue(hermes.lines.contains { $0.status == "WARN" })
+        XCTAssertTrue(hermes.lines.contains { $0.status == "OK" })
+        let attio = try XCTUnwrap(items.first { $0.id == "int-mcp-attio" })
+        XCTAssertEqual(attio.integration?.actions?.first?.flow, "oauth")
+        let notion = try XCTUnwrap(items.first { $0.id == "int-skill-notion" })
+        XCTAssertEqual(notion.integration?.docsURL, "https://developers.notion.com")
+    }
+}

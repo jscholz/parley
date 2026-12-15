@@ -228,6 +228,30 @@ struct ParleyAPI {
         return try JSONDecoder().decode(List.self, from: try await call("GET", "health")).data
     }
 
+    /// Re-run one check or test one integration now (may take minutes). Returns the item as it now stands.
+    func runHealth(_ id: String) async throws -> HealthItem {
+        try JSONDecoder().decode(HealthItem.self, from: try await call("POST", "health/\(pathPart(id))/run", json: [:], timeout: 330))
+    }
+
+    /// Start one of an integration's actions (connect, remove…). `origin` is where a sign-in comes back to.
+    func healthAction(_ id: String, _ action: String) async throws -> HealthFlow {
+        let origin = "\(base.scheme ?? "https")://\(base.host ?? "")" + (base.port.map { ":\($0)" } ?? "")
+        return try JSONDecoder().decode(HealthFlow.self, from: try await call("POST", "health/\(pathPart(id))/actions/\(pathPart(action))",
+                                                                           json: ["origin": origin], timeout: 60))
+    }
+
+    func healthFlow(_ flowID: String) async throws -> HealthFlow {
+        try JSONDecoder().decode(HealthFlow.self, from: try await call("GET", "health/flows/\(pathPart(flowID))"))
+    }
+
+    func cancelHealthFlow(_ flowID: String) async {
+        _ = await raw("POST", "health/flows/\(pathPart(flowID))/cancel")
+    }
+
+    private func pathPart(_ s: String) -> String {
+        s.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? s
+    }
+
     func storage() async throws -> StorageReport {
         try JSONDecoder().decode(StorageReport.self, from: try await call("GET", "storage"))
     }

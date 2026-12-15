@@ -1,0 +1,64 @@
+{
+ "object": "list",
+ "data": [
+  {
+   "id": "hermes",
+   "name": "hermes health",
+   "worst": "WARN",
+   "last_run_at": "2026-12-15T08:10:22+00:00",
+   "report": "\u26a0\ufe0f hermes health \u2014 redacted \u2014 Tue 15 Dec 08:10 GMT \u2014 0 FAIL \u00b7 3 WARN \u00b7 29 OK\nWARN gateway \u2014 active since 2026-12-14 23:16:53; 8 start/stop events in 24h\nWARN prompt_head \u2014 21939 head tokens (tokenizer=llama-server, warn>20000)\nWARN platforms \u2014 platform error lines in 24h: telegram=14 whatsapp=0 slack=1 \nOK   hindsight_server \u2014 healthy, db connected, up since 2026-12-11 16:15:54\nOK   codex_auth \u2014 pool token OK: HTTP 200, 13 models listed, expires in 24h, last_refresh 2026-12-06T08:00\nOK   codex_singleton \u2014 no providers.openai-codex singleton (pool is the single source of truth)\nOK   embed_router",
+   "can_run": true,
+   "counts": {
+    "fail": 0,
+    "warn": 3,
+    "ok": 29
+   }
+  },
+  {
+   "id": "int-mcp-attio",
+   "name": "attio",
+   "worst": "OK",
+   "last_run_at": "2026-10-26T17:04:00.285089+00:00",
+   "report": "connected \u00b7 47 tool(s) \u00b7 309 ms\nOK   create-activity-record\nOK   create-comment\nOK   add-record-to-list\nOK   create-list\nOK   create-note\nOK   create-record\nOK   create-task\nOK   delete-comment\nOK   delete-task\nOK   get-call-recording\nOK   get-email-content\nOK   get-note-body\nOK   get-records-by-ids\nOK   list-activities\nOK   list-activity-attribute-definitions\nOK   list-activity-records\nOK   list-attribute-definitions\nOK   list-comment-replies\nOK   list-comments\nOK   list-list-attribute-definitions\nOK   list-lists\nOK   list-objects\nOK   list-records-in-list\nOK   list-records\nOK   list-tasks\nOK",
+   "can_run": true,
+   "counts": {
+    "fail": 0,
+    "warn": 0,
+    "ok": 1
+   },
+   "integration": {
+    "kind": "mcp",
+    "provider": "attio",
+    "connected": true,
+    "actions": [
+     {
+      "id": "connect",
+      "label": "Reconnect",
+      "flow": "oauth"
+     }
+    ]
+   }
+  },
+  {
+   "id": "int-skill-notion",
+   "name": "notion",
+   "worst": "OK",
+   "last_run_at": null,
+   "report": "Notion API for creating and managing pages, databases, and blocks via curl. Search, create, update, and query Notion workspaces directly from the terminal.\nenv set: NOTION_API_KEY\nalso used by: notion-daily-planner-rollover",
+   "can_run": false,
+   "counts": {
+    "fail": 0,
+    "warn": 0,
+    "ok": 1
+   },
+   "integration": {
+    "kind": "skill",
+    "provider": "notion",
+    "connected": true,
+    "docs_url": "https://developers.notion.com",
+    "description": "Notion API for creating and managing pages, databases, and blocks via curl. Search, create, update, and query Notion workspaces directly from the terminal.",
+    "skill_dir": "/home/jredacted/code/redacted/skills/productivity/notion"
+   }
+  }
+ ]
+}

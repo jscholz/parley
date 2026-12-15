@@ -54,6 +54,11 @@ final class SettingsModel {
         await vocabulary
     }
 
+    /// Put a freshly run check or integration in place of the old one.
+    func replace(_ item: HealthItem) {
+        if let i = health.firstIndex(where: { $0.id == item.id }) { health[i] = item }
+    }
+
     // MARK: Agent rows
 
     func row(_ id: String) -> SettingDef? { rows.first { $0.id == id } }
@@ -566,23 +571,265 @@ private struct AgentSettings: View {
 private struct IntegrationsSettings: View {
     let model: SettingsModel
 
+    private var system: [HealthItem] { model.health.filter { $0.integration == nil } }
+    private var integrations: [HealthItem] { model.health.filter { $0.integration != nil } }
+
     var body: some View {
         List {
             if model.health.isEmpty {
                 Section { Text("No status from the server yet.").foregroundStyle(Theme.Colors.textSecondary) }
             }
-            ForEach(model.health) { item in
-                HStack {
-                    Circle().fill(item.worst == "OK" ? Theme.Colors.accent : item.worst == "FAIL" ? Theme.Colors.danger : Color.orange).frame(width: 8, height: 8)
-                    Text(item.name).lineLimit(1)
-                    Spacer()
-                    Text(item.worst == "OK" ? "OK" : item.worst == "FAIL" ? "Failing" : "Warning").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+            if !system.isEmpty {
+                Section { ForEach(system) { row($0) } } header: { Text("System checks") } footer: {
+                    Text("The daily health runs on the server. Open one for its full report.")
                 }
+            }
+            if !integrations.isEmpty {
+                Section("Integrations") { ForEach(integrations) { row($0) } }
             }
         }
         .settingsListStyle()
         .navigationTitle("Integrations")
         .refreshable { await model.load() }
+    }
+
+    private func row(_ item: HealthItem) -> some View {
+        NavigationLink { HealthDetail(model: model, id: item.id) } label: {
+            HStack(spacing: Theme.Space.md) {
+                Circle().fill(HealthStyle.color(item.worst)).frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name).lineLimit(1)
+                    if let summary = HealthStyle.summary(item) {
+                        Text(summary).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: Theme.Space.sm)
+                Text(HealthStyle.word(item.worst)).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+            }
+        }
+    }
+}
+
+private enum HealthStyle {
+    static func color(_ worst: String?) -> Color {
+        switch worst {
+        case "OK": return Theme.Colors.accent
+        case "FAIL", "CRASHED": return Theme.Colors.danger
+        case "WARN": return Color.orange
+        default: return Theme.Colors.textSecondary
+        }
+    }
+
+    static func word(_ worst: String?) -> String {
+        switch worst {
+        case "OK": return "OK"
+        case "FAIL": return "Failing"
+        case "CRASHED": return "Crashed"
+        case "WARN": return "Warning"
+        default: return "Unknown"
+        }
+    }
+
+    /// The first thing wrong, for the list row: a system check's first failing/warning line, else nothing.
+    static func summary(_ item: HealthItem) -> String? {
+        guard item.worst != "OK" else { return nil }
+        let bad = item.lines.first { $0.status == "FAIL" } ?? item.lines.first { $0.status == "WARN" }
+        return bad?.text
+    }
+
+    static func ago(_ iso: String?) -> String? {
+        guard let iso else { return nil }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = parser.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return nil }
+        return RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
+    }
+}
+
+/// One check or integration: what it is, its latest report line by line, and what can be done about it — the
+/// same actions the web app offers (Test / Run now, Connect or Reconnect with the provider, Remove, Docs).
+private struct HealthDetail: View {
+    let model: SettingsModel
+    let id: String
+    @State private var busy: String?
+    @State private var outcome: String?
+    @State private var flowID: String?
+    @State private var confirming: HealthItem.Action?
+    @State private var onlyProblems = false
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+
+    private var item: HealthItem? { model.health.first { $0.id == id } }
+
+    var body: some View {
+        List {
+            if let item {
+                Section {
+                    HStack(spacing: Theme.Space.sm) {
+                        Circle().fill(HealthStyle.color(item.worst)).frame(width: 10, height: 10)
+                        Text(HealthStyle.word(item.worst)).font(Theme.Fonts.body.weight(.semibold))
+                        Spacer()
+                        if let counts = item.counts, item.integration == nil {
+                            Text("\(counts.fail ?? 0) fail · \(counts.warn ?? 0) warn · \(counts.ok ?? 0) ok")
+                                .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                        }
+                    }
+                    Text(meta(item)).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                    if let description = item.integration?.description, !description.isEmpty {
+                        Text(description).font(Theme.Fonts.small)
+                    }
+                }
+                actions(item)
+                if let setup = item.integration?.setupMarkdown, !setup.isEmpty {
+                    Section("Setup") {
+                        Text((try? AttributedString(markdown: setup, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(setup))
+                            .font(Theme.Fonts.small).textSelection(.enabled)
+                    }
+                }
+                report(item)
+            } else {
+                Section { Text("This item is no longer listed.").foregroundStyle(Theme.Colors.textSecondary) }
+            }
+        }
+        .settingsListStyle()
+        .navigationTitle(item?.name ?? "Integration")
+        .confirmationDialog(confirming.map { "\($0.label) \(item?.name ?? "")?" } ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                            titleVisibility: .visible, presenting: confirming) { action in
+            Button(action.label, role: action.danger == true ? .destructive : nil) { start(action) }
+        } message: { action in Text(action.message ?? "") }
+        .onDisappear { if let flowID { Task { await model.api.cancelHealthFlow(flowID) } } }
+    }
+
+    private func meta(_ item: HealthItem) -> String {
+        var bits: [String] = []
+        if let integration = item.integration {
+            if let connected = integration.connected { bits.append(connected ? "Connected" : "Not connected") }
+            if let account = integration.account, !account.isEmpty { bits.append(account) }
+            if let ago = HealthStyle.ago(item.lastRunAt) { bits.append("tested \(ago)") }
+            else { bits.append(item.canRun == true ? "not tested yet" : "status from configuration") }
+        } else {
+            bits.append(HealthStyle.ago(item.lastRunAt).map { "Last run \($0)" } ?? "Not run yet")
+        }
+        return bits.joined(separator: " · ")
+    }
+
+    @ViewBuilder private func actions(_ item: HealthItem) -> some View {
+        let declared = item.integration?.actions ?? []
+        let docs = item.integration?.docsURL.flatMap(URL.init(string:))
+        if !declared.isEmpty || item.canRun == true || docs != nil || busy != nil || outcome != nil {
+            Section {
+                ForEach(declared, id: \.id) { action in
+                    Button(role: action.danger == true ? .destructive : nil) {
+                        if action.flow == "confirm" { confirming = action } else { start(action) }
+                    } label: { Label(action.label, systemImage: action.flow == "oauth" ? "person.badge.key" : action.danger == true ? "trash" : "bolt") }
+                    .disabled(busy != nil)
+                }
+                if item.canRun == true {
+                    Button { run() } label: {
+                        Label(item.integration == nil ? "Run now" : "Test", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(busy != nil)
+                }
+                if let docs {
+                    Button { openURL(docs) } label: { Label("Docs", systemImage: "book") }
+                }
+                if let busy {
+                    HStack(spacing: Theme.Space.sm) {
+                        ProgressView()
+                        Text(busy).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.textSecondary)
+                        Spacer()
+                        if flowID != nil {
+                            Button("Cancel") { if let flowID { Task { await model.api.cancelHealthFlow(flowID) } } }
+                                .font(Theme.Fonts.small)
+                        }
+                    }
+                } else if let outcome {
+                    Text(outcome).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.textSecondary)
+                }
+            } footer: {
+                if item.canRun == true, item.integration == nil {
+                    Text("Re-runs the check on the server (up to a few minutes). No digest is sent.")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func report(_ item: HealthItem) -> some View {
+        let lines = item.lines
+        let problems = lines.filter { $0.status == "FAIL" || $0.status == "WARN" }
+        if !lines.isEmpty {
+            Section {
+                ForEach(Array((onlyProblems ? problems : lines).enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .top, spacing: Theme.Space.sm) {
+                        if let status = line.status {
+                            Circle().fill(HealthStyle.color(status)).frame(width: 7, height: 7).padding(.top, 5)
+                        }
+                        Text(line.text).font(.system(.footnote, design: line.status == nil ? .default : .monospaced))
+                            .foregroundStyle(line.status == "OK" ? Theme.Colors.textSecondary : Theme.Colors.text)
+                            .textSelection(.enabled)
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Report")
+                    Spacer()
+                    if !problems.isEmpty, problems.count < lines.count {
+                        Button(onlyProblems ? "Show all" : "Problems only") { onlyProblems.toggle() }
+                            .font(Theme.Fonts.caption).textCase(nil)
+                    }
+                }
+            }
+        }
+    }
+
+    private func run() {
+        guard let item else { return }
+        busy = item.integration == nil ? "Running…" : "Testing…"
+        outcome = nil
+        Task {
+            do {
+                let fresh = try await model.api.runHealth(item.id)
+                model.replace(fresh)
+                outcome = "\(HealthStyle.word(fresh.worst)) just now."
+            } catch {
+                outcome = "Couldn't run it: \(error.localizedDescription)"
+            }
+            busy = nil
+        }
+    }
+
+    /// Start an action; a sign-in opens in Safari while this screen polls the flow until it settles.
+    private func start(_ action: HealthItem.Action) {
+        busy = action.flow == "oauth" ? "Opening the sign-in…" : "Working…"
+        outcome = nil
+        Task {
+            do {
+                var flow = try await model.api.healthAction(id, action.id)
+                if let url = flow.authorizationURL.flatMap(URL.init(string:)), flow.status != "error" {
+                    openURL(url)
+                    busy = "Waiting for you to finish signing in…"
+                }
+                flowID = flow.flowID
+                let started = Date()
+                while let fid = flow.flowID, !flow.settled, Date().timeIntervalSince(started) < 360, flowID != nil {
+                    try await Task.sleep(for: .seconds(2))
+                    flow = try await model.api.healthFlow(fid)
+                }
+                flowID = nil
+                switch flow.status {
+                case "done": outcome = flow.message ?? "Done."
+                case "cancelled": outcome = "Cancelled."
+                case "error": outcome = "Failed: \(flow.error ?? "unknown error")"
+                default: outcome = "Timed out waiting for the sign-in to finish."
+                }
+                await model.load()
+                if action.id == "remove", flow.status == "done" { dismiss() }
+            } catch {
+                flowID = nil
+                outcome = "Failed: \(error.localizedDescription)"
+            }
+            busy = nil
+        }
     }
 }
 
