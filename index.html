@@ -1023,7 +1023,14 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10h11a5 5 0 0 1 0 10H8"/><polyline points="7 6 3 10 7 14"/></svg>
           </button>
       </div>
-      <textarea id="composer-input" rows="1" placeholder="Type / for commands"></textarea>
+      <!-- The text box plus two views drawn behind it that make `> ` lines
+           look like quotes (src/composerQuotes.ts): the quote bars, and the
+           text. The textarea is the only source of the text; views only paint. -->
+      <div class="composer-field">
+        <div class="composer-quote-view composer-quote-bars" aria-hidden="true"></div>
+        <div class="composer-quote-view" aria-hidden="true"></div>
+        <textarea id="composer-input" rows="1" placeholder="Type / for commands"></textarea>
+      </div>
       <!-- Live STT interim preview when autoSend is OFF. Sits below the
            textarea, faded; hidden when empty or when auto-send is on. -->
       <div id="composer-interim" class="composer-interim"></div>
