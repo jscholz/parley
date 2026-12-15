@@ -6,9 +6,9 @@
  *    unwrap); with nothing selected they insert the pair and put the caret
  *    between.
  *  - A newline (Shift+Enter, or Enter where Enter does not send) on a list
- *    or numbered-list line starts the next item (quotes are blocks above the
- *    text box, see composer.appendQuote, so they do not continue); on an EMPTY item it
- *    ends the list instead.
+ *    or numbered-list line starts the next item; on an EMPTY item it ends the
+ *    list instead. Quote lines (`> `) do NOT continue: a quote is followed by
+ *    the reply to it, as plain text (composerQuotes.ts draws them).
  *  - Pasting a single URL over selected text makes it a link: [text](url).
  *
  * The keyboard path only reacts to these exact keys, and does its work only
