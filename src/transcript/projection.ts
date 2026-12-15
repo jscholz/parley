@@ -176,6 +176,7 @@ export function project(state: ChatState): BubbleSpec[] {
         // "[screenshot]", "[94 images]") are for the model, not the bubble.
         const spec: UserBubbleSpec = { kind: 'user', key, text: stripAttachmentNotes(item.content || ''), timestamp: ts, delivery: 'delivered' };
         if (typeof (item as any).origin === 'string' && (item as any).origin) spec.origin = (item as any).origin;
+        if (typeof (item as any).display_text === 'string' && (item as any).display_text) spec.displayText = (item as any).display_text;
         const notices = pdfNotices(item.content || '');
         if (notices.length) spec.notices = notices;
         // Durable user attachments (user-upload lane, 2026-10-11): history

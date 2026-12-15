@@ -21,6 +21,8 @@ export function MOCK_SETUP(mock) {
       { role: 'user', content: 'my own words ORIG-SEED', parley_id: 'umsg_orig_1', timestamp: t0 },
       { role: 'user', content: HANDOFF, parley_id: 'umsg_orig_2', origin: 'parley', timestamp: t0 + 30 },
       { role: 'assistant', content: 'Here is the summary.', parley_id: 'msg_orig_3', timestamp: t0 + 40 },
+      { role: 'user', content: '[ASYNC DELEGATION BATCH COMPLETE — deleg_x]\nA background fan-out finished.', origin: 'hermes',
+        display_text: '3 background tasks finished', timestamp: t0 + 50 },
     ],
     lastActiveAt: Date.now() - 1000,
   });
@@ -49,5 +51,7 @@ export default async function run({ page, log }) {
   await page.click('#transcript .line.parley-note summary');
   await pollUntil(page, () => (document.querySelector('#transcript .line.parley-note .parley-note-body')?.getBoundingClientRect().height || 0) > 0,
     null, { timeout: 3_000, label: 'opening the note did not show the instruction' });
-  log('Parley note collapsed, opens to the full instruction; own turn still a bubble ✓');
+  const events = await page.evaluate(() => [...document.querySelectorAll('#transcript .line.parley-note summary')].map((s) => s.textContent));
+  assert(events.includes('3 background tasks finished'), `hermes event line: ${JSON.stringify(events)}`);
+  log('Parley note collapsed, opens to the full instruction; hermes event shown with its own label; own turn still a bubble ✓');
 }

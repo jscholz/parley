@@ -32,3 +32,32 @@ def test_past_meeting_handoffs_are_marked_on_open(tmp_path):
     assert rows["umsg_old"] == "parley"
     assert rows["umsg_mine"] is None, "only the pipeline's fixed text is marked"
     db.close()
+
+
+def test_hermes_timeline_events_carry_their_display_text(tmp_path):
+    """hermes writes some user-role rows itself as timeline events (display_kind
+    async_delegation_complete, process_complete, …) with a display_text. They are
+    returned as origin "hermes" with that text, so clients show the event line
+    rather than the user's bubble (2026-12-15)."""
+    import json, sqlite3, time
+    from .test_user_message_broadcast import _make_current_schema_state_db
+    st = state
+    chat_id = "events"
+    path = _make_current_schema_state_db(tmp_path / "state.db", chat_id=chat_id)
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE messages ADD COLUMN display_kind TEXT")
+        conn.execute("ALTER TABLE messages ADD COLUMN display_metadata TEXT")
+        sid = conn.execute("SELECT id FROM sessions LIMIT 1").fetchone()[0]
+        now = time.time()
+        conn.execute("INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, 'user', 'hello', ?)", (sid, now))
+        conn.execute("INSERT INTO messages (session_id, role, content, timestamp, display_kind, display_metadata) VALUES (?, 'user', ?, ?, ?, ?)",
+                     (sid, "[ASYNC DELEGATION BATCH COMPLETE — deleg_1]\nA background fan-out finished.", now + 1,
+                      "async_delegation_complete", json.dumps({"display_text": "3 background tasks finished"})))
+    pdb = ParleyDB(tmp_path / "parley.db")
+    items = st.list_messages_for_chat_with_state_db_source(pdb, path, chat_id, "parley")["items"]
+    by = {i["content"][:5]: i for i in items}
+    assert "origin" not in by["hello"]
+    ev = by["[ASYN"]
+    assert ev["origin"] == "hermes" and ev["display_kind"] == "async_delegation_complete"
+    assert ev["display_text"] == "3 background tasks finished"
+    pdb.close()
