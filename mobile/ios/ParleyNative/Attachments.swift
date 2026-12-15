@@ -25,6 +25,32 @@ enum AttachmentPrep {
         return OutgoingAttachment(data: jpeg, mimeType: "image/jpeg", fileName: base + ".jpg")
     }
 
+    /// What was pasted that can be attached: images, PDFs and other files (text goes into the text box instead).
+    /// Each item gives its best representation.
+    static func pasted(_ providers: [NSItemProvider]) async -> [OutgoingAttachment] {
+        var out: [OutgoingAttachment] = []
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
+               let data = await load(provider, UTType.image), let image = image(data, name: provider.suggestedName) {
+                out.append(image)
+                continue
+            }
+            if let type = provider.registeredContentTypes.first(where: { !$0.conforms(to: .text) }), let data = await load(provider, type) {
+                let ext = type.preferredFilenameExtension.map { "." + $0 } ?? ""
+                let base = provider.suggestedName ?? "pasted"
+                out.append(OutgoingAttachment(data: data, mimeType: type.preferredMIMEType ?? "application/octet-stream",
+                                              fileName: base.contains(".") ? base : base + ext))
+            }
+        }
+        return out
+    }
+
+    private static func load(_ provider: NSItemProvider, _ type: UTType) async -> Data? {
+        await withCheckedContinuation { done in
+            _ = provider.loadDataRepresentation(for: type) { data, _ in done.resume(returning: data) }
+        }
+    }
+
     static func file(at url: URL) -> OutgoingAttachment? {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
