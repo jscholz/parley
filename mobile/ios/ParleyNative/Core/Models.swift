@@ -481,6 +481,21 @@ enum ComposerMarkdown {
         return lines.map { "> " + $0 }.joined(separator: "\n") + "\n\n"
     }
 
+    /// Insert `quoted` as a quote at `caret` (a UTF-16 offset, as text views count): on its own lines, with a blank
+    /// line before it when there is text above, and the caret left on an empty line below it, ready for the reply.
+    /// Quotes and replies interleave in the order they are written (the web composer does the same).
+    static func insertQuote(_ quoted: String, into text: String, at caret: Int) -> (text: String, caret: Int) {
+        let ns = text as NSString
+        let at = max(0, min(caret, ns.length))
+        let before = ns.substring(to: at), after = ns.substring(from: at)
+        let lines = quoted.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines)
+        let block = lines.map { "> " + $0 }.joined(separator: "\n")
+        let lead = before.isEmpty || before.hasSuffix("\n\n") ? "" : before.hasSuffix("\n") ? "\n" : "\n\n"
+        let trail = after.hasPrefix("\n\n") ? "" : after.hasPrefix("\n") ? "\n" : "\n\n"
+        let head = before + lead + block
+        return (head + trail + after, (head as NSString).length + 2)
+    }
+
     /// The text after typing a newline at the end of `old`: a list or numbered-list line continues on the
     /// new line; an empty item ends the list instead. nil when nothing should change (an ordinary newline).
     static func continueList(old: String, new: String) -> String? {

@@ -6,6 +6,10 @@ import UniformTypeIdentifiers
 /// works for images and files, not just text. Pasted images, PDFs and other files become attachments through
 /// `onPasteFiles`; pasted text goes into the box as usual. Grows with its text up to `maxLines`, then scrolls.
 ///
+/// Lines starting with ">" are quotes and look like it inside the box: muted text after a bar, the ">" marker
+/// hidden (it keeps its width, so the caret and wrapping stay where the text is). The text itself stays plain
+/// markdown. A quote from a message (`insertion`) is written in at the caret, so quotes and replies interleave.
+///
 /// Scrolling is always on and the height is measured from the text on every change (typing, dictation, a restored
 /// draft, a width change) and set as a fixed frame. 2026-12-15 device bug: with scrolling switched on only when
 /// SwiftUI happened to re-measure, a long dictation was capped at 8 lines with scrolling still off — clipped,
@@ -13,22 +17,24 @@ import UniformTypeIdentifiers
 struct ComposerTextView: View {
     @Binding var text: String
     @Binding var focused: Bool
+    @Binding var insertion: String?
     let placeholder: String
     var maxLines = 8
     let onPasteFiles: ([OutgoingAttachment]) -> Void
     @State private var height = ComposerTextBox.restingHeight
 
-    init(text: Binding<String>, focused: Binding<Bool>, placeholder: String, maxLines: Int = 8,
-         onPasteFiles: @escaping ([OutgoingAttachment]) -> Void) {
+    init(text: Binding<String>, focused: Binding<Bool>, insertion: Binding<String?> = .constant(nil), placeholder: String,
+         maxLines: Int = 8, onPasteFiles: @escaping ([OutgoingAttachment]) -> Void) {
         _text = text
         _focused = focused
+        _insertion = insertion
         self.placeholder = placeholder
         self.maxLines = maxLines
         self.onPasteFiles = onPasteFiles
     }
 
     var body: some View {
-        ComposerTextBox(text: $text, focused: $focused, height: $height, placeholder: placeholder, maxLines: maxLines,
+        ComposerTextBox(text: $text, focused: $focused, insertion: $insertion, height: $height, placeholder: placeholder, maxLines: maxLines,
                         onPasteFiles: onPasteFiles)
             .frame(height: height)
     }
@@ -40,6 +46,7 @@ struct ComposerTextBox: UIViewRepresentable {
 
     @Binding var text: String
     @Binding var focused: Bool
+    @Binding var insertion: String?
     @Binding var height: CGFloat
     let placeholder: String
     var maxLines = 8
@@ -76,6 +83,7 @@ struct ComposerTextBox: UIViewRepresentable {
         view.placeholder.text = placeholder
         view.text = text
         view.updatePlaceholder()
+        view.restyle()
         return view
     }
 
@@ -88,10 +96,26 @@ struct ComposerTextBox: UIViewRepresentable {
             let end = view.endOfDocument
             view.selectedTextRange = view.textRange(from: end, to: end)
             view.updatePlaceholder()
+            view.restyle()
             measure(view)
             DispatchQueue.main.async {
                 view.scrollRangeToVisible(view.selectedRange)
                 if view.contentSize.height > view.bounds.height + 1 { view.flashScrollIndicators() }
+            }
+        }
+        if let quoted = insertion {
+            // A quote from a message: written in where the caret is, the caret left below it for the reply.
+            let r = ComposerMarkdown.insertQuote(quoted, into: view.text, at: view.selectedRange.location)
+            view.text = r.text
+            view.selectedRange = NSRange(location: min(r.caret, (r.text as NSString).length), length: 0)
+            view.updatePlaceholder()
+            view.restyle()
+            measure(view)
+            DispatchQueue.main.async {
+                insertion = nil
+                if text != r.text { text = r.text }
+                view.scrollRangeToVisible(view.selectedRange)
+                if !focused { focused = true }
             }
         }
         if focused, !view.isFirstResponder, view.window != nil {
@@ -109,6 +133,7 @@ struct ComposerTextBox: UIViewRepresentable {
         func textViewDidChange(_ view: UITextView) {
             guard let view = view as? PastingTextView else { return }
             view.updatePlaceholder()
+            view.restyle()
             if parent.text != view.text { parent.text = view.text }
             parent.measure(view)
         }
@@ -131,12 +156,15 @@ final class PastingTextView: UITextView {
     let placeholder = UILabel()
     private var lastWidth: CGFloat = 0
     private var lastHeight: CGFloat = 0
+    /// Quote blocks (runs of ">" lines) as UTF-16 ranges, and the bars drawn beside them.
+    private var quoteBlocks: [NSRange] = []
+    private var bars: [UIView] = []
 
     override func layoutSubviews() {
         super.layoutSubviews()
         if bounds.width != lastWidth {
             lastWidth = bounds.width
-            DispatchQueue.main.async { [weak self] in self?.onWidthChange?() }
+            DispatchQueue.main.async { [weak self] in self?.onWidthChange?(); self?.layoutBars() }
         }
         // The box just grew or shrank around the caret: keep the caret in sight.
         if bounds.height != lastHeight {
@@ -160,7 +188,76 @@ final class PastingTextView: UITextView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previous) { restyle() }
+    }
+
     func updatePlaceholder() { placeholder.isHidden = !text.isEmpty }
+
+    private static let quoteMarker = try! NSRegularExpression(pattern: #"^[ \t]*>[ \t]?"#)
+
+    /// Style ">" lines as quotes. Does nothing while there are no quotes and none are being typed, so ordinary
+    /// typing costs nothing extra; skipped during marked (IME) text so composition is not disturbed.
+    func restyle() {
+        guard markedTextRange == nil, let font else { return }
+        let ns = text as NSString
+        guard !quoteBlocks.isEmpty || ns.range(of: ">").location != NSNotFound else { return }
+        let full = NSRange(location: 0, length: ns.length)
+        let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor(Theme.Colors.text)]
+        let muted = UIColor(Theme.Colors.textSecondary)
+        var blocks: [NSRange] = []
+        let selection = selectedRange
+        textStorage.beginEditing()
+        textStorage.setAttributes(base, range: full)
+        ns.enumerateSubstrings(in: full, options: [.byParagraphs, .substringNotRequired]) { _, line, _, _ in
+            guard let m = Self.quoteMarker.firstMatch(in: ns as String, range: line), m.range.location == line.location else { return }
+            self.textStorage.addAttribute(.foregroundColor, value: muted, range: line)
+            self.textStorage.addAttribute(.foregroundColor, value: UIColor.clear, range: m.range)
+            // Wrapped lines of a quote start where its text does, clear of the bar.
+            let indent = (ns.substring(with: m.range) as NSString).size(withAttributes: [.font: font]).width
+            let para = NSMutableParagraphStyle()
+            para.headIndent = indent
+            let paraRange = ns.paragraphRange(for: line)
+            self.textStorage.addAttribute(.paragraphStyle, value: para, range: paraRange)
+            if let last = blocks.last, last.location + last.length + 1 >= line.location, ns.substring(with: NSRange(location: last.location + last.length, length: line.location - last.location - last.length)).allSatisfy(\.isNewline) {
+                blocks[blocks.count - 1] = NSRange(location: last.location, length: line.location + line.length - last.location)
+            } else {
+                blocks.append(line)
+            }
+        }
+        textStorage.endEditing()
+        if selectedRange != selection { selectedRange = selection }
+        typingAttributes = base
+        quoteBlocks = blocks
+        DispatchQueue.main.async { [weak self] in self?.layoutBars() }
+    }
+
+    /// One bar per quote block, beside its lines, in the text's own coordinates (so it scrolls with it).
+    private func layoutBars() {
+        var used = 0
+        for block in quoteBlocks {
+            guard let start = position(from: beginningOfDocument, offset: block.location),
+                  let end = position(from: start, offset: block.length),
+                  let range = textRange(from: start, to: end) else { continue }
+            let rects = selectionRects(for: range).map(\.rect).filter { !$0.isNull && !$0.isInfinite && $0.height > 0 }
+            guard let first = rects.first else { continue }
+            let span = rects.dropFirst().reduce(first) { $0.union($1) }
+            let bar: UIView
+            if used < bars.count { bar = bars[used] } else {
+                bar = UIView()
+                bar.isUserInteractionEnabled = false
+                bar.layer.cornerRadius = 1.5
+                addSubview(bar)
+                bars.append(bar)
+            }
+            bar.backgroundColor = UIColor(Theme.Colors.textSecondary).withAlphaComponent(0.5)
+            bar.frame = CGRect(x: textContainerInset.left + textContainer.lineFragmentPadding, y: span.minY + 2, width: 3, height: max(0, span.height - 4))
+            bar.isHidden = false
+            used += 1
+        }
+        for bar in bars.dropFirst(used) { bar.isHidden = true }
+    }
 
     /// Whether the clipboard holds something to attach. Uses the type-checking API, which does not read the
     /// clipboard (and so does not ask the user for permission).
