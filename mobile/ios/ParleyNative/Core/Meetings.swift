@@ -124,13 +124,13 @@ extension ParleyAPI {
     }
 
     /// One step of a meeting's life on the server. Returns the HTTP status (0 when the server was not reached).
-    func captureStep(_ step: MeetingLedger.Step, entry: LedgerEntry, diarize: Bool = true) async -> Int {
+    func captureStep(_ step: MeetingLedger.Step, entry: LedgerEntry, diarize: Bool = MeetingDefaults.diarize) async -> Int {
         let headers = ["x-parley-client": "native-recorder"]
         switch step {
         case .register:
             return await raw("POST", "captures", json: [
                 "id": entry.id, "title": entry.title, "linked_chat": entry.linkedChat,
-                "minted_session": entry.mintedSession, "diarize": diarize,
+                "minted_session": entry.mintedSession, "diarize": diarize, "auto_ingest": MeetingDefaults.autoIngest,
             ], headers: headers).status
         case .activate: return await raw("POST", "captures/\(entry.id)/activate", headers: headers).status
         case .stop: return await raw("POST", "captures/\(entry.id)/stop", headers: headers).status
@@ -150,4 +150,12 @@ extension ParleyAPI {
     func captureHealth(_ id: String, snapshot: [String: Any]) async {
         _ = await raw("POST", "captures/\(id)/health", json: snapshot, headers: ["x-parley-client": "native-recorder"])
     }
+}
+
+/// Settings › Meetings, kept on this phone (per device, as on the web): defaults for the next recording.
+enum MeetingDefaults {
+    static let diarizeKey = "captureDiarize"
+    static let autoIngestKey = "captureAutoIngest"
+    static var diarize: Bool { UserDefaults.standard.object(forKey: diarizeKey) as? Bool ?? true }
+    static var autoIngest: Bool { UserDefaults.standard.object(forKey: autoIngestKey) as? Bool ?? true }
 }

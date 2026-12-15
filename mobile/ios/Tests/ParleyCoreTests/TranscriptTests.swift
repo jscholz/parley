@@ -859,3 +859,35 @@ final class HealthTests: XCTestCase {
         XCTAssertEqual(notion.integration?.docsURL, "https://developers.notion.com")
     }
 }
+
+final class SettingsPayloadTests: XCTestCase {
+    func testMemoryFileAndSkillFileDecode() throws {
+        let memory = #"{"object":"agent_file","kind":"memory","id":"user","name":"USER.md","label":"About you","exists":true,"editable":true,"size":1378,"modified_at":1796753817.06,"char_count":1368,"char_limit":1375,"path":"~/.hermes/memories/USER.md","content":"a\n§\nb","hash":"abc"}"#
+        let m = try JSONDecoder().decode(AgentFile.self, from: Data(memory.utf8))
+        XCTAssertEqual(m.title, "About you")
+        XCTAssertEqual(m.charLimit, 1375)
+        XCTAssertEqual(m.hash, "abc")
+        let skill = #"{"object":"agent_file","kind":"skill","id":"notion","name":"notion","source":"bundled","editable":false,"read_only_reason":"Ships with hermes.","content":"---\nname: notion\n---\nBody","hash":"h"}"#
+        let s = try JSONDecoder().decode(AgentFile.self, from: Data(skill.utf8))
+        XCTAssertEqual(s.editable, false)
+        XCTAssertEqual(s.readOnlyReason, "Ships with hermes.")
+    }
+
+    /// hermes counts memory entry by entry, joined by "\n§\n", with padding around entries dropped.
+    func testMemoryBudgetCountsLikeHermes() {
+        XCTAssertEqual(AgentFile.memoryChars("one\n§\ntwo"), "one\n§\ntwo".count)
+        XCTAssertEqual(AgentFile.memoryChars("  one  \n§\n\n§\ntwo\n"), "one\n§\ntwo".count)
+    }
+
+    func testStoragePolicyAndJobOptionsDecode() throws {
+        let storage = #"{"dataHome":"/x","categories":{"capture_audio":{"bytes":10,"files":2,"oldest":1783529589470.6,"items":1}},"totalBytes":10,"sweepableBytes":10,"disk":{"free":5,"size":20},"policy":{"captureAudioTtlDays":365,"uploadsTtlDays":30,"maxTotalMb":20000,"autoSweep":true},"lastSweep":{"ranAt":1797278902246,"bytesFreed":0,"errors":[]},"due":{"captures":0,"uploads":0,"bytes":0}}"#
+        let r = try JSONDecoder().decode(StorageReport.self, from: Data(storage.utf8))
+        XCTAssertEqual(r.policy?.uploadsTtlDays, 30)
+        XCTAssertEqual(r.policy?.autoSweep, true)
+        XCTAssertEqual(r.categories["capture_audio"]?.oldest ?? 0, 1783529589470.6, accuracy: 0.1)
+        let jobs = #"{"object":"list","data":[],"options":{"deliver":[{"value":"origin","label":"Origin chat","group":"Routing"}],"model":[{"value":"","label":"Follow default","group":"Default"}]},"default_model":"m"}"#
+        let list = try JSONDecoder().decode(JobList.self, from: Data(jobs.utf8))
+        XCTAssertEqual(list.options?.deliver?.first?.value, "origin")
+        XCTAssertEqual(list.defaultModel, "m")
+    }
+}
