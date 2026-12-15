@@ -35,9 +35,17 @@ struct ChatScreen: View {
 
     /// The chat's items, plus the meeting's line and card while one is being recorded into this chat.
     private var shownItems: [TranscriptItem] {
+        var items = store.items
         let recorder = MeetingRecorder.shared
-        guard recorder.isBusy, recorder.chatID == chatID else { return store.items }
-        return store.items + TranscriptItem.recordingOverlay(items: store.items, captureID: recorder.captureID, title: recorder.title, agent: agentLabel)
+        if recorder.isBusy, recorder.chatID == chatID {
+            items += TranscriptItem.recordingOverlay(items: store.items, captureID: recorder.captureID, title: recorder.title, agent: agentLabel)
+        }
+        // A hands-free call in this chat: what is being said, as a live draft at the end of the chat, where there
+        // is room for it (the call bar shows only its last words).
+        if audio.call.isActive, audio.call.chatID == chatID, !audio.call.heard.isEmpty {
+            items.append(.dictating(id: Int.max - 30, text: audio.call.heard))
+        }
+        return items
     }
 
     init(api: ParleyAPI, hub: LiveHub, route: ChatRoute, agentLabel: String, chats: ChatListStore, audio: AudioServices,
@@ -329,6 +337,17 @@ struct TranscriptItemView: View {
             InlineApproval(text: text, date: date, pending: key.flatMap { actions.pendingApproval($0) }) { choice in
                 if let key, let approval = actions.pendingApproval(key) { actions.answerApproval(approval, choice) }
             }
+        case .dictating(_, let text):
+            VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+                Text(text).font(.system(size: TextSize.points)).foregroundStyle(Theme.Colors.text)
+                    .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.md)
+                    .background(Theme.Colors.userBubble.opacity(0.5), in: RoundedRectangle(cornerRadius: Theme.Radius.bubble))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.bubble).strokeBorder(Theme.Colors.accent.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                Label("Dictating · not sent", systemImage: "waveform").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 48)
+            .padding(.vertical, Theme.Space.xs)
         case .parleyNote(_, let text, let label, _):
             ParleyNote(text: text, agent: actions.agentLabel, label: label)
         case .note(_, let text):
@@ -872,6 +891,11 @@ private struct ComposerBar: View {
             lastShared = draft.text
             loadedDraft = true
             if let seeded = UserDefaults.standard.string(forKey: "draft"), draft.text.isEmpty { draft.text = seeded }   // screenshot hook
+            // A call in this chat ended (or dropped) while another chat was on screen: its words are waiting.
+            if audio.call.leftover?.chat == chatID, let text = audio.call.takeLeftover() {
+                draft.text = draft.text.isEmpty ? text : draft.text + "\n\n" + text
+                dictated = true
+            }
             // Test hook: `-call YES` starts a hands-free call as soon as the chat opens.
             if UserDefaults.standard.bool(forKey: "call"), !audio.call.isActive {
                 Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
@@ -893,6 +917,13 @@ private struct ComposerBar: View {
                 lastShared = draft.text
                 onDraftChange(draft.text)
             }
+        }
+        // A call in this chat ended with words not sent: they become the draft here, to edit, send or discard.
+        .onChange(of: audio.call.leftover?.text) { _, _ in
+            guard audio.call.leftover?.chat == chatID, let text = audio.call.takeLeftover() else { return }
+            let existing = draft.text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            draft.text = existing.isEmpty ? text : existing + "\n\n" + text
+            dictated = true
         }
         .onChange(of: restoredText) { _, text in
             guard let text, !text.isEmpty else { return }

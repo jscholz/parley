@@ -265,13 +265,15 @@ enum TranscriptItem: Identifiable, Hashable {
     case note(id: Int, text: String)
     /// The agent asked permission to run a command; answered from the card while it is still waiting.
     case approval(id: Int, key: String?, text: String, date: Date?)
+    /// What the user is saying in a hands-free call, not sent yet: a live draft bubble at the end of the chat.
+    case dictating(id: Int, text: String)
     /// A turn Parley itself sent the agent (the meeting hand-off): a collapsed line, not the user's bubble.
     case parleyNote(id: Int, text: String, label: String?, date: Date?)
 
     var id: Int {
         switch self {
         case .user(let m), .assistant(let m): return m.id
-        case .tools(let id, _), .working(let id), .artifact(let id, _, _, _), .note(let id, _), .approval(let id, _, _, _), .parleyNote(let id, _, _, _): return id
+        case .tools(let id, _), .working(let id), .artifact(let id, _, _, _), .note(let id, _), .approval(let id, _, _, _), .parleyNote(let id, _, _, _), .dictating(let id, _): return id
         }
     }
 
@@ -343,7 +345,7 @@ enum TranscriptItem: Identifiable, Hashable {
                 if agentAfter { message.delivery = .seen; out[i] = .user(message) }
             case .assistant, .tools, .working, .approval:
                 agentAfter = true
-            case .artifact, .note, .parleyNote:
+            case .artifact, .note, .parleyNote, .dictating:
                 break
             }
         }
