@@ -437,48 +437,53 @@ struct CallBar: View {
     let call: CallSession
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.sm) {
-            HStack(spacing: Theme.Space.sm) {
-                Circle().fill(dot).frame(width: 10, height: 10)
-                Text(status).font(Theme.Fonts.small.weight(.semibold))
-                Spacer()
-                if call.poorLink { Label("Weak connection", systemImage: "wifi.exclamationmark").font(Theme.Fonts.caption).foregroundStyle(Color.orange) }
+        // One row, about the composer pill's height. What is heard is shown only in the chat's dictating
+        // bubble; on hang-up an unsent turn goes back into the composer (CallSession.leftover).
+        HStack(spacing: Theme.Space.sm) {
+            Button { call.toggleMute() } label: {
+                Image(systemName: call.muted ? "mic.slash.fill" : "mic.fill").frame(width: 40, height: 40)
+                    .foregroundStyle(call.muted ? Theme.Colors.danger : Theme.Colors.text)
+                    .background(Theme.Colors.surfaceRaised, in: Circle())
             }
-            // The full text is the live draft bubble in the chat; here only its last words (cut from the front),
-            // enough for a glance at a mounted phone.
-            Text(call.heard.isEmpty ? hint : call.heard)
-                .font(Theme.Fonts.small).foregroundStyle(call.heard.isEmpty ? Theme.Colors.textSecondary : Theme.Colors.text)
-                .lineLimit(2).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: Theme.Space.md) {
-                Button { call.toggleMute() } label: {
-                    Image(systemName: call.muted ? "mic.slash.fill" : "mic.fill").frame(width: 44, height: 44)
-                        .foregroundStyle(call.muted ? Theme.Colors.danger : Theme.Colors.text)
+            .accessibilityLabel(call.muted ? "Unmute" : "Mute")
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: Theme.Space.xs) {
+                    Circle().fill(dot).frame(width: 8, height: 8)
+                    Text(status).font(Theme.Fonts.small.weight(.semibold))
+                    if call.poorLink {
+                        Image(systemName: "wifi.exclamationmark").font(Theme.Fonts.caption).foregroundStyle(Color.orange)
+                            .accessibilityLabel("Weak connection")
+                    }
+                }
+                Text(call.poorLink ? "Weak connection" : hint)
+                    .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if call.phase == .speaking {
+                Button { call.interrupt() } label: {
+                    Image(systemName: "hand.raised.fill").frame(width: 40, height: 40)
                         .background(Theme.Colors.surfaceRaised, in: Circle())
                 }
-                .accessibilityLabel(call.muted ? "Unmute" : "Mute")
-                if call.phase == .speaking {
-                    Button { call.interrupt() } label: {
-                        Label("Stop talking", systemImage: "hand.raised.fill").font(Theme.Fonts.small.weight(.semibold))
-                            .padding(.horizontal, Theme.Space.lg).frame(height: 44).background(Theme.Colors.surfaceRaised, in: Capsule())
-                    }
-                } else {
-                    Button { call.sendNow() } label: {
-                        Label("Send now", systemImage: "arrow.up").font(Theme.Fonts.small.weight(.semibold))
-                            .padding(.horizontal, Theme.Space.lg).frame(height: 44).background(Theme.Colors.surfaceRaised, in: Capsule())
-                    }
-                    .disabled(call.heard.isEmpty)
+                .accessibilityLabel("Stop talking")
+            } else {
+                Button { call.sendNow() } label: {
+                    Image(systemName: "arrow.up").font(.body.weight(.semibold)).frame(width: 40, height: 40)
+                        .foregroundStyle(call.heard.isEmpty ? Theme.Colors.textSecondary : .white)
+                        .background(call.heard.isEmpty ? Theme.Colors.surfaceRaised : Theme.Colors.accent, in: Circle())
                 }
-                Spacer()
-                Button { call.hangUp() } label: {
-                    Image(systemName: "phone.down.fill").frame(width: 60, height: 44)
-                        .foregroundStyle(.white).background(Theme.Colors.danger, in: Capsule())
-                }
-                .accessibilityLabel("End call")
+                .disabled(call.heard.isEmpty)
+                .accessibilityLabel("Send now")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Theme.Colors.text)
+            Button { call.hangUp() } label: {
+                Image(systemName: "phone.down.fill").frame(width: 52, height: 40)
+                    .foregroundStyle(.white).background(Theme.Colors.danger, in: Capsule())
+            }
+            .accessibilityLabel("End call")
         }
-        .padding(Theme.Space.lg)
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.Colors.text)
+        .padding(.horizontal, Theme.Space.sm).padding(.vertical, Theme.Space.sm)
     }
 
     private var status: String {
