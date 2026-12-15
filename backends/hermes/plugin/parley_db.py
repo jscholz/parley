@@ -429,12 +429,22 @@ class ParleyDB:
             # 2026-12-13: a second iOS app (its own bundle id) registers beside
             # the first; a token is only valid for its own app's topic.
             "ALTER TABLE push_native_tokens ADD COLUMN topic TEXT",
+            # 2026-12-15: who a user-role turn really came from. "parley" =
+            # an instruction Parley itself sent the agent (e.g. the meeting
+            # hand-off), shown as Parley's, not as the user's own words.
+            "ALTER TABLE msg_links ADD COLUMN origin TEXT",
         ]:
             try:
                 self._conn.execute(stmt)
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc).lower():
                     raise
+        # Meeting hand-offs sent before turns carried an origin: mark them
+        # (idempotent; only rows Parley's own pipeline wrote, by its fixed text).
+        self._conn.execute(
+            "UPDATE msg_links SET origin = 'parley' WHERE role = 'user' AND origin IS NULL "
+            "AND content LIKE '📼 Recording \"%' AND content LIKE '%Ingest it now following the meeting-transcript-ingest skill%'"
+        )
 
     def exec(self, sql: str, params=()) -> sqlite3.Cursor:
         """Run a write/query under the lock. Use `fetch*` on the cursor."""

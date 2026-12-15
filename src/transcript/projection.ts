@@ -175,6 +175,7 @@ export function project(state: ChatState): BubbleSpec[] {
         // Machine-written attachment notes ("[Image attached at: …]",
         // "[screenshot]", "[94 images]") are for the model, not the bubble.
         const spec: UserBubbleSpec = { kind: 'user', key, text: stripAttachmentNotes(item.content || ''), timestamp: ts, delivery: 'delivered' };
+        if (typeof (item as any).origin === 'string' && (item as any).origin) spec.origin = (item as any).origin;
         const notices = pdfNotices(item.content || '');
         if (notices.length) spec.notices = notices;
         // Durable user attachments (user-upload lane, 2026-10-11): history
@@ -383,6 +384,7 @@ export function project(state: ChatState): BubbleSpec[] {
             text: env.text || pend?.text || '',
             timestamp: ts,
             delivery: 'delivered',      // the agent echoed it: it has the message
+            ...(typeof (env as any).origin === 'string' && (env as any).origin ? { origin: (env as any).origin } : {}),
             source: pend?.source,
             // Our own send: the optimistic pending copy (data: thumbnails).
             // Another device's send: the broadcast's durable metadata

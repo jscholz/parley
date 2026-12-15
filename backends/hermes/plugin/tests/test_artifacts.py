@@ -168,7 +168,7 @@ def test_showing_a_document_writes_the_card_row(db):
         "id": r["artifact_id"], "chat_id": CHAT, "role": "notification",
         "content": "📄 **Q3 plan**", "kind": "artifact", "tool_name": None,
         "tool_call_id": None, "tool_calls": None, "created_at": BASE + 10.0,
-        "updated_at": 0, "status": "final", "agent_row_id": None,
+        "updated_at": 0, "status": "final", "agent_row_id": None, "origin": None,
     }
 
 

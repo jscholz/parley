@@ -46,6 +46,7 @@ export function shapeHistoryItem(it: any): Record<string, unknown> {
     ...(it.parley_id ? { parley_id: it.parley_id } : {}),
     ...(Array.isArray(it.attachments) && it.attachments.length ? { attachments: it.attachments } : {}),
     ...(it.kind ? { kind: it.kind } : {}),
+    ...(typeof it.origin === 'string' && it.origin ? { origin: it.origin } : {}),
     // Artifact card (docs/ARTIFACTS.md): the document or meeting this
     // row stands for. Shaped field by field — unknown keys do not pass.
     ...(shapeArtifact(it) ? { artifact: shapeArtifact(it) } : {}),
