@@ -53,11 +53,14 @@ def test_hermes_timeline_events_carry_their_display_text(tmp_path):
         conn.execute("INSERT INTO messages (session_id, role, content, timestamp, display_kind, display_metadata) VALUES (?, 'user', ?, ?, ?, ?)",
                      (sid, "[ASYNC DELEGATION BATCH COMPLETE — deleg_1]\nA background fan-out finished.", now + 1,
                       "async_delegation_complete", json.dumps({"display_text": "3 background tasks finished"})))
+        conn.execute("INSERT INTO messages (session_id, role, content, timestamp, display_kind) VALUES (?, 'user', ?, ?, 'internal_notification')",
+                     (sid, "[ASYNC DELEGATION BATCH COMPLETE — deleg_2]\nOn a messaging platform.", now + 2))
     pdb = ParleyDB(tmp_path / "parley.db")
     items = st.list_messages_for_chat_with_state_db_source(pdb, path, chat_id, "parley")["items"]
-    by = {i["content"][:5]: i for i in items}
-    assert "origin" not in by["hello"]
-    ev = by["[ASYN"]
+    assert "origin" not in [i for i in items if i["content"] == "hello"][0]
+    ev = [i for i in items if "deleg_1" in i["content"]][0]
     assert ev["origin"] == "hermes" and ev["display_kind"] == "async_delegation_complete"
     assert ev["display_text"] == "3 background tasks finished"
+    msg = [i for i in items if "messaging platform" in i["content"]][0]
+    assert msg["origin"] == "hermes" and msg["display_text"] == "Background task finished"
     pdb.close()
