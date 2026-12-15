@@ -2822,8 +2822,6 @@ async function boot() {
     titleFor: (id) => sessionDrawer.getTitleForChat?.(id) ?? null,
   });
   void composerDrafts.hydrateDrafts();
-  // Unsent quote blocks are kept with the draft when leaving a chat.
-  composerDrafts.onBeforeLeave(() => composer.flushQuotes());
   // Cross-device drafts (2026-11-03): pulls after the IDB hydrate, pushes
   // on local edits, follows drafts_changed envelopes.
   initDraftSync();
@@ -2871,7 +2869,7 @@ async function boot() {
     hide: () => void;
     restore: () => void;
   } | null {
-    const composerEl = composerInput?.parentElement as HTMLElement | null;
+    const composerEl = composerInput?.closest('.composer') as HTMLElement | null;
     if (!composerEl) return null;
     const actionsEl = composerEl.querySelector('.composer-actions') as HTMLElement | null;
     // 2026-05-05: actions row no longer hidden synchronously here.
@@ -3062,8 +3060,6 @@ async function boot() {
   });
 
   function sendTypedMessage() {
-    // Quote blocks above the text box become `> ` lines ahead of the reply.
-    composer.flushQuotes();
     const text = composerInput.value.trim();
     const hasAttachments = attachments.hasPending();
 
@@ -3790,7 +3786,7 @@ async function boot() {
     // composer DOM is stable but the const lived in the onclick scope.
     // Note: textarea + btnMic stay visible during memo (bottom-row-only
     // memo bar UX), so no display:'' to reset here.
-    const composerEl2 = composerInput.parentElement;
+    const composerEl2 = composerInput.closest('.composer');
     const actionsEl = composerEl2?.querySelector('.composer-actions') as HTMLElement | null;
     const actionsRightEl = composerEl2?.querySelector('.composer-actions-right') as HTMLElement | null;
     if (actionsEl) actionsEl.style.display = '';
