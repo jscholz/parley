@@ -26,6 +26,9 @@ struct ChatScreen: View {
     @State private var viewedImage: ViewedImage?
     /// Text handed back to the composer (a rewound message, to edit and re-send).
     @State private var restoredText: String?
+    /// The transcript is following the newest rows; false once the user scrolls up to read.
+    @State private var following = true
+    @State private var returnToBottom = false
     /// Passages quoted into the reply, shown above the text box; sent as "> " lines before it.
     @State private var quotes: [String] = []
     /// The bar's title: the chat's saved title, or for a new chat its first message once sent.
@@ -109,10 +112,21 @@ struct ChatScreen: View {
                 // The list runs under the navigation bar and under the floating composer; the keyboard still
                 // shrinks it, and the composer's height is handed over as a bottom inset.
                 TranscriptList(items: shownItems, hasMore: store.hasMore, bottomInset: composerHeight, actions: actions, jumpTo: $jumpTo,
-                               hasNewer: store.hasNewer, onReachBottom: { Task { await store.loadNewer(api: api) } }) {
+                               hasNewer: store.hasNewer, onReachBottom: { Task { await store.loadNewer(api: api) } },
+                               following: $following, returnToBottom: $returnToBottom) {
                     Task { await store.loadOlder(api: api) }
                 }
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
+                if !store.hasNewer, !following, audio.call.isActive, audio.call.chatID == chatID {
+                    // Scrolled up to read during a call: one tap returns to the words being dictated.
+                    Button { returnToBottom = true } label: {
+                        Label("Back to live", systemImage: "arrow.down").font(Theme.Fonts.small.weight(.semibold))
+                            .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.sm)
+                    }
+                    .floatingGlass(cornerRadius: 20)
+                    .tint(Theme.Colors.text)
+                    .padding(.bottom, composerHeight + Theme.Space.sm)
+                }
                 if store.hasNewer {
                     // Reading further back (from a search hit or a pin): one tap returns to the newest message.
                     Button { Task { await store.jumpToLatest(api: api) } } label: {
