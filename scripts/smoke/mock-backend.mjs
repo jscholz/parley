@@ -559,6 +559,7 @@ export async function installMockBackend(page) {
       // Who sent a user-role turn when it was not the user (origin "parley",
       // the meeting hand-off) — the real plugin's attach_origins.
       if (m.origin) out.origin = m.origin;
+      if (m.display_text) out.display_text = m.display_text;
       // Durable user attachments (user-upload lane): {url, mimeType, fileName, size}.
       if (Array.isArray(m.attachments)) out.attachments = m.attachments;
       // Tool-call linkage (hermes plugin /items extension, 2026-05-17).

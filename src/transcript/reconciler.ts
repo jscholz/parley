@@ -360,7 +360,7 @@ function createParleyNote(spec: UserBubbleSpec, batch: boolean): HTMLElement | n
   if (span) {
     const details = document.createElement('details');
     const summary = document.createElement('summary');
-    summary.textContent = parleyNoteSummary(spec.text, getAgentLabel());
+    summary.textContent = spec.displayText || parleyNoteSummary(spec.text, getAgentLabel());
     const body = document.createElement('div');
     body.className = 'parley-note-body';
     body.textContent = spec.text;
@@ -371,7 +371,9 @@ function createParleyNote(spec: UserBubbleSpec, batch: boolean): HTMLElement | n
 }
 
 function createUser(spec: UserBubbleSpec, batch: boolean): HTMLElement | null {
-  if (spec.origin === 'parley') return createParleyNote(spec, batch);
+  // Not the user's words: Parley's own instruction to the agent, or a
+  // timeline event hermes wrote itself (delegation finished, …).
+  if (spec.origin === 'parley' || spec.origin === 'hermes') return createParleyNote(spec, batch);
   const cls = ['line', 's0'];
   if (spec.pending) cls.push('pending');
   if (spec.failed) cls.push('failed');
@@ -818,7 +820,7 @@ function applyGapBoundary(el: HTMLElement, spec: GapBubbleSpec): void {
 }
 
 function updateUser(el: HTMLElement, spec: UserBubbleSpec): void {
-  if (spec.origin === 'parley') { updateTimestamp(el, spec.timestamp); return; }
+  if (spec.origin === 'parley' || spec.origin === 'hermes') { updateTimestamp(el, spec.timestamp); return; }
   // Pending → finalized class flip.
   if (spec.pending) el.classList.add('pending');
   else el.classList.remove('pending');

@@ -329,8 +329,8 @@ struct TranscriptItemView: View {
             InlineApproval(text: text, date: date, pending: key.flatMap { actions.pendingApproval($0) }) { choice in
                 if let key, let approval = actions.pendingApproval(key) { actions.answerApproval(approval, choice) }
             }
-        case .parleyNote(_, let text, _):
-            ParleyNote(text: text, agent: actions.agentLabel)
+        case .parleyNote(_, let text, let label, _):
+            ParleyNote(text: text, agent: actions.agentLabel, label: label)
         case .note(_, let text):
             Text(text).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
@@ -1123,10 +1123,12 @@ private struct InlineApproval: View {
 private struct ParleyNote: View {
     let text: String
     let agent: String
+    var label: String? = nil
     @State private var open = false
 
     private var summary: String {
-        text.hasPrefix("📼 Recording ") ? "Transcript sent to \(agent) for summary" : "Parley sent \(agent) an instruction"
+        if let label, !label.isEmpty { return label }
+        return text.hasPrefix("📼 Recording ") ? "Transcript sent to \(agent) for summary" : "Parley sent \(agent) an instruction"
     }
 
     var body: some View {

@@ -808,7 +808,16 @@ final class ParleyOriginTests: XCTestCase {
         let json = ##"[{"id":1,"role":"user","content":"mine","parley_id":"umsg_1"},{"id":2,"role":"user","content":"📼 Recording \"M\" finished","parley_id":"umsg_2","origin":"parley"},{"id":3,"role":"assistant","content":"Summary.","parley_id":"msg_3"}]"##
         let items = TranscriptItem.fold(try JSONDecoder().decode([MessageRow].self, from: Data(json.utf8)))
         XCTAssertEqual(items.count, 3)
-        guard case .user = items[0], case .parleyNote(2, let text, _) = items[1], case .assistant = items[2] else { return XCTFail("\(items)") }
+        guard case .user = items[0], case .parleyNote(2, let text, _, _) = items[1], case .assistant = items[2] else { return XCTFail("\(items)") }
         XCTAssertTrue(text.hasPrefix("📼"))
+    }
+}
+
+final class HermesEventTests: XCTestCase {
+    func testAHermesEventIsANoteWithHermesLabel() throws {
+        let json = ##"[{"id":5,"role":"user","content":"[ASYNC DELEGATION BATCH COMPLETE — d1]\nDone.","origin":"hermes","display_text":"3 background tasks finished"}]"##
+        let items = TranscriptItem.fold(try JSONDecoder().decode([MessageRow].self, from: Data(json.utf8)))
+        guard case .parleyNote(5, _, let label, _) = items.first else { return XCTFail("\(items)") }
+        XCTAssertEqual(label, "3 background tasks finished")
     }
 }

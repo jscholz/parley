@@ -298,6 +298,8 @@ export interface UserBubbleSpec {
    *  "parley" = an instruction Parley itself sent the agent (the meeting
    *  hand-off). Rendered as Parley's, collapsed, not as the user's bubble. */
   origin?: string;
+  /** hermes' own label for a timeline event it wrote (origin "hermes"). */
+  displayText?: string;
   /** Stable reconcile key. message_id from the user_message envelope
    *  or parley_id from a durable row. */
   key: string;

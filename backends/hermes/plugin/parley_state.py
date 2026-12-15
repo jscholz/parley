@@ -1506,7 +1506,8 @@ def _build_chronological_items(
     """
     select_cols = (
         "SELECT m.id, m.session_id, sr.is_compaction_child, m.role, "
-        "m.content, m.tool_name, m.tool_call_id, m.tool_calls, m.timestamp "
+        "m.content, m.tool_name, m.tool_call_id, m.tool_calls, m.timestamp"
+        "__DISPLAY_COLS__ "
         "FROM messages m JOIN session_root sr ON m.session_id = sr.id"
     )
     params: list = [chat_id, source]
@@ -1553,6 +1554,7 @@ def _build_chronological_items(
             sqlite3.connect(uri, uri=True, timeout=2.0)
         ) as conn:
             conn.row_factory = sqlite3.Row
+            sql = sql.replace("__DISPLAY_COLS__", _display_cols(conn))
             rows = list(conn.execute(sql, params).fetchall())
             # Per-session compaction head-end. In the FULL fetch every
             # marker row is present, so derive the map from `rows` below.
@@ -1678,6 +1680,7 @@ def _build_chronological_items(
             item["parley_id"] = link["parley_id"]
             if link["kind"]:
                 item["kind"] = link["kind"]
+        _apply_hermes_display(item, r)
         if r["tool_name"]:
             item["tool_name"] = r["tool_name"]
         if r["tool_call_id"]:
@@ -2928,3 +2931,42 @@ def attach_origins(db, items: List[Dict[str, Any]], *, chat_id: str) -> None:
         o = by.get(str(it.get("parley_id") or ""))
         if o:
             it["origin"] = o
+
+
+# hermes' own display contract for rows it writes itself (hermes_state
+# display_kind / display_metadata; hermes_cli/cli_agent_setup_mixin.py
+# _RESUME_EVENT_KEYS): these are timeline events, shown as a short line with
+# display_metadata.display_text, not as a turn the user typed (2026-12-15:
+# "[ASYNC DELEGATION BATCH COMPLETE — …]" appeared as the user's bubble).
+HERMES_EVENT_KINDS = {
+    "async_delegation_complete": "Background task finished",
+    "process_complete": "Background process finished",
+    "model_switch": "Model changed",
+    "auto_continue": "Resumed after an interruption",
+}
+
+
+def _display_cols(conn) -> str:
+    """The display columns, when this hermes' messages table has them."""
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
+    except Exception:
+        return ""
+    return ", m.display_kind, m.display_metadata" if {"display_kind", "display_metadata"} <= cols else ""
+
+
+def _apply_hermes_display(item: Dict[str, Any], row) -> None:
+    keys = row.keys() if hasattr(row, "keys") else []
+    kind = row["display_kind"] if "display_kind" in keys else None
+    if kind not in HERMES_EVENT_KINDS:
+        return
+    text = None
+    raw = row["display_metadata"] if "display_metadata" in keys else None
+    try:
+        meta = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        text = meta.get("display_text") if isinstance(meta, dict) else None
+    except Exception:
+        text = None
+    item["origin"] = "hermes"
+    item["display_kind"] = kind
+    item["display_text"] = (text or HERMES_EVENT_KINDS[kind])[:200]

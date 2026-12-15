@@ -73,6 +73,8 @@ struct MessageRow: Codable, Identifiable, Hashable {
     var kind: String? = nil
     /// Who sent a user-role turn when it was not the user: "parley" = an instruction Parley itself sent the agent.
     var origin: String? = nil
+    /// hermes' own label for a timeline event it wrote (origin "hermes").
+    var displayText: String? = nil
 
     /// A document the agent showed, or a meeting recording: what the card in the chat opens.
     struct Artifact: Codable, Hashable {
@@ -122,6 +124,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, role, content, timestamp, toolName, attachments, truncated, artifact, kind, origin
+        case displayText = "display_text"
         case parleyID = "parley_id", toolCallID = "tool_call_id", toolCalls = "tool_calls"
     }
 
@@ -146,6 +149,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
         artifact = try? c.decode(Artifact.self, forKey: .artifact)
         kind = try? c.decode(String.self, forKey: .kind)
         origin = try? c.decode(String.self, forKey: .origin)
+        displayText = try? c.decode(String.self, forKey: .displayText)
         // From the server: [{id, function: {name, arguments}}]. From our own cache: [{id, name, arguments}].
         struct Wire: Decodable {
             struct Function: Decodable { let name: String?; let arguments: String? }
@@ -262,12 +266,12 @@ enum TranscriptItem: Identifiable, Hashable {
     /// The agent asked permission to run a command; answered from the card while it is still waiting.
     case approval(id: Int, key: String?, text: String, date: Date?)
     /// A turn Parley itself sent the agent (the meeting hand-off): a collapsed line, not the user's bubble.
-    case parleyNote(id: Int, text: String, date: Date?)
+    case parleyNote(id: Int, text: String, label: String?, date: Date?)
 
     var id: Int {
         switch self {
         case .user(let m), .assistant(let m): return m.id
-        case .tools(let id, _), .working(let id), .artifact(let id, _, _, _), .note(let id, _), .approval(let id, _, _, _), .parleyNote(let id, _, _): return id
+        case .tools(let id, _), .working(let id), .artifact(let id, _, _, _), .note(let id, _), .approval(let id, _, _, _), .parleyNote(let id, _, _, _): return id
         }
     }
 
@@ -301,9 +305,10 @@ enum TranscriptItem: Identifiable, Hashable {
                 run.append(ToolStep(id: row.id, name: row.toolName ?? "tool", arguments: row.toolCallID.flatMap { arguments[$0] },
                                     result: row.content.isEmpty ? nil : row.content, truncated: row.truncated))
             case "user":
-                if row.origin == "parley" {
+                // Not the user's words: Parley's own instruction to the agent, or a timeline event hermes wrote.
+                if row.origin == "parley" || row.origin == "hermes" {
                     flush()
-                    out.append(.parleyNote(id: row.id, text: row.content, date: row.date))
+                    out.append(.parleyNote(id: row.id, text: row.content, label: row.displayText, date: row.date))
                     continue
                 }
                 flush()
