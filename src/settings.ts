@@ -1736,6 +1736,9 @@ export function hydrate(handlers: {
     runSearch();
   };
   searchInput?.addEventListener('input', runSearch);
+  // Integrations / system-check rows are rebuilt on every load (open, Test,
+  // a finished flow): keep an active query applied to the fresh rows.
+  window.addEventListener('health-checks-loaded', runSearch);
   // Esc in a non-empty search clears it instead of closing the panel.
   searchInput?.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key === 'Escape' && searchInput.value) { e.stopPropagation(); clearSearch(); }

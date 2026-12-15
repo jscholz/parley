@@ -49,51 +49,99 @@ async function runCheck(c: HealthCheck, card: HTMLElement, btn: HTMLButtonElemen
   }
 }
 
-function appendReport(card: HTMLElement, c: HealthCheck, open: boolean) {
-  const det = document.createElement('details');
-  det.className = 'health-report';
-  det.open = open;
-  const sum = document.createElement('summary');
-  sum.textContent = 'report';
-  det.appendChild(sum);
-  const pre = el('div', 'health-report-body');
+/* ── Row anatomy (2026-12-15, "Claude-style" pass) ───────────────────────
+ * One compact row per item, a hairline between rows:
+ *
+ *   ● name  Kind                                  [Reconnect] [Test] [Docs]
+ *     connected · account · tested 2h ago   Report ⌄  Setup ⌄
+ *     ┌ report / setup open BELOW the row, aligned with the name ┐
+ *
+ * The status is a coloured dot (its word stays in the DOM for assistive
+ * tech and the smokes, [data-role="status"]). The report and setup notes
+ * are inline toggles on the meta line, not rows of their own. A row is
+ * re-rendered in place after Test / Run now; a panel the user opened stays
+ * open across that. */
+let panelSeq = 0;
+
+function statusDot(c: HealthCheck): HTMLElement {
+  const tone = worstTone(c.worst);
+  const word = c.worst.toLowerCase();
+  const dot = el('span', `status-dot status-dot-${tone}`);
+  dot.dataset.role = 'status';
+  dot.title = word;
+  dot.appendChild(el('span', 'visually-hidden', word));
+  return dot;
+}
+
+/** A text toggle on the meta line ("Report ⌄") that shows `panel` below
+ *  the row. aria-expanded carries the state; the panel is [hidden]. */
+function panelToggle(label: string, role: string, panel: HTMLElement, open: boolean): HTMLButtonElement {
+  const btn = el('button', 'status-toggle');
+  btn.type = 'button';
+  btn.dataset.role = role;
+  panel.id = `status-panel-${++panelSeq}`;
+  btn.setAttribute('aria-controls', panel.id);
+  btn.append(document.createTextNode(label), el('span', 'status-toggle-chev'));
+  const set = (on: boolean) => { btn.setAttribute('aria-expanded', String(on)); panel.hidden = !on; panel.classList.toggle('open', on); };
+  set(open);
+  btn.onclick = () => set(btn.getAttribute('aria-expanded') !== 'true');
+  return btn;
+}
+
+/** Whether the row's panel of this kind was open before a re-render. */
+function wasOpen(card: HTMLElement, role: string): boolean | undefined {
+  const b = card.querySelector<HTMLElement>(`[data-role="${role}"]`);
+  return b ? b.getAttribute('aria-expanded') === 'true' : undefined;
+}
+
+function reportPanel(c: HealthCheck): HTMLElement {
+  const panel = el('div', 'health-report status-panel');
+  const body = el('div', 'health-report-body');
   for (const line of reportLines(c.report)) {
-    pre.appendChild(el('div', `health-line health-line-${line.kind}`, line.text));
+    body.appendChild(el('div', `health-line health-line-${line.kind}`, line.text));
   }
-  det.appendChild(pre);
-  card.appendChild(det);
+  panel.appendChild(body);
+  return panel;
+}
+
+/** Build the shared skeleton and return its slots. */
+function rowSkeleton(card: HTMLElement, c: HealthCheck) {
+  card.innerHTML = '';
+  card.dataset.healthCheck = c.id;
+  card.dataset.worst = c.worst;
+  card.dataset.tone = worstTone(c.worst);
+  const main = el('div', 'status-row-main row-text');
+  const title = el('div', 'status-row-title cron-job-head');
+  title.appendChild(el('span', 'status-row-name cron-job-title', c.name));
+  const sub = el('div', 'status-row-sub');
+  main.append(title, sub);
+  const controls = el('div', 'cron-job-controls status-row-actions');
+  card.append(statusDot(c), main, controls);
+  return { main, title, sub, controls };
 }
 
 function renderIntegrationCard(c: HealthCheck, card: HTMLElement, notice?: string) {
   const integ = c.integration!;
-  card.innerHTML = '';
-  card.dataset.healthCheck = c.id;
-  card.dataset.worst = c.worst;
+  const reportWasOpen = wasOpen(card, 'report-toggle');
+  const setupWasOpen = wasOpen(card, 'setup-toggle');
+  const { main, title, sub, controls } = rowSkeleton(card, c);
   card.dataset.kind = integ.kind;
   card.dataset.connected = connectedText(c);
-  const head = el('div', 'cron-job-head');
-  const title = el('div', 'cron-job-title');
   const tag = el('span', `int-kind int-kind-${integ.kind}`, kindLabel(integ.kind));
   tag.dataset.role = 'kind';
-  title.append(tag, document.createTextNode(c.name));
-  head.appendChild(title);
-  const pill = el('span', `cron-pill cron-pill-${worstTone(c.worst)}`, c.worst.toLowerCase());
-  pill.dataset.role = 'status';
-  head.appendChild(pill);
-  card.appendChild(head);
+  title.appendChild(tag);
 
   const bits: string[] = [connectedText(c)];
   if (integ.account) bits.push(integ.account);
   // No probe exists for this kind (status is read from configuration):
   // say so instead of offering a greyed-out Test (field 2026-10-26).
   bits.push(c.last_run_at ? `tested ${agoText(c.last_run_at)}` : (c.can_run ? 'not tested yet' : 'status from configuration'));
-  const meta = el('div', 'cron-job-meta', bits.join(' · '));
+  const meta = el('span', 'cron-job-meta', bits.join(' · '));
   meta.dataset.role = 'meta';
-  card.appendChild(meta);
-  if (integ.description) card.appendChild(el('div', 'hint int-desc', integ.description));
+  sub.appendChild(meta);
+  if (integ.description) main.appendChild(el('div', 'hint int-desc', integ.description));
 
-  const controls = el('div', 'cron-job-controls');
-  // Agent-declared actions first (Connect / Reconnect …), then Test.
+  // Agent-declared actions first (Connect / Reconnect …), then Test, Docs.
   for (const a of integ.actions || []) {
     const btn = el('button', 'cron-btn' + (a.danger ? ' cron-btn-danger' : ' cron-btn-primary'), a.label);
     btn.type = 'button'; btn.dataset.role = 'action'; btn.dataset.action = a.id; btn.dataset.flow = a.flow;
@@ -112,21 +160,20 @@ function renderIntegrationCard(c: HealthCheck, card: HTMLElement, notice?: strin
     a.href = integ.docs_url; a.target = '_blank'; a.rel = 'noopener'; a.dataset.role = 'docs';
     controls.appendChild(a);
   }
-  card.appendChild(controls);
 
+  const toggles = el('span', 'status-row-toggles');
+  sub.appendChild(toggles);
   if (integ.setup_markdown) {
-    const det = document.createElement('details');
-    det.className = 'health-report int-setup';
-    det.open = integ.connected === false;
-    const sum = document.createElement('summary');
-    sum.textContent = 'setup';
-    det.appendChild(sum);
+    const setup = el('div', 'int-setup status-panel');
     const body = el('div', 'int-setup-body');
     body.innerHTML = miniMarkdown(integ.setup_markdown);
-    det.appendChild(body);
-    card.appendChild(det);
+    setup.appendChild(body);
+    toggles.appendChild(panelToggle('Setup', 'setup-toggle', setup, setupWasOpen ?? integ.connected === false));
+    card.appendChild(setup);
   }
-  appendReport(card, c, c.worst === 'FAIL' || c.worst === 'CRASHED');
+  const report = reportPanel(c);
+  toggles.appendChild(panelToggle('Report', 'report-toggle', report, reportWasOpen ?? (c.worst === 'FAIL' || c.worst === 'CRASHED')));
+  card.appendChild(report);
   if (notice) card.appendChild(el('div', 'hint cron-job-notice', notice));
 }
 
@@ -249,30 +296,26 @@ function wireAdd(group: HTMLElement) {
 }
 
 function renderSystemCard(c: HealthCheck, card: HTMLElement, notice?: string) {
-  card.innerHTML = '';
-  card.dataset.healthCheck = c.id;
-  card.dataset.worst = c.worst;
-  const head = el('div', 'cron-job-head');
-  head.appendChild(el('div', 'cron-job-title', c.name));
-  const pill = el('span', `cron-pill cron-pill-${worstTone(c.worst)}`, c.worst.toLowerCase());
-  pill.dataset.role = 'status';
-  head.appendChild(pill);
-  card.appendChild(head);
-
+  const reportWasOpen = wasOpen(card, 'report-toggle');
+  const { sub, controls } = rowSkeleton(card, c);
   const stale = isStale(c.last_run_at);
-  const meta = el('div', 'cron-job-meta',
-    `last run ${agoText(c.last_run_at)} · ${c.counts.fail} fail · ${c.counts.warn} warn · ${c.counts.ok} ok${stale ? ' · STALE — the daily run may not be firing' : ''}`);
-  if (stale) meta.classList.add('cron-job-error');
-  card.appendChild(meta);
+  const meta = el('span', 'cron-job-meta',
+    `last run ${agoText(c.last_run_at)} · ${c.counts.fail} fail · ${c.counts.warn} warn · ${c.counts.ok} ok`);
+  meta.dataset.role = 'meta';
+  if (stale) meta.appendChild(el('span', 'status-row-alert', ' · STALE — the daily run may not be firing'));
+  sub.appendChild(meta);
 
-  const controls = el('div', 'cron-job-controls');
   const run = el('button', 'cron-btn cron-btn-primary', 'Run now');
   run.type = 'button'; run.dataset.role = 'run'; run.disabled = !c.can_run;
   run.title = c.can_run ? 'Re-run this check now (takes up to a few minutes)' : 'Read-only here';
   run.onclick = () => { void runCheck(c, card, run, 'Running…'); };
   controls.appendChild(run);
-  card.appendChild(controls);
-  appendReport(card, c, c.worst !== 'OK');
+
+  const report = reportPanel(c);
+  const toggles = el('span', 'status-row-toggles');
+  toggles.appendChild(panelToggle('Report', 'report-toggle', report, reportWasOpen ?? c.worst !== 'OK'));
+  sub.appendChild(toggles);
+  card.appendChild(report);
   if (notice) card.appendChild(el('div', 'hint cron-job-notice', notice));
 }
 
@@ -318,7 +361,7 @@ export async function load() {
   } else {
     hidePlaceholder(intGroup);
     for (const c of [...integrations].sort(attentionOrder)) {
-      const card = el('div', 'cron-job health-check integration-card');
+      const card = el('div', 'status-row health-check integration-card');
       renderCard(c, card);
       intHost.appendChild(card);
     }
@@ -335,7 +378,7 @@ export async function load() {
   } else {
     hidePlaceholder(sysGroup);
     for (const c of system) {
-      const card = el('div', 'cron-job health-check');
+      const card = el('div', 'status-row health-check');
       renderCard(c, card);
       sysHost.appendChild(card);
     }
