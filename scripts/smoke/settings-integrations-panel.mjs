@@ -1,8 +1,10 @@
 // Settings › Integrations (2026-10-26, docs/INTEGRATIONS_PANE_PLAN.md phase 1):
 // ONE status surface. Items from /v1/health that carry `integration`
-// metadata render as integration cards (kind tag, connected text, Test,
+// metadata render as integration rows (kind label, connected text, Test,
 // docs link, setup instructions), the rest as system checks — under one
-// nav button, no second health section.
+// nav button, no second health section. Since 2026-12-15 each item is ONE
+// compact row: a status dot, and the report / setup as inline toggles on
+// the meta line that open a panel below the row.
 import { waitForReady, openSettingsSection, assert } from './lib.mjs';
 
 export const NAME = 'settings-integrations-panel';
@@ -72,6 +74,38 @@ export default async function run({ page, log, mock }) {
   const after = await page.$eval('#integrations-host .integration-card[data-health-check="int-mcp-notion"] [data-role="meta"]', (e) => e.textContent);
   assert(/tested just now/.test(after), `meta after test: ${after}`);
   log('Test posts /run and re-renders ✓');
+
+  // Report is an inline toggle on the meta line, not a row of its own:
+  // closed for a healthy item, opens below the row, and stays open across
+  // a re-render (Test).
+  const notion = '#integrations-host .integration-card[data-health-check="int-mcp-notion"]';
+  const rep = () => page.$eval(notion, (e) => {
+    const t = e.querySelector('[data-role="report-toggle"]');
+    const panel = t && document.getElementById(t.getAttribute('aria-controls'));
+    return { inMeta: !!t?.closest('.status-row-sub'), expanded: t?.getAttribute('aria-expanded'), panelHidden: panel?.hidden, panelInRow: panel?.parentElement === e, label: t?.textContent };
+  });
+  let r = await rep();
+  assert(r.inMeta && r.label === 'Report' && r.expanded === 'false' && r.panelHidden === true && r.panelInRow, `report toggle, closed: ${JSON.stringify(r)}`);
+  await page.click(`${notion} [data-role="report-toggle"]`);
+  r = await rep();
+  assert(r.expanded === 'true' && r.panelHidden === false, `report opens: ${JSON.stringify(r)}`);
+  await page.click(`${notion} [data-role="run"]`);
+  await page.waitForFunction((sel) => /tested just now/.test(document.querySelector(`${sel} [data-role="meta"]`)?.textContent || '') && !document.querySelector(sel)?.classList.contains('cron-job-busy'), notion, { timeout: 5_000, polling: 100 });
+  r = await rep();
+  assert(r.expanded === 'true' && r.panelHidden === false, `report stays open across Test: ${JSON.stringify(r)}`);
+  const setup = await page.$eval('#integrations-host .integration-card[data-health-check="int-custom-linkedin-harness"]', (e) => ({
+    toggle: e.querySelector('[data-role="setup-toggle"]')?.getAttribute('aria-expanded'), hidden: e.querySelector('.int-setup')?.hidden,
+  }));
+  assert(setup.toggle === 'false' && setup.hidden === true, `setup toggle (connection unknown → closed): ${JSON.stringify(setup)}`);
+  log('report / setup are inline toggles that open below the row ✓');
+
+  // Settings search finds an item by name and hides the other rows.
+  await page.fill('#settings-search', 'linkedin');
+  await page.waitForFunction(() => document.querySelectorAll('#integrations-host .status-row:not(.search-miss)').length === 1, null, { timeout: 3_000, polling: 100 });
+  const hit = await page.$eval('#integrations-host .status-row:not(.search-miss)', (e) => e.dataset.healthCheck);
+  assert(hit === 'int-custom-linkedin-harness', `search hit: ${hit}`);
+  await page.fill('#settings-search', '');
+  log('settings search finds an integration by name ✓');
 
   // The old `health` deep link still lands here (alias).
   await page.evaluate(() => document.getElementById('settings-close')?.click());
