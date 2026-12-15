@@ -762,7 +762,7 @@ private struct ComposerBar: View {
     @State private var showPhotos = false
     @State private var showFiles = false
     @State private var showCamera = false
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSend: Bool { !trimmed.isEmpty || !files.isEmpty || !quotes.isEmpty }
@@ -828,15 +828,13 @@ private struct ComposerBar: View {
                         BareIcon(symbol: "plus")
                     }
                     .accessibilityLabel("Attach")
-                    TextField(placeholder, text: $draft.text, axis: .vertical)
-                        .font(Theme.Fonts.body)
-                        .lineLimit(1...8)
-                        .focused($focused)
-                        .padding(.horizontal, Theme.Space.xs)
-                        .padding(.vertical, 13)
-                        .onChange(of: focused) { _, isFocused in
-                            if isFocused { StallWatch.shared.mark("composer focused, keyboard coming up") }
-                        }
+                    // A native text view rather than SwiftUI's text field, so that pasting an image or a file works
+                    // (it becomes an attachment), as in Claude, WhatsApp and the web composer.
+                    ComposerTextView(text: $draft.text, focused: $focused, placeholder: placeholder) { pasted in
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        files.append(contentsOf: pasted)
+                    }
+                    .padding(.horizontal, Theme.Space.xs)
                     if trimmed.isEmpty {
                         if draft.canRestore {
                             // Undo for the clear button: brings the cleared text back, however long ago.
