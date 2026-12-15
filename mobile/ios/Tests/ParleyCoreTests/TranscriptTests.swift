@@ -779,7 +779,7 @@ final class ComposerMarkdownTests: XCTestCase {
     func testListsContinueCountAndEnd() {
         XCTAssertEqual(ComposerMarkdown.continueList(old: "intro\n- one", new: "intro\n- one\n"), "intro\n- one\n- ")
         XCTAssertEqual(ComposerMarkdown.continueList(old: "  9. ninth", new: "  9. ninth\n"), "  9. ninth\n  10. ")
-        XCTAssertNil(ComposerMarkdown.continueList(old: "> said", new: "> said\n"), "quotes are blocks above the text box; they do not continue")
+        XCTAssertNil(ComposerMarkdown.continueList(old: "> said", new: "> said\n"), "a quote line does not continue: the next line is the reply")
         XCTAssertEqual(ComposerMarkdown.continueList(old: "a\n- one\n- ", new: "a\n- one\n- \n"), "a\n- one\n", "an empty item ends the list")
         XCTAssertNil(ComposerMarkdown.continueList(old: "plain", new: "plain\n"))
         XCTAssertNil(ComposerMarkdown.continueList(old: "- one", new: "- onex"), "not a newline")
@@ -889,5 +889,26 @@ final class SettingsPayloadTests: XCTestCase {
         let list = try JSONDecoder().decode(JobList.self, from: Data(jobs.utf8))
         XCTAssertEqual(list.options?.deliver?.first?.value, "origin")
         XCTAssertEqual(list.defaultModel, "m")
+    }
+}
+
+final class InlineQuoteTests: XCTestCase {
+    /// 2026-12-15: quotes go back inline, where the caret is, so quote / reply / quote / reply keeps its order.
+    func testQuotesInterleaveWithReplies() {
+        var r = ComposerMarkdown.insertQuote("first point", into: "", at: 0)
+        XCTAssertEqual(r.text, "> first point\n\n")
+        XCTAssertEqual(r.caret, ("> first point\n\n" as NSString).length)
+        var text = r.text + "my reply"
+        r = ComposerMarkdown.insertQuote("second\npoint", into: text, at: (text as NSString).length)
+        XCTAssertEqual(r.text, "> first point\n\nmy reply\n\n> second\n> point\n\n")
+        text = r.text + "another reply"
+        XCTAssertEqual(text, "> first point\n\nmy reply\n\n> second\n> point\n\nanother reply")
+    }
+
+    func testQuoteInsertedMidTextKeepsWhatFollows() {
+        let text = "intro\nmore text"
+        let r = ComposerMarkdown.insertQuote("q", into: text, at: 5)   // after "intro", before "\nmore"
+        XCTAssertEqual(r.text, "intro\n\n> q\n\nmore text")
+        XCTAssertEqual((r.text as NSString).substring(from: r.caret), "more text")
     }
 }
