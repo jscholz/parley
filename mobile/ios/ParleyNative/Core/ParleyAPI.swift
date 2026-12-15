@@ -203,6 +203,113 @@ struct ParleyAPI {
         try JSONDecoder().decode(Job.self, from: try await call("POST", "jobs/\(id)/run", json: [:], timeout: 30))
     }
 
+    /// The jobs plus the choices their pickers offer.
+    func jobList() async throws -> JobList {
+        try JSONDecoder().decode(JobList.self, from: try await call("GET", "jobs"))
+    }
+
+    /// Change a job: any of enabled, deliver, model. Returns the job as it now is.
+    func updateJob(_ id: String, _ change: [String: Any]) async throws -> Job {
+        try JSONDecoder().decode(Job.self, from: try await call("POST", "jobs/\(pathPart(id))", json: change))
+    }
+
+    func deleteJob(_ id: String) async throws {
+        _ = try await call("DELETE", "jobs/\(pathPart(id))")
+    }
+
+    func jobRuns(_ id: String, limit: Int = 20) async throws -> [JobRun] {
+        struct List: Decodable { let data: [JobRun] }
+        return try JSONDecoder().decode(List.self, from: try await call("GET", "jobs/\(pathPart(id))/runs", query: [URLQueryItem(name: "limit", value: String(limit))])).data
+    }
+
+    // MARK: Agent files (memory, skills)
+
+    /// The agent's memory files, or nil when it has none.
+    func memoryFiles() async throws -> [AgentFile]? {
+        let (data, status) = await raw("GET", "memory")
+        if status == 404 { return nil }
+        guard (200..<300).contains(status) else { throw APIError.badStatus(status) }
+        struct List: Decodable { let data: [AgentFile] }
+        return try JSONDecoder().decode(List.self, from: data).data
+    }
+
+    /// One memory file (kind "memory", by id) or a skill's SKILL.md (kind "skill", by name), with its content and hash.
+    func agentFile(kind: String, id: String) async throws -> AgentFile {
+        let data = kind == "memory" ? try await call("GET", "memory/\(pathPart(id))")
+                                    : try await call("GET", "skills/file", query: [URLQueryItem(name: "name", value: id)])
+        return try JSONDecoder().decode(AgentFile.self, from: data)
+    }
+
+    enum SaveFileError: Error { case changedMeanwhile, readOnly, failed(Int) }
+
+    /// Save a file over the version with `baseHash`. Refused (changedMeanwhile) when it changed since.
+    func saveAgentFile(kind: String, id: String, content: String, baseHash: String) async throws -> AgentFile {
+        let path = kind == "memory" ? "memory/\(pathPart(id))" : "skills/file"
+        let query = kind == "memory" ? [] : [URLQueryItem(name: "name", value: id)]
+        let (data, status) = await raw("PUT", path, query: query, json: ["content": content, "base_hash": baseHash], timeout: 30)
+        switch status {
+        case 200..<300: return try JSONDecoder().decode(AgentFile.self, from: data)
+        case 409: throw SaveFileError.changedMeanwhile
+        case 403: throw SaveFileError.readOnly
+        default: throw SaveFileError.failed(status)
+        }
+    }
+
+    // MARK: Storage
+
+    func setStoragePolicy(_ policy: StorageReport.Policy) async throws {
+        _ = try await call("POST", "storage/policy", json: [
+            "captureAudioTtlDays": policy.captureAudioTtlDays, "uploadsTtlDays": policy.uploadsTtlDays,
+            "maxTotalMb": policy.maxTotalMb, "autoSweep": policy.autoSweep,
+        ])
+    }
+
+    /// Run the cleanup now under the current policy. Returns the bytes freed.
+    func sweepStorage() async throws -> Double {
+        let object = try JSONSerialization.jsonObject(with: try await call("POST", "storage/sweep", json: [:], timeout: 120)) as? [String: Any]
+        return ((object?["result"] as? [String: Any])?["bytesFreed"] as? Double) ?? 0
+    }
+
+    /// Delete one category's files older than `days` (0 = all). Returns the bytes freed.
+    func purgeStorage(category: String, olderThanDays days: Int) async throws -> Double {
+        let object = try JSONSerialization.jsonObject(with: try await call("POST", "storage/purge", json: ["category": category, "olderThanDays": days], timeout: 120)) as? [String: Any]
+        return ((object?["result"] as? [String: Any])?["bytesFreed"] as? Double) ?? 0
+    }
+
+    // MARK: Integrations catalog
+
+    func healthCatalog() async throws -> [CatalogEntry]? {
+        let (data, status) = await raw("GET", "health/catalog")
+        if status == 404 { return nil }
+        guard (200..<300).contains(status) else { throw APIError.badStatus(status) }
+        struct List: Decodable { let data: [CatalogEntry] }
+        return try JSONDecoder().decode(List.self, from: data).data
+    }
+
+    func addFromCatalog(_ provider: String, env: [String: String]) async throws -> HealthFlow {
+        try JSONDecoder().decode(HealthFlow.self, from: try await call("POST", "health/catalog/\(pathPart(provider))/add",
+                                                                    json: ["env": env, "origin": origin], timeout: 120))
+    }
+
+    var origin: String { "\(base.scheme ?? "https")://\(base.host ?? "")" + (base.port.map { ":\($0)" } ?? "") }
+
+    // MARK: Push diagnostics
+
+    /// The last push decisions (sent / held back and why), newest first, one line each.
+    func pushDecisions(limit: Int = 10) async throws -> [String] {
+        let object = try JSONSerialization.jsonObject(with: try await call("GET", "notifications/diagnostics", query: [URLQueryItem(name: "limit", value: String(limit))])) as? [String: Any]
+        let rows = (object?["decisions"] as? [[String: Any]] ?? []).reversed()
+        return rows.map { d in
+            let ts = d["ts"] as? Double ?? 0
+            let when = Date(timeIntervalSince1970: ts > 1e12 ? ts / 1000 : ts).formatted(date: .omitted, time: .standard)
+            let chat = String((d["chat_id"] as? String ?? "-").suffix(12))
+            let outcome = d["decision"] as? String == "dispatch"
+                ? "delivered \(d["delivered"] as? Int ?? 0)" + ((d["failed"] as? Int ?? 0) > 0 ? ", failed \(d["failed"] as? Int ?? 0)" : "")
+                : "held back: \(d["decision"] as? String ?? "?")"
+            return "\(when) · \(d["envelope_type"] as? String ?? "?") · \(chat) · \(outcome)" + (d["urgent"] as? Bool == true ? " · urgent" : "")
+        }
+    }
+
     func usage(days: Int) async throws -> UsageReport {
         try JSONDecoder().decode(UsageReport.self, from: try await call("GET", "usage", query: [URLQueryItem(name: "days", value: String(days))]))
     }
@@ -235,7 +342,6 @@ struct ParleyAPI {
 
     /// Start one of an integration's actions (connect, remove…). `origin` is where a sign-in comes back to.
     func healthAction(_ id: String, _ action: String) async throws -> HealthFlow {
-        let origin = "\(base.scheme ?? "https")://\(base.host ?? "")" + (base.port.map { ":\($0)" } ?? "")
         return try JSONDecoder().decode(HealthFlow.self, from: try await call("POST", "health/\(pathPart(id))/actions/\(pathPart(action))",
                                                                            json: ["origin": origin], timeout: 60))
     }

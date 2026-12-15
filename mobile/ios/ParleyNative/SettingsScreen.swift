@@ -54,6 +54,13 @@ final class SettingsModel {
         await vocabulary
     }
 
+    /// Mark every chat read (the per-chat read pointer is the one unread truth, so this clears the badge everywhere).
+    func markAllRead() async -> String {
+        guard let chats = try? await api.unreadChats() else { return "Couldn't reach the server." }
+        for chat in chats { await api.markSeen(chat: chat.chatID) }
+        return chats.isEmpty ? "Nothing was unread." : "Marked \(chats.count) chat\(chats.count == 1 ? "" : "s") read."
+    }
+
     /// Put a freshly run check or integration in place of the old one.
     func replace(_ item: HealthItem) {
         if let i = health.firstIndex(where: { $0.id == item.id }) { health[i] = item }
@@ -196,12 +203,11 @@ struct SettingsScreen: View {
                     SettingsLabel("Notifications", icon: "bell", value: PushRouter.shared.status)
                 }
                 NavigationLink { DisplaySettings() } label: { SettingsLabel("Display", icon: "textformat.size") }
-                NavigationLink { VoiceSettings(model: model) } label: { SettingsLabel("Voice", icon: "waveform") }
+            }
+            Section {
                 NavigationLink { AgentSettings(model: model) } label: {
                     SettingsLabel("Agent", icon: "brain", value: model.row("model")?.optionLabel)
                 }
-            }
-            Section {
                 NavigationLink { IntegrationsSettings(model: model) } label: {
                     let failing = model.health.filter { $0.worst != "OK" }.count
                     SettingsLabel("Integrations", icon: "puzzlepiece.extension",
@@ -211,17 +217,24 @@ struct SettingsScreen: View {
                     SettingsLabel("Storage", icon: "internaldrive", value: model.storage.map { Format.bytes($0.totalBytes) })
                 }
             }
+            Section {
+                NavigationLink { VoiceSettings(model: model) } label: { SettingsLabel("Voice", icon: "waveform") }
+                if advanced {
+                    NavigationLink { MeetingsSettings() } label: { SettingsLabel("Meetings", icon: "person.2") }
+                }
+            }
             if advanced {
                 Section {
                     if offers("jobs") { NavigationLink { TasksScreen(api: api) } label: { SettingsLabel("Tasks", icon: "clock.arrow.2.circlepath") } }
                     if offers("usage") { NavigationLink { UsageScreen(api: api) } label: { SettingsLabel("Usage", icon: "chart.bar") } }
-                    if offers("skills") { NavigationLink { SkillsScreen(api: api) } label: { SettingsLabel("Skills", icon: "square.stack.3d.up") } }
+                    if offers("skills") { NavigationLink { SkillsScreen(api: api) } label: { SettingsLabel("Skills", icon: "bolt") } }
+                    NavigationLink { MemoryFilesScreen(api: api) } label: { SettingsLabel("Memory files", icon: "doc.text") }
                 }
             }
             Section {
                 Toggle(isOn: $advanced) { SettingsLabel("Advanced settings", icon: "slider.horizontal.3") }
             } footer: {
-                Text("Shows every setting, as the web app's Advanced mode does: push categories, quiet hours, voice and send-word tuning, memory, tasks, usage and skills. On this phone only.")
+                Text("Shows every setting, as the web app's Advanced mode does: Meetings, Tasks, Usage, Skills and Memory files, plus the advanced rows inside each section. On this phone only. Hotkeys and window layout are desktop-only and stay in the web app.")
             }
         }
         .settingsListStyle()
@@ -313,6 +326,9 @@ private struct NotificationsSettings: View {
     @AppStorage(AdvancedSettings.key) private var advanced = false
     @State private var testResult: String?
     @State private var testing = false
+    @State private var chime = 0.85
+    @State private var marking = false
+    @State private var markResult: String?
 
     private static let kinds: [(id: String, title: String, hint: String)] = [
         ("agent_reply", "Agent replies", "A reply lands in a chat you are not looking at"),
@@ -343,12 +359,28 @@ private struct NotificationsSettings: View {
                 } header: { Text("Categories") } footer: { Text("Which events send a push. Shared with the web app.") }
                 quietHours
                 Section {
+                    VStack(alignment: .leading) {
+                        HStack { Text("Chime volume"); Spacer(); Text("\(Int(chime * 100))%").foregroundStyle(Theme.Colors.textSecondary).monospacedDigit() }
+                        Slider(value: $chime, in: 0...1, step: 0.05) { editing in if !editing { model.setPref("audioFeedbackVolume", chime) } }
+                    }
+                } footer: { Text("Loudness of Parley's audio cues in the web app.") }
+                Section {
+                    Button(marking ? "Marking…" : "Mark all read") {
+                        marking = true
+                        Task { markResult = await model.markAllRead(); marking = false }
+                    }
+                    .disabled(marking)
+                } header: { Text("App-icon badge") } footer: { Text(markResult ?? "Clears the unread count across all chats, on every device.") }
+                Section {
                     Button(testing ? "Sending…" : "Send test push") {
                         testing = true
                         Task { testResult = await model.api.testPush(); testing = false }
                     }
                     .disabled(testing)
                 } footer: { Text(testResult ?? "Delivers to every registered device.") }
+                Section {
+                    NavigationLink { PushDecisionsScreen(api: model.api) } label: { Text("Recent push decisions") }
+                } footer: { Text("Why the last pushes were sent or held back.") }
                 let filters = model.rows(category: "Notifications")
                 if !filters.isEmpty {
                     Section("Message filters") { ForEach(filters) { SettingRow(def: $0, save: model.save) } }
@@ -357,6 +389,7 @@ private struct NotificationsSettings: View {
         }
         .settingsListStyle()
         .navigationTitle("Notifications")
+        .onAppear { chime = model.number("audioFeedbackVolume", 0.85) }
     }
 
     @ViewBuilder private var quietHours: some View {
@@ -570,6 +603,7 @@ private struct AgentSettings: View {
 
 private struct IntegrationsSettings: View {
     let model: SettingsModel
+    @AppStorage(AdvancedSettings.key) private var advanced = false
 
     private var system: [HealthItem] { model.health.filter { $0.integration == nil } }
     private var integrations: [HealthItem] { model.health.filter { $0.integration != nil } }
@@ -586,6 +620,13 @@ private struct IntegrationsSettings: View {
             }
             if !integrations.isEmpty {
                 Section("Integrations") { ForEach(integrations) { row($0) } }
+            }
+            if advanced {
+                Section {
+                    NavigationLink { CatalogScreen(model: model) } label: { Label("Add integration", systemImage: "plus") }
+                } footer: {
+                    Text("For something you built yourself (a scraper, a local service), ask the agent to register it; it then shows up here with a Test button.")
+                }
             }
         }
         .settingsListStyle()
@@ -835,36 +876,176 @@ private struct HealthDetail: View {
 
 private struct StorageSettings: View {
     let model: SettingsModel
+    @State private var policy: StorageReport.Policy?
+    @State private var busy: String?
+    @State private var outcome: String?
+    @State private var purging: (key: String, name: String)?
+    @State private var purgeDays = "90"
+    @State private var confirmPurge = false
+
+    private static let labels: [(key: String, name: String, hint: String, sweepable: Bool)] = [
+        ("capture_audio", "Meeting audio", "Raw recordings. The transcript stays when these go.", true),
+        ("capture_text", "Meeting transcripts", "Transcripts and manifests. Never swept.", false),
+        ("uploads", "Attachments", "Files you sent in chats.", true),
+        ("logs", "Logs", "Diagnostics.", false),
+        ("other", "Everything else", "Settings, pins, docs, indexes.", false),
+    ]
 
     var body: some View {
         List {
             if let storage = model.storage {
                 Section {
-                    LabeledContent("Meeting audio", value: Format.bytes(storage.categories["capture_audio"]?.bytes ?? 0))
-                    LabeledContent("Transcripts", value: Format.bytes(storage.categories["capture_text"]?.bytes ?? 0))
-                    LabeledContent("Uploads", value: Format.bytes(storage.categories["uploads"]?.bytes ?? 0))
                     LabeledContent("Total", value: Format.bytes(storage.totalBytes))
-                    if let free = storage.disk?.free { LabeledContent("Free on the server", value: Format.bytes(free)) }
-                } footer: { Text("Parley's own data folder on the server.") }
-            } else {
-                Section { HStack { ProgressView(); Text("Measuring…").foregroundStyle(Theme.Colors.textSecondary) } }
-            }
-            let backups = model.health.flatMap { $0.checks(prefix: "backup_") }
-            if !backups.isEmpty {
-                Section("Backups") {
-                    ForEach(backups, id: \.self) { check in
-                        HStack(alignment: .top) {
-                            Circle().fill(check.status == "OK" ? Theme.Colors.accent : check.status == "FAIL" ? Theme.Colors.danger : Color.orange)
-                                .frame(width: 8, height: 8).padding(.top, 6)
-                            Text(check.detail).font(Theme.Fonts.small)
+                    if let free = storage.disk?.free, let size = storage.disk?.size, size > 0 {
+                        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                            LabeledContent("Disk", value: "\(Format.bytes(free)) free of \(Format.bytes(size))")
+                            ProgressView(value: (size - free) / size).tint(Theme.Colors.accent)
+                        }
+                    }
+                } footer: { Text(dueText(storage)) }
+                Section("What's stored") {
+                    ForEach(Self.labels, id: \.key) { label in
+                        let c = storage.categories[label.key]
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(label.name)
+                                Spacer()
+                                Text(Format.bytes(c?.bytes ?? 0)).foregroundStyle(Theme.Colors.textSecondary).monospacedDigit()
+                            }
+                            Text(label.hint + (c.flatMap(\.oldest).map { " Oldest " + Date(timeIntervalSince1970: $0 / 1000).formatted(.relative(presentation: .named)) + "." } ?? ""))
+                                .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                        }
+                        .swipeActions {
+                            if label.sweepable, (c?.bytes ?? 0) > 0 {
+                                Button("Purge…", role: .destructive) { purging = (label.key, label.name); purgeDays = "90" }
+                            }
                         }
                     }
                 }
+                if policy != nil { policySection }
+                Section {
+                    Button(busy ?? "Sweep now") { sweep() }.disabled(busy != nil)
+                    Menu("Purge older than…") {
+                        ForEach(Self.labels.filter(\.sweepable), id: \.key) { label in
+                            Button(label.name) { purging = (label.key, label.name); purgeDays = "90" }
+                        }
+                    }
+                    .disabled(busy != nil)
+                } footer: {
+                    Text(outcome ?? lastSweepText(storage))
+                }
+                let backups = model.health.flatMap { $0.checks(prefix: "backup_") }
+                if !backups.isEmpty {
+                    Section("Backups") {
+                        ForEach(backups, id: \.self) { check in
+                            HStack(alignment: .top) {
+                                Circle().fill(HealthStyle.color(check.status)).frame(width: 8, height: 8).padding(.top, 6)
+                                Text(check.detail).font(Theme.Fonts.small)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Section { HStack { ProgressView(); Text("Measuring…").foregroundStyle(Theme.Colors.textSecondary) } }
             }
         }
         .settingsListStyle()
         .navigationTitle("Storage")
         .refreshable { await model.load() }
+        .onAppear { policy = model.storage?.policy }
+        .onChange(of: model.storage) { policy = model.storage?.policy }
+        .alert("Purge \(purging?.name.lowercased() ?? "")", isPresented: Binding(get: { purging != nil && !confirmPurge }, set: { if !$0, !confirmPurge { purging = nil } })) {
+            TextField("Days", text: $purgeDays).keyboardType(.numberPad)
+            Button("Continue") { confirmPurge = true }
+            Button("Cancel", role: .cancel) { purging = nil }
+        } message: { Text("Delete files older than how many days? 0 deletes everything in this category.") }
+        .onChange(of: confirmPurge) { _, shown in if !shown { purging = nil } }
+        .confirmationDialog(purgeQuestion, isPresented: $confirmPurge, titleVisibility: .visible) {
+            Button("Purge", role: .destructive) { purge() }
+            Button("Cancel", role: .cancel) { purging = nil }
+        }
+    }
+
+    private var purgeQuestion: String {
+        let days = max(0, Int(purgeDays) ?? 0)
+        let span = "older than \(days) day\(days == 1 ? "" : "s")"
+        return purging?.key == "capture_audio"
+            ? "Delete raw audio for every finished meeting \(span)? Transcripts stay. This can't be undone."
+            : "Delete attachment files \(span)? The chat keeps a \"no longer stored\" chip for each. This can't be undone."
+    }
+
+    @ViewBuilder private var policySection: some View {
+        Section {
+            Toggle("Sweep daily", isOn: binding(\.autoSweep))
+            number("Keep meeting audio for", \.captureAudioTtlDays, unit: "days")
+            number("Keep attachments for", \.uploadsTtlDays, unit: "days")
+            number("Ceiling for audio + attachments", \.maxTotalMb, unit: "MB")
+        } header: { Text("Automatic cleanup") } footer: {
+            Text("0 days keeps files forever; a 0 MB ceiling means none. Past the ceiling the oldest go first, whatever their age. Transcripts are never touched.")
+        }
+    }
+
+    private func binding(_ key: WritableKeyPath<StorageReport.Policy, Bool>) -> Binding<Bool> {
+        Binding(get: { policy?[keyPath: key] ?? false }, set: { policy?[keyPath: key] = $0; savePolicy() })
+    }
+
+    private func number(_ title: String, _ key: WritableKeyPath<StorageReport.Policy, Double>, unit: String) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 4) {
+                TextField("0", value: Binding(get: { policy?[keyPath: key] ?? 0 }, set: { policy?[keyPath: key] = max(0, $0.rounded()) }), format: .number)
+                    .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(maxWidth: 90)
+                    .onSubmit(savePolicy)
+                Text(unit).foregroundStyle(Theme.Colors.textSecondary)
+            }
+        }
+        .onChange(of: policy?[keyPath: key]) { _, _ in savePolicySoon() }
+    }
+
+    @State private var saveTask: Task<Void, Never>?
+    private func savePolicySoon() {
+        saveTask?.cancel()
+        saveTask = Task { try? await Task.sleep(for: .seconds(1.2)); if !Task.isCancelled { savePolicy() } }
+    }
+
+    private func savePolicy() {
+        guard let policy, policy != model.storage?.policy else { return }
+        Task {
+            do { try await model.api.setStoragePolicy(policy); model.storage?.policy = policy; outcome = "Cleanup policy saved." }
+            catch { outcome = "Couldn't save the policy: \(error.localizedDescription)" }
+        }
+    }
+
+    private func sweep() {
+        busy = "Sweeping…"
+        Task {
+            do { let freed = try await model.api.sweepStorage(); outcome = "Swept: freed \(Format.bytes(freed))." } catch { outcome = "Sweep failed: \(error.localizedDescription)" }
+            await model.load()
+            busy = nil
+        }
+    }
+
+    private func purge() {
+        guard let target = purging else { return }
+        let days = max(0, Int(purgeDays) ?? 0)
+        purging = nil
+        busy = "Purging…"
+        Task {
+            do { let freed = try await model.api.purgeStorage(category: target.key, olderThanDays: days); outcome = "Freed \(Format.bytes(freed))." }
+            catch { outcome = "Purge failed: \(error.localizedDescription)" }
+            await model.load()
+            busy = nil
+        }
+    }
+
+    private func dueText(_ r: StorageReport) -> String {
+        guard let due = r.due, (due.bytes ?? 0) > 0 else { return "Nothing is due for cleanup under the current policy." }
+        return "The next sweep will free \(Format.bytes(due.bytes ?? 0)): \(Int(due.captures ?? 0)) meetings' audio, \(Int(due.uploads ?? 0)) attachment batches."
+    }
+
+    private func lastSweepText(_ r: StorageReport) -> String {
+        guard let sweep = r.lastSweep, let ranAt = sweep.ranAt else { return "Parley's own data folder on the server." }
+        let when = Date(timeIntervalSince1970: ranAt / 1000).formatted(.relative(presentation: .named))
+        return "Last sweep \(when): freed \(Format.bytes(sweep.bytesFreed ?? 0))" + ((sweep.errors ?? []).isEmpty ? "." : ", \((sweep.errors ?? []).count) errors.")
     }
 }
 
@@ -919,6 +1100,170 @@ private struct SettingRow: View {
             if let description = def.description, !description.isEmpty {
                 Text(description).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
             }
+        }
+    }
+}
+
+/// Settings › Meetings: defaults for the next recording made on this phone (per device, as on the web).
+private struct MeetingsSettings: View {
+    @AppStorage(MeetingDefaults.diarizeKey) private var diarize = true
+    @AppStorage(MeetingDefaults.autoIngestKey) private var autoIngest = true
+
+    var body: some View {
+        List {
+            Section {
+                Toggle(isOn: $diarize) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Speaker labels")
+                        Text("Identify speakers when the recording stops (adds a full-audio pass).").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                }
+                Toggle(isOn: $autoIngest) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Auto-ingest")
+                        Text("Hand the transcript to the agent when the recording stops.").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                }
+            } footer: { Text("Used for the next meeting you start on this phone.") }
+        }
+        .settingsListStyle()
+        .navigationTitle("Meetings")
+    }
+}
+
+/// Why the last pushes were sent or held back (the server's in-memory ring of decisions).
+private struct PushDecisionsScreen: View {
+    let api: ParleyAPI
+    @State private var lines: [String]?
+    @State private var failure: String?
+
+    var body: some View {
+        List {
+            if let lines {
+                if lines.isEmpty { Text("No decisions yet. Send a message or a test push.").foregroundStyle(Theme.Colors.textSecondary) }
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                }
+            } else if let failure {
+                Text(failure).foregroundStyle(Theme.Colors.danger)
+            } else {
+                HStack { ProgressView(); Text("Loading…").foregroundStyle(Theme.Colors.textSecondary) }
+            }
+        }
+        .settingsListStyle()
+        .navigationTitle("Push decisions")
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        do { lines = try await api.pushDecisions(limit: 20) } catch { failure = "Couldn't load: \(error.localizedDescription)" }
+    }
+}
+
+/// Add an integration from the agent's catalog: pick one, fill in what it needs (an API key…), add, and follow
+/// the install. Ones that sign in with the provider open Connect from their own screen afterwards.
+private struct CatalogScreen: View {
+    let model: SettingsModel
+    @State private var entries: [CatalogEntry]?
+    @State private var failure: String?
+    @State private var search = ""
+
+    var body: some View {
+        List {
+            if let entries {
+                let q = search.trimmingCharacters(in: .whitespaces)
+                let shown = entries.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || ($0.description ?? "").localizedCaseInsensitiveContains(q) }
+                ForEach(shown) { entry in
+                    NavigationLink { CatalogAddScreen(model: model, entry: entry) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: Theme.Space.sm) {
+                                Text(entry.name)
+                                if entry.installed == true { Text("Added").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.accent) }
+                            }
+                            if let d = entry.description { Text(d).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(2) }
+                        }
+                    }
+                }
+            } else if let failure {
+                Text(failure).foregroundStyle(Theme.Colors.danger)
+            } else {
+                HStack { ProgressView(); Text("Loading…").foregroundStyle(Theme.Colors.textSecondary) }
+            }
+        }
+        .settingsListStyle()
+        .navigationTitle("Add integration")
+        .searchable(text: $search, prompt: "Search the catalog")
+        .task {
+            do { entries = try await model.api.healthCatalog() ?? []; if entries?.isEmpty == true { failure = "This agent has no catalog to add from." ; entries = nil } }
+            catch { failure = "Couldn't load the catalog: \(error.localizedDescription)" }
+        }
+    }
+}
+
+private struct CatalogAddScreen: View {
+    let model: SettingsModel
+    let entry: CatalogEntry
+    @State private var values: [String: String] = [:]
+    @State private var busy: String?
+    @State private var outcome: String?
+    @Environment(\.openURL) private var openURL
+
+    private var ready: Bool { (entry.fields ?? []).allSatisfy { $0.required != true || !(values[$0.id] ?? "").trimmingCharacters(in: .whitespaces).isEmpty } }
+
+    var body: some View {
+        List {
+            Section {
+                if let d = entry.description { Text(d) }
+                LabeledContent("Kind", value: entry.kind == "mcp" ? "MCP server" : entry.kind.capitalized)
+                LabeledContent("Sign-in", value: entry.setup == "oauth" ? "With the provider, after adding" : entry.setup == "api-key" ? "API key" : "None")
+                if let docs = entry.docsURL.flatMap(URL.init(string:)) { Button("Docs") { openURL(docs) } }
+            }
+            if let fields = entry.fields, !fields.isEmpty {
+                Section("Details") {
+                    ForEach(fields, id: \.id) { field in
+                        let binding = Binding(get: { values[field.id] ?? "" }, set: { values[field.id] = $0 })
+                        Group {
+                            if field.secret == true { SecureField(field.label + (field.required == true ? "" : " (optional)"), text: binding) }
+                            else { TextField(field.label + (field.required == true ? "" : " (optional)"), text: binding) }
+                        }
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    }
+                }
+            }
+            Section {
+                Button(busy ?? (entry.installed == true ? "Add again" : "Add \(entry.name)")) { add() }.disabled(busy != nil || !ready)
+            } footer: { if let outcome { Text(outcome) } }
+        }
+        .settingsListStyle()
+        .navigationTitle(entry.name)
+    }
+
+    private func add() {
+        busy = "Adding…"
+        outcome = nil
+        let env = values.filter { !$0.value.isEmpty }
+        Task {
+            do {
+                var flow = try await model.api.addFromCatalog(entry.provider, env: env)
+                if let url = flow.authorizationURL.flatMap(URL.init(string:)) { openURL(url) }
+                let started = Date()
+                while let fid = flow.flowID, !flow.settled, Date().timeIntervalSince(started) < 360 {
+                    busy = flow.message ?? "Installing…"
+                    try await Task.sleep(for: .seconds(2))
+                    flow = try await model.api.healthFlow(fid)
+                }
+                switch flow.status {
+                case "done": outcome = (flow.message ?? "\(entry.name) added.") + (entry.setup == "oauth" ? " Open it under Integrations and press Connect to sign in." : "")
+                case "cancelled": outcome = "Cancelled."
+                case "error": outcome = "Failed: \(flow.error ?? "unknown error")"
+                default: outcome = flow.settled ? (flow.message ?? "Done.") : "Still installing; check Integrations in a minute."
+                }
+                await model.load()
+            } catch {
+                outcome = "Failed: \(error.localizedDescription)"
+            }
+            busy = nil
         }
     }
 }

@@ -108,7 +108,12 @@ struct Job: Codable, Identifiable, Hashable {
     var lastRunDate: Date? { lastRunAt.flatMap(ChatSummary.parseDate) }
 }
 
-struct JobList: Codable { let data: [Job] }
+struct JobList: Codable {
+    let data: [Job]
+    var options: JobOptions? = nil
+    var defaultModel: String? = nil
+    enum CodingKeys: String, CodingKey { case data, options; case defaultModel = "default_model" }
+}
 
 enum Schedule {
     /// A cron expression in plain words where it is a common shape; otherwise the expression itself.
@@ -232,7 +237,101 @@ struct Skill: Codable, Identifiable, Hashable {
     let description: String
     let category: String
     let enabled: Bool
+    /// bundled | hub | external | user …; only the user's own skills are editable.
+    let source: String?
+    let editable: Bool?
     var id: String { name }
+
+    /// A short tag for where the skill comes from (as the web app shows it); nil for the user's own.
+    var sourceLabel: String? {
+        switch source {
+        case "bundled", "builtin": return "Built in"
+        case "hub": return "Hub"
+        case "external": return "External"
+        default: return nil
+        }
+    }
+}
+
+/// One of the agent's own text files: a memory file (MEMORY.md, USER.md) or a skill's SKILL.md.
+struct AgentFile: Codable, Hashable {
+    let id: String?
+    let kind: String?
+    let name: String?
+    let label: String?
+    let description: String?
+    let exists: Bool?
+    let editable: Bool?
+    let readOnlyReason: String?
+    let source: String?
+    let path: String?
+    let size: Double?
+    let modifiedAt: Double?
+    let charCount: Int?
+    let charLimit: Int?
+    /// Present when the file itself was fetched (not in the list).
+    let content: String?
+    let hash: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, name, label, description, exists, editable, source, path, size, content, hash
+        case readOnlyReason = "read_only_reason", modifiedAt = "modified_at", charCount = "char_count", charLimit = "char_limit"
+    }
+
+    var title: String { label ?? name ?? id ?? "File" }
+    var modified: Date? { modifiedAt.map { Date(timeIntervalSince1970: $0) } }
+
+    /// hermes counts a memory file against its budget entry by entry, joined by "\n§\n", padding dropped.
+    static func memoryChars(_ text: String) -> Int {
+        text.components(separatedBy: "\n§\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: "\n§\n").count
+    }
+}
+
+/// An integration the agent can add (`GET /api/parley/health/catalog`).
+struct CatalogEntry: Codable, Identifiable, Hashable {
+    struct Field: Codable, Hashable { let id: String; let label: String; let secret: Bool?; let required: Bool? }
+    let provider: String
+    let name: String
+    let kind: String
+    let description: String?
+    /// oauth | api-key | none
+    let setup: String?
+    let fields: [Field]?
+    let installed: Bool?
+    let docsURL: String?
+    var id: String { provider }
+
+    enum CodingKeys: String, CodingKey {
+        case provider, name, kind, description, setup, fields, installed
+        case docsURL = "docs_url"
+    }
+}
+
+/// One run of a scheduled job (`GET /api/parley/jobs/{id}/runs`).
+struct JobRun: Codable, Identifiable, Hashable {
+    let id: String
+    let status: String?
+    let source: String?
+    let note: String?
+    let model: String?
+    let startedAt: String?
+    let durationMs: Double?
+    let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, status, source, note, model, error
+        case startedAt = "started_at", durationMs = "duration_ms"
+    }
+
+    var started: Date? { startedAt.flatMap(ChatSummary.parseDate) }
+}
+
+/// The choices a job's deliver/model pickers offer, from the jobs list.
+struct JobOptions: Codable, Hashable {
+    struct Option: Codable, Hashable { let value: String; let label: String; let group: String? }
+    let deliver: [Option]?
+    let model: [Option]?
 }
 
 /// One integration or system check (`GET /api/parley/health`).
@@ -305,11 +404,17 @@ struct HealthItem: Codable, Identifiable, Hashable {
 
 /// What the Parley data folder holds (`GET /api/parley/storage`).
 struct StorageReport: Codable, Hashable {
-    struct Category: Codable, Hashable { let bytes: Double; let files: Double? }
+    struct Category: Codable, Hashable { let bytes: Double; let files: Double?; let oldest: Double?; let items: Double? }
     struct Disk: Codable, Hashable { let free: Double?; let size: Double? }
+    struct Policy: Codable, Hashable { var captureAudioTtlDays: Double; var uploadsTtlDays: Double; var maxTotalMb: Double; var autoSweep: Bool }
+    struct Sweep: Codable, Hashable { let ranAt: Double?; let bytesFreed: Double?; let errors: [String]? }
+    struct Due: Codable, Hashable { let captures: Double?; let uploads: Double?; let bytes: Double? }
     let categories: [String: Category]
     let totalBytes: Double
     let disk: Disk?
+    var policy: Policy?
+    let lastSweep: Sweep?
+    let due: Due?
 }
 
 enum Format {

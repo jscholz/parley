@@ -39,7 +39,8 @@ struct TasksScreen: View {
     @State private var filter = "All"
 
     var body: some View {
-        Loading(load: { try await api.jobs() }) { jobs, reload in
+        Loading(load: { try await api.jobList() }) { list, reload in
+            let jobs = list.data
             let live = jobs.filter { !$0.isPaused }, paused = jobs.filter(\.isPaused), errors = jobs.filter(\.hasError)
             let shown = filter == "Live" ? live : filter == "Paused" ? paused : filter == "Errors" ? errors : jobs
             List {
@@ -63,7 +64,7 @@ struct TasksScreen: View {
                 ForEach(Schedule.group(shown, now: Date()), id: \.title) { group in
                     Section(group.title) {
                         ForEach(group.jobs) { job in
-                            NavigationLink { TaskDetail(api: api, job: job, changed: reload) } label: { TaskRow(job: job, recent: group.title == "Ran recently") }
+                            NavigationLink { TaskDetail(api: api, job: job, options: list.options, changed: reload) } label: { TaskRow(job: job, recent: group.title == "Ran recently") }
                         }
                     }
                 }
@@ -107,9 +108,13 @@ private struct TaskRow: View {
 private struct TaskDetail: View {
     let api: ParleyAPI
     @State var job: Job
+    let options: JobOptions?
     let changed: () async -> Void
     @State private var busy = false
     @State private var note: String?
+    @State private var runs: [JobRun]?
+    @State private var confirmDelete = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
@@ -146,8 +151,8 @@ private struct TaskDetail: View {
             }
             Section("Configuration") {
                 LabeledContent("Schedule", value: job.schedule ?? "—")
-                if let deliver = job.deliver, !deliver.isEmpty { LabeledContent("Deliver", value: deliver) }
-                LabeledContent("Model", value: (job.model ?? "").isEmpty ? "Default" : job.model!)
+                picker("Deliver to", value: job.deliver ?? "", choices: options?.deliver) { value in act { try await api.updateJob(job.id, ["deliver": value]) } }
+                picker("Model", value: job.model ?? "", choices: options?.model) { value in act { try await api.updateJob(job.id, ["model": value]) } }
                 if let skills = job.skills, !skills.isEmpty { LabeledContent("Skills", value: skills.joined(separator: ", ")) }
             }
             if let last = job.lastRunDate {
@@ -158,7 +163,36 @@ private struct TaskDetail: View {
                     if let error = job.lastError ?? job.lastRun?.error, !error.isEmpty { Text(error).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger) }
                 }
             }
+            if let runs, !runs.isEmpty {
+                Section("History") {
+                    ForEach(runs) { run in
+                        HStack(alignment: .top, spacing: Theme.Space.sm) {
+                            Circle().fill(run.status == "succeeded" ? Theme.Colors.accent : run.status == "running" ? Color.orange : Theme.Colors.danger)
+                                .frame(width: 7, height: 7).padding(.top, 6)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text([run.started?.formatted(date: .abbreviated, time: .shortened), run.status?.capitalized,
+                                      run.durationMs.map { String(format: "%.1f s", $0 / 1000) }, run.source == "manual" ? "run by hand" : nil]
+                                    .compactMap { $0 }.joined(separator: " · "))
+                                    .font(Theme.Fonts.small)
+                                if let note = run.note, !note.isEmpty { Text(note).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary) }
+                                if let error = run.error, !error.isEmpty { Text(error).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).textSelection(.enabled) }
+                            }
+                        }
+                    }
+                }
+            }
+            Section {
+                Button("Delete job", role: .destructive) { confirmDelete = true }.disabled(busy)
+            }
         }
+        .task { runs = try? await api.jobRuns(job.id) }
+        .confirmationDialog("Delete \"\(job.name)\"?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete job", role: .destructive) {
+                Task {
+                    do { try await api.deleteJob(job.id); await changed(); dismiss() } catch { note = "Couldn't delete it: \(error.localizedDescription)" }
+                }
+            }
+        } message: { Text("The scheduled job is removed from the agent. This cannot be undone.") }
         .scrollContentBackground(.hidden)
         .background(Theme.Colors.bg)
         .navigationTitle(job.name)
@@ -171,8 +205,25 @@ private struct TaskDetail: View {
         note = nil
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         Task {
-            do { job = try await change(); await changed() } catch { note = "That didn't work: \(error.localizedDescription)" }
+            do { job = try await change(); await changed(); runs = try? await api.jobRuns(job.id) } catch { note = "That didn't work: \(error.localizedDescription)" }
             busy = false
+        }
+    }
+
+    /// A picker over the agent's choices, grouped as it groups them; just the value when it offers none.
+    @ViewBuilder private func picker(_ title: String, value: String, choices: [JobOptions.Option]?, set: @escaping (String) -> Void) -> some View {
+        if let choices, !choices.isEmpty {
+            let groups = choices.reduce(into: [String]()) { if !$0.contains($1.group ?? "") { $0.append($1.group ?? "") } }
+            Picker(title, selection: Binding(get: { value }, set: { if $0 != value { set($0) } })) {
+                ForEach(groups, id: \.self) { group in
+                    Section(group) { ForEach(choices.filter { ($0.group ?? "") == group }, id: \.value) { Text($0.label).tag($0.value) } }
+                }
+                if !choices.contains(where: { $0.value == value }) { Text(value.isEmpty ? "Default" : value).tag(value) }
+            }
+            .pickerStyle(.navigationLink)
+            .disabled(busy)
+        } else {
+            LabeledContent(title, value: value.isEmpty ? "Default" : value)
         }
     }
 }
@@ -266,12 +317,15 @@ struct SkillsScreen: View {
                 ForEach(categories.keys.sorted(), id: \.self) { category in
                     Section(category.isEmpty ? "Other" : category) {
                         ForEach(categories[category] ?? []) { skill in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack {
-                                    Text(skill.name).font(Theme.Fonts.body)
-                                    if !skill.enabled { Text("Off").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary) }
+                            NavigationLink { AgentFileScreen(api: api, kind: "skill", id: skill.name, title: skill.name) } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: Theme.Space.sm) {
+                                        Text(skill.name).font(Theme.Fonts.body)
+                                        if !skill.enabled { tag("Off") }
+                                        if let source = skill.sourceLabel { tag(source) }
+                                    }
+                                    Text(skill.description).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(3)
                                 }
-                                Text(skill.description).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(3)
                             }
                         }
                     }
@@ -282,5 +336,10 @@ struct SkillsScreen: View {
         }
         .navigationTitle("Skills")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func tag(_ text: String) -> some View {
+        Text(text).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+            .padding(.horizontal, 6).padding(.vertical, 1).background(Theme.Colors.surfaceRaised, in: Capsule())
     }
 }
