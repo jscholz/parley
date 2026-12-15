@@ -15,6 +15,10 @@ struct TranscriptList: UIViewRepresentable {
     /// The rows are a window with newer messages not loaded: reaching the bottom asks for more instead of pinning.
     var hasNewer = false
     var onReachBottom: () -> Void = {}
+    /// Whether the list is following the newest rows (at the bottom), for the chat screen to read.
+    var following: Binding<Bool> = .constant(true)
+    /// Set to true to scroll to the bottom and follow again; reset by the list.
+    var returnToBottom: Binding<Bool> = .constant(false)
     let onReachTop: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -41,6 +45,7 @@ struct TranscriptList: UIViewRepresentable {
         context.coordinator.hasMore = hasMore
         context.coordinator.hasNewer = hasNewer
         context.coordinator.onReachBottom = onReachBottom
+        context.coordinator.following = following
         if view.contentInset.bottom != bottomInset {
             view.contentInset.bottom = bottomInset
             view.verticalScrollIndicatorInsets.bottom = bottomInset
@@ -49,6 +54,10 @@ struct TranscriptList: UIViewRepresentable {
         if let target = jumpTo.wrappedValue {
             context.coordinator.scroll(toItem: target)
             DispatchQueue.main.async { jumpTo.wrappedValue = nil }
+        }
+        if returnToBottom.wrappedValue {
+            context.coordinator.followAgain()
+            DispatchQueue.main.async { returnToBottom.wrappedValue = false }
         }
     }
 
@@ -149,6 +158,16 @@ struct TranscriptList: UIViewRepresentable {
             return visibleBottom >= view.contentSize.height - followSlack
         }
 
+        var following: Binding<Bool>?
+
+        /// Back to the newest rows, and keep following them.
+        func followAgain() {
+            guard let view else { return }
+            pinned = true
+            following?.wrappedValue = true
+            UIView.animate(withDuration: 0.25) { self.scrollToBottom(view) }
+        }
+
         private func scrollToBottom(_ view: UICollectionView) {
             guard !items.isEmpty else { return }
             let bottom = view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom
@@ -185,6 +204,7 @@ struct TranscriptList: UIViewRepresentable {
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating, let view {
                 pinned = !hasNewer && isAtBottom(view)
+                if following?.wrappedValue != pinned { following?.wrappedValue = pinned }
             }
             if hasNewer, !askedForNewer, !items.isEmpty,
                scrollView.contentOffset.y + scrollView.bounds.height > scrollView.contentSize.height - 700 {
