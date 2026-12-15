@@ -4153,11 +4153,73 @@
     max-height: var(--composer-textarea-max, 40vh);
     overflow-y: auto;
     background: transparent; color: var(--fg); border: none;
-    padding: 14px 18px 4px; line-height: 1.45;
-    font-family: var(--font-sans); font-size: var(--content-size);
-    outline: none; width: 100%; box-sizing: border-box;
+    outline: none; width: 100%;
   }
   .composer textarea::placeholder { color: var(--muted); }
+  /* Quote lines drawn as quotes inside the box (src/composerQuotes.ts,
+     2026-12-15). .composer-quote-view sits BEHIND the textarea in the same
+     box and draws the same text; while the text has a `>` line the
+     textarea's own glyphs go transparent, so what shows is the view. Every
+     property that decides where a glyph lands is declared ONCE, here, for
+     both — a metric set on only one of them puts the caret beside its
+     letter. */
+  .composer-field { position: relative; }
+  /* Positioned (no z-index, so no stacking context for popovers to fight):
+     it paints over the absolutely positioned views that precede it. */
+  .composer-field > textarea { display: block; position: relative; }
+  .composer textarea,
+  .composer-quote-view {
+    box-sizing: border-box; border: none; margin: 0;
+    padding: 14px 18px 4px;
+    font-family: var(--font-sans); font-size: var(--content-size); line-height: 1.45;
+    font-weight: 400; font-style: normal; font-variant: normal; font-stretch: normal;
+    letter-spacing: normal; word-spacing: normal; text-indent: 0; text-transform: none;
+    text-align: start; tab-size: 8;
+    white-space: pre-wrap; overflow-wrap: break-word; word-break: normal;
+  }
+  .composer-quote-view {
+    display: none;
+    position: absolute; inset: 0;
+    /* Scrolls (by the textarea's scroll events) and shows a scrollbar
+       exactly when the textarea does, so both wrap at the same width. */
+    overflow-x: hidden; overflow-y: auto;
+    pointer-events: none;
+    color: var(--fg);
+    /* Its size never depends on its text. NOT layout/paint containment:
+       Chromium snaps a contained box's paint offset to the pixel grid, which
+       put these glyphs half a pixel to a pixel off the textarea's. */
+    contain: size style;
+  }
+  .composer-field.has-quotes > .composer-quote-view { display: block; }
+  .composer-field.has-quotes > textarea {
+    color: transparent; -webkit-text-fill-color: transparent;
+    caret-color: var(--fg);
+  }
+  /* The highlight must be see-through: the selected glyphs are the view's,
+     underneath. (Styling ::selection at all drops the default background,
+     so it is restated here — the system Highlight, thinned.) */
+  .composer-field.has-quotes > textarea::selection {
+    color: transparent; -webkit-text-fill-color: transparent;
+    background: color-mix(in srgb, Highlight 38%, transparent);
+  }
+  .composer-quote-view .cq-quote { color: var(--muted); }
+  /* The bar layer: same text, invisible; a quote line's inline box draws
+     the bar as a shadow 11px into the box's left padding, cut to 3px by a
+     second shadow in the composer's own fill — shadows take no room, so
+     this layer wraps exactly as the others. Cloned onto every wrapped
+     fragment; padded vertically to fill the line height (inline padding
+     does not move lines). Opaque, so where two lines' bars overlap nothing
+     darkens. Kept off the glyph layer: vertical padding on an inline moves
+     its glyphs by a pixel in Chromium (see composerQuotes.ts). A border +
+     negative margin was tried first: WebKit does not clone the margin, and
+     drew the bar of a wrapped line over its text. */
+  .composer-quote-bars, .composer-quote-bars .cq-quote { color: transparent; }
+  .composer-quote-bars .cq-quote {
+    padding-block: 0.15em;
+    box-shadow: -8px 0 0 var(--surface-2), -11px 0 0 color-mix(in srgb, var(--muted) 45%, var(--surface-2));
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  }
+  .composer-quote-view .cq-mark { color: transparent; }
   /* Mobile: keep more chat visible; coarse-pointer breakpoint matches the
    * existing 699px cutoff used elsewhere in this file. */
   @media (max-width: 699px) {
@@ -4174,26 +4236,6 @@
     display: flex; flex-wrap: wrap; gap: 6px;
     padding: 12px 14px 0;
   }
-  /* Quoted passages waiting to be sent (composer.appendQuote): a muted block
-     with a bar, above the text box, the reply typed below — as Claude does. */
-  .composer-quotes { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 0; }
-  .composer-quotes[hidden] { display: none; }
-  .composer-quote {
-    display: flex; align-items: flex-start; gap: 8px;
-    border-left: 3px solid var(--border-strong);
-    padding: 2px 0 2px 10px;
-    color: var(--muted);
-  }
-  .composer-quote-text {
-    flex: 1; min-width: 0;
-    white-space: pre-wrap; overflow-wrap: anywhere;
-    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
-  }
-  .composer-quote-remove {
-    flex: none; border: 0; background: none; color: var(--muted);
-    font-size: 16px; line-height: 1; padding: 0 2px; cursor: pointer;
-  }
-  .composer-quote-remove:hover { color: var(--fg); }
   /* Live STT interim preview inside the composer. Shown below the textarea
      when autoSend is off and the mic is delivering non-final partials.
      Small, faded, italic — visible feedback without fighting the textarea. */
@@ -4500,7 +4542,8 @@
   .composer-edit-corner > * { pointer-events: auto; }
   /* Reserve the corner only when occupied. Class is set by main.ts
      alongside the [hidden] toggles. */
-  body.has-composer-edit #composer-input { padding-right: 40px; }
+  body.has-composer-edit #composer-input,
+  body.has-composer-edit .composer-quote-view { padding-right: 40px; }
 
   .composer .composer-edit-btn {
     margin-left: 0;
