@@ -93,7 +93,7 @@ struct AppShell: View {
         }
         .tint(Theme.Colors.text)   // bar icons are neutral; green is kept for send, links and selection
         .background(Theme.Colors.bg)
-        .sheet(isPresented: $showMore) {
+        .sheet(isPresented: $showMore, onDismiss: { Task { await audio.loadSettings(api: api) } }) {
             MoreSheet(api: api, docs: docs, chatTitle: chatTitle, attention: attention, startAt: moreStart) { chatID, title in
                 showMore = false
                 openChat(chatID, title: title)
@@ -158,6 +158,8 @@ struct AppShell: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await chats.refresh(api: api) }
+                // Vocabulary and reading voice can change on another device.
+                Task { await audio.loadSettings(api: api) }
                 Task { await attention.recover(api: api) }
                 Task { await docs.refresh(api: api) }
             }
@@ -743,7 +745,6 @@ struct MoreSheet: View {
     var attention: AttentionCenter? = nil
     var startAt: Screen?
     let openChat: (String, String) -> Void
-    @State private var features: Set<String> = []
     @State private var path: [Screen] = []
     @Environment(\.dismiss) private var dismiss
 
@@ -760,17 +761,8 @@ struct MoreSheet: View {
                     }
                     NavigationLink(value: Screen.activity) { Label("Activity", systemImage: "bell") }
                 }
-                Section {
-                    if features.isEmpty || features.contains("jobs") {
-                        NavigationLink(value: Screen.tasks) { Label("Tasks", systemImage: "clock.arrow.2.circlepath") }
-                    }
-                    if features.isEmpty || features.contains("usage") {
-                        NavigationLink(value: Screen.usage) { Label("Usage", systemImage: "chart.bar") }
-                    }
-                    if features.isEmpty || features.contains("skills") {
-                        NavigationLink(value: Screen.skills) { Label("Skills", systemImage: "square.stack.3d.up") }
-                    }
-                }
+                // Tasks, Usage and Skills live in Settings behind Advanced settings, as on the web
+                // (the `-moreScreen tasks|usage|skills` hooks still open them directly).
                 Section {
                     NavigationLink(value: Screen.settings) { Label("Settings", systemImage: "gearshape") }
                 }
@@ -795,7 +787,6 @@ struct MoreSheet: View {
         .tint(Theme.Colors.accent)
         .presentationDetents([.large])
         .onAppear { if let startAt { path = [startAt] } }
-        .task { features = await api.features() }
     }
 }
 

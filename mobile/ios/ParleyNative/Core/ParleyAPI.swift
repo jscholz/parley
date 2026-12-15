@@ -151,11 +151,9 @@ struct ParleyAPI {
     }
 
     /// The synced settings audio needs: the reading voice and the vocabulary hints for transcription.
-    func audioSettings() async -> (voice: String, keyterms: [String]) {
-        guard let data = try? await call("GET", "prefs"),
-              let settings = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["settings"] as? [String: Any] else {
-            return ("aura-2-thalia-en", [])
-        }
+    /// nil when the server could not be read.
+    func audioSettings() async -> (voice: String, keyterms: [String])? {
+        guard let settings = try? await prefs() else { return nil }
         let voice = (settings["voice"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "aura-2-thalia-en"
         return (voice, settings["stt_keyterms"] as? [String] ?? [])
     }
@@ -232,6 +230,40 @@ struct ParleyAPI {
 
     func storage() async throws -> StorageReport {
         try JSONDecoder().decode(StorageReport.self, from: try await call("GET", "storage"))
+    }
+
+    /// The synced settings (parley.db user_settings, shared with the web app), one value per key.
+    func prefs() async throws -> [String: Any] {
+        let data = try await call("GET", "prefs")
+        return (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["settings"] as? [String: Any] ?? [:]
+    }
+
+    /// Write one synced setting, last write wins (as the web app does for these keys).
+    func setPref(_ key: String, _ value: Any) async throws {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        _ = try await call("PUT", "prefs/" + (key.addingPercentEncoding(withAllowedCharacters: allowed) ?? key), json: ["value": value])
+    }
+
+    /// Push preferences kept by the server: quiet hours and the per-kind switches.
+    func notificationPrefs() async throws -> [String: Any] {
+        try JSONSerialization.jsonObject(with: try await call("GET", "notifications/preferences")) as? [String: Any] ?? [:]
+    }
+
+    /// Partial update: only the keys sent change (`kinds` merges per kind).
+    func setNotificationPrefs(_ update: [String: Any]) async throws {
+        _ = try await call("POST", "notifications/preferences", json: update)
+    }
+
+    /// Send a test push to every registered device. Returns the server's one-line result.
+    func testPush() async -> String {
+        let (data, status) = await raw("POST", "notifications/test", json: ["title": "Parley test", "body": "Test push from Settings › Notifications."], timeout: 30)
+        guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return status == 0 ? "Couldn't reach the server" : "HTTP \(status)" }
+        if body["ok"] as? Bool == true {
+            if let skipped = body["skipped"] as? String { return "Skipped: \(skipped)" }
+            let delivered = (body["delivered"] ?? body["dispatched"]) as? Int ?? 0
+            return "Delivered to \(delivered) device\(delivered == 1 ? "" : "s")"
+        }
+        return "Error: \(body["error"] as? String ?? "HTTP \(status)")"
     }
 
     /// The vocabulary hints for transcription, with the stamp needed to save a change without clobbering another device's.
