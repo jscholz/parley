@@ -634,11 +634,11 @@
     <div class="group-label">Integrations</div>
     <div class="row int-summary-row">
       <div class="row-text"><span class="hint" data-role="int-summary"></span></div>
-      <div class="row-control"><button type="button" class="cron-btn cron-btn-primary int-add-btn" data-role="int-add" data-advanced title="Add an integration from your agent's catalog">+ Add integration</button></div>
+      <div class="row-control"><button type="button" class="cron-btn int-add-btn" data-role="int-add" data-advanced title="Add an integration from your agent's catalog">+ Add integration</button></div>
     </div>
     <div class="row row-note int-add-status-row" data-advanced><span class="hint" data-role="int-add-status"></span></div>
     <div class="row row-note" data-health-placeholder><span class="hint">Loading integrations…</span></div>
-    <div id="integrations-host" class="cron-jobs"></div>
+    <div id="integrations-host" class="status-list"></div>
     <div class="row row-note int-custom-note" data-advanced>
       <span class="hint">Standard integrations are discovered from the agent's configuration. For anything you built yourself — a Playwright harness, a scraper, a local service — ask your agent to register it: it knows the format (<code>~/.hermes/integrations/&lt;name&gt;.yaml</code>) and can write the status check for you. It then shows up here with a Test button.</span>
     </div>
@@ -646,7 +646,7 @@
   <div class="settings-group" id="settings-group-health" data-section="health" data-nav-target="integrations" hidden>
     <div class="group-label">System checks</div>
     <div class="row row-note" data-health-placeholder><span class="hint">Loading health checks…</span></div>
-    <div id="health-checks-host" class="cron-jobs"></div>
+    <div id="health-checks-host" class="status-list"></div>
   </div>
   <div class="settings-group" id="settings-group-storage" data-section="storage" hidden>
     <div class="group-label">Storage</div>
