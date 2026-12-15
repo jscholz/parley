@@ -1,5 +1,4 @@
-// Copied from mobile/ios/App/App/NativeRecorder.swift (the Capacitor app's recorder), unchanged below this line.
-// Keep the two in step until the Capacitor app is retired; fixes belong in both.
+// Originally the Capacitor app's recorder; the Capacitor app is gone (tag cap-final), this is the only copy.
 import Foundation
 import AVFoundation
 import CryptoKit
@@ -50,6 +49,21 @@ import UserNotifications
 ///     transition is written to a journal (file + status + server) with the
 ///     reason, the OS error code, the session category, the route and
 ///     whether the app was in the background.
+///
+/// 2026-12-15 — a call he declined during a doctor's appointment stopped the
+/// recording for 54 s, until he opened the app. The journal: interruption at
+/// the ring, `.ended` with shouldResume 4 s later, then every re-activation
+/// refused with '!int' (CannotInterruptOthers: a NON-mixable session may not
+/// be activated from the background) until the app came to the front. Two
+/// changes:
+///  7. The session asks iOS not to be interrupted by system alerts
+///     (`setPrefersNoInterruptionsFromSystemAlerts`, iOS 14.5): an incoming
+///     call's ringtone no longer takes the microphone, so a declined call
+///     costs nothing. Answering a call still interrupts.
+///  8. A background re-activation refused with '!int' switches the session to
+///     mixable for the rest of the recording (a mixable session interrupts
+///     nobody, which is what iOS objects to) and retries at once. Whether iOS
+///     then lets the engine start ('!rec' if not) is recorded in the journal.
 ///
 /// State is reported to a delegate (the Capacitor plugin forwards it to JS
 /// as events). The JS side never changes recorder state except through
@@ -134,6 +148,8 @@ final class NativeRecorder {
     private var lostMs: Int64 = 0
     private var interruptedAt: Date?
     private var reacquireAttempts = 0
+    /// Set when iOS refused to re-activate the non-mixable session from the background ('!int'); see 8 above.
+    private var mixableFallback = false
     private var lastError: String?
     private var appState = "active"
     private var journalLines: [String] = []
@@ -180,6 +196,7 @@ final class NativeRecorder {
             self.sealedCount = 0
             self.lastBufferAt = nil
             self.interruptions = 0
+            self.mixableFallback = false
             self.lostMs = 0
             self.interruptedAt = nil
             self.reacquireAttempts = 0
@@ -208,7 +225,7 @@ final class NativeRecorder {
             }
             startWatchdogLocked()
             setStateLocked(.recording, reason: nil)
-            journalLocked("started rate=\(Int(sampleRate)) ch=\(channels)")
+            journalLocked("system alerts \(NativeRecorder.alertsDoNotInterrupt ? "do not" : "may") interrupt; started rate=\(Int(sampleRate)) ch=\(channels)")
         }
     }
 
@@ -281,9 +298,13 @@ final class NativeRecorder {
     private func configureSessionLocked() throws {
         let session = AVAudioSession.sharedInstance()
         AudioSessionController.shared.noteCapture(active: true)
-        let want = AudioSessionController.captureOptions
+        let want = mixableFallback ? AudioSessionController.captureOptions.union(.mixWithOthers) : AudioSessionController.captureOptions
         if session.category != .playAndRecord || session.categoryOptions != want {
             try session.setCategory(.playAndRecord, mode: .default, options: want)
+        }
+        // A ringing call (or any system alert) must not take the microphone; only an answered call should.
+        if #available(iOS 14.5, *), !session.prefersNoInterruptionsFromSystemAlerts {
+            try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
         }
         try session.setActive(true)
     }
@@ -497,12 +518,20 @@ final class NativeRecorder {
         } catch {
             let desc = NativeRecorder.describe(error)
             // Every attempt is counted; the journal gets the first, every
-            // change of error, and one line a minute after that.
-            if desc != lastError || reacquireAttempts == 1 || reacquireAttempts % 20 == 0 {
+            // change of error, every attempt an event triggered (interruption
+            // ended, app state), and one line a minute after that.
+            if desc != lastError || reacquireAttempts == 1 || reacquireAttempts % 20 == 0 || why != "retry" {
                 journalLocked("re-acquire failed (\(why), attempt \(reacquireAttempts)): \(desc)")
             }
             lastError = desc
             stopEngineLocked()
+            // '!int' from the background once the interruption is over: iOS will not let a non-mixable session
+            // interrupt others from here. Fall back to a mixable one and try again straight away.
+            if (error as NSError).code == 560557684, appState == "background", !mixableFallback, why != "retry" || reacquireAttempts >= 3 {
+                mixableFallback = true
+                journalLocked("background re-activation refused ('!int'): retrying with a mixable session")
+                tryReacquireLocked(why: "mixable fallback")
+            }
         }
     }
 
@@ -600,6 +629,11 @@ final class NativeRecorder {
         }
         delegate?.recorder(self, journal: line)
         if let id = captureId { SegmentUploader.shared.reportJournal(captureId: id, uploadBase: uploadBase, line: line) }
+    }
+
+    static var alertsDoNotInterrupt: Bool {
+        if #available(iOS 14.5, *) { return AVAudioSession.sharedInstance().prefersNoInterruptionsFromSystemAlerts }
+        return false
     }
 
     static let isoFormatter: ISO8601DateFormatter = {
