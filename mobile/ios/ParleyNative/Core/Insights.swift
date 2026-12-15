@@ -237,13 +237,56 @@ struct Skill: Codable, Identifiable, Hashable {
 
 /// One integration or system check (`GET /api/parley/health`).
 struct HealthItem: Codable, Identifiable, Hashable {
-    struct Integration: Codable, Hashable { let kind: String?; let provider: String?; let connected: Bool? }
+    struct Action: Codable, Hashable {
+        let id: String
+        let label: String
+        /// oauth (sign in with the provider in the browser) | confirm (ask first) | anything else: just run it
+        let flow: String?
+        let danger: Bool?
+        let message: String?
+    }
+    struct Integration: Codable, Hashable {
+        let kind: String?
+        let provider: String?
+        let connected: Bool?
+        var account: String? = nil
+        var description: String? = nil
+        var docsURL: String? = nil
+        var setupMarkdown: String? = nil
+        var actions: [Action]? = nil
+
+        enum CodingKeys: String, CodingKey {
+            case kind, provider, connected, account, description, actions
+            case docsURL = "docs_url", setupMarkdown = "setup_markdown"
+        }
+    }
+    struct Counts: Codable, Hashable { let fail: Int?; let warn: Int?; let ok: Int? }
     let id: String
     let name: String
-    /// OK | WARN | FAIL
+    /// OK | WARN | FAIL | CRASHED | UNKNOWN
     let worst: String?
     let report: String?
     let integration: Integration?
+    var lastRunAt: String? = nil
+    var canRun: Bool? = nil
+    var counts: Counts? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, worst, report, integration, counts
+        case lastRunAt = "last_run_at", canRun = "can_run"
+    }
+
+    /// One report line, classified by its leading status word.
+    struct Line: Hashable { let status: String?; let text: String }
+    var lines: [Line] {
+        (report ?? "").split(separator: "\n", omittingEmptySubsequences: true).map { raw in
+            let line = String(raw)
+            for status in ["OK", "WARN", "FAIL"] where line.hasPrefix(status + " ") {
+                return Line(status: status, text: line.dropFirst(status.count).trimmingCharacters(in: .whitespaces))
+            }
+            return Line(status: nil, text: line)
+        }
+    }
 
     /// One line of a health report: "OK   backup_growth — local repo 8.57 GB, +46 MB since the previous run".
     struct Check: Hashable { let status: String; let name: String; let detail: String }
@@ -302,4 +345,23 @@ enum DateBuckets {
         }
         return buckets.filter { !$0.items.isEmpty }
     }
+}
+
+/// A connect / install / remove action in progress (`/api/parley/health/flows/{id}`).
+struct HealthFlow: Codable, Hashable {
+    let flowID: String?
+    let kind: String?
+    /// starting | waiting | done | error | cancelled
+    let status: String
+    let authorizationURL: String?
+    let error: String?
+    let message: String?
+    let item: HealthItem?
+
+    enum CodingKeys: String, CodingKey {
+        case kind, status, error, message, item
+        case flowID = "flow_id", authorizationURL = "authorization_url"
+    }
+
+    var settled: Bool { ["done", "error", "cancelled"].contains(status) }
 }
