@@ -26,6 +26,10 @@ function rowText(row: HTMLElement): string {
 }
 
 const SUBHEAD = '.agent-setting-group-heading, .settings-subhead';
+/** What search filters: settings rows, and the status rows of Settings ›
+ *  Integrations (one per integration / system check — matched on their
+ *  name, kind and meta line, which live in their own .row-text). */
+const ROWS = '.row, .status-row';
 
 /** Apply `query` to the panel. Returns the number of sections left showing. */
 export function applySearch(panel: HTMLElement, query: string, advancedOn: boolean): number {
@@ -34,7 +38,7 @@ export function applySearch(panel: HTMLElement, query: string, advancedOn: boole
   const groups = Array.from(panel.querySelectorAll<HTMLElement>('.settings-group[data-section]'));
   let shown = 0;
   for (const group of groups) {
-    const rows = Array.from(group.querySelectorAll<HTMLElement>('.row'));
+    const rows = Array.from(group.querySelectorAll<HTMLElement>(ROWS));
     const heads = Array.from(group.querySelectorAll<HTMLElement>(SUBHEAD));
     if (!q) {
       group.classList.remove('search-empty');
@@ -55,7 +59,7 @@ export function applySearch(panel: HTMLElement, query: string, advancedOn: boole
     for (const head of heads) {
       let any = false;
       for (let el = head.nextElementSibling as HTMLElement | null; el && !el.matches(SUBHEAD); el = el.nextElementSibling as HTMLElement | null) {
-        if (el.classList.contains('row') && !el.classList.contains('search-miss')) { any = true; break; }
+        if (el.matches(ROWS) && !el.classList.contains('search-miss')) { any = true; break; }
       }
       head.classList.toggle('search-miss', !any);
     }
