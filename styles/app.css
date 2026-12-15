@@ -4204,8 +4204,11 @@
   }
   .composer-quote-view .cq-quote { color: var(--muted); }
   /* The bar layer: same text, invisible; a quote line's inline box draws
-     the bar as a shadow 11px into the box's left padding, cut to 3px by a
-     second shadow in the composer's own fill — shadows take no room, so
+     the bar as a shadow just left of the text column (5px out, 3px wide,
+     2px clear of the text — 2026-12-15 he wants it where the text starts,
+     as WhatsApp does; ON the column it would cover the first letter of a
+     wrapped quote line, which a textarea cannot indent), cut by a second
+     shadow in the composer's own fill — shadows take no room, so
      this layer wraps exactly as the others. Cloned onto every wrapped
      fragment; padded vertically to fill the line height (inline padding
      does not move lines). Opaque, so where two lines' bars overlap nothing
@@ -4216,7 +4219,7 @@
   .composer-quote-bars, .composer-quote-bars .cq-quote { color: transparent; }
   .composer-quote-bars .cq-quote {
     padding-block: 0.15em;
-    box-shadow: -8px 0 0 var(--surface-2), -11px 0 0 color-mix(in srgb, var(--muted) 45%, var(--surface-2));
+    box-shadow: -2px 0 0 var(--surface-2), -5px 0 0 color-mix(in srgb, var(--muted) 45%, var(--surface-2));
     -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }
   .composer-quote-view .cq-mark { color: transparent; }
