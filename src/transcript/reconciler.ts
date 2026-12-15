@@ -345,7 +345,33 @@ function createSystemLine(spec: SystemLineSpec): HTMLElement {
   return div;
 }
 
+/** One line for a turn Parley itself sent the agent: what it was for, and the
+ *  full instruction behind a disclosure. Not a bubble: the user did not write it. */
+export function parleyNoteSummary(text: string, agent: string): string {
+  return /^📼 Recording /.test(text) ? `Transcript sent to ${agent} for summary` : `Parley sent ${agent} an instruction`;
+}
+
+function createParleyNote(spec: UserBubbleSpec, batch: boolean): HTMLElement | null {
+  const el = chat.addLine('Parley', '', 'system parley-note', {
+    markdown: false, timestamp: spec.timestamp, messageId: spec.key, batch,
+  });
+  if (!el) return null;
+  const span = el.querySelector('.text') as HTMLElement | null;
+  if (span) {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = parleyNoteSummary(spec.text, getAgentLabel());
+    const body = document.createElement('div');
+    body.className = 'parley-note-body';
+    body.textContent = spec.text;
+    details.append(summary, body);
+    span.replaceChildren(details);
+  }
+  return el;
+}
+
 function createUser(spec: UserBubbleSpec, batch: boolean): HTMLElement | null {
+  if (spec.origin === 'parley') return createParleyNote(spec, batch);
   const cls = ['line', 's0'];
   if (spec.pending) cls.push('pending');
   if (spec.failed) cls.push('failed');
@@ -792,6 +818,7 @@ function applyGapBoundary(el: HTMLElement, spec: GapBubbleSpec): void {
 }
 
 function updateUser(el: HTMLElement, spec: UserBubbleSpec): void {
+  if (spec.origin === 'parley') { updateTimestamp(el, spec.timestamp); return; }
   // Pending → finalized class flip.
   if (spec.pending) el.classList.add('pending');
   else el.classList.remove('pending');

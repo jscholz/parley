@@ -213,6 +213,8 @@ export interface UpstreamAgent {
        *  originating device dedup against its optimistic user bubble.
        *  Omit and the upstream mints one (originating device just won't
        *  dedup against the broadcast — fine for single-device clients). */
+      /** Who sent the turn when it was not the user: "parley" for Parley's own instructions. */
+      origin?: string;
       userMessageId?: string;
     },
   ): AsyncIterable<ParleyEnvelope>;
@@ -733,6 +735,8 @@ export class HTTPAgentUpstream implements UpstreamAgent {
       attachments?: unknown[];
       voice?: boolean;
       userMessageId?: string;
+      /** Who sent the turn when it was not the user: "parley" for Parley's own instructions. */
+      origin?: string;
     } = {},
   ): AsyncIterable<ParleyEnvelope> {
     // Plugins that implement the parley `attachments` extension on
@@ -752,6 +756,7 @@ export class HTTPAgentUpstream implements UpstreamAgent {
     const metadata: Record<string, string> = {};
     if (opts.userMessageId) metadata.user_message_id = opts.userMessageId;
     if (opts.voice) metadata.voice = 'true';
+    if (opts.origin) metadata.origin = opts.origin;
     const body: Record<string, unknown> = {
       conversation: chatId,
       input: text,

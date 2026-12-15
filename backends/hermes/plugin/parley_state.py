@@ -914,6 +914,7 @@ def list_messages_for_chat(
         items.append(item)
     from .parley_artifacts import attach_artifacts as _art
     _art(db, items, chat_id=chat_id)
+    attach_origins(db, items, chat_id=chat_id)
     return {"items": items, "first_id": first_id, "has_more": has_more}
 
 
@@ -1777,6 +1778,7 @@ def _build_chronological_items(
     # Artifact cards (parley_artifacts.py) carry their structured part.
     from .parley_artifacts import attach_artifacts as _art
     _art(parley_db, items, chat_id=chat_id)
+    attach_origins(parley_db, items, chat_id=chat_id)
     return items
 
 
@@ -2026,6 +2028,7 @@ def _build_v3_items(parley_db, state_db_path, chat_id: str) -> tuple:
     _att(parley_db, items, chat_id=chat_id)
     from .parley_artifacts import attach_artifacts as _art
     _art(parley_db, items, chat_id=chat_id)
+    attach_origins(parley_db, items, chat_id=chat_id)
     return items, cursor_index
 
 
@@ -2813,6 +2816,9 @@ def record_envelope(db, env: Dict[str, Any]) -> Optional[str]:
             db, id=row_id, chat_id=chat_id, role="user",
             content=env.get("text") or "", status="final",
         )
+        origin = env.get("origin")
+        if isinstance(origin, str) and origin:
+            db.exec("UPDATE msg_links SET origin = ? WHERE id = ?", (origin, row_id))
         return row_id
 
     if etype == "reply_delta":
@@ -2901,3 +2907,24 @@ def record_envelope(db, env: Dict[str, Any]) -> Optional[str]:
         return row_id
 
     return None
+
+
+def attach_origins(db, items: List[Dict[str, Any]], *, chat_id: str) -> None:
+    """Add ``origin`` to user rows that did not come from the user (one query
+    for the page). "parley" = an instruction Parley itself sent the agent;
+    clients show it as Parley's, collapsed, not as the user's own bubble."""
+    ids = [str(it["parley_id"]) for it in items if it.get("role") == "user" and it.get("parley_id")]
+    if not ids:
+        return
+    try:
+        rows = db.fetchall(
+            "SELECT id, origin FROM msg_links WHERE chat_id = ? AND origin IS NOT NULL AND id IN (%s)" % ",".join("?" * len(ids)),
+            (chat_id, *ids),
+        )
+    except Exception:
+        return
+    by = {r["id"]: r["origin"] for r in rows}
+    for it in items:
+        o = by.get(str(it.get("parley_id") or ""))
+        if o:
+            it["origin"] = o

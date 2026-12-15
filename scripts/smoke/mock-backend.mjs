@@ -556,6 +556,9 @@ export async function installMockBackend(page) {
       // Tests can opt in per-message by setting `parley_id` on the
       // mock chat's message dict.
       if (m.parley_id) out.parley_id = m.parley_id;
+      // Who sent a user-role turn when it was not the user (origin "parley",
+      // the meeting hand-off) — the real plugin's attach_origins.
+      if (m.origin) out.origin = m.origin;
       // Durable user attachments (user-upload lane): {url, mimeType, fileName, size}.
       if (Array.isArray(m.attachments)) out.attachments = m.attachments;
       // Tool-call linkage (hermes plugin /items extension, 2026-05-17).

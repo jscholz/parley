@@ -7246,3 +7246,16 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   from { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 60%, transparent); }
   to { box-shadow: 0 0 0 3px transparent; }
 }
+
+/* A turn Parley itself sent the agent (origin "parley", e.g. the meeting
+   hand-off): a quiet one-line disclosure, not the user's bubble. */
+#transcript .line.parley-note { color: var(--muted); font-size: 13px; }
+#transcript .line.parley-note .speaker { display: none; }
+#transcript .line.parley-note summary { cursor: pointer; list-style: none; }
+#transcript .line.parley-note summary::-webkit-details-marker { display: none; }
+#transcript .line.parley-note summary::after { content: ' ›'; }
+#transcript .line.parley-note details[open] summary::after { content: ' ⌄'; }
+#transcript .line.parley-note .parley-note-body {
+  white-space: pre-wrap; margin-top: 6px; padding-left: 10px;
+  border-left: 3px solid var(--border-strong); overflow-wrap: anywhere;
+}

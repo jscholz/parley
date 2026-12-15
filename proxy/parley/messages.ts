@@ -146,10 +146,13 @@ export async function handleParleyMessage(req, res) {
  *  the whole backend-neutrality trick. Fire-and-forget; returns false
  *  when the upstream isn't initialized (caller decides whether that's
  *  worth surfacing). */
+/** Send the agent a turn that Parley itself writes (the meeting hand-off).
+ *  It is marked origin "parley", so clients show it as Parley's rather than
+ *  as the user's own words. */
 export function dispatchInternalMessage(chatId: string, text: string): boolean {
   const upstream = getUpstream();
   if (!upstream || !chatId || !text) return false;
-  void dispatchTurnViaUpstream(upstream, chatId, text);
+  void dispatchTurnViaUpstream(upstream, chatId, text, undefined, undefined, undefined, 'parley');
   return true;
 }
 
@@ -160,6 +163,7 @@ async function dispatchTurnViaUpstream(
   attachments?: unknown[],
   voice?: boolean,
   userMessageId?: string,
+  origin?: string,
 ): Promise<void> {
   const t0 = Date.now();
   let envelopeCount = 0;
@@ -169,6 +173,7 @@ async function dispatchTurnViaUpstream(
       ...(attachments && attachments.length > 0 ? { attachments } : {}),
       ...(voice ? { voice: true } : {}),
       ...(userMessageId ? { userMessageId } : {}),
+      ...(origin ? { origin } : {}),
     })) {
       envelopeCount += 1;
       const envType = (envelope as any).type;

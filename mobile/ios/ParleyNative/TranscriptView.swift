@@ -164,6 +164,7 @@ struct ChatScreen: View {
         .onAppear {
             actions.showTools = { toolSteps = $0 }
             actions.rewind = { rewindTarget = $0 }
+            actions.agentLabel = agentLabel
             actions.quote = { message in quotes.append(message.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
             actions.pendingApproval = { [attention] key in attention.approval(id: key) }
             actions.answerApproval = { [attention, api] approval, choice in
@@ -328,6 +329,8 @@ struct TranscriptItemView: View {
             InlineApproval(text: text, date: date, pending: key.flatMap { actions.pendingApproval($0) }) { choice in
                 if let key, let approval = actions.pendingApproval(key) { actions.answerApproval(approval, choice) }
             }
+        case .parleyNote(_, let text, _):
+            ParleyNote(text: text, agent: actions.agentLabel)
         case .note(_, let text):
             Text(text).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
@@ -1112,5 +1115,37 @@ private struct InlineApproval: View {
         }
         .padding(.vertical, Theme.Space.xs)
         .tint(Theme.Colors.accent)
+    }
+}
+
+/// A turn Parley itself sent the agent (the meeting hand-off): one quiet line saying what it was for; opening it
+/// shows the full instruction. Not a bubble — the user did not write it.
+private struct ParleyNote: View {
+    let text: String
+    let agent: String
+    @State private var open = false
+
+    private var summary: String {
+        text.hasPrefix("📼 Recording ") ? "Transcript sent to \(agent) for summary" : "Parley sent \(agent) an instruction"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            Button { withAnimation(.snappy) { open.toggle() } } label: {
+                HStack(spacing: 4) {
+                    Text(summary)
+                    Image(systemName: "chevron.right").imageScale(.small).rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+            }
+            .buttonStyle(.plain)
+            if open {
+                Text(text).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).textSelection(.enabled)
+                    .padding(.leading, Theme.Space.sm)
+                    .overlay(alignment: .leading) { Rectangle().fill(Theme.Colors.textSecondary.opacity(0.4)).frame(width: 2) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, Theme.Space.xs)
     }
 }

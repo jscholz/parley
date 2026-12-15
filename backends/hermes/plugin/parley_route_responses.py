@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import logging
 import secrets
 import time
@@ -352,6 +353,11 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
     # back-compat reads top-level `voice` from older PWA bundles.
     body_metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
     voice_flag = body_metadata.get("voice") == "true" or body.get("voice") is True
+    # Parley extension: who sent this turn when it was not the user ("parley"
+    # = Parley's own instruction, e.g. the meeting hand-off). Stored with the
+    # turn and returned with it, so clients can show it as Parley's.
+    origin = body_metadata.get("origin") if isinstance(body_metadata.get("origin"), str) else ""
+    origin = origin if re.fullmatch(r"[a-z_]{1,32}", origin or "") else ""
 
     if not isinstance(conversation, str) or not conversation:
         return web.json_response(
@@ -436,6 +442,8 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
         "message_id": user_message_id,
         "text": text,
     }
+    if origin:
+        _um_env["origin"] = origin
     try:
         from .parley_user_uploads import attachment_meta as _attachment_meta
         _meta = _attachment_meta(attachments, user_message_id)
