@@ -26,6 +26,9 @@ final class CallSession {
     private(set) var poorLink = false
     private(set) var error: String?
     private(set) var sendWord = "over"
+    /// Words heard but not sent when the call ended, waiting to be put in the composer for that chat. Ending a call
+    /// stops the microphone, never the draft (2026-12-15: hanging up deleted a dictation).
+    private(set) var leftover: (chat: String, text: String)?
     private(set) var silence: Double = 30
     /// After the send word, wait this long before sending; carrying on speaking cancels it.
     private var sendDelay: Double = 0
@@ -89,8 +92,10 @@ final class CallSession {
 
     func hangUp() {
         guard phase != .idle else { return }
+        keepLeftover()
         let old = peerID
         teardown()
+        turn.clear()
         phase = .idle
         chatID = nil
         heard = ""
@@ -200,11 +205,26 @@ final class CallSession {
         queuedCandidates = []
         ttsPlaying = false
         silenced = false
-        turn.clear()
+        // The turn survives a reconnect: words said before a dropout are still the user's draft.
+    }
+
+    /// Hand what was heard (finished phrases and the one in progress) to the composer.
+    private func keepLeftover() {
+        let text = turn.shown.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let chatID, !text.isEmpty { leftover = (chatID, text) }
+    }
+
+    /// The composer has taken the leftover words.
+    func takeLeftover() -> String? {
+        defer { leftover = nil }
+        return leftover?.text
     }
 
     private func fail(_ message: String) {
+        keepLeftover()
         teardown()
+        turn.clear()
+        heard = ""
         phase = .idle
         chatID = nil
         ticker?.cancel()
@@ -424,9 +444,11 @@ struct CallBar: View {
                 Spacer()
                 if call.poorLink { Label("Weak connection", systemImage: "wifi.exclamationmark").font(Theme.Fonts.caption).foregroundStyle(Color.orange) }
             }
+            // The full text is the live draft bubble in the chat; here only its last words (cut from the front),
+            // enough for a glance at a mounted phone.
             Text(call.heard.isEmpty ? hint : call.heard)
                 .font(Theme.Fonts.small).foregroundStyle(call.heard.isEmpty ? Theme.Colors.textSecondary : Theme.Colors.text)
-                .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+                .lineLimit(2).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: Theme.Space.md) {
                 Button { call.toggleMute() } label: {
                     Image(systemName: call.muted ? "mic.slash.fill" : "mic.fill").frame(width: 44, height: 44)
