@@ -418,6 +418,24 @@ final class TurnMathTests: XCTestCase {
         guard case .user(let last) = unanswered.last else { return XCTFail("expected the new message last") }
         XCTAssertEqual(last.delivery, .delivered, "saved but nothing from the agent yet")
     }
+
+    /// 2026-12-15 device report: the agent was already running a tool for the newest message, but its ticks stayed
+    /// grey because only SAVED agent rows counted. The turn's start marks it (and anything before it) seen.
+    func testARunningTurnMarksItsMessageSeen() {
+        var items = TranscriptItem.fold(rows + [MessageRow(id: 9, role: "user", content: "fourth", parleyID: "u5")])
+        TranscriptStore.markSeen(through: "u5", in: &items, pendingKeys: [:])
+        guard case .user(let last) = items.last else { return XCTFail("expected the new message last") }
+        XCTAssertEqual(last.delivery, .seen)
+
+        // A send still in flight is matched through its pending id; a later message stays as it was.
+        var live = TranscriptItem.fold(rows) + [
+            .user(Message(id: -50, key: nil, text: "queued", date: nil, pending: true, delivery: .accepted)),
+            .user(Message(id: -60, key: nil, text: "later", date: nil, pending: true, delivery: .sending)),
+        ]
+        TranscriptStore.markSeen(through: "p1", in: &live, pendingKeys: [-50: "p1", -60: "p2"])
+        let marks = live.suffix(2).compactMap { item -> Message.Delivery? in if case .user(let m) = item { return m.delivery } else { return nil } }
+        XCTAssertEqual(marks, [.seen, .sending])
+    }
 }
 
 final class InsightsTests: XCTestCase {

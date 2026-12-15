@@ -3,15 +3,15 @@ import SwiftUI
 @main
 struct ParleyNativeApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    /// Settings › Display › Appearance ("" = match the system). `-appearance dark|light` on launch also sets it.
+    @AppStorage("appearance") private var appearance = ""
     init() { StallWatch.shared.start() }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .tint(Theme.Colors.accent)
-                // `-appearance dark|light` on launch pins the mode (used for screenshots).
-                .preferredColorScheme(
-                    ["dark": ColorScheme.dark, "light": ColorScheme.light][UserDefaults.standard.string(forKey: "appearance") ?? ""])
+                .preferredColorScheme(["dark": ColorScheme.dark, "light": ColorScheme.light][appearance])
         }
     }
 }

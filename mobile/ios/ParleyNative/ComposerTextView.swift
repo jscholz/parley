@@ -6,16 +6,56 @@ import UniformTypeIdentifiers
 /// works for images and files, not just text. Pasted images, PDFs and other files become attachments through
 /// `onPasteFiles`; pasted text goes into the box as usual. Grows with its text up to `maxLines`, then scrolls.
 ///
-/// Typing does no extra work per keystroke: the text view reports its text to the binding, as SwiftUI's own text
-/// field did, and the height is measured only when SwiftUI asks for it.
-struct ComposerTextView: UIViewRepresentable {
+/// Scrolling is always on and the height is measured from the text on every change (typing, dictation, a restored
+/// draft, a width change) and set as a fixed frame. 2026-12-15 device bug: with scrolling switched on only when
+/// SwiftUI happened to re-measure, a long dictation was capped at 8 lines with scrolling still off — clipped,
+/// unscrollable, and jumping as it was edited.
+struct ComposerTextView: View {
     @Binding var text: String
     @Binding var focused: Bool
     let placeholder: String
     var maxLines = 8
     let onPasteFiles: ([OutgoingAttachment]) -> Void
+    @State private var height = ComposerTextBox.restingHeight
+
+    init(text: Binding<String>, focused: Binding<Bool>, placeholder: String, maxLines: Int = 8,
+         onPasteFiles: @escaping ([OutgoingAttachment]) -> Void) {
+        _text = text
+        _focused = focused
+        self.placeholder = placeholder
+        self.maxLines = maxLines
+        self.onPasteFiles = onPasteFiles
+    }
+
+    var body: some View {
+        ComposerTextBox(text: $text, focused: $focused, height: $height, placeholder: placeholder, maxLines: maxLines,
+                        onPasteFiles: onPasteFiles)
+            .frame(height: height)
+    }
+}
+
+struct ComposerTextBox: UIViewRepresentable {
+    static let inset: CGFloat = 13
+    static var restingHeight: CGFloat { ceil(UIFont.preferredFont(forTextStyle: .body).lineHeight) + inset * 2 }
+
+    @Binding var text: String
+    @Binding var focused: Bool
+    @Binding var height: CGFloat
+    let placeholder: String
+    var maxLines = 8
+    let onPasteFiles: ([OutgoingAttachment]) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    /// Fit the box to its text, up to `maxLines`; beyond that it keeps the cap and the text scrolls inside it.
+    func measure(_ view: PastingTextView) {
+        let width = view.bounds.width
+        guard width > 0 else { return }
+        let fitting = ceil(view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        let cap = ceil((view.font?.lineHeight ?? 22) * CGFloat(maxLines)) + view.textContainerInset.top + view.textContainerInset.bottom
+        let wanted = max(Self.restingHeight, min(fitting, cap))
+        if abs(wanted - height) > 0.5 { DispatchQueue.main.async { height = wanted } }
+    }
 
     func makeUIView(context: Context) -> PastingTextView {
         let view = PastingTextView()
@@ -25,12 +65,14 @@ struct ComposerTextView: UIViewRepresentable {
         view.textColor = UIColor(Theme.Colors.text)
         view.tintColor = UIColor(Theme.Colors.accent)
         view.backgroundColor = .clear
-        view.textContainerInset = UIEdgeInsets(top: 13, left: 0, bottom: 13, right: 0)
+        view.textContainerInset = UIEdgeInsets(top: Self.inset, left: 0, bottom: Self.inset, right: 0)
         view.textContainer.lineFragmentPadding = 4
-        view.isScrollEnabled = false
+        view.isScrollEnabled = true
+        view.alwaysBounceVertical = false
         view.keyboardDismissMode = .interactive
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.onPasteFiles = { files in context.coordinator.parent.onPasteFiles(files) }
+        view.onWidthChange = { [weak view] in if let view { context.coordinator.parent.measure(view) } }
         view.placeholder.text = placeholder
         view.text = text
         view.updatePlaceholder()
@@ -46,6 +88,11 @@ struct ComposerTextView: UIViewRepresentable {
             let end = view.endOfDocument
             view.selectedTextRange = view.textRange(from: end, to: end)
             view.updatePlaceholder()
+            measure(view)
+            DispatchQueue.main.async {
+                view.scrollRangeToVisible(view.selectedRange)
+                if view.contentSize.height > view.bounds.height + 1 { view.flashScrollIndicators() }
+            }
         }
         if focused, !view.isFirstResponder, view.window != nil {
             DispatchQueue.main.async { view.becomeFirstResponder() }
@@ -54,25 +101,16 @@ struct ComposerTextView: UIViewRepresentable {
         }
     }
 
-    /// One line at rest, growing with the text to `maxLines`, then a fixed height that scrolls.
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView view: PastingTextView, context: Context) -> CGSize? {
-        guard let width = proposal.width, width > 0 else { return nil }
-        let fitting = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let line = view.font?.lineHeight ?? 22
-        let cap = line * CGFloat(maxLines) + view.textContainerInset.top + view.textContainerInset.bottom
-        let scrolls = fitting > cap
-        if view.isScrollEnabled != scrolls { DispatchQueue.main.async { view.isScrollEnabled = scrolls } }
-        return CGSize(width: width, height: min(fitting, cap))
-    }
-
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
-        var parent: ComposerTextView
-        init(_ parent: ComposerTextView) { self.parent = parent }
+        var parent: ComposerTextBox
+        init(_ parent: ComposerTextBox) { self.parent = parent }
 
         func textViewDidChange(_ view: UITextView) {
-            (view as? PastingTextView)?.updatePlaceholder()
+            guard let view = view as? PastingTextView else { return }
+            view.updatePlaceholder()
             if parent.text != view.text { parent.text = view.text }
+            parent.measure(view)
         }
 
         func textViewDidBeginEditing(_ view: UITextView) {
@@ -89,7 +127,23 @@ struct ComposerTextView: UIViewRepresentable {
 /// A text view that also accepts images and files on paste.
 final class PastingTextView: UITextView {
     var onPasteFiles: (([OutgoingAttachment]) -> Void)?
+    var onWidthChange: (() -> Void)?
     let placeholder = UILabel()
+    private var lastWidth: CGFloat = 0
+    private var lastHeight: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.width != lastWidth {
+            lastWidth = bounds.width
+            DispatchQueue.main.async { [weak self] in self?.onWidthChange?() }
+        }
+        // The box just grew or shrank around the caret: keep the caret in sight.
+        if bounds.height != lastHeight {
+            lastHeight = bounds.height
+            if isFirstResponder { DispatchQueue.main.async { [weak self] in guard let self else { return }; self.scrollRangeToVisible(self.selectedRange) } }
+        }
+    }
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)

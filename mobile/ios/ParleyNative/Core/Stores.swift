@@ -153,6 +153,10 @@ final class TranscriptStore {
     private var liveReplies: [(id: String, text: String)] = []
     private var liveTools: [String] = []
     private var working = false
+    /// The user message the running turn is answering, taken when the agent starts (turn_start, or its first tool
+    /// call or words): it and everything before it show as seen even before any reply is saved. `working` alone is
+    /// not enough — it is set the moment a message is sent, and stays set while an earlier turn finishes.
+    private var turnFor: String?
     private var rebuildScheduled = false
     /// Messages sent from this device that are not in the saved rows yet.
     private var pendingSends: [(id: String, text: String, date: Date, files: Int, accepted: Bool)] = []
@@ -408,8 +412,10 @@ final class TranscriptStore {
         switch envelope.type {
         case "turn_start", "typing":
             working = true
+            if envelope.type == "turn_start" || turnFor == nil { turnFor = lastUserMessage() }
         case "reply_delta", "reply_final":
             working = envelope.type == "reply_delta" ? true : working
+            if turnFor == nil { turnFor = lastUserMessage() }
             let id = envelope.messageID ?? "live"
             if let text = envelope.text, !text.isEmpty {
                 if let index = liveReplies.firstIndex(where: { $0.id == id }) {
@@ -424,6 +430,7 @@ final class TranscriptStore {
             Task { await refresh(api: api) }
         case "tool_call":
             working = true
+            if turnFor == nil { turnFor = lastUserMessage() }
             liveTools.append(envelope.toolName ?? "tool")
         case "turn_end", "error":
             working = false
@@ -432,6 +439,7 @@ final class TranscriptStore {
                 liveReplies = []
                 liveTools = []
                 working = false
+                turnFor = nil
                 rebuild()
             }
             return
@@ -472,7 +480,9 @@ final class TranscriptStore {
         let savedUser = Set(rows.suffix(40).filter { $0.role == "user" }.map { TranscriptItem.stripSpeakerPrefix($0.content) })
         let savedKeys = Set(rows.suffix(40).compactMap(\.parleyID))
         pendingSends.removeAll { savedKeys.contains($0.id) || (!$0.text.isEmpty && savedUser.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines))) }
+        var pendingKeys: [Int: String] = [:]
         for (index, pending) in pendingSends.enumerated() {
+            pendingKeys[Self.liveID(pending.id, index)] = pending.id
             let note = pending.files == 0 ? "" : (pending.files == 1 ? "📎 1 attachment" : "📎 \(pending.files) attachments")
             let text = [pending.text, note].filter { !$0.isEmpty }.joined(separator: "\n")
             all.append(.user(Message(id: Self.liveID(pending.id, index), key: nil, text: text, date: pending.date, pending: true,
@@ -487,7 +497,29 @@ final class TranscriptStore {
             all.append(.tools(id: -2, steps: liveTools.enumerated().map { ToolStep(id: -1000 - $0.offset, name: $0.element) }))
         }
         if working { all.append(.working(id: -1)) }
+        if let turnFor { Self.markSeen(through: turnFor, in: &all, pendingKeys: pendingKeys) }
         items = all
+    }
+
+    /// The newest user message on screen: a send still in flight, else the newest saved one.
+    private func lastUserMessage() -> String? {
+        if let pending = pendingSends.last { return pending.id }
+        guard let row = rows.last(where: { $0.role == "user" && $0.origin == nil }) else { return nil }
+        return row.parleyID ?? "row:\(row.id)"
+    }
+
+    /// The agent has started on `target`: show it, and every user message before it, as seen.
+    nonisolated static func markSeen(through target: String, in items: inout [TranscriptItem], pendingKeys: [Int: String]) {
+        guard let at = items.lastIndex(where: { item in
+            guard case .user(let m) = item else { return false }
+            return m.key == target || "row:\(m.id)" == target || pendingKeys[m.id] == target
+        }) else { return }
+        for i in items.indices where i <= at {
+            if case .user(var m) = items[i], m.delivery != .seen, m.delivery != nil {
+                m.delivery = .seen
+                items[i] = .user(m)
+            }
+        }
     }
 
     /// Saved rows have positive ids; live pieces get stable negative ones.

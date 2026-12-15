@@ -19,8 +19,10 @@ final class AudioServices {
     private(set) var voice = "aura-2-thalia-en"
     private(set) var keyterms: [String] = []
 
+    /// Re-read on launch, on returning to the app and on leaving Settings. A failed read keeps what was loaded
+    /// before (an empty list would quietly drop the vocabulary from every dictation).
     func loadSettings(api: ParleyAPI) async {
-        let settings = await api.audioSettings()
+        guard let settings = await api.audioSettings() else { return }
         voice = settings.voice
         keyterms = settings.keyterms
     }
