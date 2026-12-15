@@ -2939,6 +2939,10 @@ def attach_origins(db, items: List[Dict[str, Any]], *, chat_id: str) -> None:
 # display_metadata.display_text, not as a turn the user typed (2026-12-15:
 # "[ASYNC DELEGATION BATCH COMPLETE — …]" appeared as the user's bubble).
 HERMES_EVENT_KINDS = {
+    # Messaging platforms (Parley included) get this kind for self-injected
+    # async-delegation / background notices (hermes gateway/turn_context.py,
+    # #82888); the label then comes from the notice itself, see below.
+    "internal_notification": "Background notice",
     "async_delegation_complete": "Background task finished",
     "process_complete": "Background process finished",
     "model_switch": "Model changed",
@@ -2967,6 +2971,12 @@ def _apply_hermes_display(item: Dict[str, Any], row) -> None:
         text = meta.get("display_text") if isinstance(meta, dict) else None
     except Exception:
         text = None
+    if not text and kind == "internal_notification":
+        body = str(item.get("content") or "")
+        if body.startswith("[ASYNC DELEGATION"):
+            text = "Background task finished"
+        elif body.startswith("[") and "PROCESS" in body[:60].upper():
+            text = "Background process finished"
     item["origin"] = "hermes"
     item["display_kind"] = kind
     item["display_text"] = (text or HERMES_EVENT_KINDS[kind])[:200]
