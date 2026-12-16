@@ -98,6 +98,7 @@ export default async function run({ page, log, mock }) {
   log(`K1 ⌃⇧E: → ${JSON.stringify(afterE)}`);
   assert(afterE.activity && !afterE.collapsed, `K1: ⌘⇧E should open the Activity pane: ${JSON.stringify(afterE)}`);
   const titles = await page.evaluate(() => ({ rail: document.getElementById('btn-doc-drawer-rail')?.getAttribute('aria-label'), label: document.querySelector('#right-drawer-title')?.textContent?.trim() }));
-  assert(titles.rail === 'Artifacts', `rail button should be named Artifacts, got ${titles.rail}`);
-  log('K1 ⌘⇧A → Artifacts, ⌘⇧E → Activity ✓');
+  // 2026-12-16: one name for the shelf, Documents · Pins · Activity.
+  assert(titles.rail === 'Documents', `rail button should be named Documents, got ${titles.rail}`);
+  log('K1 ⌘⇧A → Documents, ⌘⇧E → Activity ✓');
 }

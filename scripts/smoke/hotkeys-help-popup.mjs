@@ -53,12 +53,13 @@ export default async function run({ page, log }) {
         r => /highlight the most recent message/i.test(r.textContent || ''),
       ),
       // 2026-11-07: ⌘⇧A became Artifacts; Activity moved to ⌘⇧E.
+      // 2026-12-16: the shelf is "Documents · Pins · Activity" everywhere.
       hasActivityDrawer: !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
         // One configurable binding per row now; "Cmd" prints ⌘ on mac and
         // "Win" elsewhere (headless Linux here), so match the Shift+key tail.
-        r => /Toggle Artifacts panel/i.test(r.textContent || '') && /⇧A|Shift\+A/.test(r.textContent || ''),
+        r => /Toggle Documents/i.test(r.textContent || '') && /⇧A|Shift\+A/.test(r.textContent || ''),
       ) && !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
-        r => /Toggle Activity panel/i.test(r.textContent || '') && /⇧E|Shift\+E/.test(r.textContent || ''),
+        r => /Toggle Activity/i.test(r.textContent || '') && /⇧E|Shift\+E/.test(r.textContent || ''),
       ),
     };
   });
@@ -77,7 +78,7 @@ export default async function run({ page, log }) {
   assert(snapshot.hasComposerEnter, 'expected a row describing the Send message binding');
   assert(snapshot.hasSlashSlash, 'expected a row describing the slash-popover binding');
   assert(snapshot.hasMessageNav, 'expected a row describing the message-navigation entry binding');
-  assert(snapshot.hasActivityDrawer, 'expected rows for the Artifacts (⌘⇧A) and Activity (⌘⇧E) panel hotkeys');
+  assert(snapshot.hasActivityDrawer, 'expected rows for the Documents (⌘⇧A) and Activity (⌘⇧E) panel hotkeys');
   assert(snapshot.rowCount >= 12, `expected ≥12 binding rows total, got ${snapshot.rowCount}`);
   log('categories + key rows present ✓');
 

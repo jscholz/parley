@@ -112,7 +112,12 @@ export default async function run({ page, log, mock }) {
     null, { timeout: 8000, polling: 100 },
   );
   const healed = await page.evaluate(() => ({
-    subtitle: document.querySelector('#doc-drawer-body .doc-drawer-subtitle')?.textContent || '',
+    // A meeting's "Recorded …" line is the header's meta line since
+    // 2026-12-16 ("Meeting · 24 Aug 10:35 · …", the raw line as its
+    // tooltip); any other lead line stays the in-body subtitle.
+    subtitle: [document.querySelector('#doc-drawer-body .doc-drawer-metaline')?.getAttribute('title') || '',
+      document.querySelector('#doc-drawer-body .doc-drawer-subtitle')?.textContent || ''].join(' ').trim(),
+    metaline: document.querySelector('#doc-drawer-body .doc-drawer-metaline')?.textContent || '',
     body: document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent || '',
     speakerAnchors: document.querySelectorAll('#doc-drawer-body .doc-drawer-content strong.doc-speaker').length,
   }));
@@ -120,6 +125,7 @@ export default async function run({ page, log, mock }) {
     `restored capture's transcript must be re-shelved, got body "${healed.body.slice(0, 120)}"`);
   assert(/Recorded 2026-08-26/.test(healed.subtitle),
     `capture meta line must render as the styled subtitle, got "${healed.subtitle}"`);
+  assert(/^Meeting · 26 Aug\b/.test(healed.metaline), `meta line reads "Meeting · 26 Aug …", got "${healed.metaline}"`);
   assert(healed.speakerAnchors >= 1, 'diarized speaker leads must carry the .doc-speaker anchor');
   log('restore: tombstone → complete, transcript re-shelved (subtitle + speaker anchors present)');
 

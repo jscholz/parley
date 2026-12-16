@@ -32,6 +32,7 @@
 //             action label), never one tap, and NEVER the legacy bare
 //             DELETE (that verb is the incident).
 
+import { shelfIcon } from '../../ui/shelfIcons.ts';
 import { apiUrl } from '../../apiBase.ts';
 import { confirmDialog } from '../../confirmDialog.ts';
 import { toast } from '../../toast.ts';
@@ -152,7 +153,7 @@ function paint(section: HTMLElement, rows: DiscardedCapture[]): void {
   toggle.setAttribute('aria-expanded', String(expanded));
   const caret = document.createElement('span');
   caret.className = 'recently-deleted-caret';
-  caret.textContent = '›';
+  caret.innerHTML = shelfIcon('chevronRight', { size: 14 });
   const label = document.createElement('span');
   label.className = 'recently-deleted-label';
   label.textContent = `Recently Deleted (${rows.length})`;
@@ -222,7 +223,7 @@ async function restoreFlow(row: DiscardedCapture, section: HTMLElement): Promise
       method: 'POST', headers: lifecycleHeaders(),
     });
     if (!res.ok) throw new Error(`restore failed (${res.status})`);
-    toast('Recording restored — back on the Docs shelf.');
+    toast('Recording restored — back in Documents.');
     // Restore is data recovery, not resume: the capture returns
     // complete/failed, never to a phantom "recording" (CAPTURE_API.md).
     void healRestoredDoc(row);

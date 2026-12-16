@@ -191,11 +191,11 @@ function ensureDialog() {
   dlg.className = 'cmdk-dialog';
   dlg.innerHTML = `
     <div class="cmdk-input-row">
-      <input type="text" class="cmdk-input" placeholder="Search sessions, artifacts and messages…" spellcheck="false" autocomplete="off" />
+      <input type="text" class="cmdk-input" placeholder="Search sessions, documents and messages…" spellcheck="false" autocomplete="off" />
       <div class="cmdk-scopes" role="tablist" aria-label="Search scope">
         <button type="button" class="cmdk-scope on" data-scope="all" role="tab" aria-selected="true">All</button>
         <button type="button" class="cmdk-scope" data-scope="sessions" role="tab" aria-selected="false">Sessions</button>
-        <button type="button" class="cmdk-scope" data-scope="artifacts" role="tab" aria-selected="false">Artifacts</button>
+        <button type="button" class="cmdk-scope" data-scope="artifacts" role="tab" aria-selected="false">Documents</button>
         <button type="button" class="cmdk-scope" data-scope="messages" role="tab" aria-selected="false">Messages</button>
         <span class="cmdk-scope-hint">Tab</span>
       </div>
@@ -204,7 +204,7 @@ function ensureDialog() {
       <button type="button" class="cmdk-pill" hidden></button>
       <div class="cmdk-section-title" data-section-title="sessions">Sessions</div>
       <ul class="cmdk-list" data-section="sessions"></ul>
-      <div class="cmdk-section-title cmdk-artifacts-title" data-section-title="artifacts">Artifacts <span class="cmdk-status cmdk-artifacts-status"></span></div>
+      <div class="cmdk-section-title cmdk-artifacts-title" data-section-title="artifacts">Documents <span class="cmdk-status cmdk-artifacts-status"></span></div>
       <ul class="cmdk-list" data-section="artifacts"></ul>
       <div class="cmdk-section-title cmdk-messages-title" data-section-title="messages">Messages <span class="cmdk-status cmdk-messages-status"></span></div>
       <ul class="cmdk-list" data-section="messages"></ul>
@@ -336,7 +336,7 @@ function applyScopeChrome() {
   }
   if (inputEl) {
     inputEl.placeholder = scope === 'all' ? 'Search sessions, artifacts and messages…'
-      : scope === 'sessions' ? 'Search sessions…' : scope === 'artifacts' ? 'Search artifacts…' : 'Search messages…';
+      : scope === 'sessions' ? 'Search sessions…' : scope === 'artifacts' ? 'Search documents…' : 'Search messages…';
   }
 }
 

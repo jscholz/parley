@@ -3,10 +3,12 @@
 // the expand and download. You just don't do it with the X. Also, that
 // header is a bit ugly … cobbled together."
 //
-// The reader head is ONE sticky block, two lines, first in the body:
-//   H1  structure — exactly one head; it holds the title row (title, ✕)
-//       and the action row (tag · file · age · chat · expand · download);
-//       nothing but the head precedes the document
+// The reader head is ONE sticky block, first in the body:
+//   H1  structure — exactly one head; it holds the title row (glyph,
+//       title, ✕), the actions in the spec order (Chat · Full screen ·
+//       ⋯ · ✕; Full screen desktop only) and the meta line ("Markdown ·
+//       updated 2s ago"); nothing but the head precedes the document
+//       (2026-12-16 web↔iPhone unification, "Document header")
 //   H2  the ✕ is reachable at ANY scroll position: scrolled deep into the
 //       document the head still sits at the top of the viewport, the ✕ is
 //       the element under its own centre, and clicking it closes the doc
@@ -14,7 +16,8 @@
 //       heading is kept
 //   H4  the list rows: close shows on hover where a pointer can hover and
 //       is always visible on touch; the active row carries the accent bar
-//   H5  full screen: the same head sticks inside the reading column
+//   H5  full screen (desktop): the same head sticks inside the reading
+//       column; a phone offers no full screen (the sheet is the screen)
 //
 // Polls, never one-shot samples (feedback_smokes_poll_dont_sample).
 
@@ -67,7 +70,11 @@ export default async function run({ page, log, mock }) {
       first: kids[0],
       titleInHead: !!h?.querySelector('.doc-drawer-title .doc-drawer-title-text'),
       closeInHead: !!h?.querySelector('.doc-drawer-title .doc-drawer-remove'),
-      actions: ['doc-drawer-tag', 'doc-drawer-file', 'doc-drawer-meta', 'doc-drawer-openchat', 'doc-drawer-expand', 'doc-drawer-download'].filter((c) => !h?.querySelector(`.doc-drawer-actions .${c}`)),
+      actions: ['doc-drawer-metaline', 'doc-drawer-meta', 'doc-drawer-openchat', 'doc-drawer-expand', 'doc-drawer-more'].filter((c) => !h?.querySelector(`.${c}`)),
+      order: Array.from(h?.querySelectorAll('.doc-drawer-openchat, .doc-drawer-expand, .doc-drawer-more, .doc-drawer-remove') || [])
+        .filter((el) => getComputedStyle(el).display !== 'none').map((el) => el.className.split(' ')[0].replace('doc-drawer-', '')).join(','),
+      meta: h?.querySelector('.doc-drawer-metaline')?.textContent || '',
+      metaFont: h ? getComputedStyle(h.querySelector('.doc-drawer-metaline')).fontFamily : '',
       strayRows: kids.filter((c) => c === 'doc-drawer-title' || c === 'doc-drawer-actions').length,
       sticky: h ? getComputedStyle(h).position : null,
       bg: h ? getComputedStyle(h).backgroundColor : null,
@@ -76,7 +83,11 @@ export default async function run({ page, log, mock }) {
   log(`H1 ${JSON.stringify(s1)}`);
   assert(s1.heads === 1 && s1.first === 'doc-drawer-header', `H1: expected one head first in the body, got ${s1.heads} / first ${s1.first}`);
   assert(s1.titleInHead && s1.closeInHead, 'H1: title row must hold the title text and the ✕');
-  assert(s1.actions.length === 0, `H1: action row is missing ${s1.actions.join(', ')}`);
+  assert(s1.actions.length === 0, `H1: head is missing ${s1.actions.join(', ')}`);
+  const wantOrder = phone ? 'openchat,more,remove' : 'openchat,expand,more,remove';
+  assert(s1.order === wantOrder, `H1: actions must read ${wantOrder}, got ${s1.order}`);
+  assert(/^Markdown · updated \d+s ago$/.test(s1.meta), `H1: meta line should read "Markdown · updated Ns ago", got "${s1.meta}"`);
+  assert(!/mono/i.test(s1.metaFont), `H1: meta line must be proportional, got ${s1.metaFont}`);
   assert(s1.strayRows === 0, 'H1: title/action rows must live inside the head, not loose in the body');
   assert(s1.sticky === 'sticky' && s1.bg !== 'rgba(0, 0, 0, 0)', `H1: head must be sticky and opaque (${s1.sticky}, ${s1.bg})`);
 
@@ -146,6 +157,12 @@ export default async function run({ page, log, mock }) {
   // ── H5 — full screen keeps the sticky head ──────────────────────────
   await page.evaluate(() => document.querySelector('.doc-shelf-item-main')?.click());
   await pollUntil(page, () => !!document.querySelector('#doc-drawer-body .doc-drawer-expand'), null, { timeout: 3_000, label: 'H5: reader did not return' });
+  if (phone) {
+    const shown = await page.evaluate(() => getComputedStyle(document.querySelector('#doc-drawer-body .doc-drawer-expand')).display !== 'none');
+    assert(!shown, 'H5 phone: full screen is a desktop mode — no expand button in the sheet');
+    log('H5 phone: no full-screen button ✓');
+    return;
+  }
   await page.click('#doc-drawer-body .doc-drawer-expand');
   await pollUntil(page, () => !!document.querySelector('.doc-fullscreen .doc-drawer-header'), null, { timeout: 3_000, label: 'H5: full screen did not open' });
   await page.evaluate(() => { document.querySelector('.doc-fullscreen-column').scrollTop = 1500; });

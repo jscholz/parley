@@ -9,7 +9,9 @@ import {
   markRead,
   type ActivityItem,
 } from '../../notifications/activityStore.ts';
-import { chatLabelFor, formatRelativeTime } from './common.ts';
+import { formatRelativeTime } from './common.ts';
+import { chatTitleFor } from './chatTitle.ts';
+import { shelfIcon } from '../../ui/shelfIcons.ts';
 
 export type ActivityOpenHandler = (chatId: string, msgId: string | null) => boolean | Promise<boolean | void> | void;
 export type ApprovalActionHandler = (chatId: string, action: 'approve' | 'approve_session' | 'deny', msgId: string | null) => void | Promise<void>;
@@ -22,8 +24,13 @@ export function createActivityModule(opts: {
   onApprovalAction?: ApprovalActionHandler | null;
   onSelect?: () => void;
 }): RightDrawerModule {
+  let lastCtx: RightDrawerModuleContext | null = null;
   const render = (ctx: RightDrawerModuleContext) => {
     void refreshFromServer();
+    paint(ctx);
+  };
+  const paint = (ctx: RightDrawerModuleContext) => {
+    lastCtx = ctx;
     const items = listActivity();
     opts.list.innerHTML = '';
     const clearable = items.some((item) => item.kind !== 'approval' || !!item.resolved);
@@ -42,6 +49,12 @@ export function createActivityModule(opts: {
     opts.list.hidden = false;
     for (const item of items) opts.list.appendChild(renderActivityItem(item, opts));
   };
+  // Cards name their chat by title; when the session list (re)loads after
+  // the cards painted, re-render so a fallback id slug becomes the title
+  // (same contract as the Pins captions, field 2026-09-12).
+  window.addEventListener('parley:sessions-cached', () => {
+    if (lastCtx && !opts.panel.hidden) paint(lastCtx);
+  });
   return {
     id: 'activity',
     title: 'Activity',
@@ -132,13 +145,14 @@ function renderActivityItem(item: ActivityItem, opts: {
   footer.className = 'activity-item-footer';
   const chat = document.createElement('span');
   chat.className = 'pin-item-chat';
-  chat.textContent = item.chatId ? chatLabelFor(item.chatId) : 'No chat';
+  chat.textContent = item.chatId ? chatTitleFor(item.chatId) : 'No chat';
+  if (item.chatId) chat.title = chat.textContent;
   const dismiss = document.createElement('button');
-  dismiss.className = 'pin-item-unpin-btn';
+  dismiss.className = 'pin-item-unpin-btn activity-item-dismiss';
   dismiss.type = 'button';
   dismiss.title = 'Dismiss';
   dismiss.setAttribute('aria-label', 'Dismiss activity');
-  dismiss.textContent = 'x';
+  dismiss.innerHTML = shelfIcon('close', { size: 16 });
   dismiss.onclick = (e) => { e.stopPropagation(); dismissActivity(item.id); };
   footer.appendChild(chat);
   footer.appendChild(dismiss);
