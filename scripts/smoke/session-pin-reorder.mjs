@@ -75,6 +75,17 @@ export default async function run({ page, log }) {
   log('setup ✓ pinned region [beta, alpha]');
 
   // ── Drag beta (top) down past alpha's midpoint → [alpha, beta] ──────
+  // Measure after the rebuilt rows have rendered: drawer rows are
+  // content-visibility:auto, so a row measured in the frame it was built
+  // still reports its 60 px intrinsic placeholder, and a drag aimed by
+  // that stale box lands on the row below the pinned region. (Pinning
+  // through the ⋯ menu, 2026-12-16, rebuilds the list right before this.)
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await pollUntil(page, (id) => {
+    const li = document.querySelector(`#sessions-list li[data-chat-id="${id}"]`);
+    const row = li?.querySelector('.sess-row');
+    return !!li && !!row && li.getBoundingClientRect().height < row.getBoundingClientRect().height + 24;
+  }, ID('beta'), { timeout: 3_000, label: 'pinned rows never rendered at their real height' });
   const beta = await rowBox(page, ID('beta'));
   const alpha = await rowBox(page, ID('alpha'));
   assert(beta && alpha, 'could not measure pinned row boxes');
