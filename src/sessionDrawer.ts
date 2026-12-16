@@ -485,7 +485,14 @@ let drawerLens: DrawerLens = 'all';
 /** Unread lens: chats seen unread while the lens is on stay listed after
  *  being read, until the lens changes (else opening one makes it vanish). */
 const unreadLensKeep = new Set<string>();
-function hasDraftFor(id: string): boolean { return !!composerDrafts.getDraft(id).trim(); }
+/** A chat holds a draft ELSEWHERE: the bound chat's draft is the text in
+ *  the composer, so it is neither a "Draft:" row (renderRow) nor counted
+ *  under the Drafts lens. Besides being what the lens means, this keeps
+ *  typing from re-laying-out the sidebar: the count appearing on the first
+ *  keystroke, with the one-row composer's caret in the bottom of the
+ *  window, left Chromium presenting no frame for up to seconds after a
+ *  chat opened (2026-12-16, long-chat-stays-responsive). */
+function hasDraftFor(id: string): boolean { return id !== composerDrafts.boundTo() && !!composerDrafts.getDraft(id).trim(); }
 
 // Switch focus state (optimistic highlight, committed view, generation)
 // is owned by switchController — see that module's header. Reads come
@@ -717,7 +724,7 @@ function updateLensCounts(rows: any[]): void {
   if (!row) return;
   let unread = 0;
   for (const r of rows) if (r?.id && unreadFor(r.id) > 0) unread++;
-  const drafts = composerDrafts.draftChatIds().length;
+  const drafts = composerDrafts.draftChatIds().filter((id) => hasDraftFor(id)).length;
   const set = (lens: string, n: number) => {
     const el = row.querySelector<HTMLElement>(`.sess-lens-chip[data-lens="${lens}"] .sess-lens-count`);
     if (!el) return;

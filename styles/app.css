@@ -4358,6 +4358,17 @@
   .composer.compact textarea,
   .composer.compact .composer-quote-view { padding: 11px 6px 11px 4px; }
   .composer.compact textarea { min-height: 44px; }
+  /* Desktop: the one-row composer keeps its TOP edge where the two-row one
+     has it (the second row grows into the space below), so switching
+     rows never resizes the transcript. It also keeps the caret out of the
+     window's bottom ~50 px: there, in desktop Chrome, a keystroke whose
+     only damage is the text field was not presented for up to seconds
+     after a chat opened whenever the sidebar re-laid-out
+     (long-chat-stays-responsive, 2026-12-16; the headless shell does not
+     show it, full Chrome does). */
+  @media (min-width: 700px) {
+    .composer.compact { margin-bottom: 50px; }
+  }
   body.has-composer-edit .composer.compact #composer-input,
   body.has-composer-edit .composer.compact .composer-quote-view { padding-right: 6px; }
   .composer-attachments {
