@@ -98,12 +98,16 @@ export default async function run({ page, log, mock }) {
   await page.click('#btn-right-drawer');
   await pollUntil(page, () => document.getElementById('pin-drawer')?.classList.contains('expanded'), undefined,
     { timeout: 4_000, label: 'H: the shelf button should open the right drawer' });
-  await page.click('#btn-right-drawer').catch(() => {});
-  if (await page.evaluate(() => document.getElementById('pin-drawer')?.classList.contains('expanded'))) {
-    await page.keyboard.press('Escape');
-  }
+  // Close it again: on phone widths the shelf is a sheet over the header, closed with its Done button (as on
+  // the iPhone); on desktop the shelf button toggles it.
+  const sheetDone = await page.evaluate(() => {
+    const d = document.getElementById('right-drawer-done');
+    return !!d && d.getBoundingClientRect().width > 0 && getComputedStyle(d).display !== 'none';
+  });
+  if (sheetDone) await page.click('#right-drawer-done');
+  else await page.click('#btn-right-drawer').catch(() => {});
   await pollUntil(page, () => !document.getElementById('pin-drawer')?.classList.contains('expanded'), undefined,
-    { timeout: 4_000, label: 'H: the shelf button should close the right drawer again' });
+    { timeout: 4_000, label: sheetDone ? 'H: Done should close the phone shelf sheet' : 'H: the shelf button should close the right drawer again' });
   log('H: shelf toggles the right drawer ✓');
 
   // ── E: new chat → empty screen ──
