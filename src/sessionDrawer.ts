@@ -1960,7 +1960,7 @@ function openMenu(li: HTMLLIElement, s: any) {
   // scroll bar, the menu is underneath the Refresh/Settings box"). As a
   // child of the row it lived inside the scrolling .sidebar-content,
   // which clips it, and under .sidebar-bottom, which paints over it.
-  // On <body> it clips to nothing; it anchors to the ⋮ button and flips
+  // On <body> it clips to nothing; it anchors to the ⋯ button and flips
   // ABOVE it when there is no room below.
   menu.classList.add('portal');
   const anchor = (li.querySelector('.sess-menu-btn') as HTMLElement | null) ?? li;
