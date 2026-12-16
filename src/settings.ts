@@ -993,7 +993,7 @@ export function hydrate(handlers: {
         x.type = 'button';
         x.className = 'kt-chip-x';
         x.setAttribute('aria-label', `remove ${t}`);
-        x.textContent = '×';
+        x.innerHTML = icon('close', { size: 12 });
         x.onclick = () => { editEpoch++; terms = terms.filter(v => v !== t); renderChips(); saveKeyterms(); };
         chip.appendChild(x);
         keytermsChips.appendChild(chip);

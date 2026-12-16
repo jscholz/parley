@@ -9,6 +9,7 @@
  * `err` variant tints it red.
  */
 
+import { icon } from './ui/icons.ts';
 let toastEl: HTMLElement | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -79,7 +80,7 @@ export function toastAction(
   dismiss.type = 'button';
   dismiss.className = 'toast-dismiss';
   dismiss.setAttribute('aria-label', 'Dismiss');
-  dismiss.textContent = '✕';
+  dismiss.innerHTML = icon('close', { size: 14 });
   dismiss.addEventListener('click', () => toastEl?.classList.remove('visible', 'has-action'));
   toastEl.appendChild(dismiss);
   toastEl.classList.remove('err');

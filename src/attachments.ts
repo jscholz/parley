@@ -7,6 +7,7 @@
  * interacts via the exported helpers — no direct DOM pokes.
  */
 
+import { icon } from './ui/icons.ts';
 import { log } from './util/log.ts';
 import { apiUrl } from './apiBase.ts';
 import * as status from './status.ts';
@@ -408,7 +409,8 @@ function renderChips() {
     btn.type = 'button';
     btn.className = 'chip-remove';
     btn.title = 'Remove';
-    btn.textContent = '×';
+    btn.innerHTML = icon('close', { size: 12 });
+    btn.setAttribute('aria-label', 'Remove');
     btn.onclick = () => {
       const [removed] = pending.splice(i, 1);
       revokePreview(removed);

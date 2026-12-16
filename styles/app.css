@@ -4651,7 +4651,7 @@
   @media (hover: hover) { .composer .composer-chevron:hover { color: var(--fg); background: var(--surface-subtle-2); } }
   .composer .composer-chevron svg { width: 16px; height: 16px; }
   .composer .composer-chevron[aria-expanded="true"] { color: var(--fg); }
-  @media (pointer: coarse) { .composer .composer-chevron { width: 28px; height: 44px; } }
+  @media (pointer: coarse) { .composer .composer-chevron { width: 44px; height: 44px; } }   /* 44 px touch target (spec H2) */
   .mic-mode-menu .mic-toggle-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
   .mic-mode-menu .mic-toggle-sub { font-size: 12px; color: var(--muted); }
   .mic-mode-menu .mic-toggle-sub:empty { display: none; }
@@ -7513,3 +7513,11 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   white-space: pre-wrap; margin-top: 6px; padding-left: 10px;
   border-left: 3px solid var(--border-strong); overflow-wrap: anywhere;
 }
+
+/* Text glyphs became the shared SVG ones (spec H2, 2026-12-16: never a
+   text ×, ✕, › or ‹ in the chrome). The svg sits centred in the box the
+   character used to fill. */
+.ins-row-chevron, .ins-back-chevron { display: inline-flex; align-items: center; }
+.ins-back-chevron { margin-top: 0; }
+.kt-chip-x svg, .chip-remove svg, .draft-dismiss svg, .q-dismiss svg,
+.lightbox-close svg, .toast-dismiss svg, .iab-dismiss svg { display: block; margin: auto; }
