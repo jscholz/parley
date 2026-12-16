@@ -13,8 +13,16 @@
  * today and part ways later without every call site changing.
  *
  * Exceptions to "outline only" are explicit and few: the call button and
- * the send button are the composer's filled accent controls, and the
- * record dot is a filled dot inside a ring (record.circle).
+ * the send button are the composer's filled accent controls, the record
+ * dot is a filled dot inside a ring (record.circle), the ellipsis dots are
+ * solid so they read at 14 px, and the media player's main play/pause is
+ * filled (media convention: mediaPlay / mediaPause).
+ *
+ * ONE module (2026-12-16, H2): the shelf's glyphs (documents, pins,
+ * activity, the document header and the meeting player) used to live in
+ * src/ui/shelfIcons.ts; they are here now, under the same concept names.
+ * `icon(name, opts)` renders any glyph by name; `mountGlyphs` fills the
+ * `data-glyph` placeholders in index.html.
  */
 
 export interface GlyphOptions {
@@ -59,7 +67,7 @@ export const shelf = (o?: GlyphOptions) =>
 
 /** ellipsis — three horizontal dots (never a text ⋮ / ⋯). */
 export const more = (o?: GlyphOptions) =>
-  svg('<circle cx="5.5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18.5" cy="12" r="1"/>', o);
+  svg('<circle cx="5.5" cy="12" r="1.1" fill="currentColor"/><circle cx="12" cy="12" r="1.1" fill="currentColor"/><circle cx="18.5" cy="12" r="1.1" fill="currentColor"/>', o);
 
 /** doc.on.doc — two overlapping rounded squares. */
 export const copy = (o?: GlyphOptions) =>
@@ -172,6 +180,61 @@ export const photosAndFiles = (o?: GlyphOptions) =>
 export const endCall = (o?: GlyphOptions) =>
   svg('<path d="M3.5 13.8c4.7-4.1 12.3-4.1 17 0l-1.6 2.6-3.4-1.2-.4-2.4a11 11 0 0 0-6.2 0l-.4 2.4-3.4 1.2z"/>', o);
 
+// ── Shelf, document header and meeting player (was src/ui/shelfIcons.ts) ──
+
+/** magnifyingglass — search chats and messages. */
+export const search = (o?: GlyphOptions) =>
+  svg('<circle cx="11" cy="11" r="6.5"/><line x1="20" y1="20" x2="15.8" y2="15.8"/>', o);
+
+/** chevron.right — a row that opens a screen, a folded disclosure. */
+export const chevronRight = (o?: GlyphOptions) => svg('<path d="M9.5 6l6 6-6 6"/>', o);
+
+/** chevron.up — collapse. */
+export const chevronUp = (o?: GlyphOptions) => svg('<path d="M6 14.5l6-6 6 6"/>', o);
+
+/** chevron.left — back to the previous screen. */
+export const back = (o?: GlyphOptions) => svg('<path d="M14.5 6l-6 6 6 6"/>', o);
+
+/** Full screen, leave (desktop only) — arrows in. */
+export const fullScreenExit = (o?: GlyphOptions) =>
+  svg('<path d="M20 10h-6V4"/><path d="M14 10l6.5-6.5"/><path d="M4 14h6v6"/><path d="M10 14l-6.5 6.5"/>', o);
+
+/** pencil — rename. */
+export const rename = (o?: GlyphOptions) =>
+  svg('<path d="M15.5 5.5l3 3"/><path d="M5 19l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L9 18z"/>', o);
+
+/** trash — delete. */
+export const trash = (o?: GlyphOptions) =>
+  svg('<path d="M4.5 6.5h15"/><path d="M9.5 6.5V4.5h5v2"/><path d="M6.5 6.5l.8 12.5a1.5 1.5 0 0 0 1.5 1.5h6.4a1.5 1.5 0 0 0 1.5-1.5l.8-12.5"/><path d="M10 10.5v6"/><path d="M14 10.5v6"/>', o);
+
+/** link — copy link. */
+export const link = (o?: GlyphOptions) =>
+  svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>', o);
+
+const FIFTEEN = '<text x="12" y="15.6" text-anchor="middle" font-size="8" font-weight="600" fill="currentColor" stroke="none" font-family="system-ui, -apple-system, sans-serif">15</text>';
+/** gobackward.15 — the arrow opens from 12 o'clock; "15" sits inside the ring. */
+export const back15 = (o?: GlyphOptions) =>
+  svg('<path d="M9 3.6A8.5 8.5 0 1 1 3.9 9"/><path d="M9.3 1.3 9 3.6l2.3.9"/>' + FIFTEEN, o);
+
+/** goforward.15. */
+export const forward15 = (o?: GlyphOptions) =>
+  svg('<path d="M15 3.6A8.5 8.5 0 1 0 20.1 9"/><path d="M14.7 1.3l.3 2.3-2.3.9"/>' + FIFTEEN, o);
+
+/** play.fill — the media player's main button (filled: media convention). */
+export const mediaPlay = (o?: GlyphOptions) =>
+  svg('<path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.6-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z" fill="currentColor" stroke="none"/>', o);
+
+/** pause.fill — the media player's main button while playing. */
+export const mediaPause = (o?: GlyphOptions) =>
+  svg('<rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/>', o);
+
+/** pause — pause a spoken reply (outline, the partner of `speak`). */
+export const pauseSpeak = (o?: GlyphOptions) =>
+  svg('<line x1="9" y1="5.5" x2="9" y2="18.5"/><line x1="15" y1="5.5" x2="15" y2="18.5"/>', o);
+
+/** checkmark — done (copied). Alias of `accept` under its own concept. */
+export const done = (o?: GlyphOptions) => svg('<polyline points="19.5 6.5 9.5 16.5 4.5 11.5"/>', o);
+
 /** Every glyph by concept name — what `mountGlyphs` reads from
  *  `data-glyph="<name>"` placeholders in index.html. */
 export const GLYPHS = {
@@ -179,9 +242,33 @@ export const GLYPHS = {
   openInChat, fullScreen, share, download, close, recordMeeting, document: document_,
   meetingDoc, webPage, activity, attach, dictate, stop, liveCall, send, accept,
   chevronDown, pocketLock, camera, photosAndFiles, endCall,
+  search, chevronRight, chevronUp, back, fullScreenExit, rename, trash, link,
+  back15, forward15, mediaPlay, mediaPause, pauseSpeak, done,
 } as const;
 
 export type GlyphName = keyof typeof GLYPHS;
+
+/** SVG markup for any glyph by concept name. */
+export function icon(name: GlyphName, opts: GlyphOptions = {}): string {
+  return GLYPHS[name](opts);
+}
+
+/** Kind glyph for a shelf document: meetings = waveform, HTML = globe
+ *  ("Web page"), everything else = doc.text. */
+export function docKindIcon(doc: { source?: string; format?: string }): GlyphName {
+  if (doc.source === 'capture') return 'meetingDoc';
+  if (doc.format === 'html') return 'webPage';
+  return 'document';
+}
+
+/** The word for a document's kind in meta lines ("Markdown · updated 2h
+ *  ago"), same vocabulary as the iPhone's Documents list. */
+export function docKindLabel(doc: { source?: string; format?: string }): string {
+  if (doc.source === 'capture') return 'Meeting';
+  if (doc.format === 'html') return 'Web page';
+  if (doc.format === 'markdown') return 'Markdown';
+  return 'Text';
+}
 
 /** Fill every `[data-glyph]` placeholder under `root` with its glyph.
  *  A placeholder may carry `data-glyph-size` and `data-glyph-icon` (the

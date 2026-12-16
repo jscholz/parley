@@ -32,7 +32,7 @@
 //             action label), never one tap, and NEVER the legacy bare
 //             DELETE (that verb is the incident).
 
-import { shelfIcon } from '../../ui/shelfIcons.ts';
+import { icon } from '../../ui/icons.ts';
 import { apiUrl } from '../../apiBase.ts';
 import { confirmDialog } from '../../confirmDialog.ts';
 import { toast } from '../../toast.ts';
@@ -153,7 +153,7 @@ function paint(section: HTMLElement, rows: DiscardedCapture[]): void {
   toggle.setAttribute('aria-expanded', String(expanded));
   const caret = document.createElement('span');
   caret.className = 'recently-deleted-caret';
-  caret.innerHTML = shelfIcon('chevronRight', { size: 14 });
+  caret.innerHTML = icon('chevronRight', { size: 14 });
   const label = document.createElement('span');
   label.className = 'recently-deleted-label';
   label.textContent = `Recently Deleted (${rows.length})`;
