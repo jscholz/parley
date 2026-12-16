@@ -1501,6 +1501,9 @@
      * headings. */
     #settings .settings-shell .settings-group + .settings-group .group-label { padding-top: var(--space-6); }
   }
+  @media (min-width: 700px) {
+    #settings .settings-back, #settings .settings-nav-chev { display: none; }
+  }
   #settings .settings-nav-btn {
     display: flex; align-items: center; gap: var(--space-3);
     text-align: left; background: transparent; color: var(--fg);
@@ -1789,36 +1792,58 @@
     /* Keep the X upper-right; nudge closer to the corner since the
      * drag handle occupies the visual top-center. */
     #settings .info-close { top: 6px; right: 6px; }
-    /* No nav column: its buttons and dividers go, search stays on top of
-     * the stack and Advanced mode becomes the footer row. All groups are
-     * visible (override the desktop [hidden]). */
+    /* ── The iPhone's settings (spec G1, 2026-12-16) ──
+     * Root screen = the nav: search, then one icon row per section (same
+     * names and order as the desktop nav, groups split by a gap), then
+     * Advanced mode. A row opens the section as a nested screen
+     * (#settings.settings-drilled, settings.ts setDrilled): the title bar
+     * names it and gains a back button; only that section's groups show.
+     * A search on the root shows its hits across sections instead. */
     #settings .settings-shell { display: flex; flex-direction: column; }
-    #settings .settings-nav { display: contents; }
-    #settings .settings-nav .settings-nav-btn,
+    /* One sheet height for the list and every nested screen, so a tap
+       into a section does not make the sheet jump. */
+    #settings .settings-inner { min-height: 80vh; }
+    #settings .settings-nav { display: flex; flex-direction: column; gap: 0; padding-bottom: var(--space-3); }
+    #settings .settings-search { order: -1; margin: var(--space-3) 0 var(--space-2); }
+    #settings .settings-nav .settings-nav-btn {
+      min-height: 48px; padding: 0 2px; gap: 14px; border-radius: 0;
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: var(--content-size); -webkit-tap-highlight-color: transparent;
+    }
+    #settings .settings-nav .settings-nav-btn svg { width: 22px; height: 22px; color: var(--fg); }
+    #settings .settings-nav .settings-nav-btn.active { background: transparent; font-weight: 400; }
+    #settings .settings-nav .settings-nav-btn:hover { background: transparent; }
+    #settings .settings-nav .settings-nav-btn:active { background: var(--surface-subtle-2); }
+    #settings .settings-nav-chev { display: inline-flex; margin-left: auto; color: var(--muted); }
+    #settings .settings-nav .settings-nav-btn .settings-nav-chev svg { width: 16px; height: 16px; color: var(--muted); }
     #settings .settings-nav .settings-nav-div,
-    #settings .settings-nav .settings-nav-sep { display: none; }
-    #settings .settings-search { order: -1; margin: var(--space-3) 0 0; }
-    #settings .settings-shell .settings-group[hidden] { display: block !important; }
-    #settings .settings-shell .settings-group { border-bottom: 1px solid var(--border); }
-    /* Foldable sections (field 2026-10-12: "massive and tough to
-     * browse"). The section label is the toggle; folded = label only.
-     * Fold state persists per section (settings.ts). */
+    #settings .settings-nav .settings-nav-sep { height: var(--space-4); margin: 0; background: none; }
+    /* Root: the list only (a search shows its hits under the field). */
+    #settings:not(.settings-drilled):not(.searching) .settings-content { display: none; }
+    #settings.searching:not(.settings-drilled) .settings-nav .settings-nav-btn,
+    #settings.searching:not(.settings-drilled) .settings-nav .settings-nav-div,
+    #settings.searching:not(.settings-drilled) .settings-nav .settings-nav-sep,
+    #settings.searching:not(.settings-drilled) .settings-advanced { display: none; }
+    /* Nested screen: the section's groups, nothing of the list. */
+    #settings.settings-drilled .settings-nav { display: none; }
+    #settings.settings-drilled .settings-content { padding-top: var(--space-2); }
     #settings .settings-group > .group-label {
-      cursor: pointer; display: flex; align-items: center; gap: 8px;
-      padding: 14px 0; min-height: 48px; box-sizing: border-box;
-      font-size: var(--content-size);
-      -webkit-tap-highlight-color: transparent;
+      padding: var(--space-4) 0 var(--space-1); font-size: calc(var(--content-size) - 2px);
+      font-weight: 600; color: var(--muted);
     }
-    #settings .settings-group > .group-label::after {
-      content: ''; margin-left: auto; width: 7px; height: 7px;
-      border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
-      transform: rotate(45deg); transition: transform 0.15s ease;
-      margin-right: 4px; color: var(--muted);
+    #settings .settings-group > .group-label.dup-title { display: none; }
+    #settings .settings-group:not([hidden]) + .settings-group:not([hidden]) { margin-top: var(--space-2); }
+    #settings.searching .settings-group > .group-label { display: block; }
+    #settings .settings-group { padding-bottom: var(--space-3); }
+    /* Title bar: back on the left of a nested screen. */
+    #settings .settings-back {
+      position: absolute; top: 6px; left: 4px; z-index: 10;
+      width: 44px; height: 44px; border: none; border-radius: 50%;
+      background: transparent; color: var(--fg); cursor: pointer;
+      display: flex; align-items: center; justify-content: center; touch-action: manipulation;
     }
-    #settings .settings-group.folded > .group-label::after { transform: rotate(-45deg); }
-    /* Search unfolds whatever it finds. */
-    #settings:not(.searching) .settings-group.folded > :not(.group-label) { display: none !important; }
-    #settings .settings-group:not(.folded) { padding-bottom: var(--space-3); }
+    #settings .settings-back[hidden] { display: none; }
+    #settings.settings-drilled .settings-header .settings-title { text-align: center; padding: 0 48px; }
     /* Rows: a small control (toggle, short select, button) stays at the
      * right edge; a wide one (slider, text, a value line) stacks under
      * its label at full width. */
@@ -3577,9 +3602,11 @@
     .line:not(.s0) .msg-foot .pin-mark { order: -1; }
   }
   /* The at-rest pinned indicator: a small pin beside the time. */
-  .line .msg-foot .pin-mark { display: none; color: var(--primary); align-items: center; flex: none; }
+  /* Its slot is always reserved (hidden until pinned) so pinning never
+     shifts the time or the actions beside it. */
+  .line .msg-foot .pin-mark { display: inline-flex; visibility: hidden; color: var(--primary); align-items: center; flex: none; }
   .line .msg-foot .pin-mark svg { width: 12px; height: 12px; }
-  .line.pinned .msg-foot .pin-mark { display: inline-flex; }
+  .line.pinned .msg-foot .pin-mark { visibility: visible; }
   .line.s0 .msg-foot .pin-mark { margin-left: 4px; }
   .line:not(.s0) .msg-foot .pin-mark { margin-right: 6px; }
   .line.s0 .msg-foot { justify-content: flex-end; }
@@ -3650,7 +3677,7 @@
      ::before — the footer itself stays 24 px so rows never change height. */
   @media (pointer: coarse) {
     .line .msg-foot { gap: 0; }
-    .line .msg-foot .act { width: 44px; position: relative; }
+    .line .msg-foot .act { width: 44px; position: relative; z-index: 1; }
     .line .msg-foot .act::before { content: ''; position: absolute; left: 0; right: 0; top: -10px; bottom: -10px; }
   }
   /* The message ⋯ menu (src/messageMenu.ts): portalled to <body>. */

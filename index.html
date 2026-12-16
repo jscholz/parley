@@ -243,7 +243,7 @@
 <!-- Info popup (one-time icon + feature guide) -->
 <div id="info-panel" class="info-panel hidden" aria-hidden="true">
   <div class="info-panel-inner">
-    <button class="info-close" id="info-close" title="Close">×</button>
+    <button class="info-close" id="info-close" title="Close" aria-label="Close"><span data-glyph="close" data-glyph-size="18"></span></button>
     <h2>Parley</h2>
     <p class="info-tagline">A voice-first portal to your agent.</p>
     <!-- Build stamp (2026-10-24): which bundle THIS device runs — the one
@@ -372,7 +372,10 @@
        desktop. -->
   <div class="settings-header">
     <div class="settings-handle" id="settings-handle" aria-hidden="true"></div>
-    <button class="info-close" id="settings-close" title="Close" aria-label="Close">×</button>
+    <button class="info-close" id="settings-close" title="Close" aria-label="Close"><span data-glyph="close" data-glyph-size="18"></span></button>
+    <!-- Phone only (spec G1): a nested section screen's way back to the
+         list. Hidden at desktop width by CSS and by [hidden] at the root. -->
+    <button class="settings-back" id="settings-back" type="button" title="Settings" aria-label="Back to Settings" hidden><span data-glyph="back" data-glyph-size="22"></span></button>
     <h2 class="settings-title" id="settings-title">Settings</h2>
   </div>
   <!--
@@ -975,7 +978,7 @@
     <div id="call-dropped-banner" class="call-dropped-banner" role="alert" hidden>
       <span class="call-dropped-banner-text">Call dropped — network unstable</span>
       <button id="call-dropped-reconnect" class="call-dropped-reconnect" type="button">Reconnect</button>
-      <button id="call-dropped-dismiss" class="call-dropped-dismiss" type="button" aria-label="Dismiss">✕</button>
+      <button id="call-dropped-dismiss" class="call-dropped-dismiss" type="button" aria-label="Dismiss"><span data-glyph="close" data-glyph-size="16"></span></button>
     </div>
     <!-- Meeting-capture pill (src/capture/pill.ts). App-GLOBAL chrome —
          deliberately outside any chat-scoped container so recording
