@@ -29,13 +29,16 @@
          magnifier next to the filter input. Hidden when sidebar is
          collapsed (rail shows only hamburger). -->
     <div class="sidebar-top-row">
-      <button id="sb-toggle" class="sb-icon-btn" title="Toggle sessions · ⌘⇧S" aria-label="Toggle session sidebar">
+      <button id="sb-toggle" class="sb-icon-btn" title="Toggle sessions" aria-label="Toggle session sidebar">
         <!-- Sidebar icon (rectangle + left vertical bar) — matches the
              canonical "toggle sidebar" affordance in VS Code style UIs.
              Replaces the prior 3-bar hamburger. -->
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        <!-- Chat-unread badge (spec A3) — shown on the collapsed rail only;
+             the expanded list shows per-row counts. src/pins/drawer.ts. -->
+        <span id="sb-toggle-count" class="header-badge" hidden>0</span>
       </button>
-      <button id="sb-search" class="sb-icon-btn sb-search-btn" title="Search · ⌘K" aria-label="Search sessions">
+      <button id="sb-search" class="sb-icon-btn sb-search-btn" title="Search" aria-label="Search sessions">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       </button>
     </div>
@@ -89,19 +92,23 @@
   <button type="button" role="menuitem" tabindex="-1" id="btn-refresh" class="sb-menu-item" title="Refresh — reload the app"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"/><path d="M20.49 15a9 9 0 0 1-14.85 3.36L1 14"/></svg><span class="sb-menu-label">Refresh</span></button>
 </div>
 
+<!-- Header (web↔iPhone unification, spec A1–A3, 2026-12-16): ONE row —
+     drawer toggle · chat title (takes the free width) · new chat · shelf.
+     The old brand/"Agent Portal"/version/"Connected" row and the toolbar
+     band under it are gone: the version lives in About, connection state
+     shows only when it is LOST (#status below, a banner), the meeting
+     record button moved to the composer's + menu (⌘⇧M still toggles it),
+     and the pocket lock rides the live call / recording pill. Glyphs are
+     filled from src/ui/icons.ts at boot (data-glyph placeholders). -->
 <div class="header">
-  <h1 class="brand" aria-label="Parley Agent Portal">
-    <!-- Mark + full wordmark. The old layout posed the glyph as the
-         word's first LETTER ("[S]idekick", then "[P]arley") — the R2-
-         derived mark (2026-08-26) is not a letterform, so the icon
-         leads and the name renders whole. -->
-    <span class="wm-s" aria-hidden="true">
-      <span class="wm-bars"></span>
-    </span>
-    <span class="subtitle">Agent Portal</span>
-    <span class="wm-rest">Parley</span>
-    <span class="version" id="app-version">—</span>
-  </h1>
+  <!-- Phone: the left drawer has no rail, so its toggle lives here. The
+       badge is CHAT unread (the left drawer's own quantity). Desktop hides
+       this button: the always-visible left rail carries the same toggle
+       (and the badge, via #sb-toggle-count). -->
+  <button id="sb-toggle-mobile" class="header-btn" type="button" title="Toggle sessions" aria-label="Toggle session sidebar">
+    <span data-glyph="drawerToggle"></span>
+    <span id="chat-unread-count" class="header-badge" hidden>0</span>
+  </button>
   <!-- Current-session title (UX_DETERMINISM_PLAN Phase 0 #1). Nothing on
        screen named the active chat after the drawer closed on mobile —
        how a dictation landed in the wrong session (docs/UX_DETERMINISM_PLAN.md
@@ -110,44 +117,29 @@
        (fresh boot before restore). aria-live so screen readers hear the
        switch land without needing focus moved to it. -->
   <span class="header-title" id="header-title" aria-live="polite"></span>
-  <span class="status" id="status"><span class="dot"></span><span id="status-text">Not connected</span></span>
-</div>
-
-<div class="toolbar">
-  <!-- Mobile-only hamburger: hidden on desktop (sidebar rail has its own
-       toggle), hidden on mobile when the sidebar is expanded (user taps
-       outside the panel to close, Gemini-style). -->
-  <button id="sb-toggle-mobile" class="toolbar-btn mobile-only" title="Toggle sessions · ⌘⇧S" aria-label="Toggle session sidebar">
-    <!-- Canonical "toggle sidebar" icon (rectangle with vertical bar at
-         left), matching the desktop sb-toggle. Replaced 3-bar hamburger
-         2026-05-05 to match the desktop affordance. -->
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+  <!-- Meeting chats: the Transcript control (src/headerTitle.ts) mounts
+       here, before the action pair. Dev mode's DEV pill + force reload
+       mount in #header-dev (src/util/devMode.ts). -->
+  <span class="header-slot" id="header-actions-slot"></span>
+  <span class="header-dev" id="header-dev"></span>
+  <button id="btn-new-chat-header" class="header-btn" type="button" title="New chat" aria-label="New chat">
+    <span data-glyph="newChat"></span>
   </button>
-  <!-- Lock on the LEFT (matches the left sidebar's positional anchor
-       — it's the most-used action). Pin-drawer toggle on the right
-       (anchors to the right-side sidebar / pin drawer). Symmetric
-       with the session drawer's hamburger-on-left layout. -->
-  <button id="btn-lock" class="toolbar-btn" style="margin-left:auto" title="Pocket lock (swipe to unlock)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-  </button>
-  <!-- Header consolidation (field UX 2026-07-09, redacted: simplicity
-       over button count — the old per-tab pin + bell buttons ALSO left
-       Docs unreachable from the mobile header). The trio is now
-       lock · record · drawer-toggle:
-       - record (mobile-only; desktop has the rail button) = app-level
-         start → NEW meeting session (placement semantics, §3.4)
-       - drawer-toggle opens the right drawer to its last-active tab;
-         activity/pins/docs live as tabs INSIDE. Its badge aggregates
-         pins + activity (urgent styling when approvals pend). -->
-  <button id="btn-capture-header" class="toolbar-btn capture-rail-btn" title="Record meeting (new session)" aria-label="Record meeting in a new session">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/></svg>
-  </button>
-  <button id="btn-right-drawer" class="toolbar-btn mobile-only" title="Activity · Pins · Artifacts" aria-label="Toggle right panel">
-    <!-- Mirror of the sidebar-toggle icon: vertical bar on the RIGHT. -->
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
-    <span id="right-drawer-count" class="pin-count-banner" hidden>0</span>
+  <!-- The shelf (Documents · Pins · Activity): opens the existing right
+       drawer at its last tab, on phone and desktop. Its badge counts
+       pending APPROVALS only (the shelf's own blocking alarm). -->
+  <button id="btn-right-drawer" class="header-btn" type="button" title="Documents · Pins · Activity" aria-label="Toggle right panel">
+    <span data-glyph="shelf"></span>
+    <span id="right-drawer-count" class="header-badge urgent" hidden>0</span>
   </button>
 </div>
+<!-- Connection banner. #status / #status-text keep their ids and their
+     text (src/status.ts writes every state and transient note here, and
+     screen readers hear it — role=status). It is SHOWN only while the
+     connection is lost (offline / reconnecting / stalled / weak signal /
+     not connected after boot) or an error note is fresh; at rest it is
+     visually hidden, not removed. -->
+<div class="status conn-banner" id="status" role="status" aria-live="polite"><span class="dot"></span><span id="status-text">Not connected</span></div>
 
 <!-- Right-side drawer — symmetric mirror of the left sidebar.
      On desktop: 48px rail always visible (pin toggle button + ambient
@@ -247,12 +239,17 @@
          question "did the rebuild land?" keeps asking. Filled from
          /build/version.json by src/main.ts. -->
     <p class="info-build" id="info-build" title="Bundle build id (git commit · build time)">build: …</p>
+    <!-- App version (moved out of the header, spec A2 2026-12-16). Same
+         id: the service worker writes it, "· update ready" appends to it
+         (src/swLifecycle.ts), and a long-press toggles dev mode
+         (src/util/devMode.ts). -->
+    <p class="info-version">Version <span class="version" id="app-version">—</span></p>
 
-    <h3>Toolbar</h3>
+    <h3>Controls</h3>
     <ul class="info-icon-list">
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-        <span><strong>Lock (pocket lock)</strong> — covers the screen while streaming stays live; swipe the slider left-to-right to unlock. Handy for bike / pocket use.</span>
+        <span><strong>Lock (pocket lock)</strong> — on the call or recording pill: covers the screen while streaming stays live; swipe the slider left-to-right to unlock. Handy for bike / pocket use.</span>
       </li>
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
@@ -273,19 +270,19 @@
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        <span><strong>Camera / Attach</strong> — attach image(s) up to 5 MB. Disabled if the active model doesn't support images.</span>
+        <span><strong>+</strong> — Photos &amp; files (and Camera on a phone): attach image(s) up to 5 MB, disabled if the active model doesn't support images. Also <em>Record a meeting</em> in this chat.</span>
       </li>
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11v-1a8 8 0 0 1 16 0v1"/><rect x="2" y="11" width="5" height="8" rx="1.5"/><rect x="17" y="11" width="5" height="8" rx="1.5"/></svg>
-        <span><strong>Call</strong> — tap the headset (left of composer) to start a duplex call with the agent. Chevron exposes <em>Realtime</em> (WebRTC vs. turn-based recording) and <em>Speak replies</em> (TTS audio out during the call).</span>
+        <span><strong>Live call</strong> — tap the green waveform button (right of the composer) to start a hands-free call with the agent. The chevron beside it holds <em>Live call</em> (streaming vs. turn-based), <em>Live dictation</em> (streaming vs. batch) and <em>Speak replies</em>.</span>
       </li>
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-        <span><strong>Voice input</strong> — tap the mic to record a voice memo (or hold for press-to-talk). Chevron exposes <em>Auto-send</em> (skip the composer review) and <em>Streaming</em> (live STT into the composer cursor).</span>
+        <span><strong>Voice input</strong> — tap the mic to dictate into the composer (or hold for a press-to-talk memo).</span>
       </li>
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-        <span><strong>Send</strong> — green when anything is ready to send (typed text, memo, transcript, or attachment).</span>
+        <span><strong>Send</strong> — takes the call button's place as soon as anything is ready to send (typed text, memo, transcript, or attachment).</span>
       </li>
     </ul>
 
@@ -941,6 +938,19 @@
 <div class="main">
   <div class="chat-column">
     <div class="transcript" id="transcript"></div>
+    <!-- Empty chat (spec "Empty chat", 2026-12-16; the iPhone Greeting):
+         shown by src/emptyChat.ts while the transcript has no rows but
+         system lines. Record a meeting starts recording in THIS chat
+         (src/capture/pill.ts). Overlaid on the transcript; only the
+         button takes pointer events. -->
+    <div id="empty-chat" class="empty-chat" hidden>
+      <span class="empty-chat-mark" aria-hidden="true"><span class="wm-bars"></span></span>
+      <h2 class="empty-chat-title">What&rsquo;s on your mind?</h2>
+      <button id="empty-chat-record" class="empty-chat-record" type="button">
+        <span data-glyph="recordMeeting" data-glyph-size="22"></span>
+        <span>Record a meeting</span>
+      </button>
+    </div>
     <button id="scroll-to-bottom" class="scroll-to-bottom" title="Jump to latest" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <polyline points="6 9 12 15 18 9"/>
@@ -997,10 +1007,29 @@
         <svg data-icon="pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>
         <svg data-icon="resume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
       </button>
+      <!-- Pocket lock (moved off the header, spec A3 2026-12-16): lives on
+           the live pill because it only does anything while recording or
+           in a call. main.ts wires every .pocket-lock-btn. -->
+      <button id="capture-pill-lock" class="capture-pill-btn pocket-lock-btn" type="button" title="Pocket lock (swipe to unlock)" aria-label="Pocket lock">
+        <span data-glyph="pocketLock" data-glyph-size="20"></span>
+      </button>
       <button id="capture-pill-more" class="capture-pill-btn" title="Recording options (discard lives here)" aria-label="Recording options" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
       </button>
       <button id="capture-pill-stop" class="capture-pill-btn capture-pill-stop" title="Stop — save and hand to the agent" aria-label="Stop recording (save and ingest)">Stop</button>
+    </div>
+    <!-- Live-call pill (spec A3, 2026-12-16; the iPhone CallBar): shown
+         while a hands-free call is open (turn-based or streaming, not
+         dictation). Carries the pocket lock, and End — the composer's
+         primary slot turns into Send as soon as text is typed, so the call
+         needs its own way out. main.ts (syncCallPill) owns it. -->
+    <div id="call-pill" class="call-pill" role="status" hidden>
+      <span class="call-pill-dot" aria-hidden="true"></span>
+      <span class="call-pill-title" id="call-pill-title">Live call</span>
+      <button id="call-pill-lock" class="call-pill-btn pocket-lock-btn" type="button" title="Pocket lock (swipe to unlock)" aria-label="Pocket lock">
+        <span data-glyph="pocketLock" data-glyph-size="20"></span>
+      </button>
+      <button id="call-pill-end" class="call-pill-btn call-pill-end" type="button" title="End the call" aria-label="End the call">End</button>
     </div>
     <div class="composer">
       <div class="composer-attachments" id="composer-attachments" style="display:none"></div>
@@ -1038,25 +1067,61 @@
       <input type="file" id="attach-input" multiple hidden>
       <div class="composer-actions">
         <div class="composer-actions-left">
-          <!-- Call button: opens a duplex voice channel with the agent.
-               Realtime=ON → WebRTC; OFF (default) → turn-based Listen.
-               Lives on the LEFT of the composer, alongside its own
-               chevron + menu (Realtime + Speak-replies). The mic
-               button on the right handles memo + dictation. -->
-          <div class="call-mode-wrap">
-            <button id="btn-call" class="icon-btn-plain" aria-label="Start call" title="Start call  ·  ⌘⇧C">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11v-1a8 8 0 0 1 16 0v1"/><rect x="2" y="11" width="5" height="8" rx="1.5"/><rect x="17" y="11" width="5" height="8" rx="1.5"/><path d="M19.5 19q-1 3.2-4.2 3.2"/><circle cx="15.3" cy="22.2" r="0.9" fill="currentColor" stroke="none"/></svg>
+          <!-- + menu (spec C1, 2026-12-16; the iPhone composer's Menu):
+               Photos & files, Camera (touch only), and Record a meeting in
+               THIS chat. #btn-attach / #btn-camera keep their ids as menu
+               items so the vision gate (modelCapabilities.ts) still
+               disables them with its explanation in the title. Record a
+               meeting is never gated by the model. -->
+          <div class="plus-wrap">
+            <button id="btn-plus" class="icon-btn composer-plus" type="button" aria-label="Attach" title="Attach" aria-haspopup="menu" aria-expanded="false" aria-controls="plus-menu">
+              <span data-glyph="attach"></span>
             </button>
-            <button id="btn-call-mode" class="mic-mode-chevron" aria-label="Call options" aria-haspopup="true" aria-expanded="false">
-              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 5 6 8 9 5"/></svg>
+            <div id="plus-menu" class="composer-menu plus-menu" role="menu" aria-label="Attach" hidden>
+              <button id="btn-attach" type="button" class="composer-menu-item" role="menuitem" title="Attach image" disabled>
+                <span data-glyph="photosAndFiles" data-glyph-size="20"></span><span class="composer-menu-label">Photos &amp; files</span>
+              </button>
+              <button id="btn-camera" type="button" class="composer-menu-item touch-only" role="menuitem" title="Camera" disabled>
+                <span data-glyph="camera" data-glyph-size="20"></span><span class="composer-menu-label">Camera</span>
+              </button>
+              <div class="composer-menu-sep" role="separator"></div>
+              <button id="plus-menu-record-meeting" type="button" class="composer-menu-item" role="menuitem">
+                <span data-glyph="recordMeeting" data-glyph-size="20"></span><span class="composer-menu-label">Record a meeting</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="composer-actions-right">
+          <!-- Mic button: tap = live dictation to composer cursor;
+               press-and-hold = PTT memo (drag-right to send, drag-left
+               to discard). Gesture IS the affordance. Its one preference
+               (Live dictation: streaming vs batch) is in the call
+               button's options menu — one menu for both voice paths. -->
+          <div class="mic-mode-wrap">
+            <button id="btn-mic" class="icon-btn-plain" aria-label="Tap to dictate, hold to record" title="Tap = dictate, hold = memo">
+              <span data-glyph="dictate" data-glyph-icon="mic"></span>
+              <span data-glyph="stop" data-glyph-icon="stop"></span>
+            </button>
+          </div>
+          <!-- Call + dictation options: ONE small menu (spec C3). Opened by
+               this chevron, or a right-click on the call button. "Live
+               call" = WebRTC vs turn-based; "Live dictation" = streaming
+               vs batch; then Speak replies, barge sensitivity, VAD source. -->
+          <div class="call-mode-wrap">
+            <button id="btn-call-mode" class="composer-chevron" type="button" aria-label="Call and dictation options" aria-haspopup="true" aria-expanded="false">
+              <span data-glyph="chevronDown" data-glyph-size="16"></span>
             </button>
             <div id="call-mode-menu" class="mic-mode-menu call-mode-menu" role="menu" aria-hidden="true" hidden>
               <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="realtime" aria-checked="false">
-                <span class="mic-toggle-label">Realtime</span>
+                <span class="mic-toggle-text"><span class="mic-toggle-label">Live call</span><span class="mic-toggle-sub" data-sub-for="realtime"></span></span>
+                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
+              </button>
+              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="dictateRealtime" aria-checked="false">
+                <span class="mic-toggle-text"><span class="mic-toggle-label">Live dictation</span><span class="mic-toggle-sub" data-sub-for="dictateRealtime"></span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
               </button>
               <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="tts" aria-checked="false">
-                <span class="mic-toggle-label">Speak replies</span>
+                <span class="mic-toggle-text"><span class="mic-toggle-label">Speak replies</span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
               </button>
               <!-- Barge: combined ON/OFF + sensitivity. Slider value 0
@@ -1084,82 +1149,24 @@
               </div>
             </div>
           </div>
-          <!-- Clear / restore the composer. Both are state-gated: the ✕
-               exists only when there is text to clear, the restore arrow
-               only when there is something to put back. Nothing at rest.
-
-               The ✕ is the DISCARD gesture for rescued dictation (call
-               end parks un-sent speech here — see controls.ts's
-               onRescueBufferedSpeech). It sits next to the call button,
-               which is the 2026-08-18 mis-tap adjacency; what makes that
-               safe is that the clear is genuinely undoable — the text
-               goes to a per-chat restore buffer persisted next to the
-               draft, not to a 5-second toast. -->
-        </div>
-        <div class="composer-actions-mid">
-          <button id="composer-hotkeys-hint" class="composer-hotkeys-hint" type="button" title="Keyboard shortcuts · ⌘/" aria-label="Keyboard shortcuts · ⌘/">
-            <span class="composer-hotkeys-keys" aria-hidden="true">
-              <kbd data-hotkey-mod>⌘</kbd><kbd>/</kbd>
-            </span>
-            <span class="composer-hotkeys-label">Keyboard shortcuts</span>
-          </button>
-        </div>
-        <div class="composer-actions-right">
-          <!-- Starts disabled; main.ts:updateAttachButtonsState flips
-               them on/off based on the selected agent model's vision
-               capability (heuristic match on common multimodal model
-               name patterns). -->
-          <button id="btn-camera" class="icon-btn" title="Camera" disabled>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-          </button>
-          <button id="btn-attach" class="icon-btn" title="Attach image" disabled>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
-          <!-- Mic button: tap = live dictation to composer cursor;
-               press-and-hold = PTT memo (drag-right to send, drag-left
-               to discard). Gesture IS the affordance. The chevron menu
-               holds the one mic preference — Realtime dictation (ON =
-               live streaming STT into the composer as you speak; OFF =
-               record the whole utterance, batch one /transcribe on stop,
-               drop the clean transcript into the composer without
-               auto-send — better long-form punctuation). -->
-          <div class="mic-mode-wrap">
-            <button id="btn-mic" class="icon-btn-plain" aria-label="Tap to dictate, hold to record" title="Tap = dictate, hold = memo  ·  ⌘⇧D">
-              <svg data-icon="mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-              <svg data-icon="stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+          <!-- The primary slot (spec C2): the green waveform call button
+               while there is nothing to send, the send arrow once there is
+               text or an attachment (and the ✓ in batch-dictation accept
+               mode). Two buttons, one shown at a time (body.composer-has-
+               content / .accept-mode, set by updateSendButtonState), so
+               every existing handler keeps its element. -->
+          <div class="composer-primary">
+            <button id="btn-call" class="call-btn" type="button" aria-label="Start a live call" title="Start a live call">
+              <span data-glyph="liveCall" data-glyph-size="22"></span>
             </button>
-            <button id="btn-mic-mode" class="mic-mode-chevron" aria-label="Dictation options" aria-haspopup="true" aria-expanded="false">
-              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 5 6 8 9 5"/></svg>
+            <button id="composer-send" class="send-btn" type="button" title="Send · ⏎" aria-label="Send" disabled>
+              <span data-glyph="send" data-glyph-icon="send" data-glyph-size="20"></span>
+              <!-- Shown only in batch-dictation mode (.accept-mode): clicking
+                   ends the recording and drops the transcript into the
+                   composer WITHOUT sending — a checkmark, not the send arrow. -->
+              <span data-glyph="accept" data-glyph-icon="accept" data-glyph-size="20"></span>
             </button>
-            <div id="mic-mode-menu" class="mic-mode-menu" role="menu" aria-hidden="true" hidden>
-              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="dictateRealtime" aria-checked="false">
-                <span class="mic-toggle-label">Realtime</span>
-                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
-              </button>
-              <!-- Meeting capture entry point (capture plan §3.4). Lives in
-                   the mic chevron menu because no "+" popup exists — the
-                   attach + is a direct-action button — and capture is
-                   audio-domain. Instant-start: recording begins on tap,
-                   title defaults to "Meeting <date>", annotate later via
-                   the pill. -->
-              <button type="button" class="mic-toggle-row" id="mic-menu-record-meeting" role="menuitem">
-                <!-- The capture glyph: ring + filled dot ("record"),
-                     NOT a mic — the mic button sits right next to this
-                     menu and means "talk to the agent". Neutral color
-                     here; red is reserved for a LIVE mic (the pill's
-                     pulsing dot is this same glyph in its live state). -->
-                <span class="mic-menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/></svg></span>
-                <span class="mic-toggle-label">Record meeting</span>
-              </button>
-            </div>
           </div>
-          <button id="composer-send" class="send-btn" title="Send  ·  ⏎" disabled>
-            <svg data-icon="send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5.5 11.5 12 5 18.5 11.5"/></svg>
-            <!-- Shown only in batch-dictation mode (.accept-mode): clicking
-                 ends the recording and drops the transcript into the
-                 composer WITHOUT sending — a checkmark, not the send arrow. -->
-            <svg data-icon="accept" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-          </button>
         </div>
       </div>
     </div>

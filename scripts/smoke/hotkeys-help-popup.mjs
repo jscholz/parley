@@ -55,11 +55,15 @@ export default async function run({ page, log }) {
       // 2026-11-07: ⌘⇧A became Artifacts; Activity moved to ⌘⇧E.
       hasActivityDrawer: !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
         // One configurable binding per row now; "Cmd" prints ⌘ on mac and
-        // "Win" elsewhere (headless Linux here), so match the Shift+key tail.
+        // "Ctrl" elsewhere (headless Linux here), so match the Shift+key tail.
         r => /Toggle Artifacts panel/i.test(r.textContent || '') && /⇧A|Shift\+A/.test(r.textContent || ''),
       ) && !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
         r => /Toggle Activity panel/i.test(r.textContent || '') && /⇧E|Shift\+E/.test(r.textContent || ''),
       ),
+      // Spec H1 (2026-12-16): the platform's notation — ⌘ on Apple hosts,
+      // Ctrl elsewhere, never "Win".
+      saysWin: /\bWin\b/.test(dlg.textContent || ''),
+      saysCtrlOffMac: /Ctrl\+Shift\+A/.test(dlg.textContent || ''),
     };
   });
   assert(snapshot, 'dialog disappeared between waitFor and evaluate');
@@ -78,6 +82,8 @@ export default async function run({ page, log }) {
   assert(snapshot.hasSlashSlash, 'expected a row describing the slash-popover binding');
   assert(snapshot.hasMessageNav, 'expected a row describing the message-navigation entry binding');
   assert(snapshot.hasActivityDrawer, 'expected rows for the Artifacts (⌘⇧A) and Activity (⌘⇧E) panel hotkeys');
+  assert(!snapshot.saysWin, 'H1: the shortcuts dialog must never say "Win"');
+  if (!isMac) assert(snapshot.saysCtrlOffMac, 'H1: off a Mac, Cmd bindings must read Ctrl (expected "Ctrl+Shift+A")');
   assert(snapshot.rowCount >= 12, `expected ≥12 binding rows total, got ${snapshot.rowCount}`);
   log('categories + key rows present ✓');
 
@@ -90,11 +96,17 @@ export default async function run({ page, log }) {
   );
   log('Esc closes ✓');
 
-  await page.click('#composer-hotkeys-hint');
+  // The composer's shortcuts hint is gone (2026-12-16, spec C1); the
+  // footer menu item is the clickable entry point now.
+  const hintGone = await page.evaluate(() => !document.getElementById('composer-hotkeys-hint'));
+  assert(hintGone, 'the composer must not carry a keyboard-shortcuts hint any more');
+  await page.click('#sb-account');
+  await page.waitForSelector('#sb-menu:not([hidden])', { timeout: 3_000 });
+  await page.click('#sb-hotkeys');
   await page.waitForSelector('dialog.hotkeys-help-dialog[open]', {
     state: 'visible', timeout: 3_000,
   });
-  log('composer hint opens ✓');
+  log('footer menu item opens ✓');
   await page.keyboard.press('Escape');
   await page.waitForFunction(
     () => !document.querySelector('dialog.hotkeys-help-dialog[open]'),

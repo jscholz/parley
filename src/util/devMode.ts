@@ -194,7 +194,7 @@ export function mountDevPill(): void {
       pill.id = 'dev-pill';
       pill.className = 'dev-pill';
       pill.textContent = 'DEV';
-      pill.title = 'Dev mode on — full diagnostics + log relay. Tap to mark, long-press version to toggle off.';
+      pill.title = 'Dev mode on — full diagnostics + log relay. Tap to mark, long-press the version in About to toggle off.';
       // iOS standalone PWA can swallow click events on dynamically-
       // added elements; pointerup is more reliable. Listen to both
       // and dedupe with a short timestamp guard so a single tap
@@ -216,7 +216,11 @@ export function mountDevPill(): void {
       };
       pill.addEventListener('click', onTap);
       pill.addEventListener('pointerup', onTap);
-      versionEl!.insertAdjacentElement('afterend', pill);
+      // The version label lives in About now (spec A2, 2026-12-16), but the
+      // DEV pill must stay unmissable — it mounts in the header's dev slot.
+      const slot = document.getElementById('header-dev');
+      if (slot) slot.appendChild(pill);
+      else versionEl!.insertAdjacentElement('afterend', pill);
 
       // Render the force-reload button next to the DEV pill. Tap to
       // do the safe nuke (SW + Cache API, no IDB). Long-press for the
@@ -262,12 +266,7 @@ export function mountDevPill(): void {
       // the header's flex row, not inside the brand grid (where it
       // would have no natural cell). Falls back to next-to-pill if
       // the header structure isn't there.
-      const brand = versionEl!.closest('.brand');
-      if (brand && brand.parentElement) {
-        brand.insertAdjacentElement('afterend', reloadBtn);
-      } else {
-        pill.insertAdjacentElement('afterend', reloadBtn);
-      }
+      pill.insertAdjacentElement('afterend', reloadBtn);
     } else if (existing) {
       existing.remove();
       const oldReload = document.getElementById('dev-reload-btn');

@@ -145,9 +145,8 @@ function openDrawer(): void { drawerHost?.open(); }
  *    activity  → number ONLY for pending approvals (a blocking alarm,
  *                urgent-styled, semantically unmistakable); mere
  *                unread tray items show a DOT, not a number
- *    drawer-toggle (mobile header) → N, urgent-styled when approvals
- *                pend (replaces the pins+activity sum, which was a
- *                third quantity wearing the same badge costume)
+ *    drawer toggle (header / rail) → N (chat unread)
+ *    shelf (header) → pending approvals only, urgent-styled
  *  Divergent-looking numbers are now impossible: there is only one
  *  number, sourced from one accessor (badge.ts). */
 function refreshCountBanner(): void {
@@ -168,13 +167,23 @@ function refreshRailCounts(): void {
   drawerHost?.refreshTitle();
 }
 
+/** Header badges (spec A1–A3, 2026-12-16): each icon counts its OWN
+ *  thing. The drawer toggle (#chat-unread-count on phone, #sb-toggle-count
+ *  on the desktop rail) carries chat unread — the left drawer's quantity,
+ *  the app's one number; the shelf (#right-drawer-count) carries pending
+ *  approvals, the shelf's blocking alarm. */
 function refreshCombinedBanner(): void {
-  const banner = document.getElementById('right-drawer-count');
-  if (!banner) return;
-  const n = totalUnreadCount();
-  banner.classList.toggle('urgent', unresolvedApprovalCount() > 0);
-  if (n === 0) { banner.hidden = true; banner.textContent = '0'; }
-  else { banner.hidden = false; banner.textContent = n > 99 ? '99+' : String(n); }
+  const setBadge = (el: HTMLElement | null, n: number) => {
+    if (!el) return;
+    if (n <= 0) { el.hidden = true; el.textContent = '0'; }
+    else { el.hidden = false; el.textContent = n > 99 ? '99+' : String(n); }
+  };
+  const unread = totalUnreadCount();
+  setBadge(document.getElementById('chat-unread-count'), unread);
+  setBadge(document.getElementById('sb-toggle-count'), unread);
+  const shelf = document.getElementById('right-drawer-count');
+  if (shelf) shelf.classList.add('urgent');
+  setBadge(shelf, unresolvedApprovalCount());
 }
 
 function refreshActivityCountBanner(): void {
