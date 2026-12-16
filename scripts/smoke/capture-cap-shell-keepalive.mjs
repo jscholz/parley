@@ -59,9 +59,7 @@ export default async function run({ page, log }) {
   assert(!idle.holders.includes('meeting'), 'no holder before a recording starts');
 
   await page.evaluate(() => {
-    const menu = document.getElementById('mic-mode-menu');
-    if (menu) { menu.hidden = false; menu.setAttribute('aria-hidden', 'false'); }
-    document.getElementById('mic-menu-record-meeting')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
 
   // The hold is taken synchronously inside the tap — before the mic is

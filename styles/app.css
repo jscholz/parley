@@ -278,6 +278,13 @@
   .sb-menu-label { flex: 1; min-width: 0; }
   .sb-menu-kbd { font: inherit; font-size: var(--p-text-caption); color: var(--muted); }
   .sb-menu-kbd:empty { display: none; }
+  /* "Update ready" on the footer menu's Refresh item (src/swLifecycle.ts) —
+     the version label that used to say it lives in About now. */
+  .sb-menu-update {
+    margin-left: auto; padding: 1px 8px; border-radius: 999px;
+    background: var(--primary); color: var(--primary-fg);
+    font-size: 11px; font-weight: 600; line-height: 18px;
+  }
   .sb-menu-sep { height: 1px; margin: var(--space-1) var(--space-3); background: var(--border); flex: none; }
   @media (pointer: coarse) { .sb-menu-item { min-height: 44px; } }
   /* Collapsed sessions-list just hides (the rail shows no text anyway). */
@@ -292,13 +299,6 @@
   #sidebar .sidebar-content { min-width: var(--sidebar-width, var(--drawer-expanded-width)); }
   #sidebar.collapsed .sb-section-title { display: none; }
 
-  /* Mobile-only toolbar hamburger — hidden on desktop (sidebar rail has its
-   * own). When the sidebar opens on mobile, body.sidebar-expanded hides this
-   * button so the only way to close is tapping outside the panel (matches
-   * Gemini iOS). Desktop keeps the always-visible collapsed rail.
-   * Selector uses .toolbar .toolbar-btn.mobile-only so specificity beats
-   * the plain .toolbar .toolbar-btn { display: flex } rule. */
-  .toolbar .toolbar-btn.mobile-only { display: none; }
   @media (max-width: 699px) {
     body { padding-left: 0; }  /* no rail reserved */
     /* Mobile: sidebar overlays content, so don't shift padding. */
@@ -331,85 +331,81 @@
      * Hide the resizer so users can't accidentally drag it during a
      * gesture. */
     #sidebar-resizer { display: none; }
-    .toolbar .toolbar-btn.mobile-only { display: flex; }
+    .header #sb-toggle-mobile { display: flex; }
     body.sidebar-expanded #sb-toggle-mobile { display: none; }
   }
 
-  /* ── Header ── */
+  /* ── Header (spec A1–A3, 2026-12-16) ──────────────────────────────
+   * ONE row, as the iPhone's: drawer toggle · title (takes the free
+   * width) · [transcript / dev slot] · new chat · shelf. No brand, no
+   * version, no "Connected", no toolbar band under it. */
   .header {
-    display: flex; align-items: center; gap: 12px;
-    /* Default (browser-tab Safari, desktop): tight 4px top/bottom.
-     * Safari already pushes the page below its own URL bar, so we
-     * don't need to consume any safe-area inset here. */
-    padding: 4px 18px 4px;
-    background: linear-gradient(180deg, var(--header-grad-top) 0%, var(--header-grad-bot) 100%);
+    display: flex; align-items: center; gap: 2px;
+    min-height: 52px;
+    /* Browser-tab Safari / desktop: Safari already pushes the page below
+     * its own URL bar, so no safe-area inset is consumed here. */
+    padding: 4px 8px;
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
   }
-  /* Cap-specific safe-area rules for .header / .sidebar-top live in
-   * mobile/ios/App/App/WebViewDelegate.swift's capOverlayScript and
-   * are injected via WKUserScript at document_start. Architectural
-   * rule: Cap-specific behavior stays inside mobile/ios/ so the Cap
-   * shell could be ripped out by deleting that directory without
-   * touching this file. */
-  /* Brand layout: [S]  [subtitle top-right / idekick bottom-right] [version]
-   * The S-mark spans both rows vertically so its bottom visually aligns
-   * with idekick's baseline; subtitle sits top-right of the S, shifted
-   * right to clear the mark. Grid makes the spanning + alignment
-   * trivially expressible.
-   *
-   * Wordmark: logo-as-S bars sage via --primary; chevron + text share
-   * --fg so the chevron reads as part of the letterform.
-   */
-  .header .brand {
-    display: grid;
-    grid-template-columns: auto auto auto;
-    grid-template-rows: auto auto;
-    column-gap: 4px;
-    align-items: end;
-    margin: 0; line-height: 1;
-    font-weight: 700; font-size: 22px; letter-spacing: -0.02em;
+  /* Click-suppression while the settings sheet is open (and its short
+   * tail after close): on the phone the sheet's ✕ sat over a header-row
+   * button and the tap-up synthesized a click on it (the old pocket-lock
+   * accident). Same guard, now on the one header row. */
+  body.settings-modal-open .header,
+  body.settings-just-closed .header { pointer-events: none; }
+  .header .header-btn {
+    position: relative; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    width: 44px; height: 44px; padding: 0;
+    background: none; border: none; border-radius: 50%; cursor: pointer;
+    color: var(--fg);
+    transition: background .15s, color .15s;
+  }
+  @media (hover: hover) { .header .header-btn:hover { background: var(--surface-2); } }
+  .header .header-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  .header .header-btn svg { width: 22px; height: 22px; }
+  /* Desktop: the left rail is always on screen and carries the drawer
+   * toggle (with the unread badge) and New chat in the same corner, so
+   * the header's copy of the toggle would sit right beside its twin. */
+  #sb-toggle-mobile { display: none; }
+  /* Badges — a count chip over the icon's upper-right corner. */
+  .header-badge {
+    position: absolute; top: 4px; right: 2px;
+    min-width: 17px; height: 17px; padding: 0 4px; box-sizing: border-box;
+    border-radius: 9px;
+    background: var(--primary); color: var(--primary-fg);
+    font: 700 10px/17px var(--font-sans); text-align: center;
+    pointer-events: none;
+  }
+  .header-badge.urgent { background: var(--danger); color: var(--on-danger); }
+  .header-badge[hidden] { display: none; }
+  /* The rail toggle shows the unread count only while the list is hidden. */
+  #sb-toggle { position: relative; }
+  #sb-toggle .header-badge { top: -2px; right: -4px; }
+  #sidebar.expanded #sb-toggle .header-badge { display: none; }
+  /* Current-session title: flex-basis 0 + grow 1 so it alone absorbs the
+   * squeeze on a phone (min-width:0 is the flexbox ellipsis trap). The
+   * iPhone centres a semibold title; with the drawer toggle on the left
+   * and two actions on the right the web keeps it left-aligned after the
+   * toggle, which reads the same at a glance and never collides. */
+  .header .header-title {
+    flex: 1 1 0%;
+    min-width: 0;
+    padding: 0 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 16px; font-weight: 600;
     color: var(--fg);
   }
-  .header .wm-s {
-    position: relative; display: inline-block;
-    /* Leading icon beside the full wordmark (the glyph-as-first-letter
-     * layout died with the redacted mark, 2026-08-26 — it is not a
-     * letterform). Spans both text rows, centered against the
-     * [Parley / AGENT PORTAL] stack. Masked, not <img>, so it takes
-     * --primary and follows the theme. */
-    grid-column: 1; grid-row: 1 / span 2;
-    width: 1.6em; height: 1.6em;
-    margin-right: 2px;
-    align-self: center;
-  }
-  .header .wm-bars {
-    position: absolute; inset: 0; display: block;
-    background-color: var(--primary);
-    mask: url(/assets/icon.svg) center/contain no-repeat;
-    -webkit-mask: url(/assets/icon.svg) center/contain no-repeat;
-  }
-  .header .wm-rest {
-    grid-column: 2; grid-row: 1;
-  }
-  .header .version {
-    grid-column: 3; grid-row: 1;
-    font-family: var(--font-mono); font-size: 10.5px; font-weight: 400;
-    color: var(--muted); opacity: 0.6; letter-spacing: 0.03em;
-    /* Generous tappable padding around the small visible text — the
-     * label itself is only ~30px wide, way under iOS's 44px minimum
-     * recommended touch target, so long-press would miss without
-     * this. The padding-left/right + padding-block make the actual
-     * pointer-event surface ~40x24px without affecting visual layout
-     * (negative margin claws the visual back). */
-    padding: 8px 10px;
-    margin: -8px -10px;
-    align-self: end;
-    /* Long-press toggles dev mode (devMode.ts). Without these, iOS
-       intercepts the press as a text-selection / callout gesture and
-       our pointerdown handler never fires the timer to completion. */
-    user-select: none; -webkit-user-select: none;
-    -webkit-touch-callout: none;
-  }
+  .header .header-title:empty { visibility: hidden; }
+  /* Click the chat title → show it in the sidebar (2026-10-20). */
+  .header .header-title[role="button"] { cursor: pointer; border-radius: 4px; }
+  .header .header-title[role="button"]:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--fg) 35%, transparent); }
+  .header .header-title[role="button"]:focus-visible { outline: 1px solid var(--primary); outline-offset: 2px; }
+  .header .header-slot, .header .header-dev { display: flex; align-items: center; flex: none; }
+  .header .header-slot:empty, .header .header-dev:empty { display: none; }
   /* DEV-mode pill — visible substitute for URL bar transparency in
      standalone PWA mode. When this is showing, log()/diag() are
      emitting and the relay is streaming to /tmp/parley-debug/. See
@@ -417,7 +413,6 @@
      Tap the pill itself to emit a [mark #N] line in the log
      (useful for "this is the moment I hit the bug" annotations). */
   .header .dev-pill {
-    grid-column: 3; grid-row: 1;
     font-family: var(--font-mono); font-size: 9.5px; font-weight: 700;
     letter-spacing: 0.08em;
     color: var(--primary-fg);
@@ -425,7 +420,7 @@
     border-radius: 3px;
     padding: 1px 5px;
     margin-left: 6px;
-    align-self: end;
+    align-self: center;
     cursor: pointer;
     user-select: none; -webkit-user-select: none;
     -webkit-touch-callout: none;
@@ -452,57 +447,23 @@
     -webkit-touch-callout: none;
   }
   .header .dev-reload-btn:active { opacity: 0.6; }
-  .header .subtitle {
-    grid-column: 2 / span 2; grid-row: 2;
-    /* Pull A toward the "i" in idekick — but not so far that it overlaps
-     * the S's bottom-right radiating bars. Mid-point compromise since
-     * full alignment would crowd the fat part of the mark. Subtitle font
-     * is 10.5px so -0.55em ≈ -5.8px of the 7.7px wm-rest offset. Tight
-     * margin-top closes the vertical gap so the tagline reads as part
-     * of the wordmark block rather than a separate line. */
-    margin-left: -0.55em; margin-top: -1px;
-    font-family: var(--font-mono); font-size: 10.5px; font-weight: 400;
-    letter-spacing: 0.18em; text-transform: uppercase; color: var(--primary);
-  }
-  /* Current-session title (UX_DETERMINISM_PLAN Phase 0 #1). Sits between
-   * the brand (auto width) and .status (pinned right via its own
-   * margin-left:auto) — flex-basis 0 + flex-grow 1 means it alone absorbs
-   * the squeeze on a narrow phone instead of the brand or status glyphs
-   * shrinking. min-width:0 is required for a flex child to actually
-   * shrink below its content's natural width (the classic flexbox
-   * ellipsis trap). :empty collapses it to zero width (no stray 12px
-   * .header gap) for the fresh-boot-before-restore case. */
-  .header .header-title {
-    flex: 1 1 0%;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 13px;
-    color: var(--muted);
-  }
-  .header .header-title:empty { display: none; }
-  /* Click the chat title → show it in the sidebar (2026-10-20). */
-  .header .header-title[role="button"] { cursor: pointer; border-radius: 4px; }
-  .header .header-title[role="button"]:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--fg) 35%, transparent); }
-  .header .header-title[role="button"]:focus-visible { outline: 1px solid var(--primary); outline-offset: 2px; }
-  /* Transcript control (2026-10-09): in the TOOLBAR row (an action, not
-   * part of the session name), same vocabulary as the reader's "Open
+  /* Transcript control (2026-10-09): in the header's action slot (an
+   * action, not part of the session name; the toolbar row is gone), same vocabulary as the reader's "Open
    * chat" link (.doc-drawer-openchat): icon + muted text, underline on
    * hover. The ▾ caret (only when the chat has several meetings) opens a
    * menu listing every transcript, closed ones included. */
-  .toolbar .transcript-ctl { position: relative; display: inline-flex; align-items: center; gap: 0; }
-  .toolbar .transcript-ctl-main, .toolbar .transcript-ctl-caret {
+  .header .transcript-ctl { position: relative; display: inline-flex; align-items: center; gap: 0; }
+  .header .transcript-ctl-main, .header .transcript-ctl-caret {
     display: inline-flex; align-items: center; gap: 4px;
     background: none; border: none; cursor: pointer; font: inherit;
     font-size: 12px; color: var(--muted); padding: 4px 4px;
     border-radius: 4px; white-space: nowrap; transition: color 0.12s; min-height: 28px;
   }
-  .toolbar .transcript-ctl-main:hover { color: var(--fg); text-decoration: underline; }
-  .toolbar .transcript-ctl-main svg { flex-shrink: 0; }
-  .toolbar .transcript-ctl-caret { padding: 4px 6px; }
-  .toolbar .transcript-ctl-caret:hover { color: var(--fg); }
-  .toolbar .transcript-ctl-caret[hidden] { display: none; }
+  .header .transcript-ctl-main:hover { color: var(--fg); text-decoration: underline; }
+  .header .transcript-ctl-main svg { flex-shrink: 0; }
+  .header .transcript-ctl-caret { padding: 4px 6px; }
+  .header .transcript-ctl-caret:hover { color: var(--fg); }
+  .header .transcript-ctl-caret[hidden] { display: none; }
   .transcript-menu {
     position: absolute; top: 100%; left: 0; z-index: 60; min-width: 260px; max-width: 360px;
     margin-top: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--border);
@@ -516,20 +477,39 @@
   .transcript-menu-item:hover { background: color-mix(in srgb, var(--primary) 12%, transparent); }
   .transcript-menu-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 340px; }
   .transcript-menu-meta { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
-  .header .status {
-    margin-left: auto; font-family: var(--font-mono); font-size: calc(var(--content-size) - 3px);
-    color: var(--muted); letter-spacing: 0.04em;
-    display: flex; align-items: center; gap: 8px;
+  @media (max-width: 699px) {
+    /* Phone: the Transcript control is the icon alone — the title needs the room. */
+    .header .transcript-ctl-label { display: none; }
+    .header .transcript-ctl-main { min-width: 44px; min-height: 44px; justify-content: center; }
+    .header .transcript-ctl-main svg { width: 16px; height: 16px; }
+    .header .transcript-menu { left: auto; right: 0; }
   }
-  .header .status .dot {
-    width: 7px; height: 7px; border-radius: 50%; background: var(--border-strong);
-    box-shadow: 0 0 0 0 transparent;
+
+  /* ── Connection banner (#status; spec A2) ─────────────────────────
+   * The status line is an aria-live region that SHOWS only while the
+   * connection is lost or an error note is fresh (src/status.ts toggles
+   * .shown). At rest it is visually hidden — kept in the accessibility
+   * tree and in innerText — never display:none. */
+  .conn-banner {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%);
+    white-space: nowrap; border: 0;
   }
-  .header .status.ok .dot { background: var(--primary); box-shadow: 0 0 8px var(--primary-glow); }
-  .header .status.live .dot { background: var(--primary); animation: pulse 1.6s ease-in-out infinite; }
-  .header .status.live #status-text { cursor: pointer; }
-  .header .status.live #status-text:hover { color: var(--fg); }
-  .header .status.err .dot { background: var(--danger); }
+  .conn-banner.shown {
+    position: static; width: auto; height: auto; margin: 0; clip: auto; clip-path: none;
+    overflow: hidden; white-space: normal;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 6px 16px;
+    background: var(--surface-2); color: var(--fg);
+    border-bottom: 1px solid var(--border);
+    font-size: 13px; line-height: 1.35; text-align: center;
+  }
+  .conn-banner .dot {
+    flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted);
+  }
+  .conn-banner.live .dot { background: var(--approval); animation: pulse 1.6s ease-in-out infinite; }
+  .conn-banner.err .dot { background: var(--danger); }
+  .conn-banner.ok .dot { background: var(--primary); }
   .btn-refresh {
     background: none; border: none; color: var(--muted); font-size: 20px;
     cursor: pointer; padding: 4px 8px; border-radius: 6px; line-height: 1;
@@ -541,49 +521,6 @@
     0%, 100% { box-shadow: 0 0 0 0 var(--primary-glow); }
     50%      { box-shadow: 0 0 0 6px transparent; }
   }
-
-  /* ── Toolbar (icon buttons) ── */
-  .toolbar {
-    display: flex; gap: 4px; padding: 8px 14px;
-    background: var(--bg); border-bottom: 1px solid var(--border);
-    align-items: center;
-  }
-  /* Click-suppression on the toolbar while the settings modal is open
-   * (or in the brief tail-window after close). On the phone bottom-sheet,
-   * the X button sits roughly under the lock button — tap-up on X
-   * kept synthesizing a click on lock, triggering pocket-lock by
-   * accident. The 350ms tail in `.settings-just-closed` covers iOS's
-   * touchend→click delay; toolbar reactivates after. */
-  body.settings-modal-open .toolbar,
-  body.settings-just-closed .toolbar {
-    pointer-events: none;
-  }
-  .toolbar .toolbar-btn {
-    display: flex; align-items: center; justify-content: center;
-    padding: 8px; min-width: 40px; min-height: 40px;
-    background: none; border: none; cursor: pointer; color: var(--muted);
-    border-radius: 10px; transition: color .15s, background .15s;
-  }
-  .toolbar .toolbar-btn:hover { color: var(--fg); background: var(--surface); }
-  .toolbar .toolbar-btn svg { width: 24px; height: 24px; }
-  /* Stream icon — live/active state. A ring around the mic icon reacts
-     to actual mic level via the --mic-peak CSS var (0..1), set from JS
-     every worklet frame. When the var is 0 (silence) or unset, the ring
-     idles at a small baseline so the user still sees "mic is armed".
-     Compared to a fixed-period pulse, this makes it obvious when the
-     app is receiving vs. stuck on a dead stream. */
-  .toolbar #btn-mic.active { color: var(--danger); position: relative; }
-  .toolbar #btn-mic.active::before {
-    content: ''; position: absolute; inset: 2px;
-    border-radius: 50%; border: 2px solid var(--danger);
-    opacity: calc(0.25 + var(--mic-peak, 0) * 0.65);
-    transform: scale(calc(0.55 + var(--mic-peak, 0) * 0.5));
-    transition: opacity .08s linear, transform .08s linear;
-    pointer-events: none;
-  }
-  /* Lock icon — engaged state (when fake-lock is active, though we hide
-     the toolbar so this mainly affects future UX consistency) */
-  .toolbar #btn-lock.active { color: var(--primary); }
 
   /* ── Info panel ── */
   .info-panel {
@@ -4278,77 +4215,14 @@
     display: flex; align-items: center; justify-content: center;
   }
   .attachment-chip .chip-remove:hover { background: rgba(0,0,0,0.9); }
+  /* Action row (spec C1–C2, 2026-12-16; the iPhone composer):
+     + on the left · mic · options chevron · the primary slot (live call ↔
+     send) on the right. No keyboard-shortcuts hint — that stays in the
+     footer menu and on Ctrl+/ / ⌘/. */
   .composer-actions-left,
-  .composer-actions-mid,
-  .composer-actions-right { display: flex; align-items: center; gap: 4px; }
-  .composer-actions-mid { justify-content: center; min-width: 0; }
-  .composer-actions-right { justify-content: flex-end; }
-  /* "+" leads the row, as in the native composer: + · (camera) · call ·
-     … · mic · send. Order only — the right-hand group dissolves into the
-     row (display: contents) so its buttons can be placed; the DOM, and so
-     the tab order and main.ts's send-button re-homing, is unchanged. */
-  .composer-actions-right { display: contents; }
-  .composer-actions > .composer-actions-left { order: 3; }
-  .composer-actions > .composer-actions-mid { order: 4; flex: 1 1 44px; }
-  .composer-actions #btn-attach { order: 1; }
-  .composer-actions #btn-camera { order: 2; }
-  .composer-actions .mic-mode-wrap { order: 5; }
-  .composer-actions #composer-send { order: 6; }
-  .composer-hotkeys-hint {
-    border: 1px solid transparent;
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-    border-radius: 6px;
-    font-family: var(--font-sans);
-    font-size: 12px;
-    line-height: 1;
-    min-width: 0;
-    height: 30px;
-    padding: 0 8px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    opacity: 0.78;
-    transition: color .15s, background .15s, border-color .15s, opacity .15s;
-  }
-  .composer-hotkeys-keys {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .composer-hotkeys-keys kbd {
-    min-width: 24px;
-    height: 22px;
-    padding: 0 6px;
-    border: 1px solid var(--border-strong);
-    border-bottom-color: color-mix(in srgb, var(--border-strong) 78%, #000 22%);
-    border-radius: 6px;
-    background: var(--surface);
-    color: var(--fg);
-    box-shadow: 0 1px 0 rgba(0,0,0,0.16);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 12px;
-    line-height: 1;
-  }
-  .composer-hotkeys-label {
-    white-space: nowrap;
-  }
-  .composer-hotkeys-hint:hover,
-  .composer-hotkeys-hint:focus-visible {
-    color: var(--fg);
-    background: var(--surface);
-    border-color: var(--border);
-    opacity: 1;
-    outline: none;
-  }
-  @media (max-width: 699px) {
-    .composer-hotkeys-hint { display: none; }
-  }
+  .composer-actions-right { display: flex; align-items: center; gap: 2px; }
+  .composer-actions-left { flex: 1 1 auto; min-width: 0; }
+  .composer-actions-right { justify-content: flex-end; flex: none; }
 
   /* Icon buttons on the left + camera (attach, new-chat, camera): small, bare */
   .composer .icon-btn {
@@ -4363,12 +4237,39 @@
   }
   .composer .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
   /* The native composer's bare icons: 20pt, regular weight, text colour. */
-  .composer .icon-btn svg { width: 20px; height: 20px; stroke-width: 1.8; }
+  .composer .icon-btn svg { width: 22px; height: 22px; }
   /* Desktop has no real rear camera — `capture="environment"` is ignored
-     there, so the button just opens a file picker identical to attach. Hide it. */
+     there, so Camera would just open the same file picker. Touch only. */
   @media (hover: hover) and (pointer: fine) {
-    #btn-camera { display: none; }
+    .touch-only { display: none !important; }
   }
+  @media (pointer: coarse) {
+    .composer .icon-btn, .composer .icon-btn-plain { width: 44px; height: 44px; }
+  }
+
+  /* ── The + menu and its siblings' popovers ── */
+  .composer .plus-wrap { position: relative; display: flex; }
+  .composer .composer-plus[aria-expanded="true"] { background: var(--surface-subtle-2); }
+  .composer-menu {
+    position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 60;
+    min-width: 220px; padding: 6px;
+    background: var(--surface); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.28);
+    display: flex; flex-direction: column; gap: 1px;
+  }
+  .composer-menu[hidden] { display: none; }
+  .composer-menu-item {
+    display: flex; align-items: center; gap: 12px; width: 100%;
+    min-height: 40px; padding: 8px 12px;
+    background: none; border: none; border-radius: 8px; cursor: pointer;
+    font: inherit; font-size: 14px; color: var(--fg); text-align: left;
+  }
+  .composer-menu-item svg { flex: none; width: 20px; height: 20px; color: var(--muted); }
+  .composer-menu-item:hover:not(:disabled), .composer-menu-item:focus-visible { background: var(--surface-2); outline: none; }
+  .composer-menu-item:disabled { opacity: 0.45; cursor: not-allowed; }
+  .composer-menu-sep { height: 1px; margin: 4px 8px; background: var(--border); }
+  @media (pointer: coarse) { .composer-menu-item { min-height: 44px; } }
 
   /* Mic button: no chrome at all, stand-alone icon */
   .composer .icon-btn-plain {
@@ -4379,7 +4280,7 @@
     transition: color .15s;
   }
   .composer .icon-btn-plain:hover { color: var(--fg); }
-  .composer .icon-btn-plain svg { width: 20px; height: 20px; stroke-width: 1.8; }
+  .composer .icon-btn-plain svg { width: 22px; height: 22px; }
   /* Composer mic icon swap: shows the stop glyph while a voice path is
      active (call open / memo recording / dictation / listen). The mic
      dispatcher's "voiceActive defensive → stopVoice" branch makes a
@@ -4447,28 +4348,35 @@
     align-items: center;
     gap: 0;
   }
-  /* Call button mirrors mic button — same plain icon shape, same active
-     state styling. Lives on the left side of the composer; the chevron
-     pop-out anchors LEFT instead of RIGHT (see .call-mode-menu below). */
+  /* Primary slot (spec C2): the green waveform call button while there
+     is nothing to send; the send arrow once there is. One shown at a time
+     (.shows-send is set by main.ts's updateSendButtonState). */
+  .composer .composer-primary { display: flex; align-items: center; }
+  .composer .composer-primary:not(.shows-send) #composer-send { display: none; }
+  .composer .composer-primary.shows-send #btn-call { display: none; }
   .composer #btn-call {
-    background: none; border: none; cursor: pointer;
-    padding: 6px;
-    color: var(--fg);
+    position: relative; isolation: isolate;
+    background: none; border: none; cursor: pointer; padding: 0;
+    color: var(--primary-fg);
     display: flex; align-items: center; justify-content: center;
-    width: 36px; height: 36px;
+    width: 40px; height: 40px;
     border-radius: 50%;
-    transition: color .15s, background .15s;
+    transition: filter .15s;
   }
-  .composer #btn-call:hover { color: var(--fg); }
-  .composer #btn-call svg { width: 20px; height: 20px; stroke-width: 1.8; }
+  .composer #btn-call::before {
+    content: ''; position: absolute; inset: 3px; border-radius: 50%; z-index: -1;
+    background: var(--primary);
+  }
+  .composer #btn-call:hover { filter: brightness(1.08); }
+  .composer #btn-call svg { width: 22px; height: 22px; }
+  @media (pointer: coarse) { .composer #btn-call { width: 44px; height: 44px; } }
   /* Call-active = green (telephony "pickup" convention), distinct from
      mic-active = red ("recording"). Different colors on the two buttons
      so the user can tell at a glance which is the live one — both red
      was visually ambiguous. */
-  .composer #btn-call.active {
-    color: var(--primary-fg);
+  .composer #btn-call.active::before {
     background: var(--primary);
-    border-radius: 50%;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent);
   }
   /* Soft-recovery reconnecting state: a dropped call is attempting to
      reconnect. Pulsing amber — distinct from idle (grey), the dim/
@@ -4488,9 +4396,10 @@
   .composer #btn-call.reconnecting,
   .composer #btn-call.link-degraded {
     color: var(--on-approval);
-    background: var(--approval);
     animation: call-reconnecting-pulse 1.1s ease-in-out infinite;
   }
+  .composer #btn-call.reconnecting::before,
+  .composer #btn-call.link-degraded::before { background: var(--approval); }
   @keyframes call-reconnecting-pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.45; }
@@ -4588,29 +4497,26 @@
   /* Call-menu anchors LEFT (button is on the left side of composer), so
      the dropdown opens flush with the button instead of overflowing
      into the textarea. Same visual style as .mic-mode-menu otherwise. */
-  .call-mode-menu {
-    right: auto;
-    left: 0;
-  }
-  .composer .mic-mode-chevron {
+  /* The one options menu (spec C3) sits on the right with the call
+     button, so it opens anchored right. */
+  .call-mode-menu { right: 0; left: auto; }
+  /* Its opener: a small muted chevron beside the call button — muted, not
+     accent, so the call circle stays the one coloured control. */
+  .composer .composer-chevron {
     background: none; border: none; cursor: pointer;
-    padding: 0; margin-left: -4px;
+    padding: 0; border-radius: 8px;
     color: var(--muted);
-    width: 14px; height: 36px;
+    width: 22px; height: 36px;
     display: flex; align-items: center; justify-content: center;
-    transition: color .15s;
+    transition: color .15s, background .15s;
   }
-  .composer .mic-mode-chevron:hover { color: var(--fg); }
-  .composer .mic-mode-chevron svg { width: 10px; height: 10px; }
-  .composer .mic-mode-chevron[aria-expanded="true"] { color: var(--primary); }
-  /* Accent the chevron when the mic is in any "live channel" mode
-     (call=true) so the user can see at a glance that tapping the mic
-     opens a stream rather than starting a memo. data-mode is set by
-     applyMicModeUi() in main.ts based on the three toggles. */
-  .composer .mic-mode-wrap[data-mode="dictate"] .mic-mode-chevron,
-  .composer .mic-mode-wrap[data-mode="call-auto"] .mic-mode-chevron {
-    color: var(--primary);
-  }
+  @media (hover: hover) { .composer .composer-chevron:hover { color: var(--fg); background: var(--surface-subtle-2); } }
+  .composer .composer-chevron svg { width: 16px; height: 16px; }
+  .composer .composer-chevron[aria-expanded="true"] { color: var(--fg); }
+  @media (pointer: coarse) { .composer .composer-chevron { width: 28px; height: 44px; } }
+  .mic-mode-menu .mic-toggle-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+  .mic-mode-menu .mic-toggle-sub { font-size: 12px; color: var(--muted); }
+  .mic-mode-menu .mic-toggle-sub:empty { display: none; }
   .mic-mode-menu {
     position: absolute;
     bottom: calc(100% + 6px);
@@ -4758,7 +4664,7 @@
      smaller than the 36px button so the target stays the size it was. */
   .composer .send-btn {
     padding: 0; border: none; cursor: pointer;
-    width: 36px; height: 36px; border-radius: 50%;
+    width: 40px; height: 40px; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
     background: none; color: var(--bg); position: relative; isolation: isolate;
   }
@@ -4771,7 +4677,8 @@
   .composer .send-btn.active::before { background: var(--primary); }
   .composer .send-btn.active:hover { filter: brightness(1.08); }
   .composer .send-btn:disabled { cursor: not-allowed; }
-  .composer .send-btn svg { width: 17px; height: 17px; }
+  .composer .send-btn svg { width: 20px; height: 20px; stroke-width: 2.25; }
+  @media (pointer: coarse) { .composer .send-btn { width: 44px; height: 44px; } }
   /* Batch-dictation: the relocated send button ends the recording and
      drops the transcript into the composer without sending, so it wears
      a checkmark (accept) instead of the paper-plane (send). */
@@ -5947,6 +5854,75 @@ body.doc-fullscreen-open { overflow: hidden; }
   color: var(--fg);
 }
 .capture-pill[hidden] { display: none; }
+.capture-pill-btn svg { width: 20px; height: 20px; }
+
+/* ── Live-call pill (spec A3, 2026-12-16; the iPhone CallBar) ──────────
+   Shown while a hands-free call is open: what is live, the pocket lock,
+   End. Same shape as the recording pill, in the accent instead of red. */
+.call-pill {
+  display: flex; align-items: center; gap: 6px;
+  margin: 0 auto 6px; padding: 4px 6px 4px 14px;
+  max-width: min(560px, calc(100% - 24px));
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  border-radius: 999px;
+  font-size: 13px; color: var(--fg);
+}
+.call-pill[hidden] { display: none; }
+.call-pill-dot {
+  flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--primary);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.call-pill.reconnecting .call-pill-dot,
+.call-pill.link-degraded .call-pill-dot { background: var(--approval); animation: call-reconnecting-pulse 1.1s ease-in-out infinite; }
+.call-pill-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-pill-btn {
+  flex: none; min-width: 44px; min-height: 44px; padding: 0 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: none; border-radius: 999px; cursor: pointer;
+  color: inherit; font: inherit; font-weight: 600;
+}
+.call-pill-btn svg { width: 20px; height: 20px; }
+.call-pill-btn:hover { background: var(--surface-2); }
+.call-pill-end { background: var(--danger); color: var(--on-danger); min-height: 36px; }
+.call-pill-end:hover { background: var(--danger); filter: brightness(1.08); }
+
+/* ── Empty chat (spec "Empty chat", 2026-12-16; the iPhone Greeting) ──
+   Centered over the transcript: the mark, the prompt in the display
+   serif, and a big Record a meeting pill. Only the button takes pointer
+   events, so the (empty) transcript under it still scrolls / drops. */
+.empty-chat {
+  /* top / height follow the transcript's box (src/emptyChat.ts). */
+  position: absolute; left: 0; right: 0; top: 0; height: 60%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 16px; padding: 24px; text-align: center;
+  pointer-events: none; z-index: 1;
+}
+.empty-chat[hidden] { display: none; }
+.empty-chat-mark { position: relative; display: block; width: 44px; height: 44px; }
+.empty-chat-mark .wm-bars {
+  position: absolute; inset: 0; display: block;
+  background-color: var(--primary);
+  mask: url(/assets/icon.svg) center/contain no-repeat;
+  -webkit-mask: url(/assets/icon.svg) center/contain no-repeat;
+}
+.empty-chat-title {
+  margin: 0;
+  font: 400 28px/1.2 ui-serif, 'New York', 'Iowan Old Style', Georgia, 'Times New Roman', serif;
+  color: var(--fg); letter-spacing: -0.01em;
+}
+.empty-chat-record {
+  pointer-events: auto;
+  display: inline-flex; align-items: center; gap: 10px;
+  min-height: 48px; padding: 0 22px; margin-top: 4px;
+  background: transparent; color: var(--primary);
+  border: 1.5px solid var(--primary); border-radius: 999px;
+  font: 600 15px/1 var(--font-sans); cursor: pointer;
+  transition: background .15s;
+}
+.empty-chat-record:hover { background: color-mix(in srgb, var(--primary) 10%, transparent); }
+.empty-chat-record:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.empty-chat-record svg { width: 22px; height: 22px; }
 .capture-pill-dot {
   width: 10px; height: 10px; border-radius: 50%;
   background: var(--danger); flex: none;
@@ -6105,7 +6081,11 @@ body.doc-fullscreen-open { overflow: hidden; }
 .capture-pill.finishing #capture-pill-stop,
 .capture-pill.interrupted #capture-pill-pause,
 .capture-pill.starting #capture-pill-flag,
-.capture-pill.starting #capture-pill-pause { display: none; }
+.capture-pill.starting #capture-pill-pause,
+/* The pocket lock (spec A3) only works while audio is live. */
+.capture-pill.starting #capture-pill-lock,
+.capture-pill.finishing #capture-pill-lock,
+.capture-pill.failed #capture-pill-lock { display: none; }
 
 @media (max-width: 699px) {
   /* Phone width: chip + timer + the four ≥44px B1 controls already
@@ -6137,6 +6117,13 @@ body.doc-fullscreen-open { overflow: hidden; }
   .capture-pill.paused .capture-pill-timer,
   .capture-pill.interrupted .capture-pill-timer,
   .capture-pill.finishing .capture-pill-timer { flex: 1; text-align: left; }
+  /* The pocket lock joined the row (2026-12-16) — a fifth 44px target.
+     Buy its room from the spacing, not from a hit target: the gaps and
+     the leading inset tighten on a phone (the targets keep their own
+     padding, so the controls still read as separate). */
+  .capture-pill { gap: 0; padding-left: 10px; }
+  .capture-pill-dot, .capture-pill-pie { margin-right: 4px; }
+  .capture-pill-timer { margin-left: 4px; }
 }
 .capture-pill-timer {
   /* Fixed light-muted: the pill bg is dark in both themes (above). */
@@ -7057,6 +7044,8 @@ a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cu
 /* Attachment swept by the storage policy: the chip stays, greyed. */
 .pdf-chip.purged { opacity: 0.55; cursor: default; text-decoration: line-through; }
 .info-build { font-family: var(--font-mono); font-size: 11px; color: var(--muted); margin: -4px 0 10px; }
+.info-version { font-size: 12px; color: var(--muted); margin: -6px 0 12px; }
+.info-version .version { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
 /* Voice note / audio attachment in a bubble (2026-10-25). */
 .line-audio { display: flex; flex-direction: column; gap: 2px; max-width: 360px; }
 .line-audio audio { width: 100%; height: 36px; }

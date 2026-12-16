@@ -49,8 +49,8 @@ export function sync(): void {
   syncTranscriptButton();
 }
 
-/** Transcript control (his 2026-10-09 asks): lives in the TOOLBAR row —
- *  it is an action, not part of the session's name — styled like the
+/** Transcript control (his 2026-10-09 asks): an action in the header row
+ *  (not part of the session's name; the toolbar row it lived in is gone) — styled like the
  *  reader's "Open chat" link so the vocabulary matches. One click opens
  *  the newest meeting's transcript (on the shelf or rebuilt from the
  *  server — pins/drawer.ts openCaptureTranscript); when the chat has
@@ -92,9 +92,10 @@ function syncTranscriptButton(): void {
   }
   const newest = meetings[0];
   if (!transcriptWrap) {
-    const toolbar = document.querySelector('.toolbar');
-    const anchor = document.getElementById('btn-lock');
-    if (!toolbar) return;
+    // The header's action slot, just before new chat · shelf (the
+    // toolbar row it used to live in is gone — spec A1, 2026-12-16).
+    const slot = document.getElementById('header-actions-slot');
+    if (!slot) return;
     transcriptWrap = document.createElement('div');
     transcriptWrap.className = 'transcript-ctl';
     transcriptMain = document.createElement('button');
@@ -149,8 +150,7 @@ function syncTranscriptButton(): void {
     };
     transcriptWrap.appendChild(transcriptMain);
     transcriptWrap.appendChild(transcriptCaret);
-    if (anchor && anchor.parentElement === toolbar) toolbar.insertBefore(transcriptWrap, anchor);
-    else toolbar.appendChild(transcriptWrap);
+    slot.appendChild(transcriptWrap);
   }
   transcriptMain!.dataset.captureId = newest.id;
   // "(live)" = mic still open, "(processing)" = mic stopped, finalize

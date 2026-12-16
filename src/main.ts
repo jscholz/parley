@@ -143,6 +143,10 @@ import spotifyCard from './cards/kinds/spotify.ts';
 import linksCard from './cards/kinds/links.ts';
 import markdownCard from './cards/kinds/markdown.ts';
 import loadingCard from './cards/kinds/loading.ts';
+import { formatHotkey } from './util/hotkeyNotation.ts';
+import { mountGlyphs } from './ui/icons.ts';
+import { initPlusMenu } from './composerPlusMenu.ts';
+import * as emptyChat from './emptyChat.ts';
 
 // ─── State ──────────────────────────────────────────────────────────────────
 
@@ -216,33 +220,6 @@ function applyPlatformGates(): void {
   });
 }
 
-/** Format a hotkey combo string ("Cmd+Shift+C") for tooltip display
- *  ("⌘⇧C"). Same convention used in the static HTML title attributes
- *  in index.html (e.g. `Send · ⏎`). Lower-cases input first so user-
- *  entered casing variations ("CMD+SHIFT+c", "cmd+Shift+C") all
- *  normalize the same way. Single-character keys uppercased; named
- *  keys (Enter, Escape, etc) left as-is. */
-function formatHotkey(combo: string): string {
-  if (!combo) return '';
-  const parts = combo.split('+').map(p => p.trim().toLowerCase()).filter(Boolean);
-  let out = '';
-  let key = '';
-  for (const p of parts) {
-    if (p === 'cmd' || p === 'meta') out += '⌘';
-    else if (p === 'ctrl') out += '⌃';
-    else if (p === 'alt' || p === 'option') out += '⌥';
-    else if (p === 'shift') out += '⇧';
-    else key = p;
-  }
-  if (!key) return out;
-  if (key === 'enter') return out + '⏎';
-  if (key === 'escape' || key === 'esc') return out + '⎋';
-  if (key === 'space') return out + '␣';
-  if (key === 'tab') return out + '⇥';
-  // Single-character keys: uppercase. Multi-char (F1, ArrowUp): leave as-is.
-  return out + (key.length === 1 ? key.toUpperCase() : key);
-}
-
 /** True when any call mode is active. Wake-lock + a few other
  *  decisions key off this. Predicate centralised so adding new call
  *  modes (e.g. handsfree) doesn't require auditing every site that
@@ -303,6 +280,10 @@ function updateSendButtonState() {
       || attachments.hasPending());
   send.classList.toggle('active', sendable);
   send.disabled = !sendable;
+  // One primary slot (spec C2): the live-call button while there is
+  // nothing to send, the send arrow once there is (or while a memo /
+  // batch dictation owns the send button as its finish control).
+  send.closest('.composer-primary')?.classList.toggle('shows-send', sendable || send.classList.contains('accept-mode'));
   // Same choke point, same question ("what's in the box?"): the clear ✕
   // is gated on composer content, so every path that re-evaluates the
   // send button must re-evaluate it too. Programmatic writes to
@@ -578,6 +559,9 @@ async function boot() {
   // dead reference — works (because removal detaches listeners
   // automatically) but the order is confusing to read.
   applyPlatformGates();
+  // Header / composer glyphs come from the one icon module (spec glyph
+  // table): fill the data-glyph placeholders before anything queries them.
+  mountGlyphs();
 
   // Hydrate settings BEFORE any UI wiring reads them. Earlier
   // settings.load() lived ~300 lines down in boot, after toolbar wiring,
@@ -660,7 +644,10 @@ async function boot() {
   });
   // Triple-tap on header toggles debug (mobile)
   let headerTaps = 0, headerTapTimer = null;
-  document.querySelector('.header').addEventListener('click', () => {
+  document.querySelector('.header').addEventListener('click', (e) => {
+    // Only taps on the header's empty space count — the row now holds
+    // real buttons (new chat, shelf) that people tap in quick succession.
+    if ((e.target as Element | null)?.closest('button, [role="button"]')) return;
     headerTaps++;
     clearTimeout(headerTapTimer);
     if (headerTaps >= 3) {
@@ -776,8 +763,10 @@ async function boot() {
     onPrev: () => {},
     onNext: () => {},
   });
-  const btnLock = document.getElementById('btn-lock');
-  if (btnLock) btnLock.onclick = () => {
+  // Pocket lock lives on the live pills (spec A3, 2026-12-16): the call
+  // pill (#call-pill-lock) and the recording pill (#capture-pill-lock) —
+  // it only does anything while one of them is showing anyway.
+  const onPocketLock = () => {
     // Pocket-lock only makes sense when audio is actually live —
     // otherwise the user is staring at a locked screen with nothing
     // happening, and the unlock-swipe affordance is just confusing.
@@ -799,6 +788,7 @@ async function boot() {
     try { primeAudio(player); } catch { /* defensive */ }
     fakeLock.show();
   };
+  document.querySelectorAll<HTMLButtonElement>('.pocket-lock-btn').forEach((b) => { b.onclick = onPocketLock; });
 
   const defaultDrawerWidthPx = () => Math.max(320, Math.min(Math.round(window.innerWidth * 0.24), 420));
   // Drag ceiling = a user-tunable % of the window (settings → Display → Panel
@@ -823,7 +813,7 @@ async function boot() {
     side: 'left',
     bodyClass: 'sidebar-expanded',
     deferBodyShiftMs: 0,
-    glideSelector: '.header > *, .toolbar > *, .main > .chat-column',
+    glideSelector: '.header > *, .main > .chat-column',
     prefKey: 'parley.sidebar.expanded',
     toggleIds: ['sb-toggle', 'sb-toggle-mobile'],
     excludeSwipeWhenTargetIn: ['#pin-drawer'],
@@ -847,6 +837,11 @@ async function boot() {
         void sessionDrawer.refresh().then(() => sessionDrawer.revealActiveRow()).catch(() => {});
       }, 360);
     },
+  });
+  // Header new chat (spec A1) = the sidebar's New chat, one code path.
+  document.getElementById('btn-new-chat-header')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    document.getElementById('sb-new-chat')?.click();
   });
   // Header chat title → show this chat in the sidebar: open it, scroll to
   // the row, flash it (2026-10-20). Discoverable via hover underline +
@@ -1063,18 +1058,10 @@ async function boot() {
   // Sidebar footer: one identity row → menu (Settings, shortcuts, About, Refresh).
   sidebarMenu.init({
     onHotkeys: () => hotkeysHelp.open(),
-    hotkeysShortcut: /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘/' : 'Ctrl+/',
+    hotkeysShortcut: formatHotkey('Cmd+/'),
   });
-  const composerHotkeysHint = document.getElementById('composer-hotkeys-hint') as HTMLButtonElement | null;
-  if (composerHotkeysHint) {
-    const isAppleHost = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
-    const helpCombo = isAppleHost ? '⌘/' : 'Ctrl+/';
-    const modKey = composerHotkeysHint.querySelector<HTMLElement>('[data-hotkey-mod]');
-    if (modKey) modKey.textContent = isAppleHost ? '⌘' : 'Ctrl';
-    composerHotkeysHint.title = `Keyboard shortcuts · ${helpCombo}`;
-    composerHotkeysHint.setAttribute('aria-label', `Keyboard shortcuts · ${helpCombo}`);
-    composerHotkeysHint.onclick = () => hotkeysHelp.open();
-  }
+  // (The composer's keyboard-shortcuts hint is gone — spec C1. The
+  // footer menu item and Ctrl+/ / ⌘/ remain.)
   // Pin drawer — right-side surface aggregating pinned messages across
   // every chat. Click handler reuses the cmdk drill-to-message path:
   // resumeSession to fetch + render, then targetMessageId so the
@@ -1272,6 +1259,8 @@ async function boot() {
     composerInput.focus();
   };
   initCapturePill({ openChat: openMeetingSession });
+  // Empty-chat screen (spec "Empty chat"): logo, prompt, Record a meeting.
+  emptyChat.init({ hasViewedChat: () => !!(switchCtl.viewedId() || switchCtl.optimisticId()) });
   initMeetingsIndex();
   // #243 — warm each pinned message's deep around-window into
   // drillWindowCache in the background so the FIRST click on a pin is a
@@ -1889,6 +1878,7 @@ async function boot() {
       if (connected) {
         bootMark('onStatus connected');
         status.setStatus('Gateway: connected', 'ok');
+        status.setConnectionLost(false);
         // For backends that browse sessions (hermes), resume the adapter's
         // default conversation on boot. If it's empty (fresh install),
         // replaySessionMessages is a no-op and the user gets the blank
@@ -2149,7 +2139,10 @@ async function boot() {
         // /v1/commands.
         slashCommands.refresh().catch(() => {});
       } else {
-        status.setStatus('Gateway: disconnected');
+        // The banner's words (spec A2): say what is wrong and that it is
+        // being handled, not which internal component dropped.
+        status.setStatus('Connection lost — reconnecting…', 'live');
+        status.setConnectionLost(true);
       }
     },
     onDelta: handlers.handleReplyDelta,
@@ -3395,9 +3388,13 @@ async function boot() {
   const attachInput = document.getElementById('attach-input') as HTMLInputElement | null;
   const btnCamera = document.getElementById('btn-camera') as HTMLButtonElement | null;
   const btnAttach = document.getElementById('btn-attach') as HTMLButtonElement | null;
+  // The + menu (spec C1): Photos & files · Camera (touch) · Record a
+  // meeting in this chat. #btn-attach / #btn-camera are its items.
+  const plusMenu = initPlusMenu();
   if (btnCamera && cameraInput) {
     btnCamera.onclick = async () => {
       if (btnCamera.disabled) return;
+      plusMenu?.close();
       // CAP shell: the web view's built-in picker shows a BLACK preview
       // when the app's camera permission is off (iOS gives no error), so
       // go through the native camera plugin, which asks explicitly and
@@ -3421,6 +3418,7 @@ async function boot() {
   if (btnAttach && attachInput) {
     btnAttach.onclick = () => {
       if (btnAttach.disabled) return;
+      plusMenu?.close();
       attachInput.value = '';
       attachInput.click();
     };
@@ -3788,17 +3786,17 @@ async function boot() {
     // memo bar UX), so no display:'' to reset here.
     const composerEl2 = composerInput.closest('.composer');
     const actionsEl = composerEl2?.querySelector('.composer-actions') as HTMLElement | null;
-    const actionsRightEl = composerEl2?.querySelector('.composer-actions-right') as HTMLElement | null;
+    const sendHomeEl = composerEl2?.querySelector('.composer-primary') as HTMLElement | null;
     if (actionsEl) actionsEl.style.display = '';
     // Only reparent if the send button got moved into the bar (it may
     // already be in its home if memo.start failed before renderBar).
-    if (actionsRightEl && composerSend.parentElement !== actionsRightEl) {
-      actionsRightEl.appendChild(composerSend);
+    if (sendHomeEl && composerSend.parentElement !== sendHomeEl) {
+      sendHomeEl.appendChild(composerSend);
     }
     composerSend.onclick = sendTypedMessage;
     // Revert the batch-dictation accept affordance (checkmark + tooltip).
     composerSend.classList.remove('accept-mode');
-    composerSend.title = 'Send  ·  ⏎';
+    composerSend.title = `Send · ${formatHotkey('Enter')}`;
     // Clear voice-state classes on the mic button when memo dismisses.
     // .active is also flipped via voiceActive() polling indirectly, but
     // explicit removal here keeps the visual in sync without waiting.
@@ -4826,6 +4824,25 @@ async function boot() {
     const active = listenActive
       || (webrtcControls.isOpen() && !dictateActive);
     btnCall.classList.toggle('active', active);
+    syncCallPill(active);
+  }
+  /** The live-call pill above the composer (spec A3): pocket lock + End,
+   *  shown exactly while the call button reads active. Mirrors the call
+   *  button's recovery classes so the pill's dot pulses amber with it. */
+  const callPill = document.getElementById('call-pill');
+  document.getElementById('call-pill-end')?.addEventListener('click', () => {
+    log('[call] call pill End');
+    void stopVoice();
+  });
+  function syncCallPill(active: boolean): void {
+    if (!callPill) return;
+    if (callPill.hidden === active) callPill.hidden = !active;
+    document.body.classList.toggle('call-pill-shown', active);
+    if (!active) return;
+    const title = document.getElementById('call-pill-title');
+    const text = listenActive ? 'Live call · turn-based' : 'Live call · streaming';
+    if (title && title.textContent !== text) title.textContent = text;
+    for (const c of ['reconnecting', 'link-degraded']) callPill.classList.toggle(c, !!btnCall?.classList.contains(c));
   }
   /** Composer mic shows a stop glyph whenever some voice path is in
    *  flight, since the mic-tap dispatcher routes to stopVoice in that
@@ -4867,11 +4884,9 @@ async function boot() {
   const btnCallMode = document.getElementById('btn-call-mode') as HTMLButtonElement | null;
   const callModeMenu = document.getElementById('call-mode-menu') as HTMLElement | null;
   const callModeWrap = document.querySelector('.call-mode-wrap') as HTMLElement | null;
-  // Mic button regained a chevron menu (2026-06-03) holding its one
-  // preference: dictateRealtime. Same .mic-toggle-row machinery as the
-  // call menu, anchored right (see .mic-mode-menu in app.css).
-  const btnMicMode = document.getElementById('btn-mic-mode') as HTMLButtonElement | null;
-  const micModeMenu = document.getElementById('mic-mode-menu') as HTMLElement | null;
+  // The mic's own chevron menu (its one preference, dictateRealtime) is
+  // folded into the call button's menu as "Live dictation" — ONE options
+  // menu for both voice paths (spec C3, 2026-12-16).
   const micModeWrap = document.querySelector('.mic-mode-wrap') as HTMLElement | null;
 
   type CallToggleKey = 'realtime' | 'tts' | 'dictateRealtime';
@@ -4892,10 +4907,18 @@ async function boot() {
 
   function tooltipForCallToggle(key: CallToggleKey): string {
     if (key === 'realtime')
-      return 'Realtime: ON = WebRTC duplex audio (low latency, lossy on flaky networks). OFF (default) = turn-based recording (full fidelity, sent on end-of-utterance).';
+      return 'Live call: ON = streaming WebRTC audio (low latency, lossy on flaky networks). OFF (default) = turn-based: each utterance is recorded in full and sent when you stop.';
     if (key === 'dictateRealtime')
-      return 'Realtime dictation: ON (default) = live transcript into the composer as you speak. OFF = record the whole utterance, transcribe once on stop, drop the clean text in the composer without auto-send (better long-form punctuation).';
+      return 'Live dictation: ON (default) = live transcript into the composer as you speak. OFF = record the whole utterance, transcribe once on stop, drop the clean text in the composer without auto-send (better long-form punctuation).';
     return 'Speak replies — TTS audio output during a call (talk mode vs. stream mode)';
+  }
+
+  /** The one-line state under "Live call" / "Live dictation", so each
+   *  row says which of its two modes is on without a tooltip. */
+  function subForCallToggle(key: CallToggleKey, on: boolean): string {
+    if (key === 'realtime') return on ? 'Streaming (WebRTC)' : 'Turn-based';
+    if (key === 'dictateRealtime') return on ? 'Streaming into the composer' : 'Batch — transcribed on stop';
+    return '';
   }
 
   function applyMenuRows(menu: HTMLElement | null, s: any): void {
@@ -4907,6 +4930,8 @@ async function boot() {
       b.setAttribute('aria-checked', on ? 'true' : 'false');
       b.classList.toggle('on', on);
       setTooltip(b, tooltipForCallToggle(key));
+      const sub = b.querySelector<HTMLElement>('.mic-toggle-sub');
+      if (sub) sub.textContent = subForCallToggle(key, on);
     });
   }
 
@@ -4921,7 +4946,6 @@ async function boot() {
     // still keep streamingEngine=server AND turn-based mode (real
     // bridge, full-fidelity recording) by leaving Realtime OFF.
     applyMenuRows(callModeMenu, s);
-    applyMenuRows(micModeMenu, s);
     if (callModeWrap) {
       callModeWrap.dataset.mode = s.realtime ? 'realtime' : 'turn-based';
     }
@@ -4935,12 +4959,12 @@ async function boot() {
     const btnCallEl = document.getElementById('btn-call');
     if (btnCallEl) {
       const what = s.realtime
-        ? (s.tts ? 'WebRTC call (talk mode)' : 'WebRTC call (stream mode)')
-        : 'turn-based call (Listen)';
+        ? (s.tts ? 'streaming, replies spoken' : 'streaming, replies as text')
+        : 'turn-based';
       const callHk = formatHotkey(s.hotkeyToggleCall || '');
       setTooltip(btnCallEl, callHk
-        ? `Tap to start — ${what}  ·  ${callHk}`
-        : `Tap to start — ${what}`);
+        ? `Start a live call (${what})  ·  ${callHk}`
+        : `Start a live call (${what})`);
     }
     // btn-mic tooltip is static in index.html ("Tap = dictate, hold =
     // memo  ·  ⌘⇧D"). Override here so user-rebound hotkeys surface
@@ -4982,9 +5006,26 @@ async function boot() {
     }
     // Sidebar toggle gets its existing Cmd+Shift+S hint here too so
     // we don't have a tooltip-symmetry gap between the two drawers.
-    const sbToggleEl = document.getElementById('sb-toggle');
-    if (sbToggleEl) {
-      setTooltip(sbToggleEl, `Toggle sessions  ·  ${formatHotkey('Cmd+Shift+S')}`);
+    for (const id of ['sb-toggle', 'sb-toggle-mobile']) {
+      const el = document.getElementById(id);
+      if (el) setTooltip(el, `Toggle sessions  ·  ${formatHotkey('Cmd+Shift+S')}`);
+    }
+    {
+      const el = document.getElementById('btn-new-chat-header');
+      if (el) setTooltip(el, `New chat  ·  ${formatHotkey('Cmd+Shift+O')}`);
+    }
+    {
+      const el = document.getElementById('sb-search');
+      if (el) setTooltip(el, `Search  ·  ${formatHotkey('Cmd+K')}`);
+    }
+    {
+      const el = document.getElementById('plus-menu-record-meeting');
+      const hk = formatHotkey(paneHk('hotkeyToggleMeeting', 'Cmd+Shift+M'));
+      if (el) setTooltip(el, `Record a meeting in this chat  ·  ${hk}`);
+    }
+    {
+      const send = document.getElementById('composer-send');
+      if (send && !send.classList.contains('accept-mode')) setTooltip(send, `Send  ·  ${formatHotkey('Enter')}`);
     }
   }
   applyMicModeUi();
@@ -5094,7 +5135,7 @@ async function boot() {
   // Mirror static composer aria-label → title for hover devices. iOS
   // touch path keeps title-less buttons (no long-press tooltip popup).
   if (isHoverDevice) {
-    for (const id of ['btn-mic', 'btn-call-mode', 'btn-mic-mode']) {
+    for (const id of ['btn-mic', 'btn-call-mode']) {
       const el = document.getElementById(id);
       const label = el?.getAttribute('aria-label');
       if (el && label) el.setAttribute('title', label);
@@ -5120,8 +5161,8 @@ async function boot() {
       if (engine === 'local') settings.set('streamingEngine', 'server');
     }
     applyMicModeUi();
-    const label = key === 'realtime' ? 'Realtime'
-      : key === 'dictateRealtime' ? 'Realtime dictation'
+    const label = key === 'realtime' ? 'Live call (streaming)'
+      : key === 'dictateRealtime' ? 'Live dictation (streaming)'
       : 'Speak replies';
     const live = !!(settings.get() as any)[key];
     status.setStatus(`${label}: ${live ? 'on' : 'off'}`, null);
@@ -5199,7 +5240,18 @@ async function boot() {
     }, true);
   }
   wireMenu(btnCallMode, callModeMenu, callModeWrap);
-  wireMenu(btnMicMode, micModeMenu, micModeWrap);
+  // The options menu also opens from a right-click on the call button
+  // (spec C3). A long-press can't: the call starts on pointerdown.
+  btnCall?.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    setMenuOpen(callModeMenu, btnCallMode, true);
+  });
+  // Esc closes the options menu and gives focus back to its chevron.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !callModeMenu || callModeMenu.hasAttribute('hidden')) return;
+    setMenuOpen(callModeMenu, btnCallMode, false);
+    btnCallMode?.focus();
+  });
 
   // Send-button intercept — when dictate is active, clicking Send (or
   // pressing Enter to fire it) should send whatever's in the composer

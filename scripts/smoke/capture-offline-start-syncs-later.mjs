@@ -37,9 +37,7 @@ export default async function run({ page, log, mock }) {
   mock.setCaptureOffline(true);
 
   await page.evaluate(() => {
-    const menu = document.getElementById('mic-mode-menu');
-    if (menu) { menu.hidden = false; menu.setAttribute('aria-hidden', 'false'); }
-    document.getElementById('mic-menu-record-meeting')?.dispatchEvent(
+    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(
       new MouseEvent('click', { bubbles: true }));
   });
   // The capture must go LIVE without the server: the pill leaves

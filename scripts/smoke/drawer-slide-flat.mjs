@@ -56,7 +56,7 @@ export default async function run({ page, log }) {
       bodyPadL: parseFloat(getComputedStyle(document.body).paddingLeft), bodyPadR: parseFloat(getComputedStyle(document.body).paddingRight),
       sbW: document.getElementById('sidebar')?.getBoundingClientRect().width,
       listVisible: !!document.querySelector('#sessions-list') && getComputedStyle(document.querySelector('#sessions-list')).display !== 'none',
-      glideResidue: Array.from(document.querySelectorAll('.header > *, .toolbar > *, .main > .chat-column')).some((el) => el.style.transform),
+      glideResidue: Array.from(document.querySelectorAll('.header > *, .main > .chat-column')).some((el) => el.style.transform),
     }));
     log(`${label}: ${n} layouts ${JSON.stringify(state)}`);
     assert(n <= LAYOUT_BUDGET, `${label}: ${n} layouts during the toggle — the slide is animating layout again (budget ${LAYOUT_BUDGET})`);
