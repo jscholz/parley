@@ -49,11 +49,9 @@ export function MOCK_SETUP(mock) {
 export default async function run({ page, log, mock }) {
   await waitForReady(page);
 
-  // 1. Start from the mic menu (instant start — no prompts).
+  // 1. Start from the composer's + menu (instant start — no prompts).
   await page.evaluate(() => {
-    const menu = document.getElementById('mic-mode-menu');
-    if (menu) { menu.hidden = false; menu.setAttribute('aria-hidden', 'false'); }
-    document.getElementById('mic-menu-record-meeting')?.dispatchEvent(
+    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(
       new MouseEvent('click', { bubbles: true }));
   });
   // The pill first appears in the honest 'starting' phase ("Starting
@@ -125,10 +123,13 @@ export default async function run({ page, log, mock }) {
   if (!cap.segments.length) throw new Error('no segments were uploaded — fake mic should produce chunks');
   log(`stop: capture complete with ${cap.segments.length} uploaded segment(s)`);
 
-  // 5. APP-LEVEL start (header button): mints a new session and lands
+  // 5. APP-LEVEL start (capture control plane; was the header button): mints a new session and lands
   //    the user IN it instantly — optimistic shell, status line,
   //    focused composer, zero spinners (walking-test spec 2026-07-10).
-  await page.click('#btn-capture-header');
+  // The header record button is gone (2026-12-16 header unification);
+  // the app-level start it fired is the same path the capture control
+  // plane (and /?capture=start) takes.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('parley:capture-control', { detail: { action: 'start' } })));
   await page.waitForFunction(
     () => !document.getElementById('capture-pill').hidden,
     null, { timeout: 8000, polling: 50 },

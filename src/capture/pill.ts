@@ -130,24 +130,6 @@ function render(state: CaptureUiState, sync: CaptureSyncState = getSyncState()):
   }
   pill.removeAttribute('role');
   pill.removeAttribute('title');
-  const headerBtn = document.getElementById('btn-capture-header');
-  if (headerBtn) {
-    // Red whenever a capture is live in ANY phase; pulse only while
-    // actively recording (paused/interrupted hold steady red).
-    headerBtn.classList.toggle('active-capture', state.active);
-    headerBtn.classList.toggle('recording', state.active && state.phase === 'recording');
-    // Copy tracks what the click actually DOES, including through the
-    // 'starting' window — the button stops a startup in progress, so
-    // labelling it "Record meeting" there would be a lie to anyone
-    // reading the tooltip or a screen reader.
-    const title = state.active
-      ? 'Stop recording — save and hand to the agent'
-      : state.phase === 'starting'
-        ? 'Cancel — the microphone is still starting'
-        : 'Record meeting (new session)';
-    headerBtn.setAttribute('title', title);
-    headerBtn.setAttribute('aria-label', title);
-  }
   pill.classList.toggle('starting', state.phase === 'starting');
   pill.classList.toggle('interrupted', state.phase === 'interrupted');
   pill.classList.toggle('paused', state.phase === 'paused');
@@ -258,6 +240,13 @@ async function startFromUi(linkedChat?: string): Promise<void> {
   }
 }
 
+/** Start a meeting recording in the chat on screen (the + menu item and
+ *  the empty-chat button). With no chat in view it degrades to the
+ *  app-level start (a new meeting chat, which the view then opens). */
+export function startMeetingHere(): void {
+  void startFromUi(switchCtl.viewedId() || undefined);
+}
+
 /** Global hotkey entry point (meeting-polish #25, Cmd+Shift+M):
  *  TOGGLE semantics, mirroring the header button's start↔stop flip —
  *  one binding both starts and stops, so a user mid-meeting never
@@ -326,14 +315,12 @@ export function initCapturePill(opts: { openChat?: (chatId: string) => void } = 
     btn?.classList.add('flashed');
     window.setTimeout(() => btn?.classList.remove('flashed'), 400);
   });
-  document.getElementById('mic-menu-record-meeting')?.addEventListener('click', () => {
-    // Close the mic menu (it toggles [hidden]; main.ts owns the
-    // aria-expanded bookkeeping — hiding is enough to dismiss).
-    const menu = document.getElementById('mic-mode-menu');
-    if (menu) { menu.hidden = true; menu.setAttribute('aria-hidden', 'true'); }
-    // Composer placement → this chat ("Record meeting here").
-    void startFromUi(switchCtl.viewedId() || undefined);
-  });
+  // Composer placement → this chat ("Record a meeting" in the + menu, and
+  // the empty-chat screen's big button — spec C1 / "Empty chat"). The +
+  // menu closes itself on any item (composerPlusMenu.ts).
+  for (const id of ['plus-menu-record-meeting', 'empty-chat-record']) {
+    document.getElementById(id)?.addEventListener('click', () => { startMeetingHere(); });
+  }
   // App-level header button: start ↔ STOP toggle (field 2026-07-09 #2
   // — while a meeting records, its semantics flip to "stop the
   // meeting" and the hover copy says so; render() keeps the title in

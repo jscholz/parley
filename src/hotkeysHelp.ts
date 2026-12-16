@@ -16,6 +16,8 @@
  */
 
 import * as settings from './settings.ts';
+import { formatHotkey } from './util/hotkeyNotation.ts';
+import { close as closeGlyph } from './ui/icons.ts';
 
 interface Binding {
   /** Keys array; each entry is rendered as a separate kbd combo. Use
@@ -38,47 +40,9 @@ interface Category {
 const isMac = (): boolean =>
   /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
 
-/** Pretty-print a binding string like "Cmd+Shift+S" using ⌘⇧↑↓ glyphs
- *  on mac and "Ctrl+Shift+S" on other platforms. Special tokens
- *  (ArrowUp, Enter, etc.) get their symbol equivalent on both. */
-function formatKeys(combo: string): string {
-  const mac = isMac();
-  const parts = combo.split('+').map(p => p.trim());
-  const out: string[] = [];
-  for (const p of parts) {
-    const k = p.toLowerCase();
-    if (k === 'cmd' || k === 'meta' || k === 'super') {
-      out.push(mac ? '⌘' : 'Win');
-    } else if (k === 'ctrl' || k === 'control') {
-      out.push(mac ? '⌃' : 'Ctrl');
-    } else if (k === 'shift') {
-      out.push(mac ? '⇧' : 'Shift');
-    } else if (k === 'alt' || k === 'option' || k === 'opt') {
-      out.push(mac ? '⌥' : 'Alt');
-    } else if (k === 'enter' || k === 'return') {
-      out.push('⏎');
-    } else if (k === 'esc' || k === 'escape') {
-      out.push('Esc');
-    } else if (k === 'space') {
-      out.push('Space');
-    } else if (k === 'tab') {
-      out.push('Tab');
-    } else if (k === 'arrowup' || k === 'up') {
-      out.push('↑');
-    } else if (k === 'arrowdown' || k === 'down') {
-      out.push('↓');
-    } else if (k === 'arrowleft' || k === 'left') {
-      out.push('←');
-    } else if (k === 'arrowright' || k === 'right') {
-      out.push('→');
-    } else if (p.length === 1) {
-      out.push(p.toUpperCase());
-    } else {
-      out.push(p);
-    }
-  }
-  return out.join(mac ? '' : '+');
-}
+/** Bindings render in the platform's notation (⌘ on Apple hosts, Ctrl
+ *  elsewhere — never "Win"; spec H1). One formatter for the whole app. */
+const formatKeys = (combo: string): string => formatHotkey(combo);
 
 /** Catalog. Adding a binding here is the user-facing half; the actual
  *  keydown handler still has to be wired in its respective module.
@@ -198,7 +162,7 @@ function ensureDialog(): void {
   dlg.innerHTML = `
     <div class="hotkeys-help-header">
       <h2>Keyboard shortcuts</h2>
-      <button type="button" class="hotkeys-help-close" aria-label="Close" title="Close">×</button>
+      <button type="button" class="hotkeys-help-close" aria-label="Close" title="Close">${closeGlyph({ size: 18 })}</button>
     </div>
     <div class="hotkeys-help-body"></div>
   `;
@@ -224,7 +188,7 @@ function renderBody(): void {
         ${cat.bindings.map(b => `
           <li class="hotkeys-help-row">
             <span class="hotkeys-help-keys">${
-              b.keys.map(k => `<kbd>${escapeText(formatKeys(k))}</kbd>`).join('<span class="hotkeys-help-sep">/</span>')
+              [...new Set(b.keys.map(formatKeys))].map(k => `<kbd>${escapeText(k)}</kbd>`).join('<span class="hotkeys-help-sep">/</span>')
             }</span>
             <span class="hotkeys-help-label">${escapeText(b.label)}${
               b.configurable

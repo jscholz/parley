@@ -42,9 +42,12 @@ export default async function run({ page, log, mock }) {
   await waitForReady(page);
   await openSidebar(page);
 
-  // 1. App-level start (header button): mints a dedicated meeting
+  // 1. App-level start (capture control plane; was the header button): mints a dedicated meeting
   //    session and jumps the view into it.
-  await page.click('#btn-capture-header');
+  // The header record button is gone (2026-12-16 header unification);
+  // the app-level start it fired is the same path the capture control
+  // plane (and /?capture=start) takes.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('parley:capture-control', { detail: { action: 'start' } })));
   // Wait past the honest 'starting' phase (activation confirmed) so the
   // stop click below acts on a live recording, not a no-op.
   await page.waitForFunction(

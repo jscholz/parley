@@ -32,9 +32,7 @@ export default async function run({ page, log, mock }) {
 
   // Start capture via the mic menu.
   await page.evaluate(() => {
-    const menu = document.getElementById('mic-mode-menu');
-    if (menu) { menu.hidden = false; menu.setAttribute('aria-hidden', 'false'); }
-    document.getElementById('mic-menu-record-meeting')?.dispatchEvent(
+    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(
       new MouseEvent('click', { bubbles: true }));
   });
   // Wait past the honest 'starting' phase — the capture is live once

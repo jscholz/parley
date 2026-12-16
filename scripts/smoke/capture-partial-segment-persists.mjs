@@ -22,9 +22,7 @@ async function pending(page) {
 export default async function run({ page, log, mock }) {
   await waitForReady(page);
   await page.evaluate(() => {
-    const menu = document.getElementById('mic-mode-menu');
-    if (menu) { menu.hidden = false; menu.setAttribute('aria-hidden', 'false'); }
-    document.getElementById('mic-menu-record-meeting')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
   await page.waitForFunction(() => {
     const pill = document.getElementById('capture-pill');
