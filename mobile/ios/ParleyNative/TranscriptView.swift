@@ -438,7 +438,8 @@ private struct MessageActions: View {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 }
                 .accessibilityLabel("Copy")
-                if message.key != nil {
+                // Your own messages keep Pin in the ⋯ menu (web↔iPhone spec, 2026-12-16); replies show it inline.
+                if message.key != nil, role == "assistant" {
                     let pinned = actions.isPinned(message)
                     Button { actions.togglePin(message, role: role) } label: {
                         Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? Theme.Colors.accent : Theme.Colors.textSecondary)
@@ -479,14 +480,16 @@ private struct MessageActions: View {
                 if message.key != nil {
                     if role == "user" {
                         // Two things, one of them destructive: behind a menu.
+                        let pinned = actions.isPinned(message)
                         Menu {
+                            Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") { actions.togglePin(message, role: role) }
                             Button("Quote in reply", systemImage: "text.quote") { actions.quote(message) }
                             Button("Fork from here", systemImage: "arrow.triangle.branch") { actions.fork(message) }
                             Button("Rewind to here", systemImage: "arrow.uturn.backward", role: .destructive) { actions.rewind(message) }
                         } label: {
                             Image(systemName: "ellipsis").frame(width: 18, height: 18).contentShape(Rectangle())
                         }
-                        .accessibilityLabel("Fork or rewind")
+                        .accessibilityLabel("Pin, quote, fork or rewind")
                     } else {
                         Menu {
                             Button("Quote in reply", systemImage: "text.quote") { actions.quote(message) }
@@ -496,6 +499,9 @@ private struct MessageActions: View {
                         }
                         .accessibilityLabel("Quote or fork")
                     }
+                }
+                if role == "user", message.key != nil, actions.isPinned(message) {
+                    Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Theme.Colors.accent).accessibilityLabel("Pinned")
                 }
                 if role == "user" { DeliveryMark(delivery: message.delivery) }
                 if let date = message.date {
