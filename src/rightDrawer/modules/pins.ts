@@ -1,8 +1,9 @@
 import type { RightDrawerModule, RightDrawerModuleContext } from '../host.ts';
 import { miniMarkdown } from '../../util/markdown.ts';
 import { listAllPins, clearAllPins, unpinMessage, totalPinCount, type PinnedItem } from '../../pins/store.ts';
-import { chatLabelFor, formatRelativeTime } from './common.ts';
-import { getTitleForChat } from '../../sessionDrawer.ts';
+import { formatRelativeTime } from './common.ts';
+import { chatTitleFor } from './chatTitle.ts';
+import { shelfIcon } from '../../ui/shelfIcons.ts';
 
 export type PinClickHandler = (chatId: string, msgId: string) => void;
 
@@ -22,8 +23,8 @@ export function createPinsModule(opts: {
     if (ctx.clearButton) {
       ctx.clearButton.hidden = pins.length === 0;
       ctx.clearButton.textContent = 'Clear';
-      ctx.clearButton.setAttribute('aria-label', 'Clear all pinned messages');
-      ctx.clearButton.setAttribute('title', 'Clear all pinned messages');
+      ctx.clearButton.setAttribute('aria-label', 'Clear all pins');
+      ctx.clearButton.setAttribute('title', 'Unpin every message');
     }
     if (pins.length === 0) {
       opts.empty.hidden = false;
@@ -40,12 +41,13 @@ export function createPinsModule(opts: {
   window.addEventListener('parley:sessions-cached', () => { if (lastCtx) render(lastCtx); });
   return {
     id: 'pins',
-    title: 'Pinned',
+    // "Pins" (spec 2026-12-16, E1): Documents · Pins · Activity.
+    title: 'Pins',
     count: totalPinCount,
     panel: opts.panel,
     toggleIds: ['btn-pin-drawer-rail'],
     render,
-    onClear: () => { if (window.confirm('Clear all pinned messages?')) void clearAllPins(); },
+    onClear: () => { if (window.confirm('Unpin every message?')) void clearAllPins(); },
     onSelect: () => { opts.onSelect?.(); },
   };
 }
@@ -112,7 +114,7 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
   // drawer's cached list synchronously (same lookup the notification
   // banner uses); fall back to the id slug when the cache doesn't have
   // the row yet.
-  chat.textContent = getTitleForChat(item.chatId) || chatLabelFor(item.chatId);
+  chat.textContent = chatTitleFor(item.chatId);
   const when = document.createElement('span');
   when.className = 'pin-item-time';
   when.textContent = formatRelativeTime(item.pinnedAt);
@@ -132,12 +134,14 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
   unpinBtn.className = 'pin-item-unpin-btn';
   unpinBtn.title = 'Unpin message';
   unpinBtn.setAttribute('aria-label', 'Unpin message');
-  unpinBtn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M12 17v5" stroke-linecap="round"/><path d="M9 10.76V4h6v6.76l3 1.74v2.5H6v-2.5z"/></svg>';
+  // Outline pushpin in the accent colour = "pinned; tap to unpin" (one
+  // outline glyph set, spec 2026-12-16 — the colour carries the state).
+  unpinBtn.innerHTML = shelfIcon('pin', { size: 16 });
   const jumpBtn = document.createElement('button');
   jumpBtn.className = 'pin-item-jump-btn';
-  jumpBtn.title = 'Open in chat';
+  jumpBtn.title = 'Show in chat';
   jumpBtn.setAttribute('aria-label', 'Open in chat');
-  jumpBtn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>';
+  jumpBtn.innerHTML = shelfIcon('chat', { size: 16 });
   caption.appendChild(captionLeft);
   caption.appendChild(unpinBtn);
   caption.appendChild(jumpBtn);
@@ -168,7 +172,7 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
   collapseBtn.title = 'Collapse';
   collapseBtn.setAttribute('aria-label', 'Collapse pinned message');
   collapseBtn.setAttribute('aria-expanded', 'true');
-  collapseBtn.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 10 8 6 12 10"/></svg>';
+  collapseBtn.innerHTML = shelfIcon('chevronUp', { size: 14 });
   collapseBar.appendChild(collapseBtn);
 
   const setExpanded = (expanded: boolean) => {
@@ -180,9 +184,7 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
     // caret is a toggle so its label tracks state; the top bar only ever
     // collapses, so its title is fixed at creation.
     expandBtn.title = expanded ? 'Collapse' : 'Expand';
-    expandBtn.innerHTML = expanded
-      ? '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 6 8 10 12 6"/></svg>'
-      : '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 4 10 8 6 12"/></svg>';
+    expandBtn.innerHTML = shelfIcon(expanded ? 'chevronDown' : 'chevronRight', { size: 14 });
     if (expanded) {
       expandedKeys.add(key);
       const latest = fullTextForPin(item);

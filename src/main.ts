@@ -1255,7 +1255,7 @@ async function boot() {
     // has no history — stale hasMore/cursors from the previous chat
     // would arm a bogus top edge loader on the fresh shell.
     chat.setPaginationState(null, false, null, false);
-    chat.addSystemLine('Recording started — the live transcript lands in Docs; ask anything here.');
+    chat.addSystemLine('Recording started — the live transcript lands in Documents; ask anything here.');
     composerInput.focus();
   };
   initCapturePill({ openChat: openMeetingSession });
@@ -4989,7 +4989,7 @@ async function boot() {
     // via util/mobileTooltips.ts anyway so the toolbar setTooltip is
     // mostly belt-and-suspenders for tablet/landscape edge cases.
     const paneHk = (key: string, dflt: string) => String((settings.get() as any)[key] || dflt);
-    const pinHotkeyLabel = `Pinned messages  ·  ${formatHotkey(paneHk('hotkeyTogglePins', 'Cmd+Shift+P'))}`;
+    const pinHotkeyLabel = `Pins  ·  ${formatHotkey(paneHk('hotkeyTogglePins', 'Cmd+Shift+P'))}`;
     for (const id of ['btn-pin-drawer-rail', 'btn-pin-drawer']) {
       const el = document.getElementById(id);
       if (el) setTooltip(el, pinHotkeyLabel);
@@ -4999,7 +4999,7 @@ async function boot() {
       const el = document.getElementById(id);
       if (el) setTooltip(el, activityHotkeyLabel);
     }
-    const artifactsHotkeyLabel = 'Artifacts  ·  ' + formatHotkey(paneHk('hotkeyToggleArtifacts', 'Cmd+Shift+A'));
+    const artifactsHotkeyLabel = 'Documents  ·  ' + formatHotkey(paneHk('hotkeyToggleArtifacts', 'Cmd+Shift+A'));
     {
       const el = document.getElementById('btn-doc-drawer-rail');
       if (el) setTooltip(el, artifactsHotkeyLabel);

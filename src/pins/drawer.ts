@@ -11,9 +11,16 @@ import { hydrate as hydrateActivity, unresolvedApprovalCount, unreadActivityCoun
 import { createActivityModule, type ActivityOpenHandler, type ApprovalActionHandler } from '../rightDrawer/modules/activity.ts';
 import { createPinsModule, type PinClickHandler } from '../rightDrawer/modules/pins.ts';
 import { createDocModule, type DocModule } from '../rightDrawer/modules/doc.ts';
+
+/** Phone width: the shelf is a full-screen sheet there (styles/app.css,
+ *  max-width 699px — Drawer.ts's MOBILE_BREAKPOINT_PX). */
+function isPhoneSheet(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 700;
+}
 import { initDocTabs } from '../rightDrawer/docTabs.ts';
 import { initDocFullscreen } from '../rightDrawer/docFullscreen.ts';
-import { hydrateDoc, listDocs, selectDoc, setDoc, setDocArtifact } from '../rightDrawer/docStore.ts';
+import { currentDoc, hydrateDoc, listDocs, selectDoc, setDoc, setDocArtifact } from '../rightDrawer/docStore.ts';
+import { isLiveCaptureDoc } from '../rightDrawer/modules/doc.ts';
 import { initDocShelfSync, openDocByRef, type DocRef } from '../rightDrawer/docShelfSync.ts';
 import { apiUrl } from '../apiBase.ts';
 import { reconcileStaleCaptureDocs, installStaleLiveReconcileTriggers } from '../rightDrawer/docReconcile.ts';
@@ -88,6 +95,10 @@ export async function openCaptureTranscript(captureId: string): Promise<boolean>
       captureId,
       durationMs: typeof data.duration_ms === 'number' ? data.duration_ms : undefined,
     }, { autoOpen: true });   // the doc-changed autoOpen handler opens the reader
+    // …except a live meeting on a phone, which that handler leaves on the
+    // shelf; here the user asked for it, so open it regardless.
+    docModuleRef?.setView('reader');
+    drawerHost?.select('doc', { open: true });
     return true;
   } catch (e) {
     showPinStatus(`Could not load the transcript: ${(e as Error)?.message || e}`);
@@ -157,8 +168,8 @@ function refreshCountBanner(): void {
 }
 
 /** Inventory (his ask 2026-10-08: how many messages are pinned, how many
- *  artifacts are open) is part of the panel TITLE — "Pinned · 2",
- *  "Artifacts · 10" — rendered by the host from each module's count().
+ *  artifacts are open) is part of the panel TITLE — "Pins · 2",
+ *  "Documents · 10" — rendered by the host from each module's count().
  *  It used to be a chip on the rail button; on the phone a number on an
  *  icon reads as an attention badge, and the field read "2" + "10" as the
  *  parts of the app badge's "12" (2026-11-23). The rail now carries
@@ -229,7 +240,32 @@ function hidePinStatus(): void {
   statusEl.textContent = '';
 }
 
+/** Phone, sheet closed: the notice floats over the app instead. The
+ *  status bubble lives INSIDE the shelf, and opening a full-screen sheet
+ *  to show one line buried the recording pill under it — the capture
+ *  pill's "Recording started" notice rides this channel (spec
+ *  2026-12-16, E3: starting a recording must not cover the pill). */
+let floatEl: HTMLElement | null = null;
+let floatTimer: number | null = null;
+function showFloatingStatus(message: string, kind: 'error' | 'info'): void {
+  if (!floatEl) {
+    floatEl = document.createElement('div');
+    floatEl.className = 'pin-drawer-status shelf-float-status';
+    floatEl.setAttribute('role', 'status');
+    floatEl.setAttribute('aria-live', 'polite');
+    floatEl.title = 'Tap to dismiss';
+    floatEl.addEventListener('click', () => { if (floatEl) floatEl.hidden = true; });
+    document.body.appendChild(floatEl);
+  }
+  floatEl.textContent = message;
+  floatEl.classList.toggle('info', kind === 'info');
+  floatEl.hidden = false;
+  if (floatTimer != null) window.clearTimeout(floatTimer);
+  floatTimer = window.setTimeout(() => { if (floatEl) floatEl.hidden = true; }, 5000);
+}
+
 function showPinStatus(message: string, kind: 'error' | 'info' = 'error'): void {
+  if (isPhoneSheet() && !isOpen()) { showFloatingStatus(message, kind); return; }
   if (!statusEl) return;
   statusEl.textContent = message;
   statusEl.hidden = false;
@@ -413,6 +449,12 @@ export function initPinDrawer(opts: {
     },
   });
 
+  // Phone sheet's explicit way out (spec 2026-12-16, E3). Desktop hides it.
+  document.getElementById('right-drawer-done')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    drawerHost?.close();
+  });
+
   // Rail doc tabs — same optional-chrome rule as the module: only when
   // the app shell carries the elements.
   const docTabsEl = document.getElementById('doc-rail-tabs');
@@ -438,6 +480,21 @@ export function initPinDrawer(opts: {
   window.addEventListener('parley:doc-changed', (ev) => {
     const detail = (ev as CustomEvent<{ autoOpen?: boolean; kind?: string }>).detail;
     const autoOpen = !!detail?.autoOpen;
+    // A LIVE meeting transcript on a phone does not take the screen
+    // (spec 2026-12-16, E3; audit 10-capture-start-autoopens-docs-phone):
+    // the shelf there is a full-screen sheet, and starting a recording
+    // would bury the recording pill — the one control that matters in
+    // that moment — under the transcript's first "recording in progress"
+    // note. The doc lands on the shelf with the unread dot instead; every
+    // later chunk is the same push, so this holds for the whole meeting.
+    // Desktop keeps the side-by-side auto-open.
+    const shown = currentDoc();
+    if (autoOpen && isPhoneSheet() && shown?.source === 'capture' && isLiveCaptureDoc(shown)
+        && !(isOpen() && activePanel === 'doc')) {
+      setDocDot(true);
+      refreshRailCounts();
+      return;
+    }
     if (autoOpen) {
       // Agent push (display_doc): the user asked to SEE this — bring the
       // Docs tab up on desktop AND mobile, in the READER (the push just

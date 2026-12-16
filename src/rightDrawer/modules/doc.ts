@@ -36,7 +36,8 @@
 
 import type { RightDrawerModule, RightDrawerModuleContext } from '../host.ts';
 import { apiUrl } from '../../apiBase.ts';
-import { buildPlayerStrip } from '../capturePlayer.ts';
+import { buildPlayerStrip, purgeCaptureAudio, isAudioPurged, audioUrlFor, fmtClock } from '../capturePlayer.ts';
+import { shelfIcon, docKindIcon, docKindLabel, type ShelfIconName } from '../../ui/shelfIcons.ts';
 import { miniMarkdown } from '../../util/markdown.ts';
 import { stripLeadingTitleHeading } from '../docTitleDedupe.ts';
 import { currentDoc, tabOrderDocs, selectDoc, removeDoc, clearDocs, setTabOrder, snapshotDocs, restoreDocs, type DocState, setDoc, listDocs, listGroup, setListGroup, docCount } from '../docStore.ts';
@@ -176,9 +177,11 @@ export function createDocModule(opts: {
     // it acts on.
     if (ctx.clearButton) {
       ctx.clearButton.hidden = !doc || view !== 'list';
-      ctx.clearButton.textContent = 'Clear all';
+      // One "Clear" across the shelf (spec 2026-12-16, E1–E3): the same
+      // word the Pins and Activity panels use.
+      ctx.clearButton.textContent = 'Clear';
       ctx.clearButton.setAttribute('aria-label', 'Clear all documents');
-      ctx.clearButton.setAttribute('title', 'Clear all');
+      ctx.clearButton.setAttribute('title', 'Close every document on the shelf');
     }
     rememberScroll();
     opts.body.innerHTML = '';
@@ -225,7 +228,7 @@ export function createDocModule(opts: {
     const seg = document.createElement('div');
     seg.className = 'doc-shelf-seg';
     seg.setAttribute('role', 'tablist');
-    seg.setAttribute('aria-label', 'Group artifacts by');
+    seg.setAttribute('aria-label', 'Group documents by');
     for (const [key, label] of [['kind', 'Kind'], ['recent', 'Recent']] as const) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -255,12 +258,11 @@ export function createDocModule(opts: {
       main.className = 'doc-shelf-item-main';
       const title = document.createElement('span');
       title.className = 'doc-shelf-item-title';
-      appendCaptureGlyph(title, d);
+      appendKindGlyph(title, d);
       title.appendChild(document.createTextNode(d.title));
       const meta = document.createElement('span');
       meta.className = 'doc-shelf-item-meta';
-      const chip = d.format === 'markdown' ? 'md' : d.format === 'html' ? 'html' : 'txt';
-      meta.textContent = `${chip} · ${formatRelativeTime(d.updatedAt)}`;
+      meta.textContent = `${docKindLabel(d)} · ${formatRelativeTime(d.updatedAt)}`;
       if (d.path) meta.title = d.path;
       main.appendChild(title);
       main.appendChild(meta);
@@ -276,8 +278,9 @@ export function createDocModule(opts: {
       const close = document.createElement('button');
       close.className = 'doc-shelf-item-close';
       close.type = 'button';
-      close.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
-      close.setAttribute('aria-label', `Remove "${d.title}"`);
+      close.innerHTML = shelfIcon('close', { size: 16 });
+      close.setAttribute('aria-label', `Close "${d.title}"`);
+      close.title = 'Close — file stays on disk';
       close.onclick = (e) => {
         e.stopPropagation();
         const snap = snapshotDocs();
@@ -345,7 +348,7 @@ export function createDocModule(opts: {
     toggle.setAttribute('aria-expanded', String(recentlyClosedExpanded));
     const caret = document.createElement('span');
     caret.className = 'recently-deleted-caret';
-    caret.textContent = '›';
+    caret.innerHTML = shelfIcon('chevronRight', { size: 14 });
     const label = document.createElement('span');
     label.className = 'recently-deleted-label';
     label.textContent = `Recently closed (${rows.length})`;
@@ -369,12 +372,11 @@ export function createDocModule(opts: {
       main.className = 'recently-deleted-item-main recently-closed-item-main';
       const title = document.createElement('span');
       title.className = 'recently-deleted-item-title';
-      appendCaptureGlyph(title, { source: c.source, title: c.title });
+      appendKindGlyph(title, { source: c.source, format: c.format, title: c.title });
       title.appendChild(document.createTextNode(c.title));
       const meta = document.createElement('span');
       meta.className = 'recently-deleted-item-meta';
-      const chip = c.format === 'markdown' ? 'md' : c.format === 'html' ? 'html' : 'txt';
-      meta.textContent = `${chip} · closed ${formatRelativeTime(c.closedAt)}`;
+      meta.textContent = `${docKindLabel(c)} · closed ${formatRelativeTime(c.closedAt)}`;
       if (c.path) meta.title = c.path;
       main.append(title, meta);
       const reopen = async (ev: Event) => {
@@ -446,40 +448,47 @@ export function createDocModule(opts: {
   }
 
   function renderReader(ctx: RightDrawerModuleContext, doc: DocState): void {
-    const hasStrip = doc.source === 'capture' && !!doc.captureId && !isLiveCaptureDoc(doc);
-    // ONE sticky head, two lines (design pass 2026-11-06, field nit: "I
-    // have to scroll all the way to the top to close it … that header
-    // looks cobbled together"). Before this the title+✕ row scrolled
-    // away while a separate action row stuck, and the document's own
-    // heading repeated the title underneath — four rows of chrome.
-    //   line 1  .doc-drawer-title    title · (✎ on captures) · ✕
-    //   line 2  .doc-drawer-actions  format tag · file · age · [chat] [expand] [download]
-    // Every control is the same 28 px icon button; the identity text is
-    // quiet mono. The head is the body's FIRST child so it sticks as a
-    // unit — in the panel and inside the full-screen column alike.
+    const live = isLiveCaptureDoc(doc);
+    const isMeeting = doc.source === 'capture' && !!doc.captureId;
+    const hasAudio = isMeeting && !live && !isAudioPurged(doc.captureId!);
+    // The document header (web↔iPhone unification, spec 2026-12-16 —
+    // "Document header"; identical in the panel and the full-screen
+    // reader, which borrows this very body node):
+    //   title row  kind glyph · title (one line) · [Chat] [Full screen] [⋯] [✕]
+    //   meta line  "Markdown · updated 2h ago" / "Meeting · 15 Dec 11:54 · 42:10 · 3 speakers"
+    //   meetings   the player strip, inside the head so it sticks with it
+    // ONE sticky block (design pass 2026-11-06: "I have to scroll all the
+    // way to the top to close it"), the body's first child, so the close
+    // and the player are at hand at any scroll position.
     const header = document.createElement('div');
     header.className = 'doc-drawer-header';
-    const actions = document.createElement('div');
-    actions.className = 'doc-drawer-actions';
 
-    // No `‹ All docs (n)` breadcrumb here (field report 2026-08-26):
-    // it navigated to the list "in the current tab" with no rail tint
-    // change, so it read as a stateless jump. The Docs rail button is
-    // the list entry (pins/drawer.ts aims the view before the host
-    // toggle), and when the rail is cramped the tab strip's "+N"
-    // overflow chip opens the list too — the breadcrumb only duplicated
-    // them. The reader instead offers "Open chat" (companion session).
-    const openChat = doc.chatId ? document.createElement('button') : null;
-    if (openChat) {
+    const titleEl = document.createElement('div');
+    titleEl.className = 'doc-drawer-title';
+    appendKindGlyph(titleEl, doc);
+    const titleText = document.createElement('span');
+    titleText.className = 'doc-drawer-title-text';
+    titleText.textContent = doc.title;
+    titleText.title = doc.title;
+    titleEl.appendChild(titleText);
+    // Chat · Full screen · ⋯ as one group: on a wide head it sits on the
+    // title row; in a narrow panel it drops under the meta line (CSS
+    // container query on the body) so the title keeps a readable width.
+    const actions = document.createElement('span');
+    actions.className = 'doc-drawer-head-actions';
+
+    // Chat — "show in chat": the chat that showed this document, opened
+    // at its card where it has one (docs/ARTIFACTS.md). Icon AND word,
+    // the iPhone's "Show in chat" and the web's old icon-only "Open chat"
+    // made one control.
+    if (doc.chatId) {
+      const openChat = document.createElement('button');
       openChat.className = 'doc-drawer-openchat';
       openChat.type = 'button';
-      openChat.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>';
-      openChat.setAttribute('aria-label', 'Open the companion chat session');
-      openChat.title = 'Open chat';
+      openChat.innerHTML = shelfIcon('chat', { size: 16 }) + '<span class="doc-drawer-openchat-label">Chat</span>';
+      openChat.setAttribute('aria-label', 'Show in chat');
+      openChat.title = 'Show in chat';
       openChat.onclick = () => {
-        // Show in chat: land on the document's card where there is one
-        // (the place in the conversation where it was shown / recorded);
-        // just the chat otherwise.
         void resolveDocArtifact(doc).then((ref) => {
           if (ref) opts.onOpenChat?.(ref.chatId, ref.artifactId);
           else opts.onOpenChat?.(doc.chatId!, null);
@@ -488,61 +497,53 @@ export function createDocModule(opts: {
         // close-on-drill the pin jump uses (pins.ts).
         if (window.innerWidth < 700) ctx.close();
       };
+      actions.appendChild(openChat);
     }
 
-    // Identity line: format tag · file name · age. `.doc-drawer-meta`
-    // stays the age alone (doc-timestamp-survives-replay reads it).
-    const ident = document.createElement('span');
-    ident.className = 'doc-drawer-ident';
-    const tag = document.createElement('span');
-    tag.className = 'doc-drawer-tag';
-    tag.textContent = doc.format === 'markdown' ? 'md' : doc.format === 'html' ? 'html' : 'txt';
-    ident.appendChild(tag);
-    const base = (doc.path || '').split('/').filter(Boolean).pop() || '';
-    if (base) {
-      const file = document.createElement('span');
-      file.className = 'doc-drawer-file';
-      file.textContent = base;
-      file.title = doc.path || '';
-      ident.appendChild(file);
-    }
-    const meta = document.createElement('span');
-    meta.className = 'doc-drawer-meta';
-    meta.textContent = formatRelativeTime(doc.updatedAt);
-    if (doc.path) meta.title = doc.path;
-    ident.appendChild(meta);
-    actions.appendChild(ident);
-    if (openChat) actions.appendChild(openChat);
-
-    // Download — single file, filename from the path basename else a
-    // slugified title, mime by format. No zip/PDF by design.
-    const dl = document.createElement('button');
-    dl.className = 'doc-drawer-download';
-    dl.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2v8.5"/><path d="M4.5 7.5 8 11l3.5-3.5"/><path d="M2.5 13.5h11"/></svg>';
-    dl.setAttribute('aria-label', 'Download document');
-    dl.setAttribute('title', 'Download');
-    dl.onclick = () => downloadDoc(doc);
-
-    // Full screen (2026-11-03, docFullscreen.ts): the DOCUMENT, not the
-    // panel, in a reading column; Esc or the same glyph brings it back.
+    // Full screen (2026-11-03, docFullscreen.ts; desktop only — the phone
+    // sheet is already the whole screen): the DOCUMENT, not the panel, in
+    // a reading column; Esc or the same glyph brings it back.
     const exp = document.createElement('button');
     exp.className = 'doc-drawer-expand';
     exp.type = 'button';
-    exp.innerHTML = '<svg class="glyph-expand" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4"/><path d="M13.5 2.5 9 7"/><path d="M6.5 13.5h-4v-4"/><path d="M2.5 13.5 7 9"/></svg>'
-      + '<svg class="glyph-collapse" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 6.5h-4v-4"/><path d="M9.5 6.5 14 2"/><path d="M2.5 9.5h4v4"/><path d="M6.5 9.5 2 14"/></svg>';
+    exp.innerHTML = shelfIcon('fullscreen', { size: 16, cls: 'glyph-expand' }) + shelfIcon('fullscreenExit', { size: 16, cls: 'glyph-collapse' });
     exp.onclick = () => { toggleDocFullscreen(); };
     actions.appendChild(exp);
-    if (!hasStrip) actions.appendChild(dl);
 
-    // Close-from-shelf — ✕ NEXT TO the doc's own actions so its scope
-    // (this document) is unmistakable; never in the drawer header. An ✕,
-    // NOT a trash can (field nit 2026-07-07): closing only removes the
-    // shelf entry — the file on disk is untouched and the agent can
-    // re-display it — so a deletion glyph over-promises destruction.
-    // Matches the ✕ the list rows already use.
+    // ⋯ — everything that is not reading: Download / Share, and for
+    // meetings Rename and Delete audio (they used to be a ✎ in the title
+    // row and a trash + download menu in the player strip).
+    const rename = () => startRename(titleEl, titleText, doc);
+    const menuItems: MenuItem[] = [];
+    if (isMeeting) {
+      menuItems.push({ id: 'download', label: 'Download transcript', icon: 'download', run: () => downloadDoc(doc) });
+      if (hasAudio) menuItems.push({ id: 'download-audio', label: 'Download audio', icon: 'download', run: () => downloadCaptureAudio(doc) });
+    } else {
+      menuItems.push({ id: 'download', label: 'Download', icon: 'download', run: () => downloadDoc(doc) });
+    }
+    if (canShareDocs()) menuItems.push({ id: 'share', label: 'Share…', icon: 'share', run: () => { void shareDoc(doc); } });
+    if (isMeeting) menuItems.push({ id: 'rename', label: 'Rename…', icon: 'rename', run: rename });
+    if (hasAudio) {
+      menuItems.push({
+        id: 'delete-audio', label: 'Delete audio…', icon: 'trash', danger: true,
+        run: () => {
+          void purgeCaptureAudio(doc.captureId!).then((ok) => {
+            if (ok) rerender(ctx);
+            else window.dispatchEvent(new CustomEvent('parley:pin-error', { detail: { message: 'Could not delete the audio — try again.' } }));
+          });
+        },
+      });
+    }
+    actions.appendChild(buildMoreMenu(menuItems));
+    titleEl.appendChild(actions);
+
+    // Close-from-shelf — ✕, NOT a trash can (field nit 2026-07-07):
+    // closing only removes the shelf entry; the file on disk is untouched
+    // and the agent can re-display it.
     const rm = document.createElement('button');
     rm.className = 'doc-drawer-remove';
-    rm.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+    rm.type = 'button';
+    rm.innerHTML = shelfIcon('close', { size: 16 });
     rm.setAttribute('aria-label', 'Close document (file stays on disk)');
     rm.setAttribute('title', 'Close — file stays on disk');
     rm.onclick = (e: MouseEvent) => {
@@ -565,87 +566,33 @@ export function createDocModule(opts: {
       const sync = performance.now() - t0;
       requestAnimationFrame(() => requestAnimationFrame(() => log(`[docs] close → next doc painted: sync ${sync.toFixed(1)} ms, paint +${(performance.now() - t0).toFixed(1)} ms, docs=${listDocs().length}`)));
     };
-
-    // Option B (UX-pass point 4, approved direction 2026-08-25): ONE
-    // action cluster, not two stacked icon rows. Close lives on the
-    // title row (scope: this document — same ✕ the list rows use); on
-    // capture docs the nav row below goes text-only and every remaining
-    // action, downloads included, lives in the player strip. Non-capture
-    // docs have no strip, so the nav row keeps their download icon.
-    const titleEl = document.createElement('div');
-    titleEl.className = 'doc-drawer-title';
-    const titleText = document.createElement('span');
-    titleText.className = 'doc-drawer-title-text';
-    appendCaptureGlyph(titleText, doc);
-    titleText.appendChild(document.createTextNode(doc.title));
-    titleEl.appendChild(titleText);
-    if (doc.source === 'capture' && doc.captureId) {
-      // Rename (2026-10-09): one ✎ names the meeting AND its chat
-      // (PATCH /captures/{id} rename_session) and marks the chat
-      // user-titled so the pipeline's auto re-title keeps its hands off.
-      // Inline input, not window.prompt (iOS standalone dialogs are
-      // unreliable — 2026-08-18 incident).
-      const rename = document.createElement('button');
-      rename.className = 'doc-drawer-rename';
-      rename.textContent = '✎';
-      rename.title = 'Rename this meeting (and its chat)';
-      rename.setAttribute('aria-label', rename.title);
-      rename.onclick = (e) => {
-        e.stopPropagation();
-        if (titleEl.querySelector('.doc-drawer-title-input')) return;
-        const input = document.createElement('input');
-        input.className = 'doc-drawer-title-input';
-        input.value = doc.title.replace(/\s*\(live\)\s*$/, '');
-        input.setAttribute('aria-label', 'Meeting title');
-        const restore = () => { input.replaceWith(titleText); };
-        const commit = async () => {
-          const title = input.value.trim();
-          if (!title || title === doc.title) { restore(); return; }
-          input.disabled = true;
-          try {
-            const res = await fetch(apiUrl(`/api/parley/captures/${encodeURIComponent(doc.captureId!)}`), {
-              method: 'PATCH', headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ title, rename_session: true }),
-            });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            // Optimistic: the server's onPatched re-push arrives too, under
-            // the same path identity, so this never doubles the doc.
-            setDoc({ ...doc, title }, { autoOpen: false });
-          } catch (err) {
-            window.dispatchEvent(new CustomEvent('parley:pin-error', { detail: { message: `Rename failed: ${(err as Error)?.message || err}` } }));
-            restore();
-          }
-        };
-        input.onkeydown = (ke) => {
-          if (ke.key === 'Enter') { ke.preventDefault(); void commit(); }
-          if (ke.key === 'Escape') { ke.preventDefault(); restore(); }
-        };
-        input.onblur = () => { if (!input.disabled) void commit(); };
-        titleText.replaceWith(input);
-        input.focus();
-        input.select();
-      };
-      titleEl.appendChild(rename);
-    }
     titleEl.appendChild(rm);
     header.appendChild(titleEl);
-    header.appendChild(actions);
-    // First child of the body: the head sticks as one unit (CSS
-    // position: sticky on .doc-drawer-header).
-    opts.body.appendChild(header);
 
     // A leading `_…_` line is METADATA wearing markdown italics —
     // captureTranscribe mints `_Recorded 2026-08-18 10:35 · 1:34:39 ·
     // diarized_` as the transcript's first line. miniMarkdown renders
     // only *asterisk* italics on purpose (underscore italics would
-    // corrupt every snake_case identifier in a transcript), so the line
-    // reached the reader with its markers showing (UX-pass point 5:
-    // "raw markdown markers in chrome"). Lift it out of the body and
-    // render it as a styled subtitle. Presentation-only: downloadDoc
-    // still writes doc.content verbatim, so the file keeps its meta
-    // line and re-imports identically.
+    // corrupt every snake_case identifier in a transcript). Lift it out of
+    // the body: a meeting's "Recorded …" line becomes the head's meta
+    // line; anything else (the live note) stays a styled subtitle.
+    // Presentation-only: downloadDoc writes doc.content verbatim.
     const { meta: docMeta, rest: docBody } = splitLeadingMetaLine(doc.content, doc.format);
-    if (docMeta) {
+    const recordedMeta = isMeeting && docMeta && /^Recorded\b/.test(docMeta) ? docMeta : null;
+
+    const metaLine = document.createElement('div');
+    metaLine.className = 'doc-drawer-metaline';
+    header.appendChild(metaLine);
+
+    // Player strip — capture transcripts only (§3.6): stream the stitched
+    // audio, tap a transcript timestamp to seek. NOT while live (field bug
+    // 2026-07-09: the endpoint 409s until the capture is terminal). The
+    // strip's <audio> engine outlives this render (capturePlayer engine
+    // cache) — switching docs and back keeps buffered audio and position.
+    if (hasAudio) header.appendChild(buildPlayerStrip(doc));
+    opts.body.appendChild(header);
+
+    if (docMeta && !recordedMeta) {
       const sub = document.createElement('div');
       sub.className = 'doc-drawer-subtitle';
       sub.textContent = docMeta;
@@ -653,20 +600,6 @@ export function createDocModule(opts: {
     }
 
     syncExpandButtons();
-
-    // Player strip — capture transcripts only (§3.6): stream the
-    // stitched audio, tap a transcript timestamp to seek. This is the
-    // trust-but-verify feature: STT/diarization errors cluster in
-    // exactly the sentences that matter ("did she say 15 or 50?").
-    // NOT while live (field bug 2026-07-09): playback exists once the
-    // capture is terminal — the endpoint 409s until then, which the
-    // native <audio> controls render as a scary "Error".
-    if (hasStrip) {
-      // The strip's <audio> engine outlives this render (capturePlayer
-      // engine cache) — switching docs and back keeps buffered audio,
-      // position and duration.
-      opts.body.appendChild(buildPlayerStrip(doc, { downloadTranscript: () => downloadDoc(doc) }));
-    }
 
     if (doc.format === 'html') {
       const frame = document.createElement('iframe');
@@ -715,14 +648,21 @@ export function createDocModule(opts: {
       pre.textContent = doc.content;
       opts.body.appendChild(pre);
     }
+    // Filled last: a meeting's speaker count is read off the rendered
+    // transcript's speaker anchors.
+    renderMetaLine(metaLine, doc, {
+      recordedMeta,
+      live,
+      speakers: isMeeting ? countSpeakers(opts.body) : 0,
+    });
   }
 
   return {
     id: 'doc',
-    // "Artifacts" (2026-11-07): what lands here is broader than documents
-    // — transcripts, memos, anything the agent displays — and it is the
-    // word people know from other coding agents.
-    title: 'Artifacts',
+    // "Documents" (spec 2026-12-16, E1): one name for the shelf on both
+    // platforms — Documents · Pins · Activity. ("Artifacts", 2026-11-07,
+    // survives only in code identifiers and the search palette's API.)
+    title: 'Documents',
     count: docCount,
     panel: opts.panel,
     toggleIds: ['btn-doc-drawer-rail'],
@@ -784,7 +724,7 @@ function createUndoBar(panel: HTMLElement): UndoBar {
   dismiss.type = 'button';
   dismiss.className = 'doc-undo-dismiss';
   dismiss.setAttribute('aria-label', 'Dismiss');
-  dismiss.textContent = '✕';
+  dismiss.innerHTML = shelfIcon('close', { size: 14 });
   bar.append(text, action, dismiss);
   // Floating pop-up (2026-10-26: "what I wanted was a pop-up that hovers,
   // and can be dismissed by clicking it"). 2026-11-07: "it's not centred,
@@ -929,27 +869,35 @@ export function wireTapToSeek(md: HTMLElement): void {
   });
 }
 
-/** Capture docs (meeting transcripts) get the record glyph — ring +
- *  filled dot, the feature's mark everywhere it appears — instead of
- *  emoji in the title string. Red only while the capture is LIVE
- *  (title carries the pipeline's "(live)" suffix); neutral once done.
- *  Same color rule as the pill: shape = identity, red = live mic. */
+/** Capture docs (meeting transcripts) get the meeting glyph — the
+ *  waveform, the iPhone's mark for a meeting DOCUMENT (spec 2026-12-16;
+ *  the ring + dot stays the RECORD action's glyph) — instead of emoji in
+ *  the title string. Red only while the capture is LIVE (title carries
+ *  the pipeline's "(live)" suffix); neutral once done. Same color rule as
+ *  the pill: shape = identity, red = live mic. */
 export function appendCaptureGlyph(parent: HTMLElement, doc: Pick<DocState, 'source' | 'title'>): void {
   if (doc.source !== 'capture') return;
   const glyph = document.createElement('span');
   glyph.className = 'doc-capture-glyph' + (isLiveCaptureDoc(doc) ? ' live' : '');
   glyph.setAttribute('aria-hidden', 'true');
-  glyph.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/></svg>';
+  glyph.innerHTML = shelfIcon('waveform', { size: 16 });
+  parent.appendChild(glyph);
+}
+
+/** Kind glyph for any shelf document — doc.text / globe / waveform (spec
+ *  2026-12-16 glyph table). Meetings go through appendCaptureGlyph so they
+ *  keep its red live state. */
+export function appendKindGlyph(parent: HTMLElement, doc: Pick<DocState, 'source' | 'title'> & { format?: string }): void {
+  if (doc.source === 'capture') { appendCaptureGlyph(parent, doc); return; }
+  const glyph = document.createElement('span');
+  glyph.className = 'doc-kind-glyph';
+  glyph.setAttribute('aria-hidden', 'true');
+  glyph.innerHTML = shelfIcon(docKindIcon(doc), { size: 16 });
   parent.appendChild(glyph);
 }
 
 function downloadDoc(doc: DocState): void {
-  const ext = doc.format === 'markdown' ? '.md' : doc.format === 'html' ? '.html' : '.txt';
-  const mime = doc.format === 'markdown' ? 'text/markdown'
-    : doc.format === 'html' ? 'text/html' : 'text/plain';
-  const base = doc.path
-    ? (doc.path.split('/').pop() || 'document')
-    : (doc.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'document') + ext;
+  const { name: base, mime } = docFileName(doc);
   const blob = new Blob([doc.content], { type: `${mime};charset=utf-8` });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -959,4 +907,251 @@ function downloadDoc(doc: DocState): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5_000);
+}
+
+// ── Document header helpers (spec 2026-12-16, "Document header") ─────
+
+interface MenuItem {
+  id: string;
+  label: string;
+  icon: ShelfIconName;
+  danger?: boolean;
+  run: () => void;
+}
+
+/** The header's ⋯ button and its popover. Closes on an item, a press
+ *  outside, or Escape (which it consumes, so the full-screen reader's
+ *  Escape doesn't also fire — docFullscreen.ts defers to an open menu). */
+function buildMoreMenu(items: MenuItem[]): HTMLElement {
+  const wrap = document.createElement('span');
+  wrap.className = 'doc-drawer-morewrap';
+  const btn = document.createElement('button');
+  btn.className = 'doc-drawer-more';
+  btn.type = 'button';
+  btn.title = 'More';
+  btn.setAttribute('aria-label', 'More actions');
+  btn.setAttribute('aria-haspopup', 'menu');
+  btn.setAttribute('aria-expanded', 'false');
+  btn.innerHTML = shelfIcon('more', { size: 18 });
+  const menu = document.createElement('div');
+  menu.className = 'doc-drawer-menu';
+  menu.setAttribute('role', 'menu');
+  menu.hidden = true;
+  const close = () => {
+    menu.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', onOutside, true);
+    document.removeEventListener('keydown', onKey, true);
+  };
+  const onOutside = (e: Event) => { if (!wrap.contains(e.target as Node)) close(); };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+    btn.focus({ preventScroll: true });
+  };
+  for (const it of items) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.className = 'doc-drawer-menu-item' + (it.danger ? ' danger' : '');
+    b.dataset.action = it.id;
+    b.innerHTML = shelfIcon(it.icon, { size: 16 });
+    const label = document.createElement('span');
+    label.textContent = it.label;
+    b.appendChild(label);
+    b.onclick = (e) => { e.stopPropagation(); close(); it.run(); };
+    menu.appendChild(b);
+  }
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    if (!menu.hidden) { close(); return; }
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    // Anchored to the HEAD's right edge, just under the ⋯ (the head is
+    // the positioned box): the ⋯ may sit mid-row in a narrow panel, and a
+    // menu hung off it would run past the panel edge.
+    const head = wrap.closest('.doc-drawer-header') as HTMLElement | null;
+    if (head) {
+      const hb = head.getBoundingClientRect();
+      const bb = btn.getBoundingClientRect();
+      menu.style.top = `${Math.round(bb.bottom - hb.top + 4)}px`;
+    }
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onKey, true);
+  };
+  wrap.append(btn, menu);
+  return wrap;
+}
+
+/** Rename a meeting (2026-10-09): one action names the meeting AND its
+ *  chat (PATCH /captures/{id} rename_session) and marks the chat
+ *  user-titled so the pipeline's auto re-title keeps its hands off.
+ *  Inline input over the title, not window.prompt (iOS standalone
+ *  dialogs are unreliable — 2026-08-18 incident). */
+function startRename(titleEl: HTMLElement, titleText: HTMLElement, doc: DocState): void {
+  if (titleEl.querySelector('.doc-drawer-title-input')) return;
+  const input = document.createElement('input');
+  input.className = 'doc-drawer-title-input';
+  input.value = doc.title.replace(/\s*\(live\)\s*$/, '');
+  input.setAttribute('aria-label', 'Meeting title');
+  const restore = () => { input.replaceWith(titleText); };
+  const commit = async () => {
+    const title = input.value.trim();
+    if (!title || title === doc.title) { restore(); return; }
+    input.disabled = true;
+    try {
+      const res = await fetch(apiUrl(`/api/parley/captures/${encodeURIComponent(doc.captureId!)}`), {
+        method: 'PATCH', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title, rename_session: true }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // Optimistic: the server's onPatched re-push arrives too, under
+      // the same path identity, so this never doubles the doc.
+      setDoc({ ...doc, title }, { autoOpen: false });
+    } catch (err) {
+      window.dispatchEvent(new CustomEvent('parley:pin-error', { detail: { message: `Rename failed: ${(err as Error)?.message || err}` } }));
+      restore();
+    }
+  };
+  input.onkeydown = (ke) => {
+    if (ke.key === 'Enter') { ke.preventDefault(); void commit(); }
+    if (ke.key === 'Escape') { ke.preventDefault(); restore(); }
+  };
+  input.onblur = () => { if (!input.disabled) void commit(); };
+  titleText.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+function downloadCaptureAudio(doc: DocState): void {
+  const slug = doc.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'meeting';
+  const a = document.createElement('a');
+  a.href = audioUrlFor(doc.captureId!);
+  a.download = `${slug}.m4a`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/** Share is offered only where the browser has a share sheet (phones,
+ *  some desktops) — Download covers the rest. */
+function canShareDocs(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+}
+
+async function shareDoc(doc: DocState): Promise<void> {
+  const { name, mime } = docFileName(doc);
+  try {
+    const file = new File([doc.content], name, { type: mime });
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: doc.title });
+      return;
+    }
+    await navigator.share({ title: doc.title, text: doc.content });
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') return;   // the user closed the sheet
+    log(`[docs] share failed: ${(err as Error)?.message || err}`);
+  }
+}
+
+/** Distinct speakers in a rendered transcript, read off the speaker
+ *  anchors tagSpeakerLeads marks ("Alex:", "Speaker 0 0:00:"). */
+export function countSpeakers(root: HTMLElement): number {
+  const names = new Set<string>();
+  for (const el of Array.from(root.querySelectorAll('.doc-speaker'))) {
+    const name = speakerName(el.textContent || '');
+    if (name) names.add(name.toLowerCase());
+  }
+  return names.size;
+}
+
+/** "Alex:" → "Alex"; "Speaker 0 [0:44]:" → "Speaker 0". Pure. */
+export function speakerName(text: string): string {
+  return text.replace(/\[[^\]]*\]/g, '').replace(/\b\d+:\d{2}(?::\d{2})?\b/g, '').replace(/[:\s]+$/g, '').trim();
+}
+
+/** The meta line under a document's title — proportional secondary text,
+ *  no chips (spec 2026-12-16):
+ *    Meeting · 15 Dec 11:54 · 42:10 · 3 speakers
+ *    Markdown · updated 2h ago
+ *  The age keeps its own `.doc-drawer-meta` span (it is the one value
+ *  that ticks, and doc-timestamp-survives-replay reads it). Pure apart
+ *  from the DOM it writes into. */
+export function renderMetaLine(
+  el: HTMLElement,
+  doc: Pick<DocState, 'source' | 'format' | 'path' | 'updatedAt' | 'receivedAt' | 'durationMs'>,
+  info: { recordedMeta: string | null; live: boolean; speakers: number },
+): void {
+  el.replaceChildren();
+  const add = (text: string, cls?: string) => {
+    if (el.childNodes.length) el.appendChild(document.createTextNode(' · '));
+    const span = document.createElement('span');
+    if (cls) span.className = cls;
+    span.textContent = text;
+    el.appendChild(span);
+    return span;
+  };
+  add(docKindLabel(doc), 'doc-drawer-kind');
+  if (doc.source === 'capture') {
+    if (info.live) { add('recording now', 'doc-drawer-live'); return; }
+    const parts = meetingMetaParts(info.recordedMeta, doc);
+    if (parts.when) add(parts.when);
+    if (parts.duration) add(parts.duration);
+    const n = info.speakers || parts.speakers;
+    if (n > 0) add(`${n} speaker${n === 1 ? '' : 's'}`);
+    if (info.recordedMeta) el.title = info.recordedMeta;
+    return;
+  }
+  if (el.childNodes.length) el.appendChild(document.createTextNode(' · '));
+  el.appendChild(document.createTextNode('updated '));
+  const age = document.createElement('span');
+  age.className = 'doc-drawer-meta';
+  age.textContent = formatRelativeTime(doc.updatedAt);
+  el.appendChild(age);
+  if (doc.path) el.title = doc.path;
+}
+
+/** Date, length and speaker count for a meeting's meta line, from the
+ *  transcript's `Recorded 2026-12-15 10:35 · 42:10 · diarized (3
+ *  speakers)` line where there is one, else from the doc itself. Pure. */
+export function meetingMetaParts(
+  recordedMeta: string | null,
+  doc: Pick<DocState, 'receivedAt' | 'durationMs'>,
+): { when: string; duration: string; speakers: number } {
+  let when = '';
+  let duration = '';
+  let speakers = 0;
+  const m = recordedMeta?.match(/Recorded\s+(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
+  if (m) {
+    const d = new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0);
+    when = fmtMeetingWhen(d, !!m[4]);
+  } else if (doc.receivedAt) {
+    when = fmtMeetingWhen(new Date(doc.receivedAt), true);
+  }
+  for (const seg of (recordedMeta || '').split('·').map((x) => x.trim())) {
+    if (!duration && /^\d+:\d{2}(?::\d{2})?$/.test(seg)) duration = seg;
+    const sp = seg.match(/(\d+)\s+speakers?/);
+    if (sp) speakers = +sp[1];
+  }
+  if (!duration && typeof doc.durationMs === 'number' && doc.durationMs > 0) duration = fmtClock(doc.durationMs / 1000);
+  return { when, duration, speakers };
+}
+
+function fmtMeetingWhen(d: Date, withTime: boolean): string {
+  if (Number.isNaN(d.getTime())) return '';
+  const day = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  if (!withTime) return day;
+  return `${day} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function docFileName(doc: DocState): { name: string; mime: string } {
+  const ext = doc.format === 'markdown' ? '.md' : doc.format === 'html' ? '.html' : '.txt';
+  const mime = doc.format === 'markdown' ? 'text/markdown'
+    : doc.format === 'html' ? 'text/html' : 'text/plain';
+  const name = doc.path
+    ? (doc.path.split('/').pop() || 'document')
+    : (doc.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'document') + ext;
+  return { name, mime };
 }

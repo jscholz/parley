@@ -94,9 +94,10 @@ function buildCatalog(): Category[] {
         { keys: ['Cmd+K', 'Ctrl+K'], label: 'Open search palette (sessions + messages)' },
         { keys: ['Cmd+Shift+S', 'Ctrl+Shift+S'], label: 'Toggle sessions sidebar' },
         { keys: ['Cmd+Shift+O', 'Ctrl+Shift+O'], label: 'New chat' },
-        { keys: [hkPins], label: 'Toggle pinned-messages drawer' },
-        { keys: [hkArtifacts], label: 'Toggle Artifacts panel' },
-        { keys: [hkActivity], label: 'Toggle Activity panel' },
+        // The shelf, in its one order (spec 2026-12-16, E1).
+        { keys: [hkArtifacts], label: 'Toggle Documents' },
+        { keys: [hkPins], label: 'Toggle Pins' },
+        { keys: [hkActivity], label: 'Toggle Activity' },
         { keys: ['↑', '↓'], label: 'Navigate sessions while the sidebar search has focus' },
         { keys: [hkSessions], label: 'Focus the session list (↑/↓ then move between sessions)' },
         { keys: ['Enter'], label: 'From the session list: jump into that session\u2019s composer' },

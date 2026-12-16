@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { parseTsToken, wireTapToSeek } from './doc.ts';
+import { parseTsToken, wireTapToSeek, speakerName, meetingMetaParts } from './doc.ts';
+import { docKindLabel, docKindIcon, shelfIcon } from '../../ui/shelfIcons.ts';
 
 // ── parseTsToken (player strip tap-to-seek; capture plan §3.6) ────────
 test('parseTsToken: rolling, mark, diarized, and hour-long forms', () => {
@@ -147,4 +148,46 @@ test('isSpeakerLead: speakers yes, timestamp/mark tokens no', () => {
   assert.equal(isSpeakerLead('[MARK 1:05]'), false);
   assert.equal(isSpeakerLead(''), false);
   assert.equal(isSpeakerLead('  [0:12]'), false);
+});
+
+// ── Document header meta line (spec 2026-12-16) ─────────────────────
+test('speakerName: strips the colon and any timestamp token', () => {
+  assert.equal(speakerName('Alex:'), 'Alex');
+  assert.equal(speakerName('Speaker 0 [0:44]:'), 'Speaker 0');
+  assert.equal(speakerName('Speaker 1 0:44:'), 'Speaker 1');
+  assert.equal(speakerName('Dr. redacted redacted: '), 'Dr. redacted redacted');
+});
+
+test('meetingMetaParts: date, length and speakers from the Recorded line', () => {
+  const p = meetingMetaParts('Recorded 2026-12-15 11:54 · 20:00 · diarized (3 speakers)', { receivedAt: 0 });
+  assert.deepEqual(p, { when: '15 Dec 11:54', duration: '20:00', speakers: 3 });
+  const hour = meetingMetaParts('Recorded 2026-08-18 10:35 · 1:34:39 · diarized', { receivedAt: 0 });
+  assert.equal(hour.duration, '1:34:39');
+  assert.equal(hour.speakers, 0);
+});
+
+test('meetingMetaParts: falls back to the doc when there is no Recorded line', () => {
+  const at = new Date(2026, 11, 5, 9, 7).getTime();
+  const p = meetingMetaParts(null, { receivedAt: at, durationMs: 658_000 });
+  assert.deepEqual(p, { when: '5 Dec 09:07', duration: '10:58', speakers: 0 });
+});
+
+test('docKindLabel / docKindIcon: the iPhone vocabulary', () => {
+  assert.equal(docKindLabel({ format: 'markdown' }), 'Markdown');
+  assert.equal(docKindLabel({ format: 'html' }), 'Web page');
+  assert.equal(docKindLabel({ format: 'text' }), 'Text');
+  assert.equal(docKindLabel({ source: 'capture', format: 'markdown' }), 'Meeting');
+  assert.equal(docKindIcon({ source: 'capture' }), 'waveform');
+  assert.equal(docKindIcon({ format: 'html' }), 'globe');
+  assert.equal(docKindIcon({ format: 'markdown' }), 'document');
+});
+
+test('shelfIcon: one outline grammar — 24 grid, 1.75 stroke, round caps', () => {
+  for (const name of ['document', 'pin', 'bell', 'close', 'more', 'chat', 'download', 'trash'] as const) {
+    const svg = shelfIcon(name);
+    assert.match(svg, /viewBox="0 0 24 24"/);
+    assert.match(svg, /stroke-width="1\.75"/);
+    assert.match(svg, /stroke-linecap="round"/);
+    assert.match(svg, /fill="none"/);
+  }
 });
