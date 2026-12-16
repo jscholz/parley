@@ -185,6 +185,7 @@ export function handleUserMessage({ conversation, text, messageId, isReplay, att
   // Clear the matching pendingSend on the originator — projection
   // dedups against inflight regardless, but cleaning up keeps the
   // store hygienic.
+  if (isReplay !== true && isOwnEcho) transcriptStore.noteOwnSendEchoed(conversation, messageId);
   transcriptStore.clearPendingSend(conversation, messageId);
   // User-typed approval decision in the chat — mirror the tray button
   // outcomes so the activity row resolves with the right pill regardless

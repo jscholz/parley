@@ -731,6 +731,31 @@ function bumpLiveTurnSeq(chatId: string): void { liveTurnSeqs.set(chatId, liveTu
 function setAck(s: ChatState, umid: string | undefined, ack: TurnAck): void {
   if (!umid) return;
   s.turnAcks = { ...(s.turnAcks ?? {}), [umid]: ack };
+  if (s.awaitingStart && umid in s.awaitingStart) {
+    const { [umid]: _gone, ...rest } = s.awaitingStart;
+    s.awaitingStart = rest;
+  }
+}
+
+/** How long an echoed own send may wait for its turn_start with the dots
+ *  up. hermes starts a turn within a moment of the message; a message that
+ *  never gets one (a command hermes handles without a turn) must not keep
+ *  "Thinking" up for long. */
+export const AWAIT_START_MS = 15_000;
+
+/** Lifecycle backend: the user_message echo of our own send arrived — the
+ *  pendingSend is about to be cleared, but its turn has not started yet.
+ *  Keep it as "awaiting turn_start" (projection.ts) so the indicator does
+ *  not drop between the echo and turn_start (2026-12-16: it went off ~20 ms
+ *  after every send). Re-notifies when the window lapses. */
+export function noteOwnSendEchoed(chatId: string, messageId: string): void {
+  if (!lifecycleBackend) return;
+  const s = getState(chatId);
+  const p = s.pendingSends.find((x) => x.messageId === messageId);
+  if (!p || p.failed || s.turnAcks?.[messageId]) return;
+  s.awaitingStart = { ...(s.awaitingStart ?? {}), [messageId]: p.sentAt };
+  const left = AWAIT_START_MS - (Date.now() - p.sentAt);
+  if (left > 0) setTimeout(() => notify(chatId), left + 50);
 }
 
 /** Live turn_start. Replays apply too: the ring replays in order, so a
