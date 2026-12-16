@@ -134,7 +134,9 @@ struct MeetingAudioBar: View {
     var body: some View {
         HStack(spacing: Theme.Space.md) {
             Button { audio.toggle() } label: {
-                Image(systemName: audio.playing ? "pause.fill" : "play.fill").font(.title3).frame(width: 36, height: 36)
+                Image(systemName: audio.playing ? "pause.fill" : "play.fill").font(.body.weight(.semibold))
+                    .foregroundStyle(Theme.Colors.onAccent).frame(width: 36, height: 36)
+                    .background(Theme.Colors.accent, in: Circle())
             }
             .accessibilityLabel(audio.playing ? "Pause" : "Play")
             Button { audio.skip(-15) } label: { Image(systemName: "gobackward.15") }.accessibilityLabel("Back 15 seconds")

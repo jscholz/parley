@@ -159,11 +159,19 @@ struct MeetingDetail: View {
     @State private var transcript: String?
     @State private var loaded = false
 
+    /// "Meeting · 15 Dec 11:54 · 20:00".
+    private var meta: String {
+        var bits = ["Meeting"]
+        if let start = capture.startedAt { bits.append(Date(timeIntervalSince1970: start > 1e12 ? start / 1000 : start).formatted(date: .abbreviated, time: .shortened)) }
+        if let ms = capture.durationMs { bits.append(MeetingAudioBar.clock(ms / 1000)) }
+        return bits.joined(separator: " · ")
+    }
+
     var body: some View {
         Group {
             if let transcript {
                 DocumentView(title: capture.title, text: transcript,
-                             meeting: (capture.id, api, capture.durationMs.map { $0 / 1000 }))
+                             meeting: (capture.id, api, capture.durationMs.map { $0 / 1000 }), meta: meta)
             } else if loaded {
                 ContentUnavailableView(capture.isLive ? "Still recording" : "No transcript yet", systemImage: "waveform",
                                        description: Text(capture.isLive ? "The transcript appears once the meeting is stopped." : "It may still be transcribing. Pull down on the list to check again."))
@@ -173,17 +181,9 @@ struct MeetingDetail: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.Colors.bg)
-        .navigationTitle(capture.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if let chat = capture.linkedChat {
-                ToolbarItem(placement: .bottomBar) {
-                    Button { DocOpener.shared.showInChat(chat, key: capture.artifactID, title: capture.title) } label: {
-                        Label("Show in chat", systemImage: "bubble.left.and.text.bubble.right").labelStyle(.titleAndIcon)
-                    }
-                }
-            }
-        }
+        .documentChrome(title: capture.title, kind: .meeting, shareText: transcript,
+                        openChat: capture.linkedChat.map { chat in { DocOpener.shared.showInChat(chat, key: capture.artifactID, title: capture.title) } },
+                        meeting: (capture.id, api))
         .task {
             transcript = try? await api.captureTranscript(capture.id)
             loaded = true

@@ -138,6 +138,18 @@ extension ParleyAPI {
         }
     }
 
+    /// Rename a meeting and its chat.
+    func renameCapture(_ id: String, title: String) async throws {
+        let (_, status) = await raw("PATCH", "captures/\(id)", json: ["title": title, "rename_session": true])
+        guard (200..<300).contains(status) else { throw APIError.badStatus(status) }
+    }
+
+    /// Delete a meeting's audio, keeping its transcript.
+    func purgeCaptureAudio(_ id: String) async throws {
+        let (_, status) = await raw("POST", "captures/\(id)/purge-audio", timeout: 60)
+        guard (200..<300).contains(status) else { throw APIError.badStatus(status) }
+    }
+
     func captureAbortStart(_ id: String, reason: String) async {
         _ = await raw("POST", "captures/\(id)/abort-start", json: ["reason": reason], headers: ["x-parley-client": "native-recorder"])
     }

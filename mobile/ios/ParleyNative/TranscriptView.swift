@@ -93,14 +93,17 @@ struct ChatScreen: View {
                                     audio.player.stop()
                                     Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: true) }
                                 } label: {
+                                    // Big and obvious (2026-12-16): the fastest way to start a meeting.
                                     Label("Record a meeting", systemImage: "record.circle")
-                                        .font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.text)
-                                        .padding(.horizontal, Theme.Space.lg).frame(height: 44)
-                                        .background(Theme.Colors.surfaceRaised, in: Capsule())
+                                        .font(Theme.Fonts.body.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
+                                        .padding(.horizontal, Theme.Space.xl).frame(height: 52)
+                                        .background(Theme.Colors.accentSoft, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(Theme.Colors.accent, lineWidth: 1.5))
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
+                        .padding(.bottom, 80)
                     } else if let error = store.error {
                         ContentUnavailableView("Couldn't load this chat", systemImage: "exclamationmark.triangle", description: Text(error))
                     } else if !store.loadedOnce {
@@ -265,7 +268,6 @@ private struct Greeting: View {
                 .font(.system(.title, design: .serif))
                 .foregroundStyle(Theme.Colors.text)
         }
-        .padding(.bottom, 80)
     }
 }
 
