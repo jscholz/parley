@@ -1806,10 +1806,7 @@ export function hydrate(handlers: {
     });
   }
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !panel || !panel.classList.contains('on')) return;
-    // A nested phone screen goes back to the list first.
-    if (drilled) { setDrilled(null); return; }
-    closePanel();
+    if (e.key === 'Escape' && panel && panel.classList.contains('on')) closePanel();
   });
 
   // Swipe-down to dismiss on mobile — bottom-sheet shape only. Viewport

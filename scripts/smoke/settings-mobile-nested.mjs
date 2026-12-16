@@ -75,16 +75,17 @@ export default async function run({ page, log }) {
   assert(close.scrolled > 200, `the Voice screen should scroll: ${close.scrolled}`);
   assert(close.top >= 0 && close.bottom <= close.vh && close.hit === 'settings-close', `× must be visible and on top while scrolled: ${JSON.stringify(close)}`);
   log(`scrolled ${close.scrolled}px: × still on screen ✓`);
-  // Escape on a nested screen goes back, not out.
-  await page.keyboard.press('Escape');
-  const esc = await state(page);
-  assert(!esc.drilled && await page.evaluate(() => document.getElementById('settings').classList.contains('on')), 'Escape on a nested screen returns to the list');
   await page.evaluate(() => document.getElementById('settings-close').click());
   await pollUntil(page, () => !document.getElementById('settings')?.classList.contains('on'), null, { timeout: 3000, label: '× did not close the sheet' });
 
   // ── A deep link (/cron) opens straight into its screen ────────────────
   await page.evaluate(() => import('/build/settings.mjs').then((m) => m.openSettingsTo('cron')));
-  await pollUntil(page, () => document.getElementById('settings')?.classList.contains('settings-drilled'), null, { timeout: 3000, label: 'deep link did not drill' });
+  // (A reopen right after a close waits out the panel's 50 ms close
+  // hold, so poll for the screen rather than sample it.)
+  await pollUntil(page, () => {
+    const g = document.querySelector('#settings .settings-group[data-section="tasks"]');
+    return document.getElementById('settings')?.classList.contains('settings-drilled') && !!g && g.offsetParent !== null;
+  }, null, { timeout: 3000, label: 'deep link did not drill into Tasks' });
   const deep = await state(page);
   assert(deep.title === 'Tasks' && deep.groups.join() === 'tasks', `/cron → Settings › Tasks: ${JSON.stringify(deep)}`);
   await page.evaluate(() => document.getElementById('settings-close').click());
@@ -92,8 +93,9 @@ export default async function run({ page, log }) {
   log('deep link /cron opens the Tasks screen ✓');
 
   // ── Reopen: the list again; search shows hits under the field ─────────
+  await page.waitForTimeout(100);
   await open(page);
-  await pollUntil(page, () => document.getElementById('settings')?.classList.contains('on'), null, { timeout: 4000, label: 'reopen failed' });
+  await pollUntil(page, () => document.getElementById('settings')?.classList.contains('on') && !!document.querySelector('#settings .settings-nav-btn')?.offsetParent, null, { timeout: 4000, label: 'reopen failed' });
   assert(!(await state(page)).drilled, 'settings reopens on the list');
   await page.fill('#settings-search', 'theme');
   await pollUntil(page, () => document.getElementById('settings').classList.contains('searching'), null, { timeout: 2000, label: 'search did not start' });

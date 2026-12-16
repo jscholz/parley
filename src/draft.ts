@@ -118,7 +118,7 @@ export function ensureBlock() {
   // (CSS-gated via .draft-block.editing). Uses ⌘ on macOS/iOS, Ctrl elsewhere.
   const sendKey = /(Mac|iPhone|iPad)/i.test(navigator.platform) ? '⌘' : 'Ctrl';
   header.innerHTML = `
-    <span class="draft-label-idle">unsent · click to edit</span>
+    <span class="draft-label-idle">Unsent · click to edit</span>
     <span class="draft-label-edit">${sendKey}+Enter to send · Esc to unfocus</span>
   `;
   const dismissBtn = document.createElement('button');

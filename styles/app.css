@@ -470,7 +470,7 @@
   }
   .transcript-menu-item:hover { background: color-mix(in srgb, var(--primary) 12%, transparent); }
   .transcript-menu-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 340px; }
-  .transcript-menu-meta { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
+  .transcript-menu-meta { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
   @media (max-width: 699px) {
     /* Phone: the Transcript control is the icon alone — the title needs the room. */
     .header .transcript-ctl-label { display: none; }
@@ -1351,7 +1351,7 @@
   .fake-lock.dim { filter: brightness(0.08); }
   .fake-lock-status {
     display: flex; flex-direction: column; align-items: center; gap: 12px;
-    font-family: var(--font-mono);
+    font-family: var(--font-sans, inherit); font-variant-numeric: tabular-nums;
   }
   .fake-lock-time {
     font-size: 64px; font-weight: 300; letter-spacing: -0.02em;
@@ -1385,8 +1385,8 @@
   .fake-lock-thumb.dragging { transition: none; }
   .fake-lock-hint {
     position: absolute; left: 60px; right: 20px;
-    font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.15em;
-    text-transform: uppercase; color: rgba(255,255,255,0.45);
+    font-family: var(--font-sans, inherit); font-size: 13px; letter-spacing: 0;
+    color: rgba(255,255,255,0.45);
     text-align: center; pointer-events: none;
   }
 
@@ -2114,7 +2114,7 @@
   .line.failed .send-failed-row button {
     border: 1px solid var(--danger); background: transparent; color: var(--danger);
     border-radius: 4px; padding: 2px 8px; cursor: pointer;
-    font-family: var(--font-mono); font-size: 11px;
+    font-family: var(--font-sans, inherit); font-size: 11px;
   }
   .line.failed .send-failed-row button:hover {
     background: color-mix(in srgb, var(--danger) 10%, transparent);
@@ -2198,7 +2198,7 @@
     display: none; margin-top: 4px; padding: 6px 12px;
     background: transparent; color: currentColor;
     border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-    border-radius: 4px; font-size: 12px; font-family: var(--font-mono);
+    border-radius: 4px; font-size: 12px; font-family: var(--font-sans, inherit);
     cursor: pointer; opacity: 0.85;
     /* iOS Safari: without `touch-action: manipulation` taps near the
        selectable .text content can be hijacked as text-selection
@@ -2722,7 +2722,7 @@
   .doc-rail-tab .doc-capture-glyph svg { width: 17px; height: 17px; }
   .doc-rail-tab[aria-selected="true"] .doc-capture-glyph:not(.live) svg { color: var(--fg); }
   .doc-rail-more {
-    font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 700 10px/1 var(--font-sans, inherit);
     letter-spacing: 0.02em;
   }
   /* Sortable drag states — same fallback motif as the pinned-session
@@ -3378,11 +3378,11 @@
     flex-direction: column; align-items: center; gap: 4px;
     width: 100%; min-width: 0;
     opacity: 0.9;
-    font: 500 10px/1.2 var(--font-mono);
+    font: 500 10px/1.2 var(--font-sans, inherit); font-variant-numeric: tabular-nums;
     color: var(--muted);
   }
   #pin-drawer .ambient-widget.ambient-in-drawer .ambient-time {
-    font: 600 11px/1.2 var(--font-mono);
+    font: 600 11px/1.2 var(--font-sans, inherit); font-variant-numeric: tabular-nums;
     color: var(--fg);
     letter-spacing: 0.02em;
   }
@@ -3413,7 +3413,7 @@
     grid-column: 1;
     display: inline-block;
     text-align: left;
-    font: 600 13px/1.2 var(--font-mono);
+    font: 600 13px/1.2 var(--font-sans, inherit); font-variant-numeric: tabular-nums;
     letter-spacing: 0.02em;
     color: var(--fg);
     margin: 0;
@@ -3422,7 +3422,7 @@
     grid-row: 1;
     grid-column: 2;
     text-align: right;
-    font: 400 10px/1.4 var(--font-mono);
+    font: 400 10px/1.4 var(--font-sans, inherit);
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--muted);
@@ -3532,7 +3532,7 @@
   }
   .line .line-ts {
     position: absolute; top: 6px; right: 34px;
-    font-family: var(--font-mono); font-size: 10.5px;
+    font-family: var(--font-sans, inherit); font-size: 11px;
     color: var(--muted);
     letter-spacing: 0.04em;
     /* Two rows hanging off the right edge: [delivery mark] [time] on the
@@ -3677,8 +3677,14 @@
      ::before — the footer itself stays 24 px so rows never change height. */
   @media (pointer: coarse) {
     .line .msg-foot { gap: 0; }
-    .line .msg-foot .act { width: 44px; position: relative; z-index: 1; }
+    /* (.line.agent … beats the play button's own `position: static`; a
+       static button's ::before would hang off the whole line.) */
+    .line .msg-foot .act, .line.agent .msg-foot .act { width: 44px; flex: none; position: relative; z-index: 1; }
     .line .msg-foot .act::before { content: ''; position: absolute; left: 0; right: 0; top: -10px; bottom: -10px; }
+    /* A content-visibility row paints nothing outside its box: give the
+       user's row (no bottom padding of its own) the 10 px the hit box
+       reaches below the footer, out of its bottom margin — same spacing. */
+    .line.s0 { padding-bottom: 10px; margin-bottom: calc(var(--space-4) - 10px); }
   }
   /* The message ⋯ menu (src/messageMenu.ts): portalled to <body>. */
   .msg-menu {
@@ -3766,7 +3772,7 @@
   .memo-card .memo-card-play svg { width: 14px; height: 14px; }
   .memo-card .memo-card-wave { flex: 1; height: 32px; min-width: 0; }
   .memo-card .memo-card-duration {
-    font-family: var(--font-mono); font-size: 11px; color: var(--muted);
+    font-family: var(--font-sans, inherit); font-variant-numeric: tabular-nums; font-size: 11px; color: var(--muted);
     flex-shrink: 0; min-width: 32px;
   }
   .memo-card .memo-card-status {
@@ -3785,8 +3791,8 @@
   .draft-block .draft-header {
     display: flex; align-items: center; gap: 6px;
     padding: 2px 10px 4px 12px;
-    font: 500 10.5px/1 var(--font-mono); letter-spacing: 0.1em;
-    text-transform: uppercase; color: var(--approval); opacity: 0.7;
+    font: 600 11px/1 var(--font-sans, inherit); letter-spacing: 0;
+    color: var(--approval); opacity: 0.7;
   }
   .draft-block .draft-header span { flex: 1; }
   .draft-block .draft-label-edit { display: none; }
@@ -4945,7 +4951,7 @@
   }
   @keyframes memo-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
   .memo-timer {
-    font-family: var(--font-mono); font-size: 12px; color: var(--muted);
+    font-family: var(--font-sans, inherit); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted);
     min-width: 32px; flex-shrink: 0;
   }
   /* Canvas in flex row. Explicit `flex-basis: 0` + `width: 0` so the
@@ -5244,8 +5250,8 @@
     border: 1px solid var(--border);
     border-radius: 999px; padding: 7px 14px;
     display: flex; align-items: center; gap: 10px;
-    font: 500 13px/1 var(--font-mono); color: var(--muted);
-    letter-spacing: 0.04em; opacity: 0.55;
+    font: 500 13px/1 var(--font-sans, inherit); color: var(--muted); font-variant-numeric: tabular-nums;
+    opacity: 0.55;
     /* No padding transition (2026-11-05): animating it re-laid-out the
        right drawer every frame of the open; the clip reveal hides the
        padding change anyway. */
@@ -5284,13 +5290,13 @@
      expanded-state contract is self-documenting. */
   .ambient-widget.expanded:hover { opacity: 1; }
   .ambient-widget.expanded .amb-clock {
-    font: 500 18px/1.2 var(--font-mono); letter-spacing: 0.04em;
+    font: 500 18px/1.2 var(--font-sans, inherit); letter-spacing: 0;
     color: var(--fg); font-variant-numeric: tabular-nums;
     text-align: center;
   }
   .ambient-widget.expanded .amb-date {
-    font: 400 11px/1.4 var(--font-mono); letter-spacing: 0.1em;
-    text-transform: uppercase; color: var(--muted);
+    font: 400 11px/1.4 var(--font-sans, inherit); letter-spacing: 0;
+    color: var(--muted);
     text-align: center; margin-top: 6px;
   }
   /* Hide threshold tuned to clear the composer's right-side action
@@ -5931,7 +5937,7 @@ body.doc-fullscreen-open { overflow: hidden; }
   color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.recently-deleted-item-meta { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
+.recently-deleted-item-meta { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* Restore — the safe verb: quiet GHOST text button, one tap. Was a
    1px-bordered rounded-rect sitting beside a plain text row, which is
    the exact shape of the "Clear button looks dated" note (pass point 2)
@@ -7015,8 +7021,8 @@ body:not(.settings-advanced) #settings .int-summary-row:has(.hint:empty) { displ
   display: flex; align-items: center; gap: 8px;
   margin: 10px 0 6px;
   color: var(--primary);
-  font: 600 11px/1 var(--font-mono, monospace);
-  letter-spacing: 0.08em; text-transform: uppercase;
+  font: 600 12px/1 var(--font-sans, inherit);
+  letter-spacing: 0;
   pointer-events: none;
 }
 .unread-divider::before,
