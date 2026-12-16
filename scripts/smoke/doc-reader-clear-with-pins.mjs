@@ -50,7 +50,7 @@ export default async function run({ page, log, mock }) {
   await page.click('#btn-pin-drawer-rail');
   await page.waitForFunction(() => !document.getElementById('pin-drawer-panel')?.hidden, null, { timeout: 4000, polling: 50 });
   c = await clearBtn();
-  assert(!c.hidden && /pinned/i.test(c.label), `pins: Clear shows with the pins label: ${JSON.stringify(c)}`);
+  assert(!c.hidden && /pin/i.test(c.label), `pins: Clear shows with the pins label: ${JSON.stringify(c)}`);
   log('pins: Clear shows ✓');
 
   // Back to Docs → the reader again → hidden again (no stale state leaks).

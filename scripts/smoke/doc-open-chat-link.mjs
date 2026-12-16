@@ -63,12 +63,12 @@ export default async function run({ page, log, mock }) {
   );
   const link = await page.evaluate(() => {
     const el = document.querySelector('#doc-drawer-body .doc-drawer-openchat');
-    // Icon button since the 2026-11-06 head redesign: the words live in
-    // the tooltip (title) and the accessible name.
-    return el ? { label: el.getAttribute('aria-label'), text: el.title || el.textContent } : null;
+    // 2026-12-16 header: bubble + the word "Chat" (the iPhone's "Show in
+    // chat" and the web's icon-only "Open chat" made one control).
+    return el ? { label: el.getAttribute('aria-label'), text: (el.textContent || '').trim() } : null;
   });
   assert(link, 'capture doc reader must render the Open-chat link');
-  assert(/open chat/i.test(link.text || ''), `link should read "Open chat", got "${link.text}"`);
+  assert(link.text === 'Chat' && /in chat/i.test(link.label || ''), `link should read "Chat" (aria "Show in chat"), got ${JSON.stringify(link)}`);
   log('capture doc reader carries the Open-chat link');
 
   // 2. Click → main view switches to the companion session (drill

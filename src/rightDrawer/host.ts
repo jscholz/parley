@@ -198,6 +198,11 @@ export function createRightDrawerHost(opts: RightDrawerHostOptions): RightDrawer
         e.stopImmediatePropagation();
         e.stopPropagation();
         if (host.isOpen() && activeId === mod.id) {
+          // Phone: the tabs are a segmented control in a full-screen sheet
+          // (spec 2026-12-16, E3) — tapping the selected segment keeps it;
+          // Done (or a swipe) closes the sheet. Desktop keeps the rail's
+          // toggle: the active tab closes the drawer.
+          if (window.innerWidth < 700) return;
           host.close();
           return;
         }

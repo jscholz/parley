@@ -6,7 +6,7 @@
 //   A2  a query matching only a doc's BODY lists it with a marked excerpt
 //   A3  Enter / click on an artifact row closes the palette and opens
 //       that doc in the reader
-//   A4  the scope chips: Artifacts hides the other sections and lifts
+//   A4  the scope chips: Documents (scope id "artifacts") hides the other sections and lifts
 //       the cap; Tab cycles All → Sessions → Artifacts → Messages → All;
 //       the dialog carries data-scope; a reopen starts in All
 
@@ -65,7 +65,7 @@ export default async function run({ page, log, mock }) {
     placeholder: document.querySelector('.cmdk-input')?.placeholder, count: document.querySelectorAll('.cmdk-row[data-kind="artifact"]').length,
   }));
   log(`A4 artifacts scope: ${JSON.stringify(hidden)}`);
-  assert(hidden.sessions && hidden.messages && /artifacts/i.test(hidden.placeholder) && hidden.count === 14, `A4: narrowed scope should hide the other sections and show all 14, got ${JSON.stringify(hidden)}`);
+  assert(hidden.sessions && hidden.messages && /documents/i.test(hidden.placeholder) && hidden.count === 14, `A4: narrowed scope should hide the other sections and show all 14, got ${JSON.stringify(hidden)}`);
   await page.keyboard.press('Tab');
   await pollUntil(page, () => document.querySelector('.cmdk-dialog')?.dataset.scope === 'messages', null, { timeout: 2_000, label: 'A4: Tab did not cycle to Messages' });
   await page.keyboard.press('Tab');

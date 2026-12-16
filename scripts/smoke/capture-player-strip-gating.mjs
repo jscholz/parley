@@ -70,11 +70,13 @@ export default async function run({ page, log, mock }) {
   const doneStrip = await page.evaluate(() => ({
     strip: !!document.querySelector('.doc-player-strip'),
     audio: !!document.querySelector('.doc-player-audio'),
-    purge: !!document.querySelector('.doc-player-purge'),
+    // Delete audio moved from the strip into the header's ⋯ menu (spec
+    // 2026-12-16, F1) — present as a menu item on a finished meeting.
+    purge: !!document.querySelector('#doc-drawer-body .doc-drawer-menu [data-action="delete-audio"]'),
     liveGlyph: !!document.querySelector('.doc-capture-glyph.live'),
   }));
   if (!doneStrip.strip || !doneStrip.audio) throw new Error('finished capture doc must render the player strip');
-  if (!doneStrip.purge) throw new Error('strip should include the delete-audio action');
+  if (!doneStrip.purge) throw new Error('a finished meeting must offer ⋯ › Delete audio');
   if (doneStrip.liveGlyph) throw new Error('glyph must drop the live state once finished');
   // Shelf-size observable is the rail tab strip now (the reader's
   // `‹ All artifacts (n)` breadcrumb was removed 2026-08-26).

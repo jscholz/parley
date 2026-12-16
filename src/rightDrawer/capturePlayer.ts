@@ -36,6 +36,7 @@
 import { apiUrl } from '../apiBase.ts';
 import { log } from '../util/log.ts';
 import type { DocState } from './docStore.ts';
+import { shelfIcon } from '../ui/shelfIcons.ts';
 
 // ── Pure helpers (unit-tested) ─────────────────────────────────────────
 
@@ -189,15 +190,45 @@ export function dropEngine(captureId: string): void {
   engines.delete(captureId);
 }
 
-// ── Strip ──────────────────────────────────────────────────────────────
+// ── Audio purge (header ⋯ › Delete audio) ──────────────────────────────
 
-export interface PlayerStripOptions {
-  /** Called after the audio was purged server-side (strip removes itself). */
-  onPurged?: () => void;
-  downloadTranscript: () => void;
+/** Captures whose audio was deleted in this page's lifetime. The reader
+ *  re-renders after a purge; without this the strip (and Download audio)
+ *  would come back offering a recording that is gone. */
+const purgedAudio = new Set<string>();
+
+export function isAudioPurged(captureId: string): boolean { return purgedAudio.has(captureId); }
+
+/** Delete a meeting's audio, keep its transcript (storage hygiene, field
+ *  2026-07-09 #7: audio is the only real disk cost). Irreversible —
+ *  playback and re-diarization go with it — so it confirms first. True
+ *  when the audio is gone; false when the user declined or it failed. */
+export async function purgeCaptureAudio(captureId: string): Promise<boolean> {
+  if (!window.confirm('Delete the audio for this recording? The transcript stays; playback and re-diarization will no longer be possible.')) return false;
+  try {
+    const res = await fetch(apiUrl(`/api/parley/captures/${encodeURIComponent(captureId)}/purge-audio`), { method: 'POST' });
+    if (!res.ok) return false;
+    purgedAudio.add(captureId);
+    dropEngine(captureId);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-export function buildPlayerStrip(doc: DocState, opts: PlayerStripOptions): HTMLElement {
+// ── Strip ──────────────────────────────────────────────────────────────
+
+/** Seconds the ±15 buttons jump (the iPhone's gobackward/goforward.15). */
+export const SKIP_SECONDS = 15;
+
+/** Where a ±skip lands: clamped to the meeting. Pure. */
+export function skipTarget(current: number, delta: number, duration: number): number {
+  const t = (Number.isFinite(current) ? current : 0) + delta;
+  const max = Number.isFinite(duration) && duration > 0 ? duration : Infinity;
+  return Math.max(0, Math.min(max, t));
+}
+
+export function buildPlayerStrip(doc: DocState): HTMLElement {
   const captureId = doc.captureId!;
   const engine = acquireEngine(captureId);
   const { audio } = engine;
@@ -212,20 +243,17 @@ export function buildPlayerStrip(doc: DocState, opts: PlayerStripOptions): HTMLE
     target.addEventListener(ev, fn, { signal: ac.signal, capture });
   engine.detach = () => ac.abort();
 
+  // Layout (spec 2026-12-16, F1 — the iPhone's player): ONE transport row
+  //   [▶ filled accent circle] [−15] [scrubber / elapsed · loaded · total] [+15] [1×]
+  // Download and Delete audio live in the document header's ⋯ menu.
   const strip = document.createElement('div');
   strip.className = 'doc-player-strip';
   // The element must be in the DOM for wireTapToSeek's lookup; it is
   // invisible (our controls are the UI).
   strip.appendChild(audio);
-  // Two rows, so the scrub bar gets the strip's full width even in a
-  // 300px drawer: transport (play · bar · clock) above, status + tools
-  // (loaded · speed · delete · download) below.
   const transport = document.createElement('div');
   transport.className = 'doc-player-row doc-player-transport';
-  const tools = document.createElement('div');
-  tools.className = 'doc-player-row doc-player-tools';
   strip.appendChild(transport);
-  strip.appendChild(tools);
 
   /** Meeting length: the element's once it knows, else the manifest's. */
   const knownDuration = (): number => {
@@ -239,12 +267,27 @@ export function buildPlayerStrip(doc: DocState, opts: PlayerStripOptions): HTMLE
   playBtn.className = 'doc-player-play';
   playBtn.type = 'button';
   playBtn.setAttribute('aria-label', 'Play recording');
-  playBtn.innerHTML =
-    '<svg data-icon="play" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="7 4 20 12 7 20 7 4"/></svg>'
-    + '<svg data-icon="pause" viewBox="0 0 24 24" fill="currentColor" stroke="none" hidden><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
+  playBtn.innerHTML = shelfIcon('play', { size: 20, extra: 'data-icon="play"' })
+    + shelfIcon('pause', { size: 20, extra: 'data-icon="pause" hidden' });
   transport.appendChild(playBtn);
 
-  // ── Scrub bar ────────────────────────────────────────────────────
+  const skipBtn = (dir: -1 | 1): HTMLButtonElement => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'doc-player-skip';
+    b.dataset.dir = dir < 0 ? 'back' : 'forward';
+    const label = dir < 0 ? `Back ${SKIP_SECONDS} seconds` : `Forward ${SKIP_SECONDS} seconds`;
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.innerHTML = shelfIcon(dir < 0 ? 'back15' : 'forward15', { size: 22 });
+    return b;
+  };
+  const back = skipBtn(-1);
+  transport.appendChild(back);
+
+  // ── Scrubber: bar over an elapsed · loaded · total line ──────────
+  const scrub = document.createElement('div');
+  scrub.className = 'doc-player-scrub';
   const bar = document.createElement('div');
   bar.className = 'doc-player-bar';
   bar.setAttribute('role', 'slider');
@@ -257,104 +300,46 @@ export function buildPlayerStrip(doc: DocState, opts: PlayerStripOptions): HTMLE
   const buffered = bar.querySelector('.doc-player-bar-buffered') as HTMLElement;
   const played = bar.querySelector('.doc-player-bar-played') as HTMLElement;
   const thumb = bar.querySelector('.doc-player-bar-thumb') as HTMLElement;
-  transport.appendChild(bar);
+  scrub.appendChild(bar);
+  // Under the bar: elapsed (left), the loaded state (middle), total
+  // (right). While hovering or dragging the bar, elapsed previews the time
+  // under the pointer instead (accent colour) — no floating tooltip to
+  // clip against the drawer edge.
+  const times = document.createElement('div');
+  times.className = 'doc-player-times';
+  const elapsed = document.createElement('span');
+  elapsed.className = 'doc-player-time doc-player-elapsed';
+  const total = document.createElement('span');
+  total.className = 'doc-player-total';
+  times.appendChild(elapsed);
+  scrub.appendChild(times);
+  transport.appendChild(scrub);
 
-  // Clock: `position / length`. While hovering or dragging the bar it
-  // previews the time under the pointer instead (accent colour) — no
-  // floating tooltip to clip against the drawer edge.
-  const time = document.createElement('span');
-  time.className = 'doc-player-time';
-  transport.appendChild(time);
+  const fwd = skipBtn(1);
+  transport.appendChild(fwd);
 
   // Speed toggle — one button cycling 1×/1.5×/2× (review speed).
   const rate = document.createElement('button');
   rate.className = 'doc-player-rate';
   rate.type = 'button';
   rate.title = 'Playback speed';
+  rate.setAttribute('aria-label', 'Playback speed');
   rate.textContent = `${audio.playbackRate || 1}×`;
   rate.onclick = () => {
     const next = PLAYBACK_RATES[(PLAYBACK_RATES.indexOf(audio.playbackRate) + 1) % PLAYBACK_RATES.length] ?? 1;
     audio.playbackRate = next;
     rate.textContent = `${next}×`;
   };
-  tools.appendChild(rate);
+  transport.appendChild(rate);
 
-  // Delete audio (storage hygiene, field 2026-07-09 #7): audio is the
-  // only real disk cost; the transcript keeps its value. Irreversible
-  // (playback + retro-diarize gone) → confirm.
-  const purge = document.createElement('button');
-  purge.className = 'doc-player-purge';
-  purge.type = 'button';
-  purge.title = 'Delete audio — keep the transcript';
-  purge.setAttribute('aria-label', 'Delete audio, keep transcript');
-  purge.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.7 9h6.6l.7-9"/></svg>';
-  purge.onclick = async () => {
-    if (!window.confirm('Delete the audio for this recording? The transcript stays; playback and re-diarization will no longer be possible.')) return;
-    try {
-      const res = await fetch(apiUrl(`/api/parley/captures/${encodeURIComponent(captureId)}/purge-audio`), { method: 'POST' });
-      if (res.ok) { dropEngine(captureId); strip.remove(); opts.onPurged?.(); }
-    } catch { /* strip stays; user can retry */ }
-  };
-  tools.appendChild(purge);
-
-  // Download — ONE affordance for both artifacts (his words 2026-08-25:
-  // two identical download glyphs a few px apart was confusing). One
-  // button, one two-item menu; each item names its artifact.
-  const dlWrap = document.createElement('span');
-  dlWrap.className = 'doc-player-dlwrap';
-  const dl = document.createElement('button');
-  dl.className = 'doc-player-download';
-  dl.type = 'button';
-  dl.title = 'Download…';
-  dl.setAttribute('aria-label', 'Download transcript or audio');
-  dl.setAttribute('aria-haspopup', 'menu');
-  dl.setAttribute('aria-expanded', 'false');
-  dl.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2v8.5"/><path d="M4.5 7.5 8 11l3.5-3.5"/><path d="M2.5 13.5h11"/></svg>';
-  const menu = document.createElement('div');
-  menu.className = 'doc-player-dlmenu';
-  menu.setAttribute('role', 'menu');
-  menu.hidden = true;
-  const slug = doc.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'meeting';
-  const closeMenu = () => {
-    menu.hidden = true;
-    dl.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('pointerdown', onOutside, true);
-  };
-  const onOutside = (e: Event) => {
-    if (!dlWrap.contains(e.target as Node)) closeMenu();
-  };
-  const item = (label: string, act: () => void) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.setAttribute('role', 'menuitem');
-    b.textContent = label;
-    b.onclick = () => { closeMenu(); act(); };
-    menu.appendChild(b);
-  };
-  item('Transcript (.md)', () => opts.downloadTranscript());
-  item('Audio (.m4a)', () => {
-    const a = document.createElement('a');
-    a.href = audioUrlFor(captureId);
-    a.download = `${slug}.m4a`;
-    a.click();
-  });
-  dl.onclick = () => {
-    const opening = menu.hidden;
-    menu.hidden = !opening;
-    dl.setAttribute('aria-expanded', String(opening));
-    if (opening) document.addEventListener('pointerdown', onOutside, true);
-  };
-  dlWrap.appendChild(dl);
-  dlWrap.appendChild(menu);
-  tools.appendChild(dlWrap);
-
-  // ── Loaded indicator (leads the tools row) + failure note ────────
+  // ── Loaded indicator (between elapsed and total) + failure note ──
   const loaded = document.createElement('span');
   loaded.className = 'doc-player-loaded';
   loaded.setAttribute('role', 'status');
   loaded.innerHTML = '<span class="doc-player-loaded-dot"></span><span class="doc-player-loaded-text"></span>';
   const loadedText = loaded.querySelector('.doc-player-loaded-text') as HTMLElement;
-  tools.insertBefore(loaded, tools.firstChild);
+  times.appendChild(loaded);
+  times.appendChild(total);
 
   const note = document.createElement('div');
   note.className = 'doc-player-note';
@@ -383,10 +368,9 @@ export function buildPlayerStrip(doc: DocState, opts: PlayerStripOptions): HTMLE
       const ratio = Math.min(1, Math.max(0, pos / dur));
       played.style.width = `${ratio * 100}%`;
       thumb.style.left = `${(previewRatio ?? ratio) * 100}%`;
-      time.textContent = previewRatio !== null
-        ? `${fmtClock(previewRatio * dur)} / ${fmtClock(dur)}`
-        : `${fmtClock(pos)} / ${fmtClock(dur)}`;
-      time.classList.toggle('previewing', previewRatio !== null);
+      elapsed.textContent = fmtClock(previewRatio !== null ? previewRatio * dur : pos);
+      total.textContent = fmtClock(dur);
+      elapsed.classList.toggle('previewing', previewRatio !== null);
       bar.setAttribute('aria-valuemin', '0');
       bar.setAttribute('aria-valuemax', String(Math.round(dur)));
       bar.setAttribute('aria-valuenow', String(Math.round(pos)));
@@ -396,8 +380,9 @@ export function buildPlayerStrip(doc: DocState, opts: PlayerStripOptions): HTMLE
         `<i style="left:${s.left.toFixed(3)}%;width:${s.width.toFixed(3)}%"></i>`).join('');
     } else {
       played.style.width = '0%';
-      time.textContent = loading ? 'Loading…' : '–:––';
-      time.classList.remove('previewing');
+      elapsed.textContent = loading ? 'Loading…' : '–:––';
+      total.textContent = '–:––';
+      elapsed.classList.remove('previewing');
       buffered.innerHTML = '';
     }
     const paused = audio.paused;
@@ -460,6 +445,19 @@ export function buildPlayerStrip(doc: DocState, opts: PlayerStripOptions): HTMLE
     if (audio.paused) startPlayback();
     else audio.pause();
   };
+
+  // ±15 s. Before any audio has loaded the element still takes the
+  // position (HTML's "default playback start position"), so a skip never
+  // starts playback by itself — it moves the playhead, like the bar does
+  // while paused.
+  const skip = (delta: number) => {
+    const target = skipTarget(audio.currentTime, delta, knownDuration());
+    if (Number.isFinite(audio.duration) && audio.duration > 0 && !isBuffered(audio.buffered, target)) seeking = true;
+    try { audio.currentTime = target; } catch { /* element not ready; ignored */ }
+    paint();
+  };
+  back.onclick = () => skip(-SKIP_SECONDS);
+  fwd.onclick = () => skip(SKIP_SECONDS);
 
   // ── Seeking ──────────────────────────────────────────────────────
   const ratioAt = (clientX: number) => {

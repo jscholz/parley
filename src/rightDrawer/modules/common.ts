@@ -1,3 +1,7 @@
+/** Fallback caption for a chat whose title is not known yet: the id
+ *  without its `parley:` prefix, truncated. Only ever a stand-in — the
+ *  shelf's cards name chats by TITLE (chatTitleFor) and re-render when
+ *  the session list arrives. */
 export function chatLabelFor(chatId: string): string {
   const stripped = chatId.replace(/^parley:/, '');
   return stripped.length > 12 ? stripped.slice(0, 12) + '…' : stripped;

@@ -108,8 +108,8 @@ async function openPinDrawerViaSwipe(page) {
 
 async function closePinDrawerViaSwipe(page) {
   // Drag left-to-right starting inside the pin drawer (right side).
-  // Drawer width on iPhone 390 vw is min(85vw, 320px) = 320px, so a
-  // close-swipe needs > 160px of motion to trip the halfway snap.
+  // The shelf is a full-width sheet on a phone (2026-12-16), 390px on
+  // an iPhone viewport: a close-swipe needs > 130px (widthPx/3).
   // 200→380 = 180px, comfortably past the threshold.
   await swipe(page, 200, 380, 400, 10);
 }
@@ -176,45 +176,46 @@ export default async function run({ page, log }) {
   await forceCloseBoth(page);
   await openPinDrawerViaToggle(page);
   assert(await pinOpen(page), `pre-3b: pin drawer should open via toggle`);
-  // 200→320 = 120px on a 320px drawer = exactly widthPx/3 + buffer.
+  // 200→340 = 140px on the 390px sheet = widthPx/3 (130) + buffer.
   // Pre-fix this would snap back; post-fix it should close.
-  await swipe(page, 200, 320, 400, 10);
+  await swipe(page, 200, 340, 400, 10);
   assert(!(await pinOpen(page)),
     `phase 3b: short close-swipe should commit at widthPx/3`);
-  log(`  short swipe (dx=120, ~1/3) closed drawer ✓`);
+  log(`  short swipe (dx=140, ~1/3) closed drawer ✓`);
 
-  // ── Phase 3c: tap outside drawer dismisses ──────────────────────
-  // The X button is the explicit close; tap-anywhere-else should
-  // also dismiss on mobile. Same playbook as the sidebar.
-  log('phase 3c: tap outside dismisses');
+  // ── Phase 3c: the sheet's Done dismisses ──────────────────────
+  // Since 2026-12-16 the shelf is a full-screen sheet on a phone (the
+  // iPhone's ShelfSheet): there is no "outside" left to tap, so the
+  // explicit Done is the close (the audit's "phone close" finding).
+  log('phase 3c: Done dismisses the sheet');
   await forceCloseBoth(page);
   await openPinDrawerViaToggle(page);
   assert(await pinOpen(page), `pre-3c: pin drawer should open via toggle`);
-  // Tap the chat area (far left of viewport — drawer occupies the
-  // right ~320px on a 390-wide screen so x=30 is comfortably outside).
-  await page.evaluate(() => {
-    const t = document.elementFromPoint(30, 400) || document.body;
-    t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-  });
-  await page.waitForTimeout(200);
+  const covers = await page.evaluate(() => document.getElementById('pin-drawer').getBoundingClientRect().width >= window.innerWidth - 1);
+  assert(covers, 'phase 3c: the phone shelf should be a full-width sheet');
+  await page.tap('#right-drawer-done');
+  await page.waitForTimeout(300);
   assert(!(await pinOpen(page)),
-    `phase 3c: tap outside drawer should close it`);
-  log(`  tap outside closed drawer ✓`);
+    `phase 3c: Done should close the sheet`);
+  log(`  Done closed the sheet ✓`);
 
-  // ── Phase 4: pin drawer first, then sidebar ─────────────────────
-  log('phase 4: pin drawer first, then sidebar (overlap, reverse order)');
+  // ── Phase 4: sheet first, then a sidebar swipe ─────────────────
+  // The phone shelf is a full-screen sheet since 2026-12-16, so nothing
+  // of the chat is left to swipe the sidebar out from: a left-to-right
+  // drag lands on the sheet and closes IT (the sheet owns the gesture),
+  // and never leaves the two overlapped half-open.
+  log('phase 4: sheet open, a left-to-right swipe closes the sheet');
   await forceCloseBoth(page);
   await openPinDrawerViaToggle(page);
+  assert(await pinOpen(page), `pre-4: pin drawer should open via toggle`);
   await openSidebarViaSwipe(page);
-  assert(await pinOpen(page), `phase 4: pin drawer should still be open`);
-  assert(await sidebarOpen(page), `phase 4: sidebar should be open`);
-  // Close sidebar first — pin drawer should remain.
+  assert(!(await pinOpen(page)), `phase 4: the swipe should close the sheet`);
+  assert(!(await sidebarOpen(page)), `phase 4: the swipe must not also open the sidebar under it`);
+  log(`  sheet closed by the swipe, sidebar untouched ✓`);
+  // And with the sheet gone the same swipe opens the sidebar as usual.
+  await openSidebarViaSwipe(page);
+  assert(await sidebarOpen(page), `phase 4: sidebar should open once the sheet is closed`);
   await closeSidebarViaSwipe(page);
   assert(!(await sidebarOpen(page)), `phase 4: sidebar should close`);
-  assert(await pinOpen(page), `phase 4: pin drawer should remain open after sidebar close`);
-  log(`  sidebar closed, pin still open ✓`);
-  // Close pin drawer with swipe.
-  await closePinDrawerViaSwipe(page);
-  assert(!(await pinOpen(page)), `phase 4: pin drawer should close after swipe`);
-  log(`  pin closed cleanly ✓`);
+  log(`  sidebar opens/closes normally afterwards ✓`);
 }

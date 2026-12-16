@@ -124,6 +124,9 @@ export default async function run({ page, log, mock }) {
     () => document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes('DECK-V2-MARK'),
     null, { timeout: 4000, polling: 50 },
   );
-  await page.waitForSelector('.doc-drawer-download', { timeout: 4000 });
-  log('reader fell back to remaining doc; download button present');
+  // Download lives in the header's ⋯ menu (spec 2026-12-16).
+  await page.click('#doc-drawer-body .doc-drawer-more');
+  await page.waitForSelector('#doc-drawer-body .doc-drawer-menu [data-action="download"]', { state: 'visible', timeout: 4000 });
+  await page.keyboard.press('Escape');
+  log('reader fell back to remaining doc; ⋯ › Download present');
 }
