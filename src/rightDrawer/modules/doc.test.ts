@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
 import { parseTsToken, wireTapToSeek, speakerName, meetingMetaParts } from './doc.ts';
-import { docKindLabel, docKindIcon, shelfIcon } from '../../ui/shelfIcons.ts';
+import { docKindLabel, docKindIcon, icon } from '../../ui/icons.ts';
 
 // ── parseTsToken (player strip tap-to-seek; capture plan §3.6) ────────
 test('parseTsToken: rolling, mark, diarized, and hour-long forms', () => {
@@ -177,14 +177,14 @@ test('docKindLabel / docKindIcon: the iPhone vocabulary', () => {
   assert.equal(docKindLabel({ format: 'html' }), 'Web page');
   assert.equal(docKindLabel({ format: 'text' }), 'Text');
   assert.equal(docKindLabel({ source: 'capture', format: 'markdown' }), 'Meeting');
-  assert.equal(docKindIcon({ source: 'capture' }), 'waveform');
-  assert.equal(docKindIcon({ format: 'html' }), 'globe');
+  assert.equal(docKindIcon({ source: 'capture' }), 'meetingDoc');
+  assert.equal(docKindIcon({ format: 'html' }), 'webPage');
   assert.equal(docKindIcon({ format: 'markdown' }), 'document');
 });
 
-test('shelfIcon: one outline grammar — 24 grid, 1.75 stroke, round caps', () => {
-  for (const name of ['document', 'pin', 'bell', 'close', 'more', 'chat', 'download', 'trash'] as const) {
-    const svg = shelfIcon(name);
+test('icon: one outline grammar — 24 grid, 1.75 stroke, round caps', () => {
+  for (const name of ['document', 'pin', 'activity', 'close', 'more', 'openInChat', 'download', 'trash', 'speak', 'markUnread', 'fork', 'rewind', 'search', 'back'] as const) {
+    const svg = icon(name);
     assert.match(svg, /viewBox="0 0 24 24"/);
     assert.match(svg, /stroke-width="1\.75"/);
     assert.match(svg, /stroke-linecap="round"/);

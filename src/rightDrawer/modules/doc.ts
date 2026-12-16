@@ -37,7 +37,7 @@
 import type { RightDrawerModule, RightDrawerModuleContext } from '../host.ts';
 import { apiUrl } from '../../apiBase.ts';
 import { buildPlayerStrip, purgeCaptureAudio, isAudioPurged, audioUrlFor, fmtClock } from '../capturePlayer.ts';
-import { shelfIcon, docKindIcon, docKindLabel, type ShelfIconName } from '../../ui/shelfIcons.ts';
+import { icon, docKindIcon, docKindLabel, type GlyphName } from '../../ui/icons.ts';
 import { miniMarkdown } from '../../util/markdown.ts';
 import { stripLeadingTitleHeading } from '../docTitleDedupe.ts';
 import { currentDoc, tabOrderDocs, selectDoc, removeDoc, clearDocs, setTabOrder, snapshotDocs, restoreDocs, type DocState, setDoc, listDocs, listGroup, setListGroup, docCount } from '../docStore.ts';
@@ -278,7 +278,7 @@ export function createDocModule(opts: {
       const close = document.createElement('button');
       close.className = 'doc-shelf-item-close';
       close.type = 'button';
-      close.innerHTML = shelfIcon('close', { size: 16 });
+      close.innerHTML = icon('close', { size: 16 });
       close.setAttribute('aria-label', `Close "${d.title}"`);
       close.title = 'Close — file stays on disk';
       close.onclick = (e) => {
@@ -348,7 +348,7 @@ export function createDocModule(opts: {
     toggle.setAttribute('aria-expanded', String(recentlyClosedExpanded));
     const caret = document.createElement('span');
     caret.className = 'recently-deleted-caret';
-    caret.innerHTML = shelfIcon('chevronRight', { size: 14 });
+    caret.innerHTML = icon('chevronRight', { size: 14 });
     const label = document.createElement('span');
     label.className = 'recently-deleted-label';
     label.textContent = `Recently closed (${rows.length})`;
@@ -485,7 +485,7 @@ export function createDocModule(opts: {
       const openChat = document.createElement('button');
       openChat.className = 'doc-drawer-openchat';
       openChat.type = 'button';
-      openChat.innerHTML = shelfIcon('chat', { size: 16 }) + '<span class="doc-drawer-openchat-label">Chat</span>';
+      openChat.innerHTML = icon('openInChat', { size: 16 }) + '<span class="doc-drawer-openchat-label">Chat</span>';
       openChat.setAttribute('aria-label', 'Show in chat');
       openChat.title = 'Show in chat';
       openChat.onclick = () => {
@@ -506,7 +506,7 @@ export function createDocModule(opts: {
     const exp = document.createElement('button');
     exp.className = 'doc-drawer-expand';
     exp.type = 'button';
-    exp.innerHTML = shelfIcon('fullscreen', { size: 16, cls: 'glyph-expand' }) + shelfIcon('fullscreenExit', { size: 16, cls: 'glyph-collapse' });
+    exp.innerHTML = icon('fullScreen', { size: 16, className: 'glyph-expand' }) + icon('fullScreenExit', { size: 16, className: 'glyph-collapse' });
     exp.onclick = () => { toggleDocFullscreen(); };
     actions.appendChild(exp);
 
@@ -543,7 +543,7 @@ export function createDocModule(opts: {
     const rm = document.createElement('button');
     rm.className = 'doc-drawer-remove';
     rm.type = 'button';
-    rm.innerHTML = shelfIcon('close', { size: 16 });
+    rm.innerHTML = icon('close', { size: 16 });
     rm.setAttribute('aria-label', 'Close document (file stays on disk)');
     rm.setAttribute('title', 'Close — file stays on disk');
     rm.onclick = (e: MouseEvent) => {
@@ -724,7 +724,7 @@ function createUndoBar(panel: HTMLElement): UndoBar {
   dismiss.type = 'button';
   dismiss.className = 'doc-undo-dismiss';
   dismiss.setAttribute('aria-label', 'Dismiss');
-  dismiss.innerHTML = shelfIcon('close', { size: 14 });
+  dismiss.innerHTML = icon('close', { size: 14 });
   bar.append(text, action, dismiss);
   // Floating pop-up (2026-10-26: "what I wanted was a pop-up that hovers,
   // and can be dismissed by clicking it"). 2026-11-07: "it's not centred,
@@ -880,7 +880,7 @@ export function appendCaptureGlyph(parent: HTMLElement, doc: Pick<DocState, 'sou
   const glyph = document.createElement('span');
   glyph.className = 'doc-capture-glyph' + (isLiveCaptureDoc(doc) ? ' live' : '');
   glyph.setAttribute('aria-hidden', 'true');
-  glyph.innerHTML = shelfIcon('waveform', { size: 16 });
+  glyph.innerHTML = icon('meetingDoc', { size: 16 });
   parent.appendChild(glyph);
 }
 
@@ -892,7 +892,7 @@ export function appendKindGlyph(parent: HTMLElement, doc: Pick<DocState, 'source
   const glyph = document.createElement('span');
   glyph.className = 'doc-kind-glyph';
   glyph.setAttribute('aria-hidden', 'true');
-  glyph.innerHTML = shelfIcon(docKindIcon(doc), { size: 16 });
+  glyph.innerHTML = icon(docKindIcon(doc), { size: 16 });
   parent.appendChild(glyph);
 }
 
@@ -914,7 +914,7 @@ function downloadDoc(doc: DocState): void {
 interface MenuItem {
   id: string;
   label: string;
-  icon: ShelfIconName;
+  icon: GlyphName;
   danger?: boolean;
   run: () => void;
 }
@@ -932,7 +932,7 @@ function buildMoreMenu(items: MenuItem[]): HTMLElement {
   btn.setAttribute('aria-label', 'More actions');
   btn.setAttribute('aria-haspopup', 'menu');
   btn.setAttribute('aria-expanded', 'false');
-  btn.innerHTML = shelfIcon('more', { size: 18 });
+  btn.innerHTML = icon('more', { size: 18 });
   const menu = document.createElement('div');
   menu.className = 'doc-drawer-menu';
   menu.setAttribute('role', 'menu');
@@ -957,7 +957,7 @@ function buildMoreMenu(items: MenuItem[]): HTMLElement {
     b.setAttribute('role', 'menuitem');
     b.className = 'doc-drawer-menu-item' + (it.danger ? ' danger' : '');
     b.dataset.action = it.id;
-    b.innerHTML = shelfIcon(it.icon, { size: 16 });
+    b.innerHTML = icon(it.icon, { size: 16 });
     const label = document.createElement('span');
     label.textContent = it.label;
     b.appendChild(label);

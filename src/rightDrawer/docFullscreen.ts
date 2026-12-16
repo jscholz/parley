@@ -23,7 +23,7 @@
 import { currentDoc, selectDoc, tabOrderDocs } from './docStore.ts';
 import { isImageViewerOpen } from '../imageViewer.ts';
 import { log } from '../util/log.ts';
-import { shelfIcon } from '../ui/shelfIcons.ts';
+import { icon } from '../ui/icons.ts';
 
 interface Host {
   /** The panel's doc body (`#doc-drawer-body`) the module renders into. */
@@ -77,7 +77,7 @@ export function openDocFullscreen(): boolean {
   close.type = 'button';
   close.title = 'Exit full screen (Esc)';
   close.setAttribute('aria-label', 'Exit full screen');
-  close.innerHTML = shelfIcon('close', { size: 18 });
+  close.innerHTML = icon('close', { size: 18 });
   close.onclick = () => closeDocFullscreen();
   bar.append(strip, close);
 
