@@ -2973,14 +2973,18 @@ async function boot() {
   const composerBox = composerInput.closest('.composer') as HTMLElement | null;
   let composerOneLinePx: number | null = null;
   window.addEventListener('resize', () => { composerOneLinePx = null; });
+  /** One line of text in the textarea, in px: its line box plus its
+   *  vertical padding, from the computed style (read once per row-layout
+   *  change or resize) — no extra write to the mirror's value. */
   function composerOneLine(): number {
-    if (composerOneLinePx === null && composerMirror) {
-      const keep = composerMirror.value;
-      composerMirror.value = '';
-      composerOneLinePx = composerMirror.scrollHeight;
-      composerMirror.value = keep;
+    if (composerOneLinePx === null) {
+      const cs = window.getComputedStyle(composerInput);
+      const fs = parseFloat(cs.fontSize) || 15;
+      const lh = cs.lineHeight === 'normal' ? fs * 1.2 : (parseFloat(cs.lineHeight) || fs * 1.45);
+      composerOneLinePx = Math.ceil(lh + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
+        + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0));
     }
-    return composerOneLinePx ?? 0;
+    return composerOneLinePx;
   }
   /** Returns true when the row layout changed (the caller re-measures). */
   function syncComposerRows(contentPx: number): boolean {
