@@ -32,7 +32,7 @@ import {
   bulkModelHeader, chatLinkFor, consolePrefix, formatConsoleTime, groupOptions, isRunActive, jobsSummary,
   mergeJob, runLabel, runMeta, runTone, withCurrentOption,
 } from './cronJobsModel.ts';
-import { backButton, choiceRow, el, fact, getAdapter, group, pageScroll } from './insightsUi.ts';
+import { backButton, choiceRow, el, fact, getAdapter, group, pageScroll, chevronEl } from './insightsUi.ts';
 import {
   TASK_FILTERS, type TaskFilter, type TaskStatus, describeSchedule, filterCounts, filterTasks, groupTasks, isPaused,
   taskLine, taskStatus, tookWords, untilWords,
@@ -587,7 +587,7 @@ function renderList() {
       text.appendChild(el('span', 'ins-row-title', job.name));
       text.appendChild(el('span', 'ins-row-sub', status === 'Running' ? 'Running now' : taskLine(job, section.title, now.getTime())));
       row.appendChild(text);
-      row.appendChild(el('span', 'ins-row-chevron', '›'));
+      row.appendChild(chevronEl());
       row.onclick = () => showJob(job.id);
       list.appendChild(row);
     }

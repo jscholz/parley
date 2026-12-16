@@ -6,7 +6,7 @@
  * which is why a save is refused when the file changed since it was opened.
  */
 import { type OpenFile, openAgentFile } from './agentFileEditor.ts';
-import { el, getAdapter, group, note, onShown, when } from './insightsUi.ts';
+import { el, getAdapter, group, note, onShown, when, chevronEl } from './insightsUi.ts';
 
 interface MemoryFile {
   id: string;
@@ -46,7 +46,7 @@ function render(host: HTMLElement) {
     text.appendChild(el('span', 'ins-row-title', f.label || f.name));
     text.appendChild(el('span', 'ins-row-sub', subtitle(f)));
     row.appendChild(text);
-    row.appendChild(el('span', 'ins-row-chevron', '›'));
+    row.appendChild(chevronEl());
     row.onclick = () => {
       list.hidden = true;
       openFile = openAgentFile(file, { kind: 'memory', id: f.id, title: f.label || f.name }, {

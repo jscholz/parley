@@ -18,6 +18,7 @@
  * about gateway / chat / playFeedback.
  */
 
+import { icon } from './ui/icons.ts';
 import { diag } from './util/log.ts';
 import { getSharedAudioCtx } from './audio/shared/platform.ts';
 
@@ -124,7 +125,8 @@ export function ensureBlock() {
   const dismissBtn = document.createElement('button');
   dismissBtn.className = 'draft-dismiss';
   dismissBtn.title = 'Dismiss draft';
-  dismissBtn.textContent = '×';
+  dismissBtn.innerHTML = icon('close', { size: 14 });
+  dismissBtn.setAttribute('aria-label', 'Dismiss draft');
   dismissBtn.onclick = dismiss;
   header.appendChild(dismissBtn);
 

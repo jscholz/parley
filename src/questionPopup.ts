@@ -27,6 +27,7 @@
  * the envelope; nothing here imports a backend.
  */
 
+import { icon } from './ui/icons.ts';
 import { diag } from './util/log.ts';
 import { apiUrl } from './apiBase.ts';
 
@@ -242,7 +243,8 @@ export function show(q: AgentQuestion): void {
   const dismiss = document.createElement('button');
   dismiss.className = 'q-dismiss';
   dismiss.title = 'Hide (the agent keeps waiting)';
-  dismiss.textContent = '×';
+  dismiss.innerHTML = icon('close', { size: 16 });
+  dismiss.setAttribute('aria-label', 'Hide');
   dismiss.onclick = () => teardown();
 
   root.append(dismiss, head, body, actions);
