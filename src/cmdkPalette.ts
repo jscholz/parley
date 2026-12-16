@@ -144,8 +144,10 @@ export function init(opts: {
 }
 
 /** Open the modal. Builds the DOM lazily on first call so boot doesn't
- *  pay the cost up-front. Subsequent opens reuse the same <dialog>. */
-export function open() {
+ *  pay the cost up-front. Subsequent opens reuse the same <dialog>.
+ *  `initialQuery` is a character typed into the drawer's search field,
+ *  carried into the palette's input (the field IS the palette, spec B2). */
+export function open(initialQuery = '') {
   ensureDialog();
   if (!dialogEl || !inputEl) return;
   // Already open — re-focus the input so a second cmd+K acts like
@@ -178,7 +180,13 @@ export function open() {
   // input due to DOM order — but explicitly focus + select to be safe
   // across browsers and iOS PWA quirks.
   inputEl.focus();
-  inputEl.select();
+  if (initialQuery) {
+    inputEl.value = initialQuery;
+    inputEl.setSelectionRange(initialQuery.length, initialQuery.length);
+    inputEl.dispatchEvent(new Event('input'));
+  } else {
+    inputEl.select();
+  }
 }
 
 function close() {
@@ -191,10 +199,10 @@ function ensureDialog() {
   dlg.className = 'cmdk-dialog';
   dlg.innerHTML = `
     <div class="cmdk-input-row">
-      <input type="text" class="cmdk-input" placeholder="Search sessions, documents and messages…" spellcheck="false" autocomplete="off" />
+      <input type="text" class="cmdk-input" placeholder="Search chats, documents and messages…" spellcheck="false" autocomplete="off" />
       <div class="cmdk-scopes" role="tablist" aria-label="Search scope">
         <button type="button" class="cmdk-scope on" data-scope="all" role="tab" aria-selected="true">All</button>
-        <button type="button" class="cmdk-scope" data-scope="sessions" role="tab" aria-selected="false">Sessions</button>
+        <button type="button" class="cmdk-scope" data-scope="sessions" role="tab" aria-selected="false">Chats</button>
         <button type="button" class="cmdk-scope" data-scope="artifacts" role="tab" aria-selected="false">Documents</button>
         <button type="button" class="cmdk-scope" data-scope="messages" role="tab" aria-selected="false">Messages</button>
         <span class="cmdk-scope-hint">Tab</span>
@@ -202,7 +210,7 @@ function ensureDialog() {
     </div>
     <div class="cmdk-results">
       <button type="button" class="cmdk-pill" hidden></button>
-      <div class="cmdk-section-title" data-section-title="sessions">Sessions</div>
+      <div class="cmdk-section-title" data-section-title="sessions">Chats</div>
       <ul class="cmdk-list" data-section="sessions"></ul>
       <div class="cmdk-section-title cmdk-artifacts-title" data-section-title="artifacts">Documents <span class="cmdk-status cmdk-artifacts-status"></span></div>
       <ul class="cmdk-list" data-section="artifacts"></ul>

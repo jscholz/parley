@@ -6,7 +6,7 @@
  * (agentFileEditor.ts). Same screen as the native app's Skills, plus the file.
  */
 import { type OpenFile, openAgentFile } from './agentFileEditor.ts';
-import { el, getAdapter, group, note, onShown } from './insightsUi.ts';
+import { el, getAdapter, group, note, onShown, chevronEl } from './insightsUi.ts';
 import { type Skill, groupSkills, searchSkills, sourceLabel } from './skillsModel.ts';
 
 let skills: Skill[] | null = null;
@@ -40,7 +40,7 @@ function renderRows() {
       text.appendChild(title);
       if (skill.description) text.appendChild(el('span', 'ins-row-sub skill-desc', skill.description));
       row.appendChild(text);
-      row.appendChild(el('span', 'ins-row-chevron', '›'));
+      row.appendChild(chevronEl());
       row.onclick = () => show(skill);
       list.appendChild(row);
     }

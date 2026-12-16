@@ -7,6 +7,7 @@
  * source chat.
  */
 
+import { icon } from '../ui/icons.ts';
 import { log } from '../util/log.ts';
 import { approvalPreview } from './approvalText.ts';
 import * as activityStore from './activityStore.ts';
@@ -73,7 +74,7 @@ export function show(args: ShowArgs): void {
           <button type="button" data-iab-action="deny">Deny</button>
         </div>` : ''}
     </div>
-    <button class="iab-dismiss" aria-label="Dismiss">×</button>
+    <button class="iab-dismiss" aria-label="Dismiss">${icon('close', { size: 16 })}</button>
   `;
   bannerEl.classList.add('visible');
 

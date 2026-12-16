@@ -141,13 +141,19 @@ export default async function run({ page, log }) {
   await waitForReady(page);
   await page.evaluate(() => document.getElementById('sb-settings').click());
   await page.waitForFunction(() => document.getElementById('settings').classList.contains('on'), null, { timeout: 3000 });
-  await page.evaluate(() => { for (const g of document.querySelectorAll('#settings .settings-group.folded > .group-label')) g.click(); });
-  await page.waitForFunction(() => !document.querySelector('#settings .settings-group.folded:not(.adv-hidden)'), null, { timeout: 3000 });
+  // Phone settings are nested screens (spec G1): open each control's own
+  // section before measuring it.
   const phone = await page.evaluate(() => {
     const geo = (id) => {
-      const el = document.getElementById(id); const row = el.closest('.row');
+      const el = document.getElementById(id);
+      const g = el.closest('.settings-group');
+      const target = g.dataset.navTarget || g.dataset.section;
+      document.querySelector(`#settings .settings-nav-btn[data-target="${target}"]`)?.click();
+      const row = el.closest('.row');
       const t = row.querySelector('.row-text').getBoundingClientRect(); const e = el.getBoundingClientRect(); const r = row.getBoundingClientRect();
-      return { under: e.top >= t.bottom - 1, right: Math.abs(e.right - r.right) < 1.5 && e.left >= t.right - 1, width: e.width, rowWidth: r.width };
+      const out = { under: e.top >= t.bottom - 1, right: Math.abs(e.right - r.right) < 1.5 && e.left >= t.right - 1, width: e.width, rowWidth: r.width };
+      document.getElementById('settings-back')?.click();
+      return out;
     };
     const inner = document.querySelector('#settings .settings-inner');
     return { slider: geo('set-fontsize'), toggle: geo('set-wake'), overflow: inner.scrollWidth - inner.clientWidth };

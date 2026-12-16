@@ -173,21 +173,38 @@
   body.swipe-active * {
     touch-action: none !important;
   }
-  .sidebar-top { display: flex; flex-direction: column; padding: 10px 8px 6px; gap: 4px; }
+  .sidebar-top { display: flex; flex-direction: column; padding: 8px 8px 4px; gap: 1px; }
   /* Cap-specific .capacitor-app .sidebar-top safe-area rule lives in
    * mobile/ios/App/App/WebViewDelegate.swift (capOverlayScript). */
-  /* Top header row: hamburger left, search right (Gemini-style). When the
-   * sidebar is collapsed (rail), the row collapses to just the hamburger
-   * — see #sidebar.collapsed .sb-search-btn rule below. justify-content
-   * defaults to space-between in expanded mode so the search button hugs
-   * the right edge regardless of sidebar width. */
+  /* Top row (2026-12-16, ChatGPT / Claude / the iPhone drawer): the
+   * Parley mark + wordmark on the left, the collapse toggle on the right.
+   * Collapsed rail: the toggle shows the mark alone and turns into the
+   * expand glyph on hover / keyboard focus. */
   .sidebar-top-row {
     display: flex; flex-direction: row; align-items: center;
-    justify-content: space-between; gap: 4px;
+    justify-content: space-between; gap: 4px; min-height: 40px;
   }
-  /* Hide the search button in collapsed rail — only the hamburger needs to
-   * be tappable in the 48px-wide rail. Mirrors how .sb-label hides. */
-  #sidebar.collapsed .sb-search-btn { display: none; }
+  .sb-brand { display: none; align-items: center; gap: 8px; padding-left: 6px; min-width: 0; }
+  #sidebar.expanded .sb-brand { display: flex; }
+  .sb-brand-mark, .sb-toggle-mark { position: relative; flex: none; width: 24px; height: 24px; display: block; }
+  .sb-brand-mark .wm-bars, .sb-toggle-mark .wm-bars {
+    position: absolute; inset: 0; display: block; background-color: var(--primary);
+    mask: url(/assets/icon.svg) center/contain no-repeat;
+    -webkit-mask: url(/assets/icon.svg) center/contain no-repeat;
+  }
+  .sb-brand-name {
+    font: 600 21px/1 ui-serif, 'New York', 'Iowan Old Style', Georgia, 'Times New Roman', serif;
+    color: var(--fg); letter-spacing: -0.01em; white-space: nowrap;
+  }
+  #sb-toggle .sb-toggle-mark { display: none; }
+  #sidebar.collapsed #sb-toggle .sb-toggle-mark { display: block; }
+  #sidebar.collapsed #sb-toggle > svg { display: none; }
+  #sidebar.collapsed #sb-toggle:hover .sb-toggle-mark,
+  #sidebar.collapsed #sb-toggle:focus-visible .sb-toggle-mark { display: none; }
+  #sidebar.collapsed #sb-toggle:hover > svg,
+  #sidebar.collapsed #sb-toggle:focus-visible > svg { display: block; }
+  /* The search row: magnifier · Search · ⌘K, the New chat row's twin. */
+  #sidebar.expanded .sb-search-row .sess-search-kbd { margin-left: auto; }
   .sidebar-content {
     flex: 1; overflow-y: auto; padding: 8px;
     opacity: 0; pointer-events: none; transition: opacity 0.12s ease 0.06s;
@@ -229,14 +246,12 @@
    * Expanded: mark · agent · app · chevron. Collapsed rail: the mark alone,
    * still the menu button. */
   .sb-account { width: 100%; }
+  /* The agent's initial in a soft disc (the Parley mark heads the sidebar). */
   .sb-account-mark {
-    position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%;
-    background: var(--primary-soft);
-  }
-  .sb-account-mark .wm-bars {
-    position: absolute; inset: 4px; display: block; background-color: var(--primary);
-    mask: url(/assets/icon.svg) center/contain no-repeat;
-    -webkit-mask: url(/assets/icon.svg) center/contain no-repeat;
+    position: relative; flex: none; width: 28px; height: 28px; border-radius: 50%;
+    background: var(--surface-2); color: var(--fg);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 600; line-height: 1;
   }
   #sidebar.expanded .sb-account-text {
     display: flex; align-items: baseline; gap: 6px; flex: 1; min-width: 0;
@@ -476,7 +491,7 @@
   }
   .transcript-menu-item:hover { background: color-mix(in srgb, var(--primary) 12%, transparent); }
   .transcript-menu-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 340px; }
-  .transcript-menu-meta { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
+  .transcript-menu-meta { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
   @media (max-width: 699px) {
     /* Phone: the Transcript control is the icon alone — the title needs the room. */
     .header .transcript-ctl-label { display: none; }
@@ -707,10 +722,12 @@
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
     overflow: hidden;
   }
+  /* "2h · 230 turns · 3.9k tool calls" — the iPhone's meta line (spec B3). */
   .sessions-list .sess-meta {
     font-size: 11px; color: var(--muted); margin-top: 4px;
-    display: flex; gap: 10px;
+    display: flex; align-items: center; gap: 6px; min-width: 0;
   }
+  .sessions-list .sess-meta-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 100%; }
   /* WhatsApp-style unsent-draft snippet — replaces the count label on
      rows holding a draft. Accent + italic reads as "yours, unsent";
      ellipsis keeps the single-line row height stable. */
@@ -744,12 +761,25 @@
   }
   .sessions-list .sess-row { display: flex; align-items: flex-start; gap: 4px; }
   .sessions-list .sess-body { flex: 1; min-width: 0; }
+  /* ⋯ on every row (spec B1): the shared ellipsis glyph, never a text ⋮.
+   * The box grows to 44 px on touch (H2) by padding, not by the glyph. */
   .sess-menu-btn {
-    background: transparent; border: none; color: var(--muted); font-size: 18px;
-    cursor: pointer; padding: 2px 6px; border-radius: 4px; line-height: 1;
+    background: transparent; border: none; color: var(--muted);
+    cursor: pointer; padding: 0; border-radius: var(--radius-md); line-height: 0;
+    width: 30px; height: 30px; margin: -4px -4px 0 0;
+    display: inline-flex; align-items: center; justify-content: center;
     align-self: flex-start; flex-shrink: 0;
   }
+  .sess-menu-btn svg { width: 18px; height: 18px; }
   .sess-menu-btn:hover { background: var(--surface-2); color: var(--fg); }
+  @media (pointer: coarse) {
+    .sess-menu-btn { width: 44px; height: 44px; margin: -10px -10px -6px 0; }
+  }
+  /* A pinned row's mark (an indicator, not a button — Pin/Unpin is in ⋯). */
+  .sess-pin-mark {
+    display: inline-flex; vertical-align: -1px; margin-right: 5px; color: var(--primary);
+  }
+  .sess-pin-mark svg { width: 13px; height: 13px; }
   .sess-menu {
     position: absolute; right: 10px; margin-top: -2px; z-index: 60;
     background: var(--surface); border: 1px solid var(--border-strong);
@@ -780,8 +810,8 @@
    * nobody can see, where against the old boxed rows' #0a0a0a it had
    * real contrast (field nit 2026-08-25, same-day regression from the
    * de-boxing). Sits below hover (6%) and active (10%) so states still
-   * stack visibly on top. The clickable pin icon on the right
-   * (.sess-pin-btn) stays the per-row pinned-state indicator.
+   * stack visibly on top. The small pin mark before the title
+   * (.sess-pin-mark) is the per-row pinned-state indicator.
    * `cursor: grab` + suppressed text-selection signal that the row is
    * draggable; order is user-controlled via drag-reorder. */
   .sessions-list li.sess-pinned {
@@ -833,93 +863,18 @@
   .sessions-list li.sess-drag-chosen { cursor: grabbing; }
   .sessions-list li.sess-drag-source { cursor: grabbing; }
 
-  /* Clickable pin icon — mirrors the per-message .pin-btn. Faint, fades
-   * in on row hover for unpinned rows so it's discoverable without
-   * cluttering every row; always visible + accent-coloured when pinned.
-   * Two SVGs in DOM (outline + filled); CSS swaps which shows via the
-   * .pinned class. */
-  .sess-pin-btn {
-    background: transparent; border: none; color: var(--muted);
-    cursor: pointer; padding: 2px 4px; border-radius: 4px; line-height: 1;
-    align-self: flex-start; flex-shrink: 0;
-    opacity: 0; transition: opacity 0.15s ease, color 0.15s ease;
-    display: flex; align-items: center; justify-content: center;
-  }
-  .sess-pin-btn svg { width: 15px; height: 15px; }
-  .sessions-list li:hover .sess-pin-btn { opacity: 0.55; }
-  .sess-pin-btn:hover { opacity: 0.95 !important; color: var(--primary); }
-  /* Touch devices (field 2026-08-04, CAP/iOS): WebKit's tap-to-hover
-   * heuristic withholds the CLICK when the first tap's simulated hover
-   * makes hidden content appear — the opacity:0 → 0.55 reveal above made
-   * every UNPINNED row a deterministic two-tap switch (first tap = hover,
-   * row highlights, pin icon fades in; second tap = click), while PINNED
-   * rows (icon already visible, hover delta only 1 → 0.55, i.e. nonzero →
-   * nonzero) switched in one tap. Keep the icon faintly visible on
-   * hoverless devices so no content APPEARS on tap-hover and the first
-   * tap is a click everywhere — same treatment as .msg-caret below. */
-  @media (hover: none) {
-    .sess-pin-btn { opacity: 0.35; }
-  }
-  .sess-pin-btn.pinned { opacity: 1; color: var(--primary); }
-  .sess-pin-btn .pin-filled { display: none; }
-  .sess-pin-btn.pinned .pin-outline { display: none; }
-  .sess-pin-btn.pinned .pin-filled { display: inline-block; }
   /* Hairline between the pinned region and the recency list. */
-  /* ── Sessions section header (full-width filter input row) ──
-   * The "Sessions" label was dropped per the Gemini-style redesign;
-   * the magnifier moved to the sidebar-top header (#sb-search). The
-   * filter is now the dominant interaction in this row — block layout
-   * so the input fills the full sidebar width. */
-  .sb-sessions-header {
-    display: block;
-    margin: 6px 0 8px;
+  /* ── The drawer's search field (spec B2, 2026-12-16) ──
+   * One search, as on the iPhone: "Search chats and messages", a filled
+   * capsule that IS the ⌘K palette (a button: click / Enter / a typed
+   * character opens the palette). */
+  .sb-sessions-header { display: none; }   /* anchor for the lens row only */
+  .sess-search-kbd {
+    flex: none; font: inherit; font-size: 11px; color: var(--muted);
+    padding: 1px 6px; border-radius: 5px; border: 1px solid var(--border);
   }
-
-  /* ── Full-width session filter (lives inside .sb-sessions-header) ──
-   * Visually differentiated from the session-row "content" below:
-   * --surface-2 fill + --border-strong border so it reads as a control,
-   * not a free-floating text field. Focus brightens to --primary. */
-  .sb-sessions-header {
-    position: relative;
-    /* Input + meetings toggle share ONE row (field 2026-07-09: the
-       toggle wrapped to its own line on iOS when the input was
-       width:100%). Clear-X stays absolutely positioned. */
-    display: flex; align-items: center; gap: 6px;
-  }
-  .sess-filter {
-    display: block;
-    flex: 1;
-    min-width: 0;
-    box-sizing: border-box;
-    padding: 6px 28px 6px 10px;  /* room on right for the inline clear-X */
-    background: var(--surface-2);
-    color: var(--fg);
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    font: inherit; font-size: 13px;
-    line-height: 1.3;
-    outline: none;
-  }
-  .sess-filter::placeholder { color: var(--muted); }
-  .sess-filter:focus { border-color: var(--primary); background: var(--surface); }
-  /* Inline clear-X button: only visible when the filter has content.
-     Overlays the right edge of the input. */
-  .sess-filter-clear {
-    /* right offset clears the inline meetings toggle (23px) + the
-       flex gap (6px), landing 6px inside the input's right edge. */
-    position: absolute; top: 50%; right: 35px; transform: translateY(-50%);
-    width: 22px; height: 22px; padding: 3px;
-    background: transparent; border: none; border-radius: 4px;
-    color: var(--muted); cursor: pointer;
-    display: inline-flex; align-items: center; justify-content: center;
-  }
-  .sess-filter-clear:hover { color: var(--fg); background: var(--surface); }
-  .sess-filter-clear svg { width: 14px; height: 14px; }
-  .sess-filter-clear[hidden] { display: none; }
-  /* Hide the input when the sidebar is collapsed (mirrors .sessions-list
-     hide rule above) so the rail stays clean. */
-  #sidebar.collapsed .sess-filter { display: none; }
-  #sidebar.collapsed .sess-filter-clear { display: none; }
+  .sess-search-kbd:empty { display: none; }
+  @media (max-width: 699px) { .sess-search-kbd { display: none !important; } }
   #sidebar.collapsed .sb-sessions-header { display: none; }
 
   /* ── Cmd+K palette ── */
@@ -1404,7 +1359,7 @@
   .fake-lock.dim { filter: brightness(0.08); }
   .fake-lock-status {
     display: flex; flex-direction: column; align-items: center; gap: 12px;
-    font-family: var(--font-mono);
+    font-family: var(--font-sans, inherit); font-variant-numeric: tabular-nums;
   }
   .fake-lock-time {
     font-size: 64px; font-weight: 300; letter-spacing: -0.02em;
@@ -1438,8 +1393,8 @@
   .fake-lock-thumb.dragging { transition: none; }
   .fake-lock-hint {
     position: absolute; left: 60px; right: 20px;
-    font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.15em;
-    text-transform: uppercase; color: rgba(255,255,255,0.45);
+    font-family: var(--font-sans, inherit); font-size: 13px; letter-spacing: 0;
+    color: rgba(255,255,255,0.45);
     text-align: center; pointer-events: none;
   }
 
@@ -1553,6 +1508,9 @@
      * groups that share a nav button (Voice) are told apart by their
      * headings. */
     #settings .settings-shell .settings-group + .settings-group .group-label { padding-top: var(--space-6); }
+  }
+  @media (min-width: 700px) {
+    #settings .settings-back, #settings .settings-nav-chev { display: none; }
   }
   #settings .settings-nav-btn {
     display: flex; align-items: center; gap: var(--space-3);
@@ -1842,36 +1800,58 @@
     /* Keep the X upper-right; nudge closer to the corner since the
      * drag handle occupies the visual top-center. */
     #settings .info-close { top: 6px; right: 6px; }
-    /* No nav column: its buttons and dividers go, search stays on top of
-     * the stack and Advanced mode becomes the footer row. All groups are
-     * visible (override the desktop [hidden]). */
+    /* ── The iPhone's settings (spec G1, 2026-12-16) ──
+     * Root screen = the nav: search, then one icon row per section (same
+     * names and order as the desktop nav, groups split by a gap), then
+     * Advanced mode. A row opens the section as a nested screen
+     * (#settings.settings-drilled, settings.ts setDrilled): the title bar
+     * names it and gains a back button; only that section's groups show.
+     * A search on the root shows its hits across sections instead. */
     #settings .settings-shell { display: flex; flex-direction: column; }
-    #settings .settings-nav { display: contents; }
-    #settings .settings-nav .settings-nav-btn,
+    /* One sheet height for the list and every nested screen, so a tap
+       into a section does not make the sheet jump. */
+    #settings .settings-inner { min-height: 80vh; }
+    #settings .settings-nav { display: flex; flex-direction: column; gap: 0; padding-bottom: var(--space-3); }
+    #settings .settings-search { order: -1; margin: var(--space-3) 0 var(--space-2); }
+    #settings .settings-nav .settings-nav-btn {
+      min-height: 48px; padding: 0 2px; gap: 14px; border-radius: 0;
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: var(--content-size); -webkit-tap-highlight-color: transparent;
+    }
+    #settings .settings-nav .settings-nav-btn svg { width: 22px; height: 22px; color: var(--fg); }
+    #settings .settings-nav .settings-nav-btn.active { background: transparent; font-weight: 400; }
+    #settings .settings-nav .settings-nav-btn:hover { background: transparent; }
+    #settings .settings-nav .settings-nav-btn:active { background: var(--surface-subtle-2); }
+    #settings .settings-nav-chev { display: inline-flex; margin-left: auto; color: var(--muted); }
+    #settings .settings-nav .settings-nav-btn .settings-nav-chev svg { width: 16px; height: 16px; color: var(--muted); }
     #settings .settings-nav .settings-nav-div,
-    #settings .settings-nav .settings-nav-sep { display: none; }
-    #settings .settings-search { order: -1; margin: var(--space-3) 0 0; }
-    #settings .settings-shell .settings-group[hidden] { display: block !important; }
-    #settings .settings-shell .settings-group { border-bottom: 1px solid var(--border); }
-    /* Foldable sections (field 2026-10-12: "massive and tough to
-     * browse"). The section label is the toggle; folded = label only.
-     * Fold state persists per section (settings.ts). */
+    #settings .settings-nav .settings-nav-sep { height: var(--space-4); margin: 0; background: none; }
+    /* Root: the list only (a search shows its hits under the field). */
+    #settings:not(.settings-drilled):not(.searching) .settings-content { display: none; }
+    #settings.searching:not(.settings-drilled) .settings-nav .settings-nav-btn,
+    #settings.searching:not(.settings-drilled) .settings-nav .settings-nav-div,
+    #settings.searching:not(.settings-drilled) .settings-nav .settings-nav-sep,
+    #settings.searching:not(.settings-drilled) .settings-advanced { display: none; }
+    /* Nested screen: the section's groups, nothing of the list. */
+    #settings.settings-drilled .settings-nav { display: none; }
+    #settings.settings-drilled .settings-content { padding-top: var(--space-2); }
     #settings .settings-group > .group-label {
-      cursor: pointer; display: flex; align-items: center; gap: 8px;
-      padding: 14px 0; min-height: 48px; box-sizing: border-box;
-      font-size: var(--content-size);
-      -webkit-tap-highlight-color: transparent;
+      padding: var(--space-4) 0 var(--space-1); font-size: calc(var(--content-size) - 2px);
+      font-weight: 600; color: var(--muted);
     }
-    #settings .settings-group > .group-label::after {
-      content: ''; margin-left: auto; width: 7px; height: 7px;
-      border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
-      transform: rotate(45deg); transition: transform 0.15s ease;
-      margin-right: 4px; color: var(--muted);
+    #settings .settings-group > .group-label.dup-title { display: none; }
+    #settings .settings-group:not([hidden]) + .settings-group:not([hidden]) { margin-top: var(--space-2); }
+    #settings.searching .settings-group > .group-label { display: block; }
+    #settings .settings-group { padding-bottom: var(--space-3); }
+    /* Title bar: back on the left of a nested screen. */
+    #settings .settings-back {
+      position: absolute; top: 6px; left: 4px; z-index: 10;
+      width: 44px; height: 44px; border: none; border-radius: 50%;
+      background: transparent; color: var(--fg); cursor: pointer;
+      display: flex; align-items: center; justify-content: center; touch-action: manipulation;
     }
-    #settings .settings-group.folded > .group-label::after { transform: rotate(-45deg); }
-    /* Search unfolds whatever it finds. */
-    #settings:not(.searching) .settings-group.folded > :not(.group-label) { display: none !important; }
-    #settings .settings-group:not(.folded) { padding-bottom: var(--space-3); }
+    #settings .settings-back[hidden] { display: none; }
+    #settings.settings-drilled .settings-header .settings-title { text-align: center; padding: 0 48px; }
     /* Rows: a small control (toggle, short select, button) stays at the
      * right edge; a wide one (slider, text, a value line) stacks under
      * its label at full width. */
@@ -2142,7 +2122,7 @@
   .line.failed .send-failed-row button {
     border: 1px solid var(--danger); background: transparent; color: var(--danger);
     border-radius: 4px; padding: 2px 8px; cursor: pointer;
-    font-family: var(--font-mono); font-size: 11px;
+    font-family: var(--font-sans, inherit); font-size: 11px;
   }
   .line.failed .send-failed-row button:hover {
     background: color-mix(in srgb, var(--danger) 10%, transparent);
@@ -2184,9 +2164,17 @@
      (pre, tables, cards) keeps its own overflow-x: auto — that's a
      per-element concern, not a chat-wide one. */
   .line .text { overflow-wrap: anywhere; }
+  /* Speaker labels (system / notification / meeting-speaker lines):
+   * proportional, sentence case — no monospace caps in the chrome (spec
+   * H3, 2026-12-16). Agent replies carry NO visible label (the iPhone and
+   * Claude show none): it stays in the DOM for screen readers only. */
   .line .speaker {
-    font-weight: 600; font-size: 11.5px; letter-spacing: 0.06em;
-    text-transform: uppercase; font-family: var(--font-mono);
+    font-weight: 600; font-size: 12px; letter-spacing: 0;
+    text-transform: none; font-family: var(--font-sans, inherit);
+  }
+  .line.agent > .speaker {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
   }
   .line .text { color: var(--fg); display: block; margin-top: 2px; font-size: var(--content-size); line-height: var(--msg-line); }
   /* (Serif conversation font tried + rejected 2026-08-11 — read too
@@ -2218,7 +2206,7 @@
     display: none; margin-top: 4px; padding: 6px 12px;
     background: transparent; color: currentColor;
     border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-    border-radius: 4px; font-size: 12px; font-family: var(--font-mono);
+    border-radius: 4px; font-size: 12px; font-family: var(--font-sans, inherit);
     cursor: pointer; opacity: 0.85;
     /* iOS Safari: without `touch-action: manipulation` taps near the
        selectable .text content can be hijacked as text-selection
@@ -2685,12 +2673,27 @@
     border-left: 1px solid var(--border);
     background: var(--surface);
   }
+  /* One rail look (2026-12-16, his note on the mixed styles): the view
+     tabs and the document tabs share the icon colour (muted at rest, fg
+     on hover / selected) and the one selected fill, the neutral wash the
+     doc tabs and the left drawer's selected row use. */
   .right-drawer-rail-btn { position: relative; }
   .right-drawer-rail-btn.active,
   .right-drawer-rail-btn[aria-selected="true"] {
-    color: var(--primary);
-    background: color-mix(in srgb, var(--primary) 12%, transparent);
+    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 10%, transparent);
   }
+  @media (min-width: 700px) {
+    .right-drawer-rail-btn { width: 36px; height: 36px; min-height: 36px; padding: 0; justify-content: center; border-radius: 8px; }
+    .right-drawer-rail-btn > svg { width: 20px; height: 20px; color: var(--muted); }
+    .right-drawer-rail-btn:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+    .right-drawer-rail-btn:hover > svg,
+    .right-drawer-rail-btn.active > svg,
+    .right-drawer-rail-btn[aria-selected="true"] > svg { color: var(--fg); }
+  }
+  /* Desktop: the rail IS the shelf's entry point; the header shelf button
+     is for phone widths, where there is no rail. */
+  @media (min-width: 700px) { #btn-right-drawer { display: none; } }
   /* ── Rail doc tabs (2026-08-26) ──────────────────────────────────────
    * Browser-style tabs for the open documents, below the three view
    * toggles. Hairline + a gently tinted group wrapper mark the boundary
@@ -2734,7 +2737,8 @@
     background: color-mix(in srgb, var(--fg) 10%, transparent);
     color: var(--fg);
   }
-  .doc-rail-tab svg { width: 19px; height: 19px; }
+  .doc-rail-tab svg { width: 20px; height: 20px; }
+  .doc-rail-tab, .doc-rail-more { width: 36px; height: 32px; }
   /* Capture tabs reuse the record glyph (.doc-capture-glyph) — undo its
    * inline-title spacing and scale it to tab size; its red .live rule
    * carries over untouched. */
@@ -2742,7 +2746,7 @@
   .doc-rail-tab .doc-capture-glyph svg { width: 17px; height: 17px; }
   .doc-rail-tab[aria-selected="true"] .doc-capture-glyph:not(.live) svg { color: var(--fg); }
   .doc-rail-more {
-    font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 700 10px/1 var(--font-sans, inherit);
     letter-spacing: 0.02em;
   }
   /* Sortable drag states — same fallback motif as the pinned-session
@@ -3398,11 +3402,11 @@
     flex-direction: column; align-items: center; gap: 4px;
     width: 100%; min-width: 0;
     opacity: 0.9;
-    font: 500 10px/1.2 var(--font-mono);
+    font: 500 10px/1.2 var(--font-sans, inherit); font-variant-numeric: tabular-nums;
     color: var(--muted);
   }
   #pin-drawer .ambient-widget.ambient-in-drawer .ambient-time {
-    font: 600 11px/1.2 var(--font-mono);
+    font: 600 11px/1.2 var(--font-sans, inherit); font-variant-numeric: tabular-nums;
     color: var(--fg);
     letter-spacing: 0.02em;
   }
@@ -3433,7 +3437,7 @@
     grid-column: 1;
     display: inline-block;
     text-align: left;
-    font: 600 13px/1.2 var(--font-mono);
+    font: 600 13px/1.2 var(--font-sans, inherit); font-variant-numeric: tabular-nums;
     letter-spacing: 0.02em;
     color: var(--fg);
     margin: 0;
@@ -3442,9 +3446,8 @@
     grid-row: 1;
     grid-column: 2;
     text-align: right;
-    font: 400 10px/1.4 var(--font-mono);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font: 400 11px/1.4 var(--font-sans, inherit);
+    letter-spacing: 0;
     color: var(--muted);
     margin: 0;
     align-self: center;
@@ -3552,7 +3555,7 @@
   }
   .line .line-ts {
     position: absolute; top: 6px; right: 34px;
-    font-family: var(--font-mono); font-size: 10.5px;
+    font-family: var(--font-sans, inherit); font-size: 11px;
     color: var(--muted);
     letter-spacing: 0.04em;
     /* Two rows hanging off the right edge: [delivery mark] [time] on the
@@ -3601,19 +3604,34 @@
   .line .pin-btn,
   .line.agent .play-btn { display: none; }
 
-  /* ── Message footer (2026-11-04) ──
+  /* ── Message footer (2026-11-04; unified with the iPhone 2026-12-16, D1) ──
    * One row at the BOTTOM of every bubble, the way Claude lays it out:
-   * agent — copy · fork · pin · read aloud · ⋯ · time; user — ticks+time ·
-   * copy · rewind · fork. Icons appear on hover (desktop); the time and
-   * ticks stay faint always. Touch: tap the time to reveal the icons.
-   * agent — copy · fork · pin · read aloud · mark unread · time. The old
-   * caret dropdown (#154) is gone. Accidental playback is prevented at the
-   * source (gesture classifier, inert play bar), not by hiding Play. */
+   *   agent — copy · pin · speak · mark unread · ⋯ (fork) · time
+   *   user  — copy · ⋯ (pin, rewind, fork) · ticks · time
+   * Desktop: icons appear on hover (as Claude); the time, ticks and a
+   * pinned message's pin mark stay visible at rest. On a hover device the
+   * agent's time leads the row (order below), so at rest it sits flush
+   * under the reply instead of after five invisible slots (2026-11-05).
+   * Touch: the row is always on, in the iPhone's order. Accidental
+   * playback is prevented at the source (gesture classifier, inert play
+   * bar), not by hiding Play. */
   .line .msg-foot {
     display: flex; align-items: center; gap: 2px; flex-wrap: nowrap;
     margin-top: 6px; min-height: 24px; height: 24px;   /* a footer never changes a row's height (phone reconcile jump, 2026-11-05) */
-    font-family: var(--font-mono); font-size: 10.5px; color: var(--muted);
+    font-family: var(--font-sans, inherit); font-size: 11px; color: var(--muted);
   }
+  @media (hover: hover) {
+    .line:not(.s0) .msg-foot .line-ts,
+    .line:not(.s0) .msg-foot .pin-mark { order: -1; }
+  }
+  /* The at-rest pinned indicator: a small pin beside the time. */
+  /* Its slot is always reserved (hidden until pinned) so pinning never
+     shifts the time or the actions beside it. */
+  .line .msg-foot .pin-mark { display: inline-flex; visibility: hidden; color: var(--primary); align-items: center; flex: none; }
+  .line .msg-foot .pin-mark svg { width: 12px; height: 12px; }
+  .line.pinned .msg-foot .pin-mark { visibility: visible; }
+  .line.s0 .msg-foot .pin-mark { margin-left: 4px; }
+  .line:not(.s0) .msg-foot .pin-mark { margin-right: 6px; }
   .line.s0 .msg-foot { justify-content: flex-end; }
   .line .msg-foot .act {
     position: static; display: inline-flex; align-items: center; justify-content: center;
@@ -3623,9 +3641,12 @@
     z-index: auto;
   }
   .line .msg-foot .act svg { width: 16px; height: 16px; }
-  .line:hover .msg-foot .act, .line.actions-open .msg-foot .act { opacity: 0.8; }
+  .line:hover .msg-foot .act, .line.actions-open .msg-foot .act, .line.menu-open .msg-foot .act { opacity: 0.8; }
+  .line .msg-foot .act:focus-visible { opacity: 1; outline: 2px solid var(--primary); outline-offset: -2px; }
   .line .msg-foot .act:hover { opacity: 1; color: var(--fg); background: var(--surface); }
-  .line .msg-foot .act.pinned, .line.pinned .msg-foot .pin-btn { opacity: 0.9; color: var(--primary); }
+  /* Pinned: the pin button is accent-coloured when revealed; at rest the
+     pin mark by the time says it (no icon left floating in its slot). */
+  .line .msg-foot .pin-btn.pinned { color: var(--primary); }
   .line.agent.tts-active .msg-foot .play-btn, .line.agent.tts-playing .msg-foot .play-btn,
   .line.agent.tts-paused .msg-foot .play-btn { opacity: 1; color: var(--primary); }
   /* The buttons were absolutely placed in the corner; inside the footer
@@ -3634,6 +3655,7 @@
     position: static; display: inline-flex; top: auto; right: auto; left: auto;
   }
   .line .msg-foot .copy-btn svg, .line .msg-foot .play-btn svg { width: 16px; height: 16px; }
+  .line .msg-foot .pin-btn .pin-icon { display: block; }
   /* The stamp: inline in the row, no longer hung in the corner. */
   .line .msg-foot .line-ts {
     position: static; top: auto; right: auto;
@@ -3670,7 +3692,40 @@
        message, so it costs no space inside the bubble. */
     .line .msg-foot .act { opacity: 0.8; }   /* the row is already secondary text; the native row shows it undimmed */
     .line .msg-foot .line-ts { padding: 4px 0; }
+    .line.agent .msg-foot .line-ts, .line:not(.s0) .msg-foot .line-ts { margin: 0 0 0 6px; }
+    .line:not(.s0) .msg-foot .pin-mark { margin: 0 0 0 4px; }
   }
+  /* 44 px touch targets (spec H2): each action is 44 wide on a coarse
+     pointer, and its hit box reaches 44 tall through a transparent
+     ::before — the footer itself stays 24 px so rows never change height. */
+  @media (pointer: coarse) {
+    .line .msg-foot { gap: 0; }
+    /* (.line.agent … beats the play button's own `position: static`; a
+       static button's ::before would hang off the whole line.) */
+    .line .msg-foot .act, .line.agent .msg-foot .act { width: 44px; flex: none; position: relative; z-index: 1; }
+    .line .msg-foot .act::before { content: ''; position: absolute; left: 0; right: 0; top: -10px; bottom: -10px; }
+    /* A content-visibility row paints nothing outside its box: give the
+       user's row (no bottom padding of its own) the 10 px the hit box
+       reaches below the footer, out of its bottom margin — same spacing. */
+    .line.s0 { padding-bottom: 10px; margin-bottom: calc(var(--space-4) - 10px); }
+  }
+  /* The message ⋯ menu (src/messageMenu.ts): portalled to <body>. */
+  .msg-menu {
+    position: fixed; z-index: 400;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 4px; min-width: 180px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+    display: flex; flex-direction: column;
+  }
+  .msg-menu-item {
+    display: flex; align-items: center; gap: 10px;
+    background: none; border: none; color: var(--fg); cursor: pointer;
+    font: inherit; font-size: 14px; text-align: left; white-space: nowrap;
+    padding: 8px 10px; border-radius: 6px; line-height: 1.2;
+  }
+  .msg-menu-item svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+  .msg-menu-item:hover, .msg-menu-item:focus-visible { background: color-mix(in srgb, var(--fg) 8%, transparent); outline: none; }
+  @media (pointer: coarse) { .msg-menu-item { min-height: 44px; } }
 
   /* ── Draft block: unsent voice transcript ──
      Right-aligned to match user bubbles — this is user input, not agent
@@ -3740,7 +3795,7 @@
   .memo-card .memo-card-play svg { width: 14px; height: 14px; }
   .memo-card .memo-card-wave { flex: 1; height: 32px; min-width: 0; }
   .memo-card .memo-card-duration {
-    font-family: var(--font-mono); font-size: 11px; color: var(--muted);
+    font-family: var(--font-sans, inherit); font-variant-numeric: tabular-nums; font-size: 11px; color: var(--muted);
     flex-shrink: 0; min-width: 32px;
   }
   .memo-card .memo-card-status {
@@ -3759,8 +3814,8 @@
   .draft-block .draft-header {
     display: flex; align-items: center; gap: 6px;
     padding: 2px 10px 4px 12px;
-    font: 500 10.5px/1 var(--font-mono); letter-spacing: 0.1em;
-    text-transform: uppercase; color: var(--approval); opacity: 0.7;
+    font: 600 11px/1 var(--font-sans, inherit); letter-spacing: 0;
+    color: var(--approval); opacity: 0.7;
   }
   .draft-block .draft-header span { flex: 1; }
   .draft-block .draft-label-edit { display: none; }
@@ -3967,9 +4022,7 @@
     border-radius: 0 6px 6px 0;
   }
   .line.system.notification .speaker {
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--primary);
     font-style: normal;
   }
@@ -4280,6 +4333,44 @@
     gap: 4px;
     padding: 4px 10px 8px;
   }
+  /* ── One row by default (2026-12-16; ChatGPT, Claude's app, the iPhone) ──
+     Empty or one line: + · text · mic · call/send on a single row
+     (.composer.compact, main.ts syncComposerRows). Two rows — text full
+     width above the button row — once the text wraps or holds a newline,
+     until it is emptied. The action row's two halves join the grid
+     (display: contents), so no element moves in the DOM and every handler
+     keeps its element. Attachments and the dictation preview span the
+     full width above / below; clear / restore sit inline before the
+     buttons instead of overlaying the corner. */
+  .composer.compact {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "attach attach attach attach" "left field edit right" "interim interim interim interim";
+    align-items: center;
+  }
+  .composer.compact > .composer-attachments { grid-area: attach; }
+  .composer.compact > .composer-field { grid-area: field; }
+  .composer.compact > .composer-interim { grid-area: interim; }
+  .composer.compact > .composer-actions { display: contents; }
+  .composer.compact .composer-actions-left { grid-area: left; padding: 4px 0 4px 8px; flex: none; }
+  .composer.compact .composer-actions-right { grid-area: right; padding: 4px 8px 4px 0; }
+  .composer.compact > .composer-edit-corner { grid-area: edit; position: static; align-items: center; }
+  .composer.compact textarea,
+  .composer.compact .composer-quote-view { padding: 11px 6px 11px 4px; }
+  .composer.compact textarea { min-height: 44px; }
+  /* Desktop: the one-row composer keeps its TOP edge where the two-row one
+     has it (the second row grows into the space below), so switching
+     rows never resizes the transcript. It also keeps the caret out of the
+     window's bottom ~50 px: there, in desktop Chrome, a keystroke whose
+     only damage is the text field was not presented for up to seconds
+     after a chat opened whenever the sidebar re-laid-out
+     (long-chat-stays-responsive, 2026-12-16; the headless shell does not
+     show it, full Chrome does). */
+  @media (min-width: 700px) {
+    .composer.compact { margin-bottom: 50px; }
+  }
+  body.has-composer-edit .composer.compact #composer-input,
+  body.has-composer-edit .composer.compact .composer-quote-view { padding-right: 6px; }
   .composer-attachments {
     display: flex; flex-wrap: wrap; gap: 6px;
     padding: 12px 14px 0;
@@ -4621,7 +4712,7 @@
   @media (hover: hover) { .composer .composer-chevron:hover { color: var(--fg); background: var(--surface-subtle-2); } }
   .composer .composer-chevron svg { width: 16px; height: 16px; }
   .composer .composer-chevron[aria-expanded="true"] { color: var(--fg); }
-  @media (pointer: coarse) { .composer .composer-chevron { width: 28px; height: 44px; } }
+  @media (pointer: coarse) { .composer .composer-chevron { width: 44px; height: 44px; } }   /* 44 px touch target (spec H2) */
   .mic-mode-menu .mic-toggle-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
   .mic-mode-menu .mic-toggle-sub { font-size: 12px; color: var(--muted); }
   .mic-mode-menu .mic-toggle-sub:empty { display: none; }
@@ -4921,7 +5012,7 @@
   }
   @keyframes memo-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
   .memo-timer {
-    font-family: var(--font-mono); font-size: 12px; color: var(--muted);
+    font-family: var(--font-sans, inherit); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted);
     min-width: 32px; flex-shrink: 0;
   }
   /* Canvas in flex row. Explicit `flex-basis: 0` + `width: 0` so the
@@ -5220,8 +5311,8 @@
     border: 1px solid var(--border);
     border-radius: 999px; padding: 7px 14px;
     display: flex; align-items: center; gap: 10px;
-    font: 500 13px/1 var(--font-mono); color: var(--muted);
-    letter-spacing: 0.04em; opacity: 0.55;
+    font: 500 13px/1 var(--font-sans, inherit); color: var(--muted); font-variant-numeric: tabular-nums;
+    opacity: 0.55;
     /* No padding transition (2026-11-05): animating it re-laid-out the
        right drawer every frame of the open; the clip reveal hides the
        padding change anyway. */
@@ -5260,13 +5351,13 @@
      expanded-state contract is self-documenting. */
   .ambient-widget.expanded:hover { opacity: 1; }
   .ambient-widget.expanded .amb-clock {
-    font: 500 18px/1.2 var(--font-mono); letter-spacing: 0.04em;
+    font: 500 18px/1.2 var(--font-sans, inherit); letter-spacing: 0;
     color: var(--fg); font-variant-numeric: tabular-nums;
     text-align: center;
   }
   .ambient-widget.expanded .amb-date {
-    font: 400 11px/1.4 var(--font-mono); letter-spacing: 0.1em;
-    text-transform: uppercase; color: var(--muted);
+    font: 400 11px/1.4 var(--font-sans, inherit); letter-spacing: 0;
+    color: var(--muted);
     text-align: center; margin-top: 6px;
   }
   /* Hide threshold tuned to clear the composer's right-side action
@@ -5907,7 +5998,7 @@ body.doc-fullscreen-open { overflow: hidden; }
   color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.recently-deleted-item-meta { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
+.recently-deleted-item-meta { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* Restore — the safe verb: quiet GHOST text button, one tap. Was a
    1px-bordered rounded-rect sitting beside a plain text row, which is
    the exact shape of the "Clear button looks dated" note (pass point 2)
@@ -6497,18 +6588,25 @@ body.doc-fullscreen-open { overflow: hidden; }
 /* Session-row meeting badge + the meetings lens toggle (field
    2026-07-09 #7). Same ring+dot record glyph as everywhere. */
 .sess-meeting-badge { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); }
-.sess-meeting-badge svg { width: 11px; height: 11px; }
-/* Lens chips under the session filter (2026-10-20, WhatsApp-style):
-   All · Meetings · Unread · Drafts. Active chip = sage tint. */
+.sess-meeting-badge svg { width: 12px; height: 12px; }
+/* Lens chips under the search field (2026-10-20, WhatsApp-style):
+   All · Meetings · Unread · Drafts. Active chip = sage tint.
+   ONE row (spec B2, 2026-12-16, as the iPhone): when the drawer is too
+   narrow the row scrolls sideways. The 2026-11-19 objection to a scroller
+   ("shows nothing to say it scrolls") is answered by the fade at the
+   right edge, which only shows while there is more to the right
+   (.sess-lens.more, sessionDrawer.ts); the drawer swipe already yields to
+   a horizontal scroller (drawerSwipe.ts). */
 .sess-lens {
-  display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 8px;
+  display: flex; flex-wrap: nowrap; gap: 6px; padding: 6px 8px 6px;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  overscroll-behavior-x: contain;
 }
-/* Every lens stays visible (field 2026-11-19, phone: the row was wider
-   than the drawer and "Drafts" was cut to "Dra"). Wrapping only happens
-   when the chips do not fit on one line — a desktop drawer keeps one row;
-   the phone drawer (~280px) gets two. A horizontal scroller was the
-   alternative; it needs a hidden gesture inside a swipe-to-close drawer
-   and shows nothing to say it scrolls, which is what read as clipping. */
+.sess-lens::-webkit-scrollbar { display: none; }
+.sess-lens.more {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
 /* The drawer's content keeps a desktop min-width so the open/close slide
    does not re-wrap rows per frame — on a phone that minimum (320px) is
    wider than the drawer itself, so content clipped at its right edge. */
@@ -6984,8 +7082,8 @@ body:not(.settings-advanced) #settings .int-summary-row:has(.hint:empty) { displ
   display: flex; align-items: center; gap: 8px;
   margin: 10px 0 6px;
   color: var(--primary);
-  font: 600 11px/1 var(--font-mono, monospace);
-  letter-spacing: 0.08em; text-transform: uppercase;
+  font: 600 12px/1 var(--font-sans, inherit);
+  letter-spacing: 0;
   pointer-events: none;
 }
 .unread-divider::before,
@@ -7476,3 +7574,11 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   white-space: pre-wrap; margin-top: 6px; padding-left: 10px;
   border-left: 3px solid var(--border-strong); overflow-wrap: anywhere;
 }
+
+/* Text glyphs became the shared SVG ones (spec H2, 2026-12-16: never a
+   text ×, ✕, › or ‹ in the chrome). The svg sits centred in the box the
+   character used to fill. */
+.ins-row-chevron, .ins-back-chevron { display: inline-flex; align-items: center; }
+.ins-back-chevron { margin-top: 0; }
+.kt-chip-x svg, .chip-remove svg, .draft-dismiss svg, .q-dismiss svg,
+.lightbox-close svg, .toast-dismiss svg, .iab-dismiss svg { display: block; margin: auto; }

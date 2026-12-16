@@ -18,6 +18,7 @@
  * about gateway / chat / playFeedback.
  */
 
+import { icon } from './ui/icons.ts';
 import { diag } from './util/log.ts';
 import { getSharedAudioCtx } from './audio/shared/platform.ts';
 
@@ -118,13 +119,14 @@ export function ensureBlock() {
   // (CSS-gated via .draft-block.editing). Uses ⌘ on macOS/iOS, Ctrl elsewhere.
   const sendKey = /(Mac|iPhone|iPad)/i.test(navigator.platform) ? '⌘' : 'Ctrl';
   header.innerHTML = `
-    <span class="draft-label-idle">unsent · click to edit</span>
+    <span class="draft-label-idle">Unsent · click to edit</span>
     <span class="draft-label-edit">${sendKey}+Enter to send · Esc to unfocus</span>
   `;
   const dismissBtn = document.createElement('button');
   dismissBtn.className = 'draft-dismiss';
   dismissBtn.title = 'Dismiss draft';
-  dismissBtn.textContent = '×';
+  dismissBtn.innerHTML = icon('close', { size: 14 });
+  dismissBtn.setAttribute('aria-label', 'Dismiss draft');
   dismissBtn.onclick = dismiss;
   header.appendChild(dismissBtn);
 

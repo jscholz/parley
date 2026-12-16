@@ -100,6 +100,10 @@ export function applyIdentity(): void {
   const appEl = document.getElementById('sb-account-app');
   const head = document.getElementById('sb-menu-head');
   if (name) name.textContent = agent;
+  // The agent's initial, as the iPhone drawer's footer shows it ("J
+  // Jonbot"): the Parley mark itself now heads the sidebar (2026-12-16).
+  const initial = document.getElementById('sb-account-initial');
+  if (initial) initial.textContent = (agent.trim()[0] || 'P').toUpperCase();
   if (appEl) appEl.textContent = app;
   if (opener) opener.title = `${agent} · ${app} — menu`;
   if (head) {

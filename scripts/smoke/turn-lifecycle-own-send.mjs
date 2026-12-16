@@ -49,7 +49,14 @@ export default async function run({ page, log, mock }) {
 
   // Before turn_start: the committed send alone carries the indicator.
   await page.waitForFunction((sel) => document.querySelectorAll(sel).length > 0, INDICATOR, { timeout: 3_000, polling: 50 });
-  log('indicator up before turn_start ✓');
+  // …and it STAYS up through the send's own user_message echo (which
+  // clears the pendingSend ~20 ms in) until turn_start. 2026-12-16: it
+  // used to drop at the echo, so this wait caught a ~17 ms window and
+  // the scenario flaked; the product had dots for 17 ms, then none.
+  await page.waitForTimeout(400);
+  const still = await page.evaluate((sel) => document.querySelectorAll(sel).length, INDICATOR);
+  assert(still > 0, 'the indicator dropped before turn_start (at the user_message echo)');
+  log('indicator up before turn_start, and still up after the echo ✓');
 
   mock.pushEnvelope({ type: 'turn_start', chat_id: CHAT, turn_id: 'turn_s1', user_message_id: umid });
   await page.waitForFunction((id) => document.querySelector(`#transcript .line.s0[data-message-id="${id}"] .turn-ack`)?.dataset.ack === 'processing',

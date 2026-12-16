@@ -3,7 +3,7 @@ import { miniMarkdown } from '../../util/markdown.ts';
 import { listAllPins, clearAllPins, unpinMessage, totalPinCount, type PinnedItem } from '../../pins/store.ts';
 import { formatRelativeTime } from './common.ts';
 import { chatTitleFor } from './chatTitle.ts';
-import { shelfIcon } from '../../ui/shelfIcons.ts';
+import { icon } from '../../ui/icons.ts';
 
 export type PinClickHandler = (chatId: string, msgId: string) => void;
 
@@ -136,12 +136,12 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
   unpinBtn.setAttribute('aria-label', 'Unpin message');
   // Outline pushpin in the accent colour = "pinned; tap to unpin" (one
   // outline glyph set, spec 2026-12-16 — the colour carries the state).
-  unpinBtn.innerHTML = shelfIcon('pin', { size: 16 });
+  unpinBtn.innerHTML = icon('pin', { size: 16 });
   const jumpBtn = document.createElement('button');
   jumpBtn.className = 'pin-item-jump-btn';
   jumpBtn.title = 'Show in chat';
   jumpBtn.setAttribute('aria-label', 'Open in chat');
-  jumpBtn.innerHTML = shelfIcon('chat', { size: 16 });
+  jumpBtn.innerHTML = icon('openInChat', { size: 16 });
   caption.appendChild(captionLeft);
   caption.appendChild(unpinBtn);
   caption.appendChild(jumpBtn);
@@ -172,7 +172,7 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
   collapseBtn.title = 'Collapse';
   collapseBtn.setAttribute('aria-label', 'Collapse pinned message');
   collapseBtn.setAttribute('aria-expanded', 'true');
-  collapseBtn.innerHTML = shelfIcon('chevronUp', { size: 14 });
+  collapseBtn.innerHTML = icon('chevronUp', { size: 14 });
   collapseBar.appendChild(collapseBtn);
 
   const setExpanded = (expanded: boolean) => {
@@ -184,7 +184,7 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
     // caret is a toggle so its label tracks state; the top bar only ever
     // collapses, so its title is fixed at creation.
     expandBtn.title = expanded ? 'Collapse' : 'Expand';
-    expandBtn.innerHTML = shelfIcon(expanded ? 'chevronDown' : 'chevronRight', { size: 14 });
+    expandBtn.innerHTML = icon(expanded ? 'chevronDown' : 'chevronRight', { size: 14 });
     if (expanded) {
       expandedKeys.add(key);
       const latest = fullTextForPin(item);
