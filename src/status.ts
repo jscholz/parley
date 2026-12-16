@@ -1,7 +1,8 @@
 /**
- * @fileoverview Header status indicator. Two surfaces:
+ * @fileoverview Status line + connection banner. Two surfaces:
  *
- *  1. Primary line: human-visible, always shown. Callers use setStatus(msg, kind)
+ *  1. Primary line: an aria-live region, SHOWN as a banner only while the
+ *     connection is lost or an error note is fresh (see syncBanner). Callers use setStatus(msg, kind)
  *     to push a specific label (e.g. "Listening", "Speaking", "Reconnecting…").
  *     setState(state, ctx) is a higher-level helper that maps a known network
  *     state to a consistent text + kind, so multiple call sites stay aligned
@@ -79,12 +80,61 @@ export function setStatus(msg, kind?: 'ok' | 'live' | 'err') {
     statusEl.classList.remove('ok', 'live', 'err');
     if (kind) statusEl.classList.add(kind);
   }
+  // An error note ("Send failed: …", "Start a call or recording first")
+  // shows on the banner for a few seconds even while connected; any
+  // other note only updates the (visually hidden) live region.
+  if (bannerTimer) { clearTimeout(bannerTimer); bannerTimer = null; }
+  transientErr = kind === 'err';
+  if (transientErr) {
+    bannerTimer = setTimeout(() => { bannerTimer = null; transientErr = false; syncBanner(); }, TRANSIENT_ERR_MS);
+  }
+  syncBanner();
 }
+
+// ── Connection banner (spec A2, 2026-12-16) ──────────────────────────
+// The header no longer says "Connected": the status element is a banner
+// that SHOWS only while the connection is lost — the gateway stream is
+// down, or the outbox reports reconnecting / stalled / offline / weak /
+// live-updates-paused — or for a few seconds after an error note. At
+// rest it stays in the DOM, visually hidden, as the aria-live region.
+const TRANSIENT_ERR_MS = 6000;
+let gatewayLost = false;
+let networkLost = false;
+let transientErr = false;
+let bannerTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** True while the banner is showing. */
+export function isBannerShown(): boolean {
+  return gatewayLost || networkLost || transientErr;
+}
+
+function syncBanner(): void {
+  if (!statusEl) return;
+  statusEl.classList.toggle('shown', isBannerShown());
+  try { document.body.classList.toggle('conn-banner-shown', isBannerShown()); } catch { /* non-browser */ }
+}
+
+/** The gateway's live stream went down (true) or came back (false).
+ *  main.ts's backend onStatus is the one caller. */
+export function setConnectionLost(lost: boolean): void {
+  gatewayLost = lost;
+  syncBanner();
+}
+
+const LOST_STATES: ReadonlySet<NetworkState> = new Set<NetworkState>([
+  'notConnected', 'reconnecting', 'degraded', 'weakSignal', 'stalled', 'offline',
+]);
 
 /** Map a network state to its canonical label + visual kind. Used by
  *  main.ts / backend adapters so the same state always renders the same
  *  way — easier to reason about at a glance. */
 export function setState(state: NetworkState, ctx: StateContext = {}) {
+  networkLost = LOST_STATES.has(state);
+  setStateText(state, ctx);
+  syncBanner();
+}
+
+function setStateText(state: NetworkState, ctx: StateContext): void {
   switch (state) {
     case 'notConnected': setStatus('Not connected'); return;
     case 'connecting': setStatus('Connecting…', 'live'); return;

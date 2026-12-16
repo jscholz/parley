@@ -28,7 +28,7 @@
 import { waitForReady, assert } from './lib.mjs';
 
 export const NAME = 'badge-geometry';
-export const DESCRIPTION = 'right-drawer unread badge stays pinned to its toolbar button (not floating at viewport top-right) on mobile';
+export const DESCRIPTION = 'header badges (shelf approvals, drawer-toggle unread) stay pinned to their buttons (not floating at viewport top-right) on mobile';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 export const MOBILE = true;
@@ -39,48 +39,45 @@ export default async function run({ page, log }) {
   // Force the badge visible + measure both rects. We toggle the DOM
   // directly rather than driving the unread-count path because the CSS
   // position rule is what we're pinning, not the count wiring.
-  const geo = await page.evaluate(() => {
-    const btn = document.getElementById('btn-right-drawer');
-    const badge = document.getElementById('right-drawer-count');
-    if (!btn) return { err: 'btn-right-drawer not found' };
-    if (!badge) return { err: 'right-drawer-count not found' };
-    badge.hidden = false;
-    badge.textContent = '2';
-    const b = btn.getBoundingClientRect();
-    const g = badge.getBoundingClientRect();
-    return {
-      btn: { top: b.top, right: b.right, bottom: b.bottom, left: b.left, w: b.width, h: b.height },
-      badge: { top: g.top, right: g.right, bottom: g.bottom, left: g.left, w: g.width, h: g.height },
-    };
-  });
+  // Two header badges since 2026-12-16 (spec A1–A3): approvals on the
+  // shelf (#btn-right-drawer / #right-drawer-count) and chat unread on the
+  // drawer toggle (#sb-toggle-mobile / #chat-unread-count). Both must sit
+  // on their own button's corner.
+  for (const [btnId, badgeId] of [['btn-right-drawer', 'right-drawer-count'], ['sb-toggle-mobile', 'chat-unread-count']]) {
+    const geo = await page.evaluate(([btnId, badgeId]) => {
+      const btn = document.getElementById(btnId);
+      const badge = document.getElementById(badgeId);
+      if (!btn) return { err: `${btnId} not found` };
+      if (!badge) return { err: `${badgeId} not found` };
+      badge.hidden = false;
+      badge.textContent = '2';
+      const b = btn.getBoundingClientRect();
+      const g = badge.getBoundingClientRect();
+      return {
+        btn: { top: b.top, right: b.right, bottom: b.bottom, left: b.left, w: b.width, h: b.height },
+        badge: { top: g.top, right: g.right, bottom: g.bottom, left: g.left, w: g.width, h: g.height },
+      };
+    }, [btnId, badgeId]);
 
-  assert(!geo.err, `setup: ${geo.err}`);
-  log(`button rect: ${JSON.stringify(geo.btn)}`);
-  log(`badge  rect: ${JSON.stringify(geo.badge)}`);
+    assert(!geo.err, `setup: ${geo.err}`);
+    log(`${btnId} rect: ${JSON.stringify(geo.btn)}`);
+    log(`${badgeId} rect: ${JSON.stringify(geo.badge)}`);
+    assert(geo.btn.w > 0 && geo.btn.h > 0,
+      `${btnId} not laid out (rect ${JSON.stringify(geo.btn)}) — is the phone header rendered?`);
+    assert(geo.badge.w > 0 && geo.badge.h > 0,
+      `${badgeId} not laid out (rect ${JSON.stringify(geo.badge)})`);
 
-  // The toolbar button must actually be laid out (mobile-only display:flex).
-  assert(geo.btn.w > 0 && geo.btn.h > 0,
-    `right-drawer button not laid out (rect ${JSON.stringify(geo.btn)}) — is the mobile toolbar rendered?`);
-  assert(geo.badge.w > 0 && geo.badge.h > 0,
-    `badge not laid out (rect ${JSON.stringify(geo.badge)})`);
+    // Anchored to the button's top-right corner: each edge within a few
+    // px of the corner (the escaped regression floated at the viewport top).
+    const TOL = 8;
+    const dRight = Math.abs(geo.badge.right - geo.btn.right);
+    const dTop = Math.abs(geo.badge.top - geo.btn.top);
+    log(`${badgeId}: Δright=${dRight.toFixed(1)}px Δtop=${dTop.toFixed(1)}px (tolerance ${TOL}px)`);
+    assert(dTop <= TOL,
+      `${badgeId} escaped vertically: badge.top=${geo.badge.top.toFixed(1)} vs button.top=${geo.btn.top.toFixed(1)} (Δ${dTop.toFixed(1)}px > ${TOL}px).`);
+    assert(dRight <= TOL,
+      `${badgeId} escaped horizontally: badge.right=${geo.badge.right.toFixed(1)} vs button.right=${geo.btn.right.toFixed(1)} (Δ${dRight.toFixed(1)}px > ${TOL}px).`);
+  }
 
-  // Anchored to the button's top-right corner. The fix's CSS puts the
-  // badge at top:-2px / right:-2px relative to the button, so each edge
-  // sits within a few px of the button's corner. A generous 8px window
-  // absorbs the -2px overhang + sub-pixel rounding while still being far
-  // tighter than the regression (escaped badge.top ≈ -2 vs a button that
-  // sits a full toolbar-height below the viewport top).
-  const TOL = 8;
-  const dRight = Math.abs(geo.badge.right - geo.btn.right);
-  const dTop = Math.abs(geo.badge.top - geo.btn.top);
-  log(`Δright=${dRight.toFixed(1)}px Δtop=${dTop.toFixed(1)}px (tolerance ${TOL}px)`);
-
-  assert(dTop <= TOL,
-    `badge escaped vertically: badge.top=${geo.badge.top.toFixed(1)} vs button.top=${geo.btn.top.toFixed(1)} ` +
-    `(Δ${dTop.toFixed(1)}px > ${TOL}px). On the pre-fix CSS the badge floats to the viewport top.`);
-  assert(dRight <= TOL,
-    `badge escaped horizontally: badge.right=${geo.badge.right.toFixed(1)} vs button.right=${geo.btn.right.toFixed(1)} ` +
-    `(Δ${dRight.toFixed(1)}px > ${TOL}px).`);
-
-  log('PASS: unread badge anchored to its toolbar button.');
+  log('PASS: header badges anchored to their buttons.');
 }

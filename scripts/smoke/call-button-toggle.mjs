@@ -61,7 +61,8 @@ export default async function run({ page, log, fail, url }) {
   log('btn-call present in composer ✓');
 
   // 2. Open the call-menu chevron and check Realtime toggle exists IN
-  //    that menu (not in #mic-mode-menu, which is now the mic-only menu).
+  //    that menu (the one options menu since 2026-12-16 — it also holds
+  //    Live dictation; the mic's own menu is gone).
   await page.evaluate(() => {
     const btn = document.getElementById('btn-call-mode');
     btn?.click();

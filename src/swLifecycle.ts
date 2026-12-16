@@ -109,6 +109,16 @@ function markUpdateAvailable(): void {
   hint.textContent = ' · update ready';
   hint.title = 'Click Refresh to apply';
   el.appendChild(hint);
+  // The version label sits in About since the header lost it (spec A2,
+  // 2026-12-16), so the footer menu's Refresh item says it too — that is
+  // the control that applies the update.
+  const refresh = document.getElementById('btn-refresh');
+  if (refresh && !refresh.querySelector('.sb-menu-update')) {
+    const tag = document.createElement('span');
+    tag.className = 'sb-menu-update';
+    tag.textContent = 'Update ready';
+    refresh.appendChild(tag);
+  }
   diag('refresh: update available — added hint to version label');
 }
 

@@ -81,11 +81,13 @@ export default async function run({ page, log, mock }) {
   assert(/Transcript/.test(btnInfo.text || ''), `button label wrong: ${btnInfo.text}`);
   const placement = await page.evaluate(() => {
     const b = document.getElementById('header-transcript-btn');
-    return { inToolbar: !!b?.closest('.toolbar'), caretHidden: document.getElementById('header-transcript-menu-btn')?.hidden };
+    // The toolbar row is gone (2026-12-16 header unification): the control
+    // is an action in the header's action slot — beside, not inside, the title.
+    return { inSlot: !!b?.closest('#header-actions-slot'), inTitle: !!b?.closest('#header-title'), caretHidden: document.getElementById('header-transcript-menu-btn')?.hidden };
   });
-  assert(placement.inToolbar, 'the Transcript control belongs in the toolbar row, not the title row');
+  assert(placement.inSlot && !placement.inTitle, 'the Transcript control belongs in the header action slot, not in the title');
   assert(placement.caretHidden === false, 'a chat with two meetings must show the ▾ caret');
-  log('Transcript control in the toolbar, newest meeting, caret for the rest ✓');
+  log('Transcript control in the header action slot, newest meeting, caret for the rest ✓');
 
   // 2. click → doc rebuilt from the server and opened in the reader
   await page.click('#header-transcript-btn');
