@@ -171,7 +171,7 @@ function render(): void {
     // 2026-11-07: "tooltipped at Command-0 again"). ⌘0 still opens the
     // list; the hotkeys help says so.
     void prefix;
-    docsBtn.setAttribute('aria-label', 'Artifacts');
+    docsBtn.setAttribute('aria-label', 'Documents');
   }
   const docs = tabOrderDocs();
   const empty = docs.length === 0;

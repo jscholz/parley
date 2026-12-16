@@ -47,7 +47,9 @@ const waitForTitle = (page, title) => page.waitForFunction(
 );
 
 const strip = (page) => page.evaluate(() => ({
-  time: document.querySelector('#doc-drawer-body .doc-player-time')?.textContent || '',
+  // The clock is split since 2026-12-16 (elapsed under the bar's left
+  // end, total under its right); read back as "elapsed / total".
+  time: `${document.querySelector('#doc-drawer-body .doc-player-elapsed')?.textContent || ''} / ${document.querySelector('#doc-drawer-body .doc-player-total')?.textContent || ''}`,
   loaded: document.querySelector('#doc-drawer-body .doc-player-loaded-text')?.textContent || '',
   level: document.querySelector('#doc-drawer-body .doc-player-loaded')?.dataset.level || '',
   state: document.querySelector('#doc-drawer-body .doc-player-strip')?.dataset.state || '',

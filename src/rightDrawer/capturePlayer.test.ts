@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
 import {
-  bufferedSegments, bufferedCoverage, isBuffered, loadedLabel, fmtClock, playbackFailureMessage,
+  bufferedSegments, bufferedCoverage, isBuffered, loadedLabel, fmtClock, playbackFailureMessage, skipTarget,
 } from './capturePlayer.ts';
 
 const ranges = (...pairs: Array<[number, number]>) => ({
@@ -71,4 +71,12 @@ test('playbackFailureMessage: server fine → blame the browser; unreachable →
   assert.equal(playbackFailureMessage({ name: 'MEDIA_ERR_DECODE' }, { status: 206 }), 'This browser couldn\u2019t play the audio (MEDIA_ERR_DECODE).');
   assert.equal(playbackFailureMessage(null, { status: 200 }), 'This browser couldn\u2019t play the audio.');
   assert.equal(playbackFailureMessage({ name: 'AbortError' }, null), 'Couldn\u2019t reach the server to load the audio.');
+});
+
+test('skipTarget: ±15 s clamps to the meeting', () => {
+  assert.equal(skipTarget(30, -15, 100), 15);
+  assert.equal(skipTarget(5, -15, 100), 0);
+  assert.equal(skipTarget(95, 15, 100), 100);
+  assert.equal(skipTarget(0, 15, NaN), 15);       // length unknown: no upper clamp
+  assert.equal(skipTarget(NaN, 15, 100), 15);
 });

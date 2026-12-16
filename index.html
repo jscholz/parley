@@ -148,12 +148,12 @@
      On mobile: rail hidden, drawer overlays full-width when opened
      via the toolbar pin button. Same playbook the left sidebar uses
      on mobile (slide-in overlay, no rail). -->
-<aside id="pin-drawer" class="pin-drawer collapsed" aria-expanded="false" aria-label="Pinned messages">
+<aside id="pin-drawer" class="pin-drawer collapsed" aria-expanded="false" aria-label="Documents, pins and activity">
   <!-- Drag handle on the LEFT edge of the right drawer (mirror of
        the sidebar's right-edge #sidebar-resizer). Hidden via CSS on
        the collapsed rail and on mobile (overlay layout). -->
   <div id="pin-drawer-resizer" role="separator" aria-orientation="vertical"
-       aria-label="Drag to resize pinned messages" tabindex="-1"></div>
+       aria-label="Drag to resize the side panel" tabindex="-1"></div>
 
   <!-- Skeleton mirrors #sidebar exactly: .pin-drawer-top (always
        visible — title + actions + toggle), .pin-drawer-content
@@ -165,25 +165,35 @@
        bottom slots). -->
   <div class="pin-drawer-top">
     <div class="pin-drawer-top-row">
-      <h3 id="right-drawer-title" class="pin-drawer-title">Pinned</h3>
-      <button id="pin-drawer-clear" class="pin-drawer-clear-btn" title="Clear all pinned messages" aria-label="Clear all pinned messages" hidden>
+      <h3 id="right-drawer-title" class="pin-drawer-title">Pins</h3>
+      <button id="pin-drawer-clear" class="pin-drawer-clear-btn" title="Unpin every message" aria-label="Clear all pins" hidden>
         Clear
       </button>
+      <!-- Phone sheet only: an explicit way out (spec 2026-12-16, E3). -->
+      <button id="right-drawer-done" class="right-drawer-done" type="button">Done</button>
     </div>
   </div>
 
-  <div class="right-drawer-rail-buttons" role="tablist" aria-label="Right drawer sections">
-    <button id="btn-activity-drawer-rail" class="sb-icon-btn pin-drawer-toggle right-drawer-rail-btn" type="button" role="tab" aria-selected="false" data-right-panel="activity" title="Activity" aria-label="Activity">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.27 21a2 2 0 0 0 3.46 0"/><path d="M3.26 15.33A2 2 0 0 0 5 18h14a2 2 0 0 0 1.74-2.67C19.7 12.76 18 11.84 18 8a6 6 0 0 0-12 0c0 3.84-1.7 4.76-2.74 7.33"/></svg>
-      <span id="activity-drawer-count-rail" class="pin-count-banner activity-count-banner" hidden>0</span>
+  <div class="right-drawer-rail-buttons" role="tablist" aria-label="Documents, pins and activity">
+    <!-- Shelf tabs, one name and order on every platform (spec
+         2026-12-16, E1): Documents · Pins · Activity. Desktop shows the
+         glyphs as a rail; a phone shows the labels as a segmented control
+         (styles/app.css, max-width 699px). Glyphs: src/ui/shelfIcons.ts
+         (kept inline here so the rail paints before any script). -->
+    <button id="btn-doc-drawer-rail" class="sb-icon-btn pin-drawer-toggle right-drawer-rail-btn" type="button" role="tab" aria-selected="false" data-right-panel="doc" title="Documents" aria-label="Documents">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
+      <span class="right-drawer-tab-label">Documents</span>
+      <span id="doc-drawer-dot-rail" class="doc-drawer-dot" hidden></span>
     </button>
-    <button id="btn-pin-drawer-rail" class="sb-icon-btn pin-drawer-toggle right-drawer-rail-btn" type="button" role="tab" aria-selected="true" data-right-panel="pins" title="Pinned messages" aria-label="Pinned messages">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76V4h6v6.76l3 1.74v2.5H6v-2.5z"/></svg>
+    <button id="btn-pin-drawer-rail" class="sb-icon-btn pin-drawer-toggle right-drawer-rail-btn" type="button" role="tab" aria-selected="true" data-right-panel="pins" title="Pins" aria-label="Pins">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16.5V21"/><path d="M9 4h6"/><path d="M10 4v5.5L7 13v1.5h10V13l-3-3.5V4"/></svg>
+      <span class="right-drawer-tab-label">Pins</span>
       <span id="pin-drawer-count-rail" class="pin-count-banner" hidden>0</span>
     </button>
-    <button id="btn-doc-drawer-rail" class="sb-icon-btn pin-drawer-toggle right-drawer-rail-btn" type="button" role="tab" aria-selected="false" data-right-panel="doc" title="Artifacts" aria-label="Artifacts">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>
-      <span id="doc-drawer-dot-rail" class="doc-drawer-dot" hidden></span>
+    <button id="btn-activity-drawer-rail" class="sb-icon-btn pin-drawer-toggle right-drawer-rail-btn" type="button" role="tab" aria-selected="false" data-right-panel="activity" title="Activity" aria-label="Activity">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg>
+      <span class="right-drawer-tab-label">Activity</span>
+      <span id="activity-drawer-count-rail" class="pin-count-banner activity-count-banner" hidden>0</span>
     </button>
     <!-- Doc tabs (2026-08-26): one tab per OPEN document, browser-tab
          semantics — insertion order, drag-reorderable, ⌘⇧1…9. Hairline
@@ -202,19 +212,19 @@
     <section id="activity-drawer-panel" class="right-drawer-panel" data-panel="activity" hidden>
       <ul id="activity-drawer-list" class="activity-drawer-list"></ul>
       <div id="activity-drawer-empty" class="pin-drawer-empty" hidden>
-        No activity.<br><span class="pin-drawer-hint">Approvals and cron notifications will appear here.</span>
+        No activity.<br><span class="pin-drawer-hint">Approvals and scheduled-job notices appear here.</span>
       </div>
     </section>
     <section id="pin-drawer-panel" class="right-drawer-panel" data-panel="pins">
       <ul id="pin-drawer-list" class="pin-drawer-list"></ul>
       <div id="pin-drawer-empty" class="pin-drawer-empty" hidden>
-        No pinned messages.<br><span class="pin-drawer-hint">Tap the pin icon on any message to add it here.</span>
+        No pins.<br><span class="pin-drawer-hint">Pin any message to keep it here.</span>
       </div>
     </section>
     <section id="doc-drawer-panel" class="right-drawer-panel" data-panel="doc" hidden>
       <div id="doc-drawer-body" class="doc-drawer-body" hidden></div>
       <div id="doc-drawer-empty" class="pin-drawer-empty" hidden>
-        No document.<br><span class="pin-drawer-hint">Ask the agent to display a file — e.g. &ldquo;show me the deck notes&rdquo;.</span>
+        No documents.<br><span class="pin-drawer-hint">Ask the agent to show a file — e.g. &ldquo;show me the deck notes&rdquo;.</span>
       </div>
     </section>
   </div>

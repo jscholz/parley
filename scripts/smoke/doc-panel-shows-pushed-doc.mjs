@@ -65,7 +65,7 @@ export default async function run({ page, log, mock }) {
   log('doc push opened the drawer and rendered markdown');
 
   const title = await page.evaluate(
-    () => document.querySelector('.doc-drawer-title')?.textContent,
+    () => document.querySelector('.doc-drawer-title-text')?.textContent,
   );
   if (title !== 'Deck notes') throw new Error(`doc title mismatch: ${title}`);
 

@@ -23,6 +23,7 @@
 import { currentDoc, selectDoc, tabOrderDocs } from './docStore.ts';
 import { isImageViewerOpen } from '../imageViewer.ts';
 import { log } from '../util/log.ts';
+import { shelfIcon } from '../ui/shelfIcons.ts';
 
 interface Host {
   /** The panel's doc body (`#doc-drawer-body`) the module renders into. */
@@ -76,7 +77,7 @@ export function openDocFullscreen(): boolean {
   close.type = 'button';
   close.title = 'Exit full screen (Esc)';
   close.setAttribute('aria-label', 'Exit full screen');
-  close.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  close.innerHTML = shelfIcon('close', { size: 18 });
   close.onclick = () => closeDocFullscreen();
   bar.append(strip, close);
 
@@ -104,6 +105,7 @@ export function openDocFullscreen(): boolean {
     if (e.key !== 'Escape' || !overlay) return;
     if (isImageViewerOpen()) return;                       // the lightbox is on top
     if (document.querySelector('.sk-confirm-overlay')) return;
+    if (document.querySelector('.doc-drawer-menu:not([hidden])')) return;   // the header's ⋯ menu closes first
     const a = document.activeElement as HTMLElement | null;
     if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return;  // a field owns Escape (title rename)
     e.preventDefault();

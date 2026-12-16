@@ -25,9 +25,10 @@ export const NAME = 'doc-fullscreen-reader';
 export const DESCRIPTION = 'Docs: expand glyph → full-screen reading column; tab strip switches docs without leaving; Esc stacks under the image viewer; glyph and Esc close; last doc closed → exits';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
-// Phone layout too: the panel is already full-width there, but the
-// reading view still drops the rail and chrome; no Escape key on a phone,
-// so the bar's close and the glyph are the way out.
+// Phone variant: since 2026-12-16 full screen is a DESKTOP reading mode
+// (web↔iPhone spec, "Document header") — the phone shelf is already a
+// full-screen sheet, so the reader there offers no expand button. The
+// mobile run asserts exactly that and stops.
 export const MOBILE = 'both';
 
 const CHAT = 'parley:fullscreen-docs';
@@ -59,6 +60,13 @@ export default async function run({ page, log, mock }) {
   mock.pushEnvelope({ type: 'doc_show', chat_id: CHAT, title: 'Alpha notes', content: `# Alpha\n\nALPHA-MARK\n\n${para('Alpha')}`, format: 'markdown', path: '/w/alpha.md', displayed_at: Date.now() - 1000 });
   mock.pushEnvelope({ type: 'doc_show', chat_id: CHAT, title: 'Bravo brief', content: `# Bravo\n\nBRAVO-MARK\n\n${para('Bravo')}`, format: 'markdown', path: '/w/bravo.md', displayed_at: Date.now() });
   await pollUntil(page, () => /BRAVO-MARK/.test(document.getElementById('doc-drawer-body')?.textContent || ''), null, { timeout: 6_000, label: 'the pushed doc never rendered in the reader' });
+
+  if (await page.evaluate(() => innerWidth < 700)) {
+    const shown = await page.evaluate(() => { const b = document.querySelector('#doc-drawer-body .doc-drawer-expand'); return !!b && getComputedStyle(b).display !== 'none'; });
+    assert(!shown, 'phone: the reader must not offer full screen (the sheet is the screen)');
+    log('phone: no full-screen button in the sheet ✓');
+    return;
+  }
 
   // ── F1 — expand ─────────────────────────────────────────────────────
   await page.click('#doc-drawer-body .doc-drawer-expand');

@@ -10,7 +10,7 @@
 //      captureId/path identity.
 //   3. The "Recording started … transcript.md" notification bubble's path
 //      is a #doc: link — clicking it opens the same doc (no twin).
-//   4. ✎ in the reader renames the meeting + chat via PATCH rename_session.
+//   4. ⋯ › Rename in the reader renames the meeting + chat via PATCH rename_session.
 
 import { waitForReady, openSidebar, clickRow, pollUntil, assert } from './lib.mjs';
 
@@ -126,7 +126,9 @@ export default async function run({ page, log, mock }) {
   log('notice path link opens the same doc ✓');
 
   // 4. ✎ renames meeting + chat
-  await page.click('.doc-drawer-rename');
+  // Rename lives in the reader header's ⋯ menu since 2026-12-16.
+  await page.click('#doc-drawer-body .doc-drawer-more');
+  await page.click('#doc-drawer-body .doc-drawer-menu [data-action="rename"]');
   await page.waitForSelector('.doc-drawer-title-input', { timeout: 3_000 });
   await page.fill('.doc-drawer-title-input', 'Riot investor call');
   await page.keyboard.press('Enter');
