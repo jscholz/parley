@@ -265,6 +265,9 @@ export function createDrawer(cfg: DrawerConfig): DrawerHandle | null {
     // close) is not "outside" in any sense the user means (2026-11-03:
     // on a phone the strip collapsed the Docs drawer under the reader).
     if (target?.closest?.('.doc-fullscreen')) return;
+    // A chat row's ⋯ menu is portalled to <body> but belongs to the
+    // sidebar: picking Pin in it must not close the drawer under it.
+    if (target?.closest?.('.sess-menu')) return;
     for (const btnId of cfg.toggleIds || []) {
       if (target?.closest?.(`#${btnId}`)) return;
     }

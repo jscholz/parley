@@ -16,6 +16,11 @@
 // visibility and the first tap is a click everywhere — the same
 // treatment `.msg-caret` already has.
 //
+// 2026-12-16 (spec B1): the row pin BUTTON is gone — Pin/Unpin lives in
+// the ⋯ menu and a pinned row shows a small pin MARK. The guard still
+// applies to every row control left (⋯, the mark), and the ⋯ must be a
+// ≥44 px touch target (spec H2).
+//
 // The WebKit heuristic itself can't run in Chromium, so this smoke pins
 // the STRUCTURAL property: with `(hover: none)` media emulated, no
 // session-row control may be hidden-at-rest (opacity 0 / display none /
@@ -80,12 +85,17 @@ export default async function run({ page, log }) {
   assert(hoverNone,
     'mobile context did not flip (hover: none) — touch emulation broken; smoke cannot assert');
 
-  // Pin B via its row pin icon (dispatch — same viewport-check dodge as
+  // Pin B via its row ⋯ menu (dispatch — same viewport-check dodge as
   // the toggle above) so both pinned and unpinned variants are audited.
   await page.evaluate((cid) => {
-    document.querySelector(`#sessions-list li[data-chat-id="${cid}"] .sess-pin-btn`)
+    document.querySelector(`#sessions-list li[data-chat-id="${cid}"] .sess-menu-btn`)
       ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   }, CHAT_B);
+  await page.waitForSelector('.sess-menu .sess-menu-pin', { timeout: 3_000 });
+  await page.evaluate(() => {
+    document.querySelector('.sess-menu .sess-menu-pin')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
   await page.waitForFunction(
     (cid) => !!document.querySelector(`#sessions-list li[data-chat-id="${cid}"][data-pinned]`),
     CHAT_B, { timeout: 3_000, polling: 50 });
@@ -94,11 +104,14 @@ export default async function run({ page, log }) {
   const audit = await page.evaluate(() => {
     const out = [];
     for (const li of document.querySelectorAll('#sessions-list li[data-chat-id]')) {
-      for (const sel of ['.sess-pin-btn', '.sess-menu-btn']) {
+      for (const sel of ['.sess-pin-mark', '.sess-menu-btn']) {
         const el = li.querySelector(sel);
         if (!el) continue;
         const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
         out.push({
+          w: Math.round(r.width),
+          h: Math.round(r.height),
           chatId: li.dataset.chatId,
           pinned: !!li.dataset.pinned,
           control: sel,
@@ -123,5 +136,9 @@ export default async function run({ page, log }) {
     '. WebKit consumes the first tap as hover when :hover makes hidden content appear — ' +
     'this is the deterministic iOS two-tap-to-switch bug. Touch devices must show these ' +
     'controls faintly at rest (see @media (hover: none) rules in styles/app.css).');
-  log('all session-row controls visible at rest under hover:none — first tap is a click ✓');
+  assert(audit.some((a) => a.control === '.sess-pin-mark' && a.chatId === 'mock-touch-pin-b'),
+    'pinned row B shows no .sess-pin-mark');
+  const small = audit.filter((a) => a.control === '.sess-menu-btn' && (a.w < 44 || a.h < 44));
+  assert(small.length === 0, `row ⋯ under 44 px on touch: ${small.map((a) => `${a.chatId} ${a.w}×${a.h}`).join(', ')}`);
+  log('all session-row controls visible at rest under hover:none — first tap is a click ✓; ⋯ ≥ 44 px ✓');
 }

@@ -48,9 +48,9 @@ const persistedPins = (page) =>
   });
 
 async function rowMenuPin(page, chatId) {
-  // Pin via the row's right-side .sess-pin-btn icon (pin/unpin moved off
-  // the ⋮ menu onto this clickable icon — see sessionDrawer renderRow).
-  await page.click(`#sessions-list li[data-chat-id="${chatId}"] .sess-pin-btn`);
+  // Pin via the row's ⋯ menu — Pin / Unpin leads it (spec B1, 2026-12-16).
+  await page.click(`#sessions-list li[data-chat-id="${chatId}"] .sess-menu-btn`);
+  await page.locator('.sess-menu .sess-menu-pin').first().click();
 }
 
 const rowBox = (page, chatId) =>

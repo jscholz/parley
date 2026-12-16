@@ -1406,12 +1406,19 @@ async function boot() {
     if (!cid) { status.setStatus('No chat to send the approval to', 'err'); return; }
     void sendApprovalAction(cid, action, msgId);
   });
-  // Sidebar-top search button → opens the cmd+K palette. Lives next to
-  // the hamburger as the rightmost icon in .sidebar-top-row (Gemini-style
-  // header). Replaces the old inline magnifier that used to sit beside
-  // the filter input.
+  // The drawer's search field IS the ⌘K palette (spec B2, 2026-12-16, one
+  // search as on the iPhone): a click or Enter opens it, and a character
+  // typed while the field has focus opens it with that character already
+  // in the query.
   const sbSearch = document.getElementById('sb-search');
-  if (sbSearch) sbSearch.onclick = (e) => { e.preventDefault(); cmdkPalette.open(); };
+  if (sbSearch) {
+    sbSearch.onclick = (e) => { e.preventDefault(); cmdkPalette.open(); };
+    sbSearch.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.altKey || e.key === ' ') return;
+      e.preventDefault();
+      cmdkPalette.open(e.key);
+    });
+  }
 
   // Range-slider drag-from-track behavior (iOS thumb hit-test fix).
   // Wires every <input type=range> currently in the DOM. Settings panel
@@ -1620,17 +1627,11 @@ async function boot() {
       }
     }
 
-    // `/`: focus the inline session filter. Skip when an input/textarea
-    // is already focused so it doesn't hijack a literal slash typed into
-    // the composer or the cmd+K palette. (cmdkPalette.init wires its
-    // own cmd+K handler at document level.)
+    // `/`: search — the drawer's field and ⌘K are one palette (spec B2).
+    // Skip when an input/textarea is already focused so it doesn't hijack
+    // a literal slash typed into the composer or the palette.
     if (e.key === '/' && !inText && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      const sidebar = document.getElementById('sidebar');
-      if (sidebar && !sidebar.classList.contains('expanded')) {
-        // Make sure the sidebar is open so the input is visible/clickable.
-        sidebar.classList.add('expanded');
-      }
-      sessionDrawer.focusFilter();
+      cmdkPalette.open();
       e.preventDefault();
       return;
     }
@@ -5016,7 +5017,9 @@ async function boot() {
     }
     {
       const el = document.getElementById('sb-search');
-      if (el) setTooltip(el, `Search  ·  ${formatHotkey('Cmd+K')}`);
+      if (el) setTooltip(el, `Search chats and messages  ·  ${formatHotkey('Cmd+K')}`);
+      const kbd = document.getElementById('sb-search-kbd');
+      if (kbd) kbd.textContent = formatHotkey('Cmd+K');
     }
     {
       const el = document.getElementById('plus-menu-record-meeting');

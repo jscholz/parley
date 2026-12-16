@@ -79,18 +79,15 @@ export default async function run({ page, log }) {
   log('drawer pre-populated: 1 parley + 1 telegram chat ✓');
 
   // 1. Source badge on telegram row but NOT parley row.
-  //    The badge is a <span> inside .sess-meta with the platform name
-  //    as text. Count badge spans (which have inline text-transform).
+  //    The badge is a .sess-source <span> inside .sess-meta naming the
+  //    platform (2026-12-16: proportional "Telegram", no forced caps).
   const badgeInfo = await page.evaluate(({ sk, tg }) => {
     function scan(chatId) {
       const li = document.querySelector(`#sessions-list li[data-chat-id="${chatId}"]`);
       if (!li) return null;
       const meta = li.querySelector('.sess-meta');
       if (!meta) return null;
-      // Badge = span with inline `text-transform:uppercase` (renders ALLCAPS).
-      const spans = Array.from(meta.querySelectorAll('span'));
-      const badges = spans
-        .filter(s => /text-transform\s*:\s*uppercase/i.test(s.getAttribute('style') || ''))
+      const badges = Array.from(meta.querySelectorAll('.sess-source'))
         .map(s => (s.textContent || '').trim().toLowerCase());
       return badges;
     }

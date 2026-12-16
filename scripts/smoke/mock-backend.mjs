@@ -323,6 +323,11 @@ export async function installMockBackend(page) {
         created_at: new Date(c.lastActiveAt).toISOString(),
         first_user_message: firstUserMessage,
         session_ids: c.sessionIds || undefined,
+        // The plugin's turn/tool split (parley_route_conversations.py) —
+        // emitted only when a scenario sets it, so the default rows stay
+        // the older-backend "N messages" shape.
+        ...(typeof c.turnCount === 'number' ? { turn_count: c.turnCount } : {}),
+        ...(typeof c.toolCount === 'number' ? { tool_count: c.toolCount } : {}),
       };
     });
     sessions.sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''));
@@ -2022,6 +2027,8 @@ export async function installMockBackend(page) {
         // Space-joined raw hermes session ids (mirrors the plugin's
         // session_ids metadata) — session-id filter tests set this.
         sessionIds: opts.sessionIds || '',
+        turnCount: opts.turnCount,
+        toolCount: opts.toolCount,
       });
     },
     /** Push a reply envelope as if the agent generated it. The active
