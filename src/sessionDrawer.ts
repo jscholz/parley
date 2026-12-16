@@ -24,9 +24,11 @@ import * as conversations from './conversations.ts';
 import * as sessionCache from './sessionCache.ts';
 import { log, diag } from './util/log.ts';
 import * as status from './status.ts';
-import { parseQuery, applyFilter, applyLens, DRAWER_LENSES, type DrawerLens } from './sessionFilter.ts';
+import { applyLens, DRAWER_LENSES, type DrawerLens } from './sessionFilter.ts';
+import { shortAge, workSummary } from './drawerRowMeta.ts';
+import { icon } from './ui/icons.ts';
 import { meetingCountFor, hasMeetings } from './capture/meetingsIndex.ts';
-import { getFilter as getStoredFilter, putFilter as putStoredFilter, clearFilter as clearStoredFilter } from './util/filterStore.ts';
+import { clearFilter as clearStoredFilter } from './util/filterStore.ts';
 import { deleteSelected as bulkDeleteSelected } from './multiSelect.ts';
 import { markRecentlyDeleted, unmarkRecentlyDeleted, isRecentlyDeleted, recentlyDeletedSize, markPendingRename, unmarkPendingRename, overlayPendingRenames } from './sessionOps.ts';
 import * as badge from './notifications/badge.ts';
@@ -475,10 +477,6 @@ function mergePending(base: any[]): any[] {
   return extras.length ? [...extras, ...base] : base;
 }
 
-/** Current filter input value. Empty = no filter. Persisted to IDB so a
- *  page reload restores the same filter. */
-let currentFilter: string = '';
-
 /** Lens chips under the filter input — All · Meetings · Unread · Drafts
  *  (2026-10-20, his call: "session sorting should be by recency, always";
  *  WhatsApp-style chips instead of hoisting unread rows). Session-local +
@@ -487,26 +485,14 @@ let drawerLens: DrawerLens = 'all';
 /** Unread lens: chats seen unread while the lens is on stay listed after
  *  being read, until the lens changes (else opening one makes it vanish). */
 const unreadLensKeep = new Set<string>();
-function hasDraftFor(id: string): boolean { return !!composerDrafts.getDraft(id).trim(); }
-
-/** Debounce handles for the filter input. Render: 100ms (instant client-side
- *  re-render over the cached list). Persist: 500ms (IDB). Server: 250ms
- *  (round-trip to backend.search('sessions', ...) for authoritative results
- *  when the cached list might not contain a match — adapters without an
- *  index implementation simply return [] and the cached filter is the
- *  only result). */
-let filterRenderTimer: number | null = null;
-let filterPersistTimer: number | null = null;
-let filterServerTimer: number | null = null;
-/** AbortController for the in-flight server filter query. A new keystroke
- *  cancels the previous request so we don't paint stale results over fresh
- *  ones if the older response lands second. */
-let filterServerAbort: AbortController | null = null;
-/** Server-found rows outside the cached window for the CURRENT filter
- *  value, rendered after the client matches. Cleared when the filter
- *  changes (`filterServerExtrasFor` no longer equals `currentFilter`). */
-let filterServerExtras: any[] = [];
-let filterServerExtrasFor = '';
+/** A chat holds a draft ELSEWHERE: the bound chat's draft is the text in
+ *  the composer, so it is neither a "Draft:" row (renderRow) nor counted
+ *  under the Drafts lens. Besides being what the lens means, this keeps
+ *  typing from re-laying-out the sidebar: the count appearing on the first
+ *  keystroke, with the one-row composer's caret in the bottom of the
+ *  window, left Chromium presenting no frame for up to seconds after a
+ *  chat opened (2026-12-16, long-chat-stays-responsive). */
+function hasDraftFor(id: string): boolean { return id !== composerDrafts.boundTo() && !!composerDrafts.getDraft(id).trim(); }
 
 // Switch focus state (optimistic highlight, committed view, generation)
 // is owned by switchController — see that module's header. Reads come
@@ -716,6 +702,13 @@ export function revealActiveRow(opts: { flash?: boolean; force?: boolean } = {})
   return true;
 }
 
+/** `.more` on the lens row while chips are scrolled off its right edge. */
+function syncLensOverflow(): void {
+  const row = document.getElementById('sess-lens');
+  if (!row) return;
+  row.classList.toggle('more', row.scrollLeft + row.clientWidth < row.scrollWidth - 2);
+}
+
 /** Pressed state of the lens chips. */
 function syncLensUi(): void {
   document.querySelectorAll<HTMLButtonElement>('#sess-lens .sess-lens-chip').forEach((b) => {
@@ -731,7 +724,7 @@ function updateLensCounts(rows: any[]): void {
   if (!row) return;
   let unread = 0;
   for (const r of rows) if (r?.id && unreadFor(r.id) > 0) unread++;
-  const drafts = composerDrafts.draftChatIds().length;
+  const drafts = composerDrafts.draftChatIds().filter((id) => hasDraftFor(id)).length;
   const set = (lens: string, n: number) => {
     const el = row.querySelector<HTMLElement>(`.sess-lens-chip[data-lens="${lens}"] .sess-lens-count`);
     if (!el) return;
@@ -741,6 +734,7 @@ function updateLensCounts(rows: any[]): void {
   };
   set('unread', unread);
   set('drafts', drafts);
+  syncLensOverflow();
 }
 
 function renderBucketHeader(label: string): HTMLLIElement {
@@ -753,14 +747,6 @@ function renderBucketHeader(label: string): HTMLLIElement {
   return li;
 }
 
-function fmtRelativeTime(epochSec: number): string {
-  if (!epochSec) return '';
-  const delta = Date.now() / 1000 - epochSec;
-  if (delta < 60) return 'just now';
-  if (delta < 3600) return `${Math.floor(delta / 60)}m ago`;
-  if (delta < 86400) return `${Math.floor(delta / 3600)}h ago`;
-  return `${Math.floor(delta / 86400)}d ago`;
-}
 
 /** Cache-first render: paint from IDB immediately, then background-refresh
  *  from server. The list query on the server is a SQL join across two
@@ -1102,10 +1088,9 @@ async function doRefresh() {
   const listEl = document.getElementById('sessions-list');
   if (!listEl) return;
   if (!backend.capabilities().sessionBrowsing) { listEl.innerHTML = ''; return; }
-  // Make sure the filter input exists above the list. Idempotent — once
-  // mounted it stays put. Also re-syncs `currentFilter` from the live
-  // input value in case the user typed before refresh ever ran.
-  ensureFilterInput();
+  // Make sure the search field + lens chips exist above the list.
+  // Idempotent — once mounted they stay put.
+  ensureDrawerHeader();
   // Priority: optimistic (click in flight) → viewed (what's on screen) →
   // adapter's conversationName (fallback for fresh state / new chats).
   //
@@ -1275,70 +1260,6 @@ export function getTitleForChat(id: string | null | undefined): string | null {
   if (!id) return null;
   const row = cachedSessions.find(s => s.id === id);
   return row?.title || null;
-}
-
-/** Server-authoritative reconcile of the cached list against the current
- *  filter. The instant client-side re-render (applyFilter on cachedSessions)
- *  is the snappy first paint; this is the catch-up that surfaces matches
- *  the cache didn't contain. Pulls up to 200 rows under a filter (vs 50
- *  for the unfiltered top-of-list) so deep-history queries return more
- *  than the most recent slice. Empty filter → no-op (the regular refresh()
- *  path already covers the unfiltered case). */
-async function runServerFilterReconcile(q: string) {
-  // Only abort the in-flight request when there's a CURRENT filter in
-  // play — abort-then-skip on an empty query would still leak the old
-  // controller. Set up a fresh controller per dispatch.
-  if (filterServerAbort) filterServerAbort.abort();
-  if (!q.trim()) {
-    filterServerAbort = null;
-    return;
-  }
-  // Fast path: backend doesn't implement search → the cached client-side
-  // filter is the only result; skip the round trip + leave the in-flight
-  // controller cleared. Cheap synchronous capability check, no module load.
-  if (!backend.hasSearch()) {
-    filterServerAbort = null;
-    return;
-  }
-  const ctl = new AbortController();
-  filterServerAbort = ctl;
-  try {
-    const result = await backend.search(q, 'sessions', { limit: 200, signal: ctl.signal });
-    const sessions = result?.sessions || [];
-    if (ctl.signal.aborted) return;
-    // Race guard: by the time we land, the user may have cleared the
-    // filter or typed something different. Drop stale results — the
-    // current input handler will dispatch its own reconcile.
-    if (q !== currentFilter) return;
-    // ADD, never replace (2026-09-12): the server answer used to
-    // overwrite cachedSessions AND the IDB list cache with the search
-    // result, so the drawer lost its top-50 (and their message counts)
-    // until the next refresh, and rows the client matched on a visible
-    // name vanished when the server ranked differently. Now server-only
-    // rows ride along as an overlay for the life of this filter value.
-    const known = new Set(cachedSessions.map((s: any) => s.id));
-    filterServerExtras = sessions
-      .filter((s: any) => s?.id && !known.has(s.id))
-      .map((s: any) => ({
-        id: s.id,
-        source: s.source || 'parley',
-        title: s.title || '',
-        snippet: s.snippet || '',
-        lastMessageAt: typeof s.lastMessageAt === 'number' ? s.lastMessageAt : 0,
-        messageCount: typeof s.messageCount === 'number' ? s.messageCount : 0,
-        sessionIds: undefined,
-      }));
-    filterServerExtrasFor = q;
-    const listEl = document.getElementById('sessions-list');
-    if (!listEl) return;
-    const active = activeRowId();
-    renderListFiltered(listEl, active);
-  } catch (e: any) {
-    if (e?.name === 'AbortError') return;
-    diag(`sessionDrawer: server filter reconcile failed: ${e?.message || e}`);
-  } finally {
-    if (filterServerAbort === ctl) filterServerAbort = null;
-  }
 }
 
 // ── Local activity overlay (2026-12-05) ─────────────────────────────────
@@ -1530,17 +1451,9 @@ function renderListFiltered(listEl: HTMLElement, activeId: string) {
   // stays visible across session-switch even when cachedSessions gets
   // overwritten by the server fetch.
   const merged = mergePending(base);
-  // Server-only matches for this exact filter value append after the
-  // client matches. They already passed the server's name match, so
-  // they bypass the client text filter (an id-match row's title need
-  // not contain the query).
-  const extras = (currentFilter && filterServerExtrasFor === currentFilter)
-    ? filterServerExtras.filter(e => !merged.some(m => m.id === e.id))
-    : [];
-  const textFiltered = currentFilter
-    ? [...applyFilter(merged, parseQuery(currentFilter)), ...extras]
-    : merged;
-  // Lens chip stacks on top of the text filter.
+  // Text search lives in the ⌘K palette (the drawer's search field opens
+  // it, spec B2 2026-12-16); the list itself is narrowed only by a lens.
+  const textFiltered = merged;
   if (drawerLens === 'unread') for (const s of textFiltered) if (s?.id && unreadFor(s.id) > 0) unreadLensKeep.add(String(s.id));
   const filtered = applyLens(textFiltered, drawerLens, {
     hasRec: hasMeetings,
@@ -1555,11 +1468,6 @@ function renderListFiltered(listEl: HTMLElement, activeId: string) {
     const empty: Record<string, string> = { meetings: 'No sessions with recordings yet.', unread: 'No unread chats.', drafts: 'No drafts.' };
     listEl.innerHTML = `<li class="sess-empty">${empty[drawerLens]}</li>`;
     lastRowsPrint = null;
-    return;
-  }
-  if (filtered.length === 0 && currentFilter && merged.length > 0) {
-    if (deferRebuildDuringTapGesture()) return;
-    listEl.innerHTML = '<li class="sess-empty">No matches.</li>';
     return;
   }
   // Only show the "new conversation" placeholder when the active session
@@ -1752,10 +1660,7 @@ function renderPlaceholderRow(id: string, activeId: string): HTMLLIElement {
   snippet.style.opacity = '0.7';
   const meta = document.createElement('div');
   meta.className = 'sess-meta';
-  meta.innerHTML =
-    `<span>just now</span>` +
-    `<span>not yet started</span>` +
-    `<span style="color:var(--primary)">· current</span>`;
+  meta.textContent = 'now · not yet started';
   body.appendChild(snippet);
   body.appendChild(meta);
   li.appendChild(body);
@@ -1854,40 +1759,36 @@ function renderRow(s: any, activeId: string, pinned = false): HTMLLIElement {
   // No "· current" text — the border highlight from li.active communicates
   // the same thing without adding a 4th meta item that would overflow +
   // wrap the row (changing bubble height when selected).
-  const sourceBadge = s.source && s.source !== 'parley' && s.source !== 'api_server'
-    ? `<span style="text-transform:uppercase;font-size:10px;letter-spacing:0.05em;opacity:0.7">${s.source}</span>`
+  const sourceLabel = s.source && s.source !== 'parley' && s.source !== 'api_server'
+    ? String(s.source).charAt(0).toUpperCase() + String(s.source).slice(1)
     : '';
-  // Prefer the turns/tools split when both fields are present (newer
-  // backends): user-perceived "turns" matches mental model far better
-  // than raw message_count, which inflates by tool-call rows. Fall
-  // back to "N msgs" for older backends that only emit message_count.
-  const tCount = (s as any).turnCount;
-  const toolCount = (s as any).toolCount;
-  const countLabel = (typeof tCount === 'number' && typeof toolCount === 'number')
-    ? (toolCount > 0 ? `${tCount} turns · ${toolCount} tools` : `${tCount} turns`)
-    : `${s.messageCount || 0} msgs`;
+  // The iPhone's meta line (spec B3): "2h · 230 turns · 3.9k tool calls".
+  // turnCount/toolCount come from the plugin's turn_count/tool_count;
+  // older backends send only message_count, which stands in.
+  const age = shortAge(s.lastMessageAt);
+  const work = workSummary(s);
   // Meeting glyph leads the meta row — the record mark identifies the
   // feature everywhere (icon-language rule 2026-07-09); count when a
   // session hosts several meetings.
   const meetingBadge = meetings > 0
     ? `<span class="sess-meeting-badge" title="${meetings} recording${meetings > 1 ? 's' : ''} attached">`
-      + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/></svg>'
+      + icon('recordMeeting', { size: 12 })
       + (meetings > 1 ? `${meetings}` : '') + '</span>'
     : '';
   // WhatsApp-style draft snippet (per-chat drafts, 2026-07-12): a chat
-  // holding an unsent draft shows "Draft: <text>" in place of the count
-  // label so it's findable from the list. Hidden for the BOUND chat —
+  // holding an unsent draft shows "Draft: <text>" in place of the work
+  // summary so it's findable from the list. Hidden for the BOUND chat —
   // its draft is sitting in the composer, the row would just echo it.
   const draftText = composerDrafts.boundTo() !== s.id ? composerDrafts.getDraft(s.id) : '';
-  meta.innerHTML = draftText
-    ? meetingBadge
-      + `<span>${fmtRelativeTime(s.lastMessageAt)}</span>`
-      + `<span class="sess-draft-badge" title="${escapeHtml(draftText.slice(0, 300))}">`
-      + `Draft: ${escapeHtml(draftText.slice(0, 60))}</span>`
-    : meetingBadge
-      + `<span>${fmtRelativeTime(s.lastMessageAt)}</span>`
-      + `<span>${countLabel}</span>`
-      + sourceBadge;
+  const parts = [age, ...(draftText ? [] : [work])].filter(Boolean).map(escapeHtml);
+  // Source names a non-Parley chat (Telegram, Slack, …) at the end.
+  if (sourceLabel && !draftText) parts.push(`<span class="sess-source">${escapeHtml(sourceLabel)}</span>`);
+  meta.innerHTML = meetingBadge
+    + `<span class="sess-meta-text">${parts.join(' · ')}</span>`
+    + (draftText
+      ? `<span class="sess-draft-badge" title="${escapeHtml(draftText.slice(0, 300))}">`
+        + `Draft: ${escapeHtml(draftText.slice(0, 60))}</span>`
+      : '');
 
   body.appendChild(snippet);
   body.appendChild(meta);
@@ -1976,35 +1877,28 @@ function renderRow(s: any, activeId: string, pinned = false): HTMLLIElement {
     toggleSelection(s.id);
   });
 
-  // Pin toggle — a subtle clickable icon on the right of the row (mirrors
-  // the per-message .pin-btn). The icon IS the pinned-state indicator:
-  // faint outline when unpinned, filled + accent when pinned. Clicking
-  // toggles instantly (sessionPins emits a change → synchronous local
-  // repaint, no server round-trip). Two SVGs in DOM; CSS swaps which
-  // shows based on the `.pinned` class.
-  const pinBtn = document.createElement('button');
-  pinBtn.className = 'sess-pin-btn';
-  pinBtn.innerHTML = `
-    <svg class="pin-icon pin-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76V4h6v6.76l3 1.74v2.5H6v-2.5z"/></svg>
-    <svg class="pin-icon pin-filled" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M12 17v5" stroke-linecap="round"/><path d="M9 10.76V4h6v6.76l3 1.74v2.5H6v-2.5z"/></svg>
-  `;
+  // Pinned rows carry a small pin MARK beside the title (spec B1): an
+  // indicator, not a button — Pin/Unpin lives in the ⋯ menu, as on the
+  // iPhone.
   if (pinned) {
-    pinBtn.classList.add('pinned');
-    pinBtn.title = 'Unpin';
-  } else {
-    pinBtn.title = 'Pin to top';
+    const mark = document.createElement('span');
+    mark.className = 'sess-pin-mark';
+    mark.title = 'Pinned';
+    mark.innerHTML = icon('pin', { size: 13 });
+    snippet.insertBefore(mark, snippet.firstChild);
   }
-  pinBtn.onclick = (e) => { e.stopPropagation(); sessionPins.toggle(s.id); };
 
-  // ⋮ menu — rename + delete. Tap opens a small popover; tap outside closes.
+  // ⋯ menu — pin, info, rename, name & voice, mute, delete.
   const menuBtn = document.createElement('button');
+  menuBtn.type = 'button';
   menuBtn.className = 'sess-menu-btn';
   menuBtn.title = 'More';
-  menuBtn.textContent = '⋮';
+  menuBtn.setAttribute('aria-label', 'More');
+  menuBtn.setAttribute('aria-haspopup', 'menu');
+  menuBtn.innerHTML = icon('more', { size: 18 });
   menuBtn.onclick = (e) => { e.stopPropagation(); openMenu(li, s); };
 
   row.appendChild(body);
-  row.appendChild(pinBtn);
   row.appendChild(menuBtn);
   li.appendChild(row);
   return li;
@@ -2016,8 +1910,14 @@ function openMenu(li: HTMLLIElement, s: any) {
   const menu = document.createElement('div');
   menu.className = 'sess-menu';
 
-  // Pin/Unpin lives on the row's .sess-pin-btn icon (right side), not in
-  // this menu — mirrors the per-message pin affordance.
+  menu.setAttribute('role', 'menu');
+  // Pin/Unpin leads the menu (spec B1, as the iPhone's row menu): the row
+  // has no separate pin button any more.
+  const isPinned = sessionPins.isPinned(s.id);
+  const pinItem = document.createElement('button');
+  pinItem.textContent = isPinned ? 'Unpin' : 'Pin';
+  pinItem.className = 'sess-menu-pin';
+  pinItem.onclick = (e) => { e.stopPropagation(); menu.remove(); sessionPins.toggle(s.id); };
 
   const infoBtn = document.createElement('button');
   infoBtn.textContent = 'Info';
@@ -2052,6 +1952,7 @@ function openMenu(li: HTMLLIElement, s: any) {
   deleteBtn.className = 'danger';
   deleteBtn.onclick = (e) => { e.stopPropagation(); menu.remove(); promptDelete(s); };
 
+  menu.appendChild(pinItem);
   menu.appendChild(infoBtn);
   menu.appendChild(renameBtn);
   menu.appendChild(identityBtn);
@@ -2066,7 +1967,7 @@ function openMenu(li: HTMLLIElement, s: any) {
   // scroll bar, the menu is underneath the Refresh/Settings box"). As a
   // child of the row it lived inside the scrolling .sidebar-content,
   // which clips it, and under .sidebar-bottom, which paints over it.
-  // On <body> it clips to nothing; it anchors to the ⋮ button and flips
+  // On <body> it clips to nothing; it anchors to the ⋯ button and flips
   // ABOVE it when there is no room below.
   menu.classList.add('portal');
   const anchor = (li.querySelector('.sess-menu-btn') as HTMLElement | null) ?? li;
@@ -2842,45 +2743,18 @@ async function resume(id: string, origin: NavOrigin, targetMessageId?: string) {
   }
 }
 
-/** Lazy-build the inline filter input above the sessions list, idempotent.
- *  Lives inside #sb-sessions-section so it inherits the existing sidebar
- *  collapse/expand behavior on mobile. Wires the debounced re-render +
- *  IDB-persist on input, and Esc to clear (drops the filter + IDB entry). */
-function ensureFilterInput(): HTMLInputElement | null {
-  let input = document.getElementById('sess-filter-input') as HTMLInputElement | null;
-  if (input) return input;
+/** Lazy-build the lens chips under the drawer's search field, idempotent.
+ *
+ *  ONE search (spec B2, 2026-12-16, as the iPhone): the field above them
+ *  (index.html #sb-search) reads "Search chats and messages" and IS the
+ *  ⌘K palette — main.ts opens the palette on a click, Enter or a typed
+ *  character. The old inline filter (wildcards over the cached list) is
+ *  gone with it; the chips are the only thing that narrows the list. */
+function ensureDrawerHeader(): HTMLElement | null {
+  const existing = document.getElementById('sess-lens');
+  if (existing) return existing;
   const header = document.querySelector('.sb-sessions-header');
   if (!header) return null;
-  input = document.createElement('input');
-  input.id = 'sess-filter-input';
-  input.type = 'text';
-  input.className = 'sess-filter';
-  input.placeholder = 'Filter Sessions';
-  // Wildcard hint moved out of placeholder into the tooltip so the
-  // placeholder reads cleanly. The cmd+K palette button (in the sidebar
-  // top header) covers richer cross-message search.
-  input.title = 'Wildcards: * matches any text. Filter matches against session title, snippet, and id.';
-  input.spellcheck = false;
-  input.autocomplete = 'off';
-  input.setAttribute('aria-label', 'Filter sessions');
-  input.value = currentFilter;
-  // Insert as the only child of the (now full-width) sessions header.
-  header.appendChild(input);
-
-  // Inline clear-X button: tap to clear filter without needing
-  // keyboard/Esc. Mirrors the keydown Escape handler
-  // below — same teardown of value, currentFilter, IDB persistence,
-  // pending timers, then re-render unfiltered. Visible only while the
-  // input has content.
-  const clearBtn = document.createElement('button');
-  clearBtn.type = 'button';
-  clearBtn.id = 'sess-filter-clear';
-  clearBtn.className = 'sess-filter-clear';
-  clearBtn.setAttribute('aria-label', 'Clear filter');
-  clearBtn.title = 'Clear filter';
-  clearBtn.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/></svg>`;
-  clearBtn.hidden = !input.value;
-  header.appendChild(clearBtn);
 
   // Lens chips (2026-10-20, replaces the funnel button + its single
   // "Has recording" option): All · Meetings · Unread · Drafts, single-
@@ -2911,84 +2785,14 @@ function ensureFilterInput(): HTMLInputElement | null {
   }
   header.insertAdjacentElement('afterend', lensRow);
   syncLensUi();
+  // The fade at the right edge says "more to the right" only while there is.
+  lensRow.addEventListener('scroll', syncLensOverflow, { passive: true });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(syncLensOverflow).observe(lensRow);
 
   // Re-render rows when the meetings index refreshes (boot fetch or a
   // capture_changed envelope) so badges + the lens stay live.
   window.addEventListener('parley:meetings-changed', rerenderRows);
-  const updateClearVisibility = () => { clearBtn.hidden = !input!.value; };
-  const clearFilter = () => {
-    input!.value = '';
-    currentFilter = '';
-    if (filterRenderTimer != null) { clearTimeout(filterRenderTimer); filterRenderTimer = null; }
-    if (filterPersistTimer != null) { clearTimeout(filterPersistTimer); filterPersistTimer = null; }
-    if (filterServerTimer != null) { clearTimeout(filterServerTimer); filterServerTimer = null; }
-    clearStoredFilter();
-    const listEl = document.getElementById('sessions-list');
-    if (listEl) {
-      const active = activeRowId();
-      renderListFiltered(listEl, active);
-    }
-    updateClearVisibility();
-  };
-  clearBtn.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    clearFilter();
-    input!.focus();
-  });
-
-  input.addEventListener('input', () => {
-    currentFilter = input!.value;
-    updateClearVisibility();
-    if (filterRenderTimer != null) clearTimeout(filterRenderTimer);
-    if (filterPersistTimer != null) clearTimeout(filterPersistTimer);
-    if (filterServerTimer != null) clearTimeout(filterServerTimer);
-    // 1. Instant client-side re-render over the cached list — keeps
-    //    typing snappy regardless of network latency. parseQuery +
-    //    applyFilter is in-memory string ops; <1ms for 50 rows.
-    filterRenderTimer = setTimeout(() => {
-      filterRenderTimer = null;
-      const listEl = document.getElementById('sessions-list');
-      if (!listEl) return;
-      const active = activeRowId();
-      renderListFiltered(listEl, active);
-    }, 100) as unknown as number;
-    // 2. Debounced server-authoritative reconcile — covers the case
-    //    where the user filters for a term that matches a session NOT
-    //    in the cached top-50 (e.g. an old whatsapp thread). Replaces
-    //    cachedSessions on success so the next render paints from the
-    //    server-truth list. Abort any in-flight earlier query.
-    filterPersistTimer = setTimeout(() => {
-      filterPersistTimer = null;
-      if (currentFilter) putStoredFilter(currentFilter);
-      else clearStoredFilter();
-    }, 500) as unknown as number;
-    filterServerTimer = setTimeout(() => {
-      filterServerTimer = null;
-      runServerFilterReconcile(currentFilter);
-    }, 250) as unknown as number;
-  });
-
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      // Clear value + filter + persistence; re-render unfiltered.
-      input!.value = '';
-      currentFilter = '';
-      if (filterRenderTimer != null) { clearTimeout(filterRenderTimer); filterRenderTimer = null; }
-      if (filterPersistTimer != null) { clearTimeout(filterPersistTimer); filterPersistTimer = null; }
-      clearStoredFilter();
-      const listEl = document.getElementById('sessions-list');
-      if (listEl) {
-        const active = activeRowId();
-        renderListFiltered(listEl, active);
-      }
-      // Drop focus so a follow-up Esc can hit other Esc handlers (close
-      // settings, close info panel) rather than getting eaten here.
-      input!.blur();
-    }
-  });
-  return input;
+  return lensRow;
 }
 
 /** Drag-reorder within the pinned region, powered by SortableJS. Wired
@@ -3044,7 +2848,7 @@ function installPinnedDragReorder(listEl: HTMLElement): void {
         draggable: 'li.sess-pinned',
         // Presses on the action buttons fall through to their handlers
         // instead of starting a drag.
-        filter: '.sess-pin-btn, .sess-menu-btn, .sess-menu',
+        filter: '.sess-menu-btn, .sess-menu',
         preventOnFilter: false,
         // Fallback (a cloned floating element) instead of native HTML5
         // DnD: native has no touch support and an unstyleable drag image.
@@ -3086,15 +2890,6 @@ function installPinnedDragReorder(listEl: HTMLElement): void {
       // Allow a later render to retry the wiring.
       pinnedDragWired = false;
     });
-}
-
-/** Public hook for the global `/` shortcut — focuses the inline filter. */
-export function focusFilter() {
-  const input = ensureFilterInput();
-  if (input) {
-    input.focus();
-    input.select();
-  }
 }
 
 /** Public hook for the "focus session list" hotkey / Esc-from-composer.
@@ -3153,19 +2948,9 @@ export function init(opts: {
   // in main.ts itself.
   headerTitle.init();
   installSelectionKeyboardListener();
-  // Restore persisted filter (don't await — boot order shouldn't block
-  // on IDB; refresh() will pick it up on the next render once resolved).
-  getStoredFilter().then((saved) => {
-    if (!saved) return;
-    currentFilter = saved;
-    const input = ensureFilterInput();
-    if (input) input.value = saved;
-    const listEl = document.getElementById('sessions-list');
-    if (listEl && cachedSessions.length) {
-      const active = activeRowId();
-      renderListFiltered(listEl, active);
-    }
-  });
+  // The inline filter is gone (spec B2): drop a value an older build
+  // persisted, so nothing narrows the list invisibly.
+  clearStoredFilter().catch(() => {});
 }
 
 /** Adapter-driven new-session announcement entry point. Wired in main.ts

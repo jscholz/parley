@@ -11,7 +11,7 @@ import {
 } from '../../notifications/activityStore.ts';
 import { formatRelativeTime } from './common.ts';
 import { chatTitleFor } from './chatTitle.ts';
-import { shelfIcon } from '../../ui/shelfIcons.ts';
+import { icon } from '../../ui/icons.ts';
 
 export type ActivityOpenHandler = (chatId: string, msgId: string | null) => boolean | Promise<boolean | void> | void;
 export type ApprovalActionHandler = (chatId: string, action: 'approve' | 'approve_session' | 'deny', msgId: string | null) => void | Promise<void>;
@@ -152,7 +152,7 @@ function renderActivityItem(item: ActivityItem, opts: {
   dismiss.type = 'button';
   dismiss.title = 'Dismiss';
   dismiss.setAttribute('aria-label', 'Dismiss activity');
-  dismiss.innerHTML = shelfIcon('close', { size: 16 });
+  dismiss.innerHTML = icon('close', { size: 16 });
   dismiss.onclick = (e) => { e.stopPropagation(); dismissActivity(item.id); };
   footer.appendChild(chat);
   footer.appendChild(dismiss);

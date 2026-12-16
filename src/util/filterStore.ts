@@ -1,8 +1,9 @@
 /**
- * @fileoverview Tiny IDB key-value store for the cmdk/filter feature —
- * stores the inline session filter so it survives page reload, and is the
- * obvious place to drop future cmdk-related persisted state (recent
- * searches etc., when those land).
+ * @fileoverview Tiny IDB key-value store for the cmdk/filter feature. It
+ * held the drawer's inline session filter until that filter was retired
+ * (spec B2, 2026-12-16: the drawer field IS the ⌘K palette); the drawer
+ * now only clears a value an older build left behind. Still the obvious
+ * place for future cmdk-related persisted state (recent searches etc.).
  *
  * Namespace: `parley.cmdk` (DB), with key `filter` for the drawer's
  * inline value. Sibling DB to the main chat snapshot store so a malformed

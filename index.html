@@ -24,37 +24,37 @@
      Overlays main content (doesn't reflow) so the chat stays put. -->
 <aside id="sidebar" class="collapsed" aria-expanded="false">
   <div class="sidebar-top">
-    <!-- Top row: hamburger left, search right (Gemini-style header).
-         Search opens the cmd+K palette; same handler as the old inline
-         magnifier next to the filter input. Hidden when sidebar is
-         collapsed (rail shows only hamburger). -->
+    <!-- Top (2026-12-16, as ChatGPT / Claude and the iPhone drawer):
+         row 1 = the Parley mark + wordmark … the collapse toggle;
+         row 2 = New chat; row 3 = Search — ONE search: it opens the ⌘K
+         palette (chats, documents, messages; main.ts). Collapsed rail:
+         the mark alone, which turns into the expand toggle on hover. -->
     <div class="sidebar-top-row">
+      <span class="sb-brand" aria-hidden="true"><span class="sb-brand-mark"><span class="wm-bars"></span></span><span class="sb-brand-name">Parley</span></span>
       <button id="sb-toggle" class="sb-icon-btn" title="Toggle sessions" aria-label="Toggle session sidebar">
-        <!-- Sidebar icon (rectangle + left vertical bar) — matches the
-             canonical "toggle sidebar" affordance in VS Code style UIs.
-             Replaces the prior 3-bar hamburger. -->
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        <span class="sb-toggle-mark" aria-hidden="true"><span class="wm-bars"></span></span>
+        <span data-glyph="drawerToggle" data-glyph-size="22"></span>
         <!-- Chat-unread badge (spec A3) — shown on the collapsed rail only;
              the expanded list shows per-row counts. src/pins/drawer.ts. -->
         <span id="sb-toggle-count" class="header-badge" hidden>0</span>
       </button>
-      <button id="sb-search" class="sb-icon-btn sb-search-btn" title="Search" aria-label="Search sessions">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      </button>
     </div>
     <button id="sb-new-chat" class="sb-icon-btn" title="New chat">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+      <span data-glyph="newChat" data-glyph-size="20"></span>
       <span class="sb-label">New chat</span>
+    </button>
+    <button id="sb-search" class="sb-icon-btn sb-search-row" type="button" aria-label="Search chats and messages" aria-haspopup="dialog">
+      <span data-glyph="search" data-glyph-size="20"></span>
+      <span class="sb-label">Search</span>
+      <kbd class="sb-label sess-search-kbd" id="sb-search-kbd" data-desktop-only></kbd>
     </button>
   </div>
   <div class="sidebar-content">
     <!-- Sessions section only populated when active backend supports browsing. -->
     <div id="sb-sessions-section" style="display:none">
-      <div class="sb-sessions-header">
-        <!-- .sess-filter input is injected here by sessionDrawer.ts.
-             Full-width filter row — the "Sessions" label was removed and
-             the magnifier moved to the sidebar top header. -->
-      </div>
+      <!-- The lens chips (All · Meetings · Unread · Drafts) are built
+           here by sessionDrawer.ts, on one row. -->
+      <div class="sb-sessions-header"></div>
       <ul id="sessions-list" class="sessions-list"></ul>
     </div>
   </div>
@@ -67,7 +67,7 @@
          fires. Wiring: src/sidebarMenu.ts. There is no account system; the
          row names the agent and the app, nothing else. -->
     <button id="sb-account" class="sb-icon-btn sb-account" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="sb-menu" title="Parley menu">
-      <span class="sb-account-mark" aria-hidden="true"><span class="wm-bars"></span></span>
+      <span class="sb-account-mark" id="sb-account-initial" aria-hidden="true"></span>
       <span class="sb-label sb-account-text"><span class="sb-account-name" id="sb-account-name">Agent</span><span class="sb-account-app" id="sb-account-app">Parley</span></span>
       <span class="sb-label sb-account-chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></span>
     </button>
@@ -178,7 +178,7 @@
     <!-- Shelf tabs, one name and order on every platform (spec
          2026-12-16, E1): Documents · Pins · Activity. Desktop shows the
          glyphs as a rail; a phone shows the labels as a segmented control
-         (styles/app.css, max-width 699px). Glyphs: src/ui/shelfIcons.ts
+         (styles/app.css, max-width 699px). Glyphs: src/ui/icons.ts
          (kept inline here so the rail paints before any script). -->
     <button id="btn-doc-drawer-rail" class="sb-icon-btn pin-drawer-toggle right-drawer-rail-btn" type="button" role="tab" aria-selected="false" data-right-panel="doc" title="Documents" aria-label="Documents">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
@@ -242,7 +242,7 @@
 <!-- Info popup (one-time icon + feature guide) -->
 <div id="info-panel" class="info-panel hidden" aria-hidden="true">
   <div class="info-panel-inner">
-    <button class="info-close" id="info-close" title="Close">×</button>
+    <button class="info-close" id="info-close" title="Close" aria-label="Close"><span data-glyph="close" data-glyph-size="18"></span></button>
     <h2>Parley</h2>
     <p class="info-tagline">A voice-first portal to your agent.</p>
     <!-- Build stamp (2026-10-24): which bundle THIS device runs — the one
@@ -258,15 +258,15 @@
     <h3>Controls</h3>
     <ul class="info-icon-list">
       <li>
-        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
         <span><strong>Lock (pocket lock)</strong> — on the call or recording pill: covers the screen while streaming stays live; swipe the slider left-to-right to unlock. Handy for bike / pocket use.</span>
       </li>
       <li>
-        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
         <span><strong>Info</strong> — this panel.</span>
       </li>
       <li>
-        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span><strong>Settings</strong> — model, STT/TTS engine, voice, etc.</span>
       </li>
     </ul>
@@ -274,24 +274,24 @@
     <h3>Composer</h3>
     <ul class="info-icon-list">
       <li>
-        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
         <span><strong>New chat</strong> — clears transcript and starts a fresh session.</span>
       </li>
       <li>
-        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
         <span><strong>+</strong> — Photos &amp; files (and Camera on a phone): attach image(s) up to 5 MB, disabled if the active model doesn't support images. Also <em>Record a meeting</em> in this chat.</span>
       </li>
       <li>
-        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11v-1a8 8 0 0 1 16 0v1"/><rect x="2" y="11" width="5" height="8" rx="1.5"/><rect x="17" y="11" width="5" height="8" rx="1.5"/></svg>
+        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11v-1a8 8 0 0 1 16 0v1"/><rect x="2" y="11" width="5" height="8" rx="1.5"/><rect x="17" y="11" width="5" height="8" rx="1.5"/></svg>
         <span><strong>Live call</strong> — tap the green waveform button (right of the composer) to start a hands-free call with the agent. The chevron beside it holds <em>Live call</em> (streaming vs. turn-based), <em>Live dictation</em> (streaming vs. batch) and <em>Speak replies</em>.</span>
       </li>
       <li>
-        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
         <span><strong>Voice input</strong> — tap the mic to dictate into the composer (or hold for a press-to-talk memo).</span>
       </li>
       <li>
-        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
         <span><strong>Send</strong> — takes the call button's place as soon as anything is ready to send (typed text, memo, transcript, or attachment).</span>
       </li>
     </ul>
@@ -371,7 +371,10 @@
        desktop. -->
   <div class="settings-header">
     <div class="settings-handle" id="settings-handle" aria-hidden="true"></div>
-    <button class="info-close" id="settings-close" title="Close" aria-label="Close">×</button>
+    <button class="info-close" id="settings-close" title="Close" aria-label="Close"><span data-glyph="close" data-glyph-size="18"></span></button>
+    <!-- Phone only (spec G1): a nested section screen's way back to the
+         list. Hidden at desktop width by CSS and by [hidden] at the root. -->
+    <button class="settings-back" id="settings-back" type="button" title="Settings" aria-label="Back to Settings" hidden><span data-glyph="back" data-glyph-size="22"></span></button>
     <h2 class="settings-title" id="settings-title">Settings</h2>
   </div>
   <!--
@@ -974,7 +977,7 @@
     <div id="call-dropped-banner" class="call-dropped-banner" role="alert" hidden>
       <span class="call-dropped-banner-text">Call dropped — network unstable</span>
       <button id="call-dropped-reconnect" class="call-dropped-reconnect" type="button">Reconnect</button>
-      <button id="call-dropped-dismiss" class="call-dropped-dismiss" type="button" aria-label="Dismiss">✕</button>
+      <button id="call-dropped-dismiss" class="call-dropped-dismiss" type="button" aria-label="Dismiss"><span data-glyph="close" data-glyph-size="16"></span></button>
     </div>
     <!-- Meeting-capture pill (src/capture/pill.ts). App-GLOBAL chrome —
          deliberately outside any chat-scoped container so recording
@@ -1011,11 +1014,11 @@
            target here is ≥44px (Apple HIG minimum; the mis-tapped
            originals measured 31×27). -->
       <button id="capture-pill-flag" class="capture-pill-btn" title="Mark this moment" aria-label="Mark this moment">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
       </button>
       <button id="capture-pill-pause" class="capture-pill-btn" title="Pause recording" aria-label="Pause recording">
-        <svg data-icon="pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>
-        <svg data-icon="resume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
+        <svg data-icon="pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>
+        <svg data-icon="resume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" hidden><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
       </button>
       <!-- Pocket lock (moved off the header, spec A3 2026-12-16): lives on
            the live pill because it only does anything while recording or
@@ -1041,7 +1044,7 @@
       </button>
       <button id="call-pill-end" class="call-pill-btn call-pill-end" type="button" title="End the call" aria-label="End the call">End</button>
     </div>
-    <div class="composer">
+    <div class="composer compact">
       <div class="composer-attachments" id="composer-attachments" style="display:none"></div>
       <!-- Clear / restore live in the composer's TOP-RIGHT CORNER, not in
            the action row (his call, 2026-08-31: an x beside the headset
@@ -1055,11 +1058,11 @@
       <div class="composer-edit-corner">
         <button id="composer-clear" class="composer-edit-btn" type="button" hidden
                   aria-label="Clear composer" title="Clear composer">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
           </button>
         <button id="composer-restore" class="composer-edit-btn composer-restore-btn" type="button" hidden
                   aria-label="Restore cleared text" title="Restore cleared text">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10h11a5 5 0 0 1 0 10H8"/><polyline points="7 6 3 10 7 14"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10h11a5 5 0 0 1 0 10H8"/><polyline points="7 6 3 10 7 14"/></svg>
           </button>
       </div>
       <!-- The text box plus two views drawn behind it that make `> ` lines

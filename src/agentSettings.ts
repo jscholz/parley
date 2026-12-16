@@ -18,6 +18,7 @@
  * a sibling agent) without a live SSE channel.
  */
 
+import { icon } from './ui/icons.ts';
 import * as backend from './backend.ts';
 import { settingRow, sliderReadout } from './settings/row.ts';
 
@@ -256,7 +257,7 @@ function renderRow(def: AgentSettingDef): HTMLElement | null {
           x.className = 'kt-chip-x';
           x.type = 'button';
           x.setAttribute('aria-label', `remove ${term}`);
-          x.textContent = '×';
+          x.innerHTML = icon('close', { size: 12 });
           x.onclick = () => {
             const next = (def.value as string[]).filter((t) => t !== term);
             void onSubmit(def, next, chips, renderChips);

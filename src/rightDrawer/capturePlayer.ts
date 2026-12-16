@@ -36,7 +36,7 @@
 import { apiUrl } from '../apiBase.ts';
 import { log } from '../util/log.ts';
 import type { DocState } from './docStore.ts';
-import { shelfIcon } from '../ui/shelfIcons.ts';
+import { icon } from '../ui/icons.ts';
 
 // ── Pure helpers (unit-tested) ─────────────────────────────────────────
 
@@ -267,8 +267,8 @@ export function buildPlayerStrip(doc: DocState): HTMLElement {
   playBtn.className = 'doc-player-play';
   playBtn.type = 'button';
   playBtn.setAttribute('aria-label', 'Play recording');
-  playBtn.innerHTML = shelfIcon('play', { size: 20, extra: 'data-icon="play"' })
-    + shelfIcon('pause', { size: 20, extra: 'data-icon="pause" hidden' });
+  playBtn.innerHTML = icon('mediaPlay', { size: 20, attrs: { 'data-icon': 'play' } })
+    + icon('mediaPause', { size: 20, attrs: { 'data-icon': 'pause', hidden: '' } });
   transport.appendChild(playBtn);
 
   const skipBtn = (dir: -1 | 1): HTMLButtonElement => {
@@ -279,7 +279,7 @@ export function buildPlayerStrip(doc: DocState): HTMLElement {
     const label = dir < 0 ? `Back ${SKIP_SECONDS} seconds` : `Forward ${SKIP_SECONDS} seconds`;
     b.title = label;
     b.setAttribute('aria-label', label);
-    b.innerHTML = shelfIcon(dir < 0 ? 'back15' : 'forward15', { size: 22 });
+    b.innerHTML = icon(dir < 0 ? 'back15' : 'forward15', { size: 22 });
     return b;
   };
   const back = skipBtn(-1);

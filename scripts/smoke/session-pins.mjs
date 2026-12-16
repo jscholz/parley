@@ -56,17 +56,17 @@ const pinnedIds = (page) =>
     Array.from(document.querySelectorAll('#sessions-list li.sess-pinned'))
       .map((li) => li.dataset.chatId));
 
-/** Open a row's ⋮ menu and click the button whose label matches. */
+/** Open a row's ⋯ menu and click the button whose label matches. */
 async function rowMenuAction(page, chatId, label) {
   await page.click(`#sessions-list li[data-chat-id="${chatId}"] .sess-menu-btn`);
   await page.locator('.sess-menu button', { hasText: label }).first().click();
 }
 
-/** Toggle pin via the row's right-side .sess-pin-btn icon (pin/unpin
- *  moved off the ⋮ menu and onto this clickable icon — see sessionDrawer
- *  renderRow). */
+/** Toggle pin via the row's ⋯ menu — Pin / Unpin leads it (spec B1,
+ *  2026-12-16: the separate row pin button is gone, as on the iPhone). */
 async function togglePin(page, chatId) {
-  await page.click(`#sessions-list li[data-chat-id="${chatId}"] .sess-pin-btn`);
+  await page.click(`#sessions-list li[data-chat-id="${chatId}"] .sess-menu-btn`);
+  await page.locator('.sess-menu .sess-menu-pin').first().click();
 }
 
 /** Delete a row through the UI (row ⋮ → Delete → accept confirm()), so the

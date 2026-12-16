@@ -85,6 +85,12 @@ export interface ChatState {
    *  👀 while hermes processes it, then ✓ / ✗. From turn_start/turn_end
    *  live and the items page's `turn_acks` on resume. */
   turnAcks?: Record<string, TurnAck>;
+  /** Lifecycle backend: own sends whose user_message echo has arrived but
+   *  whose turn_start has not, by message id → the send's sentAt. The
+   *  echo clears the pendingSend; this keeps "the agent has it, a turn is
+   *  coming" on screen until turn_start / turn_end acks it (or a short
+   *  window passes). */
+  awaitingStart?: Record<string, number>;
   /** Most-recent pagination cursors from the items endpoint. Used by the
    *  load-earlier / load-later paths; not consumed by the projection
    *  itself. `firstId`/`hasMore` page OLDER (toward the head); `lastId`/

@@ -2,6 +2,7 @@
  * @fileoverview Settings — persist, hydrate, apply. One source of truth.
  */
 
+import { icon } from './ui/icons.ts';
 import { applySearch } from './settings/search.ts';
 import * as backend from './backend.ts';
 import * as agentSettings from './agentSettings.ts';
@@ -763,7 +764,7 @@ export function applyVisuals() {
 // Hoisted from hydrate() so other modules (the /cron slash command) can
 // open the panel to a section without reaching into the DOM themselves.
 let openPanelFn: (() => void) | null = null;
-let showSectionFn: ((target: string) => void) | null = null;
+let showSectionFn: ((target: string, opts?: { drill?: boolean }) => void) | null = null;
 
 let closePanelFn: (() => void) | null = null;
 
@@ -992,7 +993,7 @@ export function hydrate(handlers: {
         x.type = 'button';
         x.className = 'kt-chip-x';
         x.setAttribute('aria-label', `remove ${t}`);
-        x.textContent = '×';
+        x.innerHTML = icon('close', { size: 12 });
         x.onclick = () => { editEpoch++; terms = terms.filter(v => v !== t); renderChips(); saveKeyterms(); };
         chip.appendChild(x);
         keytermsChips.appendChild(chip);
@@ -1538,6 +1539,8 @@ export function hydrate(handlers: {
   const panel = $any('settings');
   const openPanel = () => {
     if (!panel) return;
+    // A phone opens on the root list (a deep link drills right after).
+    resetDrillFn?.();
     panel.classList.add('on');
     // Suppress accidental clicks on the toolbar buttons (mic / speak /
     // lock) while settings is open. The settings backdrop already
@@ -1588,6 +1591,7 @@ export function hydrate(handlers: {
     }
   };
   if (btnSet) btnSet.onclick = openPanel;
+  let resetDrillFn: (() => void) | null = null;
 
   openPanelFn = openPanel;
   closePanelFn = closePanel;
@@ -1604,46 +1608,47 @@ export function hydrate(handlers: {
   // without it are shown by the button whose target equals their data-section.
   const groups = panel ? Array.from(panel.querySelectorAll<HTMLElement>('.settings-group[data-section]')) : [];
   const navTargetOf = (g: HTMLElement) => g.dataset.navTarget || g.dataset.section!;
-  // Phone layout (≤699px): every group is stacked, and each section label
-  // folds its group (field 2026-10-12: "massive and tough to browse").
-  // Folded by default; what the user opens is remembered per section.
+  // Phone layout (≤699px, spec G1 2026-12-16 — the iPhone's settings):
+  // the root screen is the nav itself, one icon row per section (same
+  // names and order as the desktop nav) opening a nested screen with a
+  // back button. `.settings-drilled` on #settings marks a nested screen;
+  // the title bar names the section. Desktop never sets it.
   const isPhone = () => typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 699px)').matches;
-  const OPEN_KEY = 'parley.settings.openSections';
-  const readOpen = (): Set<string> => {
-    try { return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) || '[]')); } catch { return new Set(); }
-  };
-  const writeOpen = (open: Set<string>) => {
-    try { localStorage.setItem(OPEN_KEY, JSON.stringify([...open])); } catch { /* private mode */ }
-  };
-  const setFolded = (group: HTMLElement, folded: boolean, persist = true) => {
-    group.classList.toggle('folded', folded);
-    const label = group.querySelector<HTMLElement>(':scope > .group-label');
-    label?.setAttribute('aria-expanded', folded ? 'false' : 'true');
-    if (!persist) return;
-    const open = readOpen();
-    const key = group.dataset.section!;
-    if (folded) open.delete(key); else open.add(key);
-    writeOpen(open);
-  };
-  {
-    const open = readOpen();
-    for (const group of groups) {
-      const label = group.querySelector<HTMLElement>(':scope > .group-label');
-      if (!label) continue;
-      label.setAttribute('role', 'button');
-      label.tabIndex = 0;
-      setFolded(group, !open.has(group.dataset.section!), false);
-      const toggle = (e: Event) => {
-        if (!isPhone()) return;        // desktop uses the nav; labels are hidden there
-        e.preventDefault();
-        setFolded(group, !group.classList.contains('folded'));
-      };
-      label.addEventListener('click', toggle);
-      label.addEventListener('keydown', (e: KeyboardEvent) => {
-        if (e.key === 'Enter' || e.key === ' ') toggle(e);
-      });
-    }
+  const titleEl = panel?.querySelector<HTMLElement>('#settings-title') ?? null;
+  const backBtn = panel?.querySelector<HTMLButtonElement>('#settings-back') ?? null;
+  const sheet = panel?.querySelector<HTMLElement>('.settings-inner') ?? null;
+  // Each nav row gets the shared chevron (hidden on desktop by CSS).
+  for (const btn of navBtns) {
+    if (btn.querySelector('.settings-nav-chev')) continue;
+    const chev = document.createElement('span');
+    chev.className = 'settings-nav-chev';
+    chev.setAttribute('aria-hidden', 'true');
+    chev.innerHTML = icon('chevronRight', { size: 16 });
+    btn.appendChild(chev);
   }
+  let drilled: string | null = null;
+  const setDrilled = (target: string | null) => {
+    drilled = isPhone() ? target : null;
+    panel?.classList.toggle('settings-drilled', !!drilled);
+    const label = drilled ? (navBtns.find((b) => b.dataset.target === drilled)?.querySelector('span:not(.settings-nav-chev)')?.textContent || '') : '';
+    if (titleEl) titleEl.textContent = drilled ? label : 'Settings';
+    if (backBtn) backBtn.hidden = !drilled;
+    // A heading that only repeats the screen's title goes; the sub-headings
+    // of a section with several groups (Voice input / output / phrases,
+    // System checks under Integrations) stay.
+    for (const g of groups) {
+      const l = g.querySelector<HTMLElement>(':scope > .group-label');
+      l?.classList.toggle('dup-title', !!drilled && (l.textContent || '').trim() === label);
+    }
+    if (sheet) sheet.scrollTop = 0;
+  };
+  backBtn?.addEventListener('click', (e) => {
+    e.preventDefault();
+    const was = drilled;
+    setDrilled(null);
+    navBtns.find((b) => b.dataset.target === was)?.focus({ preventScroll: true });
+  });
+  window.matchMedia?.('(max-width: 699px)').addEventListener?.('change', () => setDrilled(null));
   // ── Advanced mode (2026-10-26: "the settings menu is pretty
   // overwhelming … a toggle in the bottom left for advanced mode which
   // exposes everything, but by default hides most of the crazy stuff").
@@ -1711,7 +1716,7 @@ export function hydrate(handlers: {
     }
     // The section on screen may have just vanished: fall back to the first.
     const active = navBtns.find((b) => b.classList.contains('active'));
-    if (active && active.classList.contains('adv-hidden')) showSectionFn?.(navBtns[0]?.dataset.target || 'notifications');
+    if (active && active.classList.contains('adv-hidden')) showSectionFn?.(navBtns[0]?.dataset.target || 'notifications', { drill: false });
   };
   advToggle?.addEventListener('change', () => {
     try { localStorage.setItem(ADV_KEY, advToggle.checked ? '1' : '0'); } catch { /* private mode */ }
@@ -1749,7 +1754,7 @@ export function hydrate(handlers: {
   // links: Health became the "System checks" group of Integrations (2026-10-26).
   // Cron became Tasks (2026-12-14); `/cron` and old deep links still land there.
   const SECTION_ALIASES: Record<string, string> = { health: 'integrations', cron: 'tasks' };
-  const showSection = (rawTarget: string) => {
+  const showSection = (rawTarget: string, opts: { drill?: boolean } = {}) => {
     const target = SECTION_ALIASES[rawTarget] || rawTarget;
     // A deep link into an advanced section (/cron, Settings › Storage from a
     // digest) is intent: turn Advanced mode on rather than show nothing.
@@ -1769,13 +1774,9 @@ export function hydrate(handlers: {
     }
     // Desktop: the content pane scrolls on its own; a new section starts at its top.
     if (!isPhone()) { const pane = panel?.querySelector<HTMLElement>('.settings-content'); if (pane) pane.scrollTop = 0; }
-    // Phone: all groups are stacked, so "go to section" means unfold it
-    // and bring it into view (/cron opens Settings → Cron).
-    if (isPhone()) {
-      const hits = groups.filter((g) => navTargetOf(g) === target);
-      for (const g of hits) setFolded(g, false);
-      hits[0]?.scrollIntoView({ block: 'start' });
-    }
+    // Phone: "go to section" opens its nested screen (a nav tap, /cron →
+    // Settings › Tasks). The Advanced-mode fallback below does not drill.
+    if (opts.drill !== false) setDrilled(target);
   };
   for (const btn of navBtns) {
     btn.onclick = () => {
@@ -1784,6 +1785,7 @@ export function hydrate(handlers: {
     };
   }
   showSectionFn = showSection;
+  resetDrillFn = () => setDrilled(null);
   applyAdvanced();
 
   const closeBtn = $any('settings-close');

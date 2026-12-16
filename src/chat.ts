@@ -2,6 +2,8 @@
  * @fileoverview Chat transcript — line rendering, speaker labels, copy button.
  */
 
+import { icon } from './ui/icons.ts';
+import { openMessageMenu, type MessageMenuItem } from './messageMenu.ts';
 import { escapeHtml } from './util/dom.ts';
 import { apiUrl } from './apiBase.ts';
 import { isNativeShell, openExternal } from './native/externalLinks.ts';
@@ -956,6 +958,7 @@ export function scheduleAtBottomRepin(): void {
  *  can't be synchronous; the cold-boot flash is sub-frame on modern devices. */
 export async function init(el: HTMLElement | null): Promise<boolean> {
   transcriptEl = el;
+  if (transcriptEl) wireMessageActions(transcriptEl);
   if (transcriptEl && isDebugEnabled()) installScrollWriteTracing(transcriptEl);
   if (transcriptEl) installScrollYankWatch(transcriptEl);
   // Schema check FIRST — if the on-disk format is stale, nuke IDB
@@ -1352,6 +1355,91 @@ function formatTime(ts: number | Date | string): string {
   return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
 }
 
+/** The chat a line belongs to: the viewed chat, else the adapter's
+ *  current one (fresh-new-chat optimistic bubbles render before
+ *  trackViewedSession stamps the viewed id). */
+function chatIdNow(): string | null {
+  return viewedSessionIdRef || backend.getCurrentSessionId?.() || null;
+}
+
+/** Pin or unpin the message `line` shows. One toggle for the agent row's
+ *  pin button, the ⋯ menu's Pin item and the P hotkey. Everything is
+ *  read from the line (its dataset + classes), so a line restored from the
+ *  boot snapshot works as well as a live one. */
+export function toggleLinePin(line: HTMLElement): void {
+  const msgId = line.dataset.messageId || '';
+  if (!msgId || !isDurableMessageKey(msgId)) return;
+  const chatId = chatIdNow();
+  if (!chatId) {
+    log(`[pin-click] no viewed/current chat — bailing (msgId=${msgId})`);
+    return;
+  }
+  const btn = line.querySelector<HTMLButtonElement>('.pin-btn');
+  const currentlyPinned = isPinMsg(chatId, msgId);
+  log(`[pin-click] chat=${chatId} msgId=${msgId} currentlyPinned=${currentlyPinned}`);
+  if (currentlyPinned) {
+    void unpinMessage(chatId, msgId);
+    line.classList.remove('pinned');
+    if (btn) { btn.classList.remove('pinned'); btn.title = 'Pin message'; }
+    return;
+  }
+  // The live text — the copy button's lossless source (dataset.text for
+  // agent lines, the .text span otherwise). Up to ~16000 chars so a long
+  // reply shows IN FULL when its pin expands in the shelf.
+  const liveText = line.dataset.text || (line.querySelector('.text') as HTMLElement | null)?.textContent || '';
+  const preview = liveText.length > 16000 ? liveText.slice(0, 15997) + '…' : liveText;
+  const cls = line.className;
+  const role = cls.includes('agent') ? 'assistant' : cls.includes('system') ? 'system' : 'user';
+  const raw = line.dataset.ts || '';
+  const n = Number(raw);
+  const ts = Number.isFinite(n) && n > 0 ? n : (Date.parse(raw) || Date.now());
+  void pinMessage({ chatId, msgId, role, text: preview, timestamp: ts });
+  line.classList.add('pinned');
+  if (btn) { btn.classList.add('pinned'); btn.title = 'Unpin message'; }
+}
+
+/** The ⋯ menu of a line (spec D1): fork on an agent reply; pin, rewind
+ *  and fork on your own message. */
+function messageMenuItems(line: HTMLElement): MessageMenuItem[] {
+  const msgId = line.dataset.messageId || '';
+  if (!msgId || !isDurableMessageKey(msgId)) return [];
+  const isUser = line.classList.contains('s0');
+  const fork: MessageMenuItem = { id: 'fork', label: 'Fork from here', icon: 'fork', run: () => {
+    const chatId = chatIdNow();
+    if (chatId) window.dispatchEvent(new CustomEvent('parley:fork-from', { detail: { chatId, messageId: msgId, role: isUser ? 'user' : 'assistant' } }));
+  } };
+  if (!isUser) return [fork];
+  return [
+    { id: 'pin', label: line.classList.contains('pinned') ? 'Unpin message' : 'Pin message', icon: 'pin', run: () => toggleLinePin(line) },
+    { id: 'rewind', label: 'Rewind to here', icon: 'rewind', run: () => {
+      const chatId = chatIdNow();
+      const text = line.dataset.text || (line.querySelector('.text') as HTMLElement | null)?.textContent || '';
+      if (chatId) window.dispatchEvent(new CustomEvent('parley:rewind-to', { detail: { chatId, messageId: msgId, text } }));
+    } },
+    fork,
+  ];
+}
+
+/** One delegated click handler for the message actions that act on the
+ *  line (pin, mark unread, ⋯): per-element handlers do not survive the
+ *  boot snapshot restore, which rebuilds the transcript from HTML. */
+const wiredRoots = new WeakSet<HTMLElement>();
+function wireMessageActions(root: HTMLElement): void {
+  if (wiredRoots.has(root)) return;
+  wiredRoots.add(root);
+  root.addEventListener('click', (e) => {
+    const btn = (e.target as Element | null)?.closest?.('.pin-btn, .unread-btn, .more-btn') as HTMLButtonElement | null;
+    if (!btn || !root.contains(btn)) return;
+    const line = btn.closest<HTMLElement>('.line');
+    if (!line) return;
+    e.stopPropagation();
+    if (btn.classList.contains('pin-btn')) toggleLinePin(line);
+    else if (btn.classList.contains('unread-btn')) {
+      if (markUnreadFromLine(line, chatIdNow())) toast('Marked unread from here');
+    } else openMessageMenu(btn, messageMenuItems(line));
+  });
+}
+
 /** Append (or prepend) a line to the transcript. Returns the rendered
  *  `<div>` so callers can attach pending/failed state. Returns `null`
  *  if the transcript element hasn't been wired via `init()` yet. */
@@ -1424,11 +1512,13 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   div.appendChild(tsEl);
 
   // Copy button — standard overlapping-rectangles icon
-  const copySvg = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5V3.5a1.5 1.5 0 0 1 1.5-1.5h7"/></svg>`;
-  const checkSvg = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8.5l3.5 3.5 6.5-8"/></svg>`;
+  // One glyph set, one stroke (spec H2): src/ui/icons.ts.
+  const copySvg = icon('copy', { size: 16 });
+  const checkSvg = icon('done', { size: 16 });
   const copyBtn = document.createElement('button');
   copyBtn.className = 'copy-btn';
   copyBtn.title = 'Copy text';
+  copyBtn.setAttribute('aria-label', 'Copy text');
   copyBtn.innerHTML = copySvg;
   copyBtn.onclick = (e) => {
     e.stopPropagation();
@@ -1473,10 +1563,8 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
     // Thumbtack — recognizable as a pin (vs an abstract paperclip
      // shape, which is ambiguous). Two SVGs in DOM; CSS swaps visibility
      // via .pinned.
-    pinBtn.innerHTML = `
-      <svg class="pin-icon pin-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76V4h6v6.76l3 1.74v2.5H6v-2.5z"/></svg>
-      <svg class="pin-icon pin-filled" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M12 17v5" stroke-linecap="round"/><path d="M9 10.76V4h6v6.76l3 1.74v2.5H6v-2.5z"/></svg>
-    `;
+    // One outline pin (spec H2); pinned = accent colour, not a fill.
+    pinBtn.innerHTML = icon('pin', { size: 16, className: 'pin-icon' });
     // Initial paint: we don't know the chat_id yet if this is an
     // optimistic bubble on a fresh chat. Re-paint will fire via
     // parley:pins-changed once trackViewedSession stamps it.
@@ -1487,52 +1575,9 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
     } else {
       pinBtn.title = 'Pin message';
     }
-    pinBtn.onclick = (e) => {
-      e.stopPropagation();
-      // viewedSessionIdRef is set by replaySessionMessages (drawer
-      // click path), but fresh-new-chat optimistic bubbles render
-      // BEFORE that fires. Fall back to backend.getCurrentSessionId
-      // which the adapter tracks on every send/new-chat operation
-      // — gives a correct chatId for the fresh-chat case the smoke
-      // pin-toggle-on-bubble pins.
-      const chatId = viewedSessionIdRef || backend.getCurrentSessionId?.() || null;
-      if (!chatId) {
-        log(`[pin-click] no viewed/current chat — bailing (msgId=${msgId})`);
-        return;
-      }
-      const currentlyPinned = isPinMsg(chatId, msgId);
-      log(`[pin-click] chat=${chatId} msgId=${msgId} currentlyPinned=${currentlyPinned}`);
-      if (currentlyPinned) {
-        void unpinMessage(chatId, msgId);
-        pinBtn.classList.remove('pinned');
-        pinBtn.title = 'Pin message';
-        div.classList.remove('pinned');
-      } else {
-        // Pull the live text — same lossless source the copy button
-        // uses (dataset.text for streaming agent lines, .text span
-        // otherwise). Truncate to ~280 chars so the drawer doesn't
-        // store entire pasted documents.
-        const liveText = div.dataset.text
-          || (div.querySelector('.text') as HTMLElement | null)?.textContent
-          || '';
-        // Store up to ~16000 chars so even a long markdown reply shows
-        // IN FULL when the drawer item expands. The earlier 1500 cap
-        // truncated common expanded reads. 16K is well under IDB pressure
-        // for any realistic pin count (1 MB at 60 pins of max size).
-        const preview = liveText.length > 16000 ? liveText.slice(0, 15997) + '…' : liveText;
-        const role = cls.includes('agent') ? 'assistant'
-          : cls.includes('system') ? 'system'
-          : 'user';
-        const ts = typeof opts.timestamp === 'number' ? opts.timestamp
-          : opts.timestamp instanceof Date ? opts.timestamp.getTime()
-          : typeof opts.timestamp === 'string' ? Date.parse(opts.timestamp)
-          : Date.now();
-        void pinMessage({ chatId, msgId, role, text: preview, timestamp: ts });
-        pinBtn.classList.add('pinned');
-        pinBtn.title = 'Unpin message';
-        div.classList.add('pinned');
-      }
-    };
+    // Click: the transcript's delegated handler (wireMessageActions) →
+    // toggleLinePin, so a line restored from the boot snapshot (whose
+    // per-element handlers are gone) pins too.
     div.appendChild(pinBtn);
   }
 
@@ -1553,17 +1598,20 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   const statusNote = cls.includes('agent') && isStatusNoteText(text);
   if (statusNote) div.classList.add('status-note');
   if (cls.includes('agent') && !statusNote) {
-    const playGlyph = `<svg class="glyph-play" viewBox="0 0 16 16" fill="none"><polygon points="5 3 13 8 5 13 5 3" fill="currentColor"/></svg>`;
-    const pauseGlyph = `<svg class="glyph-pause" viewBox="0 0 16 16" fill="none"><rect x="4" y="3" width="3" height="10" fill="currentColor"/><rect x="9" y="3" width="3" height="10" fill="currentColor"/></svg>`;
+    // Outline play / pause (spec D1: the speak ▶ is an outline like every
+    // other action icon; only the media player's main button is filled).
+    const playGlyph = icon('speak', { size: 16, className: 'glyph-play' });
+    const pauseGlyph = icon('pauseSpeak', { size: 16, className: 'glyph-pause' });
     // Loading spinner — minimal line-style ring; CSS spins it via
     // @keyframes when .tts-streaming is on the bubble. Replaces the
     // play glyph during /tts fetch so the user sees "loading, hands
     // off" instead of an unchanged play button (tap-then-nothing was
     // the field-bug: 6 taps over 80s while waiting for the first one).
-    const loadingGlyph = `<svg class="glyph-loading" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M14 8a6 6 0 1 1-3-5.196"/></svg>`;
+    const loadingGlyph = `<svg class="glyph-loading" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-4-6.93"/></svg>`;
     const playBtn = document.createElement('button');
     playBtn.className = 'play-btn';
     playBtn.title = 'Play / pause this reply';
+    playBtn.setAttribute('aria-label', 'Play / pause this reply');
     playBtn.innerHTML = playGlyph + pauseGlyph + loadingGlyph;
     div.appendChild(playBtn);
 
@@ -1574,63 +1622,62 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   }
 
   // ── Message footer (2026-11-04, field: "the exact functionality I
-  // want" — Claude's layout). One row at the BOTTOM of the bubble:
-  //   agent: copy · fork · pin · read aloud · ⋯ · time
-  //   user:  ticks+time · copy · rewind · fork
+  // want" — Claude's layout; actions unified with the iPhone 2026-12-16,
+  // spec D1). One row at the BOTTOM of the bubble:
+  //   agent: copy · pin · speak · mark unread · ⋯ (fork) · time
+  //   user:  copy · ⋯ (pin, rewind, fork) · ticks+time
   // The copy/pin/play buttons built above move INTO the row (their wiring
   // — pin store, replyPlayer delegation, copy feedback — is untouched);
-  // the caret becomes the ⋯ overflow and only exists where it has an item
-  // (Mark unread on agent / notification bubbles). Icons reveal on hover;
-  // on touch, tapping the time reveals them.
+  // on the user's side the pin button stays in the bubble, hidden, and
+  // the ⋯ item clicks it (so the P hotkey, the pins-changed repaint and
+  // the menu share one toggle). A pinned message shows a small pin MARK
+  // next to the time at rest (.pin-mark), never an icon left floating in
+  // an action slot. Icons reveal on hover (desktop); on touch the row is
+  // always on.
   const foot = document.createElement('div');
   foot.className = 'msg-foot';
   const isUserLine = div.classList.contains('s0');
   const durableId = opts.messageId && isDurableMessageKey(String(opts.messageId)) ? String(opts.messageId) : null;
-  const chatIdNow = () => viewedSessionIdRef || backend.getCurrentSessionId?.() || null;
   const act = (el: HTMLElement | null) => { if (el) { el.classList.add('act'); foot.appendChild(el); } };
-  const svgBtn = (cls: string, title: string, svg: string, onClick: () => void): HTMLButtonElement => {
+  // Clicks are delegated (wireMessageActions): no per-button handler.
+  const svgBtn = (cls: string, title: string, svg: string): HTMLButtonElement => {
     const b = document.createElement('button');
     b.type = 'button'; b.className = cls; b.title = title; b.setAttribute('aria-label', title);
     b.innerHTML = svg;
-    b.onclick = (e) => { e.stopPropagation(); onClick(); };
     return b;
   };
-  const FORK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="3.5" r="1.7"/><circle cx="12" cy="3.5" r="1.7"/><circle cx="8" cy="12.5" r="1.7"/><path d="M4 5.2v1.3a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V5.2"/><path d="M8 8.5v2.3"/></svg>';
-  const REWIND_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4.5H11a3 3 0 0 1 0 6H3.5"/><path d="M6 7.5 3.5 10.5 6 13.5"/></svg>';
-  const forkBtn = durableId ? svgBtn('fork-btn', 'Fork the chat from here', FORK_SVG, () => {
-    const chatId = chatIdNow();
-    if (chatId) window.dispatchEvent(new CustomEvent('parley:fork-from', { detail: { chatId, messageId: durableId, role: isUserLine ? 'user' : 'assistant' } }));
-  }) : null;
+  const moreBtn = (): HTMLButtonElement => {
+    const b = svgBtn('more-btn', 'More', icon('more', { size: 16 }));
+    b.setAttribute('aria-haspopup', 'menu');
+    b.setAttribute('aria-expanded', 'false');
+    return b;
+  };
+  const pinMark = document.createElement('span');
+  pinMark.className = 'pin-mark';
+  pinMark.title = 'Pinned';
+  pinMark.innerHTML = icon('pin', { size: 12 });
   if (isUserLine) {
-    const rewindBtn = durableId ? svgBtn('rewind-btn', 'Rewind to here — undo this send and redirect', REWIND_SVG, () => {
-      const chatId = chatIdNow();
-      const text = div.dataset.text || (div.querySelector('.text') as HTMLElement | null)?.textContent || '';
-      if (chatId) window.dispatchEvent(new CustomEvent('parley:rewind-to', { detail: { chatId, messageId: durableId, text } }));
-    }) : null;
     // Time flush against the bubble's edge (field 2026-11-05: at rest the
     // stamp "floated out in space" leaving room for hover-only icons);
     // the icons grow away from it, into the empty side.
     act(div.querySelector(':scope > .copy-btn'));
-    act(div.querySelector(':scope > .pin-btn'));   // Parley pins user messages too (Pinned drawer)
-    act(rewindBtn);
-    act(forkBtn);
+    if (durableId) act(moreBtn());
+    foot.appendChild(pinMark);
     foot.appendChild(tsEl);
   } else {
-    foot.appendChild(tsEl);
     act(div.querySelector(':scope > .copy-btn'));
-    act(forkBtn);
     act(div.querySelector(':scope > .pin-btn'));
     act(div.querySelector(':scope > .play-btn'));
     // Mark unread, one click (field 2026-11-04: "singleton menus are
-    // weird"). Agent and notification bubbles with a durable id only —
-    // the thinking placeholder would persist a bogus activity row.
+    // weird" — so it stays a button; ⋯ holds only Fork). Agent and
+    // notification bubbles with a durable id only — the thinking
+    // placeholder would persist a bogus activity row.
     if (durableId && (div.classList.contains('agent') || div.classList.contains('notification'))) {
-      const UNREAD_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5h12v8H2z"/><path d="M2 5l6 4 6-4"/><circle cx="12.5" cy="4" r="2.2" fill="currentColor" stroke="none"/></svg>';
-      act(svgBtn('unread-btn', 'Mark unread from here', UNREAD_SVG, () => {
-        const chatId = chatIdNow();
-        if (markUnreadFromLine(div, chatId)) toast('Marked unread from here');
-      }));
+      act(svgBtn('unread-btn', 'Mark unread from here', icon('markUnread', { size: 16 })));
     }
+    if (durableId) act(moreBtn());
+    foot.appendChild(tsEl);
+    foot.appendChild(pinMark);
   }
   // Touch: no hover, so the time is the tap that reveals the row.
   tsEl.addEventListener('click', (e) => {

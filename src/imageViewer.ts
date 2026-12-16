@@ -14,6 +14,7 @@
  * Close: ×, Esc, or a tap outside the image. Download and "Open
  * original" are explicit actions in the toolbar.
  */
+import { icon } from './ui/icons.ts';
 import { apiUrl } from './apiBase.ts';
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif|svg|bmp|heic)(?:[?#].*)?$/i;
@@ -98,7 +99,7 @@ export function openImageViewer(src: string, opts: { alt?: string; kind?: 'image
   close.type = 'button';
   close.className = 'lightbox-close';
   close.setAttribute('aria-label', 'Close');
-  close.textContent = '×';
+  close.innerHTML = icon('close', { size: 22 });
   close.addEventListener('click', (e) => { e.stopPropagation(); closeImageViewer(); });
   bar.append(dl, orig, close);
 

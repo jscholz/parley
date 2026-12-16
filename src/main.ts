@@ -1406,12 +1406,19 @@ async function boot() {
     if (!cid) { status.setStatus('No chat to send the approval to', 'err'); return; }
     void sendApprovalAction(cid, action, msgId);
   });
-  // Sidebar-top search button → opens the cmd+K palette. Lives next to
-  // the hamburger as the rightmost icon in .sidebar-top-row (Gemini-style
-  // header). Replaces the old inline magnifier that used to sit beside
-  // the filter input.
+  // The drawer's search field IS the ⌘K palette (spec B2, 2026-12-16, one
+  // search as on the iPhone): a click or Enter opens it, and a character
+  // typed while the field has focus opens it with that character already
+  // in the query.
   const sbSearch = document.getElementById('sb-search');
-  if (sbSearch) sbSearch.onclick = (e) => { e.preventDefault(); cmdkPalette.open(); };
+  if (sbSearch) {
+    sbSearch.onclick = (e) => { e.preventDefault(); cmdkPalette.open(); };
+    sbSearch.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.altKey || e.key === ' ') return;
+      e.preventDefault();
+      cmdkPalette.open(e.key);
+    });
+  }
 
   // Range-slider drag-from-track behavior (iOS thumb hit-test fix).
   // Wires every <input type=range> currently in the DOM. Settings panel
@@ -1620,17 +1627,11 @@ async function boot() {
       }
     }
 
-    // `/`: focus the inline session filter. Skip when an input/textarea
-    // is already focused so it doesn't hijack a literal slash typed into
-    // the composer or the cmd+K palette. (cmdkPalette.init wires its
-    // own cmd+K handler at document level.)
+    // `/`: search — the drawer's field and ⌘K are one palette (spec B2).
+    // Skip when an input/textarea is already focused so it doesn't hijack
+    // a literal slash typed into the composer or the palette.
     if (e.key === '/' && !inText && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      const sidebar = document.getElementById('sidebar');
-      if (sidebar && !sidebar.classList.contains('expanded')) {
-        // Make sure the sidebar is open so the input is visible/clickable.
-        sidebar.classList.add('expanded');
-      }
-      sessionDrawer.focusFilter();
+      cmdkPalette.open();
       e.preventDefault();
       return;
     }
@@ -2960,6 +2961,45 @@ async function boot() {
       if (el && el.style.getPropertyValue('--composer-height') !== value) el.style.setProperty('--composer-height', value);
     }
   }
+  /** One row by default (2026-12-16, as ChatGPT, Claude's app and the
+   *  iPhone): an empty or one-line composer is a single row
+   *  (+ · text · mic · call/send, `.composer.compact`). It becomes two rows
+   *  (text full width above the buttons) once the text wraps at the
+   *  one-row width or holds a newline, and stays two rows until it is
+   *  emptied — no flip-flopping at the wrap point. Decided from the mirror
+   *  height autoResize measures anyway; the class (and the mirror's style
+   *  sync) changes only when the state does, so a keystroke within a line
+   *  costs nothing extra. */
+  const composerBox = composerInput.closest('.composer') as HTMLElement | null;
+  let composerOneLinePx: number | null = null;
+  window.addEventListener('resize', () => { composerOneLinePx = null; });
+  /** One line of text in the textarea, in px: its line box plus its
+   *  vertical padding, from the computed style (read once per row-layout
+   *  change or resize) — no extra write to the mirror's value. */
+  function composerOneLine(): number {
+    if (composerOneLinePx === null) {
+      const cs = window.getComputedStyle(composerInput);
+      const fs = parseFloat(cs.fontSize) || 15;
+      const lh = cs.lineHeight === 'normal' ? fs * 1.2 : (parseFloat(cs.lineHeight) || fs * 1.45);
+      composerOneLinePx = Math.ceil(lh + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
+        + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0));
+    }
+    return composerOneLinePx;
+  }
+  /** Returns true when the row layout changed (the caller re-measures). */
+  function syncComposerRows(contentPx: number): boolean {
+    if (!composerBox) return false;
+    const v = composerInput.value;
+    const compact = composerBox.classList.contains('compact');
+    const want = !v ? true
+      : !compact ? false
+      : !v.includes('\n') && contentPx <= composerOneLine() + 1;
+    if (want === compact) return false;
+    composerBox.classList.toggle('compact', want);
+    syncComposerMirrorStyle();   // the one-row text box has its own padding
+    composerOneLinePx = null;
+    return true;
+  }
   function autoResize() {
     // Measure in an OFF-FLOW mirror, not by flipping the live textarea to
     // height:auto (2026-11-17). The flip laid the page out with the
@@ -2967,7 +3007,9 @@ async function boot() {
     // draft taller than the cap, a transient jump of hundreds of px that
     // moved the transcript twice per key. The mirror lays out in its own
     // absolute box, so nothing else moves.
-    const next = Math.min(measureComposerContentHeight(), composerCap());
+    let contentPx = measureComposerContentHeight();
+    if (syncComposerRows(contentPx)) contentPx = measureComposerContentHeight();
+    const next = Math.min(contentPx, composerCap());
     // The common keystroke — typing within a line — ends here: the height
     // did not change, so there is nothing to write and no page geometry to
     // read. Everything below runs only when the composer grows or shrinks.
@@ -3014,6 +3056,9 @@ async function boot() {
   composerInput.addEventListener('input', applyComposerSpellcheck);
   // composerDrafts restores a chat's draft without an input event.
   window.addEventListener('parley:draft-changed', applyComposerSpellcheck);
+  // A restored / switched draft sets the value without an input event: the
+  // row layout (one row vs two) follows it.
+  window.addEventListener('parley:draft-changed', () => autoResize());
   installComposerLatencyDiag(composerInput);
 
   // Paste image support — if the clipboard has an image (e.g. screenshot
@@ -5016,7 +5061,9 @@ async function boot() {
     }
     {
       const el = document.getElementById('sb-search');
-      if (el) setTooltip(el, `Search  ·  ${formatHotkey('Cmd+K')}`);
+      if (el) setTooltip(el, `Search chats and messages  ·  ${formatHotkey('Cmd+K')}`);
+      const kbd = document.getElementById('sb-search-kbd');
+      if (kbd) kbd.textContent = formatHotkey('Cmd+K');
     }
     {
       const el = document.getElementById('plus-menu-record-meeting');

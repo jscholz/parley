@@ -4,6 +4,7 @@
  * Memory. One look for all four: filter chips, titled groups of rows, a
  * list that opens to a page with a back button. Styles: `.ins-*` in app.css.
  */
+import { icon } from './ui/icons.ts';
 import * as backend from './backend.ts';
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -68,7 +69,9 @@ export function backButton(label: string, onBack: () => void): HTMLButtonElement
   const btn = el('button', 'ins-back');
   btn.type = 'button';
   btn.dataset.role = 'back';
-  btn.appendChild(el('span', 'ins-back-chevron', '‹'));
+  const chev = el('span', 'ins-back-chevron');
+  chev.innerHTML = icon('back', { size: 18 });
+  btn.appendChild(chev);
   btn.appendChild(document.createTextNode(label));
   btn.onclick = onBack;
   return btn;
@@ -79,6 +82,14 @@ export function note(host: HTMLElement, text: string, role = 'note'): HTMLElemen
   n.dataset.role = role;
   host.appendChild(n);
   return n;
+}
+
+/** The chevron at the end of a list row that opens a page (the shared
+ *  glyph, never a text ›). */
+export function chevronEl(): HTMLElement {
+  const c = el('span', 'ins-row-chevron');
+  c.innerHTML = icon('chevronRight', { size: 16 });
+  return c;
 }
 
 /** Run `fn` each time `node` comes on screen (its section is picked in the nav, unfolded on a

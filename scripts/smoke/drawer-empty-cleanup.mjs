@@ -27,7 +27,7 @@ async function countEmptyRows(page) {
     let n = 0;
     for (const r of rows) {
       const meta = r.querySelector('.sess-meta');
-      if (meta && /0\s*msgs?\b/i.test(meta.textContent || '')) n++;
+      if (meta && /\b0\s*(msgs?|messages?)\b/i.test(meta.textContent || '')) n++;
     }
     return n;
   });

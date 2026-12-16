@@ -1,14 +1,16 @@
 // FIELD, redacted 2026-11-04: message controls the way Claude lays them
-// out — one footer row at the bottom of each bubble, revealed on hover:
-// agent: time · copy · fork · pin · read aloud · mark unread; user: copy · pin ·
-// copy · rewind · fork. Plus rewind (hermes /undo N, text back to the
+// out — one footer row at the bottom of each bubble, revealed on hover.
+// Unified with the iPhone 2026-12-16 (spec D1): agent — copy · pin · speak
+// · mark unread · ⋯ (fork) · time (on a hover device the time leads, so it
+// sits flush at rest); user — copy · ⋯ (pin, rewind, fork) · ticks · time.
+// A pinned message shows a pin mark beside the time at rest. Plus rewind (hermes /undo N, text back to the
 // composer) and fork (hermes /branch, follow the link, /undo the turns
 // after the fork point in the copy).
 //
 //   L1  every bubble has exactly one footer; agent and user rows carry
 //       the right controls in the right order; the stamp is inside it;
-//       the corner caret dropdown and its menu are gone; Mark unread is
-//       a one-click icon on agent bubbles
+//       the corner caret dropdown is gone; Mark unread is a one-click
+//       icon on agent bubbles; fork / rewind / your pin live in ⋯
 //   L2  icons are hidden at rest and visible on hover; time stays
 //   L3  the user bubble's ticks are drawn icons beside the time
 //   R0  rewind is held behind an Undo toast after the confirm; Undo
@@ -23,7 +25,7 @@
 import { waitForReady, openSidebar, clickRow, send, pollUntil, assert } from './lib.mjs';
 
 export const NAME = 'message-actions-footer';
-export const DESCRIPTION = 'Message footer (Claude layout): hover-revealed copy/fork/pin/play/⋯ + time on agent bubbles, ticks+time/copy/rewind/fork on user bubbles; rewind → /undo N + composer prefill; fork → /branch, follow the link, /undo in the copy';
+export const DESCRIPTION = 'Message footer (Claude layout, iPhone actions): hover-revealed copy/pin/speak/unread/⋯(fork) + time on agent bubbles, copy/⋯(pin, rewind, fork) + ticks+time on user bubbles, pin mark by the time; rewind → /undo N + composer prefill; fork → /branch, follow the link, /undo in the copy';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -42,6 +44,14 @@ export function MOCK_SETUP(mock) {
     { role: 'user', content: 'first question', parley_id: 'umsg_f1', timestamp: t0 },
     { role: 'assistant', content: 'first answer', parley_id: 'msg_f1', timestamp: t0 + 1 },
   ], lastActiveAt: Date.now() - 500 });
+}
+
+/** Open a line's ⋯ and pick `action` (pin / rewind / fork). */
+async function menuAction(page, lineSel, action) {
+  await page.hover(lineSel);
+  await page.click(`${lineSel} .msg-foot .more-btn`);
+  await page.waitForSelector(`.msg-menu [data-action="${action}"]`, { timeout: 2_000 });
+  await page.click(`.msg-menu [data-action="${action}"]`);
 }
 
 const footOf = (page, sel) => page.evaluate((s) => {
@@ -81,8 +91,8 @@ export default async function run({ page, log, mock }) {
   assert(/ago|just now|yesterday/.test(shape.rel), `L1: relative time expected, got ${JSON.stringify(shape.rel)}`);
   // Time anchored against the bubble (2026-11-05): last under the user's
   // bubble, first under a reply; icons on the far side of it.
-  assert(u.order.join(',') === 'copy-btn,pin-btn,rewind-btn,fork-btn,line-ts', `L1: user order ${u.order.join(',')}`);
-  assert(a.order.join(',') === 'line-ts,copy-btn,fork-btn,pin-btn,play-btn,unread-btn', `L1: agent order ${a.order.join(',')}`);
+  assert(u.order.join(',') === 'copy-btn,more-btn,pin-mark,line-ts', `L1: user order ${u.order.join(',')}`);
+  assert(a.order.join(',') === 'copy-btn,pin-btn,play-btn,unread-btn,more-btn,line-ts,pin-mark', `L1: agent order ${a.order.join(',')}`);
   const anchored = await page.evaluate(({ us, as }) => {
     const u = document.querySelector(us); const a = document.querySelector(as);
     const ub = u.querySelector(':scope > .bubble').getBoundingClientRect(); const ut = u.querySelector('.msg-foot .line-ts').getBoundingClientRect();
@@ -96,7 +106,7 @@ export default async function run({ page, log, mock }) {
   assert(u.iconOpacity === 0 && a.iconOpacity === 0, `L2: icons should be hidden at rest (user ${u.iconOpacity}, agent ${a.iconOpacity})`);
   assert(u.timeOpacity > 0 && a.timeOpacity > 0, 'L2: the time must stay visible at rest');
   await page.hover(agentSel);
-  await pollUntil(page, (s) => { const f = document.querySelector(s)?.querySelector('.msg-foot .fork-btn'); return !!f && parseFloat(getComputedStyle(f).opacity) > 0.3; }, agentSel, { timeout: 2_000, label: 'L2: hover did not reveal the icons' });
+  await pollUntil(page, (s) => { const f = document.querySelector(s)?.querySelector('.msg-foot .more-btn'); return !!f && parseFloat(getComputedStyle(f).opacity) > 0.3; }, agentSel, { timeout: 2_000, label: 'L2: hover did not reveal the icons' });
   log('L2 icons hidden at rest, shown on hover ✓');
 
   // ── L2b — hover survives a scroll (field 2026-11-05) ────────────────
@@ -152,16 +162,23 @@ export default async function run({ page, log, mock }) {
   assert(g1.textLeft === g0.textLeft && g1.textTop === g0.textTop && g1.copyLeft === g0.copyLeft, `P1: pinning moved the message or its icons: ${JSON.stringify({ g0, g1 })}`);
   const bar = await page.evaluate((s) => { const l = document.querySelector(s); const cs = getComputedStyle(l, '::before'); const lb = l.getBoundingClientRect(); const tb = l.querySelector('.text').getBoundingClientRect(); return { width: cs.width, visible: cs.content !== 'none' && cs.content !== 'normal', insideRow: parseFloat(cs.left) >= 0, leftOfText: lb.left + parseFloat(cs.left) + parseFloat(cs.width) <= tb.left }; }, agentSel);
   assert(bar.visible && bar.insideRow && bar.leftOfText, `P1: the pinned bar should sit in the gutter beside the text, inside the row: ${JSON.stringify(bar)}`);
+  // At rest the pin MARK sits beside the time; the pin button hides with
+  // the other actions (never left floating in its slot).
+  await page.mouse.move(5, 5);
+  await pollUntil(page, (s) => { const b = document.querySelector(s)?.querySelector('.msg-foot .pin-btn'); return !!b && parseFloat(getComputedStyle(b).opacity) === 0; }, agentSel, { timeout: 2_000, label: 'P1: the pin button stays visible at rest' });
+  const mark = await page.evaluate((s) => { const l = document.querySelector(s); const m = l.querySelector('.msg-foot .pin-mark'); const t = l.querySelector('.msg-foot .line-ts'); const mb = m.getBoundingClientRect(); const tb = t.getBoundingClientRect(); return { shown: getComputedStyle(m).visibility === 'visible' && mb.width > 0, gap: Math.round(Math.min(Math.abs(mb.left - tb.right), Math.abs(tb.left - mb.right))) }; }, agentSel);
+  assert(mark.shown && mark.gap <= 12, `P1: a pinned reply should show its pin mark beside the time at rest: ${JSON.stringify(mark)}`);
+  await page.hover(agentSel);
   await page.click(`${agentSel} .msg-foot .pin-btn`);   // unpin, leave the chat as found
   // The user's bubble: bar on the RIGHT, in the gutter, bubble unmoved.
   const ug0 = await page.evaluate((s) => { const l = document.querySelector(s); const b = l.querySelector(':scope > .bubble').getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top) }; }, userSel);
-  await page.hover(userSel);
-  await page.click(`${userSel} .msg-foot .pin-btn`);
+  await menuAction(page, userSel, 'pin');
   await pollUntil(page, (s) => document.querySelector(s)?.classList.contains('pinned'), userSel, { timeout: 3_000, label: 'P1: user pin did not take' });
   const ug1 = await page.evaluate((s) => { const l = document.querySelector(s); const b = l.querySelector(':scope > .bubble').getBoundingClientRect(); const cs = getComputedStyle(l, '::before'); const lb = l.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top), barVisible: cs.content !== 'none' && cs.content !== 'normal', barRightOfBubble: lb.right - parseFloat(cs.right) - parseFloat(cs.width) >= b.right, barInsideRow: parseFloat(cs.right) >= 0 }; }, userSel);
   assert(ug1.left === ug0.left && ug1.right === ug0.right && ug1.top === ug0.top, `P1: pinning moved the user's bubble: ${JSON.stringify({ ug0, ug1 })}`);
   assert(ug1.barVisible && ug1.barRightOfBubble && ug1.barInsideRow, `P1: the user's pin bar should sit in the right gutter inside the row: ${JSON.stringify(ug1)}`);
-  await page.click(`${userSel} .msg-foot .pin-btn`);
+  await menuAction(page, userSel, 'pin');   // the menu now says "Unpin message"
+  await pollUntil(page, (s) => !document.querySelector(s)?.classList.contains('pinned'), userSel, { timeout: 3_000, label: 'P1: user unpin did not take' });
   log('P1 pin bar stands beside the message (left for replies, right for yours); nothing shifts ✓');
 
   // ── L3 — drawn ticks ────────────────────────────────────────────────
@@ -172,8 +189,7 @@ export default async function run({ page, log, mock }) {
   // ── R0 — rewind is held behind Undo; Undo drops it ──────────────────
   await pollUntil(page, () => !!document.querySelector('#transcript .line.agent') && !document.querySelector('.line.agent.streaming'), null, { timeout: 5_000, label: 'R0: the fresh turn never settled' });
   await page.evaluate(() => import('/build/messageActions.mjs').then((m) => m.__setRewindUndoWindowMsForTests(1_500)));
-  await page.hover(userSel);
-  await page.click(`${userSel} .msg-foot .rewind-btn`);
+  await menuAction(page, userSel, 'rewind');
   await page.waitForSelector('.sk-confirm-overlay', { timeout: 3_000 });
   await page.click('.sk-confirm-overlay button.danger, .sk-confirm-overlay [data-confirm], .sk-confirm-overlay button:has-text("Rewind")');
   await page.waitForSelector('.rewind-undo', { timeout: 2_000 });
@@ -186,8 +202,7 @@ export default async function run({ page, log, mock }) {
   await page.evaluate(() => { const c = document.getElementById('composer-input'); if (c) { c.value = ''; c.dispatchEvent(new Event('input')); } });
 
   // ── R1 — rewind: confirm, window elapses, /undo goes up ─────────────
-  await page.hover(userSel);
-  await page.click(`${userSel} .msg-foot .rewind-btn`);
+  await menuAction(page, userSel, 'rewind');
   await page.waitForSelector('.sk-confirm-overlay', { timeout: 3_000 });
   const dialog = await page.evaluate(() => document.querySelector('.sk-confirm-overlay')?.textContent || '');
   assert(/Rewind to this message/.test(dialog) && /2 later turns/.test(dialog), `R1: dialog text ${JSON.stringify(dialog.slice(0, 160))}`);
@@ -201,8 +216,7 @@ export default async function run({ page, log, mock }) {
 
   // ── F1 — fork ───────────────────────────────────────────────────────
   mock.setReplier((text) => (/^\/branch /.test(text) ? `Branched into a new chat: /?chat=${encodeURIComponent(FORK)}` : null));
-  await page.hover(agentSel);
-  await page.click(`${agentSel} .msg-foot .fork-btn`);
+  await menuAction(page, agentSel, 'fork');
   const d2 = Date.now() + 6_000; let branch = null;
   while (Date.now() < d2) { branch = (mock.getChat(CHAT)?.messages || []).find((m) => m.role === 'user' && /^\/branch /.test(m.content)); if (branch) break; await page.waitForTimeout(100); }
   assert(branch && /\(fork\)$/.test(branch.content), `F1: expected "/branch … (fork)", got ${JSON.stringify(branch?.content)}`);

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
 import { parseTsToken, wireTapToSeek, speakerName, meetingMetaParts } from './doc.ts';
-import { docKindLabel, docKindIcon, shelfIcon } from '../../ui/shelfIcons.ts';
+import { docKindLabel, docKindIcon, icon } from '../../ui/icons.ts';
 
 // ── parseTsToken (player strip tap-to-seek; capture plan §3.6) ────────
 test('parseTsToken: rolling, mark, diarized, and hour-long forms', () => {
@@ -177,17 +177,30 @@ test('docKindLabel / docKindIcon: the iPhone vocabulary', () => {
   assert.equal(docKindLabel({ format: 'html' }), 'Web page');
   assert.equal(docKindLabel({ format: 'text' }), 'Text');
   assert.equal(docKindLabel({ source: 'capture', format: 'markdown' }), 'Meeting');
-  assert.equal(docKindIcon({ source: 'capture' }), 'waveform');
-  assert.equal(docKindIcon({ format: 'html' }), 'globe');
+  assert.equal(docKindIcon({ source: 'capture' }), 'meetingDoc');
+  assert.equal(docKindIcon({ format: 'html' }), 'webPage');
   assert.equal(docKindIcon({ format: 'markdown' }), 'document');
 });
 
-test('shelfIcon: one outline grammar — 24 grid, 1.75 stroke, round caps', () => {
-  for (const name of ['document', 'pin', 'bell', 'close', 'more', 'chat', 'download', 'trash'] as const) {
-    const svg = shelfIcon(name);
+test('icon: one outline grammar — 24 grid, 1.75 stroke, round caps', () => {
+  for (const name of ['document', 'pin', 'activity', 'close', 'more', 'openInChat', 'download', 'trash', 'speak', 'markUnread', 'fork', 'rewind', 'search', 'back'] as const) {
+    const svg = icon(name);
     assert.match(svg, /viewBox="0 0 24 24"/);
     assert.match(svg, /stroke-width="1\.75"/);
     assert.match(svg, /stroke-linecap="round"/);
     assert.match(svg, /fill="none"/);
   }
+});
+
+import { shareCandidates } from './doc.ts';
+test('shareCandidates: the file, then a .txt twin for markdown (Chrome shares text/plain only), then the text', () => {
+  const md = shareCandidates({ content: '# Note', title: 'Contractor note', format: 'markdown', path: '/w/contractor-note.md' });
+  assert.equal(md.length, 3);
+  assert.equal((md[0].files as File[])[0].name, 'contractor-note.md');
+  assert.equal((md[0].files as File[])[0].type, 'text/markdown');
+  assert.equal((md[1].files as File[])[0].name, 'contractor-note.txt');
+  assert.equal((md[1].files as File[])[0].type, 'text/plain');
+  assert.deepEqual({ title: md[2].title, text: md[2].text }, { title: 'Contractor note', text: '# Note' });
+  const txt = shareCandidates({ content: 'plain', title: 'T', format: 'text', path: '' });
+  assert.equal(txt.length, 2, 'a text document needs no .txt twin');
 });

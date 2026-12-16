@@ -737,9 +737,16 @@ export function project(state: ChatState): BubbleSpec[] {
   // turn_start (a young send hermes hasn't marked yet). Nothing else —
   // not an open tool row, not a heartbeat, not a straggler typing.
   const lifecycle = state.turnLifecycle === true;
-  const awaitingStart = lifecycle && state.pendingSends.some(p =>
+  // An own send stays "young and un-acked" past its own user_message
+  // echo, which clears the pendingSend: store.awaitingStart holds it until
+  // turn_start acks it (2026-12-16 — the dots went off ~20 ms after every
+  // send and stayed off until turn_start).
+  const AWAIT_START_MS = 15_000;
+  const awaitingStart = lifecycle && (state.pendingSends.some(p =>
     !p.failed && now - p.sentAt < PLACEHOLDER_MAX_AGE_MS && !acks?.[p.messageId]
-    && !finalizedTurnUserKeys.has(p.messageId));
+    && !finalizedTurnUserKeys.has(p.messageId))
+    || Object.entries(state.awaitingStart ?? {}).some(([k, at]) =>
+      now - at < AWAIT_START_MS && !acks?.[k] && !finalizedTurnUserKeys.has(k)));
   const lifecycleLive = lifecycle && (state.turnActive === true || awaitingStart);
   let placeholderSpliced = false;
   if (lifecycle ? lifecycleLive : !serverSaysIdle) {

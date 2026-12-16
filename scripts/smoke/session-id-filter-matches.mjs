@@ -1,7 +1,10 @@
 // Contract (#206e): pasting a raw hermes session id (or a fragment of one)
-// finds the owning chat in BOTH filter surfaces:
-//   1. the drawer's "Filter sessions" box (client-side, instant), and
-//   2. the cmd+K palette's sessions section (cached paint + server repaint).
+// finds the owning chat in the search palette's chats section (cached paint
+// + server repaint).
+//
+// 2026-12-16 (spec B2): the drawer's inline "Filter sessions" box is gone —
+// the drawer's search field IS the ⌘K palette. Typing into the field opens
+// the palette with the typed text, so that is the path driven here.
 //
 // Field bug 2026-06-11: a row's own id is the `parley:<uuid>` chat id, so
 // searching for the agent-reported session id `20260611_223425_98bd2b`
@@ -17,7 +20,7 @@
 import { waitForReady, openSidebar, assert } from './lib.mjs';
 
 export const NAME = 'session-id-filter-matches';
-export const DESCRIPTION = 'raw hermes session ids (and fragments) match in the drawer Filter sessions box and the cmd+K sessions section via session_ids metadata';
+export const DESCRIPTION = 'raw hermes session ids (and fragments) typed into the drawer search field match in the palette chats section via session_ids metadata';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -55,17 +58,6 @@ export function MOCK_SETUP(mock) {
 
 const rowSel = (id) => `#sessions-list li[data-chat-id="${id}"]`;
 
-async function waitForFilterResult(page, presentId, absentId) {
-  // Filter render is debounced 100ms; poll for the settled state.
-  await page.waitForFunction(
-    ([keep, drop]) =>
-      document.querySelector(`#sessions-list li[data-chat-id="${keep}"]`) != null &&
-      document.querySelector(`#sessions-list li[data-chat-id="${drop}"]`) == null,
-    [presentId, absentId],
-    { timeout: 5_000, polling: 100 },
-  );
-}
-
 export default async function run({ page, log }) {
   await waitForReady(page);
 
@@ -86,32 +78,13 @@ export default async function run({ page, log }) {
   await page.waitForSelector(rowSel(TARGET), { timeout: 5_000 });
   await page.waitForSelector(rowSel(OTHER), { timeout: 5_000 });
 
-  // --- Surface 1: drawer Filter sessions box ---
-  await page.fill('#sess-filter-input', FRAGMENT);
-  await waitForFilterResult(page, TARGET, OTHER);
-  log(`drawer filter "${FRAGMENT}" keeps ${TARGET}, drops ${OTHER} ✓`);
-
-  await page.fill('#sess-filter-input', FULL_ID);
-  await waitForFilterResult(page, TARGET, OTHER);
-  log(`drawer filter full id "${FULL_ID}" matches ✓`);
-
-  // A non-matching id-shaped query must filter the target out too —
-  // proves the match comes from session_ids, not a pass-through.
-  await page.fill('#sess-filter-input', '20991231_000000_zzzzzz');
-  await page.waitForFunction(
-    (id) => document.querySelector(`#sessions-list li[data-chat-id="${id}"]`) == null,
-    TARGET,
-    { timeout: 5_000, polling: 100 },
-  );
-  log('non-matching session id filters the row out ✓');
-
-  await page.fill('#sess-filter-input', '');
-  await page.waitForSelector(rowSel(OTHER), { timeout: 5_000 });
-
-  // --- Surface 2: cmd+K sessions section ---
-  await page.locator('#sb-search:visible').first().click();
+  // The drawer's search field IS the palette: a typed character opens it
+  // with that character, the rest of the typing lands in its input.
+  await page.focus('#sb-search');
+  await page.keyboard.type(FRAGMENT, { delay: 20 });
   await page.waitForSelector('.cmdk-dialog[open]', { timeout: 5_000 });
-  await page.fill('.cmdk-input', FRAGMENT);
+  await page.waitForFunction((q) => document.querySelector('.cmdk-input')?.value === q, FRAGMENT, { timeout: 3_000, polling: 50 });
+  log(`typing "${FRAGMENT}" into the drawer field opened the palette with that query ✓`);
 
   const cmdkRowSel = `.cmdk-row[data-kind="session"][data-id="${TARGET}"]`;
 
@@ -135,5 +108,11 @@ export default async function run({ page, log }) {
   const otherInCmdk = await page.$(`.cmdk-row[data-kind="session"][data-id="${OTHER}"]`);
   assert(otherInCmdk == null, 'the unrelated chat must not match the session id query');
 
-  log('session-id matches in drawer filter + cmd+K sessions ✓');
+  // A non-matching id-shaped query must drop the target — proves the match
+  // comes from session_ids, not a pass-through.
+  await page.fill('.cmdk-input', '20991231_000000_zzzzzz');
+  await page.waitForFunction((sel) => document.querySelector(sel) == null, cmdkRowSel, { timeout: 5_000, polling: 100 });
+  log('non-matching session id drops the row ✓');
+
+  log('session-id matches via the drawer search field → palette chats ✓');
 }
