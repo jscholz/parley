@@ -74,16 +74,21 @@ struct DocumentReader: View {
     @State private var content: DocContent?
     @State private var loaded = false
 
+    /// "Meeting · updated 2h ago" / "Markdown · updated 2h ago".
+    private var meta: String {
+        let kind = doc.captureId != nil ? "Meeting" : doc.format == "markdown" ? "Markdown" : doc.format == "html" ? "Web page" : "Text"
+        guard let date = doc.updated else { return kind }
+        return kind + " · updated " + date.formatted(.relative(presentation: .named))
+    }
+
     var body: some View {
         Group {
             if let content {
                 if content.format == "html" {
                     HTMLDocument(html: content.content, base: api.base)
-                        .navigationTitle(content.title).navigationBarTitleDisplayMode(.inline)
-                        .toolbar { ToolbarItem(placement: .topBarTrailing) { ShareLink(item: content.content) { Image(systemName: "square.and.arrow.up") } } }
                 } else {
                     DocumentView(title: content.title, text: content.content, markdown: content.format == "markdown",
-                                 meeting: doc.captureId.map { ($0, api, nil) })
+                                 meeting: doc.captureId.map { ($0, api, nil) }, meta: meta)
                 }
             } else if loaded {
                 if doc.captureId != nil {
@@ -99,16 +104,11 @@ struct DocumentReader: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.Colors.bg)
-        .toolbar {
-            // Back to where this came up in its chat.
-            if let chat = doc.artifactChatId ?? doc.chatId {
-                ToolbarItem(placement: .bottomBar) {
-                    Button { DocOpener.shared.showInChat(chat, key: doc.artifactId, title: doc.title) } label: {
-                        Label("Show in chat", systemImage: "bubble.left.and.text.bubble.right").labelStyle(.titleAndIcon)
-                    }
-                }
-            }
-        }
+        .documentChrome(title: content?.title ?? doc.title,
+                        kind: doc.captureId != nil ? .meeting : content?.format == "html" ? .webPage : .document,
+                        shareText: content?.content,
+                        openChat: (doc.artifactChatId ?? doc.chatId).map { chat in { DocOpener.shared.showInChat(chat, key: doc.artifactId, title: doc.title) } },
+                        meeting: doc.captureId.map { ($0, api) })
         // The store's copy changes when the agent shows the document again (a live transcript does, repeatedly).
         .task(id: store.contents[doc.id]) {
             content = await store.content(for: doc, api: api)

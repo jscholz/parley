@@ -9,10 +9,17 @@ struct DocumentView: View {
     var markdown = true
     /// A meeting transcript: the audio player sits at the top and timestamps seek it.
     var meeting: (capture: String, api: ParleyAPI, duration: Double?)? = nil
+    /// The line under the title: kind and when ("Meeting · 15 Dec 11:54 · 20:00").
+    var meta: String? = nil
     @State private var chunks: [String] = []
 
     var body: some View {
         VStack(spacing: 0) {
+            if let meta {
+                Text(meta).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.xs)
+            }
             if let meeting {
                 MeetingAudioBar(audio: MeetingAudio.shared)
                     .onAppear { MeetingAudio.shared.load(capture: meeting.capture, title: title, api: meeting.api, durationHint: meeting.duration) }
@@ -41,11 +48,6 @@ struct DocumentView: View {
             .padding(Theme.Space.lg)
         }
         .background(Theme.Colors.bg)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { ShareLink(item: text) { Image(systemName: "square.and.arrow.up") } }
-        }
         .task(id: text) { chunks = MarkdownChunks.split(meeting == nil ? text : TranscriptSeek.linkify(text)) }
     }
 }
