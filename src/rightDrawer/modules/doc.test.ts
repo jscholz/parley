@@ -191,3 +191,16 @@ test('icon: one outline grammar — 24 grid, 1.75 stroke, round caps', () => {
     assert.match(svg, /fill="none"/);
   }
 });
+
+import { shareCandidates } from './doc.ts';
+test('shareCandidates: the file, then a .txt twin for markdown (Chrome shares text/plain only), then the text', () => {
+  const md = shareCandidates({ content: '# Note', title: 'Contractor note', format: 'markdown', path: '/w/contractor-note.md' });
+  assert.equal(md.length, 3);
+  assert.equal((md[0].files as File[])[0].name, 'contractor-note.md');
+  assert.equal((md[0].files as File[])[0].type, 'text/markdown');
+  assert.equal((md[1].files as File[])[0].name, 'contractor-note.txt');
+  assert.equal((md[1].files as File[])[0].type, 'text/plain');
+  assert.deepEqual({ title: md[2].title, text: md[2].text }, { title: 'Contractor note', text: '# Note' });
+  const txt = shareCandidates({ content: 'plain', title: 'T', format: 'text', path: '' });
+  assert.equal(txt.length, 2, 'a text document needs no .txt twin');
+});

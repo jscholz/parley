@@ -24,13 +24,15 @@
      Overlays main content (doesn't reflow) so the chat stays put. -->
 <aside id="sidebar" class="collapsed" aria-expanded="false">
   <div class="sidebar-top">
-    <!-- Top row: the drawer toggle. Search is the field above the list
-         (#sb-search, spec B2); ⌘K opens it from anywhere. -->
+    <!-- Top (2026-12-16, as ChatGPT / Claude and the iPhone drawer):
+         row 1 = the Parley mark + wordmark … the collapse toggle;
+         row 2 = New chat; row 3 = Search — ONE search: it opens the ⌘K
+         palette (chats, documents, messages; main.ts). Collapsed rail:
+         the mark alone, which turns into the expand toggle on hover. -->
     <div class="sidebar-top-row">
+      <span class="sb-brand" aria-hidden="true"><span class="sb-brand-mark"><span class="wm-bars"></span></span><span class="sb-brand-name">Parley</span></span>
       <button id="sb-toggle" class="sb-icon-btn" title="Toggle sessions" aria-label="Toggle session sidebar">
-        <!-- Sidebar icon (rectangle + left vertical bar) — matches the
-             canonical "toggle sidebar" affordance in VS Code style UIs.
-             Replaces the prior 3-bar hamburger. -->
+        <span class="sb-toggle-mark" aria-hidden="true"><span class="wm-bars"></span></span>
         <span data-glyph="drawerToggle" data-glyph-size="22"></span>
         <!-- Chat-unread badge (spec A3) — shown on the collapsed rail only;
              the expanded list shows per-row counts. src/pins/drawer.ts. -->
@@ -41,21 +43,18 @@
       <span data-glyph="newChat" data-glyph-size="20"></span>
       <span class="sb-label">New chat</span>
     </button>
+    <button id="sb-search" class="sb-icon-btn sb-search-row" type="button" aria-label="Search chats and messages" aria-haspopup="dialog">
+      <span data-glyph="search" data-glyph-size="20"></span>
+      <span class="sb-label">Search</span>
+      <kbd class="sb-label sess-search-kbd" id="sb-search-kbd" data-desktop-only></kbd>
+    </button>
   </div>
   <div class="sidebar-content">
     <!-- Sessions section only populated when active backend supports browsing. -->
     <div id="sb-sessions-section" style="display:none">
-      <div class="sb-sessions-header">
-        <!-- ONE search (spec B2, 2026-12-16, as the iPhone): this field IS
-             the ⌘K palette — a click, Enter or a typed character opens it
-             (chats, documents, messages). Wiring: main.ts. The lens chips
-             under it are built by sessionDrawer.ts. -->
-        <button id="sb-search" class="sess-search" type="button" aria-label="Search chats and messages" aria-haspopup="dialog">
-          <span data-glyph="search" data-glyph-size="16"></span>
-          <span class="sess-search-placeholder">Search chats and messages</span>
-          <kbd class="sess-search-kbd" id="sb-search-kbd" data-desktop-only></kbd>
-        </button>
-      </div>
+      <!-- The lens chips (All · Meetings · Unread · Drafts) are built
+           here by sessionDrawer.ts, on one row. -->
+      <div class="sb-sessions-header"></div>
       <ul id="sessions-list" class="sessions-list"></ul>
     </div>
   </div>
@@ -68,7 +67,7 @@
          fires. Wiring: src/sidebarMenu.ts. There is no account system; the
          row names the agent and the app, nothing else. -->
     <button id="sb-account" class="sb-icon-btn sb-account" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="sb-menu" title="Parley menu">
-      <span class="sb-account-mark" aria-hidden="true"><span class="wm-bars"></span></span>
+      <span class="sb-account-mark" id="sb-account-initial" aria-hidden="true"></span>
       <span class="sb-label sb-account-text"><span class="sb-account-name" id="sb-account-name">Agent</span><span class="sb-account-app" id="sb-account-app">Parley</span></span>
       <span class="sb-label sb-account-chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></span>
     </button>
@@ -1045,7 +1044,7 @@
       </button>
       <button id="call-pill-end" class="call-pill-btn call-pill-end" type="button" title="End the call" aria-label="End the call">End</button>
     </div>
-    <div class="composer">
+    <div class="composer compact">
       <div class="composer-attachments" id="composer-attachments" style="display:none"></div>
       <!-- Clear / restore live in the composer's TOP-RIGHT CORNER, not in
            the action row (his call, 2026-08-31: an x beside the headset

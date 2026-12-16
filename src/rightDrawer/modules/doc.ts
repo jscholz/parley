@@ -50,6 +50,7 @@ import { reopenClosedDoc, resolveDocArtifact } from '../docShelfSync.ts';
 import { externalLinkTarget } from '../../native/externalLinks.ts';
 import type { DocShelfSnapshot } from '../docStore.ts';
 import { log } from '../../util/log.ts';
+import { toast } from '../../toast.ts';
 
 export type DocView = 'reader' | 'list';
 
@@ -1041,18 +1042,45 @@ function canShareDocs(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 }
 
+/** What to hand the share sheet, best first: the document as its own file
+ *  (`.md` / `.html` / `.txt`), the same text as a plain `.txt` file — Chrome's
+ *  share allowlist takes text/plain but not text/markdown, so a markdown
+ *  document (and a meeting transcript) needs this to reach AirDrop, Messages,
+ *  Mail or Notes as a file — and finally the bare text. Pure (needs `File`). */
+export function shareCandidates(doc: Pick<DocState, 'content' | 'title' | 'format' | 'path'>): ShareData[] {
+  const { name, mime } = docFileName(doc as DocState);
+  const out: ShareData[] = [{ files: [new File([doc.content], name, { type: mime })], title: doc.title }];
+  if (mime !== 'text/plain') {
+    const txt = name.replace(/\.[a-z0-9]+$/i, '') + '.txt';
+    out.push({ files: [new File([doc.content], txt, { type: 'text/plain' })], title: doc.title });
+  }
+  out.push({ title: doc.title, text: doc.content });
+  return out;
+}
+
+/** The OS share sheet with the document. ONE navigator.share call, chosen
+ *  synchronously with canShare: the call needs the tap's user activation,
+ *  which a rejected first attempt would use up (so no try-then-fallback).
+ *  Anything but the user closing the sheet says so in a toast — it used to
+ *  fail silently into the log (2026-12-16, "Share does nothing"). */
 async function shareDoc(doc: DocState): Promise<void> {
-  const { name, mime } = docFileName(doc);
+  const fail = (why: string) => {
+    log(`[docs] share failed: ${why}`);
+    toast('Could not open the share sheet — use Download instead.', 'err');
+  };
+  let data: ShareData | undefined;
   try {
-    const file = new File([doc.content], name, { type: mime });
-    if (navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file], title: doc.title });
-      return;
-    }
-    await navigator.share({ title: doc.title, text: doc.content });
+    const candidates = shareCandidates(doc);
+    data = typeof navigator.canShare === 'function'
+      ? candidates.find((c) => { try { return navigator.canShare(c); } catch { return false; } })
+      : candidates[candidates.length - 1];
+  } catch (err) { fail((err as Error)?.message || String(err)); return; }
+  if (!data) { fail('no shareable form'); return; }
+  try {
+    await navigator.share(data);
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') return;   // the user closed the sheet
-    log(`[docs] share failed: ${(err as Error)?.message || err}`);
+    fail(`${(err as Error)?.name || ''} ${(err as Error)?.message || err}`);
   }
 }
 

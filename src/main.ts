@@ -2961,6 +2961,41 @@ async function boot() {
       if (el && el.style.getPropertyValue('--composer-height') !== value) el.style.setProperty('--composer-height', value);
     }
   }
+  /** One row by default (2026-12-16, as ChatGPT, Claude's app and the
+   *  iPhone): an empty or one-line composer is a single row
+   *  (+ · text · mic · call/send, `.composer.compact`). It becomes two rows
+   *  (text full width above the buttons) once the text wraps at the
+   *  one-row width or holds a newline, and stays two rows until it is
+   *  emptied — no flip-flopping at the wrap point. Decided from the mirror
+   *  height autoResize measures anyway; the class (and the mirror's style
+   *  sync) changes only when the state does, so a keystroke within a line
+   *  costs nothing extra. */
+  const composerBox = composerInput.closest('.composer') as HTMLElement | null;
+  let composerOneLinePx: number | null = null;
+  window.addEventListener('resize', () => { composerOneLinePx = null; });
+  function composerOneLine(): number {
+    if (composerOneLinePx === null && composerMirror) {
+      const keep = composerMirror.value;
+      composerMirror.value = '';
+      composerOneLinePx = composerMirror.scrollHeight;
+      composerMirror.value = keep;
+    }
+    return composerOneLinePx ?? 0;
+  }
+  /** Returns true when the row layout changed (the caller re-measures). */
+  function syncComposerRows(contentPx: number): boolean {
+    if (!composerBox) return false;
+    const v = composerInput.value;
+    const compact = composerBox.classList.contains('compact');
+    const want = !v ? true
+      : !compact ? false
+      : !v.includes('\n') && contentPx <= composerOneLine() + 1;
+    if (want === compact) return false;
+    composerBox.classList.toggle('compact', want);
+    syncComposerMirrorStyle();   // the one-row text box has its own padding
+    composerOneLinePx = null;
+    return true;
+  }
   function autoResize() {
     // Measure in an OFF-FLOW mirror, not by flipping the live textarea to
     // height:auto (2026-11-17). The flip laid the page out with the
@@ -2968,7 +3003,9 @@ async function boot() {
     // draft taller than the cap, a transient jump of hundreds of px that
     // moved the transcript twice per key. The mirror lays out in its own
     // absolute box, so nothing else moves.
-    const next = Math.min(measureComposerContentHeight(), composerCap());
+    let contentPx = measureComposerContentHeight();
+    if (syncComposerRows(contentPx)) contentPx = measureComposerContentHeight();
+    const next = Math.min(contentPx, composerCap());
     // The common keystroke — typing within a line — ends here: the height
     // did not change, so there is nothing to write and no page geometry to
     // read. Everything below runs only when the composer grows or shrinks.
@@ -3015,6 +3052,9 @@ async function boot() {
   composerInput.addEventListener('input', applyComposerSpellcheck);
   // composerDrafts restores a chat's draft without an input event.
   window.addEventListener('parley:draft-changed', applyComposerSpellcheck);
+  // A restored / switched draft sets the value without an input event: the
+  // row layout (one row vs two) follows it.
+  window.addEventListener('parley:draft-changed', () => autoResize());
   installComposerLatencyDiag(composerInput);
 
   // Paste image support — if the clipboard has an image (e.g. screenshot
