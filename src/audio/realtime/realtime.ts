@@ -1482,6 +1482,9 @@ export class WebRTCSTTProvider implements STTProvider {
   private listener: ((ev: STTTranscriptEvent) => void) | null = null;
   private savedListener: ((ev: any) => void) | null = null;
   private started = false;
+  private peerAtStart: string | null = null;
+  /** Settles an in-flight finish() (with null) when the session stops. */
+  private abortFinish: (() => void) | null = null;
 
   async start(opts?: { sessionId?: string | null; chatId?: string | null }): Promise<void> {
     if (this.started) return;
@@ -1496,6 +1499,12 @@ export class WebRTCSTTProvider implements STTProvider {
         chatId: opts?.chatId ?? null,
       });
       this.started = true;
+      // The bridge keeps a `stream` peer's audio for two-pass dictation
+      // (finish() below). Every dictation opens its own peer, so that
+      // buffer starts empty — no `dictation-reset` needed. What CAN break
+      // it is a reconnect (attemptReopen): the new peer holds only the
+      // audio after it. Remember the peer this dictation started on.
+      this.peerAtStart = active?.peerId ?? null;
     } catch (e) {
       // Restore listener on failure so the host page isn't left with a
       // dangling provider listener that won't see any future events.
@@ -1506,6 +1515,7 @@ export class WebRTCSTTProvider implements STTProvider {
   }
 
   async stop(): Promise<void> {
+    if (this.abortFinish) this.abortFinish();
     if (!this.started) {
       // Even if we never finished start(), any in-flight save needs
       // unwinding. Idempotent.
@@ -1521,6 +1531,53 @@ export class WebRTCSTTProvider implements STTProvider {
       setDataChannelListener(this.savedListener);
       this.savedListener = null;
     }
+  }
+
+  /** Two-pass dictation (2026-12-17; bridge side: audio-bridge/
+   *  dictation_final.py). Turns the mic track off (the peer stays up),
+   *  sends `{type:'dictation-finish', id}` and waits for the matching
+   *  `{type:'dictation-final', id, text}` — the whole dictation transcribed
+   *  in one pass. Null on an `error` reply, after `timeoutMs`, when the
+   *  channel is not open, or when the peer was replaced by a reconnect
+   *  mid-dictation (its audio would cover only the tail). */
+  async finish(timeoutMs: number): Promise<string | null> {
+    const session = active;
+    if (!this.started || !session || session.mode !== 'stream') return null;
+    try { session.micStream?.getAudioTracks().forEach((t) => { t.enabled = false; }); } catch { /* ignore */ }
+    const dc = session.dataChannel;
+    if (!dc || dc.readyState !== 'open') return null;
+    if (!session.peerId || session.peerId !== this.peerAtStart) {
+      diag('[webrtc-stt] two-pass skipped: the peer changed during the dictation');
+      return null;
+    }
+    const id = (globalThis.crypto as any)?.randomUUID?.() ?? `df-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    return await new Promise<string | null>((resolve) => {
+      let done = false;
+      const settle = (text: string | null) => {
+        if (done) return;
+        done = true;
+        untap();
+        clearTimeout(timer);
+        if (this.abortFinish === abort) this.abortFinish = null;
+        resolve(text);
+      };
+      const abort = () => settle(null);
+      this.abortFinish = abort;
+      const untap = tapEnvelopes((ev) => {
+        if (ev?.type !== 'dictation-final' || ev.id !== id) return;
+        settle(ev.error == null && typeof ev.text === 'string' ? ev.text : null);
+      });
+      const timer = setTimeout(() => {
+        log(`[webrtc-stt] two-pass: no dictation-final within ${timeoutMs} ms — keeping the live text`);
+        settle(null);
+      }, timeoutMs);
+      try {
+        dc.send(JSON.stringify({ type: 'dictation-finish', id }));
+      } catch (e: any) {
+        diag('[webrtc-stt] dictation-finish send failed', e?.message);
+        settle(null);
+      }
+    });
   }
 
   onTranscript(cb: (ev: STTTranscriptEvent) => void): Unsubscribe {

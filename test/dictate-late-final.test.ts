@@ -253,10 +253,11 @@ describe('dictate — late final after user-driven reset', () => {
     textarea.selectionEnd = textarea.value.length;
     textarea.dispatchEvent({ type: 'input' });
 
-    // The late final bakes the same words over its own interim — the
-    // value is unchanged and nothing lands at the user's caret.
+    // The late final bakes the same words over its own interim — nothing
+    // lands at the user's caret. (Since 2026-12-17 the final is fitted to
+    // where it lands: text now follows it, so it gets its one space.)
     userFinal(provider, 'Hello world from voice.');
-    assert.equal(textarea.value, 'Hello world from voice.X');
+    assert.equal(textarea.value, 'Hello world from voice. X');
     assert.equal(countOccurrences(textarea.value, 'Hello world from voice.'), 1);
   });
 
@@ -372,10 +373,11 @@ describe('dictate — late final after user-driven reset', () => {
     userInterim(provider, 'Hello world today');
 
     // Front is intact (no corruption), original interim untouched, and
-    // the new utterance landed at the user's caret with a word-break.
+    // the new utterance landed at the user's caret with a word-break —
+    // fitted mid-sentence (lowercase) since 2026-12-17.
     assert.equal(
       textarea.value,
-      'PREFIX Hello world Hello world today',
+      'PREFIX Hello world hello world today',
       'stale anchor must be re-synced; the front of the buffer must not be overwritten',
     );
   });
@@ -423,8 +425,10 @@ describe('dictate — late final after user-driven reset', () => {
     const cursorBefore = textarea.selectionStart;
     userInterim(provider, 'Second utterance.');
     userFinal(provider, 'Second utterance.');
+    // Lands at the caret (inside "utter|."), fitted there since
+    // 2026-12-17: mid-sentence lowercase, no doubled full stop.
     assert.ok(
-      textarea.value.includes('Second utterance.'),
+      textarea.value.includes('second utterance'),
       'utterance after suppression window expires should be inserted',
     );
     assert.ok(

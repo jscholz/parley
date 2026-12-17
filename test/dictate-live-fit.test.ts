@@ -1,0 +1,218 @@
+/**
+ * @fileoverview Live dictation (dictate.ts) since 2026-12-17: every interim
+ * and final is fitted to where it lands, the join rule drops a pause's full
+ * stop between two dictated phrases, ✕ drops the phrase in progress, and
+ * two-pass finish() swaps the words this dictation wrote for the one-pass
+ * transcript — only while they are one untouched passage.
+ */
+
+import { describe, it, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import type { STTProvider, TranscriptEvent, Unsubscribe } from '../src/audio/shared/stt-provider.ts';
+
+(globalThis as any).window = (globalThis as any).window || {};
+(globalThis as any).location = (globalThis as any).location || { search: '' };
+(globalThis as any).localStorage = (globalThis as any).localStorage || {
+  getItem: () => null, setItem: () => {}, removeItem: () => {},
+};
+const docListeners: Record<string, Array<(ev: any) => void>> = {};
+let activeElementRef: any = null;
+(globalThis as any).document = (globalThis as any).document || {
+  addEventListener: (type: string, fn: (ev: any) => void) => { (docListeners[type] ||= []).push(fn); },
+  removeEventListener: () => {},
+  get activeElement() { return activeElementRef; },
+  documentElement: { classList: { contains: () => false } },
+};
+(globalThis as any).Event = (globalThis as any).Event || class { type: string; constructor(t: string) { this.type = t; } };
+
+/** A textarea with the DOM's setRangeText 'preserve' caret semantics. */
+class FakeTextarea {
+  value = '';
+  selectionStart = 0;
+  selectionEnd = 0;
+  private listeners: Record<string, Array<(ev: any) => void>> = {};
+  addEventListener(type: string, fn: (ev: any) => void) { (this.listeners[type] ||= []).push(fn); }
+  removeEventListener() {}
+  setRangeText(text: string, start: number, end: number, _mode: string) {
+    this.value = this.value.slice(0, start) + text + this.value.slice(end);
+    const delta = text.length - (end - start);
+    const fix = (p: number) => (p > end ? p + delta : p > start ? start : p);
+    this.selectionStart = fix(this.selectionStart);
+    this.selectionEnd = fix(this.selectionEnd);
+  }
+  setSelectionRange(a: number, b: number) { this.selectionStart = a; this.selectionEnd = b; }
+  dispatchEvent(ev: any) { for (const fn of this.listeners[ev.type] || []) fn(ev); }
+  focus() { activeElementRef = this; }
+  /** The user types `text` at `at` (fires 'input' like the browser). */
+  type(text: string, at = this.value.length) {
+    this.value = this.value.slice(0, at) + text + this.value.slice(at);
+    this.selectionStart = this.selectionEnd = at + text.length;
+    this.dispatchEvent({ type: 'input' });
+  }
+}
+
+class MockProvider implements STTProvider {
+  private listener: ((ev: TranscriptEvent) => void) | null = null;
+  finishReply: string | null | (() => Promise<string | null>) = null;
+  finishCalls = 0;
+  async start() {}
+  async stop() {}
+  onTranscript(cb: (ev: TranscriptEvent) => void): Unsubscribe {
+    this.listener = cb;
+    return () => { if (this.listener === cb) this.listener = null; };
+  }
+  async finish(_timeoutMs: number) {
+    this.finishCalls++;
+    return typeof this.finishReply === 'function' ? this.finishReply() : this.finishReply;
+  }
+  interim(text: string) { this.listener?.({ type: 'transcript', role: 'user', is_final: false, text }); }
+  final(text: string) { this.listener?.({ type: 'transcript', role: 'user', is_final: true, text }); }
+  /** Deepgram's UtteranceEnd: an empty final. */
+  end() { this.final(''); }
+}
+
+import * as dictate from '../src/audio/realtime/dictate.ts';
+
+describe('live dictation — fitting, join rule, cancel, two-pass', () => {
+  let ta: FakeTextarea;
+  let p: MockProvider;
+  const begin = async (value: string, caret = value.length) => {
+    ta.value = value;
+    ta.selectionStart = ta.selectionEnd = caret;
+    await dictate.start({ initialCursor: caret, provider: p });
+  };
+
+  beforeEach(() => {
+    ta = new FakeTextarea();
+    activeElementRef = ta;
+    dictate.init(ta as unknown as HTMLTextAreaElement);
+    p = new MockProvider();
+  });
+  afterEach(async () => {
+    await dictate.stop();
+    activeElementRef = null;
+  });
+
+  it('his example: a final dictated mid-sentence is fitted (interim and final)', async () => {
+    await begin('Can you add a section about where we landed', 'Can you add a section'.length);
+    p.interim('At the');
+    assert.equal(ta.value, 'Can you add a section at the about where we landed');
+    p.final('At the bottom.');
+    assert.equal(ta.value, 'Can you add a section at the bottom about where we landed');
+    assert.equal(ta.selectionStart, 'Can you add a section at the bottom'.length);
+  });
+
+  it('join rule across a pause: "to." + "Go home." → "to go home."', async () => {
+    await begin('');
+    p.final('I want to.');
+    p.end();
+    assert.equal(ta.value, 'I want to. ');
+    p.interim('Go');
+    p.final('Go home.');
+    assert.equal(ta.value, 'I want to go home.');
+  });
+
+  it('join rule inside one utterance, and before a continuation word', async () => {
+    await begin('');
+    p.final('It works.');
+    p.final('Which is nice.');
+    assert.equal(ta.value, 'It works which is nice.');
+  });
+
+  it('a real sentence end stays; "?" is never joined', async () => {
+    await begin('');
+    p.final('It works.');
+    p.end();
+    p.final('Next we ship.');
+    assert.equal(ta.value, 'It works. Next we ship.');
+    p.end();
+    p.final('Is it to?');
+    p.end();
+    p.final('And then.');
+    assert.equal(ta.value, 'It works. Next we ship. Is it to? And then.');
+  });
+
+  it('never a typed full stop: after the user types, no join', async () => {
+    await begin('');
+    p.final('I want to.');
+    p.end();
+    ta.type('');            // any edit counts (an input event)
+    ta.type('x', 0);
+    ta.selectionStart = ta.selectionEnd = ta.value.length;
+    p.final('Go home.');
+    assert.equal(ta.value, 'xI want to. Go home.');
+  });
+
+  it('✕ (cancel) drops the phrase in progress and keeps the finished ones', async () => {
+    await begin('');
+    p.final('Keep this.');
+    p.interim('drop this part');
+    assert.equal(ta.value, 'Keep this. drop this part');
+    await dictate.cancel();
+    assert.equal(ta.value, 'Keep this.');
+    assert.equal(dictate.isActive(), false);
+  });
+
+  it('two-pass replaces exactly the dictated span when untouched', async () => {
+    await begin('Note:  Thanks', 'Note: '.length);
+    p.final('I want to.');
+    p.end();
+    p.final('Ship it Friday.');
+    assert.equal(ta.value, 'Note: I want to ship it Friday. Thanks');
+    p.interim('And tell');              // a phrase still in progress is part of it
+    p.finishReply = 'I want to ship it Friday, and tell Sam.';
+    const outcome = await dictate.finish();
+    assert.equal(outcome, 'replaced');
+    assert.equal(ta.value, 'Note: I want to ship it Friday, and tell Sam. Thanks');
+    assert.equal(ta.selectionStart, 'Note: I want to ship it Friday, and tell Sam.'.length);
+    assert.equal(dictate.isActive(), false);
+  });
+
+  it('two-pass keeps the live text when the user typed during the dictation', async () => {
+    await begin('');
+    p.final('Hello there.');
+    p.end();
+    ta.type('!', ta.value.length);
+    p.finishReply = 'Hello there, friend.';
+    assert.equal(await dictate.finish(), 'kept');
+    assert.equal(ta.value, 'Hello there. !');
+  });
+
+  it('two-pass keeps the live text when an utterance began elsewhere (caret moved)', async () => {
+    await begin('Start. End.', 'Start.'.length);
+    p.final('One.');
+    p.end();
+    // The user clicks to the end; the next utterance anchors there.
+    ta.selectionStart = ta.selectionEnd = ta.value.length;
+    p.final('Two.');
+    p.finishReply = 'One two.';
+    assert.equal(await dictate.finish(), 'kept');
+    assert.ok(ta.value.includes('One.') && ta.value.includes('Two.'), ta.value);
+  });
+
+  it('two-pass: no transcript (null / error / timeout) or an empty one keeps the live text', async () => {
+    await begin('');
+    p.final('Live words.');
+    p.finishReply = null;
+    assert.equal(await dictate.finish(), 'kept');
+    assert.equal(ta.value, 'Live words.');
+    await begin('');
+    p.final('Live words.');
+    p.finishReply = '  ';
+    assert.equal(await dictate.finish(), 'kept');
+    assert.equal(ta.value, 'Live words.');
+  });
+
+  it('two-pass: a stop() while waiting (chat switch) abandons the swap', async () => {
+    await begin('');
+    p.final('Live words.');
+    let release: (v: string) => void = () => {};
+    p.finishReply = () => new Promise<string>((r) => { release = r; });
+    const pending = dictate.finish();
+    assert.equal(dictate.isFinishing(), true);
+    await dictate.stop();
+    release('Other words.');
+    assert.equal(await pending, 'kept');
+    assert.equal(ta.value, 'Live words.');
+  });
+});
