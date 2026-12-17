@@ -31,8 +31,7 @@ struct ChatScreen: View {
     @State private var returnToBottom = false
     /// A passage to quote into the reply: written into the text at the caret as "> " lines (inline, 2026-12-15).
     @State private var quoteInsertion: String?
-    /// The message open in the select-text sheet.
-    @State private var selecting: Message?
+
     /// The bar's title: the chat's saved title, or for a new chat its first message once sent.
     @State private var title: String
     @Environment(\.scenePhase) private var scenePhase
@@ -171,11 +170,6 @@ struct ChatScreen: View {
                 Button("Documents, pins and activity", systemImage: "tray.full", action: onShowPins).tint(Theme.Colors.text)
             }
         }
-        .sheet(isPresented: Binding(get: { selecting != nil }, set: { if !$0 { selecting = nil } })) {
-            if let message = selecting {
-                SelectTextSheet(text: message.text) { passage in quoteInsertion = passage }
-            }
-        }
         .sheet(isPresented: Binding(get: { toolSteps != nil }, set: { if !$0 { toolSteps = nil } })) {
             ToolStepsSheet(steps: toolSteps ?? [])
         }
@@ -198,7 +192,7 @@ struct ChatScreen: View {
             actions.rewind = { rewindTarget = $0 }
             actions.agentLabel = agentLabel
             actions.quote = { message in quoteInsertion = message.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-            actions.selectText = { selecting = $0 }
+            actions.quoteText = { quoteInsertion = $0 }
             actions.pendingApproval = { [attention] key in attention.approval(id: key) }
             actions.answerApproval = { [attention, api] approval, choice in
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -314,10 +308,7 @@ struct TranscriptItemView: View {
                     AttachmentGrid(files: message.attachments, api: actions.api) { url, name in actions.showImage(url, name) }
                 }
                 if !message.text.isEmpty {
-                    Text(message.text)
-                        .font(.system(size: TextSize.points))
-                        .foregroundStyle(Theme.Colors.text)
-                        .contextMenu { MessageTextMenu(message: message) }
+                    MessageText(markdown: message.text, plain: true) { actions.quoteText($0) }
                         .padding(.horizontal, Theme.Space.lg)
                         .padding(.vertical, 10)
                         .background(Theme.Colors.userBubble, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
@@ -333,9 +324,7 @@ struct TranscriptItemView: View {
                     Label("Scheduled", systemImage: "clock").font(.caption2.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
                         .textCase(.uppercase)
                     Text(job).font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.text)
-                    Markdown(message.text)
-                        .markdownTheme(.parley)
-                        .contextMenu { MessageTextMenu(message: message) }
+                    MessageText(markdown: message.text) { actions.quoteText($0) }
                     MessageActions(message: message, role: "assistant")
                 }
                 .padding(Theme.Space.md)
@@ -346,9 +335,7 @@ struct TranscriptItemView: View {
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
             } else {
                 VStack(alignment: .leading, spacing: Theme.Space.sm) {
-                    Markdown(message.text)
-                        .markdownTheme(.parley)
-                        .contextMenu { if !message.pending { MessageTextMenu(message: message) } }
+                    MessageText(markdown: message.text) { actions.quoteText($0) }
                     if !message.pending { MessageActions(message: message, role: "assistant") }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -423,18 +410,6 @@ private struct AttachmentGrid: View {
     }
 }
 
-/// Long-press on a message's text (as in Claude's app): copy it, open it to select a passage, or quote it whole.
-private struct MessageTextMenu: View {
-    let message: Message
-    @Environment(TranscriptActions.self) private var actions
-
-    var body: some View {
-        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-        Button("Select text", systemImage: "text.cursor") { actions.selectText(message) }
-        Button("Quote in reply", systemImage: "text.quote") { actions.quote(message) }
-    }
-}
-
 /// The small row under a message: copy, pin, the time, and (for replies) "mark unread from here".
 private struct MessageActions: View {
     let message: Message
@@ -504,7 +479,6 @@ private struct MessageActions: View {
                         Menu {
                             Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") { actions.togglePin(message, role: role) }
                             Button("Quote in reply", systemImage: "text.quote") { actions.quote(message) }
-                            Button("Select text", systemImage: "text.cursor") { actions.selectText(message) }
                             Button("Fork from here", systemImage: "arrow.triangle.branch") { actions.fork(message) }
                             Button("Rewind to here", systemImage: "arrow.uturn.backward", role: .destructive) { actions.rewind(message) }
                         } label: {
@@ -514,7 +488,6 @@ private struct MessageActions: View {
                     } else {
                         Menu {
                             Button("Quote in reply", systemImage: "text.quote") { actions.quote(message) }
-                            Button("Select text", systemImage: "text.cursor") { actions.selectText(message) }
                             Button("Fork from here", systemImage: "arrow.triangle.branch") { actions.fork(message) }
                         } label: {
                             Image(systemName: "ellipsis").frame(width: 18, height: 18).contentShape(Rectangle())
