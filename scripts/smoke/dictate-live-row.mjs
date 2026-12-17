@@ -271,11 +271,20 @@ export default async function run({ page, log }) {
   await user('Keep this.', true);
   await user('drop this part', false);
   assert((await value()).includes('drop this part'), '5: the interim must be showing before ✕');
+  // The phrase in progress is drawn muted (composerQuotes.ts); the finished one is not.
+  await pollUntil(page, () => {
+    const m = document.querySelector('.composer-quote-view:not(.composer-quote-bars) .cq-muted');
+    return !!m && m.textContent.includes('drop this part') && !m.textContent.includes('Keep this');
+  }, undefined, { timeout: 3_000, label: '5: the phrase in progress must be drawn muted' });
+  await shot(page, 'dictation-interim-muted');
+  log('5 ✓ the phrase in progress is drawn muted');
   const sent5 = await finishSent();
   await click('.memo-bar .memo-trash');
   await waitRowGone('5');
   assert((await value()).trim() === 'Keep this.', `5: ✕ must drop the phrase in progress only, got "${await value()}"`);
   assert(await finishSent() === sent5, '5: ✕ must not ask for a one-pass transcript');
+  await pollUntil(page, () => !document.querySelector('.composer-quote-view .cq-muted'), undefined,
+    { timeout: 3_000, label: '5: nothing may stay muted after the dictation ends' });
   log('5 ✓ ✕ dropped the unfinished phrase, kept the finished one');
 
   await resetServerSettings(page, { dictateRealtime: true });
