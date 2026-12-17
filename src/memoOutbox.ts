@@ -490,6 +490,7 @@ export async function flushOutbox() {
         // durable queue so a bad-connection upload retried here instead
         // of evaporating.
         if (id) markDelivered(id);
+        const landToken = typeof item?.landToken === 'string' ? item.landToken : null;
         // ADDRESSED, not pointed: the transcript goes to the chat the
         // dictation was spoken into (item.chatId, captured at recording
         // start), not to whatever composer is on screen when the upload
@@ -497,11 +498,14 @@ export async function flushOutbox() {
         // byte-for-byte as before; a different chat → the origin's
         // persisted draft. This branch is the one the durable retry
         // drains through, so it covers the late deliveries too.
-        dictationBinding.deliver(text, {
+        const route = dictationBinding.deliver(text, {
           originChatId: item?.chatId ?? null,
           anchorId: typeof item?.anchorId === 'number' ? item.anchorId : null,
         });
         status.setStatus('', null);
+        // The dictation row is waiting on this transcript: it landed in
+        // the composer on screen (or not: another chat's draft, no words).
+        if (landToken) settleLanding(landToken, route === 'composer' && !!text.trim());
         return;
       }
       // Model removal (writer migration): drop the decoration — the
@@ -739,8 +743,15 @@ export async function transcribeToComposer(
   durationMs?: number,
   anchorId?: number | null,
   originChatId?: string | null,
+  /** The dictation row (2026-12-17) shows "Transcribing…" and, for ↑,
+   *  sends once the words are in: told true when this recording's
+   *  transcript lands in the composer on screen, false when it does not
+   *  land on this attempt (offline, queued for retry, failed, empty,
+   *  another chat's draft) — it may still land later, as it always did. */
+  onLanded?: (landed: boolean) => void,
 ): Promise<void> {
-  if (!audioBlob) return;
+  const landToken = onLanded ? awaitLanding(onLanded) : null;
+  if (!audioBlob) { if (landToken) settleLanding(landToken, false); return; }
   // Same hard ceiling as memos: a too-big blob just retries forever and
   // blocks the queue for everything behind it. Drop it up front rather
   // than persisting it.
@@ -750,6 +761,7 @@ export async function transcribeToComposer(
     status.setStatus(`Recording too long (${mb}MB) — try shorter chunks.`, 'err');
     try { playFeedback('error'); } catch {}
     composer.releaseAnchor(anchorId);
+    if (landToken) settleLanding(landToken, false);
     return;
   }
 
@@ -771,10 +783,14 @@ export async function transcribeToComposer(
     // and the deliveries most likely to arrive off-origin are exactly
     // the slow ones. See dictationBinding.ts.
     chatId: originChatId ?? null,
+    // In-memory pairing with the dictation row's waiter; after a reload
+    // there is no waiter and the transcript lands for review, as before.
+    ...(landToken ? { landToken } : {}),
   });
   log('dictate: queued audio blob (' + Math.round(audioBlob.size / 1024) + 'KB) toComposer');
 
-  composer.setInterim('Transcribing…');
+  // The dictation row says "Transcribing…" itself while it waits.
+  if (!landToken) composer.setInterim('Transcribing…');
 
   // Attempt unless the OS says there is no network at all — a down
   // stream is not a reason to hold a short POST (2026-09-12).
@@ -784,13 +800,31 @@ export async function transcribeToComposer(
     // the ghost line so the user knows the dictation wasn't lost.
     composer.setInterim('Dictation queued — will transcribe when connected');
     status.setStatus('Dictation queued — will transcribe when connected');
+    if (landToken) settleLanding(landToken, false);
     return;
   }
 
   // Online: drain now. flushOutbox handles success (appendText), timeout
   // (keeps queued + "will retry" ghost line), permanent failure (drops +
   // narrates), and empty transcript — all via the toComposer branches.
-  flushOutbox().catch(() => {});
+  // Whatever did not land on this pass tells the row so (a no-op when
+  // the toComposer branch already settled it).
+  flushOutbox().catch(() => {}).finally(() => { if (landToken) settleLanding(landToken, false); });
+}
+
+/** Waiters for batch-dictation transcripts (see transcribeToComposer's
+ *  onLanded). In memory only, by design. */
+const landingWaiters = new Map<string, (landed: boolean) => void>();
+function awaitLanding(cb: (landed: boolean) => void): string {
+  const token = `land-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  landingWaiters.set(token, cb);
+  return token;
+}
+function settleLanding(token: string, landed: boolean): void {
+  const cb = landingWaiters.get(token);
+  if (!cb) return;
+  landingWaiters.delete(token);
+  try { cb(landed); } catch { /* the row's business */ }
 }
 
 /** Committed Listen (turn-based call) utterance: persist to the durable

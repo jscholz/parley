@@ -69,6 +69,8 @@ export async function start(opts) {
     insertBefore: opts.insertBefore,
     sendBtn: opts.sendBtn,
     onCancel: () => { cleanup(); if (opts.onCancel) opts.onCancel(); },
+    // Batch dictation draws the dictation row (✕ · waveform · timer · ■ · ↑).
+    dictation: opts.dictation,
   });
 
   try {
@@ -126,6 +128,11 @@ export async function start(opts) {
   // with .active on stopVoice.
   try { document.getElementById('btn-mic')?.classList.add('listening'); } catch {}
   return true;
+}
+
+/** Dictation row only: a status in place of the waveform (null clears). */
+export function setStatus(text: string | null) {
+  bar?.setStatus(text);
 }
 
 /** Cancel the current memo without producing a blob — equivalent to

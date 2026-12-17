@@ -5031,6 +5031,44 @@
   .memo-btn { flex-shrink: 0; }
   .memo-dot { flex-shrink: 0; }
 
+  /* The dictation row (2026-12-17, the iPhone app's DictationRow), live and
+     batch dictation alike: on the composer's own surface under the text box,
+     ✕ · waveform · timer · ■ · ↑; a status with a spinner replaces the
+     waveform and timer while one applies (recorderBar.ts setStatus). */
+  .composer > .memo-bar.dictation-bar {
+    width: 100%; max-width: 100%; margin: 0;
+    background: transparent; border-radius: 0;
+    padding: 2px 8px 6px 6px; gap: 8px; min-height: 48px;
+  }
+  .dictation-bar .memo-cancel,
+  .dictation-bar .memo-stop {
+    width: 36px; height: 36px; padding: 0; justify-content: center;
+  }
+  .dictation-bar .memo-cancel { color: var(--muted); }
+  .dictation-bar .memo-cancel svg { width: 20px; height: 20px; }
+  .dictation-bar .memo-cancel:hover { color: var(--fg); }
+  .dictation-bar .memo-stop {
+    border-radius: 50%; color: var(--fg);
+    background: var(--surface-subtle-2);
+  }
+  .dictation-bar .memo-stop svg { width: 14px; height: 14px; }
+  .dictation-bar .memo-stop:hover:not(:disabled) { color: var(--fg); filter: brightness(0.96); }
+  .dictation-bar .memo-send { flex-shrink: 0; }
+  .dictation-bar button:disabled { opacity: 0.45; cursor: default; }
+  .dictation-bar .memo-wave[hidden],
+  .dictation-bar .memo-timer[hidden],
+  .dictation-bar .memo-status[hidden] { display: none; }
+  .dictation-bar .memo-status {
+    flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px;
+    font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden;
+  }
+  .dictation-bar .memo-spinner {
+    width: 14px; height: 14px; flex-shrink: 0; border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--muted) 35%, transparent);
+    border-top-color: var(--muted);
+    animation: transcript-spin 0.9s linear infinite;
+  }
+
   /* ── Debug ── */
   #debug {
     position: fixed; bottom: 0; left: 0; right: 0; max-height: 30vh;

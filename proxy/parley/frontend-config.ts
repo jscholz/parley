@@ -94,8 +94,8 @@ export const FRONTEND_SETTINGS = {
   dictateRealtime:        { category: 'composer',        default: true },
   // Two-pass live dictation (2026-12-17): on stop, the dictation's audio is
   // transcribed again in one pass by the audio bridge (dictation_final.py)
-  // and replaces the live words. The iPhone app honours it; the web's live
-  // dictation follows when its new dictation UX lands.
+  // and replaces the live words. The iPhone app and the web's live dictation
+  // (src/audio/realtime/dictate.ts finish()) both honour it.
   dictationTwoPass:       { category: 'composer',        default: true },
   // Pinned sessions: JSON-encoded ordered array of session ids, stored
   // as a STRING (coerceValue is scalar-only). Written programmatically
