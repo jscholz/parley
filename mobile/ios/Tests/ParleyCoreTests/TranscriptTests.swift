@@ -925,6 +925,23 @@ final class DictationInsertTests: XCTestCase {
         XCTAssertEqual(mid.text, "go quickly now")
     }
 
+    /// His 2026-12-17 example, and the rules the web composer shares (dictationSplice.test.ts).
+    func testDictationIsFittedToWhereItLands() {
+        let text = "Can you add a section about where we landed"
+        let at = ("Can you add a section" as NSString).length
+        XCTAssertEqual(ComposerMarkdown.insertDictation("At the bottom.", into: text, at: at).text,
+                       "Can you add a section at the bottom about where we landed")
+        XCTAssertEqual(ComposerMarkdown.insertDictation("Another point.", into: "Done with that. Next thing.", at: 16).text,
+                       "Done with that. Another point. Next thing.")
+        XCTAssertEqual(ComposerMarkdown.insertDictation("A test.", into: "We should add, then ship", at: 13).text,
+                       "We should add a test, then ship")
+        let vocab: Set<String> = ["Jonbot", "Raspberry Pi"]
+        for (said, kept) in [("I think so.", "I think so"), ("MRI results.", "MRI results"), ("iPhone app.", "iPhone app"),
+                             ("Jonbot said.", "Jonbot said"), ("Raspberry Pi board.", "Raspberry Pi board"), ("The plan.", "the plan")] {
+            XCTAssertEqual(ComposerMarkdown.fitDictation(said, before: "see ", after: " more", vocabulary: vocab), kept)
+        }
+    }
+
     func testAtTheEndOrWithNoCaretItAppendsAsBefore() {
         XCTAssertEqual(ComposerMarkdown.insertDictation("more", into: "some text  ", at: nil).text, "some text more")
         XCTAssertEqual(ComposerMarkdown.insertDictation("more", into: "some text", at: 9).text, "some text more")
