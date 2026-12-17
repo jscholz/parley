@@ -286,18 +286,19 @@ final class PastingTextView: UITextView {
 
     func endLive() {
         guard isLive else { return }
-        if liveSpan != nil { show(liveBase, muted: nil, caret: min(liveAnchor, (liveBase as NSString).length)) }
+        // Clean up: the text without any phrase still in progress, and nothing left muted.
+        show(liveSpan != nil ? liveBase : text, muted: nil, caret: liveSpan != nil ? min(liveAnchor, (liveBase as NSString).length) : selectedRange.location)
         isLive = false
         liveSpan = nil
     }
 
     private func show(_ newText: String, muted: NSRange?, caret: Int) {
-        if text != newText {
-            textStorage.beginEditing()
-            textStorage.replaceCharacters(in: NSRange(location: 0, length: textStorage.length), with: newText)
-            if let font { textStorage.addAttributes([.font: font, .foregroundColor: UIColor(Theme.Colors.text)], range: NSRange(location: 0, length: textStorage.length)) }
-            textStorage.endEditing()
-        }
+        textStorage.beginEditing()
+        if text != newText { textStorage.replaceCharacters(in: NSRange(location: 0, length: textStorage.length), with: newText) }
+        // Always: a final phrase worded exactly like the muted phrase it replaces leaves the text unchanged, and
+        // kept its grey (2026-12-17 device report).
+        if let font { textStorage.addAttributes([.font: font, .foregroundColor: UIColor(Theme.Colors.text)], range: NSRange(location: 0, length: textStorage.length)) }
+        textStorage.endEditing()
         restyle()
         if let muted, muted.location + muted.length <= textStorage.length {
             textStorage.addAttribute(.foregroundColor, value: UIColor(Theme.Colors.textSecondary), range: muted)

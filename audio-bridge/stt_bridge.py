@@ -658,6 +658,25 @@ async def _pump_audio(track, pcm_q: "asyncio.Queue[Optional[bytes]]", peer) -> N
             pass
 
 
+# Dictation (`stream` peers: the composers' live dictation) waits longer for
+# silence before Deepgram closes a phrase (2026-12-17). At the default 300 ms
+# every brief pause became its own "sentence" — a capital and a full stop
+# mid-thought ("him. To to verify?") — which is why he used memo mode
+# instead. The words still stream as interims meanwhile. Calls (`talk`) keep
+# the short endpoint: their turn-taking depends on it.
+DICTATION_ENDPOINTING_MS = int(os.environ.get("PARLEY_DICTATION_ENDPOINTING_MS", "1000"))
+
+
+def dictation_spec(spec, mode):
+    """The provider spec for a peer: `stream` (dictation) gets the longer endpoint."""
+    if mode != "stream" or DICTATION_ENDPOINTING_MS <= 0:
+        return spec
+    from dataclasses import replace
+    options = dict(spec.options)
+    options["endpointing"] = DICTATION_ENDPOINTING_MS
+    return replace(spec, options=options)
+
+
 async def _run_stt(
     peer,
     voice_config: VoiceConfig,
@@ -693,6 +712,7 @@ async def _run_stt(
         )
     else:
         spec = base_spec
+    spec = dictation_spec(spec, getattr(peer, "mode", None))
     stt = get_stt_provider(spec)
 
     # Frame of pure silence at the same shape the mic produces (16 kHz
