@@ -147,6 +147,7 @@
 import * as conn from './realtime.ts';
 import * as dictationBinding from '../../dictationBinding.ts';
 import { dictationVocabulary } from '../../composer.ts';
+import { refreshMuted, setMutedSource } from '../../composerQuotes.ts';
 import { pauseStopAt, replaceDictated, spliceLive } from '../../dictationSplice.ts';
 import { log, diag } from '../../util/log.ts';
 import { diffEdit, shiftSpan } from '../../util/textAnchor.ts';
@@ -203,6 +204,15 @@ let anchor: number | null = null;
 let committedLen = 0;
 /** Length of in-flight interim past anchor+committedLen. */
 let interimLen = 0;
+
+// The phrase in progress is drawn muted in the composer (composerQuotes.ts),
+// as on the iPhone: the range is read at each render, so it always matches
+// the text drawn.
+setMutedSource(() => {
+  if (anchor === null || interimLen <= 0) return null;
+  const start = anchor + committedLen;
+  return [start, start + interimLen];
+});
 /** Most recent content-final text — used to drop duplicates. */
 let lastFinalText = '';
 /** Re-entrancy guard for our own writes. */
@@ -526,6 +536,7 @@ export async function cancel(): Promise<void> {
       if (!caretDetached) setCursor(at);
     }
     interimLen = 0;
+  refreshMuted();
     lastInterimWritten = '';
   }
   await stop();
@@ -803,6 +814,7 @@ function ensureAnchor(): void {
   anchor = start;
   committedLen = 0;
   interimLen = 0;
+  refreshMuted();
   lastFinalText = '';
   lastInterimWritten = '';
   caretDetached = false;
@@ -917,6 +929,7 @@ function spliceFinal(text: string): void {
   }
   if (passIntact) passEnd = committedWordsEnd ?? at;
   interimLen = 0;
+  refreshMuted();
   lastInterimWritten = '';
   lastFinalText = text;
   // Cursor sits at the end of committed text — same advancing-with-
@@ -944,6 +957,7 @@ function resetUtterance(reason: string): void {
   anchor = null;
   committedLen = 0;
   interimLen = 0;
+  refreshMuted();
   lastFinalText = '';
   lastInterimText = '';
   lastInterimWritten = '';

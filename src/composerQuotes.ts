@@ -32,6 +32,34 @@
  * textarea's own scroll events.
  */
 
+/** Live dictation's phrase in progress, drawn muted (2026-12-17, as on the
+ *  iPhone). The same views draw it: while there is such a range they are on
+ *  even without a quote line, and its characters get the muted colour. The
+ *  source is asked at each render (dictate.ts registers it), so the range is
+ *  always the one that matches the text being drawn. */
+let mutedSource: (() => [number, number] | null) | null = null;
+let scheduleRender: (() => void) | null = null;
+
+export function setMutedSource(fn: (() => [number, number] | null) | null): void {
+  mutedSource = fn;
+  scheduleRender?.();
+}
+
+/** Redraw after the muted range changed without the text changing. */
+export function refreshMuted(): void { scheduleRender?.(); }
+
+/** The muted part of each line, as [from, to) within the line; null where none. Exported for tests. */
+export function mutedSegments(lines: string[], muted: [number, number] | null): ([number, number] | null)[] {
+  let offset = 0;
+  return lines.map((line) => {
+    const s = offset, e = offset + line.length;
+    offset = e + 1;
+    if (!muted) return null;
+    const a = Math.max(muted[0], s), b = Math.min(muted[1], e);
+    return b > a ? [a - s, b - s] : null;
+  });
+}
+
 /** A markdown blockquote line, nested markers included: `> a`, `>> b`, `  > > c`. */
 const QUOTE_LINE = /^([ \t]*(?:>[ \t]?)+)([^]*)$/;
 const ANY_QUOTE = /^[ \t]*>/m;
@@ -48,9 +76,17 @@ export function splitQuoteLine(line: string): { marker: string; text: string } |
   return m ? { marker: m[1], text: m[2] } : null;
 }
 
-/** Draw line `text` into its inline element. */
-function fill(span: HTMLElement, text: string, last: boolean): void {
+/** Draw line `text` into its inline element; `muted` = the part of it still being dictated. */
+function fill(span: HTMLElement, text: string, last: boolean, muted: [number, number] | null = null): void {
   const q = splitQuoteLine(text);
+  if (muted && !q) {
+    span.className = '';
+    const m = document.createElement('span');
+    m.className = 'cq-muted';
+    m.textContent = text.slice(muted[0], muted[1]);
+    span.replaceChildren(text.slice(0, muted[0]), m, text.slice(muted[1]));
+    return;
+  }
   if (q) {
     span.className = 'cq-quote';
     const mark = document.createElement('span');
@@ -66,19 +102,20 @@ function fill(span: HTMLElement, text: string, last: boolean): void {
   }
 }
 
-/** Bring `view` from showing `drawn` to showing `lines`. */
-function update(view: HTMLElement, drawn: string[], lines: string[]): void {
+/** Bring `view` from showing `drawn` to showing `lines` (and the muted parts `segs`, drawn before as `drawnSegs`). */
+function update(view: HTMLElement, drawn: string[], lines: string[], segs: ([number, number] | null)[] = [], drawnSegs: string[] = []): void {
   const nodes = view.childNodes;
   const last = lines.length - 1;
   for (let i = 0; i <= last; i++) {
+    const seg = segs[i] ?? null;
     if (i >= drawn.length) {
       if (i > 0) view.appendChild(document.createTextNode('\n'));
       const span = document.createElement('span');
-      fill(span, lines[i], i === last);
+      fill(span, lines[i], i === last, seg);
       view.appendChild(span);
-    } else if (drawn[i] !== lines[i] || i === last || i === drawn.length - 1) {
+    } else if (drawn[i] !== lines[i] || i === last || i === drawn.length - 1 || String(seg) !== (drawnSegs[i] ?? 'null')) {
       // The last line (old or new) may gain or lose its placeholder <br>.
-      fill(nodes[2 * i] as HTMLElement, lines[i], i === last);
+      fill(nodes[2 * i] as HTMLElement, lines[i], i === last, seg);
     }
   }
   while (nodes.length > 2 * last + 1) view.lastChild!.remove();
@@ -95,24 +132,31 @@ export function install(el: HTMLTextAreaElement, field: HTMLElement): void {
   let scrolled = 0;
   /** The lines the views currently show, to touch only changed ones. */
   let drawn: string[] = [];
+  /** Their muted parts as drawn (String of each segment). */
+  let drawnSegs: string[] = [];
 
   const render = (): void => {
     frame = 0;
     const value = el.value;
-    const on = hasQuoteLine(value);
+    const raw = mutedSource?.() ?? null;
+    const muted = raw && raw[1] > raw[0] && raw[0] >= 0 && raw[1] <= value.length ? raw : null;
+    const on = hasQuoteLine(value) || !!muted;
     if (on !== active) {
       active = on;
       field.classList.toggle('has-quotes', on);
       if (!on) {
         for (const v of views) v.replaceChildren();
         drawn = [];
+        drawnSegs = [];
         return;
       }
     }
     if (!on) return;
     const lines = value.split('\n');
-    for (const v of views) update(v, drawn, lines);
+    const segs = mutedSegments(lines, muted);
+    for (const v of views) update(v, drawn, lines, segs, drawnSegs);
     drawn = lines;
+    drawnSegs = segs.map(String);
     // A scrolled textarea (a draft past the height cap): re-apply its offset,
     // since a view may have clamped it while its new lines were not drawn
     // yet. Unscrolled — every short message — costs nothing here.
@@ -123,6 +167,7 @@ export function install(el: HTMLTextAreaElement, field: HTMLElement): void {
     if (!frame) frame = requestAnimationFrame(render);
   };
 
+  scheduleRender = schedule;
   el.addEventListener('input', schedule);
   el.addEventListener('scroll', () => {
     scrolled = el.scrollTop;

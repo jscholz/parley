@@ -4314,7 +4314,9 @@
      its glyphs by a pixel in Chromium (see composerQuotes.ts). A border +
      negative margin was tried first: WebKit does not clone the margin, and
      drew the bar of a wrapped line over its text. */
-  .composer-quote-bars, .composer-quote-bars .cq-quote { color: transparent; }
+  .composer-quote-bars, .composer-quote-bars .cq-quote, .composer-quote-bars .cq-muted { color: transparent; }
+  /* Live dictation's phrase in progress (composerQuotes.ts setMutedSource). */
+  .composer-quote-view .cq-muted { color: var(--muted); }
   .composer-quote-bars .cq-quote {
     padding-block: 0.15em;
     box-shadow: -2px 0 0 var(--surface-2), -5px 0 0 color-mix(in srgb, var(--muted) 45%, var(--surface-2));
