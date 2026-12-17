@@ -3944,6 +3944,9 @@ async function boot() {
   //    flushes during teardown and files it in the origin's draft.
   window.addEventListener('parley:view-committed', (ev) => {
     const chatId = (ev as CustomEvent).detail?.chatId ?? null;
+    // A batch transcript still on its way belongs to the chat it was spoken
+    // in: its "Transcribing…" row does not follow him (nor does ↑'s send).
+    if (statusRow?.origin && chatId !== statusRow.origin) dismissDictationStatusRow();
     if (memoActive && batchDictateOrigin) {
       // Keep the checkmark honest about where it will put the words —
       // and put the promise back if he wanders home again mid-recording.
@@ -4041,7 +4044,7 @@ async function boot() {
       if (!audioBlob) return;
       // "Transcribing…" stays in the row until the words are in (or this
       // attempt gives up — the durable outbox keeps retrying as always).
-      const row = showDictationStatusRow('Transcribing…');
+      const row = showDictationStatusRow('Transcribing…', dictateOrigin);
       let settled = false;
       const done = (landed: boolean) => {
         if (settled) return;
@@ -4292,12 +4295,14 @@ async function boot() {
 
   /** The status-only row a finished batch dictation shows while its
    *  transcript is on the way. ✕ stops waiting (the text still lands). */
-  let statusRow: { cancelled: boolean; onCancel: (() => void) | null; dismiss: () => void } | null = null;
-  function showDictationStatusRow(text: string): { cancelled: boolean; onCancel: (() => void) | null; dismiss: () => void } {
+  type StatusRow = { origin: string | null; cancelled: boolean; onCancel: (() => void) | null; dismiss: () => void };
+  let statusRow: StatusRow | null = null;
+  function showDictationStatusRow(text: string, origin: string | null): StatusRow {
     dismissDictationStatusRow();
     const mount = enterComposerBarMount();
     let gone = false;
-    const row = {
+    const row: StatusRow = {
+      origin,
       cancelled: false,
       onCancel: null as (() => void) | null,
       dismiss: () => {
@@ -4553,7 +4558,8 @@ async function boot() {
   // dispatch without synthesizing the pointer gesture. Used by
   // dictate-realtime-toggle to prove a 'tap' routes to memo (batch
   // /transcribe → composer) when settings.dictateRealtime is off.
-  (window as any).__micDispatch = (gesture: 'tap' | 'hold') => startMicMode(gesture);
+  // Optional `cursor`: the caret the gesture site would have captured.
+  (window as any).__micDispatch = (gesture: 'tap' | 'hold', cursor?: number | null) => startMicMode(gesture, cursor ?? null);
 
   /** Call-button dispatch. Realtime ON → WebRTC duplex (talk if
    *  speak-replies is on, else stream). Realtime OFF (the default) →
