@@ -931,6 +931,11 @@ export function hydrate(handlers: {
       setSpell.checked = current.composerSpellcheck !== false;
       setSpell.onchange = () => { set('composerSpellcheck', setSpell.checked); };
     }
+    const setTwoPass = document.getElementById('set-dictation-two-pass') as HTMLInputElement | null;
+    if (setTwoPass) {
+      setTwoPass.checked = current.dictationTwoPass !== false;
+      setTwoPass.onchange = () => { set('dictationTwoPass', setTwoPass.checked); };
+    }
     const setCapIngest = document.getElementById('set-capture-autoingest') as HTMLInputElement | null;
     if (setCapIngest) {
       setCapIngest.checked = current.captureAutoIngest;

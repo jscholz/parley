@@ -87,7 +87,7 @@ import { installComposerLatencyDiag } from './composerLatencyDiag.ts';
 import * as remoteControl from './remoteControl.ts';
 import * as multiSelect from './multiSelect.ts';
 import * as agentSettingsMod from './agentSettings.ts';
-import { primeAudio, getSharedAudioCtx } from './audio/shared/platform.ts';
+import { primeAudio, getSharedAudioCtx, getMicAnalyser } from './audio/shared/platform.ts';
 import { cancelReplyTts } from './audio/turn-based/tts.ts';
 import * as ttsModule from './audio/turn-based/tts.ts';
 import * as replyNavigator from './audio/turn-based/replyNavigator.ts';
@@ -101,6 +101,7 @@ import { registerCard } from './cards/registry.ts';
 import * as ambient from './ambient.ts';
 import { playFeedback, warmFeedback, primeFeedback } from './audio/shared/feedback.ts';
 import * as memo from './audio/shared/memo.ts';
+import * as recorderBar from './audio/shared/recorderBar.ts';
 import * as turnbased from './audio/turn-based/turnbased.ts';
 import * as handsfree from './audio/shared/handsfree.ts';
 import * as queue from './queue.ts';
@@ -3109,6 +3110,13 @@ async function boot() {
   });
 
   function sendTypedMessage() {
+    // Sending while dictating live: with two-pass on, finish the dictation
+    // first (the one-pass words replace the live ones), then send — the
+    // row's ↑. finishLive calls back here once the dictation has stopped.
+    if (dictateActive && settings.get().dictationTwoPass !== false) {
+      void finishLive(true);
+      return;
+    }
     const text = composerInput.value.trim();
     const hasAttachments = attachments.hasPending();
 
@@ -3875,6 +3883,13 @@ async function boot() {
   let dictateActive = false;
   webrtcDictate.setStateListener((opening, error) => {
     dictateActive = opening;
+    // The dictation row: connected → the waveform; stopped → gone. ✕ while
+    // it was still connecting: end the session the moment it opens.
+    if (opening && liveConnectCancelled) {
+      liveConnectCancelled = false;
+      void webrtcDictate.stop();
+    } else if (opening) liveRowConnected();
+    else dismissLiveRow();
     if (btnMic) {
       btnMic.classList.toggle('active', opening);
       // Clear the "actually listening" pulse on stop. It's added by the
@@ -3886,7 +3901,7 @@ async function boot() {
     if (error) {
       status.setStatus(`Dictate error: ${error}`, 'err');
     } else if (opening) {
-      status.setStatus('Listening — speak; tap mic / Send / Esc to stop', 'live');
+      status.setStatus('Dictating — ■ or Esc stops, ↑ sends', 'live');
       // Audible "your turn" cue — same chime call mode plays from the
       // bridge's listening envelope. Dictate doesn't go through the
       // bridge so we fire it directly when the provider reports
@@ -3935,6 +3950,12 @@ async function boot() {
       composerSend.title = chatId === batchDictateOrigin
         ? 'Insert transcript into composer'
         : 'Save transcript to the draft of the chat you started dictating in';
+      const stopBtn = composerBox?.querySelector('.memo-bar .memo-stop') as HTMLElement | null;
+      if (stopBtn) {
+        stopBtn.title = chatId === batchDictateOrigin
+          ? 'Stop dictating — the words stay in the text box'
+          : 'Stop — the words go to the draft of the chat you started dictating in';
+      }
       return;
     }
     if (!dictateActive) return;
@@ -4002,27 +4023,46 @@ async function boot() {
     audioSession.prepareForCapture();
     memoActive = true;
     log('[mic-diag] memoActive=true (startMemo)');
-    // Batch dictation (dictateToComposer): the relocated send button finishes
-    // the recording and drops the clean transcript into the composer — it
-    // does NOT send and never renders a voice-memo card. Swap to a checkmark
-    // + matching tooltip so the affordance reads "accept into composer", not
-    // "send". exitMemoMode reverts it.
-    if (dictateToComposer) {
-      composerSend.classList.add('accept-mode');
-      composerSend.title = 'Insert transcript into composer';
-    }
+    // Batch dictation (dictateToComposer) draws the DICTATION ROW (2026-12-17,
+    // the iPhone app's): ✕ · waveform · timer · ■ · ↑. ■ finishes the
+    // recording and drops the clean transcript into the composer at the
+    // caret — no send, never a voice-memo card; ↑ does the same and sends
+    // once the words are in. The send button stays home (hidden with the
+    // actions row); its onclick is ■ so Enter / stopVoice keep finishing.
+    dismissDictationStatusRow();
     updateSendButtonState();
+    let batchFinishing = false;
+    const finishBatch = async (send: boolean) => {
+      if (batchFinishing) return;
+      batchFinishing = true;
+      memo.setStatus('Transcribing…');
+      const { audioBlob, durationMs } = await memo.stop();
+      exitMemoMode();
+      if (!audioBlob) return;
+      // "Transcribing…" stays in the row until the words are in (or this
+      // attempt gives up — the durable outbox keeps retrying as always).
+      const row = showDictationStatusRow('Transcribing…');
+      let settled = false;
+      const done = (landed: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(cap);
+        const wanted = send && !row.cancelled;
+        row.dismiss();
+        if (wanted && landed && dictationBinding.captureOrigin() === dictateOrigin) sendTypedMessage();
+      };
+      const cap = setTimeout(() => done(false), BATCH_ROW_MAX_WAIT_MS);
+      row.onCancel = () => done(false);
+      await memoOutbox.transcribeToComposer(audioBlob, durationMs, dictateAnchorId, dictateOrigin, done);
+    };
     composerSend.onclick = async () => {
       if (composerSend.disabled) return;
+      if (dictateToComposer) { await finishBatch(false); return; }
       composerSend.disabled = true;
       try {
         const { audioBlob, durationMs } = await memo.stop();
         exitMemoMode();
-        if (dictateToComposer) {
-          await memoOutbox.transcribeToComposer(audioBlob, durationMs, dictateAnchorId, dictateOrigin);
-        } else {
-          await memoOutbox.handleMemoResult(audioBlob, durationMs, autoSend, 'composerSend.click');
-        }
+        await memoOutbox.handleMemoResult(audioBlob, durationMs, autoSend, 'composerSend.click');
       } finally {
         composerSend.disabled = false;
       }
@@ -4039,7 +4079,11 @@ async function boot() {
     const ok = await memo.start({
       container: mount?.container,
       insertBefore: mount?.insertBefore || composerSend,
-      sendBtn: composerSend,
+      // The dictation row has its own ■ and ↑; a memo relocates the send button.
+      sendBtn: dictateToComposer ? null : composerSend,
+      dictation: dictateToComposer
+        ? { mode: 'batch', onStop: () => { void finishBatch(false); }, onSend: () => { void finishBatch(true); } }
+        : undefined,
       onDone: (audioBlob) => {
         exitMemoMode();
         if (dictateToComposer) {
@@ -4098,6 +4142,9 @@ async function boot() {
     primeAudio(player);
     primeFeedback();
     audioSession.prepareForCapture();
+    // The dictation row takes the composer's bottom row at once, saying
+    // "Connecting…" until the stream is hot; the text box stays editable.
+    showLiveRow();
     try {
       // Engine selector — server (default) routes the WebRTC bridge;
       // local uses the in-browser SpeechRecognition path. Both are
@@ -4119,13 +4166,166 @@ async function boot() {
       });
     } catch (e: any) {
       diag('dictate start failed', e?.message);
+      dismissLiveRow();
       status.setStatus(`Dictate failed: ${e?.message ?? e}`, 'err');
     }
   }
 
+  /** Stop live dictation NOW, keeping the words as they stand (chat
+   *  switch, mode changes). The row's ■ / ↑ go through finishLive. */
   async function stopDictate(): Promise<void> {
     if (!dictateActive) return;
     await webrtcDictate.stop();
+  }
+
+  // ── The dictation row (2026-12-17, the iPhone app's) ────────────────
+  //
+  // While dictating, live or recorded, the text box stays where it is and
+  // stays editable; the composer's bottom row becomes ✕ · waveform · timer ·
+  // ■ · ↑ (recorderBar's dictation layout). Batch dictation's row lives in
+  // memo.ts (startMemo); the live one is mounted here, plus a status-only
+  // row ("Transcribing…") while a batch transcript is on its way.
+
+  /** How long the batch row waits for its transcript before it steps aside
+   *  (the durable outbox keeps retrying; ↑ then no longer sends). */
+  const BATCH_ROW_MAX_WAIT_MS = 45_000;
+  /** Two-pass: how long Stop/Send wait for the one-pass transcript. */
+  const TWO_PASS_TIMEOUT_MS = 12_000;
+  let liveRow: { bar: ReturnType<typeof recorderBar.mount>; restore: () => void; analyserTimer: ReturnType<typeof setTimeout> | null } | null = null;
+  /** ✕ pressed while two-pass was finishing: no send afterwards. */
+  let liveSendCancelled = false;
+  /** A send asked for while two-pass was already finishing (Enter after ■). */
+  let liveSendAfterFinish = false;
+  /** ✕ pressed while the live row still said "Connecting…". */
+  let liveConnectCancelled = false;
+
+  function showLiveRow(): void {
+    dismissDictationStatusRow();
+    liveConnectCancelled = false;
+    if (liveRow) return;
+    const mount = enterComposerBarMount();
+    if (!mount) return;
+    const bar = recorderBar.mount({
+      container: mount.container,
+      insertBefore: mount.insertBefore,
+      onCancel: () => { void cancelLive(); },
+      dictation: {
+        mode: 'live',
+        status: 'Connecting…',
+        onStop: () => { void finishLive(false); },
+        onSend: () => { void finishLive(true); },
+      },
+    });
+    mount.hide();
+    liveRow = { bar, restore: mount.restore, analyserTimer: null };
+  }
+
+  /** The stream is hot: drop "Connecting…" and drive the waveform from the
+   *  WebRTC mic once it lands (it is acquired in parallel with the peer). */
+  function liveRowConnected(): void {
+    if (!liveRow) showLiveRow();
+    const row = liveRow;
+    if (!row) return;
+    row.bar.setStatus(null);
+    let tries = 0;
+    const attach = () => {
+      row.analyserTimer = null;
+      if (liveRow !== row) return;
+      const stream = webrtcConnection.getMicStream();
+      const analyser = stream ? getMicAnalyser(stream, 256) : null;
+      if (analyser) { row.bar.attachAnalyser(analyser); return; }
+      if (++tries < 25) row.analyserTimer = setTimeout(attach, 200);
+    };
+    attach();
+  }
+
+  function dismissLiveRow(): void {
+    const row = liveRow;
+    if (!row) return;
+    liveRow = null;
+    if (row.analyserTimer) clearTimeout(row.analyserTimer);
+    row.bar.destroy();
+    row.restore();
+    updateSendButtonState();
+  }
+
+  /** ■ (send=false) and ↑ (send=true) on the live row; Esc; Enter and the
+   *  send paths while dictating. Two-pass on: the mic goes quiet, the row
+   *  says "Finishing…", and the one-pass transcript replaces the live words
+   *  (dictate.finish) before the send. Off: stop and send at once. */
+  async function finishLive(send: boolean): Promise<void> {
+    if (!dictateActive) return;
+    if (webrtcDictate.isFinishing()) { if (send) liveSendAfterFinish = true; return; }
+    const origin = webrtcDictate.originId();
+    if (settings.get().dictationTwoPass === false) {
+      void webrtcDictate.stop();
+      if (send) sendTypedMessage();
+      return;
+    }
+    liveSendCancelled = false;
+    liveSendAfterFinish = false;
+    liveRow?.bar.setStatus('Finishing…');
+    await webrtcDictate.finish({ timeoutMs: TWO_PASS_TIMEOUT_MS });
+    // A chat switch meanwhile ended the dictation there: never send the
+    // composer of the chat now on screen.
+    const wantSend = (send || liveSendAfterFinish) && !liveSendCancelled;
+    liveSendAfterFinish = false;
+    if (wantSend && (!origin || dictationBinding.captureOrigin() === origin)) sendTypedMessage();
+  }
+
+  /** ✕: stop and drop the phrase still in progress (finished ones stay).
+   *  While two-pass is finishing: give up on it, keep the live words. */
+  async function cancelLive(): Promise<void> {
+    if (!dictateActive) {
+      // Still connecting: take the row down now; the session ends as it opens.
+      liveConnectCancelled = true;
+      dismissLiveRow();
+      return;
+    }
+    if (webrtcDictate.isFinishing()) {
+      liveSendCancelled = true;
+      await webrtcDictate.stop();
+      return;
+    }
+    await webrtcDictate.cancel();
+  }
+
+  /** The status-only row a finished batch dictation shows while its
+   *  transcript is on the way. ✕ stops waiting (the text still lands). */
+  let statusRow: { cancelled: boolean; onCancel: (() => void) | null; dismiss: () => void } | null = null;
+  function showDictationStatusRow(text: string): { cancelled: boolean; onCancel: (() => void) | null; dismiss: () => void } {
+    dismissDictationStatusRow();
+    const mount = enterComposerBarMount();
+    let gone = false;
+    const row = {
+      cancelled: false,
+      onCancel: null as (() => void) | null,
+      dismiss: () => {
+        if (gone) return;
+        gone = true;
+        if (statusRow === row) statusRow = null;
+        bar?.destroy();
+        mount?.restore();
+        updateSendButtonState();
+      },
+    };
+    const bar = mount ? recorderBar.mount({
+      container: mount.container,
+      insertBefore: mount.insertBefore,
+      onCancel: () => { row.cancelled = true; const cb = row.onCancel; row.dismiss(); cb?.(); },
+      dictation: { mode: 'batch', status: text, onStop: () => {}, onSend: () => {} },
+    }) : null;
+    mount?.hide();
+    statusRow = row;
+    return row;
+  }
+  function dismissDictationStatusRow(): void {
+    if (!statusRow) return;
+    const row = statusRow;
+    row.cancelled = true;
+    const cb = row.onCancel;
+    row.dismiss();
+    cb?.();
   }
 
   /** Start live chat-bubble streaming (call=true, autoSend=true). The
@@ -4336,7 +4536,8 @@ async function boot() {
     memo,
     capture,
     composerSend,
-    stopDictate,
+    // A stop from the mic gesture / hotkey is the row's ■ (two-pass aware).
+    stopDictate: () => finishLive(false),
     stopCallStream,
     stopListen,
     startDictate,
@@ -4712,7 +4913,7 @@ async function boot() {
         log('[mic] TAP → start dictate (cursor=', cursor, ')');
         void startMicMode('tap', cursor);
         try {
-          status.setStatus('Dictating — tap mic again, Esc, or Send to finish', 'live');
+          status.setStatus('Dictating — ■ or Esc stops, ↑ sends', 'live');
         } catch {}
         return;
       }
@@ -5315,8 +5516,9 @@ async function boot() {
   // pressing Enter to fire it) should send whatever's in the composer
   // AND close the dictate stream. Capture phase so we run alongside
   // sendTypedMessage rather than racing it.
+  // With two-pass on, sendTypedMessage itself finishes the dictation first.
   composerSend.addEventListener('click', () => {
-    if (dictateActive) void stopDictate();
+    if (dictateActive && settings.get().dictationTwoPass === false) void stopDictate();
   }, true);
 
   // Esc ends any active voice mode — dictate / Listen / WebRTC call.
@@ -5326,8 +5528,11 @@ async function boot() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (dictateActive) {
+      // Esc = the row's ■ (keep the words); a second Esc while two-pass
+      // is finishing stops at once with the live words.
       e.preventDefault();
-      void stopDictate();
+      if (webrtcDictate.isFinishing()) void stopDictate();
+      else void finishLive(false);
       return;
     }
     if (listenActive) {

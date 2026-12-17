@@ -1,7 +1,12 @@
 /**
  * @fileoverview Recorder bar — the visual row (trash button, pulse dot,
  * timer, scrolling waveform, optional send button) shared by Memo and
- * Listen modes. Pure DOM + Canvas; no MediaRecorder, no mic acquisition,
+ * Listen modes. With `dictation` set it is the DICTATION ROW instead
+ * (2026-12-17, as the iPhone app and Claude's app draw it), for live and
+ * batch dictation alike: ✕ (stop, drop the unfinished phrase) · waveform ·
+ * timer · ■ (stop, keep the words) · ↑ (stop, then send); a status
+ * ("Connecting…", "Finishing…", "Transcribing…") replaces the waveform and
+ * timer while one applies. Pure DOM + Canvas; no MediaRecorder, no mic acquisition,
  * no transcribe wiring. Owners are mode modules (memo.ts, listen.ts)
  * that drive an `AnalyserNode` into the bar via `attachAnalyser` and
  * tear it down via `destroy`.
@@ -20,6 +25,10 @@ export type RecorderBar = {
   attachAnalyser(analyser: AnalyserNode | null): void;
   /** Stop the rAF + timer loops, remove the DOM node, drop callbacks. */
   destroy(): void;
+  /** Dictation row only: a status in place of the waveform and timer
+   *  (null = back to the waveform). While a status shows, ■ and ↑ are
+   *  disabled: the row is busy. */
+  setStatus(text: string | null): void;
 };
 
 export type RecorderBarOpts = {
@@ -33,6 +42,14 @@ export type RecorderBarOpts = {
   /** Trash-button click handler — caller decides what cancel means
    *  (memo cancel, listen disarm, etc). */
   onCancel: () => void;
+  /** The dictation row layout (see the file header). `sendBtn` is ignored. */
+  dictation?: {
+    mode: 'live' | 'batch';
+    onStop: () => void;
+    onSend: () => void;
+    /** Initial status (e.g. "Connecting…" while live dictation connects). */
+    status?: string | null;
+  };
 };
 
 /** Bars are drawn the way the native app draws them (2026-12-14, aligned on
@@ -50,6 +67,12 @@ const VOICED = 0.04;
 /** Sample a new bar every N rAFs (slows scroll without dropping fps). */
 const FRAMES_PER_SAMPLE = 8;
 
+/** Dictation-row glyphs: xmark, stop (filled square), arrow.up. Inline so
+ *  this module stays free of the icon registry's DOM hydration. */
+const ICON_CLOSE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
+const ICON_STOP = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor"/></svg>';
+const ICON_SEND = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5.5"/><polyline points="6 11.5 12 5.5 18 11.5"/></svg>';
+
 /** Mount a recorder bar. Caller drives audio; this module only renders. */
 export function mount(opts: RecorderBarOpts): RecorderBar {
   const startTime = Date.now();
@@ -65,6 +88,7 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
 
   const barEl = document.createElement('div');
   barEl.className = 'memo-bar';
+  const dict = opts.dictation ?? null;
 
   const btnTrash = document.createElement('button');
   btnTrash.className = 'memo-btn memo-trash';
@@ -88,11 +112,50 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
   // drawWaveform's resize-on-frame loop expands it once layout settles.
   canvasEl.width = 1;
 
-  barEl.appendChild(btnTrash);
-  barEl.appendChild(dot);
-  barEl.appendChild(timerEl);
-  barEl.appendChild(canvasEl);
-  if (opts.sendBtn) barEl.appendChild(opts.sendBtn);
+  // Dictation row parts (only built for that layout).
+  let statusEl: HTMLSpanElement | null = null;
+  let statusText: HTMLSpanElement | null = null;
+  let btnStop: HTMLButtonElement | null = null;
+  let btnSend: HTMLButtonElement | null = null;
+  if (dict) {
+    barEl.classList.add('dictation-bar');
+    barEl.dataset.mode = dict.mode;
+    btnTrash.classList.add('memo-cancel');
+    btnTrash.title = dict.mode === 'live' ? 'Stop and drop the unfinished phrase' : 'Discard the recording';
+    btnTrash.setAttribute('aria-label', btnTrash.title);
+    btnTrash.innerHTML = ICON_CLOSE;
+    statusEl = document.createElement('span');
+    statusEl.className = 'memo-status';
+    statusEl.setAttribute('role', 'status');
+    statusEl.hidden = true;
+    const spinner = document.createElement('span');
+    spinner.className = 'memo-spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    statusText = document.createElement('span');
+    statusText.className = 'memo-status-text';
+    statusEl.append(spinner, statusText);
+    btnStop = document.createElement('button');
+    btnStop.type = 'button';
+    btnStop.className = 'memo-btn memo-stop';
+    btnStop.title = 'Stop dictating — the words stay in the text box';
+    btnStop.setAttribute('aria-label', 'Stop dictating');
+    btnStop.innerHTML = ICON_STOP;
+    btnStop.onclick = () => { if (!btnStop!.disabled) dict.onStop(); };
+    btnSend = document.createElement('button');
+    btnSend.type = 'button';
+    btnSend.className = 'send-btn active memo-send';
+    btnSend.title = 'Stop and send';
+    btnSend.setAttribute('aria-label', 'Stop and send');
+    btnSend.innerHTML = ICON_SEND;
+    btnSend.onclick = () => { if (!btnSend!.disabled) dict.onSend(); };
+    barEl.append(btnTrash, canvasEl, timerEl, statusEl, btnStop, btnSend);
+  } else {
+    barEl.appendChild(btnTrash);
+    barEl.appendChild(dot);
+    barEl.appendChild(timerEl);
+    barEl.appendChild(canvasEl);
+    if (opts.sendBtn) barEl.appendChild(opts.sendBtn);
+  }
 
   if (opts.insertBefore) {
     opts.container.insertBefore(barEl, opts.insertBefore);
@@ -111,6 +174,9 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
   function drawWaveform(): void {
     if (destroyed) return;
     frameCount++;
+    // A status is showing in place of the waveform: keep the loop alive
+    // (the status may clear) but draw nothing.
+    if (statusShown) { animFrame = requestAnimationFrame(drawWaveform); return; }
 
     // Only push a new sample every N frames → slower scroll
     if (analyser && frameCount % FRAMES_PER_SAMPLE === 0) {
@@ -171,6 +237,21 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
     animFrame = requestAnimationFrame(drawWaveform);
   }
 
+  let statusShown = false;
+  function setStatus(text: string | null): void {
+    if (!statusEl || !statusText) return;
+    const show = !!text;
+    statusShown = show;
+    statusText.textContent = text || '';
+    statusEl.hidden = !show;
+    canvasEl.hidden = show;
+    timerEl.hidden = show;
+    barEl.classList.toggle('has-status', show);
+    if (btnStop) btnStop.disabled = show;
+    if (btnSend) btnSend.disabled = show;
+  }
+  if (dict?.status) setStatus(dict.status);
+
   // Start rAF + timer immediately so the bar animates the moment the
   // analyser connects; before that draws an empty waveform.
   timerInterval = setInterval(updateTimer, 100);
@@ -189,5 +270,6 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
       analyser = null;
       try { barEl.remove(); } catch { /* noop */ }
     },
+    setStatus,
   };
 }
