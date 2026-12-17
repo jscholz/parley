@@ -143,8 +143,8 @@ final class TranscriptActions {
     var fork: (Message) -> Void = { _ in }
     /// Put a message into the composer as a quote, to reply to it.
     var quote: (Message) -> Void = { _ in }
-    /// Open a message in the select-text sheet (pick a passage to copy or quote).
-    var selectText: (Message) -> Void = { _ in }
+    /// Quote a passage selected in a message, into the composer at its caret.
+    var quoteText: (String) -> Void = { _ in }
     /// The agent's name, for lines that mention it.
     var agentLabel = "the agent"
     /// The approval with this id if it is still waiting for an answer.
