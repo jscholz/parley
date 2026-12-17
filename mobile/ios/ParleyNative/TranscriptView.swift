@@ -815,22 +815,15 @@ private struct ComposerBar: View {
             }
             if audio.call.isActive && audio.call.chatID == chatID {
                 CallBar(call: audio.call).floatingGlass(cornerRadius: Theme.Radius.composer)
-            } else if audio.dictation.state != .idle {
-                RecordingBar(dictation: audio.dictation) {
-                    audio.dictation.cancel()
-                } insert: {
-                    Task { await takeDictation(sendNow: false) }
-                } sendNow: {
-                    Task { await takeDictation(sendNow: true) }
-                }
-                .frame(minHeight: 52)
-                .floatingGlass(cornerRadius: Theme.Radius.composer)
             } else {
             VStack(alignment: .leading, spacing: 0) {
                 if !files.isEmpty {
                     AttachmentChips(files: files) { file in files.removeAll { $0.id == file.id } }
                 }
                 HStack(alignment: .bottom, spacing: Theme.Space.xs) {
+                    // While dictating the text box stays where it is and stays editable (2026-12-17, as in
+                    // Claude's app): only the buttons around it change, to the recording row below.
+                    if !dictating {
                     Menu {
                         Button("Camera", systemImage: "camera") { showCamera = true }
                         Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
@@ -843,6 +836,7 @@ private struct ComposerBar: View {
                         BareIcon(symbol: "plus")
                     }
                     .accessibilityLabel("Attach")
+                    }
                     // A native text view rather than SwiftUI's text field, so that pasting an image or a file works
                     // (it becomes an attachment), as in Claude, WhatsApp and the web composer.
                     ComposerTextView(text: $draft.text, focused: $focused, insertion: $quoteInsertion, caret: caret, placeholder: placeholder) { pasted in
@@ -850,6 +844,8 @@ private struct ComposerBar: View {
                         files.append(contentsOf: pasted)
                     }
                     .padding(.horizontal, Theme.Space.xs)
+                    .padding(.leading, dictating ? Theme.Space.sm : 0)
+                    if !dictating {
                     if trimmed.isEmpty {
                         if draft.canRestore {
                             // Undo for the clear button: brings the cleared text back, however long ago.
@@ -868,10 +864,7 @@ private struct ComposerBar: View {
                     }
                     // Always there, text or not: typing, pasting and dictating interleave (2026-12-17); the
                     // words land where the caret was.
-                    Button {
-                        audio.player.stop()
-                        Task { await audio.dictation.start() }
-                    } label: { BareIcon(symbol: "mic") }
+                    Button { startDictation() } label: { BareIcon(symbol: "mic") }
                         .accessibilityLabel("Dictate")
                     if !canSend && !audio.call.isActive {
                         // Nothing to send: the same spot starts a hands-free call in this chat.
@@ -902,6 +895,13 @@ private struct ComposerBar: View {
                     .disabled(!canSend)
                     .accessibilityLabel("Send")
                     }
+                    }
+                }
+                if dictating {
+                    DictationRow(levels: audio.live.isActive ? audio.live.levels : audio.dictation.levels,
+                                 since: audio.live.isActive ? audio.live.since : dictationSince,
+                                 status: dictationStatus,
+                                 cancel: cancelDictation, stop: { stopDictation(send: false) }, send: { stopDictation(send: true) })
                 }
             }
             .padding(.horizontal, Theme.Space.sm)
@@ -1014,6 +1014,55 @@ private extension ComposerBar {
     }
 
     /// Stop recording and put the words in the composer (after whatever is there), or send them straight away.
+    /// Dictating, live or recorded: the text box stays, the recording row replaces the buttons.
+    var dictating: Bool { audio.live.isActive || audio.dictation.state != .idle }
+
+    var dictationSince: Date {
+        if case .recording(let since) = audio.dictation.state { return since }
+        return Date()
+    }
+
+    /// "Connecting…" while live dictation reaches the bridge, "Transcribing…" while a recording is turned into text.
+    var dictationStatus: String? {
+        if audio.live.state == .connecting { return "Connecting…" }
+        if audio.dictation.state != .idle, case .recording = audio.dictation.state { return nil }
+        return audio.dictation.state == .idle ? nil : "Transcribing…"
+    }
+
+    /// Live dictation streams words into the text box where the caret is; with Live dictation off (Settings ›
+    /// Voice on the web), the clip is recorded and the words land at the caret when it stops.
+    func startDictation() {
+        audio.player.stop()
+        if audio.liveDictation {
+            caret.view?.beginLive(at: caret.location)
+            let vocabulary = Set(audio.keyterms)
+            audio.live.onWords = { [weak view = caret.view] words, final in view?.liveWords(words, final: final, vocabulary: vocabulary) }
+            Task { await audio.live.start(chat: chatID, api: api, keyterms: audio.keyterms) }
+        } else {
+            Task { await audio.dictation.start() }
+        }
+    }
+
+    func stopDictation(send: Bool) {
+        if audio.live.isActive {
+            audio.live.stop()
+            caret.view?.endLive()
+            dictated = true
+            if send { submit() }
+        } else {
+            Task { await takeDictation(sendNow: send) }
+        }
+    }
+
+    func cancelDictation() {
+        if audio.live.isActive {
+            audio.live.cancel()
+            caret.view?.endLive()
+        } else {
+            audio.dictation.cancel()
+        }
+    }
+
     func takeDictation(sendNow: Bool) async {
         guard let words = await audio.dictation.finish(api: api, keyterms: audio.keyterms) else { return }
         let r = ComposerMarkdown.insertDictation(words, into: draft.text, at: caret.location, vocabulary: Set(audio.keyterms))
@@ -1024,35 +1073,44 @@ private extension ComposerBar {
     }
 }
 
-/// The composer while dictating: discard, a timer with a level meter, then "put it in the composer" or "send it".
-private struct RecordingBar: View {
-    let dictation: Dictation
+/// The row under the text box while dictating (as in Claude's app): discard, the waveform and a timer, stop (the
+/// words stay in the text box), send.
+private struct DictationRow: View {
+    let levels: [Double]
+    let since: Date
+    let status: String?
     let cancel: () -> Void
-    let insert: () -> Void
-    let sendNow: () -> Void
+    let stop: () -> Void
+    let send: () -> Void
 
     var body: some View {
         HStack(spacing: Theme.Space.sm) {
-            if case .recording(let since) = dictation.state {
-                Button(action: cancel) { BareIcon(symbol: "trash") }.accessibilityLabel("Discard recording")
-                Waveform(levels: dictation.levels)
-                    .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
-                Text(since, style: .timer).font(Theme.Fonts.small.monospacedDigit()).foregroundStyle(Theme.Colors.textSecondary)
-                Button(action: insert) { BareIcon(symbol: "checkmark") }.accessibilityLabel("Stop and put the text in the composer")
-                Button(action: sendNow) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).symbolRenderingMode(.palette)
-                        .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent).frame(width: 40, height: 44)
-                }
-                .accessibilityLabel("Stop and send")
-            } else {
-                ProgressView().padding(.leading, Theme.Space.md)
-                Text("Transcribing…").font(Theme.Fonts.body).foregroundStyle(Theme.Colors.textSecondary)
+            Button(action: cancel) { BareIcon(symbol: "xmark") }.accessibilityLabel("Stop dictating and drop the unfinished phrase")
+            if let status {
+                ProgressView().controlSize(.small)
+                Text(status).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.textSecondary)
                 Spacer()
+            } else {
+                Waveform(levels: levels).frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+                Text(since, style: .timer).font(Theme.Fonts.small.monospacedDigit()).foregroundStyle(Theme.Colors.textSecondary)
             }
+            Button(action: stop) {
+                Image(systemName: "stop.fill").font(.system(size: 14, weight: .semibold)).frame(width: 36, height: 36)
+                    .background(Theme.Colors.surfaceRaised, in: Circle())
+            }
+            .accessibilityLabel("Stop dictating")
+            Button(action: send) {
+                Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).symbolRenderingMode(.palette)
+                    .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent).frame(width: 40, height: 44)
+            }
+            .accessibilityLabel("Stop and send")
         }
-        .padding(.horizontal, Theme.Space.sm)
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.Colors.text)
+        .padding(.bottom, Theme.Space.xs)
     }
 }
+
 
 /// The voice as it is spoken, as in the web app's recorder bar: one bar per moment, newest on the right, height in
 /// proportion to loudness (no smoothing, so it stops when the voice stops), a dot for silence.

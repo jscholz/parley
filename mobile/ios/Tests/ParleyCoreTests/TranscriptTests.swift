@@ -948,3 +948,20 @@ final class DictationInsertTests: XCTestCase {
         XCTAssertEqual(ComposerMarkdown.insertDictation("first", into: "", at: 0).text, "first")
     }
 }
+
+final class LiveSpliceTests: XCTestCase {
+    /// Live dictation draws the phrase in progress at the range spliceDictation reports, and replaces it as the
+    /// phrase changes; the range must cover exactly the fitted words.
+    func testTheWordsRangeCoversTheFittedWords() {
+        let base = "Can you add a section about where we landed"
+        let at = ("Can you add a section" as NSString).length
+        let r = ComposerMarkdown.spliceDictation("At the bottom.", into: base, at: at)
+        XCTAssertEqual((r.text as NSString).substring(with: r.words), "at the bottom")
+        XCTAssertEqual(r.text, "Can you add a section at the bottom about where we landed")
+        let end = ComposerMarkdown.spliceDictation("Next bit.", into: "First part.  ", at: nil)
+        XCTAssertEqual(end.text, "First part. Next bit.")
+        XCTAssertEqual((end.text as NSString).substring(with: end.words), "Next bit.")
+        let empty = ComposerMarkdown.spliceDictation("Hello there.", into: "", at: nil)
+        XCTAssertEqual(empty.words, NSRange(location: 0, length: 12))
+    }
+}
