@@ -17,6 +17,7 @@
  * them separate avoids forcing one to grow the other's complexity.
  */
 
+import { spliceDictation } from './dictationSplice.ts';
 import { diag } from './util/log.ts';
 import { isTouchPrimary } from './util/mobileTooltips.ts';
 import { diffEdit, shiftPoint } from './util/textAnchor.ts';
@@ -283,10 +284,21 @@ function insertAtAnchor(text: string, pos: number) {
   onChange();
 }
 
+/** The dictation vocabulary (names keep their capitals mid-sentence), read
+ *  from the keyterms store in the background and used synchronously. */
+let vocabulary: ReadonlySet<string> = new Set();
+let vocabularyAt = 0;
+function refreshVocabulary(): void {
+  if (Date.now() - vocabularyAt < 60_000) return;
+  vocabularyAt = Date.now();
+  void import('./keyterms.ts').then((k) => k.readListFast()).then((terms) => { vocabulary = new Set(terms || []); }).catch(() => {});
+}
+
 export function appendText(text: string, anchorId?: number | null) {
   if (!inputEl) return;
   const t = text.trim();
   if (!t) return;
+  refreshVocabulary();
 
   // Anchored insert: land at the position captured when the utterance
   // started (slid across any edits since), NOT the live caret — and
@@ -297,10 +309,10 @@ export function appendText(text: string, anchorId?: number | null) {
     const val = inputEl.value;
     const before = val.slice(0, pos);
     const after = val.slice(pos);
-    const needLead = before.length > 0 && !/\s$/.test(before);
-    const needTrail = after.length > 0 && !/^\s/.test(after);
-    const insert = (needLead ? ' ' : '') + t + (needTrail ? ' ' : ' ');
+    // Fit the words to where they land (case, closing punctuation, spaces).
+    const insert = spliceDictation(t, before, after, vocabulary);
     clearInterim();
+    if (!insert) return;
     insertAtAnchor(insert, pos);
     diag('composer append@anchor:', JSON.stringify({ at: pos, len: t.length, text: t.slice(0, 60) }));
     return;
@@ -312,13 +324,13 @@ export function appendText(text: string, anchorId?: number | null) {
   const before = val.slice(0, start);
   const after = val.slice(end);
 
-  // Smart spacing: leading space if the char before cursor is non-whitespace;
-  // trailing space so the next dictation or typed char is naturally separated.
-  const needLead = before.length > 0 && !/\s$/.test(before);
-  const needTrail = after.length > 0 && !/^\s/.test(after);
-  const insert = (needLead ? ' ' : '') + t + (needTrail ? ' ' : ' ');
+  // Fit the words to where they land: lowercase mid-sentence, no closing
+  // full stop when the sentence carries on, one space each side
+  // (dictationSplice.ts; 2026-12-17 "section At the bottom.  about").
+  const insert = spliceDictation(t, before, after, vocabulary);
 
   clearInterim();
+  if (!insert) return;
   insertAtCursor(insert, before.length + insert.length);
   diag('composer append:', JSON.stringify({ len: t.length, text: t.slice(0, 60) }));
 }
