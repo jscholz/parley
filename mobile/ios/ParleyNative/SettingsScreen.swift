@@ -480,6 +480,13 @@ private struct VoiceSettings: View {
                     .pickerStyle(.navigationLink)
                 } footer: { Text("The voice that reads replies aloud and speaks in calls.") }
                 Section {
+                    Toggle(isOn: Binding(get: { model.prefs["dictationTwoPass"] as? Bool ?? true }, set: { model.setPref("dictationTwoPass", $0) })) {
+                        Text("Two-pass live dictation")
+                    }
+                } footer: {
+                    Text("When live dictation stops, the whole dictation is transcribed again in one pass and replaces the live words: punctuation follows the sentence, not your pauses (as in memo mode). Off: the live words stay as they are. Shared with the web app.")
+                }
+                Section {
                     LabeledContent("Send word") {
                         TextField("over", text: $sendWord).multilineTextAlignment(.trailing).autocorrectionDisabled()
                             .textInputAutocapitalization(.never)

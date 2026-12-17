@@ -21,6 +21,7 @@ final class AudioServices {
     private(set) var voice = "aura-2-thalia-en"
     private(set) var keyterms: [String] = []
     private(set) var liveDictation = true
+    private(set) var dictationTwoPass = true
 
     /// Re-read on launch, on returning to the app and on leaving Settings. A failed read keeps what was loaded
     /// before (an empty list would quietly drop the vocabulary from every dictation).
@@ -29,6 +30,7 @@ final class AudioServices {
         voice = settings.voice
         keyterms = settings.keyterms
         liveDictation = settings.liveDictation
+        dictationTwoPass = settings.twoPass
     }
 }
 

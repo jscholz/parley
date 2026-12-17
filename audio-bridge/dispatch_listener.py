@@ -139,6 +139,17 @@ def _handle_inbound(peer, raw) -> None:
             stt_bridge.dispatch_to_agent(peer, text, user_message_id=user_message_id),
             name=f"dispatch-listener-{peer.peer_id[:8]}",
         )
+    elif msg_type == "dictation-finish":
+        # Two-pass live dictation: the kept audio, transcribed in one pass (dictation_final.py).
+        import asyncio
+        import dictation_final
+        asyncio.create_task(
+            dictation_final.finish(peer, payload.get("id"), stt_bridge._send_data_channel),
+            name=f"dictation-final-{peer.peer_id[:8]}",
+        )
+    elif msg_type == "dictation-reset":
+        import dictation_final
+        dictation_final.reset(peer)
     elif msg_type == "barge-vad-query":
         # Capability probe — reply whether server-side VAD is live for this
         # peer. barge_policy.attach() sets peer.extra['barge_policy'] to the

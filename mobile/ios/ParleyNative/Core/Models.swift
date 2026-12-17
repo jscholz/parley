@@ -527,6 +527,30 @@ enum ComposerMarkdown {
         return (before + lead + fitted + trail + after, NSRange(location: start, length: (fitted as NSString).length))
     }
 
+    /// Words a sentence cannot end on: a full stop after one of these at the join of two dictated phrases came from
+    /// a pause, not from the speaker (2026-12-17).
+    static let openEnders: Set<String> = [
+        "a", "an", "the", "to", "of", "in", "on", "at", "for", "with", "from", "by", "about", "into", "onto", "over",
+        "under", "between", "through", "and", "or", "but", "nor", "because", "so", "that", "which", "who", "whose",
+        "whom", "my", "your", "his", "her", "our", "their", "its", "is", "are", "was", "were", "be", "been", "being",
+        "will", "would", "can", "could", "should", "shall", "may", "might", "must", "do", "does", "did", "have", "has",
+        "had", "than", "as", "if", "when", "while", "not", "very", "just", "this", "these", "those", "some", "any",
+        "every", "each", "we", "you", "he", "she", "they", "i'm", "you're", "we're", "they're", "it's", "let's",
+    ]
+    /// Words that, opening the next dictated phrase, carry the previous sentence on.
+    static let continuers: Set<String> = ["and", "but", "or", "nor", "so", "because", "which", "that", "who", "whom", "whose", "than"]
+
+    /// The join of two dictated phrases: does the full stop at the end of `before` (the previous phrase) belong to a
+    /// pause rather than to the sentence? True when the previous phrase ends on a word a sentence cannot end on, or
+    /// the next opens like a continuation. Only "." — never "?", "!" or "…".
+    static func pauseStop(before: String, next: String) -> Bool {
+        let b = before.replacingOccurrences(of: #"[ \t]+$"#, with: "", options: .regularExpression)
+        guard b.hasSuffix("."), !b.hasSuffix("..") else { return false }
+        let lastWord = b.dropLast().split(whereSeparator: { $0.isWhitespace }).last.map { String($0).lowercased().trimmingCharacters(in: .punctuationCharacters) } ?? ""
+        let firstWord = next.split(whereSeparator: { $0.isWhitespace }).first.map { String($0).lowercased().trimmingCharacters(in: .punctuationCharacters) } ?? ""
+        return openEnders.contains(lastWord) || continuers.contains(firstWord)
+    }
+
     /// Does the text before the insertion point end a sentence (or is there none)?
     static func startsSentence(_ before: String) -> Bool {
         let t = before.replacingOccurrences(of: #"[ \t]+$"#, with: "", options: .regularExpression)

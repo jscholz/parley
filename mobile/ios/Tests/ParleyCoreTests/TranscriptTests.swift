@@ -965,3 +965,15 @@ final class LiveSpliceTests: XCTestCase {
         XCTAssertEqual(empty.words, NSRange(location: 0, length: 12))
     }
 }
+
+final class PauseStopTests: XCTestCase {
+    /// 2026-12-17: a full stop a >1 s pause put mid-thought, at the join of two dictated phrases.
+    func testAFullStopFromAPauseIsRecognised() {
+        XCTAssertTrue(ComposerMarkdown.pauseStop(before: "send it back to.", next: "Alex"))          // ends on "to"
+        XCTAssertTrue(ComposerMarkdown.pauseStop(before: "I called him. ", next: "And he said"))    // continuation
+        XCTAssertTrue(ComposerMarkdown.pauseStop(before: "the plan that we.", next: "Agreed"))
+        XCTAssertFalse(ComposerMarkdown.pauseStop(before: "That's done.", next: "Next thing"))
+        XCTAssertFalse(ComposerMarkdown.pauseStop(before: "Is it to?", next: "and then"))           // only "."
+        XCTAssertFalse(ComposerMarkdown.pauseStop(before: "Wait for it...", next: "and"))
+    }
+}

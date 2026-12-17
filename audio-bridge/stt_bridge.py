@@ -73,6 +73,7 @@ from __future__ import annotations
 import array
 import asyncio
 import logging
+import dictation_final
 import os
 import re
 import time
@@ -601,6 +602,8 @@ async def _pump_audio(track, pcm_q: "asyncio.Queue[Optional[bytes]]", peer) -> N
                 if not pcm:
                     continue
                 bytes_pushed += len(pcm)
+                # Two-pass dictation keeps the audio for a one-pass transcript on finish.
+                dictation_final.append(peer, pcm)
                 # If the queue is full, drop frames rather than blocking
                 # the audio pump (which would also block aiortc).  In
                 # practice the consumer should keep up; this guard is
@@ -714,6 +717,8 @@ async def _run_stt(
         spec = base_spec
     spec = dictation_spec(spec, getattr(peer, "mode", None))
     stt = get_stt_provider(spec)
+    # Two-pass dictation's batch transcript uses this peer's provider (its keyterms).
+    peer.extra["stt_provider"] = stt
 
     # Frame of pure silence at the same shape the mic produces (16 kHz
     # mono int16, 20 ms = 640 bytes). Substituted for the real mic
