@@ -14,20 +14,29 @@ import UniformTypeIdentifiers
 /// draft, a width change) and set as a fixed frame. 2026-12-15 device bug: with scrolling switched on only when
 /// SwiftUI happened to re-measure, a long dictation was capped at 8 lines with scrolling still off — clipped,
 /// unscrollable, and jumping as it was edited.
+/// Where the composer's caret is, kept outside SwiftUI state so moving it redraws nothing. `place` asks the text
+/// view to put the caret there the next time its text is set from outside (dictation landing mid-text).
+final class ComposerCaret {
+    var location: Int?
+    var place: Int?
+}
+
 struct ComposerTextView: View {
     @Binding var text: String
     @Binding var focused: Bool
     @Binding var insertion: String?
     let placeholder: String
     var maxLines = 8
+    var caret: ComposerCaret?
     let onPasteFiles: ([OutgoingAttachment]) -> Void
     @State private var height = ComposerTextBox.restingHeight
 
-    init(text: Binding<String>, focused: Binding<Bool>, insertion: Binding<String?> = .constant(nil), placeholder: String,
-         maxLines: Int = 8, onPasteFiles: @escaping ([OutgoingAttachment]) -> Void) {
+    init(text: Binding<String>, focused: Binding<Bool>, insertion: Binding<String?> = .constant(nil), caret: ComposerCaret? = nil,
+         placeholder: String, maxLines: Int = 8, onPasteFiles: @escaping ([OutgoingAttachment]) -> Void) {
         _text = text
         _focused = focused
         _insertion = insertion
+        self.caret = caret
         self.placeholder = placeholder
         self.maxLines = maxLines
         self.onPasteFiles = onPasteFiles
@@ -35,7 +44,7 @@ struct ComposerTextView: View {
 
     var body: some View {
         ComposerTextBox(text: $text, focused: $focused, insertion: $insertion, height: $height, placeholder: placeholder, maxLines: maxLines,
-                        onPasteFiles: onPasteFiles)
+                        caret: caret, onPasteFiles: onPasteFiles)
             .frame(height: height)
     }
 }
@@ -50,9 +59,23 @@ struct ComposerTextBox: UIViewRepresentable {
     @Binding var height: CGFloat
     let placeholder: String
     var maxLines = 8
+    var caret: ComposerCaret?
     let onPasteFiles: ([OutgoingAttachment]) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    /// The caret for text set from outside: where `caret.place` asks for (used once), else the end.
+    private func placeCaret(_ view: PastingTextView) {
+        let length = (view.text as NSString).length
+        if let wanted = caret?.place {
+            caret?.place = nil
+            view.selectedRange = NSRange(location: min(max(0, wanted), length), length: 0)
+        } else {
+            let end = view.endOfDocument
+            view.selectedTextRange = view.textRange(from: end, to: end)
+        }
+        caret?.location = view.selectedRange.location
+    }
 
     /// Fit the box to its text, up to `maxLines`; beyond that it keeps the cap and the text scrolls inside it.
     func measure(_ view: PastingTextView) {
@@ -82,6 +105,7 @@ struct ComposerTextBox: UIViewRepresentable {
         view.onWidthChange = { [weak view] in if let view { context.coordinator.parent.measure(view) } }
         view.placeholder.text = placeholder
         view.text = text
+        if caret?.place != nil { placeCaret(view) }
         view.updatePlaceholder()
         view.restyle()
         return view
@@ -93,8 +117,7 @@ struct ComposerTextBox: UIViewRepresentable {
         if view.text != text {
             // Set from outside (restore, dictation, a call's leftover words, a cleared draft): caret to the end.
             view.text = text
-            let end = view.endOfDocument
-            view.selectedTextRange = view.textRange(from: end, to: end)
+            placeCaret(view)
             view.updatePlaceholder()
             view.restyle()
             measure(view)
@@ -136,6 +159,10 @@ struct ComposerTextBox: UIViewRepresentable {
             view.restyle()
             if parent.text != view.text { parent.text = view.text }
             parent.measure(view)
+        }
+
+        func textViewDidChangeSelection(_ view: UITextView) {
+            parent.caret?.location = view.selectedRange.location
         }
 
         func textViewDidBeginEditing(_ view: UITextView) {

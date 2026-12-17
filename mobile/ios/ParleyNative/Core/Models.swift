@@ -496,6 +496,24 @@ enum ComposerMarkdown {
         return (head + trail + after, (head as NSString).length + 2)
     }
 
+    /// Dictated words written in where the caret was (a UTF-16 offset), so typing, pasting and dictating can be
+    /// interleaved (2026-12-17). A space is added on either side where the words would touch other text. With
+    /// no caret, or the caret at the end, they go after what is there, as before.
+    static func insertDictation(_ words: String, into text: String, at caret: Int?) -> (text: String, caret: Int) {
+        let ns = text as NSString
+        guard let caret, caret < ns.length else {
+            let existing = text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            let result = existing.isEmpty ? words : existing + " " + words
+            return (result, (result as NSString).length)
+        }
+        let at = max(0, caret)
+        let before = ns.substring(to: at), after = ns.substring(from: at)
+        let lead = before.isEmpty || before.last!.isWhitespace ? "" : " "
+        let trail = after.first.map { $0.isWhitespace || ".,;:!?)".contains($0) } == true ? "" : " "
+        let head = before + lead + words
+        return (head + trail + after, (head as NSString).length)
+    }
+
     /// The text after typing a newline at the end of `old`: a list or numbered-list line continues on the
     /// new line; an empty item ends the list instead. nil when nothing should change (an ordinary newline).
     static func continueList(old: String, new: String) -> String? {

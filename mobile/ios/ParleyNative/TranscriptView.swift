@@ -760,6 +760,8 @@ private struct ComposerBar: View {
     let send: (String, [OutgoingAttachment], Bool) async -> Bool
     /// The draft holds words that came from dictation and have not been sent yet.
     @State private var dictated = false
+    /// Where the caret was, so dictation lands there (the text box is swapped for the recording bar meanwhile).
+    @State private var caret = ComposerCaret()
     @State private var loadedDraft = false
     @State private var lastShared = ""
     /// The text and its undo buffer, kept per chat across launches.
@@ -821,7 +823,7 @@ private struct ComposerBar: View {
                     .accessibilityLabel("Attach")
                     // A native text view rather than SwiftUI's text field, so that pasting an image or a file works
                     // (it becomes an attachment), as in Claude, WhatsApp and the web composer.
-                    ComposerTextView(text: $draft.text, focused: $focused, insertion: $quoteInsertion, placeholder: placeholder) { pasted in
+                    ComposerTextView(text: $draft.text, focused: $focused, insertion: $quoteInsertion, caret: caret, placeholder: placeholder) { pasted in
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         files.append(contentsOf: pasted)
                     }
@@ -835,11 +837,6 @@ private struct ComposerBar: View {
                             } label: { BareIcon(symbol: "arrow.uturn.backward") }
                                 .accessibilityLabel("Restore cleared text")
                         }
-                        Button {
-                            audio.player.stop()
-                            Task { await audio.dictation.start() }
-                        } label: { BareIcon(symbol: "mic") }
-                            .accessibilityLabel("Dictate")
                     } else {
                         Button {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -847,6 +844,13 @@ private struct ComposerBar: View {
                         } label: { BareIcon(symbol: "xmark") }
                             .accessibilityLabel("Clear")
                     }
+                    // Always there, text or not: typing, pasting and dictating interleave (2026-12-17); the
+                    // words land where the caret was.
+                    Button {
+                        audio.player.stop()
+                        Task { await audio.dictation.start() }
+                    } label: { BareIcon(symbol: "mic") }
+                        .accessibilityLabel("Dictate")
                     if !canSend && !audio.call.isActive {
                         // Nothing to send: the same spot starts a hands-free call in this chat.
                         Button {
@@ -990,8 +994,9 @@ private extension ComposerBar {
     /// Stop recording and put the words in the composer (after whatever is there), or send them straight away.
     func takeDictation(sendNow: Bool) async {
         guard let words = await audio.dictation.finish(api: api, keyterms: audio.keyterms) else { return }
-        let existing = draft.text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
-        draft.text = existing.isEmpty ? words : existing + " " + words
+        let r = ComposerMarkdown.insertDictation(words, into: draft.text, at: caret.location)
+        caret.place = r.caret
+        draft.text = r.text
         dictated = true
         if sendNow { submit() }
     }

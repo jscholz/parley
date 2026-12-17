@@ -912,3 +912,22 @@ final class InlineQuoteTests: XCTestCase {
         XCTAssertEqual((r.text as NSString).substring(from: r.caret), "more text")
     }
 }
+
+final class DictationInsertTests: XCTestCase {
+    /// 2026-12-17: dictation lands at the caret so typing and dictating interleave.
+    func testDictationGoesWhereTheCaretWas() {
+        let text = "Call Bob about. Then email"
+        let at = ("Call Bob about" as NSString).length
+        let r = ComposerMarkdown.insertDictation("the invoice", into: text, at: at)
+        XCTAssertEqual(r.text, "Call Bob about the invoice. Then email")
+        XCTAssertEqual((r.text as NSString).substring(to: r.caret), "Call Bob about the invoice")
+        let mid = ComposerMarkdown.insertDictation("quickly", into: "go now", at: 3)   // before "now"
+        XCTAssertEqual(mid.text, "go quickly now")
+    }
+
+    func testAtTheEndOrWithNoCaretItAppendsAsBefore() {
+        XCTAssertEqual(ComposerMarkdown.insertDictation("more", into: "some text  ", at: nil).text, "some text more")
+        XCTAssertEqual(ComposerMarkdown.insertDictation("more", into: "some text", at: 9).text, "some text more")
+        XCTAssertEqual(ComposerMarkdown.insertDictation("first", into: "", at: 0).text, "first")
+    }
+}
