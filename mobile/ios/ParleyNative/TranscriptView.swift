@@ -994,7 +994,7 @@ private extension ComposerBar {
     /// Stop recording and put the words in the composer (after whatever is there), or send them straight away.
     func takeDictation(sendNow: Bool) async {
         guard let words = await audio.dictation.finish(api: api, keyterms: audio.keyterms) else { return }
-        let r = ComposerMarkdown.insertDictation(words, into: draft.text, at: caret.location)
+        let r = ComposerMarkdown.insertDictation(words, into: draft.text, at: caret.location, vocabulary: Set(audio.keyterms))
         caret.place = r.caret
         draft.text = r.text
         dictated = true

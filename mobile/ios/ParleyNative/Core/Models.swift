@@ -497,21 +497,53 @@ enum ComposerMarkdown {
     }
 
     /// Dictated words written in where the caret was (a UTF-16 offset), so typing, pasting and dictating can be
-    /// interleaved (2026-12-17). A space is added on either side where the words would touch other text. With
-    /// no caret, or the caret at the end, they go after what is there, as before.
-    static func insertDictation(_ words: String, into text: String, at caret: Int?) -> (text: String, caret: Int) {
+    /// interleaved (2026-12-17). The words are fitted to where they land, by the same rules as the web composer
+    /// (dictationSplice.ts): mid-sentence the first word is lowercased (names stay: I, acronyms, mixed case, the
+    /// dictation vocabulary); the closing . ! ? goes when the text after carries on in lowercase or brings its own
+    /// punctuation; one space each side, none before punctuation. At the end, or with no caret, they go after
+    /// what is there.
+    static func insertDictation(_ words: String, into text: String, at caret: Int?, vocabulary: Set<String> = []) -> (text: String, caret: Int) {
         let ns = text as NSString
         guard let caret, caret < ns.length else {
             let existing = text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
-            let result = existing.isEmpty ? words : existing + " " + words
+            let fitted = fitDictation(words, before: existing, after: "", vocabulary: vocabulary)
+            let result = existing.isEmpty ? fitted : existing + " " + fitted
             return (result, (result as NSString).length)
         }
         let at = max(0, caret)
         let before = ns.substring(to: at), after = ns.substring(from: at)
+        let fitted = fitDictation(words, before: before, after: after, vocabulary: vocabulary)
         let lead = before.isEmpty || before.last!.isWhitespace ? "" : " "
-        let trail = after.first.map { $0.isWhitespace || ".,;:!?)".contains($0) } == true ? "" : " "
-        let head = before + lead + words
+        let trail = after.first.map { $0.isWhitespace || ".,;:!?)]”’".contains($0) } == true ? "" : " "
+        let head = before + lead + fitted
         return (head + trail + after, (head as NSString).length)
+    }
+
+    /// Does the text before the insertion point end a sentence (or is there none)?
+    static func startsSentence(_ before: String) -> Bool {
+        let t = before.replacingOccurrences(of: #"[ \t]+$"#, with: "", options: .regularExpression)
+        if t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || t.hasSuffix("\n") { return true }
+        return t.range(of: #"[.!?]["'”’)\]]*$"#, options: .regularExpression) != nil
+    }
+
+    /// The dictated words as they should be written between `before` and `after`.
+    static func fitDictation(_ words: String, before: String, after: String, vocabulary: Set<String> = []) -> String {
+        var t = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return t }
+        if !startsSentence(before), let r = t.range(of: #"^[A-Za-z][\p{L}\p{N}'’-]*"#, options: .regularExpression) {
+            let word = String(t[r])
+            let keeps = word == "I" || word.hasPrefix("I'") || word.hasPrefix("I’")
+                || word.range(of: #"^[A-Z0-9]{2,}$"#, options: .regularExpression) != nil
+                || word.dropFirst().contains(where: \.isUppercase)
+                || vocabulary.contains(word) || vocabulary.contains { $0.hasPrefix(word + " ") }
+            if word.first!.isUppercase, !keeps { t = word.prefix(1).lowercased() + t.dropFirst() }
+        }
+        let rest = after.drop { $0 == " " || $0 == "\t" }
+        if let first = rest.first {
+            if first.isLowercase { t = t.replacingOccurrences(of: #"[.!?]+$"#, with: "", options: .regularExpression) }
+            else if ".,;:!?".contains(first) { t = t.replacingOccurrences(of: #"[.,;:!?]+$"#, with: "", options: .regularExpression) }
+        }
+        return t
     }
 
     /// The text after typing a newline at the end of `old`: a list or numbered-list line continues on the

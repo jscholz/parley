@@ -101,7 +101,9 @@ export default async function run({ page, log }) {
   let s = await composerState(page);
   log(`1 after flush: value=${JSON.stringify(s.value)} caret=${s.selStart}`);
   assert(
-    s.value === 'head INSERTED  tail',
+    // One space each side: the text after already starts with one, so no
+    // second is added (dictationSplice.ts, 2026-12-17).
+    s.value === 'head INSERTED tail',
     `1: transcript must land at the recording-start anchor (5), not the live caret; got ${JSON.stringify(s.value)}`,
   );
   assert(s.selStart === 0,
