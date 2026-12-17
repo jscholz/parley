@@ -252,6 +252,12 @@ final class PastingTextView: UITextView {
     private var liveAnchor = 0
     /// Where the phrase in progress is drawn, in the displayed text.
     private var liveSpan: NSRange?
+    /// Where this dictation's words began, and whether they are still one untouched passage (two-pass dictation
+    /// swaps them for the one-pass transcript only then: any typing during dictation keeps the live text).
+    private var liveStart = 0
+    private var liveUntouched = true
+    /// The end of the last finished phrase, for the join rule (ComposerMarkdown.pauseStop).
+    private var lastFinalEnd: Int?
 
     func beginLive(at caret: Int?) {
         isLive = true
@@ -259,6 +265,9 @@ final class PastingTextView: UITextView {
         let length = (text as NSString).length
         liveAnchor = min(max(0, caret ?? length), length)
         liveSpan = nil
+        liveStart = liveAnchor
+        liveUntouched = true
+        lastFinalEnd = nil
     }
 
     func liveWords(_ words: String, final: Bool, vocabulary: Set<String>) {
@@ -271,9 +280,24 @@ final class PastingTextView: UITextView {
             show(liveBase, muted: nil, caret: anchor)
             return
         }
+        // The join with the previous finished phrase: a full stop the pause put there goes (the next words are then
+        // fitted as the same sentence: lowercase).
+        if final, lastFinalEnd == anchor, ComposerMarkdown.pauseStop(before: base.substring(to: anchor), next: words) {
+            let head = base.substring(to: anchor).replacingOccurrences(of: #"\.([ \t]*)$"#, with: "$1", options: .regularExpression)
+            liveBase = head + base.substring(from: anchor)
+            liveAnchor = (head as NSString).length
+            return liveWords(words, final: final, vocabulary: vocabulary, joined: true)
+        }
+        liveWords(words, final: final, vocabulary: vocabulary, joined: false)
+    }
+
+    private func liveWords(_ words: String, final: Bool, vocabulary: Set<String>, joined: Bool) {
+        let base = liveBase as NSString
+        let anchor = min(liveAnchor, base.length)
         let r = ComposerMarkdown.spliceDictation(words, into: liveBase, at: anchor < base.length ? anchor : nil, vocabulary: vocabulary)
         let end = r.words.location + r.words.length
         if final {
+            lastFinalEnd = end
             liveBase = r.text
             liveAnchor = end
             liveSpan = nil
@@ -286,6 +310,7 @@ final class PastingTextView: UITextView {
 
     func endLive() {
         guard isLive else { return }
+        lastFinalEnd = nil
         // Clean up: the text without any phrase still in progress, and nothing left muted.
         show(liveSpan != nil ? liveBase : text, muted: nil, caret: liveSpan != nil ? min(liveAnchor, (liveBase as NSString).length) : selectedRange.location)
         isLive = false
@@ -309,8 +334,24 @@ final class PastingTextView: UITextView {
         onLiveChange?()
     }
 
+    /// Two-pass dictation: put the one-pass transcript in place of what this dictation wrote live, fitted into the
+    /// sentence. Nothing happens if the user typed during the dictation (their edits win).
+    func replaceDictated(with text: String, vocabulary: Set<String>) {
+        guard isLive, liveUntouched, liveSpan == nil else { return }
+        let base = liveBase as NSString
+        let start = min(liveStart, base.length), end = min(max(liveAnchor, start), base.length)
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, end > start else { return }
+        let without = base.replacingCharacters(in: NSRange(location: start, length: end - start), with: "")
+        let r = ComposerMarkdown.spliceDictation(t, into: without, at: start < (without as NSString).length ? start : nil, vocabulary: vocabulary)
+        liveBase = r.text
+        liveAnchor = r.words.location + r.words.length
+        show(r.text, muted: nil, caret: liveAnchor)
+    }
+
     /// The user is typing during live dictation: keep the phrase in progress where it is drawn.
     fileprivate func userEditing(_ range: NSRange, replacement: String) {
+        if isLive { liveUntouched = false }
         guard isLive, let span = liveSpan else { return }
         let delta = (replacement as NSString).length - range.length
         if range.location + range.length <= span.location {
@@ -335,6 +376,7 @@ final class PastingTextView: UITextView {
         }
         liveSpan = nil
         liveAnchor = min(caret, (liveBase as NSString).length)
+        lastFinalEnd = nil
     }
 
     /// The part of `new` that differs from `old` (common prefix and suffix removed), in UTF-16.

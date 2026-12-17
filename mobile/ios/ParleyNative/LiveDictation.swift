@@ -11,7 +11,7 @@ import WebRTC
 /// the final wording. `levels` drives the waveform (the outgoing track's audio level, polled from WebRTC stats).
 @MainActor @Observable
 final class LiveDictation {
-    enum State: Equatable { case idle, connecting, listening }
+    enum State: Equatable { case idle, connecting, listening, finishing }
 
     private(set) var state: State = .idle
     private(set) var error: String?
@@ -30,6 +30,9 @@ final class LiveDictation {
     private var api: ParleyAPI?
     private var peer: RTCPeerConnection?
     private var channel: RTCDataChannel?
+    private var mic: RTCAudioTrack?
+    /// Waiting for the bridge's one-pass transcript (two-pass dictation).
+    private var finishWaiter: (id: String, resume: (String?) -> Void)?
     private var relay: LiveRelay?
     private var peerID: String?
     private var queued: [RTCIceCandidate] = []
@@ -75,7 +78,9 @@ final class LiveDictation {
         let source = Self.factory.audioSource(with: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: [
             "googEchoCancellation": "false", "googNoiseSuppression": "false", "googAutoGainControl": "false", "googHighpassFilter": "false",
         ]))
-        peer.add(Self.factory.audioTrack(with: source, trackId: "dictation"), streamIds: ["dictation"])
+        let track = Self.factory.audioTrack(with: source, trackId: "dictation")
+        peer.add(track, streamIds: ["dictation"])
+        mic = track
         let channelConfig = RTCDataChannelConfiguration()
         channelConfig.isOrdered = true
         channel = peer.dataChannel(forLabel: "events", configuration: channelConfig)
@@ -112,6 +117,39 @@ final class LiveDictation {
         close()
     }
 
+    /// Two-pass dictation (2026-12-17): stop listening, then ask the bridge for the whole dictation transcribed in one
+    /// pass (as memo mode and meetings do: punctuation from the whole thought, not from pauses). Returns that text,
+    /// or nil when it could not be had (the live text then stays). The phrase in progress is kept meanwhile.
+    func finish() async -> String? {
+        guard state != .idle else { return nil }
+        let last = pending.trimmingCharacters(in: .whitespacesAndNewlines)
+        pending = ""
+        if !last.isEmpty { onWords?(last, true) }
+        mic?.isEnabled = false
+        guard let channel, channel.readyState == .open else { close(); return nil }
+        state = .finishing
+        let id = UUID().uuidString
+        let text: String? = await withCheckedContinuation { done in
+            var resumed = false
+            let resume: (String?) -> Void = { value in
+                guard !resumed else { return }
+                resumed = true
+                done.resume(returning: value)
+            }
+            finishWaiter = (id, resume)
+            let body = (try? JSONSerialization.data(withJSONObject: ["type": "dictation-finish", "id": id])) ?? Data()
+            channel.sendData(RTCDataBuffer(data: body, isBinary: false))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(12))
+                guard let self, self.finishWaiter?.id == id else { return }
+                self.finishWaiter = nil
+                resume(nil)
+            }
+        }
+        close()
+        return text
+    }
+
     /// Stop and drop the phrase in progress (finished phrases stay in the text).
     func cancel() {
         guard state != .idle else { return }
@@ -131,9 +169,11 @@ final class LiveDictation {
         peer?.close()
         peer = nil
         relay = nil
+        mic = nil
         peerID = nil
         queued = []
         state = .idle
+        if let waiter = finishWaiter { finishWaiter = nil; waiter.resume(nil) }
         if let old, let api { Task { await api.rtc("close", ["peer_id": old]) } }
     }
 
@@ -181,6 +221,13 @@ final class LiveDictation {
 
     fileprivate func received(_ data: Data, _ run: Int) {
         guard run == generation, state != .idle else { return }
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["type"] as? String == "dictation-final" {
+            guard let waiter = finishWaiter, object["id"] as? String == waiter.id else { return }
+            finishWaiter = nil
+            waiter.resume(object["error"] == nil ? (object["text"] as? String ?? "") : nil)
+            return
+        }
+        guard state != .finishing else { return }
         if case .userTranscript(let text, let final) = CallEvent.parse(data) {
             if final {
                 pending = ""

@@ -92,6 +92,11 @@ export const FRONTEND_SETTINGS = {
   // drop the transcript into the composer without auto-send (long-form
   // punctuation fix). See src/settings.ts DEFAULTS.dictateRealtime.
   dictateRealtime:        { category: 'composer',        default: true },
+  // Two-pass live dictation (2026-12-17): on stop, the dictation's audio is
+  // transcribed again in one pass by the audio bridge (dictation_final.py)
+  // and replaces the live words. The iPhone app honours it; the web's live
+  // dictation follows when its new dictation UX lands.
+  dictationTwoPass:       { category: 'composer',        default: true },
   // Pinned sessions: JSON-encoded ordered array of session ids, stored
   // as a STRING (coerceValue is scalar-only). Written programmatically
   // by src/sessionPins.ts; no Settings-pane row. '' = no pins.

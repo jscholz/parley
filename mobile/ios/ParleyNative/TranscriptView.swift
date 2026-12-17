@@ -1006,6 +1006,7 @@ private extension ComposerBar {
     /// "Connecting…" while live dictation reaches the bridge, "Transcribing…" while a recording is turned into text.
     var dictationStatus: String? {
         if audio.live.state == .connecting { return "Connecting…" }
+        if audio.live.state == .finishing { return "Finishing…" }
         if audio.dictation.state != .idle, case .recording = audio.dictation.state { return nil }
         return audio.dictation.state == .idle ? nil : "Transcribing…"
     }
@@ -1026,10 +1027,22 @@ private extension ComposerBar {
 
     func stopDictation(send: Bool) {
         if audio.live.isActive {
-            audio.live.stop()
-            caret.view?.endLive()
+            guard audio.live.state != .finishing else { return }
             dictated = true
-            if send { submit() }
+            if audio.dictationTwoPass {
+                // Two-pass: the whole dictation transcribed again in one pass replaces the live text (memo-quality
+                // punctuation); the live text stays if that fails or the user typed meanwhile.
+                let vocabulary = Set(audio.keyterms)
+                Task {
+                    if let polished = await audio.live.finish() { caret.view?.replaceDictated(with: polished, vocabulary: vocabulary) }
+                    caret.view?.endLive()
+                    if send { submit() }
+                }
+            } else {
+                audio.live.stop()
+                caret.view?.endLive()
+                if send { submit() }
+            }
         } else {
             Task { await takeDictation(sendNow: send) }
         }

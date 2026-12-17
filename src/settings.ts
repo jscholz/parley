@@ -253,6 +253,8 @@ const DEFAULTS = {
   // over-punctuation from per-pause streaming finals. OFF reuses the
   // memo/outbox pipeline via startMemo(false). Synced (not per-device).
   dictateRealtime: true,
+  // Two-pass live dictation: see proxy/parley/frontend-config.ts.
+  dictationTwoPass: true,
   ttsEngine: 'server',
   ttsVoiceLocal: '',
   wakeLock: true,
