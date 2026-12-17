@@ -19,6 +19,8 @@ import UniformTypeIdentifiers
 final class ComposerCaret {
     var location: Int?
     var place: Int?
+    /// The text view, for live dictation, which writes into it directly as words arrive.
+    weak var view: PastingTextView?
 }
 
 struct ComposerTextView: View {
@@ -103,6 +105,15 @@ struct ComposerTextBox: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.onPasteFiles = { files in context.coordinator.parent.onPasteFiles(files) }
         view.onWidthChange = { [weak view] in if let view { context.coordinator.parent.measure(view) } }
+        // Live dictation changes the text from code: report it like typing.
+        view.onLiveChange = { [weak view] in
+            guard let view else { return }
+            let parent = context.coordinator.parent
+            if parent.text != view.text { parent.text = view.text }
+            parent.measure(view)
+            view.scrollRangeToVisible(view.selectedRange)
+        }
+        caret?.view = view
         view.placeholder.text = placeholder
         view.text = text
         if caret?.place != nil { placeCaret(view) }
@@ -157,8 +168,14 @@ struct ComposerTextBox: UIViewRepresentable {
             guard let view = view as? PastingTextView else { return }
             view.updatePlaceholder()
             view.restyle()
+            view.userEdited()
             if parent.text != view.text { parent.text = view.text }
             parent.measure(view)
+        }
+
+        func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            (view as? PastingTextView)?.userEditing(range, replacement: text)
+            return true
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
@@ -221,6 +238,113 @@ final class PastingTextView: UITextView {
     }
 
     func updatePlaceholder() { placeholder.isHidden = !text.isEmpty }
+
+    // MARK: Live dictation (2026-12-17)
+    //
+    // While dictating, the text box stays editable. `liveBase` is the text without the phrase in progress; the phrase
+    // is drawn muted at `liveAnchor` and replaced on every update; a finished phrase is fitted into the sentence
+    // (ComposerMarkdown.spliceDictation) and becomes part of the base, and the caret follows it. If the user types or
+    // moves the caret meanwhile, the next words go where the caret is.
+
+    var onLiveChange: (() -> Void)?
+    private(set) var isLive = false
+    private var liveBase = ""
+    private var liveAnchor = 0
+    /// Where the phrase in progress is drawn, in the displayed text.
+    private var liveSpan: NSRange?
+
+    func beginLive(at caret: Int?) {
+        isLive = true
+        liveBase = text
+        let length = (text as NSString).length
+        liveAnchor = min(max(0, caret ?? length), length)
+        liveSpan = nil
+    }
+
+    func liveWords(_ words: String, final: Bool, vocabulary: Set<String>) {
+        guard isLive else { return }
+        let base = liveBase as NSString
+        let anchor = min(liveAnchor, base.length)
+        guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            // The phrase was dropped: back to the text without it.
+            liveSpan = nil
+            show(liveBase, muted: nil, caret: anchor)
+            return
+        }
+        let r = ComposerMarkdown.spliceDictation(words, into: liveBase, at: anchor < base.length ? anchor : nil, vocabulary: vocabulary)
+        let end = r.words.location + r.words.length
+        if final {
+            liveBase = r.text
+            liveAnchor = end
+            liveSpan = nil
+            show(r.text, muted: nil, caret: end)
+        } else {
+            liveSpan = Self.changedSpan(from: liveBase, to: r.text)
+            show(r.text, muted: r.words, caret: end)
+        }
+    }
+
+    func endLive() {
+        guard isLive else { return }
+        if liveSpan != nil { show(liveBase, muted: nil, caret: min(liveAnchor, (liveBase as NSString).length)) }
+        isLive = false
+        liveSpan = nil
+    }
+
+    private func show(_ newText: String, muted: NSRange?, caret: Int) {
+        if text != newText {
+            textStorage.beginEditing()
+            textStorage.replaceCharacters(in: NSRange(location: 0, length: textStorage.length), with: newText)
+            if let font { textStorage.addAttributes([.font: font, .foregroundColor: UIColor(Theme.Colors.text)], range: NSRange(location: 0, length: textStorage.length)) }
+            textStorage.endEditing()
+        }
+        restyle()
+        if let muted, muted.location + muted.length <= textStorage.length {
+            textStorage.addAttribute(.foregroundColor, value: UIColor(Theme.Colors.textSecondary), range: muted)
+        }
+        selectedRange = NSRange(location: min(caret, (text as NSString).length), length: 0)
+        if let font { typingAttributes = [.font: font, .foregroundColor: UIColor(Theme.Colors.text)] }
+        updatePlaceholder()
+        onLiveChange?()
+    }
+
+    /// The user is typing during live dictation: keep the phrase in progress where it is drawn.
+    fileprivate func userEditing(_ range: NSRange, replacement: String) {
+        guard isLive, let span = liveSpan else { return }
+        let delta = (replacement as NSString).length - range.length
+        if range.location + range.length <= span.location {
+            liveSpan = NSRange(location: span.location + delta, length: span.length)
+        } else if range.location < span.location + span.length {
+            // An edit inside the phrase in progress: it is the user's text now.
+            liveSpan = nil
+        }
+    }
+
+    /// After a user edit during live dictation: the base is the text without the phrase in progress, and the next
+    /// words go where the caret is.
+    fileprivate func userEdited() {
+        guard isLive else { return }
+        let ns = text as NSString
+        var caret = selectedRange.location
+        if let span = liveSpan, span.location + span.length <= ns.length {
+            liveBase = ns.replacingCharacters(in: span, with: "")
+            if caret >= span.location + span.length { caret -= span.length } else if caret > span.location { caret = span.location }
+        } else {
+            liveBase = text
+        }
+        liveSpan = nil
+        liveAnchor = min(caret, (liveBase as NSString).length)
+    }
+
+    /// The part of `new` that differs from `old` (common prefix and suffix removed), in UTF-16.
+    static func changedSpan(from old: String, to new: String) -> NSRange {
+        let a = Array(old.utf16), b = Array(new.utf16)
+        var prefix = 0
+        while prefix < a.count, prefix < b.count, a[prefix] == b[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < a.count - prefix, suffix < b.count - prefix, a[a.count - 1 - suffix] == b[b.count - 1 - suffix] { suffix += 1 }
+        return NSRange(location: prefix, length: b.count - prefix - suffix)
+    }
 
     private static let quoteMarker = try! NSRegularExpression(pattern: #"^[ \t]*>[ \t]?"#)
 

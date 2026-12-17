@@ -6,6 +6,8 @@ import SwiftUI
 @MainActor @Observable
 final class AudioServices {
     let dictation = Dictation()
+    /// Words streaming into the text box as they are spoken (when Live dictation is on).
+    let live = LiveDictation()
     let player = ReplyPlayer()
     let call = CallSession()
 
@@ -18,6 +20,7 @@ final class AudioServices {
     /// The reading voice and the vocabulary hints, from the synced settings.
     private(set) var voice = "aura-2-thalia-en"
     private(set) var keyterms: [String] = []
+    private(set) var liveDictation = true
 
     /// Re-read on launch, on returning to the app and on leaving Settings. A failed read keeps what was loaded
     /// before (an empty list would quietly drop the vocabulary from every dictation).
@@ -25,6 +28,7 @@ final class AudioServices {
         guard let settings = await api.audioSettings() else { return }
         voice = settings.voice
         keyterms = settings.keyterms
+        liveDictation = settings.liveDictation
     }
 }
 

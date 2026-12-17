@@ -503,20 +503,28 @@ enum ComposerMarkdown {
     /// punctuation; one space each side, none before punctuation. At the end, or with no caret, they go after
     /// what is there.
     static func insertDictation(_ words: String, into text: String, at caret: Int?, vocabulary: Set<String> = []) -> (text: String, caret: Int) {
+        let r = spliceDictation(words, into: text, at: caret, vocabulary: vocabulary)
+        return (r.text, r.words.location + r.words.length)
+    }
+
+    /// As insertDictation, also saying where the fitted words sit in the result (UTF-16), for live dictation,
+    /// which shows the phrase in progress there and replaces it as the phrase changes.
+    static func spliceDictation(_ words: String, into text: String, at caret: Int?, vocabulary: Set<String> = []) -> (text: String, words: NSRange) {
         let ns = text as NSString
         guard let caret, caret < ns.length else {
             let existing = text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
             let fitted = fitDictation(words, before: existing, after: "", vocabulary: vocabulary)
+            let start = existing.isEmpty ? 0 : (existing as NSString).length + 1
             let result = existing.isEmpty ? fitted : existing + " " + fitted
-            return (result, (result as NSString).length)
+            return (result, NSRange(location: start, length: (fitted as NSString).length))
         }
         let at = max(0, caret)
         let before = ns.substring(to: at), after = ns.substring(from: at)
         let fitted = fitDictation(words, before: before, after: after, vocabulary: vocabulary)
         let lead = before.isEmpty || before.last!.isWhitespace ? "" : " "
         let trail = after.first.map { $0.isWhitespace || ".,;:!?)]”’".contains($0) } == true ? "" : " "
-        let head = before + lead + fitted
-        return (head + trail + after, (head as NSString).length)
+        let start = (before as NSString).length + (lead as NSString).length
+        return (before + lead + fitted + trail + after, NSRange(location: start, length: (fitted as NSString).length))
     }
 
     /// Does the text before the insertion point end a sentence (or is there none)?

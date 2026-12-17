@@ -152,10 +152,11 @@ struct ParleyAPI {
 
     /// The synced settings audio needs: the reading voice and the vocabulary hints for transcription.
     /// nil when the server could not be read.
-    func audioSettings() async -> (voice: String, keyterms: [String])? {
+    func audioSettings() async -> (voice: String, keyterms: [String], liveDictation: Bool)? {
         guard let settings = try? await prefs() else { return nil }
         let voice = (settings["voice"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "aura-2-thalia-en"
-        return (voice, settings["stt_keyterms"] as? [String] ?? [])
+        // "Live dictation" (the web's dictateRealtime; on unless turned off): words stream into the text box.
+        return (voice, settings["stt_keyterms"] as? [String] ?? [], settings["dictateRealtime"] as? Bool ?? true)
     }
 
     /// Full-text search across every chat, on the server (the same search the web app uses).
