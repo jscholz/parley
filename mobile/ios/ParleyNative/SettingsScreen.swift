@@ -461,6 +461,13 @@ private struct VoiceSettings: View {
     var body: some View {
         List {
             Section {
+                Toggle(isOn: Binding(get: { model.prefs["dictateRealtime"] as? Bool ?? true }, set: { model.setPref("dictateRealtime", $0) })) {
+                    SettingsLabel("Live dictation", icon: "text.bubble")
+                }
+            } footer: {
+                Text("On: your words appear in the text box as you speak. Off: the clip is recorded and transcribed when you stop. Shared with the web app.")
+            }
+            Section {
                 NavigationLink { VocabularySettings(model: model) } label: {
                     SettingsLabel("Dictation vocabulary", icon: "character.book.closed", value: vocabularyValue)
                 }

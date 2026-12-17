@@ -938,6 +938,14 @@ private struct ComposerBar: View {
             }
             new.save(chat: chatID)
         }
+        // Leaving the chat before the pause below has passed: share the draft now, or it is missing from the chat
+        // list's "Draft:" line and from the other devices (2026-12-17).
+        .onDisappear {
+            if loadedDraft, UserDefaults.standard.string(forKey: "draft") == nil, draft.text != lastShared {
+                lastShared = draft.text
+                onDraftChange(draft.text)
+            }
+        }
         // Share the draft with the other devices once typing pauses (also when it is emptied by a send or a clear).
         .task(id: draft.text) {
             // Never share a draft seeded by the `-draft` screenshot hook: it would land in the real chat on every
