@@ -55,7 +55,7 @@ struct AppShell: View {
                          },
                          onPins: { showPins = true },
                          searchServer: { query in (try? await api.search(query)) ?? SearchResults() },
-                         meetings: chats.meetings, drafts: Set(chats.drafts.keys), waiting: attention.waitingChats,
+                         meetings: chats.meetings, drafts: chats.drafts, waiting: attention.waitingChats,
                          onOpenHit: { chatID, key, title in
                              // Open at once, even for a chat too old to be in the list; the chat screen shows its
                              // spinner and then scrolls to the message.
@@ -65,6 +65,7 @@ struct AppShell: View {
                          },
                          onSelect: { chat in open(.saved(chat)) },
                          onNew: { open(.fresh(AppShell.mintChatID())) },
+                         onOpenDraft: { chatID in open(.fresh(chatID)) },
                          onMore: { showMore = true },
                          onRefresh: { await chats.refresh(api: api) })
                 .toolbar(.hidden, for: .navigationBar)
@@ -282,12 +283,15 @@ struct ChatListPage: View {
     var onPins: () -> Void = {}
     var searchServer: (String) async -> SearchResults = { _ in SearchResults() }
     var meetings: Set<String> = []
-    var drafts: Set<String> = []
+    /// Unsent composer text per chat (all devices), including chats that have not been sent yet.
+    var drafts: [String: String] = [:]
     /// Chats (bare ids) whose agent is waiting on an answer.
     var waiting: Set<String> = []
     var onOpenHit: (String, String?, String) -> Void = { _, _, _ in }
     let onSelect: (ChatSummary) -> Void
     let onNew: () -> Void
+    /// Open a chat that so far exists only as a draft (never sent).
+    var onOpenDraft: (String) -> Void = { _ in }
     let onMore: () -> Void
     let onRefresh: () async -> Void
     @State private var search = UserDefaults.standard.string(forKey: "search") ?? ""      // `-search <text>`: screenshot hook
@@ -306,8 +310,16 @@ struct ChatListPage: View {
         case .all: return chats
         case .meetings: return chats.filter { meetings.contains($0.chatID) }
         case .unread: return chats.filter { unread.contains($0.chatID) }
-        case .drafts: return chats.filter { drafts.contains($0.chatID) }
+        case .drafts: return chats.filter { drafts[$0.chatID] != nil }
         }
+    }
+
+    /// Chats started on some device but never sent: they exist only as a draft, so the server's list does not have
+    /// them. Shown at the top, newest first by id order, under "Not sent yet" (2026-12-17).
+    private var draftOnly: [(id: String, text: String)] {
+        let known = Set(chats.map(\.chatID))
+        return drafts.filter { !known.contains($0.key) && !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map { (id: $0.key, text: $0.value) }.sorted { $0.id < $1.id }
     }
     private var sections: [ChatSection] { ChatSection.group(filtered, pinned: pinned, now: Date()) }
     private var query: String { search.trimmingCharacters(in: .whitespaces) }
@@ -360,7 +372,7 @@ struct ChatListPage: View {
                         // The same number as the app icon's badge: unread messages, not chats that have some.
                         FilterChip(title: "Unread", count: chats.filter { unread.contains($0.chatID) }.reduce(0) { $0 + max(unreadCounts[$1.chatID] ?? 1, 1) },
                                    on: filter == .unread) { filter = .unread }
-                        FilterChip(title: "Drafts", count: chats.filter { drafts.contains($0.chatID) }.count, on: filter == .drafts) { filter = .drafts }
+                        FilterChip(title: "Drafts", count: chats.filter { drafts[$0.chatID] != nil }.count + draftOnly.count, on: filter == .drafts) { filter = .drafts }
                     }
                     .padding(.horizontal, Theme.Space.lg)
                 }
@@ -372,6 +384,23 @@ struct ChatListPage: View {
                                   openHit: { chatID, key, title in searching = false; onOpenHit(chatID, key, title) })
             } else {
             List {
+                if filter == .all || filter == .drafts, !draftOnly.isEmpty {
+                    Section {
+                        ForEach(draftOnly, id: \.id) { item in
+                            Button { searching = false; onOpenDraft(item.id) } label: {
+                                ChatRowLabel(chat: ChatSummary(chatID: item.id, source: "parley", title: "New chat", messageCount: nil, lastActiveAt: nil, firstUserMessage: nil),
+                                             pinned: false, unread: false, unreadCount: 0, draft: item.text)
+                            }
+                            .buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets(top: 2, leading: Theme.Space.sm, bottom: 2, trailing: Theme.Space.sm))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                        }
+                    } header: {
+                        Text("Not sent yet").font(Theme.Fonts.caption.weight(.semibold)).foregroundStyle(Theme.Colors.textSecondary).textCase(nil)
+                    }
+                    .listSectionSeparator(.hidden)
+                }
                 ForEach(sections) { section in
                     Section {
                         ForEach(section.chats) { chat in
@@ -379,7 +408,7 @@ struct ChatListPage: View {
                             let isUnread = unread.contains(chat.chatID)
                             Button { searching = false; onSelect(chat) } label: {
                                 ChatRowLabel(chat: chat, pinned: isPinned, unread: isUnread, unreadCount: unreadCounts[chat.chatID] ?? 0,
-                                             waiting: waiting.contains(AttentionCenter.bare(chat.chatID)))
+                                             waiting: waiting.contains(AttentionCenter.bare(chat.chatID)), draft: drafts[chat.chatID])
                             }
                             .buttonStyle(.plain)
                             .listRowInsets(EdgeInsets(top: 2, leading: Theme.Space.sm, bottom: 2, trailing: Theme.Space.sm))
@@ -427,7 +456,7 @@ struct ChatListPage: View {
             .scrollContentBackground(.hidden)
             .background(Theme.Colors.bg)
             .overlay {
-                if sections.isEmpty, filter != .all {
+                if sections.isEmpty, filter != .all, !(filter == .drafts && !draftOnly.isEmpty) {
                     ContentUnavailableView(filter == .meetings ? "No chats with recordings" : filter == .unread ? "Nothing unread" : "No drafts",
                                            systemImage: filter == .meetings ? "waveform" : filter == .unread ? "checkmark.circle" : "square.and.pencil")
                 }
@@ -552,6 +581,8 @@ private struct ChatRowLabel: View {
     let unreadCount: Int
     /// The agent in this chat is waiting on an answer (an approval or a question).
     var waiting = false
+    /// Unsent text in this chat's composer: shown in place of the meta line, as WhatsApp does.
+    var draft: String? = nil
 
     private var meta: String {
         let age = chat.lastActive.map { ChatSection.shortAge($0, now: Date()) }
@@ -564,7 +595,12 @@ private struct ChatRowLabel: View {
                 Text(chat.displayTitle)
                     .font(unread ? Theme.Fonts.body.weight(.semibold) : Theme.Fonts.body)
                     .lineLimit(1)
-                Text(meta).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(1)
+                if let draft, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    (Text("Draft: ").foregroundStyle(Theme.Colors.danger) + Text(draft.replacingOccurrences(of: "\n", with: " ")).foregroundStyle(Theme.Colors.textSecondary))
+                        .font(Theme.Fonts.caption).lineLimit(1)
+                } else {
+                    Text(meta).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(1)
+                }
             }
             Spacer(minLength: Theme.Space.sm)
             if waiting {
