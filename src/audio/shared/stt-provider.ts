@@ -55,4 +55,10 @@ export interface STTProvider {
   start(opts?: { sessionId?: string | null; chatId?: string | null }): Promise<void>;
   stop(): Promise<void>;
   onTranscript(cb: (ev: TranscriptEvent) => void): Unsubscribe;
+  /** Two-pass dictation (optional; 2026-12-17): stop sending audio and ask
+   *  for the whole session transcribed again in one pass. Resolves to that
+   *  text, or null when it cannot be had (no support, error, timeout, or
+   *  the session's audio is incomplete). Does not stop the session —
+   *  stop() still does that. */
+  finish?(timeoutMs: number): Promise<string | null>;
 }

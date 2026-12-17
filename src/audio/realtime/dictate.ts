@@ -146,6 +146,8 @@
 
 import * as conn from './realtime.ts';
 import * as dictationBinding from '../../dictationBinding.ts';
+import { dictationVocabulary } from '../../composer.ts';
+import { pauseStopAt, replaceDictated, spliceLive } from '../../dictationSplice.ts';
 import { log, diag } from '../../util/log.ts';
 import { diffEdit, shiftSpan } from '../../util/textAnchor.ts';
 import type { STTProvider, TranscriptEvent, Unsubscribe } from '../shared/stt-provider.ts';
@@ -257,7 +259,8 @@ let lastInterimText = '';
 
 /** The EXACT string we last wrote into the in-flight interim range
  *  [anchor+committedLen, anchor+committedLen+interimLen] — i.e. the
- *  leadingSpace-prefixed insert from spliceInterim, NOT the raw transcript.
+ *  fitted insert (spliceLive: lead space + fitted words + trail space) from
+ *  spliceInterim, NOT the raw transcript.
  *  Used by resyncIfAnchorStale() to detect that the textarea no longer
  *  holds what we think it does (the buffer shifted under us via an edit
  *  we never observed — see that function). '' whenever interimLen is 0. */
@@ -285,6 +288,41 @@ let caretDetached = false;
  *  the single-region edit that shifts (or drops) the anchor. */
 let observedValue = '';
 
+// ── Fitting, the join rule and two-pass (2026-12-17) ──────────────────
+//
+// Every interim and final is FITTED to where it lands (dictationSplice.ts
+// spliceLive: lowercase mid-sentence, no closing full stop when the
+// sentence carries on, one space each side) — the rules batch dictation
+// already used, now on the live path too.
+//
+// The JOIN RULE: a final landing directly after the previous dictated final
+// drops the "." between them when it came from a pause (pauseStopAt). Only
+// ever a "." this module wrote: any user edit clears lastFinalEnd.
+//
+// TWO-PASS (finish()): the words this dictation wrote are swapped for the
+// bridge's one-pass transcript — but only while they are ONE untouched
+// passage [passStart, passEnd): the user typed nothing during the
+// dictation, and every utterance began where the previous one ended.
+
+/** End of the last dictated final's words (no trailing space), or null —
+ *  none yet, or the user has edited since. */
+let lastFinalEnd: number | null = null;
+/** End of the current utterance's committed words (absolute), or null. */
+let committedWordsEnd: number | null = null;
+/** Where this dictation's words begin; null until the first anchor. */
+let passStart: number | null = null;
+/** End of the words this dictation has written so far (no trailing space). */
+let passEnd = 0;
+/** False once the user typed during the dictation, or an utterance began
+ *  away from the end of the passage. Two-pass then keeps the live text. */
+let passIntact = true;
+/** finish() is waiting for the one-pass transcript. */
+let finishing = false;
+
+function vocabulary(): ReadonlySet<string> {
+  try { return dictationVocabulary(); } catch { return new Set(); }
+}
+
 // ── Public API ─────────────────────────────────────────────────────────
 
 export function setStateListener(cb: (opening: boolean, error?: string) => void): void {
@@ -293,6 +331,11 @@ export function setStateListener(cb: (opening: boolean, error?: string) => void)
 
 export function isActive(): boolean {
   return active;
+}
+
+/** Two-pass: finish() is waiting for the bridge's one-pass transcript. */
+export function isFinishing(): boolean {
+  return finishing;
 }
 
 /** The chat this dictation is bound to (record-start capture), or null
@@ -378,6 +421,12 @@ export async function start(opts: {
   initialCursor = (typeof opts.initialCursor === 'number') ? opts.initialCursor : null;
   originChatId = opts.originChatId ?? opts.chatId ?? null;
   offOriginLogged = false;
+  lastFinalEnd = null;
+  committedWordsEnd = null;
+  passStart = null;
+  passEnd = 0;
+  passIntact = true;
+  finishing = false;
   if (dictateDebugOn) log('[dictate] start initialCursor=', initialCursor);
 
   const provider: STTProvider = opts.provider ?? conn.defaultWebRTCSTTProvider;
@@ -464,6 +513,71 @@ export async function stop(): Promise<void> {
   } catch (e: any) {
     diag('[dictate] stop err', e?.message);
   }
+}
+
+/** Stop and DROP the phrase still in progress (the dictation row's ✕):
+ *  the in-flight interim is taken out of the composer; finished phrases
+ *  stay. Late refinements of the dropped phrase are suppressed by stop(). */
+export async function cancel(): Promise<void> {
+  if (active && composerInput && anchor !== null && interimLen > 0) {
+    const at = anchor + committedLen;
+    if (composerInput.value.slice(at, at + interimLen) === lastInterimWritten) {
+      writeRange(at, at + interimLen, '');
+      if (!caretDetached) setCursor(at);
+    }
+    interimLen = 0;
+    lastInterimWritten = '';
+  }
+  await stop();
+}
+
+/** Two-pass stop (the dictation row's ■ / ↑ with dictationTwoPass on):
+ *  the mic goes quiet, the provider is asked for the whole dictation
+ *  transcribed in one pass (memo-quality punctuation), and that replaces
+ *  exactly the words this dictation wrote live — fitted into the sentence —
+ *  if they are still one untouched passage (the user's edits win).
+ *  Then stops. Transcripts that arrive meanwhile still land, so a missing
+ *  or failed one-pass leaves the best live text. Resolves 'replaced' or
+ *  'kept'. A stop() meanwhile (chat switch) abandons the swap. */
+export async function finish(opts: { timeoutMs?: number } = {}): Promise<'replaced' | 'kept'> {
+  if (!active || finishing) return 'kept';
+  const provider = activeProvider;
+  finishing = true;
+  let text: string | null = null;
+  try {
+    if (provider?.finish) text = await provider.finish(opts.timeoutMs ?? 12_000);
+  } catch (e: any) {
+    diag('[dictate] two-pass finish failed', e?.message);
+    text = null;
+  }
+  finishing = false;
+  let outcome: 'replaced' | 'kept' = 'kept';
+  if (active && text !== null) outcome = replacePassage(text) ? 'replaced' : 'kept';
+  log(`[dictate] two-pass ${outcome}${text === null ? ' (no one-pass transcript)' : passIntact ? '' : ' (edited during dictation)'}`);
+  await stop();
+  return outcome;
+}
+
+/** Swap the passage for the one-pass transcript. False (nothing changed)
+ *  when the passage is not intact, the composer holds another chat, or the
+ *  transcript is empty. */
+function replacePassage(text: string): boolean {
+  if (!composerInput || !passIntact || passStart === null) return false;
+  if (dictationBinding.routeDictation({ focusedId: dictationBinding.captureOrigin(), originChatId }) === 'draft') return false;
+  const value = composerInput.value;
+  if (passEnd > value.length || passEnd <= passStart) return false;
+  const r = replaceDictated(value, passStart, passEnd, text, vocabulary());
+  if (!r) return false;
+  const start = passStart, end = passEnd;
+  const sel = composerInput.selectionStart ?? end;
+  writeRange(start, end, r.insert);
+  // The caret: one before the passage stays; one at or inside its end goes
+  // to the end of the new words; one after it moves with the text.
+  const caret = sel <= start ? sel : sel <= end ? r.wordsEnd : sel + r.insert.length - (end - start);
+  setCursor(Math.min(caret, composerInput.value.length));
+  passEnd = r.wordsEnd;
+  lastFinalEnd = null;
+  return true;
 }
 
 // ── STT transcript routing ─────────────────────────────────────────────
@@ -673,7 +787,19 @@ function ensureAnchor(): void {
     } finally {
       updating = false;
     }
+    lastFinalEnd = null;
+    if (passStart !== null) passIntact = false;
   }
+  // Two-pass passage: the first utterance opens it; a later one keeps it
+  // whole only if it begins where the passage ends (spaces between).
+  if (passStart === null) {
+    passStart = start;
+    passEnd = start;
+  } else if (passIntact && !(start >= passEnd && /^\s*$/.test(composerInput.value.slice(passEnd, start)))) {
+    passIntact = false;
+  }
+  if (lastFinalEnd !== null && start < lastFinalEnd) lastFinalEnd = null;
+  committedWordsEnd = null;
   anchor = start;
   committedLen = 0;
   interimLen = 0;
@@ -735,17 +861,21 @@ function stripCommittedPrefix(text: string): string {
 }
 
 /** Replace [anchor + committedLen, anchor + committedLen + interimLen]
- *  with `text`, including a leading space if needed for word
- *  separation. Does NOT advance committedLen — the next interim should
+ *  with `text` fitted to where it lands (spliceLive: case, closing
+ *  punctuation, a space each side where needed). Does NOT advance committedLen — the next interim should
  *  overwrite this one. Cursor moves to the END of the in-flight text
  *  so the user sees their words advancing the caret, just like typing. */
 function spliceInterim(text: string): void {
   if (!composerInput || anchor === null) return;
   const at = anchor + committedLen;
-  const insert = leadingSpace(at) + text;
+  const value = composerInput.value;
+  // Fitted to where it lands, as the final will be (dictationSplice.ts).
+  const fit = spliceLive(text, value.slice(0, at), value.slice(at + interimLen), vocabulary());
+  const insert = fit.insert;
   writeRange(at, at + interimLen, insert);
   interimLen = insert.length;
   lastInterimWritten = insert;
+  if (passIntact) passEnd = insert ? at + fit.wordsEnd : (committedWordsEnd ?? at);
   // Move cursor to the end of the in-flight text — matches user's
   // mental model of "the cursor follows what I'm saying." If they
   // pause, the cursor is sitting right after the last word; their
@@ -763,10 +893,29 @@ function spliceInterim(text: string): void {
  *  finals) within the same utterance until UtteranceEnd. */
 function spliceFinal(text: string): void {
   if (!composerInput || anchor === null) return;
+  // The join rule: a "." the previous dictated phrase ended on, directly
+  // before this one, goes when it came from a pause (to. / . And …); this
+  // phrase is then fitted as the same sentence (lowercase).
+  const dot = pauseStopAt(composerInput.value, lastFinalEnd, anchor + committedLen, text);
+  if (dot >= 0) {
+    writeRange(dot, dot + 1, '');
+    if (dot < anchor) anchor -= 1;
+    else committedLen -= 1;
+    if (committedWordsEnd !== null && dot < committedWordsEnd) committedWordsEnd -= 1;
+    if (dot < passEnd) passEnd -= 1;
+    dlog('join: pause full stop dropped', { at: dot });
+  }
   const at = anchor + committedLen;
-  const insert = leadingSpace(at) + text;
+  const value = composerInput.value;
+  const fit = spliceLive(text, value.slice(0, at), value.slice(at + interimLen), vocabulary());
+  const insert = fit.insert;
   writeRange(at, at + interimLen, insert);
   committedLen += insert.length;
+  if (insert) {
+    committedWordsEnd = at + fit.wordsEnd;
+    lastFinalEnd = committedWordsEnd;
+  }
+  if (passIntact) passEnd = committedWordsEnd ?? at;
   interimLen = 0;
   lastInterimWritten = '';
   lastFinalText = text;
@@ -822,13 +971,6 @@ function isLateEventFromAbandoned(text: string): boolean {
 }
 
 // ── Textarea writes (with re-entrancy guard) ──────────────────────────
-
-function leadingSpace(at: number): string {
-  if (!composerInput) return '';
-  if (at <= 0) return '';
-  const ch = composerInput.value.charAt(at - 1);
-  return /\s/.test(ch) ? '' : ' ';
-}
 
 function writeRange(start: number, end: number, text: string): void {
   if (!composerInput) return;
@@ -905,6 +1047,10 @@ function onUserInput(_ev: Event): void {
   if (updating) return;          // our own write — ignore
   if (!active) return;           // not dictating — irrelevant
   if (!composerInput) return;
+  // The user typed during the dictation: their edits win over two-pass,
+  // and the join rule never touches a full stop near typed text.
+  passIntact = false;
+  lastFinalEnd = null;
   if (anchor === null) return;   // no in-flight utterance — nothing to track
   // The user typed (or pasted, or undo'd) DURING an in-flight utterance.
   // Diff our last-observed value against the live one and slide the

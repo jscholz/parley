@@ -294,6 +294,13 @@ function refreshVocabulary(): void {
   void import('./keyterms.ts').then((k) => k.readListFast()).then((terms) => { vocabulary = new Set(terms || []); }).catch(() => {});
 }
 
+/** The dictation vocabulary for fitting words in synchronously (live
+ *  dictation, dictate.ts); refreshed in the background at most once a minute. */
+export function dictationVocabulary(): ReadonlySet<string> {
+  refreshVocabulary();
+  return vocabulary;
+}
+
 export function appendText(text: string, anchorId?: number | null) {
   if (!inputEl) return;
   const t = text.trim();
