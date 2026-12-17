@@ -2991,7 +2991,13 @@ async function boot() {
     if (!composerBox) return false;
     const v = composerInput.value;
     const compact = composerBox.classList.contains('compact');
-    const want = !v ? true
+    // A recorder bar (memo / batch dictation / turn-based call) takes the
+    // composer's bottom row, under the text box: that layout only exists in
+    // two-row mode (2026-12-17: in the one-row grid it fell into the first
+    // cell, squeezed top-left with its waveform hidden).
+    const barMounted = !!composerBox.querySelector(':scope > .memo-bar');
+    const want = barMounted ? false
+      : !v ? true
       : !compact ? false
       : !v.includes('\n') && contentPx <= composerOneLine() + 1;
     if (want === compact) return false;
@@ -3000,6 +3006,11 @@ async function boot() {
     composerOneLinePx = null;
     return true;
   }
+  // The recorder bar is mounted and removed from several paths (memo,
+  // batch dictation, turn-based call; start, stop, discard, failure): watch
+  // the composer's own children and re-decide the rows whenever one comes or
+  // goes. Child-list only — typing never fires it.
+  if (composerBox) new MutationObserver(() => autoResize()).observe(composerBox, { childList: true });
   function autoResize() {
     // Measure in an OFF-FLOW mirror, not by flipping the live textarea to
     // height:auto (2026-11-17). The flip laid the page out with the

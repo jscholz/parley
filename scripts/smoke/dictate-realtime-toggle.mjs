@@ -20,7 +20,7 @@
 // synthesizing pointer-gesture timing. /transcribe is stubbed; the shared
 // browser's fake media device satisfies getUserMedia + MediaRecorder.
 
-import { waitForReady, resetServerSettings, assert } from './lib.mjs';
+import { waitForReady, resetServerSettings, assert, pollUntil, shot } from './lib.mjs';
 
 export const NAME = 'dictate-realtime-toggle';
 export const DESCRIPTION = 'Mic tap forks on settings.dictateRealtime: OFF → batch memo into composer (no auto-send), ON → live streaming dictation (no memo bar)';
@@ -71,6 +71,20 @@ export default async function run({ page, log }) {
   assert(await memoBarPresent(page),
     'OFF: a mic tap with dictateRealtime=false must enter memo (batch) mode — the .memo-bar recording UI never appeared, so startDictate did not fork to startMemo.');
   log('OFF ✓ tap entered memo recording mode (.memo-bar present)');
+
+  // 2026-12-17: from an EMPTY (one-row) composer the bar landed in the first
+  // grid cell — squeezed top-left, waveform invisible. It must span the
+  // composer's bottom row, with room for the waveform.
+  await pollUntil(page, () => {
+    const box = document.querySelector('.composer');
+    const bar = document.querySelector('.memo-bar');
+    const wave = bar?.querySelector('canvas');
+    if (!box || !bar || !wave) return false;
+    const b = box.getBoundingClientRect(), r = bar.getBoundingClientRect();
+    return !box.classList.contains('compact') && r.width >= b.width * 0.8 && wave.getBoundingClientRect().width >= 80;
+  }, undefined, { timeout: 4_000, label: 'OFF: the memo bar must span the composer (not compact) with a visible waveform' });
+  await shot(page, 'memo-bar');
+  log('OFF ✓ memo bar spans the composer, waveform visible');
 
   // The relocated send button must wear the accept (checkmark) affordance,
   // not the paper-plane — in batch dictation it drops the transcript into
