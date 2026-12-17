@@ -58,3 +58,82 @@ export function spliceDictation(text: string, before: string, after: string, voc
   const trail = after.length === 0 ? ' ' : /^[\s.,;:!?)\]”’]/.test(after) ? '' : ' ';
   return lead + t + trail;
 }
+
+// ── Live dictation (2026-12-17, the web port of the iPhone app's) ─────────
+
+/** The words a live update writes, as they should sit between `before` and
+ *  `after`: the fitted words, a space before them where they would touch the
+ *  text before, and one after them only where text follows and would touch
+ *  them. Unlike spliceDictation, no trailing space at the very end of the
+ *  text: the phrase may still grow, and the utterance end adds the space.
+ *  `wordsStart`/`wordsEnd` locate the fitted words inside `insert`. */
+export interface LiveSplice { insert: string; wordsStart: number; wordsEnd: number }
+
+export function spliceLive(text: string, before: string, after: string, vocabulary: ReadonlySet<string> = new Set()): LiveSplice {
+  const words = fitDictation(text, before, after, vocabulary);
+  if (!words) return { insert: '', wordsStart: 0, wordsEnd: 0 };
+  const lead = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
+  const trail = after.length === 0 || /^[\s.,;:!?)\]”’]/.test(after) ? '' : ' ';
+  return { insert: lead + words + trail, wordsStart: lead.length, wordsEnd: lead.length + words.length };
+}
+
+/** Two-pass dictation: the one-pass transcript `text` written in place of
+ *  value[start, end) — the words this dictation wrote live — fitted into the
+ *  sentence around it. Returns the replacement for that range and where the
+ *  fitted words end in the new value; null when there is nothing to put
+ *  there (empty transcript, empty range): the live text then stays. */
+export function replaceDictated(value: string, start: number, end: number, text: string, vocabulary: ReadonlySet<string> = new Set()):
+  { insert: string; wordsEnd: number } | null {
+  if (!(start >= 0 && end > start && end <= value.length)) return null;
+  const s = spliceLive(text, value.slice(0, start), value.slice(end), vocabulary);
+  if (!s.insert) return null;
+  return { insert: s.insert, wordsEnd: start + s.wordsEnd };
+}
+
+/** Words a sentence cannot end on: a full stop after one of these at the join
+ *  of two dictated phrases came from a pause, not from the speaker. Same list
+ *  as the iPhone app (ComposerMarkdown.openEnders). */
+export const OPEN_ENDERS: ReadonlySet<string> = new Set([
+  'a', 'an', 'the', 'to', 'of', 'in', 'on', 'at', 'for', 'with', 'from', 'by', 'about', 'into', 'onto', 'over',
+  'under', 'between', 'through', 'and', 'or', 'but', 'nor', 'because', 'so', 'that', 'which', 'who', 'whose',
+  'whom', 'my', 'your', 'his', 'her', 'our', 'their', 'its', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
+  'will', 'would', 'can', 'could', 'should', 'shall', 'may', 'might', 'must', 'do', 'does', 'did', 'have', 'has',
+  'had', 'than', 'as', 'if', 'when', 'while', 'not', 'very', 'just', 'this', 'these', 'those', 'some', 'any',
+  'every', 'each', 'we', 'you', 'he', 'she', 'they', "i'm", "you're", "we're", "they're", "it's", "let's",
+]);
+
+/** Words that, opening the next dictated phrase, carry the previous sentence on. */
+export const CONTINUERS: ReadonlySet<string> = new Set([
+  'and', 'but', 'or', 'nor', 'so', 'because', 'which', 'that', 'who', 'whom', 'whose', 'than',
+]);
+
+/** A word as the join rule compares it: lowercase, curly apostrophes
+ *  straightened, surrounding punctuation dropped. */
+function bareWord(w: string | undefined): string {
+  return (w ?? '').toLowerCase().replace(/’/g, "'").replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '');
+}
+
+/** The join of two dictated phrases: does the full stop at the end of
+ *  `before` (the previous phrase) belong to a pause rather than to the
+ *  sentence? True when the previous phrase ends on a word a sentence cannot
+ *  end on, or `next` opens like a continuation. Only "." — never "?", "!" or
+ *  "…" (nor ".."). Port of ComposerMarkdown.pauseStop. */
+export function pauseStop(before: string, next: string): boolean {
+  const b = before.replace(/[ \t]+$/, '');
+  if (!b.endsWith('.') || b.endsWith('..')) return false;
+  const lastWord = bareWord(b.slice(0, -1).split(/\s+/).pop());
+  const firstWord = bareWord(next.trim().split(/\s+/)[0]);
+  return OPEN_ENDERS.has(lastWord) || CONTINUERS.has(firstWord);
+}
+
+/** Where the join rule applies in live dictation: `prevEnd` is the end of the
+ *  previous dictated phrase in `value` (null when there is none, or the user
+ *  has typed since), `at` is where the new final phrase `next` lands. Returns
+ *  the index of the full stop to drop, or -1. The new phrase must land
+ *  directly after the previous one (only spaces between). */
+export function pauseStopAt(value: string, prevEnd: number | null, at: number, next: string): number {
+  if (prevEnd === null || prevEnd <= 0 || at < prevEnd || at > value.length) return -1;
+  if (!/^[ \t]*$/.test(value.slice(prevEnd, at))) return -1;
+  if (value.charAt(prevEnd - 1) !== '.') return -1;
+  return pauseStop(value.slice(0, prevEnd), next) ? prevEnd - 1 : -1;
+}
