@@ -1058,15 +1058,35 @@ export function shareCandidates(doc: Pick<DocState, 'content' | 'title' | 'forma
   return out;
 }
 
+/** One line in the server's client diagnostics (GET /api/parley/diag/client). */
+function reportShareFailure(why: string): void {
+  try {
+    const body = JSON.stringify({
+      kind: 'doc-share-failed', detail: why.slice(0, 300),
+      ua: navigator.userAgent.slice(0, 160), clientTs: new Date().toISOString(),
+    });
+    void fetch(apiUrl('/api/parley/diag/client'), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body }).catch(() => {});
+  } catch { /* diagnostics must never throw */ }
+}
+
 /** The OS share sheet with the document. ONE navigator.share call, chosen
  *  synchronously with canShare: the call needs the tap's user activation,
  *  which a rejected first attempt would use up (so no try-then-fallback).
  *  Anything but the user closing the sheet says so in a toast — it used to
  *  fail silently into the log (2026-12-16, "Share does nothing"). */
 async function shareDoc(doc: DocState): Promise<void> {
+  // 2026-12-18: a desktop share failed with nothing to go on (the reason
+  // only reached the console). The reason now goes to the server's client
+  // diagnostics, and the document lands on the clipboard instead of a dead end.
   const fail = (why: string) => {
     log(`[docs] share failed: ${why}`);
-    toast('Could not open the share sheet — use Download instead.', 'err');
+    reportShareFailure(why);
+    const copied = typeof navigator.clipboard?.writeText === 'function'
+      ? navigator.clipboard.writeText(doc.content).then(() => true, () => false)
+      : Promise.resolve(false);
+    void copied.then((ok) => toast(ok
+      ? 'Could not open the share sheet — copied the document instead.'
+      : 'Could not open the share sheet — use Download instead.', ok ? undefined : 'err'));
   };
   let data: ShareData | undefined;
   try {

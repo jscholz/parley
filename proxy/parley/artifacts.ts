@@ -161,6 +161,17 @@ export interface ArtifactLookup {
 /** Jump-back targets: the most recent card of each document and the card
  *  of each meeting. null = could not ask (callers then say nothing rather
  *  than something stale). */
+/** The agent's store keeps chat ids bare (`<uuid>`); every client knows a
+ *  Parley chat as `parley:<uuid>`. A bare id handed to a client opens a
+ *  look-alike chat — the history reads fine (reads strip the prefix) but a
+ *  send to it starts a NEW agent session (2026-12-18: a doc's "Chat" button
+ *  opened Raise Materials under its bare id; the next message landed in a
+ *  stray "0 messages" session as well). Ids that already name a source pass
+ *  through. */
+export function clientChatId(id: string): string {
+  return !id || id.includes(':') ? id : `parley:${id}`;
+}
+
 export async function lookupArtifacts(q: { docIds?: string[]; captureIds?: string[] }): Promise<ArtifactLookup | null> {
   const docIds = [...new Set((q.docIds || []).filter((x) => typeof x === 'string' && x))];
   const captureIds = [...new Set((q.captureIds || []).filter((x) => typeof x === 'string' && x))];
@@ -172,7 +183,7 @@ export async function lookupArtifacts(q: { docIds?: string[]; captureIds?: strin
     if (!raw || typeof raw !== 'object') return out;
     for (const [k, v] of Object.entries(raw as Record<string, any>)) {
       if (v && typeof v.artifact_id === 'string' && typeof v.chat_id === 'string') {
-        out[k] = { artifact_id: v.artifact_id, chat_id: v.chat_id, created_at: Number(v.created_at) || 0 };
+        out[k] = { artifact_id: v.artifact_id, chat_id: clientChatId(v.chat_id), created_at: Number(v.created_at) || 0 };
       }
     }
     return out;

@@ -21,7 +21,7 @@ process.env.PARLEY_PUSH_OWNED_BY_PLUGIN = 'true';
 
 import * as stream from '../stream.ts';
 import {
-  __setArtifactCallerForTests, artifactsReachable, lookupArtifacts, recordDocShown,
+  __setArtifactCallerForTests, artifactsReachable, clientChatId, lookupArtifacts, recordDocShown,
 } from '../artifacts.ts';
 import { shapeHistoryItem } from '../history.ts';
 import {
@@ -510,14 +510,14 @@ test('shelf entries and the cached doc carry the most recent card, from the stor
   const shelf = fakeRes();
   await handleShelfGet({} as any, shelf.res);
   assert.equal(shelf.out.body.docs[id].artifactId, 'art_000000000001');
-  assert.equal(shelf.out.body.docs[id].artifactChatId, OTHER);
+  assert.equal(shelf.out.body.docs[id].artifactChatId, `parley:${OTHER}`);   // the store's bare id, in the client's form
   assert.equal('artifactId' in shelf.out.body.docs.ffff0001, false);
   assert.equal('artifactChatId' in shelf.out.body.docs.ffff0001, false);
 
   const doc = fakeRes();
   await handleDocGet({} as any, doc.res, id);
   assert.equal(doc.out.body.artifact_id, 'art_000000000001');
-  assert.equal(doc.out.body.artifact_chat_id, OTHER);
+  assert.equal(doc.out.body.artifact_chat_id, `parley:${OTHER}`);
   assert.equal(doc.out.body.content, '# Q3');
 
   // Store unreachable: what is on disk goes out as it is.
@@ -541,4 +541,18 @@ test('withArtifactRefs: a capture doc resolves through its capture, and stale id
     { id: 'd2', title: 'Gone', format: 'text', updatedAt: 1 },
   ]);
   assert.equal(withArtifactRefs(docs, null), docs);
+});
+
+test('lookup: chat ids reach clients as parley:<uuid> (a bare id opened a look-alike chat whose sends started a stray session, 2026-12-18)', async () => {
+  assert.equal(clientChatId(CHAT), `parley:${CHAT}`);
+  assert.equal(clientChatId(`parley:${CHAT}`), `parley:${CHAT}`);
+  assert.equal(clientChatId('telegram:123'), 'telegram:123');
+  assert.equal(clientChatId(''), '');
+  __setArtifactCallerForTests(async () => ({ status: 200, body: {
+    docs: { aaaa: { artifact_id: 'art_0000000000aa', chat_id: CHAT, created_at: 1 } },
+    captures: { cap_1: { artifact_id: 'art_0000000000bb', chat_id: `parley:${OTHER}`, created_at: 1 } },
+  } }));
+  const found = await lookupArtifacts({ docIds: ['aaaa'], captureIds: ['cap_1'] });
+  assert.equal(found?.docs.aaaa.chat_id, `parley:${CHAT}`);
+  assert.equal(found?.captures.cap_1.chat_id, `parley:${OTHER}`);
 });

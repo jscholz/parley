@@ -1071,10 +1071,21 @@ async function boot() {
   // Shared by pin drawer + in-app notification banner — both drill
   // into a chat from an out-of-chat surface and want the same
   // resume + replay + scroll-to behavior.
+  const canonicalChatId = (id: string): string => {
+    if (!id || id.includes(':')) return id;
+    const known = sessionDrawer.getCachedSessions().find((s: any) => String(s.id || '').replace(/^[a-z]+:/, '') === id);
+    return known?.id || `parley:${id}`;
+  };
   const drillToChatMessage = async (
     chatId: string, msgId: string | null,
     opts: { validateExists?: boolean } = {},
   ): Promise<boolean> => {
+    // Every surface must open the chat under the id the drawer knows it by.
+    // A bare `<uuid>` (the agent store's shape — docs' artifact_chat_id did
+    // this until 2026-12-18) renders the same history, because reads strip
+    // the prefix, but the next send goes to the bare id and starts a stray
+    // agent session: the message shows twice and a "0 messages" row appears.
+    chatId = canonicalChatId(chatId);
     // #241 instrumentation: capture the chatId/msgId the surface (pin /
     // activity / banner) actually handed in, alongside the live view state,
     // so a field repro of "pin opens the WRONG session" tells us whether the
