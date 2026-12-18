@@ -195,7 +195,7 @@ struct ChatScreen: View {
             actions.quoteText = { quoteInsertion = $0 }
             actions.pendingApproval = { [attention] key in attention.approval(id: key) }
             actions.answerApproval = { [attention, api] approval, choice in
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                Haptics.tap(.medium)
                 Task { await attention.answer(approval, choice, api: api) }
             }
             actions.fork = { [store, api] message in
@@ -426,7 +426,7 @@ private struct MessageActions: View {
             } else {
                 Button {
                     UIPasteboard.general.string = message.text
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.tap()
                     copied = true
                     Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
                 } label: {
@@ -463,7 +463,7 @@ private struct MessageActions: View {
                 }
                 if role == "assistant", message.date != nil {
                     Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Haptics.tap()
                         actions.markUnreadFrom(message.date)
                         markedUnread = true
                         Task { try? await Task.sleep(for: .seconds(1.5)); markedUnread = false }
@@ -807,7 +807,7 @@ private struct ComposerBar: View {
                     // (it becomes an attachment), as in Claude, WhatsApp and the web composer.
                     ComposerTextView(text: $draft.text, focused: $focused, insertion: $quoteInsertion, caret: caret,
                                      multiline: $wraps, placeholder: placeholder) { pasted in
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Haptics.tap()
                         files.append(contentsOf: pasted)
                     }
                     .padding(.horizontal, Theme.Space.xs)
@@ -937,7 +937,7 @@ private extension ComposerBar {
         draft.text = ""
         files = []
         dictated = false
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.tap()
         Task {
             if await !send(outgoing, outgoingFiles, wasDictated), draft.text.isEmpty, files.isEmpty {
                 draft.text = typed
@@ -970,14 +970,14 @@ private extension ComposerBar {
             if draft.canRestore {
                 // Undo for the clear button: brings the cleared text back, however long ago.
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.tap()
                     _ = draft.restore()
                 } label: { BareIcon(symbol: "arrow.uturn.backward") }
                     .accessibilityLabel("Restore cleared text")
             }
         } else {
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Haptics.tap()
                 _ = draft.clear()
             } label: { BareIcon(symbol: "xmark") }
                 .accessibilityLabel("Clear")

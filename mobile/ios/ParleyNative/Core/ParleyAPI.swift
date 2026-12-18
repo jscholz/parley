@@ -296,23 +296,6 @@ struct ParleyAPI {
 
     var origin: String { "\(base.scheme ?? "https")://\(base.host ?? "")" + (base.port.map { ":\($0)" } ?? "") }
 
-    // MARK: Push diagnostics
-
-    /// The last push decisions (sent / held back and why), newest first, one line each.
-    func pushDecisions(limit: Int = 10) async throws -> [String] {
-        let object = try JSONSerialization.jsonObject(with: try await call("GET", "notifications/diagnostics", query: [URLQueryItem(name: "limit", value: String(limit))])) as? [String: Any]
-        let rows = (object?["decisions"] as? [[String: Any]] ?? []).reversed()
-        return rows.map { d in
-            let ts = d["ts"] as? Double ?? 0
-            let when = Date(timeIntervalSince1970: ts > 1e12 ? ts / 1000 : ts).formatted(date: .omitted, time: .standard)
-            let chat = String((d["chat_id"] as? String ?? "-").suffix(12))
-            let outcome = d["decision"] as? String == "dispatch"
-                ? "delivered \(d["delivered"] as? Int ?? 0)" + ((d["failed"] as? Int ?? 0) > 0 ? ", failed \(d["failed"] as? Int ?? 0)" : "")
-                : "held back: \(d["decision"] as? String ?? "?")"
-            return "\(when) · \(d["envelope_type"] as? String ?? "?") · \(chat) · \(outcome)" + (d["urgent"] as? Bool == true ? " · urgent" : "")
-        }
-    }
-
     func usage(days: Int) async throws -> UsageReport {
         try JSONDecoder().decode(UsageReport.self, from: try await call("GET", "usage", query: [URLQueryItem(name: "days", value: String(days))]))
     }
@@ -385,18 +368,6 @@ struct ParleyAPI {
     /// Partial update: only the keys sent change (`kinds` merges per kind).
     func setNotificationPrefs(_ update: [String: Any]) async throws {
         _ = try await call("POST", "notifications/preferences", json: update)
-    }
-
-    /// Send a test push to every registered device. Returns the server's one-line result.
-    func testPush() async -> String {
-        let (data, status) = await raw("POST", "notifications/test", json: ["title": "Parley test", "body": "Test push from Settings › Notifications."], timeout: 30)
-        guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return status == 0 ? "Couldn't reach the server" : "HTTP \(status)" }
-        if body["ok"] as? Bool == true {
-            if let skipped = body["skipped"] as? String { return "Skipped: \(skipped)" }
-            let delivered = (body["delivered"] ?? body["dispatched"]) as? Int ?? 0
-            return "Delivered to \(delivered) device\(delivered == 1 ? "" : "s")"
-        }
-        return "Error: \(body["error"] as? String ?? "HTTP \(status)")"
     }
 
     /// The vocabulary hints for transcription, with the stamp needed to save a change without clobbering another device's.

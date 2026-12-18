@@ -165,7 +165,7 @@ final class TranscriptActions {
     func isPinned(_ message: Message) -> Bool { message.key.map { store.pinnedMessages.contains($0) } ?? false }
 
     func togglePin(_ message: Message, role: String) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.tap()
         Task { await store.togglePin(message, role: role, api: api) }
     }
 }

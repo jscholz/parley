@@ -313,8 +313,6 @@ private struct ServerScreen: View {
 private struct NotificationsSettings: View {
     let model: SettingsModel
     @AppStorage(AdvancedSettings.key) private var advanced = false
-    @State private var testResult: String?
-    @State private var testing = false
     @State private var marking = false
     @State private var markResult: String?
 
@@ -352,16 +350,6 @@ private struct NotificationsSettings: View {
                     }
                     .disabled(marking)
                 } header: { Text("App-icon badge") } footer: { Text(markResult ?? "Clears the unread count across all chats, on every device.") }
-                Section {
-                    Button(testing ? "Sending…" : "Send test push") {
-                        testing = true
-                        Task { testResult = await model.api.testPush(); testing = false }
-                    }
-                    .disabled(testing)
-                } footer: { Text(testResult ?? "Delivers to every registered device.") }
-                Section {
-                    NavigationLink { PushDecisionsScreen(api: model.api) } label: { Text("Recent push decisions") }
-                } footer: { Text("Why the last pushes were sent or held back.") }
                 // Only what can be changed: read-only rows (the built-in filters) are not settings.
                 let filters = model.rows(category: "Notifications").filter { $0.readonly != true }
                 if !filters.isEmpty {
@@ -379,6 +367,7 @@ private struct NotificationsSettings: View {
 private struct DisplaySettings: View {
     @AppStorage(TextSize.key) private var textSize = 17.0
     @AppStorage("appearance") private var appearance = ""
+    @AppStorage(Haptics.key) private var haptics = true
 
     var body: some View {
         List {
@@ -399,6 +388,11 @@ private struct DisplaySettings: View {
                     Text("Dark").tag("dark")
                 }
             } footer: { Text("On this phone only.") }
+            Section {
+                Toggle("Haptic feedback", isOn: $haptics)
+            } footer: {
+                Text("Every vibration Parley makes: sending, copying, pinning, attaching, approvals, recording. On this phone only. The taps iOS itself makes in menus are under the iPhone's Settings › Sounds & Haptics › System Haptics.")
+            }
         }
         .settingsListStyle()
         .navigationTitle("Display")
@@ -1107,36 +1101,6 @@ private struct MeetingsSettings: View {
         }
         .settingsListStyle()
         .navigationTitle("Meetings")
-    }
-}
-
-/// Why the last pushes were sent or held back (the server's in-memory ring of decisions).
-private struct PushDecisionsScreen: View {
-    let api: ParleyAPI
-    @State private var lines: [String]?
-    @State private var failure: String?
-
-    var body: some View {
-        List {
-            if let lines {
-                if lines.isEmpty { Text("No decisions yet. Send a message or a test push.").foregroundStyle(Theme.Colors.textSecondary) }
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                }
-            } else if let failure {
-                Text(failure).foregroundStyle(Theme.Colors.danger)
-            } else {
-                HStack { ProgressView(); Text("Loading…").foregroundStyle(Theme.Colors.textSecondary) }
-            }
-        }
-        .settingsListStyle()
-        .navigationTitle("Push decisions")
-        .task { await load() }
-        .refreshable { await load() }
-    }
-
-    private func load() async {
-        do { lines = try await api.pushDecisions(limit: 20) } catch { failure = "Couldn't load: \(error.localizedDescription)" }
     }
 }
 

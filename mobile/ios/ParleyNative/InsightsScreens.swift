@@ -203,7 +203,7 @@ private struct TaskDetail: View {
     private func act(_ change: @escaping () async throws -> Job) {
         busy = true
         note = nil
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.tap()
         Task {
             do { job = try await change(); await changed(); runs = try? await api.jobRuns(job.id) } catch { note = "That didn't work: \(error.localizedDescription)" }
             busy = false

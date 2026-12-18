@@ -261,7 +261,7 @@ struct AppShell: View {
     }
 
     private func open(_ route: ChatRoute) {
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        Haptics.tap(.soft)
         path = [route]
     }
 

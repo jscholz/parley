@@ -328,7 +328,7 @@ final class CallSession {
         guard !body.isEmpty, let channel, channel.readyState == .open else { return }
         channel.sendData(RTCDataBuffer(data: CallCommand.dispatch(body, messageID: TranscriptStore.mintMessageID()), isBinary: false))
         phase = .thinking
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.tap()
     }
 
     private func barge() {
@@ -338,7 +338,7 @@ final class CallSession {
         remoteSource?.volume = 0
         silenced = true
         phase = .listening
-        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        Haptics.tap(.rigid)
     }
 
     private var remoteSource: RTCAudioSource? {

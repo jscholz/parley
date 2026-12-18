@@ -108,7 +108,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         lastUploadAt = now
         phase = .recording
         UIApplication.shared.isIdleTimerDisabled = true
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        Haptics.success()
         startLoop()
     }
 
@@ -192,7 +192,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
                 ledger.remove(at: i)
                 if entry.id == captureID {
                     clearCurrent()
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    Haptics.success()
                 }
             default: break
             }
