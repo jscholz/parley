@@ -30,11 +30,14 @@ struct ComposerTextView: View {
     let placeholder: String
     var maxLines = 8
     var caret: ComposerCaret?
+    /// Set when the text runs past one line.
+    @Binding var multiline: Bool
     let onPasteFiles: ([OutgoingAttachment]) -> Void
     @State private var height = ComposerTextBox.restingHeight
 
     init(text: Binding<String>, focused: Binding<Bool>, insertion: Binding<String?> = .constant(nil), caret: ComposerCaret? = nil,
-         placeholder: String, maxLines: Int = 8, onPasteFiles: @escaping ([OutgoingAttachment]) -> Void) {
+         multiline: Binding<Bool> = .constant(false), placeholder: String, maxLines: Int = 8, onPasteFiles: @escaping ([OutgoingAttachment]) -> Void) {
+        _multiline = multiline
         _text = text
         _focused = focused
         _insertion = insertion
@@ -45,8 +48,8 @@ struct ComposerTextView: View {
     }
 
     var body: some View {
-        ComposerTextBox(text: $text, focused: $focused, insertion: $insertion, height: $height, placeholder: placeholder, maxLines: maxLines,
-                        caret: caret, onPasteFiles: onPasteFiles)
+        ComposerTextBox(text: $text, focused: $focused, insertion: $insertion, height: $height, multiline: $multiline,
+                        placeholder: placeholder, maxLines: maxLines, caret: caret, onPasteFiles: onPasteFiles)
             .frame(height: height)
     }
 }
@@ -59,6 +62,7 @@ struct ComposerTextBox: UIViewRepresentable {
     @Binding var focused: Bool
     @Binding var insertion: String?
     @Binding var height: CGFloat
+    @Binding var multiline: Bool
     let placeholder: String
     var maxLines = 8
     var caret: ComposerCaret?
@@ -87,6 +91,8 @@ struct ComposerTextBox: UIViewRepresentable {
         let cap = ceil((view.font?.lineHeight ?? 22) * CGFloat(maxLines)) + view.textContainerInset.top + view.textContainerInset.bottom
         let wanted = max(Self.restingHeight, min(fitting, cap))
         if abs(wanted - height) > 0.5 { DispatchQueue.main.async { height = wanted } }
+        let multi = fitting > Self.restingHeight + 1
+        if multi != multiline { DispatchQueue.main.async { multiline = multi } }
     }
 
     func makeUIView(context: Context) -> PastingTextView {
