@@ -36,3 +36,6 @@ __pycache__/
 **/.venv
 # A symlink is a file, not a directory: "node_modules/" does not match one (2026-12-14 outage).
 node_modules
+
+# Parley box secrets
+docker/box.env

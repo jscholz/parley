@@ -1,0 +1,19 @@
+#!/command/with-contenv sh
+# First boot (and every boot, idempotently): make a fresh Hermes home talk to
+# Parley. Runs after Hermes' own setup (01-hermes-setup) has seeded /opt/data.
+set -eu
+HOME_DIR="${HERMES_HOME:-/opt/data}"
+install -d -o hermes -g hermes "$HOME_DIR/plugins" "$HOME_DIR/parley"
+ln -sfn /opt/parley/backends/hermes/plugin "$HOME_DIR/plugins/parley"
+
+touch "$HOME_DIR/.env"
+chmod 600 "$HOME_DIR/.env"
+if ! grep -q '^PARLEY_PLATFORM_TOKEN=.' "$HOME_DIR/.env"; then
+    token="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    printf 'PARLEY_PLATFORM_TOKEN=%s\n' "$token" >> "$HOME_DIR/.env"
+fi
+grep -q '^PARLEY_PLATFORM_ALLOW_ALL_USERS=' "$HOME_DIR/.env" \
+    || printf 'PARLEY_PLATFORM_ALLOW_ALL_USERS=true\n' >> "$HOME_DIR/.env"
+chown hermes:hermes "$HOME_DIR/.env"
+
+/command/s6-setuidgid hermes /opt/hermes/.venv/bin/python /opt/parley-box/configure.py "$HOME_DIR/config.yaml"
