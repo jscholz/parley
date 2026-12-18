@@ -657,21 +657,23 @@ struct PinsSheet: View {
                                         if let date = pin.date { Text(messageTime(date)).font(Theme.Fonts.caption) }
                                     }
                                     .foregroundStyle(Theme.Colors.textSecondary)
-                                    Text(pin.text).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.text).lineLimit(4)
+                                    // A preview, so the markdown's marks (### , **, `) are dropped rather than shown raw.
+                                    Text(pin.text.replacingOccurrences(of: #"(?m)^\s{0,3}#{1,6}\s+|\*\*|__|`"#, with: "", options: .regularExpression))
+                                        .font(Theme.Fonts.small).foregroundStyle(Theme.Colors.text).lineLimit(4)
                                 }
                             }
-                            .swipeActions { Button("Unpin", systemImage: "pin.slash") { unpin(pin) }.tint(.gray) }
+                            .swipeActions { Button("Remove", systemImage: "bookmark.slash") { unpin(pin) }.tint(.gray) }
                         }
                     }
                 }
             }
             .overlay {
                 if pins.isEmpty {
-                    ContentUnavailableView("No pinned messages", systemImage: "pin",
-                                           description: Text("Pin a message with the pin under it. Pins are shared with the web app."))
+                    ContentUnavailableView("No saved messages", systemImage: "bookmark",
+                                           description: Text("Save a message with the bookmark under it. Saved messages are shared with the web app."))
                 }
             }
-            .navigationTitle("Pinned messages")
+            .navigationTitle("Saved messages")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(for: PinnedMessage.self) { pin in
@@ -687,7 +689,7 @@ struct PinsSheet: View {
                         Menu {
                             Button("Go to message", systemImage: "arrow.up.right") { goTo(pin) }
                             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = pin.text }
-                            Button("Unpin", systemImage: "pin.slash", role: .destructive) { unpin(pin); dismiss() }
+                            Button("Remove from saved", systemImage: "bookmark.slash", role: .destructive) { unpin(pin); dismiss() }
                         } label: { Image(systemName: "ellipsis.circle") }
                     }
                 }
@@ -842,7 +844,7 @@ struct ShelfSheet<Documents: View, Pins: View, Activity: View>: View {
         VStack(spacing: 0) {
             Picker("Shelf", selection: $tab) {
                 Text(docCount > 0 ? "Documents \(docCount)" : "Documents").tag(ShelfTab.documents)
-                Text(pinCount > 0 ? "Pins \(pinCount)" : "Pins").tag(ShelfTab.pins)
+                Text(pinCount > 0 ? "Saved \(pinCount)" : "Saved").tag(ShelfTab.pins)
                 Text("Activity").tag(ShelfTab.activity)
             }
             .pickerStyle(.segmented)
