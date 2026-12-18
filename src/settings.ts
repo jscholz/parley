@@ -321,7 +321,7 @@ const DEFAULTS = {
   // Right-drawer panes (2026-11-07, his ask: "I'd expect to see
   // Command-Shift-A, E, and P there"). ⌘⇧A = Artifacts (left hand;
   // was Activity), Activity moved to ⌘⇧E (free in Chrome and Safari;
-  // ⌘⇧N is a new window, ⌘⇧Z is redo in a field), Pins stays ⌘⇧P.
+  // ⌘⇧N is a new window, ⌘⇧Z is redo in a field), Saved (was Pins) stays ⌘⇧P.
   hotkeyToggleArtifacts: 'Cmd+Shift+A',
   hotkeyToggleActivity: 'Cmd+Shift+E',
   hotkeyTogglePins: 'Cmd+Shift+P',

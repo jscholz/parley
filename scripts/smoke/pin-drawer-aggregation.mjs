@@ -108,7 +108,7 @@ export default async function run({ page, log }) {
   log('pin numeric badge stays hidden (one-number rule) ✓');
 
   // ── Inventory (2026-10-08 ask, moved 2026-11-23): the pinned total is
-  //    part of the panel TITLE ("Pins · 2" since 2026-12-16), never a chip on the rail
+  //    part of the panel TITLE ("Saved · 2" since 2026-12-18; "Pins · 2" before), never a chip on the rail
   //    button — a number on an icon reads as an attention badge.
   const railChip = await page.evaluate(() => !!document.getElementById('pin-drawer-total-rail'));
   assert(!railChip, 'the Pins rail button must carry no inventory chip');
@@ -116,7 +116,7 @@ export default async function run({ page, log }) {
   // ── Open the drawer ──────────────────────────────────────────────
   await openPinDrawer(page);
   const title = await page.evaluate(() => document.getElementById('right-drawer-title')?.textContent?.replace(/\s+/g, ' ').trim());
-  assert(title === 'Pins · 2', `panel title should carry the inventory ("Pins · 2"), got ${JSON.stringify(title)}`);
+  assert(title === 'Saved · 2', `panel title should carry the inventory ("Saved · 2"), got ${JSON.stringify(title)}`);
   log('panel title carries the pinned total ✓');
   const items = await drawerItems(page);
   assert(items.length === 2,

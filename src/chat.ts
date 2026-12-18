@@ -1012,7 +1012,7 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
         const pinned = isPinMsg(chatId, msgId);
         line.classList.toggle('pinned', pinned);
         const btn = line.querySelector<HTMLButtonElement>('.pin-btn');
-        if (btn) btn.classList.toggle('pinned', pinned);
+        if (btn) { btn.classList.toggle('pinned', pinned); setSaveBtnLabel(btn, pinned); }
       });
     });
   }
@@ -1362,8 +1362,9 @@ function chatIdNow(): string | null {
   return viewedSessionIdRef || backend.getCurrentSessionId?.() || null;
 }
 
-/** Pin or unpin the message `line` shows. One toggle for the agent row's
- *  pin button, the ⋯ menu's Pin item and the P hotkey. Everything is
+/** Save or unsave the message `line` shows (UI says "save"; the store,
+ *  API and classes say "pin" — 2026-12-18). One toggle for the agent row's
+ *  bookmark button, the ⋯ menu's Save item and the P hotkey. Everything is
  *  read from the line (its dataset + classes), so a line restored from the
  *  boot snapshot works as well as a live one. */
 export function toggleLinePin(line: HTMLElement): void {
@@ -1380,7 +1381,7 @@ export function toggleLinePin(line: HTMLElement): void {
   if (currentlyPinned) {
     void unpinMessage(chatId, msgId);
     line.classList.remove('pinned');
-    if (btn) { btn.classList.remove('pinned'); btn.title = 'Pin message'; }
+    if (btn) { btn.classList.remove('pinned'); setSaveBtnLabel(btn, false); }
     return;
   }
   // The live text — the copy button's lossless source (dataset.text for
@@ -1395,10 +1396,18 @@ export function toggleLinePin(line: HTMLElement): void {
   const ts = Number.isFinite(n) && n > 0 ? n : (Date.parse(raw) || Date.now());
   void pinMessage({ chatId, msgId, role, text: preview, timestamp: ts });
   line.classList.add('pinned');
-  if (btn) { btn.classList.add('pinned'); btn.title = 'Unpin message'; }
+  if (btn) { btn.classList.add('pinned'); setSaveBtnLabel(btn, true); }
 }
 
-/** The ⋯ menu of a line (spec D1): fork on an agent reply; pin, rewind
+/** The bookmark button's tooltip + accessible name for its state. */
+function setSaveBtnLabel(btn: HTMLElement, saved: boolean): void {
+  const label = saved ? 'Remove from saved' : 'Save message';
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  btn.setAttribute('aria-pressed', saved ? 'true' : 'false');
+}
+
+/** The ⋯ menu of a line (spec D1): fork on an agent reply; save, rewind
  *  and fork on your own message. */
 function messageMenuItems(line: HTMLElement): MessageMenuItem[] {
   const msgId = line.dataset.messageId || '';
@@ -1410,7 +1419,9 @@ function messageMenuItems(line: HTMLElement): MessageMenuItem[] {
   } };
   if (!isUser) return [fork];
   return [
-    { id: 'pin', label: line.classList.contains('pinned') ? 'Unpin message' : 'Pin message', icon: 'pin', run: () => toggleLinePin(line) },
+    line.classList.contains('pinned')
+      ? { id: 'pin', label: 'Remove from saved', icon: 'bookmarkFilled', run: () => toggleLinePin(line) }
+      : { id: 'pin', label: 'Save', icon: 'bookmark', run: () => toggleLinePin(line) },
     { id: 'rewind', label: 'Rewind to here', icon: 'rewind', run: () => {
       const chatId = chatIdNow();
       const text = line.dataset.text || (line.querySelector('.text') as HTMLElement | null)?.textContent || '';
@@ -1421,7 +1432,7 @@ function messageMenuItems(line: HTMLElement): MessageMenuItem[] {
 }
 
 /** One delegated click handler for the message actions that act on the
- *  line (pin, mark unread, ⋯): per-element handlers do not survive the
+ *  line (save, mark unread, ⋯): per-element handlers do not survive the
  *  boot snapshot restore, which rebuilds the transcript from HTML. */
 const wiredRoots = new WeakSet<HTMLElement>();
 function wireMessageActions(root: HTMLElement): void {
@@ -1537,12 +1548,14 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   };
   div.appendChild(copyBtn);
 
-  // Per-bubble pin toggle — adds the bubble to the pinned-messages
-  // store (drives the right-side pins drawer's cross-chat aggregation).
+  // Per-bubble SAVE toggle (a bookmark; internally still a "pin" — the
+  // store, API, events and .pin-btn/.pinned classes keep that name) —
+  // adds the bubble to the pins store (drives the shelf's Saved tab, the
+  // cross-chat aggregation).
   // Shown on any bubble with a stable, DURABLE msgId — gated so the
   // affordance never appears on a synthetic row (the local thinking
   // placeholder renders as an agent bubble keyed `pending:turn:…` and
-  // would otherwise offer a working Pin button for a message id the
+  // would otherwise offer a working Save button for a message id the
   // server has never heard of; see src/transcript/keys.ts). The chat_id
   // is resolved LAZILY at click time from viewedSessionIdRef so the
   // button works even on optimistic user bubbles rendered before
@@ -1552,32 +1565,33 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   // missing entirely
   // (2026-05-12).
   //
-  // Icon swap is CSS-driven (.pin-btn.pinned hides outline, shows
-  // filled) so the global parley:pins-changed listener at init()
-  // only needs to toggle the `.pinned` class — no innerHTML rebuild
-  // per repaint cycle.
+  // Icon swap is CSS-driven (.pin-btn.pinned hides the outline bookmark,
+  // shows the filled one) so the global parley:pins-changed listener at
+  // init() only needs to toggle the `.pinned` class — no innerHTML
+  // rebuild per repaint cycle.
   if (opts.messageId && isDurableMessageKey(String(opts.messageId))) {
     const msgId = String(opts.messageId);
     const pinBtn = document.createElement('button');
     pinBtn.className = 'pin-btn';
-    // Thumbtack — recognizable as a pin (vs an abstract paperclip
-     // shape, which is ambiguous). Two SVGs in DOM; CSS swaps visibility
-     // via .pinned.
-    // One outline pin (spec H2); pinned = accent colour, not a fill.
-    pinBtn.innerHTML = icon('pin', { size: 16, className: 'pin-icon' });
+    pinBtn.type = 'button';
+    // Bookmark (2026-12-18: messages are SAVED, chats are PINNED). Two
+    // SVGs in DOM — outline = not saved, filled = saved; CSS swaps them
+    // on .pinned (and tints the saved one accent).
+    pinBtn.innerHTML = icon('bookmark', { size: 16, className: 'pin-icon pin-outline' })
+      + icon('bookmarkFilled', { size: 16, className: 'pin-icon pin-filled' });
     // Initial paint: we don't know the chat_id yet if this is an
     // optimistic bubble on a fresh chat. Re-paint will fire via
     // parley:pins-changed once trackViewedSession stamps it.
     if (viewedSessionIdRef && isPinMsg(viewedSessionIdRef, msgId)) {
       pinBtn.classList.add('pinned');
-      pinBtn.title = 'Unpin message';
+      setSaveBtnLabel(pinBtn, true);
       div.classList.add('pinned');
     } else {
-      pinBtn.title = 'Pin message';
+      setSaveBtnLabel(pinBtn, false);
     }
     // Click: the transcript's delegated handler (wireMessageActions) →
     // toggleLinePin, so a line restored from the boot snapshot (whose
-    // per-element handlers are gone) pins too.
+    // per-element handlers are gone) saves too.
     div.appendChild(pinBtn);
   }
 
@@ -1624,14 +1638,14 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   // ── Message footer (2026-11-04, field: "the exact functionality I
   // want" — Claude's layout; actions unified with the iPhone 2026-12-16,
   // spec D1). One row at the BOTTOM of the bubble:
-  //   agent: copy · pin · speak · mark unread · ⋯ (fork) · time
-  //   user:  copy · ⋯ (pin, rewind, fork) · ticks+time
+  //   agent: copy · save · speak · mark unread · ⋯ (fork) · time
+  //   user:  copy · ⋯ (save, rewind, fork) · ticks+time
   // The copy/pin/play buttons built above move INTO the row (their wiring
   // — pin store, replyPlayer delegation, copy feedback — is untouched);
   // on the user's side the pin button stays in the bubble, hidden, and
   // the ⋯ item clicks it (so the P hotkey, the pins-changed repaint and
-  // the menu share one toggle). A pinned message shows a small pin MARK
-  // next to the time at rest (.pin-mark), never an icon left floating in
+  // the menu share one toggle). A saved message shows a small filled
+  // bookmark next to the time at rest (.pin-mark), never an icon left floating in
   // an action slot. Icons reveal on hover (desktop); on touch the row is
   // always on.
   const foot = document.createElement('div');
@@ -1654,8 +1668,8 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   };
   const pinMark = document.createElement('span');
   pinMark.className = 'pin-mark';
-  pinMark.title = 'Pinned';
-  pinMark.innerHTML = icon('pin', { size: 12 });
+  pinMark.title = 'Saved';
+  pinMark.innerHTML = icon('bookmarkFilled', { size: 12 });
   if (isUserLine) {
     // Time flush against the bubble's edge (field 2026-11-05: at rest the
     // stamp "floated out in space" leaving room for hover-only icons);

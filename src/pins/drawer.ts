@@ -168,7 +168,7 @@ function refreshCountBanner(): void {
 }
 
 /** Inventory (his ask 2026-10-08: how many messages are pinned, how many
- *  artifacts are open) is part of the panel TITLE — "Pins · 2",
+ *  artifacts are open) is part of the panel TITLE — "Saved · 2",
  *  "Documents · 10" — rendered by the host from each module's count().
  *  It used to be a chip on the rail button; on the phone a number on an
  *  icon reads as an attention badge, and the field read "2" + "10" as the
@@ -517,7 +517,7 @@ export function initPinDrawer(opts: {
   });
   window.addEventListener('parley:pin-error', (ev) => {
     const detail = (ev as CustomEvent<{ message?: string }>).detail;
-    showPinStatus(detail?.message || 'Could not update pinned messages.');
+    showPinStatus(detail?.message || 'Could not update saved messages.');
   });
   // Closing a doc only drops the shelf entry — the file on disk is
   // untouched. The doc panel's own in-flow Undo bar says "Closed …" now

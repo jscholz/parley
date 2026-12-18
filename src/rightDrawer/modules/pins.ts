@@ -23,8 +23,8 @@ export function createPinsModule(opts: {
     if (ctx.clearButton) {
       ctx.clearButton.hidden = pins.length === 0;
       ctx.clearButton.textContent = 'Clear';
-      ctx.clearButton.setAttribute('aria-label', 'Clear all pins');
-      ctx.clearButton.setAttribute('title', 'Unpin every message');
+      ctx.clearButton.setAttribute('aria-label', 'Clear all saved messages');
+      ctx.clearButton.setAttribute('title', 'Remove every message from saved');
     }
     if (pins.length === 0) {
       opts.empty.hidden = false;
@@ -41,13 +41,15 @@ export function createPinsModule(opts: {
   window.addEventListener('parley:sessions-cached', () => { if (lastCtx) render(lastCtx); });
   return {
     id: 'pins',
-    // "Pins" (spec 2026-12-16, E1): Documents · Pins · Activity.
-    title: 'Pins',
+    // "Saved" (2026-12-18; was "Pins", spec 2026-12-16 E1): Documents ·
+    // Saved · Activity. Messages are SAVED (bookmark); chats are PINNED.
+    // The module id, store, API and DOM ids keep "pins".
+    title: 'Saved',
     count: totalPinCount,
     panel: opts.panel,
     toggleIds: ['btn-pin-drawer-rail'],
     render,
-    onClear: () => { if (window.confirm('Unpin every message?')) void clearAllPins(); },
+    onClear: () => { if (window.confirm('Remove every message from saved?')) void clearAllPins(); },
     onSelect: () => { opts.onSelect?.(); },
   };
 }
@@ -99,7 +101,7 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
   const expandBtn = document.createElement('button');
   expandBtn.className = 'pin-item-expand-btn';
   expandBtn.type = 'button';
-  expandBtn.setAttribute('aria-label', 'Expand pinned message');
+  expandBtn.setAttribute('aria-label', 'Expand saved message');
   expandBtn.setAttribute('aria-expanded', 'false');
   const captionText = document.createElement('span');
   captionText.className = 'pin-item-caption-text';
@@ -132,11 +134,11 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
   // heuristic (see touch-pin-btn-visible-no-hover-reveal smoke).
   const unpinBtn = document.createElement('button');
   unpinBtn.className = 'pin-item-unpin-btn';
-  unpinBtn.title = 'Unpin message';
-  unpinBtn.setAttribute('aria-label', 'Unpin message');
-  // Outline pushpin in the accent colour = "pinned; tap to unpin" (one
-  // outline glyph set, spec 2026-12-16 — the colour carries the state).
-  unpinBtn.innerHTML = icon('pin', { size: 16 });
+  unpinBtn.title = 'Remove from saved';
+  unpinBtn.setAttribute('aria-label', 'Remove from saved');
+  // Filled bookmark in the accent colour = "saved; tap to remove" — the
+  // same filled glyph a saved message shows in the transcript.
+  unpinBtn.innerHTML = icon('bookmarkFilled', { size: 16 });
   const jumpBtn = document.createElement('button');
   jumpBtn.className = 'pin-item-jump-btn';
   jumpBtn.title = 'Show in chat';
@@ -165,12 +167,12 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
   collapseBar.setAttribute('role', 'button');
   collapseBar.tabIndex = 0;
   collapseBar.title = 'Collapse';
-  collapseBar.setAttribute('aria-label', 'Collapse pinned message');
+  collapseBar.setAttribute('aria-label', 'Collapse saved message');
   const collapseBtn = document.createElement('button');
   collapseBtn.className = 'pin-item-collapse-btn';
   collapseBtn.type = 'button';
   collapseBtn.title = 'Collapse';
-  collapseBtn.setAttribute('aria-label', 'Collapse pinned message');
+  collapseBtn.setAttribute('aria-label', 'Collapse saved message');
   collapseBtn.setAttribute('aria-expanded', 'true');
   collapseBtn.innerHTML = icon('chevronUp', { size: 14 });
   collapseBar.appendChild(collapseBtn);
@@ -179,7 +181,7 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
     li.classList.toggle('expanded', expanded);
     caption.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     expandBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    expandBtn.setAttribute('aria-label', expanded ? 'Collapse pinned message' : 'Expand pinned message');
+    expandBtn.setAttribute('aria-label', expanded ? 'Collapse saved message' : 'Expand saved message');
     // Hover tooltip on both carets (his ask, 2026-08-27). The caption
     // caret is a toggle so its label tracks state; the top bar only ever
     // collapses, so its title is fixed at creation.

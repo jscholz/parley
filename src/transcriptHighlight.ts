@@ -8,7 +8,7 @@
  *   • ↓ past the most recent message → exit highlight mode, return
  *     focus to the composer.
  *   • Esc → exit highlight mode.
- *   • p — toggle pin on the highlighted message.
+ *   • p — save / unsave the highlighted message (the pins store).
  *   • u — mark the chat unread from the highlighted message ("New" divider).
  *   • c — copy the highlighted message's text to the clipboard.
  *
@@ -59,7 +59,7 @@ function ensureHint(): void {
   // between them without dimming the key glyphs.
   el.innerHTML =
     '<kbd>↑↓</kbd> navigate'
-    + '<span class="thh-sep">·</span><kbd>P</kbd> pin'
+    + '<span class="thh-sep">·</span><kbd>P</kbd> save'
     + '<span class="thh-sep">·</span><kbd>U</kbd> unread'
     + '<span class="thh-sep">·</span><kbd>C</kbd> copy'
     + '<span class="thh-sep">·</span><kbd>Esc</kbd> exit';

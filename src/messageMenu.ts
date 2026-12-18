@@ -1,8 +1,9 @@
 /**
  * @fileoverview The message ⋯ menu (spec D1, 2026-12-16).
  *
- * Agent reply: copy · pin · speak · mark unread · ⋯ (fork) · time.
- * Your message: copy · ⋯ (pin, rewind, fork) · ticks · time.
+ * Agent reply: copy · save · speak · mark unread · ⋯ (fork) · time.
+ * Your message: copy · ⋯ (save, rewind, fork) · ticks · time.
+ * ("Save" is a bookmark since 2026-12-18; the store/API still say pin.)
  *
  * A body-level popover anchored to the ⋯ button: transcript rows clip
  * (content-visibility, the scroller's overflow), so the menu is portalled

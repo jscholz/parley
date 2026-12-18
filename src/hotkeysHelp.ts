@@ -83,7 +83,7 @@ function buildCatalog(): Category[] {
       bindings: [
         { keys: ['↑'], label: 'From empty composer: highlight the most recent message' },
         { keys: ['↑', '↓'], label: 'Move highlight between messages' },
-        { keys: ['P'], label: 'Toggle pin on the highlighted message' },
+        { keys: ['P'], label: 'Save the highlighted message (again to remove from saved)' },
         { keys: ['C'], label: 'Copy the highlighted message' },
         { keys: ['Enter', 'Esc'], label: 'Exit highlight mode' },
       ],
@@ -96,7 +96,7 @@ function buildCatalog(): Category[] {
         { keys: ['Cmd+Shift+O', 'Ctrl+Shift+O'], label: 'New chat' },
         // The shelf, in its one order (spec 2026-12-16, E1).
         { keys: [hkArtifacts], label: 'Toggle Documents' },
-        { keys: [hkPins], label: 'Toggle Pins' },
+        { keys: [hkPins], label: 'Toggle Saved' },
         { keys: [hkActivity], label: 'Toggle Activity' },
         { keys: ['↑', '↓'], label: 'Move through the search results' },
         { keys: [hkSessions], label: 'Focus the session list (↑/↓ then move between sessions)' },

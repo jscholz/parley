@@ -15,10 +15,11 @@
  * Exceptions to "outline only" are explicit and few: the call button and
  * the send button are the composer's filled accent controls, the record
  * dot is a filled dot inside a ring (record.circle), the ellipsis dots are
- * solid so they read at 14 px, and the media player's main play/pause is
- * filled (media convention: mediaPlay / mediaPause).
+ * solid so they read at 14 px, the media player's main play/pause is
+ * filled (media convention: mediaPlay / mediaPause), and a saved message's
+ * bookmark is filled (bookmarkFilled: outline = not saved, filled = saved).
  *
- * ONE module (2026-12-16, H2): the shelf's glyphs (documents, pins,
+ * ONE module (2026-12-16, H2): the shelf's glyphs (documents, saved,
  * activity, the document header and the meeting player) used to live in
  * src/ui/shelfIcons.ts; they are here now, under the same concept names.
  * `icon(name, opts)` renders any glyph by name; `mountGlyphs` fills the
@@ -60,7 +61,7 @@ export const newChat = (o?: GlyphOptions) =>
   svg('<path d="M11 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V13"/>'
     + '<path d="M17.6 3.6a2 2 0 0 1 2.8 2.8L12 14.8l-3.6.8.8-3.6z"/>', o);
 
-/** tray — the shelf (documents, pins, activity). */
+/** tray — the shelf (documents, saved, activity). */
 export const shelf = (o?: GlyphOptions) =>
   svg('<path d="M3.5 13.5 6 5.6A2 2 0 0 1 7.9 4.2h8.2A2 2 0 0 1 18 5.6l2.5 7.9"/>'
     + '<path d="M3.5 13.5V18a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-4.5h-5a3 3 0 0 1-6 0z"/>', o);
@@ -73,9 +74,20 @@ export const more = (o?: GlyphOptions) =>
 export const copy = (o?: GlyphOptions) =>
   svg('<rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/>', o);
 
-/** pin — pushpin (message AND chat). */
+/** pin — pushpin: a PINNED CHAT (organises the chat list). Messages are
+ *  never pinned; they are saved (`bookmark`). */
 export const pin = (o?: GlyphOptions) =>
   svg('<path d="M9 3.5h6"/><path d="M10 3.5v6.2L7 13v1.5h10V13l-3-3.3V3.5"/><line x1="12" y1="14.5" x2="12" y2="20.5"/>', o);
+
+const BOOKMARK = 'M7.5 3.5h9a1.5 1.5 0 0 1 1.5 1.5v15.2l-6-4.3-6 4.3V5a1.5 1.5 0 0 1 1.5-1.5z';
+/** bookmark — save a message / the Saved shelf (2026-12-18: messages are
+ *  SAVED, chats are PINNED — Slack's "Save for later" vs "Pin to channel"). */
+export const bookmark = (o?: GlyphOptions) => svg(`<path d="${BOOKMARK}"/>`, o);
+
+/** bookmark.fill — a saved message. Filled (explicit exception: the
+ *  outline/filled pair IS the saved state); the stroke stays so the
+ *  silhouette matches the outline exactly. */
+export const bookmarkFilled = (o?: GlyphOptions) => svg(`<path d="${BOOKMARK}" fill="currentColor"/>`, o);
 
 /** play — speak a reply. OUTLINE triangle (not filled). */
 export const speak = (o?: GlyphOptions) =>
@@ -238,7 +250,7 @@ export const done = (o?: GlyphOptions) => svg('<polyline points="19.5 6.5 9.5 16
 /** Every glyph by concept name — what `mountGlyphs` reads from
  *  `data-glyph="<name>"` placeholders in index.html. */
 export const GLYPHS = {
-  drawerToggle, newChat, shelf, more, copy, pin, speak, markUnread, fork, rewind,
+  drawerToggle, newChat, shelf, more, copy, pin, bookmark, bookmarkFilled, speak, markUnread, fork, rewind,
   openInChat, fullScreen, share, download, close, recordMeeting, document: document_,
   meetingDoc, webPage, activity, attach, dictate, stop, liveCall, send, accept,
   chevronDown, pocketLock, camera, photosAndFiles, endCall,

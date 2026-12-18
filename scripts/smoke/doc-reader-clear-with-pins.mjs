@@ -46,11 +46,11 @@ export default async function run({ page, log, mock }) {
   assert(c.hidden && c.display === 'none', `reader: Clear must stay hidden after Pins re-rendered in the background: ${JSON.stringify(c)}`);
   log('reader: Clear stays hidden through background Pins renders ✓');
 
-  // Switching to Pins shows ITS Clear, with its own label.
+  // Switching to Saved (the pins panel) shows ITS Clear, with its own label.
   await page.click('#btn-pin-drawer-rail');
   await page.waitForFunction(() => !document.getElementById('pin-drawer-panel')?.hidden, null, { timeout: 4000, polling: 50 });
   c = await clearBtn();
-  assert(!c.hidden && /pin/i.test(c.label), `pins: Clear shows with the pins label: ${JSON.stringify(c)}`);
+  assert(!c.hidden && /saved/i.test(c.label), `pins: Clear shows with the Saved label: ${JSON.stringify(c)}`);
   log('pins: Clear shows ✓');
 
   // Back to Docs → the reader again → hidden again (no stale state leaks).
