@@ -850,9 +850,6 @@ export function hydrate(handlers: {
   // test-push button + last-decision readout wire to the proxy's
   // /api/parley/notifications/* endpoints (no local persistence —
   // prefs and decision ring live server-side; UI just renders).
-  const setQuietHoursEnabled = $inp('set-quiet-hours-enabled');
-  const setQuietHoursStart = $inp('set-quiet-hours-start');
-  const setQuietHoursEnd = $inp('set-quiet-hours-end');
   // Per-kind push toggles — UX is a collapsible grid below the
   // trigger row. Each checkbox carries `data-push-kind` matching the
   // plugin's pref key suffix (`push_kind_<name>` server-side; here we
@@ -877,10 +874,6 @@ export function hydrate(handlers: {
     else if (off === total) pushCategoriesSummary.textContent = 'All muted';
     else pushCategoriesSummary.textContent = `${off} muted`;
   }
-  const setPushTest = $any('set-push-test');
-  const setPushTestHint = $any('set-push-test-hint');
-  const setPushDiagnostics = $any('set-push-diagnostics');
-  const setPushDiagnosticsOut = $any('set-push-diagnostics-out');
   const setMarkAllRead = $any('set-mark-all-read');
   const setMarkAllReadHint = $any('set-mark-all-read-hint');
 
@@ -1174,12 +1167,6 @@ export function hydrate(handlers: {
       const r = await fetch(apiUrl('/api/parley/notifications/preferences'));
       if (!r.ok) return;
       const prefs = await r.json();
-      const qh = prefs?.quiet_hours;
-      if (qh && setQuietHoursEnabled) {
-        setQuietHoursEnabled.checked = !!qh.enabled;
-        if (setQuietHoursStart) setQuietHoursStart.value = qh.start || '22:00';
-        if (setQuietHoursEnd) setQuietHoursEnd.value = qh.end || '07:00';
-      }
       const kinds = prefs?.kinds || {};
       // Default unset = enabled (matches plugin's _is_kind_enabled).
       for (const cb of pushKindInputs) {
@@ -1206,19 +1193,6 @@ export function hydrate(handlers: {
       log('[notifications] prefs save failed:', e?.message ?? e);
     }
   }
-  const pushQuietHours = () => {
-    if (!setQuietHoursEnabled) return;
-    void pushPrefs({
-      quiet_hours: {
-        enabled: setQuietHoursEnabled.checked,
-        start: setQuietHoursStart?.value || '22:00',
-        end: setQuietHoursEnd?.value || '07:00',
-      },
-    });
-  };
-  if (setQuietHoursEnabled) setQuietHoursEnabled.onchange = pushQuietHours;
-  if (setQuietHoursStart) setQuietHoursStart.onchange = pushQuietHours;
-  if (setQuietHoursEnd) setQuietHoursEnd.onchange = pushQuietHours;
   // Per-kind toggles — partial-update POST per checkbox click. The
   // proxy's preferences endpoint merges into the kinds blob, so we
   // only need to ship the single delta. Summary label refreshes
@@ -1243,103 +1217,7 @@ export function hydrate(handlers: {
     };
   }
 
-  // ── Send test push — fires the proxy /test endpoint synchronously.
-  // The button stays disabled mid-dispatch to prevent double-fire on
-  // rapid clicks. Hint surfaces the result counts so the user can see
-  // "delivered=2 pruned=0" without tailing the journal.
-  if (setPushTest) setPushTest.onclick = async () => {
-    setPushTest.setAttribute('disabled', 'true');
-    if (setPushTestHint) setPushTestHint.textContent = 'sending…';
-    try {
-      const r = await fetch(apiUrl('/api/parley/notifications/test'), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          title: 'Parley test',
-          body: 'Test push from the Notifications settings panel.',
-        }),
-      });
-      const body = await r.json();
-      if (setPushTestHint) {
-        if (body?.ok) {
-          const delivered = body.delivered ?? body.dispatched ?? 0;
-          const failed = body.failed ?? 0;
-          const pruned = body.pruned ?? 0;
-          const skipped = body.skipped;
-          setPushTestHint.textContent = skipped
-            ? `skipped: ${skipped}`
-            : `delivered=${delivered} failed=${failed} pruned=${pruned}`;
-        } else {
-          setPushTestHint.textContent = `error: ${body?.error || `HTTP ${r.status}`}`;
-        }
-      }
-    } catch (e: any) {
-      if (setPushTestHint) setPushTestHint.textContent = `error: ${e?.message ?? e}`;
-    } finally {
-      setPushTest.removeAttribute('disabled');
-    }
-  };
 
-  // ── Last-decision diagnostics — fetches the in-memory ring of recent
-  // gate decisions from the proxy. Pure diagnostic; no state mutation.
-  // Format each row as a compact line so 10 decisions fit in a small
-  // pre block.
-  if (setPushDiagnostics) setPushDiagnostics.onclick = async () => {
-    if (!setPushDiagnosticsOut) return;
-    setPushDiagnosticsOut.textContent = 'loading…';
-    try {
-      const r = await fetch(apiUrl('/api/parley/notifications/diagnostics?limit=10'));
-      if (!r.ok) {
-        setPushDiagnosticsOut.textContent = `error: HTTP ${r.status}`;
-        return;
-      }
-      const body = await r.json();
-      // Aggregate health banner (2026-07 outage: every push kind sat
-      // disabled for days and only per-skip journal lines said so).
-      // Render the "pushes are structurally off" states ABOVE the
-      // decision rows so they can't be missed.
-      const healthLines: string[] = [];
-      const health = body?.push_health;
-      if (health && health.available !== false) {
-        if (health.all_kinds_disabled) {
-          healthLines.push('⚠ ALL push categories are OFF — no pushes will be delivered.');
-          healthLines.push('  Re-enable them under Push categories above.');
-        } else if (Array.isArray(health.disabled_kinds) && health.disabled_kinds.length) {
-          healthLines.push(`⚠ disabled push categories: ${health.disabled_kinds.join(', ')}`);
-        }
-        const qh = health.quiet_hours;
-        if (qh && qh.enabled) {
-          healthLines.push(`⚠ quiet hours enabled (${qh.start}–${qh.end})${qh.active ? ' — ACTIVE NOW' : ''}`);
-        }
-      }
-      const rows: any[] = body?.decisions || [];
-      if (!rows.length) {
-        setPushDiagnosticsOut.textContent = [
-          ...healthLines,
-          '(no decisions yet — try sending a message or the test push)',
-        ].join('\n');
-        return;
-      }
-      // Newest-first ordering reads better in a small box.
-      const formatted = rows.slice().reverse().map((d: any) => {
-        const t = new Date(d.ts);
-        const hh = String(t.getHours()).padStart(2, '0');
-        const mm = String(t.getMinutes()).padStart(2, '0');
-        const ss = String(t.getSeconds()).padStart(2, '0');
-        const chat = (d.chat_id || '').slice(-12) || '-';
-        const outcome = d.decision === 'dispatch'
-          ? `delivered=${d.delivered ?? '?'}${d.pruned ? ` pruned=${d.pruned}` : ''}${d.failed ? ` failed=${d.failed}` : ''}`
-          : `reason=${d.decision}`;
-        const urgent = d.urgent ? ' urgent' : '';
-        return `${hh}:${mm}:${ss}  ${d.envelope_type.padEnd(14)}  ${chat.padEnd(12)}  ${outcome}${urgent}`;
-      }).join('\n');
-      setPushDiagnosticsOut.textContent = healthLines.length
-        ? `${healthLines.join('\n')}\n\n${formatted}`
-        : formatted;
-    } catch (e: any) {
-      setPushDiagnosticsOut.textContent = `error: ${e?.message ?? e}`;
-    }
-  };
 
   // ── Mark all read — escape hatch for a stuck badge. Clears the
   // in-memory unread map, fires syncBadge → clears the app icon

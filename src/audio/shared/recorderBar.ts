@@ -15,6 +15,8 @@
  * algorithm — ring-buffered 40 RMS samples, one new sample every 8 rAFs
  * — is preserved verbatim so the existing memo smoke covers it.
  */
+import { formatHotkey } from '../../util/hotkeyNotation.ts';
+
 export type RecorderBar = {
   /** The root `<div class="memo-bar">` mounted into `container`. */
   el: HTMLDivElement;
@@ -137,14 +139,15 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
     btnStop = document.createElement('button');
     btnStop.type = 'button';
     btnStop.className = 'memo-btn memo-stop';
-    btnStop.title = 'Stop dictating — the words stay in the text box';
+    // Enter stops (the words stay); ⌘/Ctrl+Enter stops and sends (2026-12-18, as Claude's app).
+    btnStop.title = `Stop dictating — the words stay in the text box · ${formatHotkey('Enter')}`;
     btnStop.setAttribute('aria-label', 'Stop dictating');
     btnStop.innerHTML = ICON_STOP;
     btnStop.onclick = () => { if (!btnStop!.disabled) dict.onStop(); };
     btnSend = document.createElement('button');
     btnSend.type = 'button';
     btnSend.className = 'send-btn active memo-send';
-    btnSend.title = 'Stop and send';
+    btnSend.title = `Stop and send · ${formatHotkey('Cmd+Enter')}`;
     btnSend.setAttribute('aria-label', 'Stop and send');
     btnSend.innerHTML = ICON_SEND;
     btnSend.onclick = () => { if (!btnSend!.disabled) dict.onSend(); };
