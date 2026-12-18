@@ -14,7 +14,7 @@
 import { waitForReady, pollUntil, assert } from './lib.mjs';
 
 export const NAME = 'doc-share-sheet';
-export const DESCRIPTION = 'Doc ⋯ Share: hidden without navigator.share; markdown goes as a .txt file when .md is refused; failures show a toast, a cancelled sheet does not';
+export const DESCRIPTION = 'Doc ⋯ Share: hidden without navigator.share; markdown goes as a .txt file when .md is refused; failures copy the document and say so in a toast, a cancelled sheet does not';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -80,10 +80,18 @@ export default async function run({ page, log, mock }) {
 
   // ── S3 ──
   await install('NotAllowedError');
+  // 2026-12-18: a failed sheet falls back to the clipboard (stubbed here —
+  // the sandbox browser has no clipboard permission).
+  await page.evaluate(() => {
+    window.__copied = null;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { window.__copied = t; return Promise.resolve(); } } });
+  });
   items = await openMenu(page);
   await page.click('#doc-drawer-body .doc-drawer-menu-item[data-action="share"]');
   await pollUntil(page, () => { const t = document.getElementById('app-toast'); return !!t && t.classList.contains('visible') && /share sheet/i.test(t.textContent || ''); }, null, { timeout: 3_000, label: 'S3: a failed share must say so in a toast' });
-  log('S3 failure → visible toast ✓');
+  const s3 = await page.evaluate(() => ({ copied: window.__copied, toast: document.getElementById('app-toast')?.textContent || '' }));
+  assert(s3.copied === '# Note\n\nHi Dana, again' && /copied/i.test(s3.toast), `S3: the document goes to the clipboard and the toast says so, got ${JSON.stringify(s3)}`);
+  log('S3 failure → copied to clipboard + toast ✓');
 
   // ── S4 ──
   await page.evaluate(() => document.getElementById('app-toast')?.classList.remove('visible'));
