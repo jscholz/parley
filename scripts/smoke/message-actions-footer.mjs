@@ -46,13 +46,27 @@ export function MOCK_SETUP(mock) {
   ], lastActiveAt: Date.now() - 500 });
 }
 
-/** Open a line's ⋯ and pick `action` (pin / rewind / fork). */
-async function menuAction(page, lineSel, action) {
+/** Open a line's ⋯ and pick `action` (pin = Save / rewind / fork).
+ *  `expectLabel`, when given, must be the item's visible text. */
+async function menuAction(page, lineSel, action, expectLabel) {
   await page.hover(lineSel);
   await page.click(`${lineSel} .msg-foot .more-btn`);
   await page.waitForSelector(`.msg-menu [data-action="${action}"]`, { timeout: 2_000 });
+  if (expectLabel !== undefined) {
+    const label = (await page.textContent(`.msg-menu [data-action="${action}"]`))?.trim();
+    assert(label === expectLabel, `⋯ ${action}: expected "${expectLabel}", got ${JSON.stringify(label)}`);
+  }
   await page.click(`.msg-menu [data-action="${action}"]`);
 }
+
+/** The save (bookmark) button's accessible name and which glyph shows:
+ *  outline = not saved, filled = saved (2026-12-18: messages are SAVED). */
+const saveBtnState = (page, sel) => page.evaluate((s) => {
+  const b = document.querySelector(s)?.querySelector('.msg-foot .pin-btn');
+  if (!b) return null;
+  const shown = (c) => { const g = b.querySelector(`svg.${c}`); return !!g && getComputedStyle(g).display !== 'none'; };
+  return { label: b.getAttribute('aria-label'), outline: shown('pin-outline'), filled: shown('pin-filled') };
+}, sel);
 
 const footOf = (page, sel) => page.evaluate((s) => {
   const line = document.querySelector(s);
@@ -151,12 +165,16 @@ export default async function run({ page, log, mock }) {
   log(`T1 stamp tooltip ${JSON.stringify(tipText)}, survives unrelated scroll + reconcile; tick tooltip ✓`);
   await page.mouse.move(5, 5);
 
-  // ── P1 — pinning decorates beside the message, never moves it ───────
+  // ── P1 — saving (internally "pin") decorates beside the message, never moves it ──
   const geo = (sel) => page.evaluate((s) => { const l = document.querySelector(s); const t = l.querySelector('.text').getBoundingClientRect(); const f = l.querySelector('.msg-foot .copy-btn').getBoundingClientRect(); return { textLeft: Math.round(t.left), textTop: Math.round(t.top), copyLeft: Math.round(f.left), pinned: l.classList.contains('pinned') }; }, sel);
   const g0 = await geo(agentSel);
   await page.hover(agentSel);
+  const s0 = await saveBtnState(page, agentSel);
+  assert(s0 && s0.label === 'Save message' && s0.outline && !s0.filled, `P1: an unsaved reply offers an OUTLINE bookmark labelled "Save message": ${JSON.stringify(s0)}`);
   await page.click(`${agentSel} .msg-foot .pin-btn`);
   await pollUntil(page, (s) => document.querySelector(s)?.classList.contains('pinned'), agentSel, { timeout: 3_000, label: 'P1: pin did not take' });
+  const s1 = await saveBtnState(page, agentSel);
+  assert(s1 && s1.label === 'Remove from saved' && s1.filled && !s1.outline, `P1: a saved reply shows a FILLED bookmark labelled "Remove from saved": ${JSON.stringify(s1)}`);
   const g1 = await geo(agentSel);
   log(`P1 pin: text ${g0.textLeft}→${g1.textLeft}px, copy icon ${g0.copyLeft}→${g1.copyLeft}px`);
   assert(g1.textLeft === g0.textLeft && g1.textTop === g0.textTop && g1.copyLeft === g0.copyLeft, `P1: pinning moved the message or its icons: ${JSON.stringify({ g0, g1 })}`);
@@ -172,12 +190,12 @@ export default async function run({ page, log, mock }) {
   await page.click(`${agentSel} .msg-foot .pin-btn`);   // unpin, leave the chat as found
   // The user's bubble: bar on the RIGHT, in the gutter, bubble unmoved.
   const ug0 = await page.evaluate((s) => { const l = document.querySelector(s); const b = l.querySelector(':scope > .bubble').getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top) }; }, userSel);
-  await menuAction(page, userSel, 'pin');
+  await menuAction(page, userSel, 'pin', 'Save');
   await pollUntil(page, (s) => document.querySelector(s)?.classList.contains('pinned'), userSel, { timeout: 3_000, label: 'P1: user pin did not take' });
   const ug1 = await page.evaluate((s) => { const l = document.querySelector(s); const b = l.querySelector(':scope > .bubble').getBoundingClientRect(); const cs = getComputedStyle(l, '::before'); const lb = l.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top), barVisible: cs.content !== 'none' && cs.content !== 'normal', barRightOfBubble: lb.right - parseFloat(cs.right) - parseFloat(cs.width) >= b.right, barInsideRow: parseFloat(cs.right) >= 0 }; }, userSel);
   assert(ug1.left === ug0.left && ug1.right === ug0.right && ug1.top === ug0.top, `P1: pinning moved the user's bubble: ${JSON.stringify({ ug0, ug1 })}`);
   assert(ug1.barVisible && ug1.barRightOfBubble && ug1.barInsideRow, `P1: the user's pin bar should sit in the right gutter inside the row: ${JSON.stringify(ug1)}`);
-  await menuAction(page, userSel, 'pin');   // the menu now says "Unpin message"
+  await menuAction(page, userSel, 'pin', 'Remove from saved');
   await pollUntil(page, (s) => !document.querySelector(s)?.classList.contains('pinned'), userSel, { timeout: 3_000, label: 'P1: user unpin did not take' });
   log('P1 pin bar stands beside the message (left for replies, right for yours); nothing shifts ✓');
 

@@ -33,7 +33,7 @@ const LABELS: Record<string, { name: string; hint: string; sweepable: boolean }>
   capture_text: { name: 'Meeting transcripts', hint: 'transcripts + manifests — never swept', sweepable: false },
   uploads: { name: 'Attachments', hint: 'files you sent in chats', sweepable: true },
   logs: { name: 'Logs', hint: 'diagnostics', sweepable: false },
-  other: { name: 'Everything else', hint: 'settings, pins, docs, indexes', sweepable: false },
+  other: { name: 'Everything else', hint: 'settings, saved messages, docs, indexes', sweepable: false },
 };
 
 export function humanBytes(n: number): string {

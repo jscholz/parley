@@ -27,7 +27,7 @@ export interface RightDrawerModule {
   toggleIds: string[];
   render(ctx: RightDrawerModuleContext): void;
   /** Inventory — how many things live in this panel (pinned messages,
-   *  open artifacts). Shown muted inside the panel TITLE ("Pinned · 2"),
+   *  open artifacts). Shown muted inside the panel TITLE ("Saved · 2"),
    *  never on a rail button: a number on an icon reads as an attention
    *  badge, and the field summed "2" + "10" into the app badge's "12"
    *  (2026-11-23). The rail carries attention only (dot / approvals). */
@@ -129,7 +129,7 @@ export function createRightDrawerHost(opts: RightDrawerHostOptions): RightDrawer
     if (n > 0) {
       const count = document.createElement('span');
       count.className = 'pin-drawer-title-count';
-      count.textContent = ` · ${n > 99 ? '99+' : n}`;   // real space: the title reads "Pinned · 2" to screen readers too
+      count.textContent = ` · ${n > 99 ? '99+' : n}`;   // real space: the title reads "Saved · 2" to screen readers too
       el.appendChild(count);
     }
   }

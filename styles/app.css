@@ -2414,7 +2414,8 @@
   .line .copy-btn svg { width: 18px; height: 18px; }
   .line .copy-btn:hover { opacity: 0.8; color: var(--primary); }
 
-  /* ── Pin button — sits LEFT of copy on user msgs, LEFT of play+copy
+  /* ── Save (bookmark) button — internally .pin-btn / .pinned (store and
+   * API keep "pin"; the UI says save, 2026-12-18). Sits LEFT of copy on user msgs, LEFT of play+copy
    * on agent msgs. Padding + top match .copy-btn (4px/4px) so the
    * icons align vertically across all three buttons (user bubble: pin
    * + copy; agent bubble: pin + play + copy). Two SVGs in DOM (outline
@@ -3250,10 +3251,8 @@
     transition: color 0.12s, background 0.12s;
   }
   .pin-item-jump-btn:hover { color: var(--fg); background: var(--surface-2); }
-  /* Unpin button uses the same muted/hover treatment but tints toward
-   * primary on hover to telegraph the destructive-ish action (removes
-   * the pin entry); the filled-thumbtack icon already reads as "this
-   * is currently pinned, click to unpin". */
+  /* Remove-from-saved button: same muted/hover treatment, tinted
+   * primary; the filled bookmark reads as "saved, click to remove". */
   .pin-item-unpin-btn { color: var(--primary); opacity: 0.7; }
   .pin-item-unpin-btn:hover { color: var(--primary); opacity: 1; background: var(--surface-2); }
   /* Activity's dismiss is a plain ✕ (one dismiss glyph, spec 2026-12-16),
@@ -3606,10 +3605,10 @@
 
   /* ── Message footer (2026-11-04; unified with the iPhone 2026-12-16, D1) ──
    * One row at the BOTTOM of every bubble, the way Claude lays it out:
-   *   agent — copy · pin · speak · mark unread · ⋯ (fork) · time
-   *   user  — copy · ⋯ (pin, rewind, fork) · ticks · time
+   *   agent — copy · save · speak · mark unread · ⋯ (fork) · time
+   *   user  — copy · ⋯ (save, rewind, fork) · ticks · time
    * Desktop: icons appear on hover (as Claude); the time, ticks and a
-   * pinned message's pin mark stay visible at rest. On a hover device the
+   * saved message's bookmark mark stay visible at rest. On a hover device the
    * agent's time leads the row (order below), so at rest it sits flush
    * under the reply instead of after five invisible slots (2026-11-05).
    * Touch: the row is always on, in the iPhone's order. Accidental
@@ -3624,7 +3623,7 @@
     .line:not(.s0) .msg-foot .line-ts,
     .line:not(.s0) .msg-foot .pin-mark { order: -1; }
   }
-  /* The at-rest pinned indicator: a small pin beside the time. */
+  /* The at-rest saved indicator: a small filled bookmark beside the time. */
   /* Its slot is always reserved (hidden until pinned) so pinning never
      shifts the time or the actions beside it. */
   .line .msg-foot .pin-mark { display: inline-flex; visibility: hidden; color: var(--primary); align-items: center; flex: none; }
@@ -3644,8 +3643,9 @@
   .line:hover .msg-foot .act, .line.actions-open .msg-foot .act, .line.menu-open .msg-foot .act { opacity: 0.8; }
   .line .msg-foot .act:focus-visible { opacity: 1; outline: 2px solid var(--primary); outline-offset: -2px; }
   .line .msg-foot .act:hover { opacity: 1; color: var(--fg); background: var(--surface); }
-  /* Pinned: the pin button is accent-coloured when revealed; at rest the
-     pin mark by the time says it (no icon left floating in its slot). */
+  /* Saved: the bookmark button is filled + accent-coloured when revealed;
+     at rest the filled bookmark by the time says it (no icon left
+     floating in its slot). Outline = not saved, filled = saved. */
   .line .msg-foot .pin-btn.pinned { color: var(--primary); }
   .line.agent.tts-active .msg-foot .play-btn, .line.agent.tts-playing .msg-foot .play-btn,
   .line.agent.tts-paused .msg-foot .play-btn { opacity: 1; color: var(--primary); }
@@ -3656,6 +3656,9 @@
   }
   .line .msg-foot .copy-btn svg, .line .msg-foot .play-btn svg { width: 16px; height: 16px; }
   .line .msg-foot .pin-btn .pin-icon { display: block; }
+  .line .msg-foot .pin-btn .pin-icon.pin-filled,
+  .line .msg-foot .pin-btn.pinned .pin-icon.pin-outline { display: none; }
+  .line .msg-foot .pin-btn.pinned .pin-icon.pin-filled { display: block; }
   /* The stamp: inline in the row, no longer hung in the corner. */
   .line .msg-foot .line-ts {
     position: static; top: auto; right: auto;

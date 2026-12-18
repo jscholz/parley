@@ -156,13 +156,13 @@ export async function pinMessage(item: Omit<PinnedItem, 'pinnedAt'>): Promise<vo
         notifyLocalOnlyOnce();
       } else {
         notifyPinError(r.status === 400 && /body too large/i.test(detail)
-          ? 'This message is too large to pin.'
-          : 'Could not pin this message.');
+          ? 'This message is too large to save.'
+          : 'Could not save this message.');
       }
     }
   } catch (e: any) {
     log(`[pins] POST failed: ${e?.message ?? e}`);
-    notifyPinError('Could not pin this message.');
+    notifyPinError('Could not save this message.');
   }
   void store.refreshFromServer();
 }
@@ -177,7 +177,7 @@ let localOnlyNoticeShown = false;
 function notifyLocalOnlyOnce(): void {
   if (localOnlyNoticeShown) return;
   localOnlyNoticeShown = true;
-  notifyPinError('Pinned on this device — this backend doesn’t sync pins across devices.');
+  notifyPinError('Saved on this device — this backend doesn’t sync saved messages across devices.');
 }
 
 /** Remove a pin. Optimistic local delete + DELETE on server. */
@@ -197,11 +197,11 @@ export async function unpinMessage(chatId: string, msgId: string): Promise<void>
       log(`[pins] DELETE failed: HTTP ${r.status}${detail ? ` ${detail.slice(0, 500)}` : ''}`);
       // Same capability-gap treatment as pinMessage: the local delete
       // already stuck; a pins-less backend has nothing to unpin.
-      if (!isUnsupported(r.status)) notifyPinError('Could not unpin this message.');
+      if (!isUnsupported(r.status)) notifyPinError('Could not remove this message from saved.');
     }
   } catch (e: any) {
     log(`[pins] DELETE failed: ${e?.message ?? e}`);
-    notifyPinError('Could not unpin this message.');
+    notifyPinError('Could not remove this message from saved.');
   }
   void store.refreshFromServer();
 }

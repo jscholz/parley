@@ -5251,13 +5251,14 @@ async function boot() {
     if (btnNewChatEl) {
       setTooltip(btnNewChatEl, `New chat  ·  ${formatHotkey('Cmd+Shift+O')}`);
     }
-    // Pin-drawer toggle tooltips — desktop rail variant + mobile
+    // Saved-tab toggle tooltips ("Saved", the message-pins tab; ids keep
+    // "pin") — desktop rail variant + mobile
     // toolbar variant. Hardcoded Cmd+Shift+P, mirrors the matching
     // branch in the global hotkey handler. Mobile suppresses titles
     // via util/mobileTooltips.ts anyway so the toolbar setTooltip is
     // mostly belt-and-suspenders for tablet/landscape edge cases.
     const paneHk = (key: string, dflt: string) => String((settings.get() as any)[key] || dflt);
-    const pinHotkeyLabel = `Pins  ·  ${formatHotkey(paneHk('hotkeyTogglePins', 'Cmd+Shift+P'))}`;
+    const pinHotkeyLabel = `Saved  ·  ${formatHotkey(paneHk('hotkeyTogglePins', 'Cmd+Shift+P'))}`;
     for (const id of ['btn-pin-drawer-rail', 'btn-pin-drawer']) {
       const el = document.getElementById(id);
       if (el) setTooltip(el, pinHotkeyLabel);
@@ -5751,10 +5752,10 @@ async function boot() {
       return;
     }
     // Right-drawer panes — configurable since 2026-11-07 (Settings ›
-    // Hotkeys); defaults ⌘⇧P pins, ⌘⇧A Artifacts, ⌘⇧E Activity.
+    // Hotkeys); defaults ⌘⇧P Saved, ⌘⇧A Artifacts, ⌘⇧E Activity.
     if (matches((s as any).hotkeyTogglePins)) {
       claim();
-      // Toggle the right drawer on its Pins tab. The per-tab header
+      // Toggle the right drawer on its Saved tab. The per-tab header
       // buttons were removed in the 2026-07-09 consolidation (these
       // hotkeys no-op'd against the dead ids until the CAP-rail
       // subagent flagged it) — the rail tab buttons are the stable

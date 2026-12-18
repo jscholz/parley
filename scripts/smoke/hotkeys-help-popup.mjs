@@ -53,7 +53,7 @@ export default async function run({ page, log }) {
         r => /highlight the most recent message/i.test(r.textContent || ''),
       ),
       // 2026-11-07: ⌘⇧A became Artifacts; Activity moved to ⌘⇧E.
-      // 2026-12-16: the shelf is "Documents · Pins · Activity" everywhere.
+      // 2026-12-16: the shelf is "Documents · Saved · Activity" everywhere (Pins → Saved 2026-12-18).
       hasActivityDrawer: !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
         // One configurable binding per row now; "Cmd" prints ⌘ on mac and
         // "Ctrl" elsewhere (headless Linux here), so match the Shift+key tail.
@@ -61,6 +61,14 @@ export default async function run({ page, log }) {
       ) && !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
         r => /Toggle Activity/i.test(r.textContent || '') && /⇧E|Shift\+E/.test(r.textContent || ''),
       ),
+      // 2026-12-18: messages are SAVED (chats are pinned) — the shelf tab
+      // and the P hotkey say Saved / Save; no shortcut row says "pin".
+      hasSaved: !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
+        r => /Toggle Saved/.test(r.textContent || '') && /⇧P|Shift\+P/.test(r.textContent || ''),
+      ) && !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
+        r => /Save the highlighted message/.test(r.textContent || ''),
+      ),
+      saysPin: /\bpin/i.test(dlg.textContent || ''),
       // Spec H1 (2026-12-16): the platform's notation — ⌘ on Apple hosts,
       // Ctrl elsewhere, never "Win".
       saysWin: /\bWin\b/.test(dlg.textContent || ''),
@@ -83,6 +91,8 @@ export default async function run({ page, log }) {
   assert(snapshot.hasSlashSlash, 'expected a row describing the slash-popover binding');
   assert(snapshot.hasMessageNav, 'expected a row describing the message-navigation entry binding');
   assert(snapshot.hasActivityDrawer, 'expected rows for the Documents (⌘⇧A) and Activity (⌘⇧E) panel hotkeys');
+  assert(snapshot.hasSaved, 'expected "Toggle Saved" (⌘⇧P) and "Save the highlighted message" (P) rows');
+  assert(!snapshot.saysPin, 'messages are saved, not pinned: no shortcut row may say "pin"');
   assert(!snapshot.saysWin, 'H1: the shortcuts dialog must never say "Win"');
   if (!isMac) assert(snapshot.saysCtrlOffMac, 'H1: off a Mac, Cmd bindings must read Ctrl (expected "Ctrl+Shift+A")');
   assert(snapshot.rowCount >= 12, `expected ≥12 binding rows total, got ${snapshot.rowCount}`);
