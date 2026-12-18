@@ -193,14 +193,20 @@ test('icon: one outline grammar — 24 grid, 1.75 stroke, round caps', () => {
 });
 
 import { shareCandidates } from './doc.ts';
-test('shareCandidates: the file, then a .txt twin for markdown (Chrome shares text/plain only), then the text', () => {
+test('shareCandidates: a file Chrome\'s share sheet takes (markdown goes as .txt — canShare cannot be asked), then the text', () => {
+  // 2026-12-18: Chrome refused every .md share with "NotAllowedError:
+  // Permission denied" although canShare() had said yes.
   const md = shareCandidates({ content: '# Note', title: 'Contractor note', format: 'markdown', path: '/w/contractor-note.md' });
-  assert.equal(md.length, 3);
-  assert.equal((md[0].files as File[])[0].name, 'contractor-note.md');
-  assert.equal((md[0].files as File[])[0].type, 'text/markdown');
-  assert.equal((md[1].files as File[])[0].name, 'contractor-note.txt');
-  assert.equal((md[1].files as File[])[0].type, 'text/plain');
-  assert.deepEqual({ title: md[2].title, text: md[2].text }, { title: 'Contractor note', text: '# Note' });
-  const txt = shareCandidates({ content: 'plain', title: 'T', format: 'text', path: '' });
-  assert.equal(txt.length, 2, 'a text document needs no .txt twin');
+  assert.equal(md.length, 2);
+  assert.equal((md[0].files as File[])[0].name, 'contractor-note.txt');
+  assert.equal((md[0].files as File[])[0].type, 'text/plain');
+  assert.deepEqual({ title: md[1].title, text: md[1].text }, { title: 'Contractor note', text: '# Note' });
+  const untitled = shareCandidates({ content: '# N', title: 'Kickoff: duplex', format: 'markdown', path: '' });
+  assert.equal((untitled[0].files as File[])[0].name, 'kickoff-duplex.txt');
+  const html = shareCandidates({ content: '<p>x</p>', title: 'Page', format: 'html', path: '/w/page.html' });
+  assert.deepEqual([(html[0].files as File[])[0].name, (html[0].files as File[])[0].type], ['page.html', 'text/html']);
+  const txt = shareCandidates({ content: 'plain', title: 'T', format: 'text', path: '/w/notes.txt' });
+  assert.deepEqual([(txt[0].files as File[])[0].name, (txt[0].files as File[])[0].type], ['notes.txt', 'text/plain']);
+  const src = shareCandidates({ content: 'print(1)', title: 'S', format: 'text', path: '/w/run.py' });
+  assert.deepEqual([(src[0].files as File[])[0].name, (src[0].files as File[])[0].type], ['run.txt', 'text/plain']);
 });
