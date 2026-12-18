@@ -3629,6 +3629,13 @@
   .line .msg-foot .pin-mark { display: inline-flex; visibility: hidden; color: var(--primary); align-items: center; flex: none; }
   .line .msg-foot .pin-mark svg { width: 12px; height: 12px; }
   .line.pinned .msg-foot .pin-mark { visibility: visible; }
+  /* While a reply's actions show, its own filled bookmark button says it is
+     saved: hide the marker (its slot stays, so nothing moves). Your messages
+     keep it — their save lives in the ⋯ menu. */
+  @media (hover: hover) {
+    .line.pinned:not(.s0):hover .msg-foot .pin-mark,
+    .line.pinned:not(.s0).actions-open .msg-foot .pin-mark { visibility: hidden; }
+  }
   .line.s0 .msg-foot .pin-mark { margin-left: 4px; }
   .line:not(.s0) .msg-foot .pin-mark { margin-right: 6px; }
   .line.s0 .msg-foot { justify-content: flex-end; }
