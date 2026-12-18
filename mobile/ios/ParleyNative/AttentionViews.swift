@@ -52,7 +52,7 @@ struct AttentionBar: View {
 
     private func answer(_ approval: Approval, _ choice: Approval.Answer) {
         busy = true
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.tap(.medium)
         Task { await center.answer(approval, choice, api: api); busy = false }
     }
 
@@ -181,7 +181,7 @@ private struct ApprovalCard: View {
 
     private func send(_ choice: Approval.Answer) {
         busy = true
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.tap(.medium)
         Task { await answer(choice); busy = false }
     }
 }
@@ -220,7 +220,7 @@ private struct QuestionCard: View {
 
     private func send(_ response: String) {
         busy = true
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.tap(.medium)
         Task { await answer(response); busy = false }
     }
 }
@@ -291,7 +291,7 @@ struct ActivityScreen: View {
     }
 
     private func answer(_ approval: Approval, _ choice: Approval.Answer, _ attention: AttentionCenter) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.tap(.medium)
         Task {
             await attention.answer(approval, choice, api: api)
             await load()

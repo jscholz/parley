@@ -96,7 +96,7 @@ final class Dictation {
             try engine.start()
             levels = []
             state = .recording(since: Date())
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            Haptics.tap(.medium)
         } catch {
             self.error = "Couldn't start recording."
             teardown()
@@ -120,7 +120,7 @@ final class Dictation {
         guard isRecording else { return nil }
         stopEngine()
         state = .transcribing
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.tap()
         defer { teardown() }
         guard let data = try? Data(contentsOf: file), data.count > 1_000 else {
             error = "Nothing was recorded."
