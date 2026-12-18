@@ -504,25 +504,20 @@ async def handle_delete(adapter, request: "web.Request") -> "web.Response":
     if not adapter._check_http_auth(request):
         return web.Response(status=401, text="invalid token")
     raw_id = request.match_info["id"]
-    # Source-aware delete — without the prefix we'd default to
-    # PARLEY_SOURCE and silently scrub the wrong session when
-    # chat_ids collide across platforms.
+    # Source-aware delete, and ONLY source-aware: the id must name its
+    # platform (`parley:<uuid>`, `whatsapp:<id>`, …). A bare id used to
+    # default to source=parley, so a client's look-alike row for a chat
+    # (short id, no prefix) hard-deleted the real `parley:<id>` chat —
+    # the 2026-05-03 data loss and the 2026-12-18 stray-row near miss
+    # both came through that fallback. Nothing is touched on a refusal.
     parsed_source, chat_id = _parse_gateway_id(raw_id)
-    source = parsed_source if parsed_source is not None else PARLEY_SOURCE
     if parsed_source is None:
-        # Surfaces any caller still using bare-id DELETE so we can
-        # tighten this fallback (eventually 400) once all callers
-        # migrate. The 2026-05-03 data-loss regression flowed through
-        # this exact path: a stale frontend cleanup hit bare-id
-        # DELETE, this fallback defaulted to parley, and a real
-        # session was wiped silently. The frontend cleanup is now
-        # local-IDB-only (src/main.ts cleanupAbandonedChat) — any
-        # bare-id DELETE arriving here is unexpected and worth a log.
-        logger.warning(
-            "[parley] bare-id DELETE %s — defaulting source=parley. "
-            "Caller should use prefixed id `parley:%s` to be explicit.",
-            raw_id, chat_id,
+        logger.warning("[parley] refused bare-id DELETE %s (no source prefix)", raw_id)
+        return web.json_response(
+            {"error": "delete needs a source-prefixed id, e.g. parley:<chat id>"},
+            status=400,
         )
+    source = parsed_source
     # TERMINATE any active agent turn for this chat BEFORE removing its
     # rows (field 2026-07-13: a meeting-ingest turn survived its
     # session's deletion, replied minutes later, and the turn-end

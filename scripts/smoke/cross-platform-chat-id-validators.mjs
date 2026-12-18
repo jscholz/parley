@@ -38,13 +38,17 @@ function assert(cond, msg) {
   if (!cond) throw new Error(`assertion failed: ${msg}`);
 }
 
-export default async function run({ page, log }) {
+export default async function run({ page, log, url: baseUrl }) {
+  // The runner's server, never a hard-coded port: this scenario used to send its
+  // requests (a DELETE among them) to the live proxy on :3001 from every isolated run.
+  const base = String(baseUrl || '').replace(/\/$/, '');
+  if (!base) throw new Error('no server url from the runner');
   // Run direct fetch from node, not via the page — we're testing the
   // proxy's validator, not the PWA. page is required by the runner
   // contract but unused here.
   for (const id of SAMPLES) {
     const enc = encodeURIComponent(id);
-    const url = `http://127.0.0.1:3001/api/parley/sessions/${enc}/messages`;
+    const url = `${base}/api/parley/sessions/${enc}/messages`;
     const r = await fetch(url);
     // 200 = upstream had it. 4xx OTHER than 400-invalid-chat_id is
     // also fine (404 not-found, etc.) — we just want to confirm the
@@ -67,7 +71,7 @@ export default async function run({ page, log }) {
     // The one whatsapp sample probably doesn't exist; upstream 404 is
     // the expected harmless reply.
     const enc = encodeURIComponent('test-nonexistent-' + id);
-    const url = `http://127.0.0.1:3001/api/parley/sessions/${enc}`;
+    const url = `${base}/api/parley/sessions/${enc}`;
     const r = await fetch(url, { method: 'DELETE' });
     let body = null;
     try { body = await r.json(); } catch {}
