@@ -437,9 +437,10 @@ private struct MessageActions: View {
                 if message.key != nil, role == "assistant" {
                     let pinned = actions.isPinned(message)
                     Button { actions.togglePin(message, role: role) } label: {
-                        Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? Theme.Colors.accent : Theme.Colors.textSecondary)
+                        // Messages are SAVED (a bookmark, one tap); chats are PINNED (2026-12-18: one glyph had meant both).
+                        Image(systemName: pinned ? "bookmark.fill" : "bookmark").foregroundStyle(pinned ? Theme.Colors.accent : Theme.Colors.textSecondary)
                     }
-                    .accessibilityLabel(pinned ? "Unpin" : "Pin")
+                    .accessibilityLabel(pinned ? "Remove from saved" : "Save")
                 }
                 if role == "assistant", let player = actions.audio?.player {
                     let current = player.playingID == message.id
@@ -477,14 +478,14 @@ private struct MessageActions: View {
                         // Two things, one of them destructive: behind a menu.
                         let pinned = actions.isPinned(message)
                         Menu {
-                            Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") { actions.togglePin(message, role: role) }
+                            Button(pinned ? "Remove from saved" : "Save", systemImage: pinned ? "bookmark.slash" : "bookmark") { actions.togglePin(message, role: role) }
                             Button("Quote in reply", systemImage: "text.quote") { actions.quote(message) }
                             Button("Fork from here", systemImage: "arrow.triangle.branch") { actions.fork(message) }
                             Button("Rewind to here", systemImage: "arrow.uturn.backward", role: .destructive) { actions.rewind(message) }
                         } label: {
                             Image(systemName: "ellipsis").frame(width: 18, height: 18).contentShape(Rectangle())
                         }
-                        .accessibilityLabel("Pin, quote, fork or rewind")
+                        .accessibilityLabel("Save, quote, fork or rewind")
                     } else {
                         Menu {
                             Button("Quote in reply", systemImage: "text.quote") { actions.quote(message) }
@@ -496,7 +497,7 @@ private struct MessageActions: View {
                     }
                 }
                 if role == "user", message.key != nil, actions.isPinned(message) {
-                    Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Theme.Colors.accent).accessibilityLabel("Pinned")
+                    Image(systemName: "bookmark.fill").font(.caption2).foregroundStyle(Theme.Colors.accent).accessibilityLabel("Saved")
                 }
                 if role == "user" { DeliveryMark(delivery: message.delivery) }
                 if let date = message.date {
