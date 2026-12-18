@@ -3424,6 +3424,9 @@ async function boot() {
       // isn't fired off first — this listener runs before the doc one.
       if (memoActive) return;
       e.preventDefault();
+      // Dictating live: Enter finishes the dictation (the words stay, to edit or
+      // send), ⌘/Ctrl+Enter finishes and sends — as Claude's app (2026-12-18).
+      if (dictateActive) { void finishLive(e.metaKey || e.ctrlKey); return; }
       sendTypedMessage();
     }
   });
@@ -3956,7 +3959,7 @@ async function boot() {
       const stopBtn = composerBox?.querySelector('.memo-bar .memo-stop') as HTMLElement | null;
       if (stopBtn) {
         stopBtn.title = chatId === batchDictateOrigin
-          ? 'Stop dictating — the words stay in the text box'
+          ? `Stop dictating — the words stay in the text box · ${formatHotkey('Enter')}`
           : 'Stop — the words go to the draft of the chat you started dictating in';
       }
       return;
@@ -5029,7 +5032,9 @@ async function boot() {
         else exitMemoMode();
       } else if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        composerSend.click();
+        // Enter = the row's ■ (the words land, not sent); ⌘/Ctrl+Enter = ↑.
+        const row = document.querySelector(e.metaKey || e.ctrlKey ? '.memo-bar .memo-send' : '.memo-bar .memo-stop') as HTMLButtonElement | null;
+        if (row) row.click(); else composerSend.click();
       }
     });
   }
