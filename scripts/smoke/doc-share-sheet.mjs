@@ -55,12 +55,13 @@ export default async function run({ page, log, mock }) {
   // Install the stub; the menu is rebuilt on the next render, so re-push.
   const install = (mode) => page.evaluate((m) => {
     window.__shares = [];
-    navigator.canShare = (d) => {
-      const f = d?.files?.[0];
-      return f ? f.type === 'text/plain' : true;   // Chrome-like: .md refused, .txt fine
-    };
+    // Chrome-like (2026-12-18): canShare does NOT look at the file type; the
+    // share itself refuses anything off the allowlist (.md / text/markdown).
+    navigator.canShare = () => true;
     navigator.share = (d) => {
       window.__shares.push({ files: (d.files || []).map((f) => `${f.name}|${f.type}`), text: d.text || null });
+      const off = (d.files || []).some((f) => !/\.(txt|text|html?)$/i.test(f.name) || !/^text\/(plain|html)$/.test(f.type));
+      if (off) { const e = new Error('Permission denied'); e.name = 'NotAllowedError'; return Promise.reject(e); }
       if (m === 'ok') return Promise.resolve();
       const e = new Error(m); e.name = m; return Promise.reject(e);
     };

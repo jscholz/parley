@@ -1042,20 +1042,22 @@ function canShareDocs(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 }
 
-/** What to hand the share sheet, best first: the document as its own file
- *  (`.md` / `.html` / `.txt`), the same text as a plain `.txt` file — Chrome's
- *  share allowlist takes text/plain but not text/markdown, so a markdown
- *  document (and a meeting transcript) needs this to reach AirDrop, Messages,
- *  Mail or Notes as a file — and finally the bare text. Pure (needs `File`). */
+/** What to hand the share sheet, best first: the document as a file the
+ *  share sheet takes, then the bare text. Chrome's share sheet accepts a
+ *  fixed list of extensions and types (chrome/browser/webshare/
+ *  share_service_impl.cc: .txt/.text as text/plain, .htm/.html as text/html,
+ *  no markdown) and refuses anything else with "NotAllowedError: Permission
+ *  denied" — and navigator.canShare() does not check the type, so it cannot
+ *  be asked (2026-12-18: every markdown share from desktop Chrome failed this
+ *  way). So an HTML or plain-text document goes as its own file, and anything
+ *  else (markdown, meeting transcripts, source files) as the same text in a
+ *  `.txt`, which reaches AirDrop, Messages, Mail or Notes as a file.
+ *  Pure (needs `File`). */
 export function shareCandidates(doc: Pick<DocState, 'content' | 'title' | 'format' | 'path'>): ShareData[] {
-  const { name, mime } = docFileName(doc as DocState);
-  const out: ShareData[] = [{ files: [new File([doc.content], name, { type: mime })], title: doc.title }];
-  if (mime !== 'text/plain') {
-    const txt = name.replace(/\.[a-z0-9]+$/i, '') + '.txt';
-    out.push({ files: [new File([doc.content], txt, { type: 'text/plain' })], title: doc.title });
-  }
-  out.push({ title: doc.title, text: doc.content });
-  return out;
+  const { name } = docFileName(doc as DocState);
+  const type = /\.html?$/i.test(name) ? 'text/html' : 'text/plain';
+  const shareName = /\.(txt|text|html?)$/i.test(name) ? name : name.replace(/\.[a-z0-9]+$/i, '') + '.txt';
+  return [{ files: [new File([doc.content], shareName, { type })], title: doc.title }, { title: doc.title, text: doc.content }];
 }
 
 /** One line in the server's client diagnostics (GET /api/parley/diag/client). */
