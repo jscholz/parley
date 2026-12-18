@@ -768,6 +768,9 @@ private struct ComposerBar: View {
     @State private var showFiles = false
     @State private var showCamera = false
     @State private var focused = false
+    /// The text box reports whether its text wraps; once it does the composer is two rows until emptied.
+    @State private var wraps = false
+    @State private var expanded = false
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSend: Bool { !trimmed.isEmpty || !files.isEmpty }
@@ -795,79 +798,27 @@ private struct ComposerBar: View {
                 }
                 HStack(alignment: .bottom, spacing: Theme.Space.xs) {
                     // While dictating the text box stays where it is and stays editable (2026-12-17, as in
-                    // Claude's app): only the buttons around it change, to the recording row below.
-                    if !dictating {
-                    Menu {
-                        Button("Camera", systemImage: "camera") { showCamera = true }
-                        Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
-                        Button("Files", systemImage: "folder") { showFiles = true }
-                        if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
-                            Divider()
-                            Button("Record a meeting", systemImage: "record.circle") { onRecordMeeting() }
-                        }
-                    } label: {
-                        BareIcon(symbol: "plus")
-                    }
-                    .accessibilityLabel("Attach")
-                    }
+                    // Claude's app): only the buttons around it change, to the recording row below. Once the text
+                    // wraps, it takes the full width and the buttons move to a row under it (2026-12-18, as Claude,
+                    // ChatGPT and the web composer do); back to one row when the text is cleared. The text box
+                    // stays the same view throughout (keyboard and caret untouched).
+                    if !dictating && !expanded { attachMenu }
                     // A native text view rather than SwiftUI's text field, so that pasting an image or a file works
                     // (it becomes an attachment), as in Claude, WhatsApp and the web composer.
-                    ComposerTextView(text: $draft.text, focused: $focused, insertion: $quoteInsertion, caret: caret, placeholder: placeholder) { pasted in
+                    ComposerTextView(text: $draft.text, focused: $focused, insertion: $quoteInsertion, caret: caret,
+                                     multiline: $wraps, placeholder: placeholder) { pasted in
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         files.append(contentsOf: pasted)
                     }
                     .padding(.horizontal, Theme.Space.xs)
-                    .padding(.leading, dictating ? Theme.Space.sm : 0)
-                    if !dictating {
-                    if trimmed.isEmpty {
-                        if draft.canRestore {
-                            // Undo for the clear button: brings the cleared text back, however long ago.
-                            Button {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                _ = draft.restore()
-                            } label: { BareIcon(symbol: "arrow.uturn.backward") }
-                                .accessibilityLabel("Restore cleared text")
-                        }
-                    } else {
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            _ = draft.clear()
-                        } label: { BareIcon(symbol: "xmark") }
-                            .accessibilityLabel("Clear")
-                    }
-                    // Always there, text or not: typing, pasting and dictating interleave (2026-12-17); the
-                    // words land where the caret was.
-                    Button { startDictation() } label: { BareIcon(symbol: "mic") }
-                        .accessibilityLabel("Dictate")
-                    if !canSend && !audio.call.isActive {
-                        // Nothing to send: the same spot starts a hands-free call in this chat.
-                        Button {
-                            audio.player.stop()
-                            focused = false
-                            Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
-                        } label: {
-                            Image(systemName: "waveform.circle.fill")
-                                .font(.system(size: 30))
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent)
-                                .frame(width: 40, height: 44)
-                        }
-                        .accessibilityLabel("Start a hands-free call")
-                    } else {
-                    Button {
-                        submit()
-                    } label: {
-                        // The one filled control: grey until there is something to send, then the accent.
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 30))
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(canSend ? Theme.Colors.onAccent : Theme.Colors.bg,
-                                             canSend ? Theme.Colors.accent : Theme.Colors.textSecondary.opacity(0.6))
-                            .frame(width: 40, height: 44)
-                    }
-                    .disabled(!canSend)
-                    .accessibilityLabel("Send")
-                    }
+                    .padding(.leading, dictating || expanded ? Theme.Space.sm : 0)
+                    if !dictating && !expanded { trailingButtons }
+                }
+                if expanded && !dictating {
+                    HStack(spacing: Theme.Space.xs) {
+                        attachMenu
+                        Spacer(minLength: 0)
+                        trailingButtons
                     }
                 }
                 if dictating {
@@ -903,6 +854,8 @@ private struct ComposerBar: View {
                 Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
             }
         }
+        .onChange(of: wraps) { _, now in if now { expanded = true } }
+        .onChange(of: draft.text) { _, text in if text.isEmpty { expanded = false } }
         .onChange(of: draft) { old, new in
             // A newline typed at the end of a list or quote line continues it (cheap: only when the text grew by "\n").
             if new.text.count == old.text.count + 1, let continued = ComposerMarkdown.continueList(old: old.text, new: new.text) {
@@ -995,6 +948,75 @@ private extension ComposerBar {
     }
 
     /// Stop recording and put the words in the composer (after whatever is there), or send them straight away.
+    /// The + menu: photos, camera, files, and a meeting.
+    var attachMenu: some View {
+        Menu {
+            Button("Camera", systemImage: "camera") { showCamera = true }
+            Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
+            Button("Files", systemImage: "folder") { showFiles = true }
+            if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
+                Divider()
+                Button("Record a meeting", systemImage: "record.circle") { onRecordMeeting() }
+            }
+        } label: {
+            BareIcon(symbol: "plus")
+        }
+        .accessibilityLabel("Attach")
+    }
+
+    /// Clear (or restore), the mic, and send — or, with nothing to send, a hands-free call.
+    @ViewBuilder var trailingButtons: some View {
+        if trimmed.isEmpty {
+            if draft.canRestore {
+                // Undo for the clear button: brings the cleared text back, however long ago.
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    _ = draft.restore()
+                } label: { BareIcon(symbol: "arrow.uturn.backward") }
+                    .accessibilityLabel("Restore cleared text")
+            }
+        } else {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                _ = draft.clear()
+            } label: { BareIcon(symbol: "xmark") }
+                .accessibilityLabel("Clear")
+        }
+        // Always there, text or not: typing, pasting and dictating interleave (2026-12-17); the words land where
+        // the caret was.
+        Button { startDictation() } label: { BareIcon(symbol: "mic") }
+            .accessibilityLabel("Dictate")
+        if !canSend && !audio.call.isActive {
+            // Nothing to send: the same spot starts a hands-free call in this chat.
+            Button {
+                audio.player.stop()
+                focused = false
+                Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
+            } label: {
+                Image(systemName: "waveform.circle.fill")
+                    .font(.system(size: 30))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent)
+                    .frame(width: 40, height: 44)
+            }
+            .accessibilityLabel("Start a hands-free call")
+        } else {
+            Button {
+                submit()
+            } label: {
+                // The one filled control: grey until there is something to send, then the accent.
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 30))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(canSend ? Theme.Colors.onAccent : Theme.Colors.bg,
+                                     canSend ? Theme.Colors.accent : Theme.Colors.textSecondary.opacity(0.6))
+                    .frame(width: 40, height: 44)
+            }
+            .disabled(!canSend)
+            .accessibilityLabel("Send")
+        }
+    }
+
     /// Dictating, live or recorded: the text box stays, the recording row replaces the buttons.
     var dictating: Bool { audio.live.isActive || audio.dictation.state != .idle }
 
