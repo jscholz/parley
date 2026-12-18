@@ -1181,6 +1181,21 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
 
 // ─── Adapter ────────────────────────────────────────────────────────────────
 
+/** Chat ids in the server's last session list (listSessions). */
+let lastServerChatIds: ReadonlySet<string> = new Set();
+
+/** The listed chat a bare id is a stray twin of: `id` names no source, the
+ *  server does not list it, and it does list `<source>:<id>`. Null otherwise
+ *  — including for backends whose own ids are bare. */
+export function strayTwinOf(id: string, serverIds: ReadonlySet<string>): string | null {
+  if (!id || id.includes(':') || serverIds.has(id)) return null;
+  for (const s of serverIds) if (s.endsWith(`:${id}`)) return s;
+  return null;
+}
+
+/** Test seam: the server list the delete guard consults. */
+export function __setServerChatIdsForTests(ids: Iterable<string>): void { lastServerChatIds = new Set(ids); }
+
 export const proxyClientAdapter = {
   name: 'proxy-client',
 
@@ -1616,8 +1631,21 @@ export const proxyClientAdapter = {
     // covering for the bare/prefixed mismatch that's now eliminated
     // at the source.
     const serverIds = new Set(enrich.map(e => e.chat_id));
+    lastServerChatIds = serverIds;
     for (const conv of local) {
       if (serverIds.has(conv.chat_id)) continue;
+      // A stray twin: a local row under a bare id whose sourced form the
+      // server lists (2026-12-18 — a document's Chat button opened Raise
+      // Materials under the agent store's bare uuid, a send hydrated this
+      // row, and it sat in the sidebar as a "0 messages" copy). It is the
+      // same chat as the server row: never show it, and drop it for good.
+      const twin = strayTwinOf(conv.chat_id, serverIds);
+      if (twin) {
+        log(`[listSessions] dropping stray local row ${conv.chat_id} (same chat as ${twin})`);
+        void conversations.remove(conv.chat_id).catch(() => {});
+        if (lastActiveChatId === conv.chat_id) { lastActiveChatId = twin; void conversations.setActive(twin).catch(() => {}); }
+        continue;
+      }
       merged.push({
         id: conv.chat_id,
         // Source is encoded in the chat_id prefix; default to parley
@@ -2096,6 +2124,18 @@ export const proxyClientAdapter = {
 
   async deleteSession(id: string) {
     if (id.startsWith('__parley:hint:')) return;
+    // A stray twin (see listSessions): a bare id the server does not list,
+    // whose `<source>:<id>` form it does. The hermes plugin reads a bare-id
+    // DELETE as `parley:<id>`, so sending one would hard-delete the REAL
+    // chat (the 2026-05-03 data loss). Local row only.
+    if (strayTwinOf(id, lastServerChatIds)) {
+      try {
+        await conversations.remove(id);
+        if (lastActiveChatId === id) { lastActiveChatId = null; await conversations.setActive(null); }
+      } catch { /* listSessions drops it on the next refresh anyway */ }
+      log(`proxy-client: removed stray local row ${id} (no server delete — it is the same chat as a listed one)`);
+      return;
+    }
     // Mark BEFORE the network round-trip so any concurrent resumeSession
     // for the same id sees the flag and short-circuits before its own
     // setActive(id) re-pins lastActiveChatId. Without this, click-then-

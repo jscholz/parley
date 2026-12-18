@@ -19,7 +19,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { proxyClientAdapter } from './proxyClient.ts';
+import { proxyClientAdapter, strayTwinOf, __setServerChatIdsForTests } from './proxyClient.ts';
 import * as switchCtl from './switchController.ts';
 
 /** POSTs captured from the adapter, newest last. */
@@ -129,4 +129,30 @@ test('voice + attachment flags ride along with the address', async () => {
   assert.equal(send?.body.chat_id, 'chat-voice');
   assert.equal(send?.body.voice, true);
   assert.equal(send?.body.attachments.length, 1);
+});
+
+test('deleteSession: a stray bare-id twin never becomes a server DELETE (the server would delete the real parley:<id> chat)', async () => {
+  // 2026-12-18: a local row under a bare uuid sat next to the real chat in
+  // the sidebar; the hermes plugin reads `DELETE /sessions/<bare>` as
+  // `parley:<bare>` and hard-deletes it (the 2026-05-03 data loss).
+  const UUID = 'redacted-53aa-4819-b594-d21652c89397';
+  __setServerChatIdsForTests([`parley:${UUID}`, 'parley:other', 'plain-backend-id']);
+  assert.equal(strayTwinOf(UUID, new Set([`parley:${UUID}`])), `parley:${UUID}`);
+  assert.equal(strayTwinOf(`parley:${UUID}`, new Set([`parley:${UUID}`])), null);
+  assert.equal(strayTwinOf('plain-backend-id', new Set(['plain-backend-id'])), null, 'a backend whose ids are bare');
+  assert.equal(strayTwinOf('fresh-local', new Set(['parley:other'])), null, 'no listed twin: an ordinary local chat');
+
+  stubFetch();
+  await proxyClientAdapter.deleteSession(UUID);
+  assert.deepEqual(posts, [], 'no request at all for the stray twin');
+
+  // The real chat, and a bare id the server itself lists, still go to the
+  // server (the local cleanup after it needs IndexedDB, which bare node
+  // lacks — only the request matters here).
+  for (const id of [`parley:${UUID}`, 'plain-backend-id']) {
+    stubFetch();
+    await proxyClientAdapter.deleteSession(id).catch(() => {});
+    assert.equal(posts.length, 1, id);
+    assert.ok(posts[0].url.endsWith(`/sessions/${encodeURIComponent(id)}`), posts[0].url);
+  }
 });
