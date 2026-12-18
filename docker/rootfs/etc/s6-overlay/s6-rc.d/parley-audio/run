@@ -1,0 +1,8 @@
+#!/command/with-contenv sh
+# The audio bridge: calls, dictation and meeting transcription.
+. /opt/parley-box/env.sh
+export PARLEY_AUDIO_HOST=127.0.0.1
+export PARLEY_AUDIO_PORT=8643
+export PARLEY_PROXY_URL="http://127.0.0.1:${PORT}"
+cd /opt/parley/audio-bridge
+exec /command/s6-setuidgid hermes .venv/bin/python bridge.py 2>&1

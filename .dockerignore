@@ -1,0 +1,13 @@
+.git
+node_modules
+build
+.env
+.env.*
+!.env.example
+mobile
+desktop
+audio-bridge/.venv
+**/__pycache__
+**/.pytest_cache
+docker/box.env
+*.tmp.mjs

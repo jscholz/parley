@@ -1,0 +1,26 @@
+# Parley box: Hermes + Parley in one container.
+#
+#   cp docker/box.env.example docker/box.env   # add at least one model key
+#   docker compose -f docker/compose.yaml up -d --build
+#   open http://127.0.0.1:3001
+#
+# Host networking (Linux): calls use WebRTC, which needs the container to see
+# the machine's real addresses. The app listens on 127.0.0.1 only; put it
+# behind something that adds HTTPS and access control (e.g. `tailscale serve`)
+# before using it from another device — the microphone needs HTTPS.
+services:
+  parley-box:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: parley-box
+    container_name: parley-box
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - box.env
+    volumes:
+      - parley-box-data:/opt/data
+
+volumes:
+  parley-box-data:
