@@ -114,17 +114,6 @@ final class SettingsModel {
         Task { do { try await api.setNotificationPrefs(["kinds": [kind: on]]) } catch { note = "Couldn't save the push setting." } }
     }
 
-    var quietHours: (enabled: Bool, start: String, end: String) {
-        let q = push["quiet_hours"] as? [String: Any] ?? [:]
-        return (q["enabled"] as? Bool ?? false, q["start"] as? String ?? "22:00", q["end"] as? String ?? "07:00")
-    }
-
-    func setQuietHours(enabled: Bool, start: String, end: String) {
-        let value: [String: Any] = ["enabled": enabled, "start": start, "end": end]
-        push["quiet_hours"] = value
-        Task { do { try await api.setNotificationPrefs(["quiet_hours": value]) } catch { note = "Couldn't save quiet hours." } }
-    }
-
     // MARK: Vocabulary
 
     func loadTerms() async {
@@ -326,7 +315,6 @@ private struct NotificationsSettings: View {
     @AppStorage(AdvancedSettings.key) private var advanced = false
     @State private var testResult: String?
     @State private var testing = false
-    @State private var chime = 0.85
     @State private var marking = false
     @State private var markResult: String?
 
@@ -357,13 +345,6 @@ private struct NotificationsSettings: View {
                         }
                     }
                 } header: { Text("Categories") } footer: { Text("Which events send a push. Shared with the web app.") }
-                quietHours
-                Section {
-                    VStack(alignment: .leading) {
-                        HStack { Text("Chime volume"); Spacer(); Text("\(Int(chime * 100))%").foregroundStyle(Theme.Colors.textSecondary).monospacedDigit() }
-                        Slider(value: $chime, in: 0...1, step: 0.05) { editing in if !editing { model.setPref("audioFeedbackVolume", chime) } }
-                    }
-                } footer: { Text("Loudness of Parley's audio cues in the web app.") }
                 Section {
                     Button(marking ? "Marking…" : "Mark all read") {
                         marking = true
@@ -381,7 +362,8 @@ private struct NotificationsSettings: View {
                 Section {
                     NavigationLink { PushDecisionsScreen(api: model.api) } label: { Text("Recent push decisions") }
                 } footer: { Text("Why the last pushes were sent or held back.") }
-                let filters = model.rows(category: "Notifications")
+                // Only what can be changed: read-only rows (the built-in filters) are not settings.
+                let filters = model.rows(category: "Notifications").filter { $0.readonly != true }
                 if !filters.isEmpty {
                     Section("Message filters") { ForEach(filters) { SettingRow(def: $0, save: model.save) } }
                 }
@@ -389,31 +371,9 @@ private struct NotificationsSettings: View {
         }
         .settingsListStyle()
         .navigationTitle("Notifications")
-        .onAppear { chime = model.number("audioFeedbackVolume", 0.85) }
+
     }
 
-    @ViewBuilder private var quietHours: some View {
-        let q = model.quietHours
-        Section {
-            Toggle("Quiet hours", isOn: Binding(get: { q.enabled }, set: { model.setQuietHours(enabled: $0, start: q.start, end: q.end) }))
-            if q.enabled {
-                DatePicker("From", selection: Binding(get: { Self.date(q.start) }, set: { model.setQuietHours(enabled: true, start: Self.hhmm($0), end: q.end) }),
-                           displayedComponents: .hourAndMinute)
-                DatePicker("Until", selection: Binding(get: { Self.date(q.end) }, set: { model.setQuietHours(enabled: true, start: q.start, end: Self.hhmm($0)) }),
-                           displayedComponents: .hourAndMinute)
-            }
-        } footer: { Text("Holds back pushes that aren't urgent during this window.") }
-    }
-
-    private static func date(_ hhmm: String) -> Date {
-        let parts = hhmm.split(separator: ":").compactMap { Int($0) }
-        return Calendar.current.date(bySettingHour: parts.first ?? 0, minute: parts.count > 1 ? parts[1] : 0, second: 0, of: Date()) ?? Date()
-    }
-
-    private static func hhmm(_ date: Date) -> String {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
-        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
-    }
 }
 
 private struct DisplaySettings: View {
@@ -587,7 +547,8 @@ private struct AgentSettings: View {
     let model: SettingsModel
     @AppStorage(AdvancedSettings.key) private var advanced = false
 
-    private var all: [SettingDef] { model.rows(category: "Agent") }
+    /// Settings only: read-only rows (status lines) are not shown (2026-12-18: a setting is editable or hidden).
+    private var all: [SettingDef] { model.rows(category: "Agent").filter { $0.readonly != true } }
     private var everyday: [SettingDef] { all.filter { $0.advanced != true } }
     private var groups: [(String, [SettingDef])] {
         let shown = advanced ? all : everyday
@@ -1098,8 +1059,12 @@ private struct SettingRow: View {
                 .onAppear { sliderValue = def.value.number ?? def.min ?? 0 }
                 .disabled(def.readonly == true)
             case "string-list":
-                Text(def.title)
-                Text(def.value.strings.isEmpty ? "None" : def.value.strings.joined(separator: ", ")).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                NavigationLink {
+                    StringListEditor(def: def, save: save)
+                } label: {
+                    LabeledContent(def.title, value: def.value.strings.isEmpty ? "None" : "\(def.value.strings.count)")
+                }
+                .disabled(def.readonly == true)
             default:
                 if def.readonly == true {
                     Text(def.title)
@@ -1280,4 +1245,45 @@ private struct CatalogAddScreen: View {
             busy = nil
         }
     }
+}
+
+/// A list setting (e.g. the message filters, the OpenRouter filter): add with the field, swipe to remove; every
+/// change is saved to the agent at once (2026-12-18: these showed as static text on the phone).
+private struct StringListEditor: View {
+    let def: SettingDef
+    let save: (SettingDef, JSONValue) -> Void
+    @State private var items: [String] = []
+    @State private var newItem = ""
+
+    var body: some View {
+        List {
+            Section {
+                HStack {
+                    TextField(def.placeholder ?? "Add", text: $newItem).autocorrectionDisabled().textInputAutocapitalization(.never).onSubmit(add)
+                    Button("Add", action: add).disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            } footer: {
+                if let description = def.description, !description.isEmpty { Text(description) }
+            }
+            if !items.isEmpty {
+                Section {
+                    ForEach(items, id: \.self) { Text($0).font(.system(.body, design: .monospaced)) }
+                        .onDelete { offsets in items.remove(atOffsets: offsets); commit() }
+                } footer: { Text("Swipe to remove.") }
+            }
+        }
+        .settingsListStyle()
+        .navigationTitle(def.title)
+        .onAppear { items = def.value.strings }
+    }
+
+    private func add() {
+        let item = newItem.trimmingCharacters(in: .whitespaces)
+        guard !item.isEmpty, !items.contains(item) else { return }
+        items.append(item)
+        newItem = ""
+        commit()
+    }
+
+    private func commit() { save(def, .list(items.map { .string($0) })) }
 }
