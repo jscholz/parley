@@ -1,8 +1,9 @@
 # Parley box: Hermes + Parley in one container.
 #
-#   cp docker/box.env.example docker/box.env   # add at least one model key
 #   docker compose -f docker/compose.yaml up -d --build
-#   open http://127.0.0.1:3001
+#   open http://127.0.0.1:3001          # first run asks for a model in the browser
+#
+# To pre-provision keys instead: cp docker/box.env.example docker/box.env
 #
 # Host networking (Linux): calls use WebRTC, which needs the container to see
 # the machine's real addresses. The app listens on 127.0.0.1 only; put it
@@ -17,8 +18,11 @@ services:
     container_name: parley-box
     restart: unless-stopped
     network_mode: host
+    # Optional: a blank box is set up in the browser. Use box.env only to hand
+    # someone a box that already has keys.
     env_file:
-      - box.env
+      - path: box.env
+        required: false
     volumes:
       - parley-box-data:/opt/data
 
