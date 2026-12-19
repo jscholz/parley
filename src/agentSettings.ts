@@ -19,6 +19,7 @@
  */
 
 import { icon } from './ui/icons.ts';
+import * as setupWizard from './setupWizard.ts';
 import * as backend from './backend.ts';
 import { settingRow, sliderReadout } from './settings/row.ts';
 
@@ -423,6 +424,10 @@ export async function load() {
   // placeholder + is the fallback for unknown categories).
   const agentHost = document.getElementById('settings-group-agent');
   if (!agentHost) return;
+  // "Model connection" (setupWizard.ts): present whenever the backend has a
+  // setup surface, independent of whether it also publishes settings rows.
+  void setupWizard.mountSettingsRow(agentHost);
+  setupWizard.watchSettingsRow(() => { void load(); });
   const adapter: any = await getAdapter();
   if (!adapter?.getSettingsSchema) {
     // Adapter doesn't implement the extension — leave placeholder +
