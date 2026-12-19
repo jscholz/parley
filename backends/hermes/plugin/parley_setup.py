@@ -64,9 +64,15 @@ _FLOW_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 # (what `hermes auth add <provider>` takes and what `model.provider` holds);
 # `validator` names a cheap public check in VALIDATORS.
 
+def _field(name: str, label: str, kind: str, required: bool, **extra: str) -> Dict[str, Any]:
+    """One form field; ``kind`` is the contract's field type (secret/text/url)."""
+    out: Dict[str, Any] = dict(name=name, label=label, type=kind, required=required)
+    out.update(extra)
+    return out
+
+
 def _key_field(placeholder: str, help_url: str) -> Dict[str, Any]:
-    return {"name": "api_key", "label": "API key", "type": "secret", "required": True,
-            "placeholder": placeholder, "help_url": help_url}
+    return _field("api_key", "API key", "secret", True, placeholder=placeholder, help_url=help_url)
 
 
 OPTIONS: List[Dict[str, Any]] = [
@@ -95,11 +101,9 @@ OPTIONS: List[Dict[str, Any]] = [
      "description": "Any OpenAI-compatible endpoint: llama.cpp, vLLM, LM Studio, Ollama.",
      "provider": "custom", "validator": "endpoint",
      "fields": [
-         {"name": "base_url", "label": "Server address", "type": "url", "required": True,
-          "placeholder": "http://192.168.1.20:8000/v1"},
-         {"name": "api_key", "label": "API key (if the server needs one)", "type": "secret", "required": False},
-         {"name": "model", "label": "Model", "type": "text", "required": False,
-          "placeholder": "leave empty to use the server's first model"},
+         _field("base_url", "Server address", "url", True, placeholder="http://192.168.1.20:8000/v1"),
+         _field("api_key", "API key (if the server needs one)", "secret", False),
+         _field("model", "Model", "text", False, placeholder="leave empty to use the server's first model"),
      ]},
 ]
 
