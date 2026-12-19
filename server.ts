@@ -34,7 +34,7 @@ import { handleParleySpeech } from './proxy/parley/speech.ts';
 import { installJsonCompression } from './proxy/compressJson.ts';
 import { resolveConfigPath } from './proxy/configPath.mjs';
 import * as parley from './proxy/parley/index.ts';
-import { initSetup, handleSetupStatus, handleSetupApply } from './proxy/parley/setup.ts';
+import { initSetup, handleSetupStatus, handleSetupApply, handleSetupConnect, handleSetupProbe, handleSetupFlow, handleSetupSpeech } from './proxy/parley/setup.ts';
 import {
   FRONTEND_SETTINGS,
   readAllFrontend,
@@ -1204,11 +1204,18 @@ const requestHandler: http.RequestListener = async (req, res) => {
   // on character class to match the IDB-minted UUIDs we expect.
   if (req.url) {
     // First-run setup wizard surface (see proxy/parley/setup.ts).
-    if (req.method === 'GET' && req.url === '/api/parley/setup/status') {
+    if (req.method === 'GET' && /^\/api\/parley\/setup\/status(?:\?.*)?$/.test(req.url)) {
       return handleSetupStatus(req, res);
     }
     if (req.method === 'POST' && req.url === '/api/parley/setup') {
       return handleSetupApply(req, res);
+    }
+    if (req.method === 'POST' && req.url === '/api/parley/setup/connect') return handleSetupConnect(req, res);
+    if (req.method === 'POST' && req.url === '/api/parley/setup/probe') return handleSetupProbe(req, res);
+    if (req.method === 'POST' && req.url === '/api/parley/setup/speech') return handleSetupSpeech(req, res);
+    const setupFlow = req.url.match(/^\/api\/parley\/setup\/flows\/([^/?]+)(\/cancel)?(?:\?.*)?$/);
+    if (setupFlow && ((req.method === 'GET' && !setupFlow[2]) || (req.method === 'POST' && setupFlow[2]))) {
+      return handleSetupFlow(req, res, decodeURIComponent(setupFlow[1]), !!setupFlow[2]);
     }
     if (req.method === 'POST' && req.url === '/api/parley/messages') {
       return parley.handleParleyMessage(req, res);
