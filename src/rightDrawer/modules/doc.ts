@@ -61,6 +61,9 @@ export type DocView = 'reader' | 'list';
 export interface DocModule extends RightDrawerModule {
   setView(v: DocView): void;
   getView(): DocView;
+  /** No document on the shelf: the panel shows its empty state, which is
+   *  neither a reader to step back from nor a list. */
+  isEmpty(): boolean;
 }
 
 export function createDocModule(opts: {
@@ -672,6 +675,7 @@ export function createDocModule(opts: {
     // host.select('doc') triggers the render that shows it.
     setView: (v: DocView) => { setViewState(v); },
     getView: () => view,
+    isEmpty: () => !currentDoc(),
     render,
     onClear: (ctx) => {
       // Only reachable from list view (the header action is hidden in the

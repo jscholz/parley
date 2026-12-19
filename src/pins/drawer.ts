@@ -48,8 +48,10 @@ let activePanel: 'pins' | 'activity' | 'doc' = 'pins';
  *  the dispatcher leaves the keystroke to the browser. */
 export function openAllDocs(): boolean {
   if (!drawerHost || !docModuleRef) return false;
+  // An empty shelf has no list to show (the panel pins its view to the
+  // empty state), so there the press is a plain toggle too.
   if (drawerHost.isOpen() && drawerHost.activeModuleId() === 'doc'
-      && docModuleRef.getView() === 'list') {
+      && (docModuleRef.getView() === 'list' || docModuleRef.isEmpty())) {
     drawerHost.close();
     return true;
   }
@@ -386,8 +388,13 @@ export function initPinDrawer(opts: {
   // through to the host's generic toggle.
   if (docModule) {
     document.getElementById('btn-doc-drawer-rail')?.addEventListener('click', (e) => {
+      // ONLY when there is a document to step back from. With an empty
+      // shelf the panel forces its view to 'reader' on every render (the
+      // empty state is not a list), so this branch used to win every click
+      // and the drawer could never be collapsed from this button — on a
+      // fresh install, the first thing a new user tries (field 2026-12-19).
       if (drawerHost?.isOpen() && drawerHost.activeModuleId() === 'doc'
-          && docModule.getView() === 'reader') {
+          && docModule.getView() === 'reader' && !docModule.isEmpty()) {
         e.preventDefault();
         e.stopImmediatePropagation();
         e.stopPropagation();
