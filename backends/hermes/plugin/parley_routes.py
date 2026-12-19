@@ -680,6 +680,12 @@ def register_routes(app: web.Application, ctx) -> None:
     except ImportError:
         from parley_route_health import register_health_routes  # type: ignore
     register_health_routes(app, ctx)
+    # Setup extension (first-run "connect a model" wizard) — see parley_setup.py.
+    try:
+        from .parley_setup import register_setup_routes
+    except ImportError:
+        from parley_setup import register_setup_routes  # type: ignore
+    register_setup_routes(app, ctx)
     app.router.add_post("/v1/user-settings", lambda r: handle_user_settings(ctx, r))
     # Inline artifact cards (2026-12-14): the proxy records every shown
     # document and meeting as a transcript row here.
