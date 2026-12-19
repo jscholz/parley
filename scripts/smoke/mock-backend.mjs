@@ -716,22 +716,118 @@ export async function installMockBackend(page) {
     await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
   });
 
-  // ── Setup wizard status: always "configured" ──
-  // Without this, running the suite against an UNCONFIGURED server
-  // (fresh worktree, no .env → stub echo agent) pops the first-run
-  // wizard overlay, which intercepts pointer events over the whole
-  // page and breaks every click-based smoke. Mocked smokes must not
-  // depend on the host's .env; no smoke exercises the wizard itself.
-  await page.route('**/api/parley/setup/status', async (route) => {
-    await route.fulfill({
-      status: 200, contentType: 'application/json',
-      body: JSON.stringify({
-        needsSetup: false,
-        upstream: { ok: true, kind: 'custom', llm: null },
-        ollama: { available: false, models: [] },
-        voice: { configured: true },
-      }),
-    });
+  // ── Setup surface (/api/parley/setup/*) ──
+  // Default: configured — needs_setup false, no options. Without that,
+  // running the suite against an UNCONFIGURED server (fresh worktree, no
+  // .env → stub echo agent) pops the first-run wizard, whose overlay
+  // intercepts pointer events over the whole page and breaks every
+  // click-based smoke. A scenario opts in with mock.setSetup({...}).
+  //
+  // The mock stands in for the agent: an api-key flow reports `verifying`
+  // and then settles on its own (a key containing "nocredit" fails the way
+  // OpenRouter's check does; any other key connects); a device-code flow
+  // hands out a code and waits until the scenario calls
+  // mock.settleSetupFlow().
+  const MOCK_SETUP_OPTIONS = [
+    { id: 'openrouter', group: 'key', label: 'OpenRouter', kind: 'api-key', description: 'One key, many models. The easiest way to start.',
+      default_model: 'anthropic/claude-sonnet-5.5', model_choices: ['anthropic/claude-sonnet-5.5', 'openai/gpt-6-astra', 'google/gemini-4-neon'],
+      fields: [{ name: 'api_key', label: 'API key', type: 'secret', required: true, placeholder: 'sk-or-…', help_url: 'https://openrouter.ai/keys' }] },
+    { id: 'openai', group: 'key', label: 'OpenAI', kind: 'api-key', description: 'An OpenAI platform key, billed per use.', default_model: 'gpt-6-astra',
+      fields: [{ name: 'api_key', label: 'API key', type: 'secret', required: true, placeholder: 'sk-…', help_url: 'https://platform.openai.com/api-keys' }] },
+    { id: 'anthropic', group: 'key', label: 'Anthropic', kind: 'api-key', description: 'An Anthropic API key, billed per use.', default_model: 'claude-sonnet-5',
+      fields: [{ name: 'api_key', label: 'API key', type: 'secret', required: true, placeholder: 'sk-ant-…', help_url: 'https://console.anthropic.com/settings/keys' }] },
+    { id: 'gemini', group: 'key', label: 'Google Gemini', kind: 'api-key', description: 'A Google AI Studio key.', default_model: 'gemini-3.8-flash',
+      fields: [{ name: 'api_key', label: 'API key', type: 'secret', required: true, placeholder: 'AIza…', help_url: 'https://aistudio.google.com/apikey' }] },
+    { id: 'chatgpt', group: 'subscription', label: 'ChatGPT', kind: 'device-code', description: 'Sign in with your ChatGPT plan. No key needed.',
+      default_model: 'gpt-6-astra', fields: [] },
+    { id: 'endpoint', group: 'self-hosted', label: 'Your own server', kind: 'endpoint', description: 'Any OpenAI-compatible endpoint: llama.cpp, vLLM, LM Studio, Ollama.',
+      fields: [
+        { name: 'base_url', label: 'Server address', type: 'url', required: true, placeholder: 'http://192.168.1.20:8000/v1' },
+        { name: 'api_key', label: 'API key (if the server needs one)', type: 'secret', required: false },
+        { name: 'model', label: 'Model', type: 'text', required: false, placeholder: "leave empty to use the server's first model" },
+      ] },
+  ];
+  const MOCK_PROVIDER = { openrouter: ['openrouter', 'OpenRouter'], openai: ['openai-api', 'OpenAI'], anthropic: ['anthropic', 'Anthropic'],
+    gemini: ['gemini', 'Google Gemini'], chatgpt: ['openai-codex', 'ChatGPT'], endpoint: ['custom', 'Your own server'] };
+  let setupDoc = { needs_setup: false, source: 'none', chat: null, options: [],
+    speech: { status: 'ready', provider: 'deepgram', provider_label: 'Deepgram', options: [], restart_required: false } };
+  const setupFlows = new Map();          // flow_id → flow
+  const setupLog = [];                   // every setup request: {route, option_id?, fields?, model?, detail?}
+  let setupVerifyMs = 600;
+  const setupConnected = (flow, model) => {
+    const [provider, label] = MOCK_PROVIDER[flow.option_id] || [flow.option_id, flow.option_id];
+    setupDoc.needs_setup = false;
+    setupDoc.chat = { status: 'ready', provider, provider_label: label, model };
+    Object.assign(flow, { status: 'done', message: `Connected: ${label} · ${model}`, updated_at: Date.now() / 1000 });
+  };
+  await page.route(/.*\/api\/parley\/setup(?:\/.*)?(?:\?.*)?$/, async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    const sub = url.pathname.replace(/^.*\/api\/parley\/setup/, '');
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    let body = {}; try { body = route.request().postDataJSON() || {}; } catch {}
+    if (method === 'GET' && sub === '/status') {
+      setupLog.push({ route: 'status', detail: url.searchParams.get('detail') === '1' });
+      return json({ ...setupDoc, needsSetup: setupDoc.needs_setup, restart_required: !!setupDoc.speech?.restart_required,
+        upstream: { ok: true, kind: 'custom', llm: null }, ollama: { detected: false, models: [] },
+        voice: { configured: setupDoc.speech?.status === 'ready' } });
+    }
+    if (method === 'POST' && sub === '/connect') {
+      const option = (setupDoc.options || []).find((o) => o.id === body.option_id);
+      // The log records which fields were sent, never their values.
+      setupLog.push({ route: 'connect', option_id: body.option_id, fields: Object.keys(body.values || {}), model: body.model || null });
+      if (!option) return json({ error: { message: 'unknown option' } }, 404);
+      const missing = option.fields.find((f) => f.required && !String(body.values?.[f.name] || '').trim());
+      if (missing) return json({ error: { message: `${missing.label} is required` } }, 400);
+      const now = Date.now() / 1000;
+      const flow = { flow_id: `setupflow-${String(setupFlows.size + 1).padStart(4, '0')}`, kind: option.kind, option_id: option.id,
+        status: 'starting', created_at: now, updated_at: now };
+      setupFlows.set(flow.flow_id, flow);
+      const model = body.model || body.values?.model || option.default_model || 'mock-model';
+      if (option.kind === 'device-code') {
+        Object.assign(flow, { status: 'waiting', message: 'Waiting for you to approve the sign-in…',
+          verification_url: 'https://auth.openai.com/codex/device', user_code: 'AFFT-6CGBM', expires_at: now + 900, model });
+      } else {
+        Object.assign(flow, { status: 'verifying', message: `Checking the key with ${option.label}…` });
+        const key = String(body.values?.api_key || '');
+        setTimeout(() => {
+          if (flow.status !== 'verifying') return;
+          if (key.includes('nocredit')) {
+            Object.assign(flow, { status: 'error', updated_at: Date.now() / 1000,
+              error: 'This OpenRouter key has no credit left. Add credit at openrouter.ai/settings/credits, then try again.' });
+          } else setupConnected(flow, model);
+        }, setupVerifyMs);
+      }
+      const { model: _m, ...view } = flow;
+      return json(view);
+    }
+    if (method === 'POST' && sub === '/probe') {
+      setupLog.push({ route: 'probe', option_id: body.option_id, fields: Object.keys(body.values || {}) });
+      return json({ ok: true, models: ['qwen4-35b-a3b', 'llama-3.3-70b'], detail: '' });
+    }
+    if (method === 'POST' && sub === '/speech') {
+      setupLog.push({ route: 'speech', option_id: body.option_id || 'deepgram', fields: Object.keys(body.values || {}) });
+      const key = String(body.values?.api_key || '').trim();
+      if (!key) return json({ error: { message: 'API key is required' } }, 400);
+      if (key.includes('invalid')) return json({ error: { message: 'Invalid credentials.' } }, 400);
+      setupDoc.speech = { ...setupDoc.speech, status: 'ready', provider: 'deepgram', provider_label: 'Deepgram', restart_required: true };
+      return json({ ok: true, speech: setupDoc.speech, restart_required: true, restart: { ran: false } });
+    }
+    const fm = sub.match(/^\/flows\/([^/]+)(\/cancel)?$/);
+    if (fm) {
+      const flow = setupFlows.get(decodeURIComponent(fm[1]));
+      if (fm[2] && method === 'POST') {
+        setupLog.push({ route: 'cancel', flow_id: fm[1] });
+        if (flow && !['done', 'error', 'cancelled'].includes(flow.status)) flow.status = 'cancelled';
+        return json({ ok: true, status: flow ? flow.status : 'expired' });
+      }
+      if (method === 'GET') {
+        if (!flow) return json({ error: { message: 'no such flow (expired?)' } }, 404);
+        const { model: _m, ...view } = flow;
+        return json(view);
+      }
+    }
+    return json({ error: { message: 'not found' } }, 404);
   });
 
   // ── Meeting capture (proxy capture.ts contract, minimal mock) ──
@@ -2492,6 +2588,40 @@ export async function installMockBackend(page) {
     /** Health checks served at /api/parley/health (null = 404). */
     /** Agent capabilities on /config (null = legacy upstream, PWA probes per feature). */
     setCapabilities(c) { capabilities = c; },
+    /** Setup surface. `setSetup({ needs_setup: true })` = a blank box with
+     *  the standard options; pass `chat` / `options` / `speech` to override.
+     *  `setSetup(null)` = an agent with no setup surface (the default). */
+    setSetup(doc) {
+      setupFlows.clear(); setupLog.length = 0;
+      if (doc === null) {
+        setupDoc = { needs_setup: false, source: 'none', chat: null, options: [],
+          speech: { status: 'ready', provider: 'deepgram', provider_label: 'Deepgram', options: [], restart_required: false } };
+        return;
+      }
+      const speechOptions = [{ id: 'deepgram', group: 'key', label: 'Deepgram', kind: 'api-key',
+        description: 'Dictation, calls, meeting transcripts and spoken replies. New accounts start with free credit.',
+        fields: [{ name: 'api_key', label: 'API key', type: 'secret', required: true, help_url: 'https://console.deepgram.com/' }] }];
+      const needs = doc.needs_setup === true;
+      setupDoc = {
+        needs_setup: needs, source: 'agent',
+        chat: doc.chat || (needs ? { status: 'missing' } : { status: 'ready', provider: 'openai-codex', provider_label: 'ChatGPT', model: 'gpt-6-astra' }),
+        options: doc.options || MOCK_SETUP_OPTIONS,
+        speech: { status: 'missing', options: speechOptions, restart_required: false, ...(doc.speech || {}) },
+      };
+    },
+    getSetup() { return JSON.parse(JSON.stringify(setupDoc)); },
+    /** Requests the PWA made to the setup surface (field NAMES only). */
+    getSetupLog() { return setupLog.slice(); },
+    getSetupFlows() { return [...setupFlows.values()].map(({ model, ...f }) => f); },
+    setSetupVerifyMs(ms) { setupVerifyMs = ms; },
+    /** Settle the newest waiting (device-code) flow, as the provider would. */
+    settleSetupFlow(status = 'done', extra = {}) {
+      const f = [...setupFlows.values()].reverse().find((x) => x.status === 'waiting');
+      if (!f) return null;
+      if (status === 'done') setupConnected(f, f.model || 'gpt-6-astra');
+      else Object.assign(f, { status, error: extra.error || 'Login failed: access was denied', updated_at: Date.now() / 1000 });
+      return f;
+    },
     setHealth(list) { health = list; lastHealthRun = null; },
     getLastHealthRun() { return lastHealthRun; },
     /** Addable integrations served at /api/parley/health/catalog (null = 404). */
