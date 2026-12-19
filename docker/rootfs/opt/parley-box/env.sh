@@ -11,6 +11,19 @@ done
 export PARLEY_PLATFORM_URL="${PARLEY_PLATFORM_URL:-http://127.0.0.1:8645}"
 export PARLEY_HOME="${PARLEY_HOME:-$HOME_DIR/parley}"
 export PARLEY_ENV_FILE="$PARLEY_HOME/parley.env"
+# Settings saved from the browser (a speech key from the setup wizard) live in
+# the proxy's env file. Load them for every Parley service; a value set on the
+# container itself wins.
+if [ -f "$PARLEY_ENV_FILE" ]; then
+    chmod 600 "$PARLEY_ENV_FILE" 2>/dev/null || true
+    while IFS= read -r line; do
+        case "$line" in
+            [A-Z]*=*) key="${line%%=*}"
+                case "$key" in *[!A-Z0-9_]*) continue ;; esac
+                eval "[ -n \"\${$key:-}\" ]" || export "$key=${line#*=}" ;;
+        esac
+    done < "$PARLEY_ENV_FILE"
+fi
 export HOST="${PARLEY_BOX_HOST:-127.0.0.1}"
 export PORT="${PARLEY_BOX_PORT:-3001}"
 export HOME="$HOME_DIR"

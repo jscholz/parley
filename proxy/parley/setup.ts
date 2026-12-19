@@ -102,7 +102,9 @@ export function upsertEnvFile(file: string, patch: Record<string, string | null>
     if (seen.has(key) || v === null || v === '') continue;
     out.push(`${key}=${v}`);
   }
-  fs.writeFileSync(file, out.join('\n') + '\n');
+  // Keys live here: owner-only, also when the file already existed wider.
+  fs.writeFileSync(file, out.join('\n') + '\n', { mode: 0o600 });
+  try { fs.chmodSync(file, 0o600); } catch { /* not ours to chmod */ }
 }
 
 /** Probe a local Ollama for installed models. Fast-fail: 800ms. */
