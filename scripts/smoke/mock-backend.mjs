@@ -749,29 +749,87 @@ export async function installMockBackend(page) {
   ];
   const MOCK_PROVIDER = { openrouter: ['openrouter', 'OpenRouter'], openai: ['openai-api', 'OpenAI'], anthropic: ['anthropic', 'Anthropic'],
     gemini: ['gemini', 'Google Gemini'], chatgpt: ['openai-codex', 'ChatGPT'], endpoint: ['custom', 'Your own server'] };
-  // Parley's speech part, per slot — the shape proxy/parley/setup.ts builds
-  // from its catalogue: Deepgram under speech to text AND text to speech
-  // (one key), live voice declared but not available.
-  const mockSpeech = (connected, restartRequired = false) => {
-    const dg = (description) => ({ id: 'deepgram', label: 'Deepgram', description, kind: 'api-key', available: true,
-      note: 'One Deepgram key covers both speech to text and text to speech.',
-      fields: [{ name: 'api_key', label: 'Deepgram API key', type: 'secret', required: true, help_url: 'https://console.deepgram.com/' }] });
-    const soon = (id, label, description) => ({ id, label, description, kind: 'api-key', fields: [], available: false, note: 'Coming soon' });
-    const on = connected ? { provider: 'deepgram', provider_label: 'Deepgram' } : {};
-    return { restart_required: restartRequired, slots: [
-      { id: 'stt', label: 'Speech to text', status: connected ? 'ready' : 'missing', ...on, options: [dg('Dictation, calls and meeting transcripts.')] },
-      { id: 'tts', label: 'Text to speech', status: connected ? 'ready' : 'missing', ...on, options: [dg('Spoken replies, with the Aura voices.')] },
-      { id: 'live', label: 'Live voice', status: 'unavailable', options: [
-        soon('local-duplex', 'On this machine (local duplex)', 'A speech-to-speech model running on your own hardware.'),
-        soon('gemini-live', 'Gemini Live', 'Google’s real-time voice model.'),
-        soon('openai-realtime', 'OpenAI Realtime', 'OpenAI’s real-time voice model.')] },
+  // Parley's speech part. The mock stands in for the AUDIO BRIDGE only: a
+  // catalogue shaped like audio-bridge/catalogue.py's (the same provider
+  // records), an environment it "booted" with, and the env file a save
+  // writes. The proxy's own code (speechCatalogue.ts) turns that into the
+  // status document and validates a save, so the wizard is exercised
+  // against the real translation, not a second copy of it.
+  const speechCat = await import('../../proxy/parley/speechCatalogue.ts');
+  const bridge = { running: {}, file: {}, down: false, autoRestart: false, fallbackPending: false };
+  const bridgeCatalogue = () => {
+    const e = bridge.running;
+    const key = (name, label, help_url, placeholder) => ({ name, label, type: 'secret', required: true, help_url, ...(placeholder ? { placeholder } : {}) });
+    const DG = key('DEEPGRAM_API_KEY', 'Deepgram API key', 'https://console.deepgram.com/');
+    const EL = key('ELEVENLABS_API_KEY', 'ElevenLabs API key', 'https://elevenlabs.io/app/settings/api-keys', 'sk_…');
+    const OA = key('PARLEY_OPENAI_SPEECH_KEY', 'OpenAI API key', 'https://platform.openai.com/api-keys', 'sk-…');
+    const opt = (id, label, description, field, capabilities, extra = {}) => ({ id, label, description, kind: 'api-key', fields: [field],
+      capabilities, available: true, configured: !!e[field.name], ...extra });
+    const full = ['batch', 'diarize', 'interim', 'keyterms', 'live'];
+    const keyOf = { deepgram: 'DEEPGRAM_API_KEY', deepgram_aura: 'DEEPGRAM_API_KEY', elevenlabs: 'ELEVENLABS_API_KEY', openai: 'PARLEY_OPENAI_SPEECH_KEY' };
+    const stt = e.PARLEY_AUDIO_STT_PROVIDER || 'deepgram';
+    const tts = e.PARLEY_AUDIO_TTS_PROVIDER || 'deepgram_aura';
+    return { slots: [
+      { id: 'stt', label: 'Speech to text', select_env: 'PARLEY_AUDIO_STT_PROVIDER', current: { provider: stt, configured: !!e[keyOf[stt]] }, options: [
+        opt('deepgram', 'Deepgram', 'Live and recorded transcription, with speaker labels for meetings.', DG, full),
+        opt('elevenlabs', 'ElevenLabs Scribe', 'Live and recorded transcription, with speaker labels for meetings.', EL, full),
+        opt('openai', 'OpenAI', 'Live and recorded transcription.', OA, ['batch', 'interim', 'keyterms', 'live'], { caveats: ['No speaker labels in meeting transcripts.'] }),
+      ] },
+      { id: 'tts', label: 'Text to speech', select_env: 'PARLEY_AUDIO_TTS_PROVIDER', current: { provider: tts, configured: !!e[keyOf[tts]] }, options: [
+        opt('deepgram_aura', 'Deepgram Aura', 'Streaming speech in Deepgram Aura voices.', DG, ['streaming']),
+        opt('elevenlabs', 'ElevenLabs', 'Streaming speech in ElevenLabs voices.', EL, ['streaming']),
+        opt('openai', 'OpenAI', 'Streaming speech in OpenAI voices.', OA, ['streaming'],
+          { note: 'OpenAI retires the models behind this route on 2027-01-06; after that it needs a compatible server (PARLEY_OPENAI_SPEECH_BASE_URL).' }),
+      ] },
+      { id: 'live', label: 'Live voice', select_env: null, usage: 'To use it, turn on Live voice in the call menu.',
+        current: e.PARLEY_LIVE_URL ? { provider: 'realtime', configured: true } : null, options: [
+          { id: 'realtime', label: 'Realtime-compatible server', kind: 'endpoint', available: true, configured: !!e.PARLEY_LIVE_URL,
+            description: "A speech-to-speech model that holds the call and hands work to your agent. Any server that speaks the OpenAI Realtime protocol: OpenAI's, or your own.",
+            capabilities: ['delegation', 'interruption', 'speech-to-speech', 'transcripts'],
+            fields: [
+              { name: 'PARLEY_LIVE_URL', label: 'Server URL', type: 'url', required: true, placeholder: 'ws://127.0.0.1:8000/v1/realtime' },
+              { name: 'PARLEY_LIVE_API_KEY', label: 'API key', type: 'secret', required: false },
+              { name: 'PARLEY_LIVE_MODEL', label: 'Model', type: 'text', required: false, placeholder: 'gpt-realtime' },
+              { name: 'PARLEY_LIVE_VOICE', label: 'Voice', type: 'text', required: false, placeholder: 'marin' },
+            ],
+            presets: [{ id: 'openai', label: 'OpenAI', values: { PARLEY_LIVE_URL: 'wss://api.openai.com/v1/realtime', PARLEY_LIVE_MODEL: 'gpt-realtime' },
+              requires: ['PARLEY_LIVE_API_KEY'], help_url: 'https://developers.openai.com/api/docs/guides/realtime-websockets' }] },
+          { id: 'gemini-live', label: 'Gemini Live', description: "Google's live speech model. It speaks a different protocol.", kind: 'endpoint',
+            fields: [], capabilities: [], available: false, configured: false, note: 'via a Realtime-compatible gateway' },
+        ] },
     ] };
   };
-  let setupDoc = { needs_setup: false, source: 'none', chat: null, options: [], speech: mockSpeech(true) };
+  const speechNow = () => {
+    if (bridge.down) {
+      const has = !!bridge.file.DEEPGRAM_API_KEY;
+      return { cat: speechCat.fallbackCatalogue(has), view: speechCat.buildSpeechStatus(speechCat.fallbackCatalogue(has), 'fallback', bridge.file, { fallbackRestartPending: bridge.fallbackPending }) };
+    }
+    const cat = bridgeCatalogue();
+    return { cat, view: speechCat.buildSpeechStatus(cat, 'bridge', bridge.file) };
+  };
+  /** Put the mock bridge in a state. `connected`: true = Deepgram for both
+   *  speech slots; or `{ stt, tts, live }` provider ids (live: true).
+   *  `restart_required`: saved but the bridge has not restarted.
+   *  `save_needs_restart: false`: a save restarts the bridge by itself.
+   *  `bridge_down`: the bridge does not answer (fallback). */
+  const setSpeech = (sp = {}) => {
+    const file = {};
+    const keyOf = { deepgram: 'DEEPGRAM_API_KEY', deepgram_aura: 'DEEPGRAM_API_KEY', elevenlabs: 'ELEVENLABS_API_KEY', openai: 'PARLEY_OPENAI_SPEECH_KEY' };
+    const c = sp.connected === true ? { stt: 'deepgram', tts: 'deepgram_aura' } : (sp.connected || {});
+    if (c.stt) { file.PARLEY_AUDIO_STT_PROVIDER = c.stt; file[keyOf[c.stt]] = 'saved-key'; }
+    if (c.tts) { file.PARLEY_AUDIO_TTS_PROVIDER = c.tts; file[keyOf[c.tts]] = 'saved-key'; }
+    if (c.live) file.PARLEY_LIVE_URL = 'ws://127.0.0.1:8000/v1/realtime';
+    bridge.file = file;
+    bridge.running = sp.restart_required === true ? {} : { ...file };
+    bridge.autoRestart = sp.save_needs_restart === false;
+    bridge.down = sp.bridge_down === true;
+    bridge.fallbackPending = false;
+  };
+  setSpeech({ connected: true });
+  let setupDoc = { needs_setup: false, source: 'none', chat: null, options: [] };
   const setupFlows = new Map();          // flow_id → flow
   const setupLog = [];                   // every setup request: {route, option_id?, fields?, model?, detail?}
   let setupVerifyMs = 600;
-  let speechRestartRequired = true;      // what a saved speech key reports (no restart command configured)
   const setupConnected = (flow, model) => {
     const [provider, label] = MOCK_PROVIDER[flow.option_id] || [flow.option_id, flow.option_id];
     setupDoc.needs_setup = false;
@@ -786,9 +844,10 @@ export async function installMockBackend(page) {
     let body = {}; try { body = route.request().postDataJSON() || {}; } catch {}
     if (method === 'GET' && sub === '/status') {
       setupLog.push({ route: 'status', detail: url.searchParams.get('detail') === '1' });
-      return json({ ...setupDoc, needsSetup: setupDoc.needs_setup, restart_required: !!setupDoc.speech?.restart_required,
+      const speech = speechNow().view;
+      return json({ ...setupDoc, speech, needsSetup: setupDoc.needs_setup, restart_required: speech.restart_required,
         upstream: { ok: true, kind: 'custom', llm: null }, ollama: { detected: false, models: [] },
-        voice: { configured: setupDoc.speech.slots[0].status === 'ready' } });
+        voice: { configured: speech.slots[0].status !== 'missing' } });
     }
     if (method === 'POST' && sub === '/connect') {
       const option = (setupDoc.options || []).find((o) => o.id === body.option_id);
@@ -824,15 +883,23 @@ export async function installMockBackend(page) {
       return json({ ok: true, models: ['qwen4-35b-a3b', 'llama-3.3-70b'], detail: '' });
     }
     if (method === 'POST' && sub === '/speech') {
-      setupLog.push({ route: 'speech', option_id: body.option_id || 'deepgram', fields: Object.keys(body.values || {}) });
-      const option = setupDoc.speech.slots.flatMap((sl) => sl.options).find((o) => o.id === (body.option_id || 'deepgram'));
-      if (!option) return json({ error: { message: 'unknown speech option' } }, 404);
-      if (!option.available) return json({ error: { message: `${option.label} is not available yet.` } }, 400);
-      const key = String(body.values?.api_key || '').trim();
-      if (!key) return json({ error: { message: 'API key is required' } }, 400);
-      if (key.includes('invalid')) return json({ error: { message: 'Invalid credentials.' } }, 400);
-      setupDoc.speech = mockSpeech(true, speechRestartRequired);
-      return json({ ok: true, speech: setupDoc.speech, connected: ['stt', 'tts'], restart_required: speechRestartRequired, restart: { ran: !speechRestartRequired, ok: true } });
+      // The log records which slot/option and which fields, never a value.
+      setupLog.push({ route: 'speech', slot: body.slot || null, option_id: body.option_id || null, fields: Object.keys(body.values || {}).filter((k) => String(body.values[k] || '').trim()) });
+      const plan = speechCat.planSave(speechNow().cat, body, bridge.file);
+      if ('status' in plan) return json({ error: { message: plan.message } }, plan.status);
+      // The provider's own refusal, the way Deepgram words it.
+      if (Object.values(plan.secrets).some((v) => v.includes('invalid'))) return json({ error: { message: 'Invalid credentials.' } }, 400);
+      for (const [k, v] of Object.entries(plan.patch)) { if (v === null) delete bridge.file[k]; else bridge.file[k] = v; }
+      if (bridge.down) bridge.fallbackPending = true;
+      if (bridge.autoRestart) bridge.running = { ...bridge.file };
+      const speech = speechNow().view;
+      const state = speech.slots.find((sl) => sl.id === plan.slot.id)?.options.find((o) => o.id === plan.option.id)?.state;
+      const secretsGiven = Object.keys(plan.secrets);
+      // Deepgram and OpenAI keys can be checked for free; ElevenLabs and an own server cannot.
+      const verified = secretsGiven.length === 0 ? undefined : secretsGiven.every((k) => k === 'DEEPGRAM_API_KEY' || k === 'PARLEY_OPENAI_SPEECH_KEY');
+      return json({ ok: true, speech, slot: plan.slot.id, option_id: plan.option.id, state: state === 'current' ? 'connected' : 'saved',
+        restart_required: speech.restart_required, restart: bridge.autoRestart ? { ran: true, ok: true } : { ran: false },
+        ...(verified === undefined ? {} : { verified }) });
     }
     const fm = sub.match(/^\/flows\/([^/]+)(\/cancel)?$/);
     if (fm) {
@@ -2610,27 +2677,32 @@ export async function installMockBackend(page) {
     /** Agent capabilities on /config (null = legacy upstream, PWA probes per feature). */
     setCapabilities(c) { capabilities = c; },
     /** Setup surface. `setSetup({ needs_setup: true })` = a blank box with
-     *  the standard options and no speech key; pass `chat` / `options` to
-     *  override, `speech: { connected, restart_required, save_needs_restart }`
-     *  for the speech side.
-     *  `setSetup(null)` = an agent with no setup surface (the default). */
+     *  the standard options and no speech provider; pass `chat` / `options`
+     *  to override, and `speech: {…}` for the audio bridge's state (see
+     *  setSpeech above: connected, restart_required, save_needs_restart,
+     *  bridge_down). `setSetup(null)` = an agent with no setup surface and
+     *  Deepgram connected (the default). */
     setSetup(doc) {
       setupFlows.clear(); setupLog.length = 0;
       if (doc === null) {
-        setupDoc = { needs_setup: false, source: 'none', chat: null, options: [], speech: mockSpeech(true) };
+        setupDoc = { needs_setup: false, source: 'none', chat: null, options: [] };
+        setSpeech({ connected: true });
         return;
       }
       const needs = doc.needs_setup === true;
-      const sp = doc.speech || {};
-      speechRestartRequired = sp.save_needs_restart !== false;
+      setSpeech(doc.speech || {});
       setupDoc = {
         needs_setup: needs, source: 'agent',
         chat: doc.chat || (needs ? { status: 'missing' } : { status: 'ready', provider: 'openai-codex', provider_label: 'ChatGPT', model: 'gpt-6-astra' }),
         options: doc.options || MOCK_SETUP_OPTIONS,
-        speech: mockSpeech(sp.connected === true, sp.restart_required === true),
       };
     },
-    getSetup() { return JSON.parse(JSON.stringify(setupDoc)); },
+    /** The audio bridge restarts: it now runs what the env file says. */
+    restartAudio() { bridge.running = { ...bridge.file }; bridge.fallbackPending = false; },
+    /** Names (never values) of what a speech save wrote. */
+    getSpeechEnvNames() { return Object.keys(bridge.file).sort(); },
+    getSpeechEnv(name) { return /KEY/.test(name) ? (bridge.file[name] ? '(set)' : undefined) : bridge.file[name]; },
+    getSetup() { return JSON.parse(JSON.stringify({ ...setupDoc, speech: speechNow().view })); },
     /** Requests the PWA made to the setup surface (field NAMES only). */
     getSetupLog() { return setupLog.slice(); },
     getSetupFlows() { return [...setupFlows.values()].map(({ model, ...f }) => f); },

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { collectValues, countdown, flowSettled, groupOptions, isIos, notificationState, slotNames, slotSummary, speechConnected, speechGroups, speechSummary, statusNeedsSetup } from './setupModel.ts';
+import { collectValues, countdown, flowSettled, groupOptions, isIos, notificationState, requiredFields, slotSummary, speechConnected, speechGroups, speechSummary, statusNeedsSetup } from './setupModel.ts';
 import type { NotificationEnv, SetupOption, SpeechStatus } from './setupModel.ts';
 
 const opt = (id: string, group: string, extra: Partial<SetupOption> = {}): SetupOption =>
@@ -81,34 +81,51 @@ test('collectValues trims, drops empties and names the first missing required fi
   assert.equal(collectValues(o, { base_url: '  ' }).missing?.name, 'base_url');
 });
 
-const speech = (connected: boolean): SpeechStatus => {
-  const dg = opt('deepgram', '', { available: true, note: 'One key covers both.', fields: [{ name: 'api_key', label: 'Deepgram API key', type: 'secret', required: true }] });
-  const on = connected ? { status: 'ready' as const, provider: 'deepgram', provider_label: 'Deepgram' } : { status: 'missing' as const };
-  return { restart_required: false, slots: [
-    { id: 'stt', label: 'Speech to text', ...on, options: [dg] },
-    { id: 'tts', label: 'Text to speech', ...on, options: [dg] },
-    { id: 'live', label: 'Live voice', status: 'unavailable', options: [opt('gemini-live', '', { available: false, note: 'Coming soon' })] },
-  ] };
-};
+const dgKey = { name: 'api_key', label: 'Deepgram API key', type: 'secret' as const, required: true };
+const speech = (stt: 'ready' | 'pending' | 'missing', tts: 'ready' | 'missing' = 'missing', live: 'ready' | 'missing' = 'missing'): SpeechStatus => ({
+  source: 'bridge', restart_required: stt === 'pending', slots: [
+    { id: 'stt', label: 'Speech to text', status: stt, ...(stt === 'ready' ? { provider: 'deepgram', provider_label: 'Deepgram' } : {}),
+      ...(stt === 'pending' ? { pending: { provider: 'deepgram', provider_label: 'Deepgram' } } : {}),
+      options: [opt('deepgram', '', { state: stt === 'ready' ? 'current' : stt === 'pending' ? 'pending' : null, fields: [dgKey] }), opt('openai', '', { caveats: ['No speaker labels in meeting transcripts.'] })] },
+    { id: 'tts', label: 'Text to speech', status: tts, ...(tts === 'ready' ? { provider: 'elevenlabs', provider_label: 'ElevenLabs' } : {}),
+      options: [opt('elevenlabs', '', { state: tts === 'ready' ? 'current' : null, key_saved: false })] },
+    { id: 'live', label: 'Live voice', status: live, usage: 'To use it, turn on Live voice in the call menu.',
+      ...(live === 'ready' ? { provider: 'realtime', provider_label: 'Realtime-compatible server' } : {}),
+      options: [opt('realtime', '', { kind: 'endpoint' }), opt('gemini-live', '', { available: false, note: 'via a Realtime-compatible gateway' })] },
+  ],
+});
 
-test('speech slots become picker groups in the server order, with what is connected', () => {
-  assert.deepEqual(speechGroups(speech(false)).map((g) => [g.id, g.title, g.options.map((o) => o.id), g.connected]), [
-    ['stt', 'Speech to text', ['deepgram'], undefined],
-    ['tts', 'Text to speech', ['deepgram'], undefined],
-    ['live', 'Live voice', ['gemini-live'], undefined],
+test('speech slots become picker groups in the server order; usage shows once the slot is on', () => {
+  assert.deepEqual(speechGroups(speech('missing')).map((g) => [g.id, g.title, g.options.map((o) => o.id), g.usage]), [
+    ['stt', 'Speech to text', ['deepgram', 'openai'], undefined],
+    ['tts', 'Text to speech', ['elevenlabs'], undefined],
+    ['live', 'Live voice', ['realtime', 'gemini-live'], undefined],
   ]);
-  assert.deepEqual(speechGroups(speech(true)).map((g) => g.connected), ['deepgram', 'deepgram', undefined]);
+  assert.equal(speechGroups(speech('ready', 'ready', 'ready'))[2].usage, 'To use it, turn on Live voice in the call menu.');
   assert.deepEqual(speechGroups(null), []);
   assert.deepEqual(speechGroups({ slots: 'nope' } as any), []);
 });
 
-test('speech summary names each connected slot; nothing connected is empty', () => {
-  assert.equal(speechSummary(speech(true)), 'Speech to text: Deepgram · Text to speech: Deepgram');
-  assert.equal(speechSummary(speech(false)), '');
-  assert.equal(speechConnected(speech(true)), true);
-  assert.equal(speechConnected(speech(false)), false);
+test('speech summary is truthful per slot: its own provider, saved-not-running, or off', () => {
+  assert.equal(speechSummary(speech('ready', 'ready', 'ready')), 'Speech to text: Deepgram · Text to speech: ElevenLabs · Live voice: Realtime-compatible server');
+  assert.equal(speechSummary(speech('ready')), 'Speech to text: Deepgram · Text to speech: off · Live voice: off');
+  assert.equal(speechSummary(speech('pending', 'ready')), 'Speech to text: Deepgram (after restart) · Text to speech: ElevenLabs · Live voice: off');
+  assert.equal(speechSummary(speech('missing')), '');
+  assert.equal(speechConnected(speech('pending')), true);
+  assert.equal(speechConnected(speech('missing', 'missing', 'ready')), true);
+  assert.equal(speechConnected(speech('missing')), false);
   assert.equal(speechConnected(undefined), false);
-  assert.equal(slotNames(speech(true), ['stt', 'tts']), 'speech to text and text to speech');
-  assert.equal(slotNames(speech(true), ['tts']), 'text to speech');
-  assert.equal(slotNames(speech(true), []), '');
+});
+
+test('a preset can make an optional field required', () => {
+  const o = opt('realtime', '', { kind: 'endpoint', fields: [
+    { name: 'url', label: 'Server URL', type: 'url', required: true },
+    { name: 'api_key', label: 'API key', type: 'secret', required: false },
+    { name: 'model', label: 'Model', type: 'text', required: false },
+  ] });
+  assert.deepEqual([...requiredFields(o, null)], ['url']);
+  const preset = { id: 'openai', label: 'OpenAI', values: { url: 'wss://api.openai.com/v1/realtime' }, requires: ['api_key', 'not-a-field'] };
+  assert.deepEqual([...requiredFields(o, preset)], ['url', 'api_key']);
+  assert.equal(collectValues(o, { url: 'wss://x/y' }, requiredFields(o, preset)).missing?.name, 'api_key');
+  assert.equal(collectValues(o, { url: 'wss://x/y' }, requiredFields(o, null)).missing, null);
 });

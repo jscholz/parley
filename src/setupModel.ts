@@ -27,6 +27,25 @@ export interface SetupOption {
   available?: boolean;
   /** One quiet line: what the option covers, or why it is unavailable. */
   note?: string;
+  /** What the option cannot do, in the server's words. */
+  caveats?: string[];
+  capabilities?: string[];
+  /** Speech: `current` = the audio service runs it now; `pending` = saved,
+   *  starts at the next restart; null/absent = not this slot's choice. */
+  state?: 'current' | 'pending' | null;
+  /** Speech: its key is already saved, so it can be chosen with no typing. */
+  key_saved?: boolean;
+  /** Ready-made values for a form (e.g. a hosted server's address). */
+  presets?: SetupPreset[];
+}
+
+export interface SetupPreset {
+  id: string;
+  label: string;
+  values: Record<string, string>;
+  /** Field names that become required with this preset. */
+  requires?: string[];
+  help_url?: string;
 }
 
 /** One kind of speech service (speech to text, text to speech, live voice)
@@ -34,13 +53,20 @@ export interface SetupOption {
 export interface SpeechSlot {
   id: string;
   label: string;
-  status: 'ready' | 'missing' | 'unavailable';
+  status: 'ready' | 'pending' | 'missing' | 'unavailable';
   provider?: string;
   provider_label?: string;
+  /** Saved, but the audio service has not restarted into it yet. */
+  pending?: { provider: string; provider_label?: string };
+  /** One line on how to use the slot once it is on. */
+  usage?: string;
   options: SetupOption[];
 }
 
 export interface SpeechStatus {
+  /** `fallback`: the audio service did not answer; a built-in minimum is shown. */
+  source?: 'bridge' | 'fallback';
+  detail?: string;
   slots: SpeechSlot[];
   restart_required?: boolean;
 }
@@ -95,8 +121,8 @@ export interface OptionGroup {
   id: string;
   title: string;
   options: SetupOption[];
-  /** Option id currently serving this group, when the group is a slot. */
-  connected?: string;
+  /** Shown under the title once the group's slot is on. */
+  usage?: string;
 }
 
 /** Options grouped for the picker. Known groups come first in a fixed
@@ -158,13 +184,15 @@ export function isIos(ua: string, platform: string, maxTouchPoints: number): boo
 
 /** Values to send for an option: trimmed, empty ones dropped. Returns the
  *  first required field left empty, so the form can point at it. */
-export function collectValues(option: SetupOption, raw: Record<string, string>): { values: Record<string, string>; missing: SetupField | null } {
+export function collectValues(
+  option: SetupOption, raw: Record<string, string>, required?: Set<string>,
+): { values: Record<string, string>; missing: SetupField | null } {
   const values: Record<string, string> = {};
   let missing: SetupField | null = null;
   for (const f of option.fields) {
     const v = (raw[f.name] ?? '').trim();
     if (v) values[f.name] = v;
-    else if (f.required && !missing) missing = f;
+    else if ((required ? required.has(f.name) : f.required) && !missing) missing = f;
   }
   return { values, missing };
 }
@@ -178,24 +206,32 @@ export function speechGroups(speech: SpeechStatus | null | undefined): OptionGro
   return speechSlots(speech).map((sl) => ({
     id: sl.id, title: sl.label || sl.id,
     options: sl.options.filter((o) => o && typeof o.id === 'string' && Array.isArray(o.fields)),
-    ...(sl.status === 'ready' && sl.provider ? { connected: sl.provider } : {}),
+    ...(sl.usage && (sl.status === 'ready' || sl.status === 'pending') ? { usage: sl.usage } : {}),
   }));
 }
 
-/** True when at least one speech slot has a provider. */
+/** True when at least one speech slot has a provider (running or saved). */
 export function speechConnected(speech: SpeechStatus | null | undefined): boolean {
-  return speechSlots(speech).some((sl) => sl.status === 'ready');
+  return speechSlots(speech).some((sl) => sl.status === 'ready' || sl.status === 'pending');
 }
 
-/** "Speech to text: Deepgram · Text to speech: Deepgram"; '' when nothing is connected. */
+/** One phrase per slot, each truthful about its own provider:
+ *  "Speech to text: Deepgram · Text to speech: ElevenLabs · Live voice: off".
+ *  '' when nothing at all is connected. */
 export function speechSummary(speech: SpeechStatus | null | undefined): string {
-  return speechSlots(speech).filter((sl) => sl.status === 'ready')
-    .map((sl) => `${sl.label}: ${sl.provider_label || sl.provider || 'on'}`).join(' · ');
+  const slots = speechSlots(speech);
+  if (!slots.some((sl) => sl.status === 'ready' || sl.status === 'pending')) return '';
+  return slots.map((sl) => {
+    const what = sl.status === 'pending' ? `${sl.pending?.provider_label || sl.pending?.provider || 'saved'} (after restart)`
+      : sl.status === 'ready' ? (sl.provider_label || sl.provider || 'on')
+      : 'off';
+    return `${sl.label}: ${what}`;
+  }).join(' · ');
 }
 
-/** "speech to text and text to speech" for the given slot ids. */
-export function slotNames(speech: SpeechStatus | null | undefined, ids: string[]): string {
-  const names = speechSlots(speech).filter((sl) => ids.includes(sl.id)).map((sl) => (sl.label || sl.id).toLowerCase());
-  if (names.length <= 1) return names.join('');
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+/** Field names an option needs filled in, given the preset in use. */
+export function requiredFields(option: SetupOption, preset: SetupPreset | null): Set<string> {
+  const out = new Set(option.fields.filter((f) => f.required).map((f) => f.name));
+  for (const name of preset?.requires || []) if (option.fields.some((f) => f.name === name)) out.add(name);
+  return out;
 }

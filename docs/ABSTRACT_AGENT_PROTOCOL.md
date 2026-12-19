@@ -1029,16 +1029,40 @@ truncated) and never placed in a URL.
 
 `GET /api/parley/setup/status[?detail=1]` returns one merged document:
 the agent's `needs_setup`, `chat` and `options` (`source: "agent"`), plus
-Parley's own speech part: `speech: { slots: [ { id: "stt"|"tts"|"live", label,
-status: "ready"|"missing"|"unavailable", provider?, provider_label?,
-options: [ { id, label, description, kind: "api-key", fields, available, note? } ] } ],
-restart_required }`. The catalogue is one table in `proxy/parley/setup.ts`
-that mirrors `audio-bridge/providers/`; an option with `available: false`
-is shown as not available yet and takes no key.
+Parley's own speech part, built from the audio bridge's provider catalogue
+(`GET /v1/providers`, `audio-bridge/catalogue.py`) by
+`proxy/parley/speechCatalogue.ts`:
+
+```
+speech: {
+  source: "bridge" | "fallback", detail?,
+  slots: [ { id: "stt"|"tts"|"live", label,
+             status: "ready"|"pending"|"missing"|"unavailable",
+             provider?, provider_label?,            // what the audio service runs now
+             pending?: { provider, provider_label }, // saved; starts at its next restart
+             usage?,
+             options: [ { id, label, description, kind: "api-key"|"endpoint",
+                          fields, available, capabilities, configured,
+                          state: "current"|"pending"|null, key_saved,
+                          note?, caveats?, presets? } ] } ],
+  restart_required }
+```
+
+Environment variable names never leave the server: in the bridge's
+catalogue a field's `name` is the variable it fills and a slot has a
+`select_env`; the browser gets neutral field names (`api_key`, `url`,
+`model`, …) and the proxy maps them back. `source: "fallback"` means the
+bridge did not answer and a built-in Deepgram entry is shown instead.
 `POST /api/parley/setup/connect`, `/probe`, `GET /flows/{id}` and
-`POST /flows/{id}/cancel` are pass-throughs. `POST /api/parley/setup/speech`
-stores a speech key (never forwarded to the agent) and answers with the
-new `speech` part plus `connected`, the slot ids that key now serves. With an upstream that
+`POST /flows/{id}/cancel` are pass-throughs.
+`POST /api/parley/setup/speech` `{ slot, option_id, values }` chooses a
+provider for one slot (never forwarded to the agent): validated against
+the catalogue, the values and the slot's selector are written to the env
+file the bridge loads at boot (0600), `PARLEY_AUDIO_RESTART_CMD` is run
+when set, and the answer carries the new `speech` part plus
+`state: "connected"|"saved"`, `restart_required`, `restart`, and
+`verified` (false when the provider has no free key check). Empty
+`values` re-uses a key that is already saved. With an upstream that
 has no `/v1/setup`, the in-tree stub trial keeps its own options
 (`source: "stub"`) and everything else reports `needs_setup: false`.
 

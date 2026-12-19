@@ -35,7 +35,7 @@ export default async function run({ page, log }) {
   await page.click(`${CARD} [data-role="continue"]`);
   await onStep(page, 'done', 'done');
   const summary = await page.$$eval(`${CARD} .setup-summary-row`, (rows) => rows.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
-  assert(summary.join('|') === 'Model OpenAI · gpt-6-astra|Voice Speech to text: Deepgram · Text to speech: Deepgram|Notifications Off', `summary: ${summary.join('|')}`);
+  assert(summary.join('|') === 'Model OpenAI · gpt-6-astra|Voice Speech to text: Deepgram · Text to speech: Deepgram Aura · Live voice: off|Notifications Off', `summary: ${summary.join('|')}`);
   await page.click(`${CARD} [data-role="finish"]`);
   await wizardClosed(page);
   log('finishes without notifications ✓');
