@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from urllib.parse import urlparse
 import time
 import urllib.error
 import urllib.request
@@ -447,6 +448,17 @@ def _model_block(cfg: Dict[str, Any]) -> Tuple[str, str, str]:
     return "", (raw.strip() if isinstance(raw, str) else ""), ""
 
 
+_HOSTED_PROVIDER_HOSTS = (
+    "openrouter.ai", "api.openai.com", "chatgpt.com", "api.anthropic.com",
+    "generativelanguage.googleapis.com",
+)
+
+
+def _is_hosted_provider_url(base_url: str) -> bool:
+    host = (urlparse(base_url).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in _HOSTED_PROVIDER_HOSTS)
+
+
 def chat_status(detail: bool = False) -> Tuple[Dict[str, Any], bool]:
     """(chat slot, needs_setup). ``detail`` also asks the CLI whether a
     present credential is unusable (out of credit, rate-limited); without it
@@ -464,8 +476,11 @@ def chat_status(detail: bool = False) -> Tuple[Dict[str, Any], bool]:
         chat["provider_label"] = provider_label(provider)
     if model:
         chat["model"] = model
-    # A self-hosted endpoint has no credential we can judge.
-    if base_url or provider.startswith("custom"):
+    # A self-hosted endpoint has no credential we can judge. A base_url that
+    # points at a hosted provider is not one: a fresh Hermes config ships
+    # `provider: auto` + OpenRouter's URL with no key at all, and that blank
+    # install is exactly the case the wizard exists for.
+    if provider.startswith("custom") or (base_url and not _is_hosted_provider_url(base_url)):
         return chat, False
     named = bool(provider) and provider != "auto"
     known = deps.credentialed(provider) if named else None

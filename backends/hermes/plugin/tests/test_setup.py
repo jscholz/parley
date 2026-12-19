@@ -160,6 +160,23 @@ def test_blank_box_needs_setup_and_lists_grouped_options(env):
     assert all("provider" not in o and "validator" not in o for o in doc["options"])
 
 
+def test_fresh_hermes_config_with_a_hosted_url_and_no_key_needs_setup(env):
+    """What a blank Hermes 1.0.6 actually ships (seen on the box 2026-12-19):
+    provider auto, a default model, OpenRouter's URL, no credential anywhere.
+    The base_url must not be mistaken for a self-hosted endpoint."""
+    env.config = {"model": {"provider": "auto", "default": "anthropic/claude-opus-4.6",
+                            "base_url": "https://openrouter.ai/api/v1"}}
+    env.cli.auth_list = (0, "")
+    doc = ps.setup_document()
+    assert doc["needs_setup"] is True and doc["chat"]["status"] == "missing"
+
+
+def test_remote_self_hosted_url_is_ready_without_a_credential(env):
+    env.config = {"model": {"provider": "auto", "default": "qwen", "base_url": "https://llm.example.internal/v1"}}
+    env.cli.auth_list = (0, "")
+    assert ps.setup_document()["needs_setup"] is False
+
+
 def test_working_oauth_model_never_needs_setup_and_spawns_nothing(env):
     """The reference install: openai-codex with an OAuth credential."""
     env.config = {"model": {"provider": "openai-codex", "default": "gpt-6-astra"}}
