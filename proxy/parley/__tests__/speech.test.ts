@@ -128,3 +128,16 @@ test('speech cache is trimmed oldest first', async () => {
   await trimSpeechCache(dir, 250);
   assert.deepEqual((await fs.readdir(dir)).sort(), ['mid.mp3', 'new.mp3']);
 });
+
+test('speech: without a Deepgram key the route says read-aloud is unavailable (501) and calls nobody', async () => {
+  const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'speech-'));
+  const calls: string[] = [];
+  const res = new FakeRes();
+  await handleParleySpeech({ url: '/api/parley/speech/parley:a/msg_1', method: 'GET', headers: {} }, res, 'parley:a', 'msg_1',
+    { deepgramKey: '', defaultVoice: 'aura-2-thalia-en', upstream, fetchImpl: deepgram(calls), cacheDir });
+  assert.equal(res.status, 501);
+  const body = JSON.parse(res.body.toString());
+  assert.equal(body.error, 'read_aloud_unavailable');
+  assert.match(body.message, /needs a Deepgram key for now/);
+  assert.deepEqual(calls, []);
+});

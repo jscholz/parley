@@ -17,9 +17,16 @@ renders; it holds names of environment variables and never a value.
             "capabilities": ["..."],
             "available": true|false,
             "configured": true|false,
-            "note"?: "...", "presets"?: [...]
+            "note"?: "...", "caveats"?: ["..."], "presets"?: [...]
         } ]
+        "usage"?: "..."
     } ] }
+
+``caveats`` are plain sentences derived from the capabilities an option
+does NOT declare (a transcriber without ``diarize``: "No speaker labels in
+meeting transcripts."). They are written here, once, so every setup screen
+says the same thing and none has to interpret capability names. ``usage``
+is one line on how to use a slot once it is configured.
 
 A field's ``name`` is the environment variable it fills. To select an
 option, set the slot's ``select_env`` to the option's ``id`` (the live
@@ -33,9 +40,26 @@ import os
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from config import ProviderSpec, VoiceConfig
-from providers.base import ProviderInfo
+from providers.base import STT_BATCH, STT_DIARIZE, STT_LIVE, ProviderInfo
 from providers.stt import list_stt_provider_info
 from providers.tts import list_tts_provider_info
+
+# What a speech-to-text option cannot do, said the way a user would notice
+# it. Keyed by the capability that is missing.
+_STT_CAVEATS = (
+    (STT_LIVE, "Not for calls or dictation: it only transcribes finished recordings."),
+    (STT_BATCH, "Cannot transcribe recordings (meetings, voice memos)."),
+    (STT_DIARIZE, "No speaker labels in meeting transcripts."),
+)
+
+LIVE_USAGE = "To use it, turn on Live voice in the call menu."
+
+
+def stt_caveats(capabilities) -> List[str]:
+    """The sentences for a speech-to-text option's missing capabilities."""
+    caps = set(capabilities or ())
+    return [text for cap, text in _STT_CAVEATS if cap not in caps]
+
 
 # The live-voice slot is filled by live_voice.py when it is imported.
 _LIVE_OPTIONS: List[ProviderInfo] = []
@@ -69,15 +93,24 @@ def build_catalogue(
     stt = list_stt_provider_info()
     tts = list_tts_provider_info()
 
-    def _options(infos: List[ProviderInfo]) -> List[Dict[str, Any]]:
-        return [i.to_json(env) for i in infos if not i.hidden]
+    def _options(infos: List[ProviderInfo], caveats=None) -> List[Dict[str, Any]]:
+        out = []
+        for i in infos:
+            if i.hidden:
+                continue
+            row = i.to_json(env)
+            notes = caveats(i.capabilities) if caveats and i.available else []
+            if notes:
+                row["caveats"] = notes
+            out.append(row)
+        return out
 
     return {"slots": [
         {
             "id": "stt", "label": "Speech to text",
             "select_env": "PARLEY_AUDIO_STT_PROVIDER",
             "current": _current(voice_config.stt, stt, env),
-            "options": _options(stt),
+            "options": _options(stt, stt_caveats),
         },
         {
             "id": "tts", "label": "Text to speech",
@@ -89,9 +122,10 @@ def build_catalogue(
             "id": "live", "label": "Live voice",
             "select_env": None,
             "current": _LIVE_CURRENT(env) if _LIVE_CURRENT is not None else None,
+            "usage": LIVE_USAGE,
             "options": _options(_LIVE_OPTIONS),
         },
     ]}
 
 
-__all__ = ["build_catalogue", "register_live_options"]
+__all__ = ["build_catalogue", "register_live_options", "stt_caveats", "LIVE_USAGE"]

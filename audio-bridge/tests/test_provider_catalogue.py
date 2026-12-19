@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from fakes import SECRET, dominant_hz, serve, tone  # noqa: E402
 
 import signaling  # noqa: E402
-from catalogue import build_catalogue  # noqa: E402
+from catalogue import LIVE_USAGE, build_catalogue, stt_caveats  # noqa: E402
 from config import ProviderSpec, VoiceConfig, voice_config_from_env  # noqa: E402
 from pcm import PcmResampler, resample_pcm  # noqa: E402
 from providers import (  # noqa: E402
@@ -191,3 +191,34 @@ def test_resampler_keeps_pitch_level_and_duration():
         assert len(resample_pcm(pcm, src, dst)) == len(out)
     same = PcmResampler(16000, 16000)
     assert same.convert(b"\x01\x02\x03") + same.convert(b"\x04") == b"\x01\x02\x03\x04"  # odd byte carried
+
+
+def test_caveats_say_what_a_transcriber_cannot_do():
+    """A setup screen shows these sentences verbatim; it never interprets
+    capability names itself."""
+    assert stt_caveats({"live", "interim", "batch", "diarize", "keyterms"}) == []
+    assert stt_caveats({"live", "interim", "batch", "keyterms"}) == ["No speaker labels in meeting transcripts."]
+    assert stt_caveats({"batch"}) == [
+        "Not for calls or dictation: it only transcribes finished recordings.",
+        "No speaker labels in meeting transcripts.",
+    ]
+    assert stt_caveats({"live"}) == [
+        "Cannot transcribe recordings (meetings, voice memos).",
+        "No speaker labels in meeting transcripts.",
+    ]
+    slots = {s["id"]: s for s in build_catalogue(VoiceConfig.defaults(), {})["slots"]}
+    stt = {o["id"]: o for o in slots["stt"]["options"]}
+    assert "caveats" not in stt["deepgram"] and "caveats" not in stt["elevenlabs"]
+    assert stt["openai"]["caveats"] == ["No speaker labels in meeting transcripts."]
+    assert "No speaker labels" not in stt["openai"]["description"], "said once, as a caveat"
+    # Text to speech and live voice have none; an unavailable option gets none either.
+    assert all("caveats" not in o for o in slots["tts"]["options"] + slots["live"]["options"])
+    # The OpenAI text-to-speech retirement stays a note on that option.
+    tts = {o["id"]: o for o in slots["tts"]["options"]}
+    assert "2027-01-06" in tts["openai"]["note"]
+
+
+def test_live_slot_says_how_to_use_it():
+    slots = {s["id"]: s for s in build_catalogue(VoiceConfig.defaults(), {})["slots"]}
+    assert slots["live"]["usage"] == LIVE_USAGE == "To use it, turn on Live voice in the call menu."
+    assert "usage" not in slots["stt"] and "usage" not in slots["tts"]

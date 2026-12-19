@@ -30,8 +30,9 @@ import * as uploads from './proxy/parley/uploads.ts';
 import * as storage from './proxy/parley/storage.ts';
 import * as docShelf from './proxy/parley/docShelf.ts';
 import * as drafts from './proxy/parley/drafts.ts';
-import { handleParleySpeech } from './proxy/parley/speech.ts';
+import { handleParleySpeech, READ_ALOUD_NEEDS_DEEPGRAM } from './proxy/parley/speech.ts';
 import { handleSpeechProviders } from './proxy/parley/speechProviders.ts';
+import { fetchBridgeCatalogue, canTranscribeRecordings } from './proxy/parley/speechCatalogue.ts';
 import { installJsonCompression } from './proxy/compressJson.ts';
 import { resolveConfigPath } from './proxy/configPath.mjs';
 import * as parley from './proxy/parley/index.ts';
@@ -220,6 +221,15 @@ async function handleTts(req, res) {
     const model = (payload.model || DEFAULT_TTS_MODEL).toString();
     if (!text) { res.writeHead(400); res.end('text required'); return; }
     if (text.length > 2000) { res.writeHead(400); res.end('text too long (>2000 chars)'); return; }
+    // Read-aloud outside calls is Deepgram-only in this process (the other
+    // text-to-speech providers live in the audio bridge and speak in calls).
+    // Without a Deepgram key say so plainly instead of sending Deepgram an
+    // empty token; the client treats any non-2xx as "no audio" and moves on.
+    if (!DEEPGRAM_KEY) {
+      res.writeHead(501, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'read_aloud_unavailable', message: READ_ALOUD_NEEDS_DEEPGRAM }));
+      return;
+    }
 
     const dgUrl = `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(model)}&encoding=mp3`;
     try {
@@ -1025,10 +1035,18 @@ parley.init({
 // segment, filled transcripts with failure markers, and fired spurious
 // ingest turns — while capture.ts's no-hooks path already does the
 // right thing (record + store, stop completes immediately, transcripts
-// retro-runnable once STT exists). DEEPGRAM_KEY is the honest proxy
-// for "the bridge can transcribe"; a key added later via the setup
-// wizard wires the pipeline on the next restart.
-if (DEEPGRAM_KEY) {
+// retro-runnable once STT exists).
+//
+// "The bridge can transcribe" is what the bridge's own catalogue says
+// (2026-12-19): its selected speech-to-text provider is configured and
+// declares `batch`. A Deepgram key in this process is the same answer
+// known early (the default provider), so it still wires at once; with any
+// other provider the catalogue is asked, at boot and again after the setup
+// wizard saves a speech choice — no restart of the proxy needed.
+let captureTranscriptionWired = false;
+function wireCaptureTranscription(why: string): void {
+  if (captureTranscriptionWired) return;
+  captureTranscriptionWired = true;
   parley.initCaptureTranscription({
     bridgeUrl: AUDIO_BRIDGE_UPSTREAM,
     // Same vocabulary biasing the memo/dictate paths get (§Phase 4b) —
@@ -1036,8 +1054,23 @@ if (DEEPGRAM_KEY) {
     keytermsFn: readSeedKeyterms,
   });
   void parley.recoverPendingTranscriptions(parley.listCaptures);
+  console.log(`[capture] transcription pipeline wired (${why})`);
+}
+if (DEEPGRAM_KEY) {
+  wireCaptureTranscription('DEEPGRAM_API_KEY');
 } else {
-  console.warn('[capture] transcription pipeline not wired (no DEEPGRAM_API_KEY) — captures record+store only');
+  console.warn('[capture] transcription pipeline not wired yet (no DEEPGRAM_API_KEY) — asking the audio bridge which speech-to-text provider it runs');
+  void (async () => {
+    // The bridge may still be starting: a few spaced tries, then leave it
+    // to the wizard's save hook. An answer of "nothing configured" ends it.
+    for (let i = 0; i < 6 && !captureTranscriptionWired; i++) {
+      const cat = await fetchBridgeCatalogue(AUDIO_BRIDGE_UPSTREAM);
+      if (canTranscribeRecordings(cat)) { wireCaptureTranscription('audio bridge speech-to-text provider'); return; }
+      if (cat) break;
+      await new Promise<void>((r) => { setTimeout(r, 10_000).unref(); });
+    }
+    if (!captureTranscriptionWired) console.warn('[capture] no speech-to-text provider that can transcribe recordings — captures record+store only');
+  })();
 }
 
 // Capture janitor (postmortem 2026-08-18): expire never-activated
@@ -1071,6 +1104,12 @@ initSetup({
   upstreamUrl: () => PARLEY_UPSTREAM_URL,
   setDeepgramKey: (key: string) => { DEEPGRAM_KEY = key; },
   hasDeepgramKey: () => !!DEEPGRAM_KEY,
+  bridgeUrl: () => AUDIO_BRIDGE_UPSTREAM,
+  // A speech choice saved from the wizard: meeting transcription starts
+  // working as soon as the bridge says it can transcribe recordings.
+  onSpeechChanged: (catalogue) => {
+    if (DEEPGRAM_KEY || canTranscribeRecordings(catalogue)) wireCaptureTranscription('speech provider saved from setup');
+  },
 });
 
 // ── WebRTC voice transport proxy: /api/rtc/* → audio-bridge /v1/rtc/* ────────

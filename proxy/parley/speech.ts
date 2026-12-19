@@ -136,7 +136,7 @@ export async function handleParleySpeech(req: any, res: any, chatId: string, ite
     res.end();
     return;
   }
-  if (!deps.deepgramKey) return json(res, 503, { error: 'speech is not configured' });
+  if (!deps.deepgramKey) return json(res, 501, { error: 'read_aloud_unavailable', message: READ_ALOUD_NEEDS_DEEPGRAM });
 
   const doFetch = deps.fetchImpl || fetch;
   const abort = new AbortController();
@@ -203,3 +203,8 @@ export async function handleParleySpeech(req: any, res: any, chatId: string, ite
     console.warn('[parley] speech: cache write failed:', e?.message);
   }
 }
+
+/** Why read-aloud outside a call can be unavailable: this route and POST /tts
+ *  speak through Deepgram directly. Other text-to-speech providers run in
+ *  the audio bridge and are heard in calls. */
+export const READ_ALOUD_NEEDS_DEEPGRAM = 'Reading replies aloud outside a call needs a Deepgram key for now. The selected text-to-speech provider is used in calls.';
