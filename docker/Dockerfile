@@ -14,13 +14,17 @@ FROM ${HERMES_IMAGE}
 USER root
 WORKDIR /opt/parley
 
-# The Parley plugin's Python needs (plugin.yaml pip_dependencies) go into the
-# image's Hermes environment at build time: the container has no installer at
-# run time and /opt/hermes does not survive as writable state.
+# The Parley plugin's extra Python packages (plugin.yaml pip_dependencies).
+# Hermes' own environment in this image is sealed against its lock file and
+# reports "install out of sync" if anything is added to it, so they live in a
+# side directory on PYTHONPATH instead. --no-deps: everything they need beyond
+# themselves (cryptography, aiohttp, requests, PyYAML) is already in Hermes'
+# environment, and a second copy here would shadow Hermes' pinned one.
 RUN uv="$(find /opt/hermes/tools -maxdepth 3 -type f -name uv | head -1)" && test -x "$uv" \
- && "$uv" pip install --python /opt/hermes/.venv/bin/python --no-cache \
-      "pywebpush>=2.0.0" "py-vapid>=1.9.0" "pyyaml>=6.0" \
- && /opt/hermes/.venv/bin/python -c "import pywebpush, py_vapid, yaml"
+ && "$uv" pip install --python /opt/hermes/.venv/bin/python --no-cache --no-deps \
+      --target /opt/parley-pydeps "pywebpush>=2.0.0" "py-vapid>=1.9.0" "http-ece>=1.1.0" \
+ && PYTHONPATH=/opt/parley-pydeps /opt/hermes/.venv/bin/python -c "import pywebpush, py_vapid, http_ece, yaml, cryptography, aiohttp, requests"
+ENV PYTHONPATH=/opt/parley-pydeps
 
 # Audio bridge (WebRTC + speech) in its own environment.
 COPY audio-bridge/requirements.txt audio-bridge/requirements.txt
