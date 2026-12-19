@@ -78,7 +78,7 @@ const SLOTS: SlotDef[] = [
     connect: (option, values, model) => post('/connect', { option_id: option.id, values, ...(model ? { model } : {}) }),
   },
   {
-    id: 'speech', title: 'Voice', optional: true, primary: 'Save key', stays: true,
+    id: 'speech', title: 'Voice', optional: true, primary: 'Save', stays: true,
     lead: 'Optional. Pick a service for each kind of voice: turning your speech into text, and reading replies aloud. You can change this later in Settings.',
     manageTitle: 'Voice services',
     manageLead: 'The services Parley uses to turn your speech into text and to read replies aloud.',
