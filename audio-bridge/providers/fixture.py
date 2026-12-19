@@ -36,6 +36,7 @@ import wave
 from typing import AsyncIterator
 
 from config import ProviderSpec
+from .base import TTS_STREAMING, ProviderInfo
 from .tts import TTSProvider, register_tts_provider
 
 logger = logging.getLogger(__name__)
@@ -103,4 +104,7 @@ def _factory(spec: ProviderSpec) -> TTSProvider:
     return FixtureTTS(spec)
 
 
-register_tts_provider("fixture", _factory)
+register_tts_provider("fixture", _factory, ProviderInfo(
+    id="fixture", label="Fixture", description="Replays a recorded clip (tests).",
+    capabilities=frozenset({TTS_STREAMING}), hidden=True,
+))

@@ -17,9 +17,10 @@ Contract:
 
 from __future__ import annotations
 
-from typing import AsyncIterator, Callable, Dict, Protocol
+from typing import AsyncIterator, Callable, Dict, FrozenSet, List, Optional, Protocol
 
 from config import ProviderSpec
+from .base import CapabilityMissing, ProviderInfo
 
 
 class TTSProvider(Protocol):
@@ -39,13 +40,20 @@ class TTSProvider(Protocol):
 # ----------------------------------------------------------------------
 
 _TTS_FACTORIES: Dict[str, Callable[[ProviderSpec], TTSProvider]] = {}
+_TTS_INFO: Dict[str, ProviderInfo] = {}
 
 
 def register_tts_provider(
-    name: str, factory: Callable[[ProviderSpec], TTSProvider]
+    name: str,
+    factory: Callable[[ProviderSpec], TTSProvider],
+    info: Optional[ProviderInfo] = None,
 ) -> None:
     """Register a TTS provider factory under *name*.  Idempotent."""
     _TTS_FACTORIES[name] = factory
+    if info is not None:
+        _TTS_INFO[name] = info
+    else:
+        _TTS_INFO.pop(name, None)
 
 
 def get_tts_provider(spec: ProviderSpec) -> TTSProvider:
@@ -60,8 +68,35 @@ def get_tts_provider(spec: ProviderSpec) -> TTSProvider:
     return factory(spec)
 
 
+def tts_provider_info(name: str) -> Optional[ProviderInfo]:
+    """The catalogue record *name* registered, or None (a provider
+    registered without one declares nothing and is never refused)."""
+    return _TTS_INFO.get(name)
+
+
+def list_tts_provider_info() -> List[ProviderInfo]:
+    return list(_TTS_INFO.values())
+
+
+def tts_capabilities(name: str) -> Optional[FrozenSet[str]]:
+    info = _TTS_INFO.get(name)
+    return info.capabilities if info is not None else None
+
+
+def require_tts_capability(name: str, capability: str, detail: str = "") -> None:
+    """Raise :class:`CapabilityMissing` when *name* declares its
+    capabilities and *capability* is not among them."""
+    caps = tts_capabilities(name)
+    if caps is not None and capability not in caps:
+        raise CapabilityMissing(name, capability, detail)
+
+
 __all__ = [
     "TTSProvider",
     "register_tts_provider",
     "get_tts_provider",
+    "tts_provider_info",
+    "list_tts_provider_info",
+    "tts_capabilities",
+    "require_tts_capability",
 ]

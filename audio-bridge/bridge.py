@@ -35,6 +35,10 @@ Environment variables:
                           unit for whatever reason). Set to empty
                           string to disable file logging.
     DEEPGRAM_API_KEY      required for the default deepgram STT provider
+    PARLEY_AUDIO_STT_PROVIDER / PARLEY_AUDIO_TTS_PROVIDER
+                          select another speech provider (config.py
+                          ``voice_config_from_env``; keys per provider in
+                          providers/, catalogue at GET /v1/providers)
 """
 
 from __future__ import annotations
@@ -46,7 +50,7 @@ import sys
 
 from aiohttp import web
 
-from config import VoiceConfig
+from config import voice_config_from_env
 from signaling import register_routes
 
 
@@ -72,33 +76,10 @@ def main() -> None:
     proxy_url = env_get("PARLEY_PROXY_URL", "http://127.0.0.1:3001")
     backend = env_get("PARLEY_BACKEND", "hermes")
 
-    voice_config = VoiceConfig.defaults()
-    # Smoke-test overrides — let the rig swap providers via env without
-    # writing a config.yaml. Production deployments leave these unset
-    # and use the deepgram defaults. Both override blocks are
-    # self-contained: an unset env var → no change to defaults.
-    tts_provider_env = env_get("PARLEY_AUDIO_TTS_PROVIDER")
-    if tts_provider_env:
-        from config import ProviderSpec
-        opts = {}
-        wav_path = env_get("PARLEY_AUDIO_TTS_WAV_PATH")
-        if wav_path:
-            opts["wav_path"] = wav_path
-        voice_config = type(voice_config)(
-            stt=voice_config.stt,
-            tts=ProviderSpec(provider=tts_provider_env, options=opts),
-            bind_host=voice_config.bind_host,
-            enabled=voice_config.enabled,
-        )
-    stt_provider_env = env_get("PARLEY_AUDIO_STT_PROVIDER")
-    if stt_provider_env:
-        from config import ProviderSpec
-        voice_config = type(voice_config)(
-            stt=ProviderSpec(provider=stt_provider_env, options={}),
-            tts=voice_config.tts,
-            bind_host=voice_config.bind_host,
-            enabled=voice_config.enabled,
-        )
+    # Deepgram unless PARLEY_AUDIO_{STT,TTS}_PROVIDER says otherwise
+    # (config.voice_config_from_env lists the variables). The smoke rig
+    # uses the same switch to select the noop/fixture providers.
+    voice_config = voice_config_from_env()
 
     # aiohttp's default body limit is 1MB. /v1/transcribe receives raw
     # webm blobs from the PWA via the parley proxy (a 3-minute memo is

@@ -41,6 +41,13 @@ Routes:
         Body: one contiguous audio file
         Returns: { "ok": true, "utterances": [{speaker, start, text}], ... }
 
+    GET  /v1/providers
+        Returns: the provider catalogue (catalogue.py). Names of
+        environment variables only, never a value.
+
+A request that needs something the selected provider has not declared
+(providers/base.py capabilities) is answered 501 before any work starts.
+
 Trickle ICE: the client may post candidates after the answer is
 received.  Empty candidate string ("end of candidates") is a no-op.
 """
@@ -121,6 +128,17 @@ async def handle_offer(request: "web.Request") -> "web.Response":
         return _err("missing or non-offer sdp")
     if mode not in {"stream", "talk"}:
         return _err(f"invalid mode {mode!r}; expected 'stream' or 'talk'")
+    # Both modes transcribe the mic as it arrives; talk also speaks.
+    # Refuse here rather than connect a call that can never hear or speak.
+    if _VOICE_CONFIG is not None:
+        from providers import CapabilityMissing, require_stt_capability, require_tts_capability
+        from providers.base import STT_LIVE, TTS_STREAMING
+        try:
+            require_stt_capability(_VOICE_CONFIG.stt.provider, STT_LIVE, "needed for calls and live dictation")
+            if mode == "talk":
+                require_tts_capability(_VOICE_CONFIG.tts.provider, TTS_STREAMING, "needed for spoken replies")
+        except CapabilityMissing as e:
+            return _err(str(e), status=501, code="capability_missing")
 
     # conv_name is parley's stable conversation identifier
     # (parley-<slug>), the same key the classic-mode chat path sends.
@@ -526,6 +544,9 @@ async def handle_transcribe(request: "web.Request") -> "web.Response":
         return _err(str(e), status=500, code="unknown_provider")
 
     try:
+        from providers import require_stt_capability
+        from providers.base import STT_BATCH
+        require_stt_capability(spec.provider, STT_BATCH)
         text = await provider.transcribe(audio, mime)
     except NotImplementedError as e:
         return web.json_response(
@@ -595,10 +616,18 @@ async def handle_transcribe_diarized(request: "web.Request") -> "web.Response":
         provider = get_stt_provider(spec)
     except KeyError as e:
         return _err(str(e), status=500, code="unknown_provider")
+    from providers import stt_capabilities
+    from providers.base import STT_DIARIZE
+    declared = stt_capabilities(spec.provider)
     diarize_fn = getattr(provider, "transcribe_diarized", None)
-    if diarize_fn is None:
+    if diarize_fn is None or (declared is not None and STT_DIARIZE not in declared):
+        try:
+            await provider.aclose()
+        except Exception:  # pragma: no cover
+            pass
         return web.json_response(
-            {"error": "provider does not support diarized batch"},
+            {"error": f"provider does not support diarized batch: {spec.provider}",
+             "provider": spec.provider, "capability": STT_DIARIZE},
             status=501,
         )
     try:
@@ -642,6 +671,15 @@ async def handle_health(request: "web.Request") -> "web.Response":
             "tts": _VOICE_CONFIG.tts.provider,
         },
     })
+
+
+async def handle_providers(request: "web.Request") -> "web.Response":
+    """GET /v1/providers — the speech provider catalogue (catalogue.py)."""
+    if _VOICE_CONFIG is None:
+        return _err("not initialized", status=503, code="not_ready")
+    import providers  # noqa: F401 — registers the adapters the catalogue lists
+    from catalogue import build_catalogue
+    return web.json_response(build_catalogue(_VOICE_CONFIG))
 
 
 def register_routes(
@@ -701,6 +739,7 @@ def register_routes(
     # so swapping providers in voice config affects live + memo together.
     app.router.add_post("/v1/transcribe", handle_transcribe)
     app.router.add_post("/v1/transcribe-diarized", handle_transcribe_diarized)
+    app.router.add_get("/v1/providers", handle_providers)
 
     # Defer the registry sweep loop until the event loop is running.
     # When mounted in-process by an existing aiohttp app (the legacy
@@ -730,4 +769,5 @@ __all__ = [
     "handle_close",
     "handle_health",
     "handle_transcribe",
+    "handle_providers",
 ]

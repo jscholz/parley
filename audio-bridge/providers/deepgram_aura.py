@@ -24,6 +24,7 @@ import urllib.parse
 from typing import AsyncIterator, Optional
 
 from config import ProviderSpec
+from .base import TTS_STREAMING, ProviderField, ProviderInfo
 from .tts import TTSProvider, register_tts_provider
 
 logger = logging.getLogger(__name__)
@@ -139,5 +140,18 @@ def _factory(spec: ProviderSpec) -> TTSProvider:
     return DeepgramAuraTTS(spec)
 
 
+INFO = ProviderInfo(
+    id="deepgram_aura",
+    label="Deepgram Aura",
+    description="Streaming speech in Deepgram Aura voices.",
+    capabilities=frozenset({TTS_STREAMING}),
+    fields=(ProviderField(
+        name="DEEPGRAM_API_KEY", label="Deepgram API key", type="secret", required=True,
+        help_url="https://console.deepgram.com/",
+    ),),
+    key_env=("DEEPGRAM_API_KEY",),
+    extra_env=("PARLEY_AUDIO_TTS_VOICE",),
+)
+
 # Self-register on import.
-register_tts_provider("deepgram_aura", _factory)
+register_tts_provider("deepgram_aura", _factory, INFO)

@@ -14,9 +14,52 @@ isolates audio failure modes from the proxy.
 | `stt_bridge.py` | Live STT during the WebRTC call. Emits transcripts on the data channel. |
 | `tts_bridge.py` | TTS playback over the WebRTC audio track. |
 | `dispatch_listener.py` | Per-turn `/api/parley/stream` subscription (`?live_only=1`) so the bridge knows when the agent's reply text is ready to TTS. |
-| `providers/` | STT + TTS provider abstractions (Deepgram is the default for both). |
+| `providers/` | STT + TTS provider adapters (Deepgram is the default for both; ElevenLabs and OpenAI are selectable). See "Speech providers" below. |
+| `catalogue.py` | `GET /v1/providers`: the provider catalogue a setup screen renders. |
+| `pcm.py` | Streaming sample-rate conversion for 16-bit mono PCM. |
 | `tests/` | Pytest suite — runs against the in-process app. |
 | `parley-audio.service` | systemd unit installed under `~/.config/systemd/user/`. |
+
+## Speech providers
+
+Selected at boot from the environment (`config.py` `voice_config_from_env`);
+with nothing set the bridge uses Deepgram for both, as before.
+
+| Slot | `PARLEY_AUDIO_…_PROVIDER` | Key | Declares |
+|---|---|---|---|
+| speech to text | `deepgram` (default) | `DEEPGRAM_API_KEY` | live, interim, batch, diarize, keyterms |
+| speech to text | `elevenlabs` | `ELEVENLABS_API_KEY` | live, interim, batch, diarize, keyterms |
+| speech to text | `openai` | `PARLEY_OPENAI_SPEECH_KEY`, else `OPENAI_API_KEY` | live, interim, batch, keyterms |
+| text to speech | `deepgram_aura` (default) | `DEEPGRAM_API_KEY` | streaming |
+| text to speech | `elevenlabs` | `ELEVENLABS_API_KEY` | streaming |
+| text to speech | `openai` | `PARLEY_OPENAI_SPEECH_KEY`, else `OPENAI_API_KEY` | streaming |
+
+Optional: `PARLEY_AUDIO_STT_MODEL`, `PARLEY_AUDIO_STT_LANGUAGE`,
+`PARLEY_AUDIO_TTS_VOICE`, `PARLEY_AUDIO_TTS_MODEL`, and
+`PARLEY_OPENAI_SPEECH_BASE_URL` / `PARLEY_ELEVENLABS_BASE_URL` to point an
+adapter at another server that implements the same routes.
+
+Every provider registers a `ProviderInfo` (`providers/base.py`) listing its
+capabilities. A request that needs one the selected provider lacks is
+answered **501** before any work starts: a call or dictation needs `live`,
+`/v1/transcribe` needs `batch`, `/v1/transcribe-diarized` needs `diarize`
+(so a meeting recorded with OpenAI selected keeps its plain transcript and
+the proxy logs why there are no speaker labels).
+
+`GET /v1/providers` (proxied as `GET /api/parley/speech/providers`) returns
+the catalogue: per slot, the selected provider and whether its key is
+present, and each option's fields, environment variable names and
+capabilities. It never returns a value. The bridge reads the environment
+once at boot, so a changed selection or key shows after a restart.
+
+The ElevenLabs and OpenAI adapters were written from the providers'
+documentation and tested against local fakes only; each module's header
+says what is unverified against the real service.
+
+Adding a provider: implement `STTProvider` / `TTSProvider`, register it
+with a `ProviderInfo`, import it in `providers/__init__.py`, and give it
+tests against a local fake (`tests/fakes.py`). TTS must yield 16 kHz mono
+16-bit little-endian PCM; STT receives the same in 20 ms frames.
 
 ## Wire protocol
 
