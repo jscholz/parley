@@ -14,6 +14,17 @@ if ! grep -q '^PARLEY_PLATFORM_TOKEN=.' "$HOME_DIR/.env"; then
 fi
 grep -q '^PARLEY_PLATFORM_ALLOW_ALL_USERS=' "$HOME_DIR/.env" \
     || printf 'PARLEY_PLATFORM_ALLOW_ALL_USERS=true\n' >> "$HOME_DIR/.env"
+# A home chat, so Hermes does not answer the very first message with its
+# "no home channel is set" notice (which drops that message).
+if ! grep -q '^PARLEY_HOME_CHANNEL=.' "$HOME_DIR/.env"; then
+    printf 'PARLEY_HOME_CHANNEL=%s\n' "$(cat /proc/sys/kernel/random/uuid)" >> "$HOME_DIR/.env"
+fi
+# Push-notification identity, made once and shared by the plugin and the proxy.
+if ! grep -q '^VAPID_PRIVATE_KEY=.' "$HOME_DIR/.env"; then
+    /opt/hermes/.venv/bin/python /opt/parley-box/vapid.py >> "$HOME_DIR/.env"
+fi
+grep -q '^VAPID_SUBJECT=' "$HOME_DIR/.env" \
+    || printf 'VAPID_SUBJECT=%s\n' "${PARLEY_BOX_CONTACT:-mailto:admin@example.com}" >> "$HOME_DIR/.env"
 chown hermes:hermes "$HOME_DIR/.env"
 
 /command/s6-setuidgid hermes /opt/hermes/.venv/bin/python /opt/parley-box/configure.py "$HOME_DIR/config.yaml"
