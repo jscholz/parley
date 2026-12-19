@@ -1,0 +1,53 @@
+/**
+ * The server's built-in defaults (FRONTEND_SETTINGS) and the client's
+ * (src/settings.ts DEFAULTS) are two tables that must agree: on a fresh
+ * server the client adopts the SERVER's values, so a disagreement silently
+ * changes what a new install does.
+ *
+ * Found on the first Parley box (2026-12-19): the server said tts=false and
+ * realtime=false while the client table said true. A live call therefore
+ * opened text-only and replies were never spoken, with nothing on screen to
+ * say why.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { FRONTEND_SETTINGS } from '../frontend-config.ts';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const source = fs.readFileSync(path.resolve(here, '../../../src/settings.ts'), 'utf8');
+
+/** `  key: literal,` lines of the client's DEFAULTS object (top level only). */
+function clientDefaults(): Record<string, unknown> {
+  const start = source.indexOf('const DEFAULTS = {');
+  assert.ok(start >= 0, 'src/settings.ts no longer has `const DEFAULTS = {`');
+  const end = source.indexOf('\n};', start);
+  const out: Record<string, unknown> = {};
+  for (const line of source.slice(start, end).split('\n')) {
+    const m = line.match(/^  ([A-Za-z0-9_]+):\s*(true|false|-?\d+(?:\.\d+)?|'[^']*'|"[^"]*"),\s*(?:\/\/.*)?$/);
+    if (!m) continue;
+    const raw = m[2];
+    out[m[1]] = raw === 'true' ? true : raw === 'false' ? false
+      : /^['"]/.test(raw) ? raw.slice(1, -1) : Number(raw);
+  }
+  return out;
+}
+
+test('server and client agree on the default of every shared setting', () => {
+  const client = clientDefaults();
+  const shared = Object.keys(FRONTEND_SETTINGS).filter((k) => k in client);
+  assert.ok(shared.length >= 10, `only ${shared.length} shared keys parsed — the parser has drifted from settings.ts`);
+  const differing = shared
+    .filter((k) => (FRONTEND_SETTINGS as any)[k].default !== client[k])
+    .map((k) => `${k}: server=${JSON.stringify((FRONTEND_SETTINGS as any)[k].default)} client=${JSON.stringify(client[k])}`);
+  assert.deepEqual(differing, []);
+});
+
+test('a fresh server speaks replies and opens live calls', () => {
+  assert.equal(FRONTEND_SETTINGS.tts.default, true);
+  assert.equal(FRONTEND_SETTINGS.realtime.default, true);
+  assert.equal(FRONTEND_SETTINGS.ttsEngine.default, 'server');
+});

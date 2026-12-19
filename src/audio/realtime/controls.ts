@@ -361,7 +361,10 @@ export function init(o: ControlsOpts) {
     if (!opts?.onStatus) return;
     if (state === 'requesting-mic') opts.onStatus('Requesting mic…');
     else if (state === 'connecting') opts.onStatus(`Connecting (${mode})…`);
-    else if (state === 'connected') opts.onStatus(mode === 'talk' ? 'On call' : 'Streaming', 'ok');
+    else if (state === 'connected') opts.onStatus(
+      // 'stream' = the call carries your voice only: replies come back as
+      // text because spoken replies are off (or set to this device's voice).
+      mode === 'talk' ? 'On call' : 'On call · replies as text (spoken replies are off — Settings › Voice)', 'ok');
     else if (state === 'reconnecting') opts.onStatus('Reconnecting…', 'live');
     else if (state === 'closing') opts.onStatus('Closing…');
     else if (state === 'failed') opts.onStatus('Call failed', 'err');

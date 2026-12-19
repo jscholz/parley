@@ -28,7 +28,12 @@ export const FRONTEND_SETTINGS = {
   streamingEngine:        { category: 'streaming',       default: 'server' },
   ttsEngine:              { category: 'streaming',       default: 'server' },
   voice:                  { category: 'streaming',       default: 'aura-2-thalia-en' },
-  tts:                    { category: 'streaming',       default: false },
+  // tts + realtime default ON, as in src/settings.ts DEFAULTS. They were false
+  // here until 2026-12-19: on a fresh server the client synced these values,
+  // so a live call opened text-only (the bridge speaks only in 'talk' mode,
+  // which the client picks when tts is on) — replies arrived but were never
+  // spoken. A deployment that already wrote either key keeps its value.
+  tts:                    { category: 'streaming',       default: true },
   silenceSec:             { category: 'streaming',       default: 30 },
   commitPhrase:           { category: 'streaming',       default: 'over' },
   commitDelaySec:         { category: 'streaming',       default: 0 },
@@ -42,7 +47,7 @@ export const FRONTEND_SETTINGS = {
   // maps 0..100% to 1.0..0.0 inversely; 0% sets bargeIn=false (kill).
   bargeVadThreshold:      { category: 'interaction',     default: 0.5 },
   wakeLock:               { category: 'interaction',     default: true },
-  audioFeedbackVolume:    { category: 'interaction',     default: 0.5 },
+  audioFeedbackVolume:    { category: 'interaction',     default: 0.85 },
   // Hotkeys (modifier+key strings). hotkeyToggleCall replaced
   // hotkeyCallMode in 2026-05 with the two-button-split refactor — old
   // value silently migrates in src/settings.ts:migrateMicCallToButtonSplit.
@@ -86,7 +91,7 @@ export const FRONTEND_SETTINGS = {
   // src/audio/shared/handsfree.ts. listenSttEngine stays in
   // localStorage (per-device) — Web Speech API support varies by
   // browser; proxy doesn't carry it.
-  realtime:               { category: 'composer',        default: false },
+  realtime:               { category: 'composer',        default: true },
   // Dictation mode: true = live streaming dictation into the composer;
   // false = batch the whole utterance through /transcribe on stop and
   // drop the transcript into the composer without auto-send (long-form
