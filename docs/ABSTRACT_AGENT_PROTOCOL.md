@@ -927,6 +927,122 @@ contract; the reference deployment's live at `scripts/lib/health.sh` in a
 private repo) and re-runs the configured scripts with `--no-alert`
 (`PARLEY_HEALTH_STATE_DIR`, `PARLEY_HEALTH_RUNNERS`).
 
+## Optional setup extension — `/v1/setup` (connect a chat model)
+
+Lets a freshly installed agent be given a working chat model from Parley's
+first-run wizard instead of a command line, and lets the connection be
+changed or repaired later from Settings. The agent declares whether setup
+is needed and the ways to connect; Parley renders that and knows nothing
+about providers.
+
+Strictly optional: an agent without it returns 404 on `GET /v1/setup` and
+Parley behaves exactly as it does today (no wizard, no "Model connection"
+row). Parley's own slots (speech keys, notifications) do not involve the
+agent at all.
+
+### `GET /v1/setup`
+
+```json
+{
+  "needs_setup": true,
+  "chat": { "status": "missing", "provider": "openai-api", "provider_label": "OpenAI", "model": "gpt-6-astra" },
+  "options": [
+    { "id": "openrouter", "group": "key", "label": "OpenRouter",
+      "description": "One key, many models. The easiest way to start.",
+      "kind": "api-key",
+      "fields": [ { "name": "api_key", "label": "API key", "type": "secret", "required": true,
+                    "placeholder": "sk-or-…", "help_url": "https://openrouter.ai/keys" } ],
+      "default_model": "anthropic/claude-sonnet-5.5",
+      "model_choices": ["anthropic/claude-sonnet-5.5", "openai/gpt-6-astra"] },
+    { "id": "chatgpt", "group": "subscription", "label": "ChatGPT",
+      "description": "Sign in with your ChatGPT plan. No key needed.",
+      "kind": "device-code", "fields": [], "default_model": "gpt-6-astra" },
+    { "id": "endpoint", "group": "self-hosted", "label": "Your own server",
+      "description": "Any OpenAI-compatible endpoint.", "kind": "endpoint",
+      "fields": [ { "name": "base_url", "label": "Server address", "type": "url", "required": true },
+                  { "name": "api_key", "label": "API key", "type": "secret", "required": false },
+                  { "name": "model", "label": "Model", "type": "text", "required": false } ] }
+  ]
+}
+```
+
+- `needs_setup` — true **only** when no chat model can answer. When in
+  doubt the agent answers false: Parley opens its wizard on true, and the
+  wizard must never appear on a working install.
+- `chat.status` — `ready`, `missing`, or `error` (a credential exists but
+  is unusable, e.g. out of credit; `detail` carries the provider's own
+  words). `error` does not imply `needs_setup`.
+- `?detail=1` asks for the slower, more thorough answer (the agent may
+  only then check whether a present credential is exhausted). Parley sends
+  it when the user opens the connection screen, never at page load.
+- `options[].group` is `key`, `subscription` or `self-hosted`; `kind` is
+  `api-key` or `endpoint` (a form built from `fields`) or `device-code`
+  (no form: a code and a link). `fields[].type` is `secret`, `text` or
+  `url`. `default_model` is what gets activated when the client sends no
+  `model`; `model_choices` is an optional short list to offer.
+
+### `POST /v1/setup/connect`
+
+Body `{ "option_id": "openrouter", "values": { "api_key": "…" }, "model": "…"? }`.
+Returns a **Flow** — the shape Parley already polls for integrations:
+
+```json
+{ "flow_id": "…", "kind": "device-code", "option_id": "chatgpt",
+  "status": "waiting", "message": "Waiting for you to approve the sign-in…",
+  "verification_url": "https://auth.openai.com/codex/device", "user_code": "AFFT-6CGBM",
+  "expires_at": 1766147200.0, "created_at": 1766146300.0, "updated_at": 1766146302.5 }
+```
+
+`status` is `starting`, `waiting` (device-code: show `user_code` and
+`verification_url`; the user approves on any device while the agent
+polls), `verifying` (the agent is checking the credential with the
+provider), then `done`, `error` (`error` = what to show, verbatim) or
+`cancelled`. On `done` the agent has stored the credential **and** made
+that provider/model the active chat model; `message` says what is
+connected. A validation that cannot reach the provider must not block:
+the agent stores the credential and says so in `message`.
+
+A 4xx with `{ "error": { "message" } }` is a rejected request (unknown
+option, missing required field). At most one connection attempt is live:
+starting another ends the previous one.
+
+### `GET /v1/setup/flows/{flow_id}` · `POST /v1/setup/flows/{flow_id}/cancel`
+
+Poll (about every 2 s) and cancel. A cancelled device-code flow stops
+waiting immediately. Unknown or expired id: 404 on GET, `{ "ok": true,
+"status": "expired" }` on cancel. Flows expire 30 minutes after creation.
+
+### `POST /v1/setup/probe` (optional)
+
+Body `{ "option_id", "values" }` for an `endpoint` option → `{ "ok": bool,
+"models": ["…"], "detail": "…" }` — what the user's server lists at
+`GET <base_url>/models`, so the form can offer its models before
+connecting. 404 → Parley shows a plain text field.
+
+### Secrets
+
+Write-only. A secret arrives in a POST body and is never returned by any
+GET (not in a Flow, not in `/v1/setup`), never logged (not even
+truncated) and never placed in a URL.
+
+### Proxy surface
+
+`GET /api/parley/setup/status[?detail=1]` returns one merged document:
+the agent's `needs_setup`, `chat` and `options` (`source: "agent"`), plus
+Parley's own `speech` slot `{ status, provider?, options, restart_required }`.
+`POST /api/parley/setup/connect`, `/probe`, `GET /flows/{id}` and
+`POST /flows/{id}/cancel` are pass-throughs. `POST /api/parley/setup/speech`
+stores a speech key (never forwarded to the agent). With an upstream that
+has no `/v1/setup`, the in-tree stub trial keeps its own options
+(`source: "stub"`) and everything else reports `needs_setup: false`.
+
+**Reference implementation.** The hermes plugin
+(`backends/hermes/plugin/parley_setup.py`) drives hermes' public command
+line — `hermes auth add <provider> --type api-key|oauth`, `hermes auth
+list` — as a subprocess, checks a key with the provider's public
+endpoint first (OpenRouter's reports remaining credit), and then writes
+`model.provider` / `model.default` (`model.base_url` for an own server).
+
 ## Contract summary (generated)
 
 The single source of truth for the envelope types and the `/v1` route
@@ -988,6 +1104,7 @@ without it looks alive but never pushes anything.
 | skill-files | `GET /v1/skills/file`<br>`PUT /v1/skills/file` | optional | 404 → a skill row shows its description only (no SKILL.md viewer or editor). | backends/hermes/plugin/parley_route_agent_files.py |
 | memory | `GET /v1/memory`<br>`GET /v1/memory/{file_id}`<br>`PUT /v1/memory/{file_id}` | optional | 404 → the Memory screen says the agent has no editable memory files. | backends/hermes/plugin/parley_route_agent_files.py |
 | health | `GET /v1/health`<br>`POST /v1/health/{check_id}/run` | optional | 404 → Settings hides Health checks (liveness still works via GET /health). | ABSTRACT_AGENT_PROTOCOL §health |
+| setup | `GET /v1/setup`<br>`POST /v1/setup/connect`<br>`POST /v1/setup/probe`<br>`GET /v1/setup/flows/{flow_id}`<br>`POST /v1/setup/flows/{flow_id}/cancel` | optional | 404 → the agent has no setup surface: no first-run "connect a model" wizard and no Model connection row; Parley behaves as before. | ABSTRACT_AGENT_PROTOCOL §setup |
 | models | `GET /v1/parley/auxiliary-models`<br>`GET /v1/parley/model-capabilities` | optional | Any failure → null → attach button follows the primary model only. | ARCHITECTURE |
 | upload | `POST /v1/parley/upload` | optional | Status passthrough → the send fails with the upstream status. | ARCHITECTURE |
 | push | `GET /v1/push/vapid-public-key`<br>`POST /v1/push/subscribe`<br>`POST /v1/push/unsubscribe`<br>`POST /v1/push/subscribe-native`<br>`POST /v1/push/unsubscribe-native`<br>`GET /v1/push/mutes`<br>`POST /v1/push/mute`<br>`GET /v1/push/prefs`<br>`POST /v1/push/prefs`<br>`GET /v1/push/health`<br>`POST /v1/push/visibility`<br>`POST /v1/push/test`<br>`POST /v1/push/system` | optional | Only used with PARLEY_PUSH_OWNED_BY_PLUGIN=true; 502 on failure. | APNS_SETUP |

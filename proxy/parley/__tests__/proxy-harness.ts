@@ -106,6 +106,11 @@ export class FakeAgent {
    *  proxy forwarded the right body. */
   public lastSettingsPost: { id: string; body: unknown } | null = null;
 
+  /** Setup extension — null = unsupported (404), the default. */
+  public setup: any | null = null;
+  public setupFlows: Map<string, any> = new Map();
+  public lastSetupBody: { route: string; body: any } | null = null;
+
   /** Health extension — null = unsupported (404). */
   private health: any[] | null = [];
   public lastHealthRun: string | null = null;
@@ -275,6 +280,33 @@ export class FakeAgent {
     if (method === 'POST' && settingsPostMatch) {
       void this.handleSettingsUpdate(req, res, settingsPostMatch[1]);
       return;
+    }
+    if (url.pathname.startsWith('/v1/setup')) {
+      if (this.setup === null) { this.json(res, 404, { error: { message: 'no setup' } }); return; }
+      if (url.pathname === '/v1/setup' && method === 'GET') {
+        this.lastSetupBody = { route: `status${url.search}`, body: null };
+        this.json(res, 200, this.setup); return;
+      }
+      const flowM = url.pathname.match(/^\/v1\/setup\/flows\/([^/]+)(\/cancel)?$/);
+      if (flowM) {
+        const flow = this.setupFlows.get(decodeURIComponent(flowM[1]));
+        if (flowM[2] && method === 'POST') { if (flow) flow.status = 'cancelled'; this.json(res, 200, { ok: true, status: flow ? 'cancelled' : 'expired' }); return; }
+        if (!flow) { this.json(res, 404, { error: { message: 'no such flow (expired?)' } }); return; }
+        this.json(res, 200, flow); return;
+      }
+      if (method === 'POST' && (url.pathname === '/v1/setup/connect' || url.pathname === '/v1/setup/probe')) {
+        void this.readJson(req).then((body: any) => {
+          const route = url.pathname.endsWith('probe') ? 'probe' : 'connect';
+          this.lastSetupBody = { route, body };
+          if (route === 'probe') { this.json(res, 200, { ok: true, models: ['m1', 'm2'], detail: '' }); return; }
+          if (!(this.setup.options || []).some((o: any) => o.id === body.option_id)) { this.json(res, 404, { error: { type: 'invalid_request_error', message: 'unknown option' } }); return; }
+          const flow = { flow_id: 'setupflow-0001', kind: 'api-key', option_id: body.option_id, status: 'verifying', created_at: 1, updated_at: 1 };
+          this.setupFlows.set(flow.flow_id, flow);
+          this.json(res, 200, flow);
+        });
+        return;
+      }
+      this.json(res, 404, { error: { message: 'not found' } }); return;
     }
     if (url.pathname === '/v1/health' && method === 'GET') {
       if (this.health === null) { this.json(res, 404, { error: { message: 'no health' } }); return; }
@@ -534,6 +566,7 @@ export async function startRig(opts: { mode?: FakeMode } = {}): Promise<ProxyRig
   await fakeAgent.start();
 
   const parley = await import('../index.ts');
+  const setup = await import('../setup.ts');
   const stream = await import('../stream.ts');
   // Reset the SSE multiplexer's `wired` flag so init() picks up the
   // new upstream's /v1/events subscription. Production never calls
@@ -581,6 +614,16 @@ export async function startRig(opts: { mode?: FakeMode } = {}): Promise<ProxyRig
       return parley.handleParleySettingsSchema(req, res);
     }
     // Scheduled-jobs extension — mirrors server.ts ordering (run/runs before bare id).
+    // Setup wizard surface — mirrors server.ts.
+    if (method === 'GET' && path === '/api/parley/setup/status') return setup.handleSetupStatus(req, res);
+    if (method === 'POST' && path === '/api/parley/setup') return setup.handleSetupApply(req, res);
+    if (method === 'POST' && path === '/api/parley/setup/connect') return setup.handleSetupConnect(req, res);
+    if (method === 'POST' && path === '/api/parley/setup/probe') return setup.handleSetupProbe(req, res);
+    if (method === 'POST' && path === '/api/parley/setup/speech') return setup.handleSetupSpeech(req, res);
+    const setupFlow = path.match(/^\/api\/parley\/setup\/flows\/([^/]+)(\/cancel)?$/);
+    if (setupFlow && ((method === 'GET' && !setupFlow[2]) || (method === 'POST' && setupFlow[2]))) {
+      return setup.handleSetupFlow(req, res, decodeURIComponent(setupFlow[1]), !!setupFlow[2]);
+    }
     if (method === 'GET' && path === '/api/parley/health') return parley.handleParleyHealthList(req, res);
     if (method === 'GET' && path === '/api/parley/health/catalog') return parley.handleParleyHealthCatalog(req, res);
     if (method === 'POST' && path === '/api/parley/health/custom') return parley.handleParleyHealthCustomAdd(req, res);
