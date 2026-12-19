@@ -1248,6 +1248,49 @@ def apply_model_setting(value: Any) -> Dict[str, Any]:
     return next((s for s in new_schema if s["id"] == "model"), schema[0])
 
 
+def apply_model_connection(provider: str, model: str, *, base_url: str = "", key_env: str = "") -> Dict[str, str]:
+    """Make ``provider``/``model`` the active chat model — the setup
+    extension's last step (parley_setup.py), after the credential is stored.
+
+    Unlike apply_model_setting this does not validate against the picker's
+    options: on a box with no working model there is no catalog yet, and a
+    self-hosted endpoint has none at all. Each key goes through hermes'
+    comment-preserving single-key writer (the same one the "Where it runs"
+    pins use), so an annotated config keeps its comments and a symlinked one
+    stays a symlink. ``base_url`` / ``key_env`` are REMOVED when empty: a
+    leftover endpoint URL under a cloud provider would send its calls to the
+    old host. The active runtime profile, when the box has profiles, gets the
+    same block (LOCAL_MODE.md §1 rule 3).
+    """
+    provider, model = str(provider or "").strip(), str(model or "").strip()
+    if not provider or not model:
+        raise SettingsValidationError("provider and model are required")
+    from hermes_cli.config import get_config_path
+    from utils import atomic_roundtrip_yaml_update
+    cfg_path = get_config_path()
+    block: Dict[str, str] = {"default": model, "provider": provider}
+    if base_url:
+        block["base_url"] = base_url.strip()
+    if key_env:
+        block["key_env"] = key_env.strip()
+    cfg = read_hermes_config()
+    if not isinstance(cfg.get("model"), dict) and cfg.get("model") is not None:
+        # A scalar `model: name` cannot take sub-keys; replace it whole.
+        atomic_roundtrip_yaml_update(cfg_path, "model", dict(block))
+    else:
+        for key in ("default", "provider", "base_url", "key_env"):
+            atomic_roundtrip_yaml_update(cfg_path, f"model.{key}", block.get(key))
+    try:
+        if rp._get_path(cfg, rp.PROFILES_PATH):
+            active = rp.read_active_profile(cfg)
+            profiles = rp._get_path(cfg, rp.PROFILES_PATH)
+            if isinstance(profiles, dict) and isinstance(profiles.get(active), dict):
+                atomic_roundtrip_yaml_update(cfg_path, f"{rp.PROFILES_PATH}.{active}.model", dict(block))
+    except Exception as e:  # never fail a connection over the mirror
+        logger.warning("[parley] setup: runtime-profile model mirror skipped: %s", e)
+    return block
+
+
 # ── Memory status (Settings › Memory, LOCAL_MODE.md §3) ─────────────────
 
 # The unit hindsight runs under, and the grep patterns that decide whether it

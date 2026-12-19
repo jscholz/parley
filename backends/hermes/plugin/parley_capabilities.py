@@ -31,6 +31,7 @@ FAMILY_PREFIXES = (
     ("/v1/skills/file", "skill-files"),
     ("/v1/skills", "skills"),
     ("/v1/memory", "memory"),
+    ("/v1/setup", "setup"),
     ("/v1/health/catalog", "integrations"),
     ("/v1/health/flows", "integrations"),
     ("/v1/health/oauth", "integrations"),
