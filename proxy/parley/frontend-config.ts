@@ -92,6 +92,10 @@ export const FRONTEND_SETTINGS = {
   // localStorage (per-device) — Web Speech API support varies by
   // browser; proxy doesn't carry it.
   realtime:               { category: 'composer',        default: true },
+  // Live voice: a speech-to-speech call when the audio bridge has a live
+  // provider configured (docs/LIVE_VOICE.md). See src/settings.ts
+  // DEFAULTS.liveVoice and src/audio/realtime/liveVoice.ts.
+  liveVoice:              { category: 'composer',        default: false },
   // Dictation mode: true = live streaming dictation into the composer;
   // false = batch the whole utterance through /transcribe on stop and
   // drop the transcript into the composer without auto-send (long-form

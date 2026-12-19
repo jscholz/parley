@@ -22,6 +22,10 @@ import urllib.parse
 from typing import AsyncIterator, Optional
 
 from config import ProviderSpec
+from .base import (
+    STT_BATCH, STT_DIARIZE, STT_INTERIM, STT_KEYTERMS, STT_LIVE,
+    ProviderField, ProviderInfo,
+)
 from .stt import STTProvider, Transcript, register_stt_provider
 
 # Deepgram drops a streaming socket after ~10s with neither audio nor a
@@ -508,5 +512,20 @@ def _factory(spec: ProviderSpec) -> STTProvider:
     return DeepgramSTT(spec)
 
 
+KEY_FIELD = ProviderField(
+    name="DEEPGRAM_API_KEY", label="Deepgram API key", type="secret", required=True,
+    help_url="https://console.deepgram.com/",
+)
+
+INFO = ProviderInfo(
+    id="deepgram",
+    label="Deepgram",
+    description="Live and recorded transcription, with speaker labels for meetings.",
+    capabilities=frozenset({STT_LIVE, STT_INTERIM, STT_BATCH, STT_DIARIZE, STT_KEYTERMS}),
+    fields=(KEY_FIELD,),
+    key_env=("DEEPGRAM_API_KEY",),
+    extra_env=("PARLEY_AUDIO_STT_MODEL", "PARLEY_AUDIO_STT_LANGUAGE"),
+)
+
 # Self-register on import.
-register_stt_provider("deepgram", _factory)
+register_stt_provider("deepgram", _factory, INFO)

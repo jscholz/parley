@@ -19,6 +19,7 @@ import logging
 from typing import AsyncIterator
 
 from config import ProviderSpec
+from .base import STT_LIVE, ProviderInfo
 from .stt import STTProvider, Transcript, register_stt_provider
 
 logger = logging.getLogger(__name__)
@@ -46,4 +47,7 @@ def _factory(spec: ProviderSpec) -> STTProvider:
     return NoopSTT(spec)
 
 
-register_stt_provider("noop", _factory)
+register_stt_provider("noop", _factory, ProviderInfo(
+    id="noop", label="None", description="Hears nothing (tests).",
+    capabilities=frozenset({STT_LIVE}), hidden=True,
+))

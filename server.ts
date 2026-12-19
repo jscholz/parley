@@ -31,6 +31,7 @@ import * as storage from './proxy/parley/storage.ts';
 import * as docShelf from './proxy/parley/docShelf.ts';
 import * as drafts from './proxy/parley/drafts.ts';
 import { handleParleySpeech } from './proxy/parley/speech.ts';
+import { handleSpeechProviders } from './proxy/parley/speechProviders.ts';
 import { installJsonCompression } from './proxy/compressJson.ts';
 import { resolveConfigPath } from './proxy/configPath.mjs';
 import * as parley from './proxy/parley/index.ts';
@@ -1675,6 +1676,10 @@ const requestHandler: http.RequestListener = async (req, res) => {
   }
   if (req.method === 'GET' && req.url === '/config') return handleConfig(req, res);
   if (req.method === 'GET' && req.url === '/api/keyterms') return handleKeytermsGet(req, res);
+  // The audio bridge's speech provider catalogue, for a setup screen — proxy/parley/speechProviders.ts.
+  if (req.method === 'GET' && (req.url === '/api/parley/speech/providers' || req.url?.startsWith('/api/parley/speech/providers?'))) {
+    return handleSpeechProviders(req, res, { bridgeUrl: AUDIO_BRIDGE_UPSTREAM });
+  }
   // One reply read aloud as one stream (cached, seekable once complete) — proxy/parley/speech.ts.
   const speechMatch = (req.method === 'GET' || req.method === 'HEAD')
     && /^\/api\/parley\/speech\/([^/?]+)\/([^/?]+)(?:\?.*)?$/.exec(req.url || '');

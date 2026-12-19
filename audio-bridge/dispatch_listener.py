@@ -185,6 +185,16 @@ def _handle_inbound(peer, raw) -> None:
         # reopens it once the echo can no longer be in the room.
         # Idempotent: a second barge envelope after the track has
         # already halted is a cheap no-op (it just re-stamps the tail).
+        live = peer.extra.get("live_session")
+        if live is not None:
+            # Live voice: the session flushes playback AND tells the
+            # model server how much was heard and to stop (live_voice.py).
+            import asyncio
+            asyncio.create_task(
+                live.interrupt("the client reported a barge"),
+                name=f"live-barge-{peer.peer_id[:8]}",
+            )
+            return
         tts_track = peer.extra.get("tts_track")
         if tts_track is None:
             # talk-mode-only path; in stream mode there's no TTS to

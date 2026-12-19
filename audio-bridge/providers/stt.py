@@ -17,9 +17,10 @@ with ``async for`` and abort by cancelling the consuming task.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import AsyncIterator, Awaitable, Callable, Dict, Optional, Protocol
+from typing import AsyncIterator, Awaitable, Callable, Dict, FrozenSet, List, Optional, Protocol
 
 from config import ProviderSpec
+from .base import CapabilityMissing, ProviderInfo
 
 
 @dataclass
@@ -74,10 +75,13 @@ class STTProvider(Protocol):
 # ----------------------------------------------------------------------
 
 _STT_FACTORIES: Dict[str, Callable[[ProviderSpec], STTProvider]] = {}
+_STT_INFO: Dict[str, ProviderInfo] = {}
 
 
 def register_stt_provider(
-    name: str, factory: Callable[[ProviderSpec], STTProvider]
+    name: str,
+    factory: Callable[[ProviderSpec], STTProvider],
+    info: Optional[ProviderInfo] = None,
 ) -> None:
     """Register an STT provider factory under *name*.
 
@@ -85,6 +89,10 @@ def register_stt_provider(
     for tests and for hot-reload during development.
     """
     _STT_FACTORIES[name] = factory
+    if info is not None:
+        _STT_INFO[name] = info
+    else:
+        _STT_INFO.pop(name, None)
 
 
 def get_stt_provider(spec: ProviderSpec) -> STTProvider:
@@ -103,9 +111,36 @@ def get_stt_provider(spec: ProviderSpec) -> STTProvider:
     return factory(spec)
 
 
+def stt_provider_info(name: str) -> Optional[ProviderInfo]:
+    """The catalogue record *name* registered, or None (a provider
+    registered without one declares nothing and is never refused)."""
+    return _STT_INFO.get(name)
+
+
+def list_stt_provider_info() -> List[ProviderInfo]:
+    return list(_STT_INFO.values())
+
+
+def stt_capabilities(name: str) -> Optional[FrozenSet[str]]:
+    info = _STT_INFO.get(name)
+    return info.capabilities if info is not None else None
+
+
+def require_stt_capability(name: str, capability: str, detail: str = "") -> None:
+    """Raise :class:`CapabilityMissing` when *name* declares its
+    capabilities and *capability* is not among them."""
+    caps = stt_capabilities(name)
+    if caps is not None and capability not in caps:
+        raise CapabilityMissing(name, capability, detail)
+
+
 __all__ = [
     "STTProvider",
     "Transcript",
     "register_stt_provider",
     "get_stt_provider",
+    "stt_provider_info",
+    "list_stt_provider_info",
+    "stt_capabilities",
+    "require_stt_capability",
 ]

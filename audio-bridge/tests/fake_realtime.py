@@ -1,0 +1,180 @@
+"""A Realtime-compatible server for tests: it speaks the protocol exactly
+as docs/LIVE_VOICE.md states it (current names by default, the preview
+generation's with ``legacy=True``) and records everything the bridge
+sends. Also a stand-in for the Parley proxy's two routes that
+delegation uses."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+from typing import Any, Dict, List, Optional
+
+from aiohttp import web
+
+
+class FakeRealtimeServer:
+    def __init__(self, *, legacy: bool = False, refuse: Optional[int] = None, acknowledge: bool = True) -> None:
+        self.legacy = legacy
+        self.refuse = refuse
+        self.acknowledge = acknowledge
+        self.connections: List[Dict[str, Any]] = []   # {headers, query}
+        self.events: List[Dict[str, Any]] = []        # every client event, all connections
+        self.audio = bytearray()                      # decoded input_audio_buffer.append payloads
+        self.ws: Optional[web.WebSocketResponse] = None
+        self._n = 0
+
+    def routes(self, app: web.Application) -> None:
+        app.router.add_get("/v1/realtime", self._handle)
+
+    def _name(self, current: str) -> str:
+        if not self.legacy:
+            return current
+        return {
+            "response.output_audio.delta": "response.audio.delta",
+            "response.output_audio.done": "response.audio.done",
+            "response.output_audio_transcript.delta": "response.audio_transcript.delta",
+            "response.output_audio_transcript.done": "response.audio_transcript.done",
+            "conversation.item.added": "conversation.item.created",
+        }.get(current, current)
+
+    async def _handle(self, request: web.Request):
+        self.connections.append({"headers": dict(request.headers), "query": dict(request.query)})
+        if self.refuse:
+            return web.Response(status=self.refuse, text="refused")
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        self.ws = ws
+        await self.send("session.created", session={"id": f"sess_{len(self.connections)}", "object": "realtime.session", "type": "realtime"})
+        async for msg in ws:
+            event = json.loads(msg.data)
+            kind = event.get("type")
+            if kind == "input_audio_buffer.append":
+                self.audio.extend(base64.b64decode(event["audio"]))
+                continue
+            self.events.append(event)
+            if kind == "session.update" and self.acknowledge:
+                await self.send("session.updated", session=event["session"])
+            elif kind == "response.cancel":
+                await self.send("response.done", response={
+                    "id": event.get("response_id") or "resp_active", "status": "cancelled",
+                    "status_details": {"type": "cancelled", "reason": "client_cancelled"}, "output": [],
+                })
+            elif kind == "conversation.item.truncate":
+                await self.send("conversation.item.truncated", item_id=event["item_id"],
+                                content_index=event["content_index"], audio_end_ms=event["audio_end_ms"])
+        if self.ws is ws:
+            self.ws = None
+        return ws
+
+    async def send(self, kind: str, **fields: Any) -> None:
+        self._n += 1
+        await self.ws.send_json({"type": self._name(kind), "event_id": f"event_{self._n}", **fields})
+
+    def sent(self, kind: str) -> List[Dict[str, Any]]:
+        return [e for e in self.events if e.get("type") == kind]
+
+    # ── scripted server behaviour ─────────────────────────────────────
+
+    async def user_speaks(self, transcript: str, item_id: str = "item_user_1") -> None:
+        await self.send("input_audio_buffer.speech_started", item_id=item_id, audio_start_ms=100)
+        await self.send("input_audio_buffer.speech_stopped", item_id=item_id, audio_end_ms=900)
+        await self.send("input_audio_buffer.committed", item_id=item_id, previous_item_id=None)
+        half = len(transcript) // 2
+        for delta in (transcript[:half], transcript[half:]):
+            await self.send("conversation.item.input_audio_transcription.delta", item_id=item_id, content_index=0, delta=delta)
+        await self.send("conversation.item.input_audio_transcription.completed", item_id=item_id, content_index=0, transcript=transcript, usage={})
+
+    async def start_reply(self, response_id: str = "resp_1", item_id: str = "item_asst_1") -> None:
+        await self.send("response.created", response={"id": response_id, "status": "in_progress", "output": []})
+        await self.send("conversation.item.added", item={"id": item_id, "type": "message", "role": "assistant", "status": "in_progress"})
+
+    async def reply_audio(self, pcm: bytes, response_id: str = "resp_1", item_id: str = "item_asst_1", chunk: int = 4001) -> None:
+        for i in range(0, len(pcm), chunk):
+            await self.send("response.output_audio.delta", response_id=response_id, item_id=item_id,
+                            output_index=0, content_index=0, delta=base64.b64encode(pcm[i:i + chunk]).decode("ascii"))
+
+    async def finish_reply(self, transcript: str, response_id: str = "resp_1", item_id: str = "item_asst_1") -> None:
+        await self.send("response.output_audio_transcript.delta", response_id=response_id, item_id=item_id, output_index=0, content_index=0, delta=transcript)
+        await self.send("response.output_audio.done", response_id=response_id, item_id=item_id, output_index=0, content_index=0)
+        await self.send("response.output_audio_transcript.done", response_id=response_id, item_id=item_id, output_index=0, content_index=0, transcript=transcript)
+        await self.send("response.done", response={"id": response_id, "status": "completed", "output": [{"id": item_id, "type": "message", "role": "assistant"}]})
+
+    async def say(self, transcript: str, pcm: bytes, response_id: str = "resp_1", item_id: str = "item_asst_1") -> None:
+        await self.start_reply(response_id, item_id)
+        await self.reply_audio(pcm, response_id, item_id)
+        await self.finish_reply(transcript, response_id, item_id)
+
+    async def call_function(self, name: str, arguments: Dict[str, Any], call_id: str = "call_1", response_id: str = "resp_fn") -> None:
+        args = json.dumps(arguments)
+        item = {"id": "item_fn_1", "type": "function_call", "name": name, "call_id": call_id, "arguments": args, "status": "completed"}
+        await self.send("response.created", response={"id": response_id, "status": "in_progress", "output": []})
+        await self.send("response.function_call_arguments.done", response_id=response_id, item_id="item_fn_1", output_index=0, call_id=call_id, name=name, arguments=args)
+        await self.send("response.output_item.done", response_id=response_id, output_index=0, item=item)
+        await self.send("conversation.item.done", item=item)
+        await self.send("response.done", response={"id": response_id, "status": "completed", "output": [item]})
+
+    async def drop(self) -> None:
+        """Lose the connection without a goodbye."""
+        ws = self.ws
+        if ws is not None:
+            await ws.close(code=1011)
+
+
+class FakeProxy:
+    """POST /api/parley/messages + GET /api/parley/stream, as the bridge uses them."""
+
+    def __init__(self, *, post_status: int = 202) -> None:
+        self.post_status = post_status
+        self.posts: List[Dict[str, Any]] = []
+        self.posted = asyncio.Event()
+        self._streams: List[web.StreamResponse] = []
+
+    def routes(self, app: web.Application) -> None:
+        app.router.add_post("/api/parley/messages", self._post)
+        app.router.add_get("/api/parley/stream", self._stream)
+
+    async def _post(self, request: web.Request):
+        self.posts.append(await request.json())
+        self.posted.set()
+        if self.post_status not in (200, 202):
+            return web.json_response({"error": "upstream down"}, status=self.post_status)
+        return web.json_response({"ok": True, "message_id": "m1"}, status=self.post_status)
+
+    async def _stream(self, request: web.Request):
+        assert request.query.get("live_only") == "1"
+        resp = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await resp.prepare(request)
+        await resp.write(b": connected\n\n")
+        self._streams.append(resp)
+        try:
+            while True:
+                await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            raise
+        finally:
+            if resp in self._streams:
+                self._streams.remove(resp)
+
+    async def push(self, **envelope: Any) -> None:
+        frame = f"event: {envelope['type']}\ndata: {json.dumps(envelope)}\n\n".encode()
+        for resp in list(self._streams):
+            await resp.write(frame)
+
+    async def agent_replies(self, text: str, *, lifecycle: bool = True, chat_id: str = "chat-1") -> None:
+        """The envelopes one agent turn produces, for the last posted message."""
+        umid = self.posts[-1]["user_message_id"]
+        await self.push(type="user_message", chat_id=chat_id, message_id=umid, text=self.posts[-1]["text"])
+        if lifecycle:
+            await self.push(type="turn_start", chat_id=chat_id, turn_id="t1", user_message_id=umid)
+        await self.push(type="reply_delta", chat_id=chat_id, message_id="msg_ack", text="On it.")
+        await self.push(type="reply_final", chat_id=chat_id, message_id="msg_ack")
+        await self.push(type="tool_call", chat_id=chat_id, message_id="tc_1")
+        half = len(text) // 2
+        await self.push(type="reply_delta", chat_id=chat_id, message_id="msg_answer", text=text[:half])
+        await self.push(type="reply_delta", chat_id=chat_id, message_id="msg_answer", text=text)
+        await self.push(type="reply_final", chat_id=chat_id, message_id="msg_answer")
+        if lifecycle:
+            await self.push(type="turn_end", chat_id=chat_id, turn_id="t1", user_message_id=umid,
+                            outcome="success", replied=True, active_turns=0)

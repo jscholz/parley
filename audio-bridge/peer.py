@@ -83,7 +83,7 @@ class PeerSession:
     """One active WebRTC peer (PeerConnection + bridges + bookkeeping)."""
 
     peer_id: str
-    mode: str  # 'stream' | 'talk'
+    mode: str  # 'stream' | 'talk' | 'live'
     pc: "RTCPeerConnection" = field(repr=False)
     created_at: float = field(default_factory=time.time)
     last_active: float = field(default_factory=time.time)
@@ -98,6 +98,10 @@ class PeerSession:
     # stt_bridge._dispatch_to_agent which broke after the first
     # reply_final and missed post-tool-call reply bubbles.
     parley_stream_task: Optional[asyncio.Task] = None
+    # mode='live' only: the session with the Realtime-compatible server
+    # (live_voice.py). In that mode stt_task is the mic forwarder and
+    # parley_stream_task the watcher for delegated agent turns.
+    live_task: Optional[asyncio.Task] = None
     # Registry hooks for the bridges to push events through.
     on_transcript: Optional[Callable[[str, bool], Awaitable[None]]] = None
     # Client-initiated data channel ('events') for transcript + reply
@@ -118,7 +122,7 @@ class PeerSession:
         if self.closed:
             return
         self.closed = True
-        for task_attr in ("stt_task", "tts_task", "parley_stream_task"):
+        for task_attr in ("stt_task", "tts_task", "parley_stream_task", "live_task"):
             t: Optional[asyncio.Task] = getattr(self, task_attr)
             if t and not t.done():
                 t.cancel()

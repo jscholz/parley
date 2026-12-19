@@ -311,6 +311,9 @@ export async function resetServerSettings(page, overrides = {}) {
     // is shared across scenarios — without a reset here that leaks to
     // every later scenario that touches the mic.
     dictateRealtime: true,
+    // Live voice (live-voice-call-mode flips it): off, or every later
+    // scenario's call would ask the provider catalogue first.
+    liveVoice: false,
   };
   const target = { ...defaults, ...overrides };
   // Use a Promise.all of fetches; the proxy handles each independently.

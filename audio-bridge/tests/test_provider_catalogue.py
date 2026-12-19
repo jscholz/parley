@@ -1,0 +1,193 @@
+"""What each provider says it can do, the catalogue a setup screen reads
+(GET /v1/providers), and the refusals a missing capability produces."""
+
+import json
+import logging
+import os
+import sys
+
+import aiohttp
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from fakes import SECRET, dominant_hz, serve, tone  # noqa: E402
+
+import signaling  # noqa: E402
+from catalogue import build_catalogue  # noqa: E402
+from config import ProviderSpec, VoiceConfig, voice_config_from_env  # noqa: E402
+from pcm import PcmResampler, resample_pcm  # noqa: E402
+from providers import (  # noqa: E402
+    CapabilityMissing, get_stt_provider, get_tts_provider, register_stt_provider,
+    require_stt_capability, stt_capabilities, tts_capabilities,
+)
+from providers.base import ProviderInfo, install_handshake_log_filter  # noqa: E402
+
+KEY_NAMES = ("DEEPGRAM_API_KEY", "ELEVENLABS_API_KEY", "PARLEY_OPENAI_SPEECH_KEY", "OPENAI_API_KEY")
+
+
+def test_declared_capabilities():
+    assert stt_capabilities("deepgram") == {"live", "interim", "batch", "diarize", "keyterms"}
+    assert stt_capabilities("elevenlabs") == {"live", "interim", "batch", "diarize", "keyterms"}
+    assert stt_capabilities("openai") == {"live", "interim", "batch", "keyterms"}
+    assert stt_capabilities("noop") == {"live"}
+    for name in ("deepgram_aura", "elevenlabs", "openai", "fixture"):
+        assert tts_capabilities(name) == {"streaming"}
+    # A provider registered without a record declares nothing and is not refused.
+    register_stt_provider("undeclared-test", lambda spec: None)
+    assert stt_capabilities("undeclared-test") is None
+    require_stt_capability("undeclared-test", "diarize")
+    with pytest.raises(CapabilityMissing) as info:
+        require_stt_capability("openai", "diarize")
+    assert isinstance(info.value, NotImplementedError)
+    assert "openai" in str(info.value) and "diarize" in str(info.value)
+
+
+def test_new_providers_come_from_the_same_factory():
+    assert type(get_stt_provider(ProviderSpec(provider="elevenlabs"))).__name__ == "ElevenLabsSTT"
+    assert type(get_stt_provider(ProviderSpec(provider="openai"))).__name__ == "OpenAISTT"
+    assert type(get_tts_provider(ProviderSpec(provider="elevenlabs"))).__name__ == "ElevenLabsTTS"
+    assert type(get_tts_provider(ProviderSpec(provider="openai"))).__name__ == "OpenAITTS"
+
+
+def test_env_selection_leaves_deepgram_users_alone():
+    default = VoiceConfig.defaults()
+    cfg = voice_config_from_env({})
+    assert cfg.stt == default.stt and cfg.tts == default.tts
+    cfg = voice_config_from_env({
+        "PARLEY_AUDIO_STT_PROVIDER": "openai", "PARLEY_AUDIO_STT_LANGUAGE": "de",
+        "PARLEY_AUDIO_TTS_PROVIDER": "elevenlabs", "PARLEY_AUDIO_TTS_VOICE": "abc", "PARLEY_AUDIO_TTS_MODEL": "eleven_v4_turbo",
+    })
+    assert (cfg.stt.provider, cfg.stt.api_key_env, cfg.stt.options) == ("openai", None, {"language": "de"})
+    assert (cfg.tts.provider, cfg.tts.options) == ("elevenlabs", {"voice": "abc", "model": "eleven_v4_turbo"})
+    # Naming the default explicitly keeps its key variable and defaults.
+    cfg = voice_config_from_env({"PARLEY_AUDIO_STT_PROVIDER": "deepgram", "PARLEY_AUDIO_TTS_VOICE": "aura-2-luna-en"})
+    assert cfg.stt == default.stt
+    assert cfg.tts.api_key_env == "DEEPGRAM_API_KEY" and cfg.tts.options["voice"] == "aura-2-luna-en"
+    # The smoke rig's switches still select the test providers.
+    cfg = voice_config_from_env({"PARLEY_AUDIO_STT_PROVIDER": "noop", "PARLEY_AUDIO_TTS_PROVIDER": "fixture", "PARLEY_AUDIO_TTS_WAV_PATH": "/x.wav"})
+    assert (cfg.stt.provider, cfg.tts.provider, cfg.tts.options) == ("noop", "fixture", {"wav_path": "/x.wav"})
+
+
+def _check_catalogue_shape(cat):
+    assert [s["id"] for s in cat["slots"]] == ["stt", "tts", "live"]
+    for slot in cat["slots"]:
+        assert isinstance(slot["label"], str) and slot["label"]
+        cur = slot["current"]
+        assert cur is None or (isinstance(cur["provider"], str) and isinstance(cur["configured"], bool))
+        for opt in slot["options"]:
+            assert {"id", "label", "description", "kind", "fields", "env", "capabilities", "available"} <= set(opt)
+            assert opt["kind"] in ("api-key", "endpoint")
+            assert isinstance(opt["available"], bool)
+            assert all(isinstance(c, str) for c in opt["capabilities"])
+            for f in opt["fields"]:
+                assert {"name", "label", "type", "required"} <= set(f)
+                assert f["type"] in ("secret", "text", "url")
+                assert f["name"] in opt["env"]
+
+
+def test_catalogue_shape_selection_and_no_secret_values():
+    env = {"ELEVENLABS_API_KEY": SECRET, "OPENAI_API_KEY": SECRET + "-other"}
+    cfg = voice_config_from_env({"PARLEY_AUDIO_TTS_PROVIDER": "elevenlabs"})
+    cat = build_catalogue(cfg, env)
+    _check_catalogue_shape(cat)
+    stt, tts, _live = cat["slots"]
+    assert stt["current"] == {"provider": "deepgram", "configured": False}  # no DEEPGRAM_API_KEY here
+    assert tts["current"] == {"provider": "elevenlabs", "configured": True}
+    assert [o["id"] for o in stt["options"]] == ["deepgram", "elevenlabs", "openai"]  # test providers are not offered
+    assert [o["id"] for o in tts["options"]] == ["deepgram_aura", "elevenlabs", "openai"]
+    by_id = {o["id"]: o for o in stt["options"]}
+    assert by_id["deepgram"]["configured"] is False and by_id["elevenlabs"]["configured"] is True
+    assert by_id["openai"]["configured"] is True  # through the OPENAI_API_KEY fallback
+    assert by_id["openai"]["env"][:2] == ["PARLEY_OPENAI_SPEECH_KEY", "OPENAI_API_KEY"]
+    assert by_id["openai"]["fields"][0]["name"] == "PARLEY_OPENAI_SPEECH_KEY"
+    assert "diarize" in by_id["deepgram"]["capabilities"] and "diarize" not in by_id["openai"]["capabilities"]
+    text = json.dumps(cat)
+    assert SECRET not in text
+
+
+async def _with_bridge(monkeypatch, cfg, fn):
+    """Serve the bridge's routes for *cfg* and call fn(base_url)."""
+    for name in ("_VOICE_CONFIG", "_API_SERVER_REF", "_PROXY_URL", "_BACKEND"):
+        monkeypatch.setattr(signaling, name, getattr(signaling, name))
+
+    def routes(app):
+        signaling.register_routes(app, voice_config=cfg, proxy_url="http://127.0.0.1:9")
+        app.on_startup.clear()  # no registry sweep in a unit test
+
+    async with serve(routes) as base:
+        async with aiohttp.ClientSession() as http:
+            return await fn(http, base)
+
+
+@pytest.mark.asyncio
+async def test_providers_route_serves_the_catalogue(monkeypatch):
+    for name in KEY_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DEEPGRAM_API_KEY", SECRET)
+
+    async def call(http, base):
+        async with http.get(f"{base}/v1/providers") as resp:
+            return resp.status, await resp.text()
+
+    status, body = await _with_bridge(monkeypatch, VoiceConfig.defaults(), call)
+    assert status == 200 and SECRET not in body
+    cat = json.loads(body)
+    _check_catalogue_shape(cat)
+    assert cat["slots"][0]["current"] == {"provider": "deepgram", "configured": True}
+
+
+@pytest.mark.asyncio
+async def test_missing_capabilities_are_refused_with_501(monkeypatch):
+    monkeypatch.setenv("PARLEY_OPENAI_SPEECH_KEY", SECRET)
+    register_stt_provider("batch-only-test", lambda spec: object(), ProviderInfo(
+        id="batch-only-test", label="Batch only", description="", capabilities=frozenset({"batch"}), hidden=True,
+    ))
+
+    async def openai_calls(http, base):
+        async with http.post(f"{base}/v1/transcribe-diarized", data=b"audio", headers={"Content-Type": "audio/mp4"}) as resp:
+            return resp.status, await resp.json()
+
+    status, body = await _with_bridge(monkeypatch, voice_config_from_env({"PARLEY_AUDIO_STT_PROVIDER": "openai"}), openai_calls)
+    assert status == 501
+    assert body["capability"] == "diarize" and body["provider"] == "openai"
+    assert "does not support diarized batch" in body["error"]
+
+    async def batch_only_calls(http, base):
+        offer = {"sdp": "v=0", "type": "offer", "mode": "talk"}
+        async with http.post(f"{base}/v1/rtc/offer", json=offer) as resp:
+            return resp.status, await resp.json()
+
+    status, body = await _with_bridge(monkeypatch, voice_config_from_env({"PARLEY_AUDIO_STT_PROVIDER": "batch-only-test"}), batch_only_calls)
+    assert status == 501 and body["error"]["type"] == "capability_missing"
+    assert "'live'" in body["error"]["message"]
+
+    async def noop_transcribe(http, base):
+        async with http.post(f"{base}/v1/transcribe", data=b"audio", headers={"Content-Type": "audio/webm"}) as resp:
+            return resp.status, await resp.json()
+
+    status, body = await _with_bridge(monkeypatch, voice_config_from_env({"PARLEY_AUDIO_STT_PROVIDER": "noop"}), noop_transcribe)
+    assert status == 501 and "does not support batch" in body["error"]
+
+
+def test_handshake_debug_lines_lose_their_secret(caplog):
+    install_handshake_log_filter()
+    caplog.set_level(logging.DEBUG)
+    log = logging.getLogger("websockets.client")
+    log.debug("> %s: %s", "Authorization", f"Token {SECRET}")
+    log.debug("> %s: %s", "xi-api-key", SECRET)
+    log.debug("> %s: %s", "User-Agent", "Python")
+    assert SECRET not in caplog.text
+    assert "> Authorization: [redacted]" in caplog.text and "> User-Agent: Python" in caplog.text
+
+
+def test_resampler_keeps_pitch_level_and_duration():
+    for src, dst in ((24000, 16000), (16000, 24000), (48000, 24000)):
+        pcm = tone(src, 1.0, freq=440.0)
+        stream = PcmResampler(src, dst)
+        out = b"".join(stream.convert(pcm[i:i + 1001]) for i in range(0, len(pcm), 1001)) + stream.flush()
+        assert abs(len(out) // 2 - dst) <= dst // 100
+        assert abs(dominant_hz(out, dst) - 440.0) <= 2.0
+        assert len(resample_pcm(pcm, src, dst)) == len(out)
+    same = PcmResampler(16000, 16000)
+    assert same.convert(b"\x01\x02\x03") + same.convert(b"\x04") == b"\x01\x02\x03\x04"  # odd byte carried

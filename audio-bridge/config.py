@@ -5,7 +5,7 @@ Reads the ``voice:`` block from ``~/.hermes/config.yaml``::
 
     voice:
       stt:
-        provider: deepgram          # or local_whisper (stub), openai (future)
+        provider: deepgram          # or elevenlabs, openai (providers/)
         api_key_env: DEEPGRAM_API_KEY
         # provider-specific options under model/extras keys
         model: nova-3
@@ -136,3 +136,61 @@ def load_voice_config(raw: Dict[str, Any] | None) -> VoiceConfig:
     )
 
     return VoiceConfig(stt=stt, tts=tts, bind_host=bind_host, enabled=enabled)
+
+
+def voice_config_from_env(environ: Optional[Dict[str, str]] = None) -> VoiceConfig:
+    """The bridge's boot-time selection (bridge.py).
+
+    Nothing set → the Deepgram defaults, unchanged. Otherwise:
+
+        PARLEY_AUDIO_STT_PROVIDER   deepgram | elevenlabs | openai | noop
+        PARLEY_AUDIO_STT_MODEL      provider model id (optional)
+        PARLEY_AUDIO_STT_LANGUAGE   language code (optional)
+        PARLEY_AUDIO_TTS_PROVIDER   deepgram_aura | elevenlabs | openai | fixture
+        PARLEY_AUDIO_TTS_VOICE      provider voice id (optional)
+        PARLEY_AUDIO_TTS_MODEL      provider model id (optional)
+        PARLEY_AUDIO_TTS_WAV_PATH   fixture provider only
+
+    Keys are NOT read here: each provider resolves its own at
+    construction (providers/base.py ``resolve_api_key``), so a spec
+    built from env carries no ``api_key_env`` unless it is the default
+    provider's.
+    """
+    env = os.environ if environ is None else environ
+
+    def _get(name: str) -> Optional[str]:
+        value = env.get(name)
+        return value.strip() if isinstance(value, str) and value.strip() else None
+
+    base = VoiceConfig.defaults()
+
+    def _spec(default: ProviderSpec, provider: Optional[str], extra: Dict[str, Any]) -> ProviderSpec:
+        if not provider or provider == default.provider:
+            if not extra:
+                return default
+            return ProviderSpec(
+                provider=default.provider,
+                api_key_env=default.api_key_env,
+                options={**default.options, **extra},
+            )
+        return ProviderSpec(provider=provider, options=dict(extra))
+
+    stt_extra: Dict[str, Any] = {}
+    if _get("PARLEY_AUDIO_STT_MODEL"):
+        stt_extra["model"] = _get("PARLEY_AUDIO_STT_MODEL")
+    if _get("PARLEY_AUDIO_STT_LANGUAGE"):
+        stt_extra["language"] = _get("PARLEY_AUDIO_STT_LANGUAGE")
+    tts_extra: Dict[str, Any] = {}
+    if _get("PARLEY_AUDIO_TTS_VOICE"):
+        tts_extra["voice"] = _get("PARLEY_AUDIO_TTS_VOICE")
+    if _get("PARLEY_AUDIO_TTS_MODEL"):
+        tts_extra["model"] = _get("PARLEY_AUDIO_TTS_MODEL")
+    if _get("PARLEY_AUDIO_TTS_WAV_PATH"):
+        tts_extra["wav_path"] = _get("PARLEY_AUDIO_TTS_WAV_PATH")
+
+    return VoiceConfig(
+        stt=_spec(base.stt, _get("PARLEY_AUDIO_STT_PROVIDER"), stt_extra),
+        tts=_spec(base.tts, _get("PARLEY_AUDIO_TTS_PROVIDER"), tts_extra),
+        bind_host=base.bind_host,
+        enabled=base.enabled,
+    )
