@@ -21,6 +21,7 @@ import * as suppress from './suppress.ts';
 import * as realtimeBarge from './realtimeBarge.ts';
 import * as turnGuard from './turnGuard.ts';
 import * as linkQuality from './linkQuality.ts';
+import * as liveVoice from './liveVoice.ts';
 import * as settings from '../../settings.ts';
 import * as backend from '../../backend.ts';
 import { playFeedback } from '../shared/feedback.ts';
@@ -308,7 +309,9 @@ export function init(o: ControlsOpts) {
     // it is not a barge detector, it never reads the mic while TTS is
     // audible, and dictation's commit trigger must not silently depend
     // on a barge setting. See turnGuard.ts.
-    if (state === 'connected') {
+    // Not in live mode: there the model server owns turn taking and
+    // interruption, and no reply is ever read out by the bridge's TTS.
+    if (state === 'connected' && mode !== 'live') {
       const micForGuard = conn.getMicStream();
       if (micForGuard) {
         turnGuard.start({
@@ -364,7 +367,9 @@ export function init(o: ControlsOpts) {
     else if (state === 'connected') opts.onStatus(
       // 'stream' = the call carries your voice only: replies come back as
       // text because spoken replies are off (or set to this device's voice).
-      mode === 'talk' ? 'On call' : 'On call · replies as text (spoken replies are off — Settings › Voice)', 'ok');
+      mode === 'talk' ? 'On call'
+        : mode === 'live' ? 'On call · live voice'
+        : 'On call · replies as text (spoken replies are off — Settings › Voice)', 'ok');
     else if (state === 'reconnecting') opts.onStatus('Reconnecting…', 'live');
     else if (state === 'closing') opts.onStatus('Closing…');
     else if (state === 'failed') opts.onStatus('Call failed', 'err');
@@ -388,9 +393,10 @@ export async function toggleCall(): Promise<void> {
   }
   // Talk mode requires bridge TTS over the peer track; with
   // ttsEngine='local' the bridge isn't the audio source so force
-  // stream mode (matches the gating in main.ts startCallStream).
-  const sx = settings.get() as any;
-  const mode: conn.CallMode = (sx.tts && sx.ttsEngine !== 'local') ? 'talk' : 'stream';
+  // stream mode. Live voice, when on and configured, takes the call
+  // instead. One rule for this path and main.ts startCallStream:
+  // liveVoice.ts chooseCallMode.
+  const mode: conn.CallMode = await liveVoice.resolveCallMode(settings.get() as any);
   log('[webrtc-controls] toggleCall open mode=', mode);
   try {
     await conn.open(mode, resolveCallSession());

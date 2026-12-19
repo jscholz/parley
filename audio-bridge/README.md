@@ -15,6 +15,9 @@ isolates audio failure modes from the proxy.
 | `tts_bridge.py` | TTS playback over the WebRTC audio track. |
 | `dispatch_listener.py` | Per-turn `/api/parley/stream` subscription (`?live_only=1`) so the bridge knows when the agent's reply text is ready to TTS. |
 | `providers/` | STT + TTS provider adapters (Deepgram is the default for both; ElevenLabs and OpenAI are selectable). See "Speech providers" below. |
+| `live_voice.py` | Peer mode `live`: relays the call to a Realtime-compatible speech-to-speech server and delegates to the agent. See [`docs/LIVE_VOICE.md`](../docs/LIVE_VOICE.md). |
+| `live_protocol.py` | Every event name and message shape of that server protocol, in one module. |
+| `agent_turn.py` | Ask the agent something through the proxy and wait for its reply (live voice's `ask_agent`). |
 | `catalogue.py` | `GET /v1/providers`: the provider catalogue a setup screen renders. |
 | `pcm.py` | Streaming sample-rate conversion for 16-bit mono PCM. |
 | `tests/` | Pytest suite — runs against the in-process app. |
@@ -60,6 +63,16 @@ Adding a provider: implement `STTProvider` / `TTSProvider`, register it
 with a `ProviderInfo`, import it in `providers/__init__.py`, and give it
 tests against a local fake (`tests/fakes.py`). TTS must yield 16 kHz mono
 16-bit little-endian PCM; STT receives the same in 20 ms frames.
+
+## Live voice
+
+A third call mode, `live`, beside `stream` and `talk`: a speech-to-speech
+model holds the conversation and calls `ask_agent` to hand work to the
+user's agent. On when `PARLEY_LIVE_URL` names a server that speaks the
+OpenAI Realtime protocol (OpenAI's, or a local one); optional
+`PARLEY_LIVE_API_KEY`, `PARLEY_LIVE_MODEL`, `PARLEY_LIVE_VOICE`. The
+contract such a server must meet, and everything else about the mode, is
+in [`docs/LIVE_VOICE.md`](../docs/LIVE_VOICE.md).
 
 ## Wire protocol
 

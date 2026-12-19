@@ -1,0 +1,225 @@
+"""
+Ask the user's agent something and wait for its answer.
+
+Used by live voice (live_voice.py) when the speech model hands work to
+the agent. The request travels the same road a spoken turn does:
+
+    POST <proxy>/api/parley/messages  {chat_id, text, voice: true, user_message_id}
+    GET  <proxy>/api/parley/stream?chat_id=…&live_only=1   (reply envelopes)
+
+so it lands in the chat as an ordinary turn, on every device, and the
+bridge never talks to the agent directly.
+
+The stream is subscribed for the whole call (a reply can start before a
+per-request subscription would be up). One request is in flight at a
+time. A turn is over at its ``turn_end`` envelope when the agent
+brackets turns with ``turn_start`` / ``turn_end``; an agent that does
+not is taken to be done once a reply has finished and nothing further
+has arrived for ``QUIET_AFTER_REPLY_S``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TIMEOUT_S = 300.0
+QUIET_AFTER_REPLY_S = 3.0
+STREAM_READY_WAIT_S = 5.0
+MAX_REPLY_CHARS = 6000
+
+
+@dataclass
+class AgentReply:
+    ok: bool
+    text: str = ""
+    error: str = ""
+
+    def as_tool_output(self) -> Dict[str, Any]:
+        if self.ok:
+            return {"reply": self.text}
+        out: Dict[str, Any] = {"error": self.error or "the agent did not answer"}
+        if self.text:
+            out["partial_reply"] = self.text
+        return out
+
+
+@dataclass
+class _Turn:
+    user_message_id: str
+    bubbles: Dict[str, str] = field(default_factory=dict)   # message_id -> latest text
+    finished: List[str] = field(default_factory=list)       # message_ids, in reply_final order
+    lifecycle: bool = False                                  # saw our turn_start
+    ended: bool = False
+    outcome: str = ""
+    error: str = ""
+    last_event_at: float = field(default_factory=time.monotonic)
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def reply_text(self) -> str:
+        for mid in reversed(self.finished):
+            if (self.bubbles.get(mid) or "").strip():
+                return self.bubbles[mid].strip()
+        for text in reversed(list(self.bubbles.values())):
+            if text.strip():
+                return text.strip()
+        return ""
+
+
+class AgentTurns:
+    def __init__(self, proxy_url: str, chat_id: str) -> None:
+        self.proxy_url = (proxy_url or "http://127.0.0.1:3001").rstrip("/")
+        self.chat_id = chat_id
+        self._turn: Optional[_Turn] = None
+        self._lock = asyncio.Lock()
+        self._connected = asyncio.Event()
+        self._event_name: Optional[str] = None
+
+    # ── the standing subscription ─────────────────────────────────────
+
+    async def run(self) -> None:
+        """Stay subscribed until cancelled; reconnect with backoff."""
+        import aiohttp  # type: ignore
+
+        url = f"{self.proxy_url}/api/parley/stream?chat_id={self.chat_id}&live_only=1"
+        backoff = 0.5
+        async with aiohttp.ClientSession() as http:
+            while True:
+                try:
+                    async with http.get(url, timeout=aiohttp.ClientTimeout(total=None)) as resp:
+                        if resp.status != 200:
+                            raise RuntimeError(f"stream answered {resp.status}")
+                        backoff = 0.5
+                        self._connected.set()
+                        async for raw in resp.content:
+                            self.feed_line(raw)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logger.warning("[agent-turn] chat %s stream: %s (retry in %.1fs)", self.chat_id[:12], e, backoff)
+                finally:
+                    self._connected.clear()
+                await asyncio.sleep(backoff)
+                backoff = min(8.0, backoff * 2)
+
+    def feed_line(self, raw: bytes) -> None:
+        """One raw SSE line from the stream."""
+        line = raw.rstrip(b"\r\n")
+        if not line:
+            self._event_name = None
+            return
+        if line.startswith(b"event:"):
+            self._event_name = line[6:].strip().decode("utf-8", "replace")
+            return
+        if not line.startswith(b"data:"):
+            return
+        try:
+            env = json.loads(line[5:].strip())
+        except (ValueError, TypeError):
+            return
+        if isinstance(env, dict):
+            self.feed_envelope(self._event_name or env.get("type"), env)
+
+    def feed_envelope(self, kind: Any, env: Dict[str, Any]) -> None:
+        turn = self._turn
+        if turn is None or turn.ended:
+            return
+        mid = str(env.get("message_id") or "")
+        ours = env.get("user_message_id") == turn.user_message_id
+        if kind == "turn_start" and ours:
+            turn.lifecycle = True
+        elif kind == "turn_end" and ours:
+            turn.ended = True
+            turn.outcome = str(env.get("outcome") or "")
+        elif kind == "reply_delta":
+            text = env.get("text")
+            if isinstance(text, str) and text:
+                turn.bubbles[mid] = text  # cumulative per bubble
+        elif kind == "reply_final":
+            if mid not in turn.finished:
+                turn.finished.append(mid)
+        elif kind == "error":
+            turn.error = str(env.get("message") or env.get("error") or "the agent reported an error")[:300]
+            if ours:  # the proxy could not hand this turn to the agent at all
+                turn.ended = True
+                turn.outcome = "failed"
+        elif kind not in ("tool_call", "tool_result", "typing", "status"):
+            return  # not evidence that this turn is still working
+        turn.last_event_at = time.monotonic()
+        turn.changed.set()
+
+    # ── one request ───────────────────────────────────────────────────
+
+    async def ask(self, text: str, timeout_s: float = DEFAULT_TIMEOUT_S) -> AgentReply:
+        async with self._lock:
+            try:
+                await asyncio.wait_for(self._connected.wait(), STREAM_READY_WAIT_S)
+            except asyncio.TimeoutError:
+                return AgentReply(False, error="could not reach the agent (no reply stream)")
+            turn = _Turn(user_message_id=f"umsg_{uuid.uuid4().hex}")
+            self._turn = turn
+            try:
+                posted = await self._post(text, turn.user_message_id)
+                if posted:
+                    return AgentReply(False, error=posted)
+                return await self._wait(turn, timeout_s)
+            finally:
+                self._turn = None
+
+    async def _post(self, text: str, user_message_id: str) -> str:
+        """Hand the turn to the proxy. Returns an error string, or ''."""
+        import aiohttp  # type: ignore
+
+        body = {"chat_id": self.chat_id, "text": text, "voice": True, "user_message_id": user_message_id}
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
+                async with http.post(f"{self.proxy_url}/api/parley/messages", json=body) as resp:
+                    if resp.status not in (200, 202):
+                        detail = (await resp.text())[:200]
+                        logger.warning("[agent-turn] chat %s POST refused %d: %s", self.chat_id[:12], resp.status, detail)
+                        return f"the agent could not be reached (HTTP {resp.status})"
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("[agent-turn] chat %s POST failed: %s", self.chat_id[:12], e)
+            return "the agent could not be reached"
+        return ""
+
+    async def _wait(self, turn: _Turn, timeout_s: float) -> AgentReply:
+        deadline = time.monotonic() + timeout_s
+        while True:
+            now = time.monotonic()
+            if turn.ended:
+                break
+            if not turn.lifecycle and turn.finished and now - turn.last_event_at >= QUIET_AFTER_REPLY_S:
+                break
+            if now >= deadline:
+                return AgentReply(
+                    False, text=turn.reply_text()[:MAX_REPLY_CHARS],
+                    error=f"the agent has not finished after {int(timeout_s)} seconds; "
+                          "its answer will appear in the chat when it does",
+                )
+            turn.changed.clear()
+            wake = deadline - now
+            if not turn.lifecycle and turn.finished:
+                wake = min(wake, QUIET_AFTER_REPLY_S - (now - turn.last_event_at) + 0.01)
+            try:
+                await asyncio.wait_for(turn.changed.wait(), max(0.01, wake))
+            except asyncio.TimeoutError:
+                pass
+        text = turn.reply_text()[:MAX_REPLY_CHARS]
+        if text and turn.outcome in ("", "success"):
+            return AgentReply(True, text=text)
+        if text:
+            return AgentReply(False, text=text, error=turn.error or f"the agent's turn ended with {turn.outcome}")
+        return AgentReply(False, error=turn.error or "the agent finished without a reply")
+
+
+__all__ = ["AgentReply", "AgentTurns", "DEFAULT_TIMEOUT_S", "QUIET_AFTER_REPLY_S"]

@@ -69,7 +69,7 @@ Opens a peer. `handle_offer`.
 | field | required | meaning |
 |---|---|---|
 | `sdp`, `type` | yes | The client's offer. `type` must be `"offer"`. |
-| `mode` | no (default `stream`) | `talk`: two-way call, the bridge adds an outbound audio track and speaks replies. `stream`: mic in and transcripts out only, no agent voice. |
+| `mode` | no (default `stream`) | `talk`: two-way call, the bridge adds an outbound audio track and speaks replies. `stream`: mic in and transcripts out only, no agent voice. `live`: a speech-to-speech model holds the call; different envelopes, see [LIVE_VOICE.md](LIVE_VOICE.md). |
 | `chat_id` | for calls | The Parley chat this call belongs to. Turns are posted to it and its replies are spoken. |
 | `keyterms` | no | Words to bias speech recognition towards, for this peer only. Non-strings and blanks are dropped. |
 | `voice` | no | TTS voice id for this peer. Must match `[A-Za-z0-9._-]{1,64}`; anything else is ignored and the configured default is used. |

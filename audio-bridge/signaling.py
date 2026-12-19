@@ -8,7 +8,7 @@ directly: the parley proxy forwards ``/api/rtc/*`` here.
 Routes:
 
     POST /v1/rtc/offer
-        Body: { "sdp": "<offer SDP>", "type": "offer", "mode": "stream"|"talk",
+        Body: { "sdp": "<offer SDP>", "type": "offer", "mode": "stream"|"talk"|"live",
                 "chat_id": "<parley chat id>",        # optional; routes turns
                                                       # via /api/parley/messages
                 "conv_name": "<conversation name>",   # optional; legacy route
@@ -16,7 +16,9 @@ Routes:
                 "keyterms": ["..."],                  # optional STT vocabulary
                 "voice": "<tts voice id>" }           # optional TTS voice
         Returns: { "peer_id": "...", "sdp": "<answer SDP>", "type": "answer",
-                   "mode": "stream"|"talk" }
+                   "mode": "stream"|"talk"|"live" }
+        mode "live" (live_voice.py) needs PARLEY_LIVE_URL (else 501
+        live_not_configured); without a chat_id it cannot delegate.
 
     POST /v1/rtc/ice
         Body: { "peer_id": "...", "candidate": {sdp..., sdpMid, sdpMLineIndex} }
@@ -126,11 +128,24 @@ async def handle_offer(request: "web.Request") -> "web.Response":
     mode = (payload.get("mode") or "stream").lower()
     if not sdp or sdp_type != "offer":
         return _err("missing or non-offer sdp")
-    if mode not in {"stream", "talk"}:
-        return _err(f"invalid mode {mode!r}; expected 'stream' or 'talk'")
-    # Both modes transcribe the mic as it arrives; talk also speaks.
+    if mode not in {"stream", "talk", "live"}:
+        return _err(f"invalid mode {mode!r}; expected 'stream', 'talk' or 'live'")
+    live_config = None
+    if mode == "live":
+        # Live voice: a speech-to-speech model holds the call (live_voice.py).
+        # It needs its server configured. Without a chat_id (a call opened
+        # before any chat exists) the call still works; ask_agent then
+        # answers that there is no chat to ask in.
+        import live_voice
+        live_config = live_voice.LiveConfig.from_env()
+        if not live_config.configured:
+            return _err(
+                "live voice is not configured on this server (set PARLEY_LIVE_URL)",
+                status=501, code="live_not_configured",
+            )
+    # stream and talk transcribe the mic as it arrives; talk also speaks.
     # Refuse here rather than connect a call that can never hear or speak.
-    if _VOICE_CONFIG is not None:
+    elif _VOICE_CONFIG is not None:
         from providers import CapabilityMissing, require_stt_capability, require_tts_capability
         from providers.base import STT_LIVE, TTS_STREAMING
         try:
@@ -239,7 +254,11 @@ async def handle_offer(request: "web.Request") -> "web.Response":
     import dispatch_listener
     import barge_policy
 
-    stt_bridge.attach(peer, voice_config=_VOICE_CONFIG, api_server=_API_SERVER_REF)
+    if mode == "live":
+        import live_voice
+        live_voice.attach(peer, live_config, proxy_url=_PROXY_URL)
+    else:
+        stt_bridge.attach(peer, voice_config=_VOICE_CONFIG, api_server=_API_SERVER_REF)
     if mode == "talk":
         tts_bridge.attach(peer, voice_config=_VOICE_CONFIG, api_server=_API_SERVER_REF)
         # Bridge-side BargePolicy emits {type:'speech-active'} envelopes
@@ -285,6 +304,9 @@ async def handle_offer(request: "web.Request") -> "web.Response":
             peer_id, channel.label, channel.id,
         )
         dispatch_listener.bind_if_pending(peer, channel)
+        live = peer.extra.get("live_session")
+        if live is not None:
+            live.on_data_channel_open()
 
         @channel.on("close")
         def _on_dc_close():  # pragma: no cover
@@ -678,6 +700,7 @@ async def handle_providers(request: "web.Request") -> "web.Response":
     if _VOICE_CONFIG is None:
         return _err("not initialized", status=503, code="not_ready")
     import providers  # noqa: F401 — registers the adapters the catalogue lists
+    import live_voice  # noqa: F401 — fills the catalogue's "live" slot
     from catalogue import build_catalogue
     return web.json_response(build_catalogue(_VOICE_CONFIG))
 

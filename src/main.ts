@@ -124,6 +124,7 @@ import * as webrtcDictation from './audio/realtime/dictation.ts';
 import * as webrtcDictate from './audio/realtime/dictate.ts';
 import * as browserDictate from './audio/streaming/browserDictate.ts';
 import * as webrtcSuppress from './audio/realtime/suppress.ts';
+import * as liveVoice from './audio/realtime/liveVoice.ts';
 import * as bgTrace from './bgTrace.ts';
 import * as transcriptStore from './transcript/store.ts';
 import { bindTranscriptPipeline } from './transcript/index.ts';
@@ -750,7 +751,7 @@ async function boot() {
   fakeLock.init({
     statusFn: () => ({
       listening: webrtcControls.isOpen() && webrtcControls.currentMode() === 'stream',
-      speaking: webrtcControls.isOpen() && webrtcControls.currentMode() === 'talk',
+      speaking: webrtcControls.isOpen() && (webrtcControls.currentMode() === 'talk' || webrtcControls.currentMode() === 'live'),
       modelLabel: (() => {
         const e = settings.getCurrentModelEntry?.();
         if (!e) return '';
@@ -2663,6 +2664,28 @@ async function boot() {
       if (btn) btn.classList.add('listening');
       return;
     }
+    if (ev.type === 'live-state') {
+      // Live voice: where the session with the model server stands.
+      // `ready` needs no words (the listening cue plays); the rest do.
+      log('[live] state', ev.state, ev.detail || '');
+      if (ev.state === 'reconnecting') status.setStatus('Live voice reconnecting…', 'live');
+      else if (ev.state === 'failed') status.setStatus(`Live voice unavailable: ${ev.detail || 'server not reachable'}`, 'err');
+      else if (ev.state === 'error') status.setStatus(`Live voice: ${ev.detail || 'error'}`, 'err');
+      else if (ev.state === 'ready') status.setStatus('On call · live voice', 'ok');
+      return;
+    }
+    if (ev.type === 'live-delegation') {
+      if (ev.state === 'started') status.setStatus('Asking your agent…', 'live');
+      else if (ev.state === 'failed') status.setStatus(`Your agent did not answer: ${ev.detail || 'unknown reason'}`, 'err');
+      else status.setStatus('On call · live voice', 'ok');
+      return;
+    }
+    if (ev.type === 'live-transcript') {
+      // Not stored in the chat yet (docs/LIVE_VOICE.md §7): logged, so a
+      // debug dump shows what was said.
+      if (ev.is_final) log('[live]', ev.role, 'said:', ev.text);
+      return;
+    }
     if (ev.type !== 'transcript' || typeof ev.text !== 'string') return;
     if (ev.role === 'assistant') {
       // Talk-mode suppression arming rides the DATA CHANNEL, not the SSE
@@ -4380,9 +4403,11 @@ async function boot() {
     // outbound audio path to carry. Force stream mode in that case so
     // the user gets text replies + can use the per-bubble play button
     // (which honors ttsEngine='local'). Set 2026-05-03 v0.401.
-    const sx = settings.get() as any;
-    const wantTalk = sx.tts && sx.ttsEngine !== 'local';
-    const mode: 'stream' | 'talk' = wantTalk ? 'talk' : 'stream';
+    //
+    // Live voice (docs/LIVE_VOICE.md) takes the call instead when the
+    // user turned it on and the server has a live provider configured.
+    // The rule is liveVoice.ts chooseCallMode, shared with toggleCall.
+    const mode = await liveVoice.resolveCallMode(settings.get() as any);
     try {
       await webrtcControls.openCall(mode);
     } catch (e: any) {
@@ -5168,7 +5193,7 @@ async function boot() {
   // menu for both voice paths (spec C3, 2026-12-16).
   const micModeWrap = document.querySelector('.mic-mode-wrap') as HTMLElement | null;
 
-  type CallToggleKey = 'realtime' | 'tts' | 'dictateRealtime';
+  type CallToggleKey = 'realtime' | 'tts' | 'dictateRealtime' | 'liveVoice';
 
   // Hover-capable, fine-pointer devices (desktop, laptop, iPad+trackpad)
   // get .title tooltips on hover; touch-only devices (iPhone, iPad bare)
@@ -5187,6 +5212,8 @@ async function boot() {
   function tooltipForCallToggle(key: CallToggleKey): string {
     if (key === 'realtime')
       return 'Live call: ON = streaming WebRTC audio (low latency, lossy on flaky networks). OFF (default) = turn-based: each utterance is recorded in full and sent when you stop.';
+    if (key === 'liveVoice')
+      return 'Live voice: ON = a speech-to-speech model holds the call and asks your agent when there is real work to do. Needs a live voice server configured; without one, calls stay as they are. OFF (default) = your agent answers every turn.';
     if (key === 'dictateRealtime')
       return 'Live dictation: ON (default) = live transcript into the composer as you speak. OFF = record the whole utterance, transcribe once on stop, drop the clean text in the composer without auto-send (better long-form punctuation).';
     return 'Speak replies — TTS audio output during a call (talk mode vs. stream mode)';
@@ -5197,6 +5224,7 @@ async function boot() {
   function subForCallToggle(key: CallToggleKey, on: boolean): string {
     if (key === 'realtime') return on ? 'Streaming (WebRTC)' : 'Turn-based';
     if (key === 'dictateRealtime') return on ? 'Streaming into the composer' : 'Batch — transcribed on stop';
+    if (key === 'liveVoice') return on ? 'Speech-to-speech model' : 'Off';
     return '';
   }
 
@@ -5225,6 +5253,8 @@ async function boot() {
     // still keep streamingEngine=server AND turn-based mode (real
     // bridge, full-fidelity recording) by leaving Realtime OFF.
     applyMenuRows(callModeMenu, s);
+    // Know before the first tap whether a live call is possible.
+    liveVoice.prefetch(s);
     if (callModeWrap) {
       callModeWrap.dataset.mode = s.realtime ? 'realtime' : 'turn-based';
     }
@@ -5311,6 +5341,11 @@ async function boot() {
     }
   }
   applyMicModeUi();
+  // Synced settings arrive after this first paint (cache-first boot, then
+  // the server's values). Without a repaint the menu's switches kept the
+  // boot-time state until one was tapped, and a Live voice turned on from
+  // another device was not known here before the first call.
+  window.addEventListener('parley:settings-changed', applyMicModeUi);
   // Hotkey rebinds in the settings panel should refresh tooltips. Fire
   // applyMicModeUi via a custom event from settings.ts (close handler
   // dispatches it so any saved hotkey changes propagate).
@@ -5444,6 +5479,7 @@ async function boot() {
     }
     applyMicModeUi();
     const label = key === 'realtime' ? 'Live call (streaming)'
+      : key === 'liveVoice' ? 'Live voice'
       : key === 'dictateRealtime' ? 'Live dictation (streaming)'
       : 'Speak replies';
     const live = !!(settings.get() as any)[key];
@@ -5462,7 +5498,8 @@ async function boot() {
     // into the new mode (talk = TTS audio; stream = STT only) so the user
     // sees the change immediately rather than "next call only". Brief
     // gap is acceptable — if it becomes annoying we can wait-for-flush.
-    if (key === 'tts' && webrtcControls.isOpen()) {
+    // (Not a live call: there the model is the voice either way.)
+    if (key === 'tts' && webrtcControls.isOpen() && webrtcControls.currentMode() !== 'live') {
       const newMode: 'talk' | 'stream' = next ? 'talk' : 'stream';
       void (async () => {
         try {

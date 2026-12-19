@@ -10,6 +10,11 @@
  *   talk    — mic in + TTS out on the same peer connection.  iOS sees a
  *             real call session: lockscreen UI, BT routing, no
  *             background-audio gymnastics.
+ *   live    — mic in + a speech-to-speech model's voice out; the bridge
+ *             relays both to a Realtime-compatible server and there is
+ *             no STT/TTS in between (docs/LIVE_VOICE.md). Transcripts
+ *             arrive as `live-transcript` envelopes, never `transcript`,
+ *             so the dictation machine does not dispatch them as turns.
  *
  * Lifecycle:
  *
@@ -43,7 +48,7 @@ import type {
   Unsubscribe,
 } from '../shared/stt-provider.ts';
 
-export type CallMode = 'stream' | 'talk';
+export type CallMode = 'stream' | 'talk' | 'live';
 
 /**
  * Why a call's peer connection was torn down. Threaded into close() and
@@ -177,8 +182,37 @@ interface LinkQualityEvent {
   /** Diagnostic only — how long the uplink had been silent. */
   stalled_s?: number;
 }
+/**
+ * `live` mode only (audio-bridge/live_voice.py). Where the session with
+ * the speech-to-speech server stands: `error` is something that went
+ * wrong while the session continues, `failed` means the bridge gave up.
+ */
+interface LiveStateEvent {
+  type: 'live-state';
+  state: 'connecting' | 'ready' | 'reconnecting' | 'error' | 'failed';
+  detail?: string;
+}
+/** `live` mode only: what the user or the model said, as text. */
+interface LiveTranscriptEvent {
+  type: 'live-transcript';
+  role: 'user' | 'assistant';
+  text: string;
+  is_final: boolean;
+  item_id?: string;
+  interrupted?: boolean;
+}
+/** `live` mode only: the model handed a request to the agent. */
+interface LiveDelegationEvent {
+  type: 'live-delegation';
+  state: 'started' | 'finished' | 'failed';
+  request?: string;
+  detail?: string;
+}
 type DataChannelEvent =
   | TranscriptEvent
+  | LiveStateEvent
+  | LiveTranscriptEvent
+  | LiveDelegationEvent
   | BargeEvent
   | ListeningEvent
   | SpeechActiveEvent
@@ -834,7 +868,10 @@ export async function open(
   //                  NS off, AGC off (both can defeat barge).
   //   - stream mode: AEC OFF (no peer-track TTS to bleed),
   //                  NS off, AGC off.
-  const useAec = (mode === 'talk');
+  // live is like talk here: the model's voice plays on this device and
+  // the mic stays open to it the whole time, so echo cancellation is
+  // what keeps the model from hearing (and interrupting) itself.
+  const useAec = (mode === 'talk' || mode === 'live');
   // [audio-state] checkpoint before mic acquisition. iOS audio-
   // session category SHOULD be playAndRecord by here for AEC to
   // engage. If it's still 'playback' we'll see it in the trace.
@@ -1094,7 +1131,7 @@ export async function open(
     }
     // T3 — warm AEC reference path with silence on iOS, talk mode only.
     // Stream mode runs AEC=off so there's nothing to converge.
-    if (mode === 'talk') warmAecReferencePathIOS();
+    if (mode === 'talk' || mode === 'live') warmAecReferencePathIOS();
     micAttached = true;
     for (const d of heldDcMessages.splice(0)) deliverDcMessage(d);
     // If ICE won the race, 'connected' was emitted while getMicStream()

@@ -18,7 +18,7 @@ async def serve(routes: Callable[[web.Application], None]) -> AsyncIterator[str]
     """Run an app built by *routes*; yields ``http://127.0.0.1:<port>``."""
     app = web.Application(client_max_size=64 * 1024 * 1024)
     routes(app)
-    runner = web.AppRunner(app)
+    runner = web.AppRunner(app, shutdown_timeout=0.1)  # do not wait on open streams at teardown
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()

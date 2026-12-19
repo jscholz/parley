@@ -340,6 +340,11 @@ const DEFAULTS = {
   // listenSendword + listenSilenceSec keys migrate into commitPhrase /
   // silenceSec on first load (see migrateLegacyHandsfreeKeys below).
   realtime: true,
+  // Live voice (docs/LIVE_VOICE.md): with this ON, Live call ON and a
+  // live provider configured on the server, the call button opens a
+  // speech-to-speech call (`live` mode) instead of talk/stream. OFF by
+  // default: calls stay what they were.
+  liveVoice: false,
   // Sendword detector toggle for Listen mode. With design A
   // (`streamingEngine` is the canonical body-STT switch as of v0.403),
   // this setting now controls ONLY the sendword detector — body

@@ -376,16 +376,28 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
     """
 
     kind = "audio"
+    # Bytes per 20 ms frame; __init__ sets it for a non-default rate.
+    frame_bytes = TTS_FRAME_BYTES
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        sample_rate: int = TTS_SAMPLE_RATE,
+        max_frames: int = MAX_PCM_FRAME_QUEUE,
+    ) -> None:
+        """The defaults are the TTS path's (16 kHz, 4 s of queue with
+        backpressure). Live voice (live_voice.py) plays the model's
+        24 kHz audio as it is and asks for a deep queue, because a
+        realtime model delivers a reply much faster than it is spoken
+        and its reader must never block on playback."""
         super().__init__()
         if not _AIORTC_OK:
             raise RuntimeError("aiortc/PyAV not installed")
-        self._frame_queue: "asyncio.Queue[bytes]" = asyncio.Queue(maxsize=MAX_PCM_FRAME_QUEUE)
-        self._sample_rate = TTS_SAMPLE_RATE
-        self._samples_per_frame = TTS_FRAME_SAMPLES
+        self._frame_queue: "asyncio.Queue[bytes]" = asyncio.Queue(maxsize=max_frames)
+        self._sample_rate = int(sample_rate)
+        self._samples_per_frame = int(self._sample_rate * TTS_FRAME_MS / 1000)
+        self.frame_bytes = self._samples_per_frame * 2
         self._pts = 0
-        self._silence = bytes(TTS_FRAME_BYTES)
+        self._silence = bytes(self.frame_bytes)
         self._next_send_time: Optional[float] = None
         self._closed = False
         # Monotonic timestamp of the last non-silent frame emitted to
@@ -418,11 +430,11 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
         # halt tail — there is nothing left to drain once we are
         # deliberately playing again.
         self._halted_at = None
-        if len(pcm_bytes) != TTS_FRAME_BYTES:
-            if len(pcm_bytes) < TTS_FRAME_BYTES:
-                pcm_bytes = pcm_bytes + bytes(TTS_FRAME_BYTES - len(pcm_bytes))
+        if len(pcm_bytes) != self.frame_bytes:
+            if len(pcm_bytes) < self.frame_bytes:
+                pcm_bytes = pcm_bytes + bytes(self.frame_bytes - len(pcm_bytes))
             else:
-                pcm_bytes = pcm_bytes[:TTS_FRAME_BYTES]
+                pcm_bytes = pcm_bytes[:self.frame_bytes]
         try:
             self._frame_queue.put_nowait(pcm_bytes)
         except asyncio.QueueFull:
@@ -442,11 +454,11 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
             return
         # See feed(): a fed frame ends any pending halt tail.
         self._halted_at = None
-        if len(pcm_bytes) != TTS_FRAME_BYTES:
-            if len(pcm_bytes) < TTS_FRAME_BYTES:
-                pcm_bytes = pcm_bytes + bytes(TTS_FRAME_BYTES - len(pcm_bytes))
+        if len(pcm_bytes) != self.frame_bytes:
+            if len(pcm_bytes) < self.frame_bytes:
+                pcm_bytes = pcm_bytes + bytes(self.frame_bytes - len(pcm_bytes))
             else:
-                pcm_bytes = pcm_bytes[:TTS_FRAME_BYTES]
+                pcm_bytes = pcm_bytes[:self.frame_bytes]
         await self._frame_queue.put(pcm_bytes)
 
     async def recv(self):  # noqa: D401 — aiortc API
@@ -538,6 +550,10 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
             return False
         g = grace_s if grace_s is not None else PCMTrack.TTS_TAIL_GRACE_S
         return (time.monotonic() - self._last_nonsilent_at) < g
+
+    def queued_frames(self) -> int:
+        """Frames fed but not yet put on the wire (20 ms each)."""
+        return self._frame_queue.qsize()
 
     def halt(self) -> None:
         """Drop queued frames + mark inactive immediately. Symmetrizes
