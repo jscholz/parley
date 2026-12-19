@@ -14,3 +14,5 @@ export PARLEY_ENV_FILE="$PARLEY_HOME/parley.env"
 export HOST="${PARLEY_BOX_HOST:-127.0.0.1}"
 export PORT="${PARLEY_BOX_PORT:-3001}"
 export HOME="$HOME_DIR"
+# Lets the proxy restart the audio bridge after a speech key changes in Settings.
+export PARLEY_AUDIO_RESTART_CMD="${PARLEY_AUDIO_RESTART_CMD:-/command/s6-svc -r /run/service/parley-audio}"
