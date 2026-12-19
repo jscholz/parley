@@ -6,7 +6,7 @@
  *   POST /api/parley/setup/probe           → what a self-hosted server offers
  *   GET  /api/parley/setup/flows/{id}      → poll a Flow
  *   POST /api/parley/setup/flows/{id}/cancel
- *   POST /api/parley/setup/speech          → store a speech key (Parley-owned slot)
+ *   POST /api/parley/setup/speech          → store a speech key (Parley-owned slots)
  *   POST /api/parley/setup                 → legacy stub apply (kept as is)
  *
  * Setup is organised in SLOTS. The chat slot belongs to the agent: when
@@ -250,27 +250,83 @@ type SetupOption = {
   fields: SetupField[]; default_model?: string; model_choices?: string[];
 };
 
-/** Speech providers the audio bridge really ships (audio-bridge/providers/):
- *  Deepgram is the only one that takes a key. The local whisper/piper
- *  modules are placeholders that raise on import, so they are not offered. */
-const SPEECH_OPTIONS: SetupOption[] = [{
-  id: 'deepgram', group: 'key', label: 'Deepgram', kind: 'api-key',
-  description: 'Dictation, calls, meeting transcripts and spoken replies. New accounts start with free credit.',
-  fields: [{ name: 'api_key', label: 'API key', type: 'secret', required: true, help_url: 'https://console.deepgram.com/' }],
-}];
+// ── speech catalogue ─────────────────────────────────────────────────
+// ONE table: what the Voice step offers, per slot. It MUST match what the
+// audio bridge can actually run (audio-bridge/providers/): today that is
+// `deepgram.py` for speech to text and `deepgram_aura.py` for text to
+// speech — one Deepgram key serves both. `local_whisper.py` and
+// `local_piper.py` are placeholders that raise on import, and there is no
+// live (duplex) provider at all, so those entries are declared
+// `available: false`: the PWA shows them as "Coming soon" and collects no
+// key for something that would do nothing.
+//
+// Adding a provider = its module in audio-bridge/providers/ + one entry
+// here (flip `available`, give it `fields` and an `envKey`).
+
+type SpeechSlotId = 'stt' | 'tts' | 'live';
+
+type SpeechProvider = {
+  id: string;
+  label: string;
+  /** Slots this provider serves, with the card text for each. */
+  slots: Partial<Record<SpeechSlotId, string>>;
+  available: boolean;
+  /** One quiet line on the card and in the form. */
+  note?: string;
+  fields?: SetupField[];
+  /** Env var the key is stored under (read by the proxy and the bridge). */
+  envKey?: string;
+};
+
+const SPEECH_SLOTS: { id: SpeechSlotId; label: string }[] = [
+  { id: 'stt', label: 'Speech to text' },
+  { id: 'tts', label: 'Text to speech' },
+  { id: 'live', label: 'Live voice' },
+];
+
+const SPEECH_PROVIDERS: SpeechProvider[] = [
+  { id: 'deepgram', label: 'Deepgram', available: true, envKey: 'DEEPGRAM_API_KEY',
+    slots: {
+      stt: 'Dictation, calls and meeting transcripts.',
+      tts: 'Spoken replies, with the Aura voices.',
+    },
+    note: 'One Deepgram key covers both speech to text and text to speech.',
+    fields: [{ name: 'api_key', label: 'Deepgram API key', type: 'secret', required: true, help_url: 'https://console.deepgram.com/' }] },
+  { id: 'local-duplex', label: 'On this machine (local duplex)', available: false, note: 'Coming soon',
+    slots: { live: 'A speech-to-speech model running on your own hardware.' } },
+  { id: 'gemini-live', label: 'Gemini Live', available: false, note: 'Coming soon',
+    slots: { live: 'Google’s real-time voice model.' } },
+  { id: 'openai-realtime', label: 'OpenAI Realtime', available: false, note: 'Coming soon',
+    slots: { live: 'OpenAI’s real-time voice model.' } },
+];
 
 /** True after a speech key change the running audio bridge has not picked up. */
 let speechRestartPending = false;
 
-function speechSlot() {
-  const ready = !!deps?.hasDeepgramKey();
-  return {
-    status: ready ? 'ready' : 'missing',
-    ...(ready ? { provider: 'deepgram', provider_label: 'Deepgram' } : {}),
-    options: SPEECH_OPTIONS,
-    restart_required: speechRestartPending,
-  };
+/** Which provider currently serves a slot (null = none). */
+function speechProviderFor(slot: SpeechSlotId): SpeechProvider | null {
+  const dg = SPEECH_PROVIDERS[0];
+  return dg.slots[slot] && deps?.hasDeepgramKey() ? dg : null;
 }
+
+/** The `speech` part of the status document: one entry per slot. */
+function speechStatus() {
+  const slots = SPEECH_SLOTS.map((slot) => {
+    const options = SPEECH_PROVIDERS.filter((p) => p.slots[slot.id]).map((p) => ({
+      id: p.id, label: p.label, description: p.slots[slot.id] as string, kind: 'api-key' as const,
+      fields: p.available ? (p.fields || []) : [], available: p.available,
+      ...(p.note ? { note: p.note } : {}),
+    }));
+    const current = speechProviderFor(slot.id);
+    const status = current ? 'ready' : (options.some((o) => o.available) ? 'missing' : 'unavailable');
+    return { id: slot.id, label: slot.label, status,
+      ...(current ? { provider: current.id, provider_label: current.label } : {}), options };
+  });
+  return { slots, restart_required: speechRestartPending };
+}
+
+/** Legacy `voice.configured` (the pre-slot bundle): speech to text is set up. */
+function speechConfigured(): boolean { return speechProviderFor('stt') !== null; }
 
 /** The stub trial's choices in the option shape, so the PWA has one renderer. */
 function stubOptions(ollama: { detected: boolean; models: string[] }): SetupOption[] {
@@ -319,7 +375,7 @@ export async function handleSetupStatus(
 ): Promise<void> {
   if (!deps) return json(res, 503, { error: 'setup not initialized' });
   const detail = /[?&]detail=1\b/.test(req?.url || '');
-  const speech = speechSlot();
+  const speech = speechStatus();
   const agent = await agentSetupDoc(detail);
   if (agent) {
     const needs = agent.needs_setup === true;
@@ -331,7 +387,7 @@ export async function handleSetupStatus(
       // Legacy keys, for a cached older bundle.
       upstream: { ok: true, kind: 'custom', llm: null },
       ollama: { detected: false, models: [] },
-      voice: { configured: speech.status === 'ready' },
+      voice: { configured: speechConfigured() },
     });
     return;
   }
@@ -350,7 +406,7 @@ export async function handleSetupStatus(
     speech, restart_required: speech.restart_required,
     upstream: { ok: upstream.ok, kind: isStub ? 'stub' : 'custom', llm: upstream.llm },
     ollama,
-    voice: { configured: speech.status === 'ready' },
+    voice: { configured: speechConfigured() },
   });
 }
 
@@ -469,7 +525,9 @@ export async function handleSetupSpeech(req: http.IncomingMessage, res: http.Ser
   if (!deps) return json(res, 503, { error: 'setup not initialized' });
   const body = await readJson(req);
   if (body === undefined) return json(res, 400, { error: { message: 'body is not valid JSON' } });
-  if (String(body.option_id || 'deepgram') !== 'deepgram') return json(res, 404, { error: { message: 'unknown speech option' } });
+  const provider = SPEECH_PROVIDERS.find((p) => p.id === String(body.option_id || 'deepgram'));
+  if (!provider) return json(res, 404, { error: { message: 'unknown speech option' } });
+  if (!provider.available || !provider.envKey) return json(res, 400, { error: { message: `${provider.label} is not available yet.` } });
   const key = String(body.values?.api_key ?? '').trim();
   if (!key) return json(res, 400, { error: { message: 'API key is required' } });
   if (key.length > 512 || /[\s\x00-\x1f]/.test(key)) return json(res, 400, { error: { message: 'That does not look like an API key' } });
@@ -482,7 +540,7 @@ export async function handleSetupSpeech(req: http.IncomingMessage, res: http.Ser
     warning = 'Could not reach Deepgram to check the key; it was saved as given.';
   }
 
-  try { upsertEnvFile(deps.envFile, { DEEPGRAM_API_KEY: key }); }
+  try { upsertEnvFile(deps.envFile, { [provider.envKey]: key }); }
   catch (e: any) { return json(res, 500, { error: { message: `could not save the key: ${e?.code || 'write failed'}` } }); }
   deps.setDeepgramKey(key);          // spoken replies work from here on
 
@@ -497,7 +555,9 @@ export async function handleSetupSpeech(req: http.IncomingMessage, res: http.Ser
     if (r.ok) speechRestartPending = false;
     else console.warn('[parley] setup: audio restart command failed:', r.detail);
   }
-  json(res, 200, { ok: true, speech: speechSlot(), restart_required: speechRestartPending, restart, ...(warning ? { warning } : {}) });
+  const speech = speechStatus();
+  const connected = speech.slots.filter((sl) => sl.provider === provider.id).map((sl) => sl.id);
+  json(res, 200, { ok: true, speech, connected, restart_required: speechRestartPending, restart, ...(warning ? { warning } : {}) });
 }
 
 /** Test seam: forget module state between rigs. */

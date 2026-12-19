@@ -47,8 +47,17 @@ test('setup — an agent with /v1/setup: status merges its chat slot with the sp
     assert.equal(doc.needsSetup, true, 'legacy key stays for an older cached bundle');
     assert.deepEqual(doc.chat, { status: 'missing', provider: 'openai-api' });
     assert.deepEqual(doc.options.map((o: any) => o.id), ['openrouter', 'chatgpt']);
-    assert.equal(doc.speech.status, 'missing');
-    assert.deepEqual(doc.speech.options.map((o: any) => [o.id, o.kind]), [['deepgram', 'api-key']]);
+    // Speech is declared per slot, from the proxy's own catalogue.
+    assert.deepEqual(doc.speech.slots.map((sl: any) => [sl.id, sl.label, sl.status]),
+      [['stt', 'Speech to text', 'missing'], ['tts', 'Text to speech', 'missing'], ['live', 'Live voice', 'unavailable']]);
+    const [stt, tts, live] = doc.speech.slots;
+    assert.deepEqual([stt, tts].map((sl: any) => sl.options.map((o: any) => [o.id, o.available, o.fields[0].label])),
+      [[['deepgram', true, 'Deepgram API key']], [['deepgram', true, 'Deepgram API key']]], 'Deepgram serves both slots');
+    assert.match(stt.options[0].note, /covers both speech to text and text to speech/);
+    assert.deepEqual(live.options.map((o: any) => [o.id, o.available, o.fields.length, o.note]),
+      [['local-duplex', false, 0, 'Coming soon'], ['gemini-live', false, 0, 'Coming soon'], ['openai-realtime', false, 0, 'Coming soon']],
+      'live voice is declared but not available, and asks for no key');
+    assert.equal('status' in doc.speech || 'options' in doc.speech, false, 'the flat pre-slot fields are gone');
     assert.equal(doc.restart_required, false);
 
     rig.fakeAgent.setup = { needs_setup: false, chat: { status: 'error', provider: 'openrouter', detail: 'exhausted (402)' }, options: OPTIONS };
@@ -116,14 +125,16 @@ test('setup — speech key: validated, saved to the env file, live for TTS, rest
     assert.equal(r.status, 200);
     const body: any = await r.json();
     assert.ok(!JSON.stringify(body).includes('dg-secret-key-1'), 'the key is write-only');
-    assert.equal(body.speech.status, 'ready');
+    assert.deepEqual(body.speech.slots.map((sl: any) => [sl.id, sl.status, sl.provider_label]),
+      [['stt', 'ready', 'Deepgram'], ['tts', 'ready', 'Deepgram'], ['live', 'unavailable', undefined]], 'one key connects both slots');
+    assert.deepEqual(body.connected, ['stt', 'tts']);
     assert.equal(body.restart_required, true, 'no restart command configured: say so');
     assert.deepEqual(body.restart, { ran: false });
     assert.equal(w.dg.key, 'dg-secret-key-1');
     assert.deepEqual(w.validated, ['dg-secret-key-1']);
     assert.match(fs.readFileSync(w.envFile, 'utf8'), /^DEEPGRAM_API_KEY=dg-secret-key-1$/m);
     const doc: any = await (await fetch(`${rig.proxyUrl}/api/parley/setup/status`)).json();
-    assert.equal(doc.speech.status, 'ready');
+    assert.deepEqual(doc.speech.slots.map((sl: any) => sl.status), ['ready', 'ready', 'unavailable']);
     assert.equal(doc.speech.restart_required, true);
     assert.equal(doc.restart_required, true);
     assert.equal(doc.voice.configured, true);
@@ -141,6 +152,11 @@ test('setup — speech key: rejected by the provider is an error and nothing is 
     assert.equal(fs.existsSync(w.envFile), false);
     assert.equal((await post(`${rig.proxyUrl}/api/parley/setup/speech`, { values: {} })).status, 400);
     assert.equal((await post(`${rig.proxyUrl}/api/parley/setup/speech`, { option_id: 'whisper', values: { api_key: 'x' } })).status, 404);
+    // Declared but not available: no key is collected for something that does nothing.
+    const soon = await post(`${rig.proxyUrl}/api/parley/setup/speech`, { option_id: 'openai-realtime', values: { api_key: 'sk-x' } });
+    assert.equal(soon.status, 400);
+    assert.match((await soon.json() as any).error.message, /OpenAI Realtime is not available yet/);
+    assert.equal(fs.existsSync(w.envFile), false);
   } finally { await rig.stop(); }
 });
 

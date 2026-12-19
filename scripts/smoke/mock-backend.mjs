@@ -749,11 +749,29 @@ export async function installMockBackend(page) {
   ];
   const MOCK_PROVIDER = { openrouter: ['openrouter', 'OpenRouter'], openai: ['openai-api', 'OpenAI'], anthropic: ['anthropic', 'Anthropic'],
     gemini: ['gemini', 'Google Gemini'], chatgpt: ['openai-codex', 'ChatGPT'], endpoint: ['custom', 'Your own server'] };
-  let setupDoc = { needs_setup: false, source: 'none', chat: null, options: [],
-    speech: { status: 'ready', provider: 'deepgram', provider_label: 'Deepgram', options: [], restart_required: false } };
+  // Parley's speech part, per slot — the shape proxy/parley/setup.ts builds
+  // from its catalogue: Deepgram under speech to text AND text to speech
+  // (one key), live voice declared but not available.
+  const mockSpeech = (connected, restartRequired = false) => {
+    const dg = (description) => ({ id: 'deepgram', label: 'Deepgram', description, kind: 'api-key', available: true,
+      note: 'One Deepgram key covers both speech to text and text to speech.',
+      fields: [{ name: 'api_key', label: 'Deepgram API key', type: 'secret', required: true, help_url: 'https://console.deepgram.com/' }] });
+    const soon = (id, label, description) => ({ id, label, description, kind: 'api-key', fields: [], available: false, note: 'Coming soon' });
+    const on = connected ? { provider: 'deepgram', provider_label: 'Deepgram' } : {};
+    return { restart_required: restartRequired, slots: [
+      { id: 'stt', label: 'Speech to text', status: connected ? 'ready' : 'missing', ...on, options: [dg('Dictation, calls and meeting transcripts.')] },
+      { id: 'tts', label: 'Text to speech', status: connected ? 'ready' : 'missing', ...on, options: [dg('Spoken replies, with the Aura voices.')] },
+      { id: 'live', label: 'Live voice', status: 'unavailable', options: [
+        soon('local-duplex', 'On this machine (local duplex)', 'A speech-to-speech model running on your own hardware.'),
+        soon('gemini-live', 'Gemini Live', 'Google’s real-time voice model.'),
+        soon('openai-realtime', 'OpenAI Realtime', 'OpenAI’s real-time voice model.')] },
+    ] };
+  };
+  let setupDoc = { needs_setup: false, source: 'none', chat: null, options: [], speech: mockSpeech(true) };
   const setupFlows = new Map();          // flow_id → flow
   const setupLog = [];                   // every setup request: {route, option_id?, fields?, model?, detail?}
   let setupVerifyMs = 600;
+  let speechRestartRequired = true;      // what a saved speech key reports (no restart command configured)
   const setupConnected = (flow, model) => {
     const [provider, label] = MOCK_PROVIDER[flow.option_id] || [flow.option_id, flow.option_id];
     setupDoc.needs_setup = false;
@@ -770,7 +788,7 @@ export async function installMockBackend(page) {
       setupLog.push({ route: 'status', detail: url.searchParams.get('detail') === '1' });
       return json({ ...setupDoc, needsSetup: setupDoc.needs_setup, restart_required: !!setupDoc.speech?.restart_required,
         upstream: { ok: true, kind: 'custom', llm: null }, ollama: { detected: false, models: [] },
-        voice: { configured: setupDoc.speech?.status === 'ready' } });
+        voice: { configured: setupDoc.speech.slots[0].status === 'ready' } });
     }
     if (method === 'POST' && sub === '/connect') {
       const option = (setupDoc.options || []).find((o) => o.id === body.option_id);
@@ -807,11 +825,14 @@ export async function installMockBackend(page) {
     }
     if (method === 'POST' && sub === '/speech') {
       setupLog.push({ route: 'speech', option_id: body.option_id || 'deepgram', fields: Object.keys(body.values || {}) });
+      const option = setupDoc.speech.slots.flatMap((sl) => sl.options).find((o) => o.id === (body.option_id || 'deepgram'));
+      if (!option) return json({ error: { message: 'unknown speech option' } }, 404);
+      if (!option.available) return json({ error: { message: `${option.label} is not available yet.` } }, 400);
       const key = String(body.values?.api_key || '').trim();
       if (!key) return json({ error: { message: 'API key is required' } }, 400);
       if (key.includes('invalid')) return json({ error: { message: 'Invalid credentials.' } }, 400);
-      setupDoc.speech = { ...setupDoc.speech, status: 'ready', provider: 'deepgram', provider_label: 'Deepgram', restart_required: true };
-      return json({ ok: true, speech: setupDoc.speech, restart_required: true, restart: { ran: false } });
+      setupDoc.speech = mockSpeech(true, speechRestartRequired);
+      return json({ ok: true, speech: setupDoc.speech, connected: ['stt', 'tts'], restart_required: speechRestartRequired, restart: { ran: !speechRestartRequired, ok: true } });
     }
     const fm = sub.match(/^\/flows\/([^/]+)(\/cancel)?$/);
     if (fm) {
@@ -2589,24 +2610,24 @@ export async function installMockBackend(page) {
     /** Agent capabilities on /config (null = legacy upstream, PWA probes per feature). */
     setCapabilities(c) { capabilities = c; },
     /** Setup surface. `setSetup({ needs_setup: true })` = a blank box with
-     *  the standard options; pass `chat` / `options` / `speech` to override.
+     *  the standard options and no speech key; pass `chat` / `options` to
+     *  override, `speech: { connected, restart_required, save_needs_restart }`
+     *  for the speech side.
      *  `setSetup(null)` = an agent with no setup surface (the default). */
     setSetup(doc) {
       setupFlows.clear(); setupLog.length = 0;
       if (doc === null) {
-        setupDoc = { needs_setup: false, source: 'none', chat: null, options: [],
-          speech: { status: 'ready', provider: 'deepgram', provider_label: 'Deepgram', options: [], restart_required: false } };
+        setupDoc = { needs_setup: false, source: 'none', chat: null, options: [], speech: mockSpeech(true) };
         return;
       }
-      const speechOptions = [{ id: 'deepgram', group: 'key', label: 'Deepgram', kind: 'api-key',
-        description: 'Dictation, calls, meeting transcripts and spoken replies. New accounts start with free credit.',
-        fields: [{ name: 'api_key', label: 'API key', type: 'secret', required: true, help_url: 'https://console.deepgram.com/' }] }];
       const needs = doc.needs_setup === true;
+      const sp = doc.speech || {};
+      speechRestartRequired = sp.save_needs_restart !== false;
       setupDoc = {
         needs_setup: needs, source: 'agent',
         chat: doc.chat || (needs ? { status: 'missing' } : { status: 'ready', provider: 'openai-codex', provider_label: 'ChatGPT', model: 'gpt-6-astra' }),
         options: doc.options || MOCK_SETUP_OPTIONS,
-        speech: { status: 'missing', options: speechOptions, restart_required: false, ...(doc.speech || {}) },
+        speech: mockSpeech(sp.connected === true, sp.restart_required === true),
       };
     },
     getSetup() { return JSON.parse(JSON.stringify(setupDoc)); },

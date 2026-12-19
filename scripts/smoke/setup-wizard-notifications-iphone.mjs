@@ -9,7 +9,7 @@ export const DESCRIPTION = 'Setup wizard: iPhone Safari tab gets the Add to Home
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
-export function MOCK_SETUP(mock) { mock.setSetup({ needs_setup: true, speech: { status: 'ready', provider: 'deepgram', provider_label: 'Deepgram' } }); }
+export function MOCK_SETUP(mock) { mock.setSetup({ needs_setup: true, speech: { connected: true } }); }
 
 export default async function run({ page, log }) {
   await page.addInitScript(() => {
@@ -22,18 +22,20 @@ export default async function run({ page, log }) {
   await onStep(page, 'chat', 'form');
   await page.fill(`${CARD} input[name="api_key"]`, 'sk-proj-good');
   await page.click(`${CARD} [data-role="connect"]`);
-  // Voice is already set up on this box, so that step is not asked again.
+  // Voice is already set up on this box: the step shows what is connected and the way on.
+  await onStep(page, 'speech', 'options');
+  assert(/Connected: OpenAI · gpt-6-astra/.test(await cardText(page)), 'the model confirmation heads the voice step');
+  await page.click(`${CARD} [data-role="continue"]`);
   await onStep(page, 'notifications', 'notifications-ios-install');
   const text = await cardText(page);
   assert(/Home Screen/.test(text) && /Add to Home Screen/.test(text) && /Step 3 of 3/.test(text), `the explanation: ${text}`);
   assert((await page.$(`${CARD} [data-role="notifications-on"]`)) === null, 'no dead "Turn on notifications" button');
-  assert(/Connected: OpenAI · gpt-6-astra/.test(text), 'the connection confirmation carried over the skipped voice step');
   log('iPhone tab: explains Add to Home Screen ✓');
 
   await page.click(`${CARD} [data-role="continue"]`);
   await onStep(page, 'done', 'done');
   const summary = await page.$$eval(`${CARD} .setup-summary-row`, (rows) => rows.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
-  assert(summary.join('|') === 'Model OpenAI · gpt-6-astra|Voice Deepgram|Notifications Off', `summary: ${summary.join('|')}`);
+  assert(summary.join('|') === 'Model OpenAI · gpt-6-astra|Voice Speech to text: Deepgram · Text to speech: Deepgram|Notifications Off', `summary: ${summary.join('|')}`);
   await page.click(`${CARD} [data-role="finish"]`);
   await wizardClosed(page);
   log('finishes without notifications ✓');

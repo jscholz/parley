@@ -4,7 +4,7 @@ import { waitForReady, assert } from './lib.mjs';
 import { W, CARD, wizardOpen, wizardClosed, onStep, cardText, recordStatus, skipToDone } from './setup-wizard-lib.mjs';
 
 export const NAME = 'setup-wizard-api-key';
-export const DESCRIPTION = 'Setup wizard: OpenRouter key → verifying → connected → voice → notifications → done → chat';
+export const DESCRIPTION = 'Setup wizard: OpenRouter key → verifying → connected → (voice skipped) → notifications → done → chat';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -38,22 +38,17 @@ export default async function run({ page, log, mock }) {
   assert(!(await page.content()).includes('sk-or-v1-good-key'), 'the key is gone from the page once the screen changes');
   log('key → verifying → connected ✓');
 
-  // Voice: optional. A rejected key shows the provider's words; a good one moves on.
+  // Voice is optional (its own scenario: setup-wizard-voice): here it is skipped.
   assert(/Step 2 of 3/.test(await cardText(page)) && /Voice/.test(await cardText(page)), 'step 2 is Voice');
-  await page.fill(`${CARD} input[name="api_key"]`, 'dg-invalid');
-  await page.click(`${CARD} [data-role="connect"]`);
-  await page.waitForFunction((sel) => /Invalid credentials\./.test(document.querySelector(`${sel} .setup-status`)?.textContent || ''), CARD, { timeout: 8_000, polling: 100 });
-  await page.fill(`${CARD} input[name="api_key"]`, 'dg-good-key');
-  await page.click(`${CARD} [data-role="connect"]`);
+  await page.click(`${CARD} [data-role="skip"]`);
   await page.waitForFunction((sel) => { const s = document.querySelector(sel)?.dataset.step; return s === 'notifications' || s === 'done'; }, CARD, { timeout: 10_000, polling: 100 });
-  log('voice key saved ✓');
+  log('voice skipped ✓');
 
   await skipToDone(page);
   await onStep(page, 'done', 'done');
   const summary = await page.$$eval(`${CARD} .setup-summary-row`, (rows) => rows.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
-  assert(/^Model OpenRouter · openai\/gpt-6-astra$/.test(summary[0]) && /^Voice Deepgram$/.test(summary[1]) && /^Notifications/.test(summary[2]),
+  assert(/^Model OpenRouter · openai\/gpt-6-astra$/.test(summary[0]) && /^Voice Not set up$/.test(summary[1]) && /^Notifications/.test(summary[2]),
     `summary: ${JSON.stringify(summary)}`);
-  assert(/audio service restarts/.test(await cardText(page)), 'restart_required is said out loud');
   await page.click(`${CARD} [data-role="finish"]`);
   await wizardClosed(page);
   await page.waitForFunction(() => document.activeElement?.id === 'composer-input', null, { timeout: 8_000, polling: 100 });

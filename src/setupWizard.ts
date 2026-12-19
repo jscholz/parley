@@ -33,9 +33,10 @@ import { hasNativePush } from './notifications/nativeModel.ts';
 import { getPermission } from './notifications/permission.ts';
 import { getActiveSubscription, isPushSupported, subscribe as pushSubscribe } from './notifications/subscription.ts';
 import {
-  collectValues, countdown, flowSettled, groupOptions, isIos, notificationState, slotSummary, statusNeedsSetup,
+  collectValues, countdown, flowSettled, groupOptions, isIos, notificationState, slotNames, slotSummary,
+  speechConnected, speechGroups, speechSummary, statusNeedsSetup,
 } from './setupModel.ts';
-import type { NotificationState, SetupFlow, SetupOption, SetupStatus, SlotState } from './setupModel.ts';
+import type { NotificationState, OptionGroup, SetupFlow, SetupOption, SetupStatus, SlotState } from './setupModel.ts';
 
 const POLL_MS = 1500;
 const MAX_WAIT_MS = 20 * 60_000;
@@ -46,36 +47,53 @@ interface SlotDef {
   id: 'chat' | 'speech';
   title: string;
   lead: string;
+  /** Title and lead when opened alone from Settings. */
+  manageTitle: string;
+  manageLead: string;
   optional: boolean;
   primary: string;
+  /** After a connection: stay on the list (several things to connect, each
+   *  shown as connected) instead of moving to the next step. */
+  stays: boolean;
+  /** The one connection this slot holds, for the "Now" line (chat). */
   state: (s: SetupStatus) => SlotState | null | undefined;
-  options: (s: SetupStatus) => SetupOption[];
+  /** The option cards, grouped, as the server declares them. */
+  groups: (s: SetupStatus) => OptionGroup[];
+  /** True when the slot has something connected. */
+  connected: (s: SetupStatus) => boolean;
   /** Start connecting; resolves with a Flow (possibly already settled). */
   connect: (option: SetupOption, values: Record<string, string>, model: string) => Promise<SetupFlow>;
 }
 
 const SLOTS: SlotDef[] = [
   {
-    id: 'chat', title: 'Connect a model', optional: false, primary: 'Connect',
+    id: 'chat', title: 'Connect a model', optional: false, primary: 'Connect', stays: false,
     lead: 'Parley needs a model to talk to. Pick how you want to connect one.',
+    manageTitle: 'Model connection',
+    manageLead: 'Change how Parley reaches its model, or repair a connection that stopped working.',
     state: (s) => s.chat,
-    options: (s) => s.options || [],
+    groups: (s) => groupOptions(s.options),
+    connected: (s) => s.chat?.status === 'ready',
     connect: (option, values, model) => post('/connect', { option_id: option.id, values, ...(model ? { model } : {}) }),
   },
   {
-    id: 'speech', title: 'Voice', optional: true, primary: 'Save key',
-    lead: 'Optional. A speech key turns on dictation, calls, meeting transcripts and spoken replies. You can add it later in Settings.',
-    state: (s) => s.speech,
-    options: (s) => s.speech?.options || [],
+    id: 'speech', title: 'Voice', optional: true, primary: 'Save key', stays: true,
+    lead: 'Optional. Pick a service for each kind of voice: turning your speech into text, and reading replies aloud. You can change this later in Settings.',
+    manageTitle: 'Voice services',
+    manageLead: 'The services Parley uses to turn your speech into text and to read replies aloud.',
+    state: () => null,
+    groups: (s) => speechGroups(s.speech),
+    connected: (s) => speechConnected(s.speech),
     connect: async (option, values) => {
       const r = await post('/speech', { option_id: option.id, values });
-      const message = r.restart_required
-        ? 'Spoken replies work now. Dictation and calls start working once the audio service restarts.'
-        : (r.warning || 'Voice is ready.');
+      const what = slotNames(r.speech, Array.isArray(r.connected) ? r.connected : []);
+      const message = `${option.label} connected${what ? ` for ${what}` : ''}.${r.warning ? ` ${r.warning}` : ''}`;
       return { flow_id: null, status: 'done', message };
     },
   },
 ];
+
+const RESTART_NOTE = 'Spoken replies work now. Dictation and calls start working once the audio service restarts.';
 
 type StepId = 'chat' | 'speech' | 'notifications' | 'done';
 type Mode = 'first-run' | 'manage';
@@ -127,13 +145,15 @@ export async function init(): Promise<void> {
   }
 }
 
-/** Settings › Agent › Model connection › Change. */
-export async function openFromSettings(): Promise<void> {
-  const fresh = await fetchStatus(true);
+/** Settings › Agent › "Model connection" / "Voice services": the one step, alone. */
+export async function openFromSettings(which: 'chat' | 'speech' = 'chat'): Promise<void> {
+  const fresh = await fetchStatus(which === 'chat');
   if (fresh) status = fresh;
-  if (!status || !(status.options || []).length) return;
+  if (!status) return;
+  const slot = SLOTS.find((s) => s.id === which)!;
+  if (!slot.groups(status).length) return;
   gateNote = '';
-  show('manage');
+  show('manage', which);
 }
 
 // ── HTTP ─────────────────────────────────────────────────────────────
@@ -219,10 +239,10 @@ function stopLive(): void {
 
 // ── shell ────────────────────────────────────────────────────────────
 
-function show(m: Mode): void {
+function show(m: Mode, manageStep: 'chat' | 'speech' = 'chat'): void {
   mode = m;
   banner = '';
-  if (m === 'manage') { steps = ['chat', 'done']; step = 'chat'; }
+  if (m === 'manage') { steps = manageStep === 'chat' ? ['chat', 'done'] : ['speech']; step = manageStep; }
   else {
     steps = ['chat', 'speech', 'notifications', 'done'];
     // Re-opened after the model was connected (hidden mid-way): carry on.
@@ -312,24 +332,23 @@ function render(): void {
   c.dataset.step = step;
   if (step === 'notifications') { void renderNotifications(c); return; }
   if (step === 'done') { renderDone(c); return; }
-  const slot = SLOTS.find((s) => s.id === step)!;
-  // A slot that is already fine is not asked about again on first run.
-  if (mode === 'first-run' && slot.optional && slot.state(status)?.status === 'ready') { advance(banner); return; }
-  renderSlot(c, slot);
+  renderSlot(c, SLOTS.find((s) => s.id === step)!);
 }
 
 // ── a slot: options → form / sign-in code ────────────────────────────
 
 function renderSlot(c: HTMLElement, slot: SlotDef): void {
-  const options = slot.options(status!);
-  if (options.length === 1 && options[0].kind !== 'device-code') { renderForm(c, slot, options[0], false); return; }
+  const groups = slot.groups(status!);
+  const usable = groups.flatMap((g) => g.options).filter((o) => o.available !== false);
+  // One group with one way in: the list would be a single row, so show its form.
+  if (groups.length === 1 && usable.length === 1 && usable[0].kind !== 'device-code') { renderForm(c, slot, usable[0], false); return; }
   c.dataset.view = 'options';
   const state = slot.state(status!);
-  const lead = mode === 'manage' ? 'Change how Parley reaches its model, or repair a connection that stopped working.' : slot.lead;
-  c.appendChild(header(mode === 'manage' ? 'Model connection' : slot.title, lead));
+  const manage = mode === 'manage';
+  c.appendChild(header(manage ? slot.manageTitle : slot.title, manage ? slot.manageLead : slot.lead));
   if (gateNote) c.appendChild(noteBox(gateNote, 'info'));
   if (banner) c.appendChild(noteBox(banner, 'ok'));
-  if (mode === 'manage' && state) {
+  if (manage && state) {
     const cur = el('div', 'setup-current');
     cur.dataset.status = state.status;
     cur.appendChild(el('span', 'setup-current-label', 'Now'));
@@ -337,34 +356,76 @@ function renderSlot(c: HTMLElement, slot: SlotDef): void {
     c.appendChild(cur);
     if (state.status === 'error' && state.detail) c.appendChild(noteBox(state.detail, 'error'));
   }
+  if (slot.id === 'speech' && status!.speech?.restart_required) {
+    const n = noteBox(RESTART_NOTE, 'info');
+    n.dataset.role = 'restart-note';
+    c.appendChild(n);
+  }
   const list = el('div', 'setup-groups');
-  for (const group of groupOptions(options)) {
+  for (const group of groups) {
     const sec = el('section', 'setup-group');
+    sec.dataset.group = group.id;
     sec.appendChild(el('h3', 'setup-group-title', group.title));
     const rows = el('div', 'setup-options');
-    for (const o of group.options) {
-      const row = button('setup-option', '', () => {
-        gateNote = ''; banner = '';
-        if (o.kind === 'device-code') renderDevice(c, slot, o);
-        else renderForm(c, slot, o, true);
-      });
-      row.dataset.option = o.id;
-      const text = el('span', 'setup-option-text');
-      text.appendChild(el('span', 'setup-option-label', o.label));
-      if (o.description) text.appendChild(el('span', 'setup-option-desc', o.description));
-      row.append(text, glyph('chevronRight', 18));
-      rows.appendChild(row);
-    }
+    for (const o of group.options) rows.appendChild(optionRow(c, slot, group, o));
     sec.appendChild(rows);
     list.appendChild(sec);
   }
   c.appendChild(list);
-  c.appendChild(footer(skipButton(slot)));
+  c.appendChild(footer(...listFooter(slot)));
+}
+
+/** One option card. Available: opens its form (or the sign-in screen), with
+ *  the chevron. Declared but not available: a plain, visibly disabled row
+ *  with its note ("Coming soon") — not a button, so it cannot be opened. */
+function optionRow(c: HTMLElement, slot: SlotDef, group: OptionGroup, o: SetupOption): HTMLElement {
+  const text = el('span', 'setup-option-text');
+  text.appendChild(el('span', 'setup-option-label', o.label));
+  if (o.description) text.appendChild(el('span', 'setup-option-desc', o.description));
+  if (o.available === false) {
+    const row = el('div', 'setup-option is-unavailable');
+    row.dataset.option = o.id;
+    row.setAttribute('aria-disabled', 'true');
+    row.append(text, el('span', 'setup-option-tag', o.note || 'Not available yet'));
+    return row;
+  }
+  if (o.note) text.appendChild(el('span', 'setup-option-desc setup-option-note', o.note));
+  const row = button('setup-option', '', () => {
+    gateNote = ''; banner = '';
+    if (o.kind === 'device-code') renderDevice(c, slot, o);
+    else renderForm(c, slot, o, true, group.connected === o.id);
+  });
+  row.dataset.option = o.id;
+  row.appendChild(text);
+  if (group.connected === o.id) {
+    row.dataset.connected = '1';
+    const on = el('span', 'setup-option-on');
+    on.append(glyph('done', 16), el('span', '', 'Connected'));
+    row.appendChild(on);
+  }
+  row.appendChild(glyph('chevronRight', 18));
+  return row;
+}
+
+/** Footer of an option list. A slot that keeps its list after connecting
+ *  (speech) offers the way on once something is connected. */
+function listFooter(slot: SlotDef): HTMLElement[] {
+  if (slot.stays && slot.connected(status!)) {
+    const manage = mode === 'manage';
+    const go = button('setup-btn setup-btn-primary', manage ? 'Done' : 'Continue', () => { if (manage) hide(); else advance(); });
+    go.dataset.role = 'continue';
+    return [go];
+  }
+  return [skipButton(slot)];
 }
 
 function skipButton(slot: SlotDef): HTMLElement {
   if (mode === 'manage') return button('setup-btn setup-btn-quiet', 'Close', hide);
-  if (slot.optional) return button('setup-btn setup-btn-quiet', 'Skip', () => advance());
+  if (slot.optional) {
+    const b = button('setup-btn setup-btn-quiet', 'Skip', () => advance());
+    b.dataset.role = 'skip';
+    return b;
+  }
   const label = status?.source === 'stub' ? 'Keep the demo agent for now' : 'Not now';
   const b = button('setup-btn setup-btn-quiet', label, () => { completedThisSession = true; hide(); });
   b.dataset.role = 'not-now';
@@ -378,12 +439,16 @@ function backButton(c: HTMLElement, slot: SlotDef): HTMLElement {
   return b;
 }
 
-function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBack: boolean): void {
+function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBack: boolean, replacing = false): void {
   c.innerHTML = '';
   c.dataset.view = 'form';
   if (canGoBack) c.appendChild(backButton(c, slot));
-  c.appendChild(header(canGoBack ? option.label : slot.title, canGoBack ? (option.description || '') : slot.lead));
+  // In a slot whose option sits under several groups (one speech key, two
+  // slots) the note says what the form covers; the card text is per group.
+  const about = slot.stays ? (option.note || option.description || '') : (option.description || '');
+  c.appendChild(header(canGoBack ? option.label : slot.title, canGoBack ? about : slot.lead));
   if (banner) c.appendChild(noteBox(banner, 'ok'));
+  if (replacing) c.appendChild(el('p', 'setup-hint', 'A key is already saved. Enter a new one to replace it.'));
 
   const form = el('form', 'setup-form');
   form.noValidate = true;
@@ -527,9 +592,10 @@ async function connected(slot: SlotDef, message: string): Promise<void> {
   if (slot.id === 'chat') {
     // Whatever the next probe says, this session connected a model: the gate is off.
     if (status) { status.needs_setup = false; status.needsSetup = false; }
-    window.dispatchEvent(new CustomEvent('parley:setup-changed'));
   }
+  window.dispatchEvent(new CustomEvent('parley:setup-changed'));
   gateNote = '';
+  if (slot.stays) { banner = message; render(); return; }   // back to the list, now showing what is connected
   advance(message);
 }
 
@@ -711,13 +777,13 @@ function renderDone(c: HTMLElement): void {
   const chat = slotSummary(status?.chat);
   line('Model', chat || (banner || 'Connected'), true);
   if (!manage) {
-    const speechOn = status?.speech?.status === 'ready';
-    line('Voice', speechOn ? (status?.speech?.provider_label || 'On') : 'Not set up', speechOn);
+    const voice = speechSummary(status?.speech);
+    line('Voice', voice || 'Not set up', !!voice);
     line('Notifications', notificationsOn ? 'On' : 'Off', notificationsOn);
   }
   c.appendChild(list);
   if (status?.speech?.restart_required && !manage) {
-    c.appendChild(noteBox('Dictation and calls start working once the audio service restarts.', 'info'));
+    c.appendChild(noteBox(RESTART_NOTE, 'info'));
   }
   if (!manage) c.appendChild(el('p', 'setup-hint', 'Everything here can be changed later in Settings.'));
   const go = button('setup-btn setup-btn-primary', manage ? 'Done' : 'Start chatting', finish);
@@ -726,33 +792,48 @@ function renderDone(c: HTMLElement): void {
   go.focus({ preventScroll: true });
 }
 
-// ── Settings › Agent › Model connection ──────────────────────────────
+// ── Settings › Agent: "Model connection" and "Voice services" ────────
 
-/** One row at the top of the Agent section: what is connected, and Change.
- *  Absent when the backend has no setup surface. Idempotent. */
-export async function mountSettingsRow(host: HTMLElement): Promise<void> {
-  const fresh = await fetchStatus();
-  if (fresh) status = fresh;
-  host.querySelector('[data-setup-row]')?.remove();
-  if (!status || !(status.options || []).length || !status.chat) return;
+function settingsRow(key: 'chat' | 'speech', label: string, summary: string, state: 'ready' | 'missing' | 'error', action: string): HTMLElement {
   const row = el('div', 'row');
-  row.setAttribute('data-setup-row', '');
-  row.dataset.status = status.chat.status;
+  row.dataset.setupRow = key;
+  row.dataset.status = state;
   const text = el('div', 'row-text');
-  text.appendChild(el('label', '', 'Model connection'));
-  const hint = el('span', 'hint', status.chat.status === 'error'
-    ? `${slotSummary(status.chat)}: ${status.chat.detail || 'not working'}`
-    : (slotSummary(status.chat) || 'Nothing connected'));
+  text.appendChild(el('label', '', label));
+  const hint = el('span', 'hint', summary);
   hint.dataset.role = 'setup-summary';
   text.appendChild(hint);
   const control = el('div', 'row-control');
-  const change = button('settings-btn', status.chat.status === 'ready' ? 'Change' : 'Connect', () => { void openFromSettings(); });
+  const change = button('settings-btn', action, () => { void openFromSettings(key); });
   change.dataset.role = 'setup-change';
   control.appendChild(change);
   row.append(text, control);
-  const label = host.querySelector('.group-label');
-  if (label && label.nextSibling) host.insertBefore(row, label.nextSibling);
-  else host.appendChild(row);
+  return row;
+}
+
+/** Two rows at the top of the Agent section: what is connected, and Change.
+ *  "Model connection" is absent when the backend has no setup surface;
+ *  "Voice services" is Parley's own and shows whenever the server declares
+ *  speech slots. Idempotent. */
+export async function mountSettingsRow(host: HTMLElement): Promise<void> {
+  const fresh = await fetchStatus();
+  if (fresh) status = fresh;
+  host.querySelectorAll('[data-setup-row]').forEach((r) => r.remove());
+  if (!status) return;
+  const rows: HTMLElement[] = [];
+  const chat = status.chat;
+  if (chat && (status.options || []).length) {
+    rows.push(settingsRow('chat', 'Model connection',
+      chat.status === 'error' ? `${slotSummary(chat)}: ${chat.detail || 'not working'}` : (slotSummary(chat) || 'Nothing connected'),
+      chat.status, chat.status === 'ready' ? 'Change' : 'Connect'));
+  }
+  if (speechGroups(status.speech).length) {
+    const voice = speechSummary(status.speech);
+    rows.push(settingsRow('speech', 'Voice services', voice || 'Not set up', voice ? 'ready' : 'missing', voice ? 'Change' : 'Set up'));
+  }
+  const after = host.querySelector('.group-label');
+  let anchor: ChildNode | null = after ? after.nextSibling : host.firstChild;
+  for (const row of rows) { host.insertBefore(row, anchor); anchor = row.nextSibling; }
 }
 
 let settingsHooked = false;

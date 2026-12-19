@@ -16,13 +16,33 @@ export interface SetupField {
 
 export interface SetupOption {
   id: string;
-  group: string;
+  group?: string;
   label: string;
   description?: string;
   kind: 'api-key' | 'device-code' | 'endpoint';
   fields: SetupField[];
   default_model?: string;
   model_choices?: string[];
+  /** false = declared but not usable yet: shown disabled, never opened. */
+  available?: boolean;
+  /** One quiet line: what the option covers, or why it is unavailable. */
+  note?: string;
+}
+
+/** One kind of speech service (speech to text, text to speech, live voice)
+ *  and the providers the server says can fill it. */
+export interface SpeechSlot {
+  id: string;
+  label: string;
+  status: 'ready' | 'missing' | 'unavailable';
+  provider?: string;
+  provider_label?: string;
+  options: SetupOption[];
+}
+
+export interface SpeechStatus {
+  slots: SpeechSlot[];
+  restart_required?: boolean;
 }
 
 export interface SlotState {
@@ -39,7 +59,7 @@ export interface SetupStatus {
   source?: 'agent' | 'stub' | 'none';
   chat?: SlotState | null;
   options?: SetupOption[];
-  speech?: (SlotState & { options?: SetupOption[]; restart_required?: boolean }) | null;
+  speech?: SpeechStatus | null;
   restart_required?: boolean;
 }
 
@@ -71,7 +91,13 @@ const GROUP_TITLES: Record<string, string> = {
 };
 const GROUP_ORDER = ['key', 'subscription', 'self-hosted'];
 
-export interface OptionGroup { id: string; title: string; options: SetupOption[] }
+export interface OptionGroup {
+  id: string;
+  title: string;
+  options: SetupOption[];
+  /** Option id currently serving this group, when the group is a slot. */
+  connected?: string;
+}
 
 /** Options grouped for the picker. Known groups come first in a fixed
  *  order; a group this build has never heard of still renders, under its
@@ -141,4 +167,35 @@ export function collectValues(option: SetupOption, raw: Record<string, string>):
     else if (f.required && !missing) missing = f;
   }
   return { values, missing };
+}
+
+function speechSlots(speech: SpeechStatus | null | undefined): SpeechSlot[] {
+  return Array.isArray(speech?.slots) ? speech!.slots.filter((sl) => sl && typeof sl.id === 'string' && Array.isArray(sl.options)) : [];
+}
+
+/** The speech slots as picker groups, in the server's order. */
+export function speechGroups(speech: SpeechStatus | null | undefined): OptionGroup[] {
+  return speechSlots(speech).map((sl) => ({
+    id: sl.id, title: sl.label || sl.id,
+    options: sl.options.filter((o) => o && typeof o.id === 'string' && Array.isArray(o.fields)),
+    ...(sl.status === 'ready' && sl.provider ? { connected: sl.provider } : {}),
+  }));
+}
+
+/** True when at least one speech slot has a provider. */
+export function speechConnected(speech: SpeechStatus | null | undefined): boolean {
+  return speechSlots(speech).some((sl) => sl.status === 'ready');
+}
+
+/** "Speech to text: Deepgram · Text to speech: Deepgram"; '' when nothing is connected. */
+export function speechSummary(speech: SpeechStatus | null | undefined): string {
+  return speechSlots(speech).filter((sl) => sl.status === 'ready')
+    .map((sl) => `${sl.label}: ${sl.provider_label || sl.provider || 'on'}`).join(' · ');
+}
+
+/** "speech to text and text to speech" for the given slot ids. */
+export function slotNames(speech: SpeechStatus | null | undefined, ids: string[]): string {
+  const names = speechSlots(speech).filter((sl) => ids.includes(sl.id)).map((sl) => (sl.label || sl.id).toLowerCase());
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }

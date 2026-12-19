@@ -5834,6 +5834,19 @@
 .setup-option-label { font-weight: 600; }
 .setup-option-desc { color: var(--muted); font-size: 13px; }
 .setup-option > .setup-glyph { color: var(--muted); }
+.setup-option-note { font-size: 12px; }
+/* Connected: the one quiet confirmation on a card (accent glyph, plain text). */
+.setup-option-on { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 13px; color: var(--fg); }
+.setup-option-on .setup-glyph { color: var(--primary); }
+/* Declared by the server but not usable yet: not a button, visibly at rest. */
+.setup-option.is-unavailable { cursor: default; }
+.setup-option.is-unavailable:hover { background: transparent; }
+.setup-option.is-unavailable .setup-option-label { color: var(--muted); font-weight: 500; }
+.setup-option.is-unavailable .setup-option-desc { opacity: .75; }
+.setup-option-tag {
+  flex: none; padding: 2px var(--space-2); border-radius: var(--radius-pill);
+  background: var(--surface-subtle-2); color: var(--muted); font-size: 12px; white-space: nowrap;
+}
 
 .setup-back {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 2px;

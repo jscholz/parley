@@ -1029,10 +1029,16 @@ truncated) and never placed in a URL.
 
 `GET /api/parley/setup/status[?detail=1]` returns one merged document:
 the agent's `needs_setup`, `chat` and `options` (`source: "agent"`), plus
-Parley's own `speech` slot `{ status, provider?, options, restart_required }`.
+Parley's own speech part: `speech: { slots: [ { id: "stt"|"tts"|"live", label,
+status: "ready"|"missing"|"unavailable", provider?, provider_label?,
+options: [ { id, label, description, kind: "api-key", fields, available, note? } ] } ],
+restart_required }`. The catalogue is one table in `proxy/parley/setup.ts`
+that mirrors `audio-bridge/providers/`; an option with `available: false`
+is shown as not available yet and takes no key.
 `POST /api/parley/setup/connect`, `/probe`, `GET /flows/{id}` and
 `POST /flows/{id}/cancel` are pass-throughs. `POST /api/parley/setup/speech`
-stores a speech key (never forwarded to the agent). With an upstream that
+stores a speech key (never forwarded to the agent) and answers with the
+new `speech` part plus `connected`, the slot ids that key now serves. With an upstream that
 has no `/v1/setup`, the in-tree stub trial keeps its own options
 (`source: "stub"`) and everything else reports `needs_setup: false`.
 

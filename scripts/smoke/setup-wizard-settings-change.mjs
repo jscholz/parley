@@ -9,7 +9,7 @@ export const DESCRIPTION = 'Settings › Agent › Model connection row shows pr
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
-const ROW = '#settings-group-agent .row[data-setup-row]';
+const ROW = '#settings-group-agent .row[data-setup-row="chat"]';
 const rowText = (page, re) => page.waitForFunction(([sel, src]) => new RegExp(src).test(document.querySelector(`${sel} [data-role="setup-summary"]`)?.textContent || ''), [ROW, re.source], { timeout: 10_000, polling: 100 });
 
 export function MOCK_SETUP(mock) {
@@ -21,7 +21,7 @@ export default async function run({ page, log, mock }) {
   await openSettingsSection(page, 'agent');
   await rowText(page, /^OpenRouter · anthropic\/claude-sonnet-5\.5: exhausted \(402\) \(59m 9s left\)$/);
   const row = await page.$eval(ROW, (r) => ({ label: r.querySelector('label')?.textContent, button: r.querySelector('[data-role="setup-change"]')?.textContent,
-    status: r.dataset.status, anatomy: [...r.children].map((c) => c.className).join(), rows: document.querySelectorAll('#settings-group-agent .row[data-setup-row]').length }));
+    status: r.dataset.status, anatomy: [...r.children].map((c) => c.className).join(), rows: document.querySelectorAll('#settings-group-agent .row[data-setup-row="chat"]').length }));
   assert(row.label === 'Model connection' && row.button === 'Connect' && row.status === 'error' && row.anatomy === 'row-text,row-control' && row.rows === 1,
     `the row: ${JSON.stringify(row)}`);
   assert((await page.$(W)) === null, 'opening Settings does not open the wizard');
@@ -45,7 +45,7 @@ export default async function run({ page, log, mock }) {
   await wizardClosed(page);
   await rowText(page, /^Anthropic · claude-sonnet-5$/);
   const after = await page.$eval(ROW, (r) => ({ button: r.querySelector('[data-role="setup-change"]')?.textContent, status: r.dataset.status,
-    rows: document.querySelectorAll('#settings-group-agent .row[data-setup-row]').length }));
+    rows: document.querySelectorAll('#settings-group-agent .row[data-setup-row="chat"]').length }));
   assert(after.button === 'Change' && after.status === 'ready' && after.rows === 1, `row after the change: ${JSON.stringify(after)}`);
   assert(await page.$eval('#settings', (s) => s.classList.contains('on')), 'Settings is still open underneath');
   log('Change → reconnect → row updated ✓');

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { collectValues, countdown, flowSettled, groupOptions, isIos, notificationState, slotSummary, statusNeedsSetup } from './setupModel.ts';
-import type { NotificationEnv, SetupOption } from './setupModel.ts';
+import { collectValues, countdown, flowSettled, groupOptions, isIos, notificationState, slotNames, slotSummary, speechConnected, speechGroups, speechSummary, statusNeedsSetup } from './setupModel.ts';
+import type { NotificationEnv, SetupOption, SpeechStatus } from './setupModel.ts';
 
 const opt = (id: string, group: string, extra: Partial<SetupOption> = {}): SetupOption =>
   ({ id, group, label: id, kind: 'api-key', fields: [], ...extra });
@@ -79,4 +79,36 @@ test('collectValues trims, drops empties and names the first missing required fi
   ] });
   assert.deepEqual(collectValues(o, { base_url: ' http://x/v1 ', api_key: '', model: ' m ' }), { values: { base_url: 'http://x/v1', model: 'm' }, missing: null });
   assert.equal(collectValues(o, { base_url: '  ' }).missing?.name, 'base_url');
+});
+
+const speech = (connected: boolean): SpeechStatus => {
+  const dg = opt('deepgram', '', { available: true, note: 'One key covers both.', fields: [{ name: 'api_key', label: 'Deepgram API key', type: 'secret', required: true }] });
+  const on = connected ? { status: 'ready' as const, provider: 'deepgram', provider_label: 'Deepgram' } : { status: 'missing' as const };
+  return { restart_required: false, slots: [
+    { id: 'stt', label: 'Speech to text', ...on, options: [dg] },
+    { id: 'tts', label: 'Text to speech', ...on, options: [dg] },
+    { id: 'live', label: 'Live voice', status: 'unavailable', options: [opt('gemini-live', '', { available: false, note: 'Coming soon' })] },
+  ] };
+};
+
+test('speech slots become picker groups in the server order, with what is connected', () => {
+  assert.deepEqual(speechGroups(speech(false)).map((g) => [g.id, g.title, g.options.map((o) => o.id), g.connected]), [
+    ['stt', 'Speech to text', ['deepgram'], undefined],
+    ['tts', 'Text to speech', ['deepgram'], undefined],
+    ['live', 'Live voice', ['gemini-live'], undefined],
+  ]);
+  assert.deepEqual(speechGroups(speech(true)).map((g) => g.connected), ['deepgram', 'deepgram', undefined]);
+  assert.deepEqual(speechGroups(null), []);
+  assert.deepEqual(speechGroups({ slots: 'nope' } as any), []);
+});
+
+test('speech summary names each connected slot; nothing connected is empty', () => {
+  assert.equal(speechSummary(speech(true)), 'Speech to text: Deepgram · Text to speech: Deepgram');
+  assert.equal(speechSummary(speech(false)), '');
+  assert.equal(speechConnected(speech(true)), true);
+  assert.equal(speechConnected(speech(false)), false);
+  assert.equal(speechConnected(undefined), false);
+  assert.equal(slotNames(speech(true), ['stt', 'tts']), 'speech to text and text to speech');
+  assert.equal(slotNames(speech(true), ['tts']), 'text to speech');
+  assert.equal(slotNames(speech(true), []), '');
 });
