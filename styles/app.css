@@ -6086,6 +6086,10 @@
   .setup-foot .setup-btn-primary { flex: 1 1 auto; }
   /* A long "not available" note goes under the text instead of squeezing it. */
   .setup-option.is-unavailable { flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+  /* A choose-one row keeps its radio at the left; the note wraps under the text. */
+  .setup-choice.is-unavailable { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+  .setup-choice.is-unavailable .setup-option-text { flex: 1 1 calc(100% - 20px - var(--space-3)); }
+  .setup-choice.is-unavailable .setup-option-tag { margin-left: calc(20px + var(--space-3)); }
   .setup-option-tag { white-space: normal; }
   .setup-code { font-size: 26px; }
 }
