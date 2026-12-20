@@ -4465,11 +4465,6 @@
   .composer .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
   /* The native composer's bare icons: 20pt, regular weight, text colour. */
   .composer .icon-btn svg { width: 22px; height: 22px; }
-  /* Desktop has no real rear camera — `capture="environment"` is ignored
-     there, so Camera would just open the same file picker. Touch only. */
-  @media (hover: hover) and (pointer: fine) {
-    .touch-only { display: none !important; }
-  }
   @media (pointer: coarse) {
     .composer .icon-btn, .composer .icon-btn-plain { width: 44px; height: 44px; }
   }
@@ -5814,6 +5809,62 @@
   background: var(--danger);
   color: var(--on-danger);
 }
+
+/* ── Composer camera dialog (src/photoCapture.ts) ──
+   Desktop "Camera": live preview, shutter, Retake / Use photo. Same
+   vocabulary as the confirm dialog (overlay, surface card, 44px targets). */
+.photo-cap-overlay {
+  position: fixed; inset: 0; z-index: 10070;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(3px);
+  padding: 16px;
+}
+.photo-cap {
+  background: var(--surface); color: var(--fg); border: 1px solid var(--border);
+  border-radius: var(--radius);
+  width: 100%; max-width: 640px; max-height: 100%;
+  display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.45);
+}
+.photo-cap-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 20px; }
+.photo-cap-title { font-weight: 700; font-size: 15px; }
+.photo-cap-stage {
+  position: relative; background: #000; aspect-ratio: 4 / 3; min-height: 0;
+  display: flex; align-items: center; justify-content: center;
+}
+.photo-cap-video, .photo-cap-shot { width: 100%; height: 100%; object-fit: contain; display: block; }
+.photo-cap-video.mirrored { transform: scaleX(-1); }
+.photo-cap-video[hidden], .photo-cap-shot[hidden], .photo-cap-msg[hidden] { display: none; }
+.photo-cap-msg {
+  position: absolute; inset: 0; padding: 24px; gap: 14px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  background: var(--surface); color: var(--fg);
+}
+.photo-cap-msg-text { margin: 0; max-width: 40ch; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.photo-cap-bar {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: 12px;
+  padding: 14px 16px; min-height: 76px;
+}
+.photo-cap-bar .photo-cap-switch { position: absolute; left: 16px; }
+.photo-cap-btn {
+  min-width: 44px; min-height: 44px; padding: 8px 14px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2);
+  color: var(--fg); font: inherit; font-size: 13px; cursor: pointer;
+}
+.photo-cap-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--primary-fg); }
+.photo-cap-close { border: none; background: none; border-radius: 50%; padding: 0; }
+.photo-cap-btn:hover:not(:disabled) { filter: brightness(1.06); }
+.photo-cap-btn[hidden], .photo-cap-shutter[hidden] { display: none; }
+.photo-cap-shutter {
+  width: 56px; height: 56px; border-radius: 50%; cursor: pointer; padding: 0;
+  background: var(--surface); border: 3px solid var(--fg);
+  box-shadow: inset 0 0 0 4px var(--surface), inset 0 0 0 30px var(--fg);
+}
+.photo-cap-shutter:disabled { opacity: 0.35; cursor: not-allowed; }
+.photo-cap-btn:focus-visible, .photo-cap-shutter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 520px) { .photo-cap-stage { aspect-ratio: 3 / 4; } }
 
 /* ── Setup wizard (src/setupWizard.ts) ────────────────────────────────
    "Connect a model", voice, notifications. One card over the app; on a

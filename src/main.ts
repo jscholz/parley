@@ -108,6 +108,7 @@ import * as queue from './queue.ts';
 import * as voiceMemos from './voiceMemos.ts';
 import * as memoCard from './memoCard.ts';
 import * as attachments from './attachments.ts';
+import * as photoCapture from './photoCapture.ts';
 import * as draft from './draft.ts';
 import * as composer from './composer.ts';
 import * as composerDrafts from './composerDrafts.ts';
@@ -3503,7 +3504,7 @@ async function boot() {
   const attachInput = document.getElementById('attach-input') as HTMLInputElement | null;
   const btnCamera = document.getElementById('btn-camera') as HTMLButtonElement | null;
   const btnAttach = document.getElementById('btn-attach') as HTMLButtonElement | null;
-  // The + menu (spec C1): Photos & files · Camera (touch) · Record a
+  // The + menu (spec C1): Photos & files · Camera · Record a
   // meeting in this chat. #btn-attach / #btn-camera are its items.
   const plusMenu = initPlusMenu();
   if (btnCamera && cameraInput) {
@@ -3522,6 +3523,14 @@ async function boot() {
         if (outcome.kind === 'denied') { status.setStatus(outcome.message, 'err'); return; }
         if (outcome.kind === 'cancelled') return;
         diag(`camera: native plugin unavailable (${outcome.message}) — falling back to the file input`);
+      }
+      // Desktop: the file input would only open a picker, so take the
+      // photo in a dialog (src/photoCapture.ts) and attach it like a file.
+      if (photoCapture.usesCameraDialog()) {
+        const r = await photoCapture.openPhotoCapture();
+        if (r.kind === 'photo') await attachments.add(r.file);
+        else if (r.kind === 'fallback') { if (attachInput) { attachInput.value = ''; attachInput.click(); } }
+        return;
       }
       cameraInput.value = '';  // allow re-picking the same file
       cameraInput.click();
