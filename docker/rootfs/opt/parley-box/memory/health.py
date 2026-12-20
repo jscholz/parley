@@ -129,7 +129,7 @@ def check_model(st: Optional[dict]) -> Result:
     if st is None:
         return "WARN", "model", "the agent is not answering (gateway starting?) — extraction cannot run"
     model = (st.get("connected") or {}).get("model")
-    if not model:
+    if st.get("ready") is False or not model:
         return "OK", "model", "no model connected yet — memory is idle until one is (Settings > Agent)"
     return "OK", "model", f"extraction uses the agent's model: {model}"
 
@@ -220,25 +220,33 @@ def probe() -> Result:
     if code != 200:
         return "FAIL", "probe", f"saved, but recall FAILED ({code}): {text[:200]}"
     if code_word not in text:
+        # Hindsight answers success even when every extraction call failed (it stores 0
+        # facts): the relay's own record says why.
+        st = relay_status() or {}
+        why = f"; last model error: {st.get('last_error')}" if st.get("last_error") else ""
         return "FAIL", "probe", (f"saved in {retain_s:.1f}s but recall did not find the code word — extraction "
-                                 f"stored nothing usable: {text[:160]}")
+                                 f"stored nothing{why}")
     return "OK", "probe", f"saved and recalled a test memory (save {retain_s:.1f}s, recall {recall_s:.2f}s)"
 
 
 def run(deep: bool) -> Tuple[str, str]:
     results: List[Result] = [check_server()]
-    st = relay_status()
-    results += [check_model(st), check_extraction(st)]
     server_up = results[0][0] == "OK"
+    st = relay_status()
+    model_connected = bool(st and st.get("ready") is not False and (st.get("connected") or {}).get("model"))
+    probed: List[Result] = []
+    if deep and server_up and model_connected:
+        # First, so the extraction line below reports the call the probe just made.
+        try:
+            probed.append(probe())
+        except Exception as e:
+            probed.append(("FAIL", "probe", f"probe crashed: {e.__class__.__name__}: {e}"))
+        st = relay_status() or st
+    results += [check_model(st), check_extraction(st)]
     if server_up:
         results.append(check_saves(bank_id()))
     results.append(check_writes())
-    model_connected = bool(st and (st.get("connected") or {}).get("model"))
-    if deep and server_up and model_connected:
-        try:
-            results.append(probe())
-        except Exception as e:
-            results.append(("FAIL", "probe", f"probe crashed: {e.__class__.__name__}: {e}"))
+    results += probed
     worst = "FAIL" if any(r[0] == "FAIL" for r in results) else "WARN" if any(r[0] == "WARN" for r in results) else "OK"
     icon = {"OK": "✅", "WARN": "🟡", "FAIL": "🔴"}[worst]
     n = {s: sum(1 for r in results if r[0] == s) for s in ("FAIL", "WARN", "OK")}

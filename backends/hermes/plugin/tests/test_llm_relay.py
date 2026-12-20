@@ -18,6 +18,7 @@ def _run(c):
 def _clean(monkeypatch):
     rl._reset_stats()
     monkeypatch.setattr(rl, "_caller", None)
+    monkeypatch.setattr(rl, "_ready_probe", lambda: True)
     monkeypatch.setattr(rl, "connected_model", lambda: {"provider": "custom", "model": "stub-model"})
     for k in ("PARLEY_LLM_RELAY_MAX_TOKENS", "PARLEY_LLM_RELAY_REASONING_EFFORT", "PARLEY_LLM_RELAY"):
         monkeypatch.delenv(k, raising=False)
@@ -146,3 +147,27 @@ def test_routes_only_when_enabled(monkeypatch):
     monkeypatch.setenv("PARLEY_LLM_RELAY", "1")
     rl.register_llm_routes(app, SimpleNamespace())
     assert app.router.paths == ["/v1/llm/models", "/v1/llm/chat/completions", "/v1/llm/status"]
+
+
+def test_no_model_connected_is_idle_not_a_failure(monkeypatch):
+    called = []
+
+    async def never(**kw):
+        called.append(kw)
+
+    monkeypatch.setattr(rl, "_caller", never)
+    monkeypatch.setattr(rl, "_ready_probe", lambda: False)
+    with pytest.raises(rl.RelayError) as e:
+        _run(rl.complete({"messages": [{"role": "user", "content": "x"}]}))
+    assert e.value.status == 503 and e.value.kind == "no_model" and not called
+    st = rl.status()
+    assert st["calls_idle"] == 1 and st["calls_failed"] == 0 and st["ready"] is False
+
+
+def test_unknown_readiness_still_calls(monkeypatch):
+    async def ok(**kw):
+        return {"choices": [{"message": {"content": "ok"}}]}
+
+    monkeypatch.setattr(rl, "_caller", ok)
+    monkeypatch.setattr(rl, "_ready_probe", lambda: None)
+    assert _run(rl.complete({"messages": [{"role": "user", "content": "x"}]}))["choices"][0]["message"]["content"] == "ok"

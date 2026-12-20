@@ -77,16 +77,30 @@ RUN uv="$(find /opt/hermes/tools -maxdepth 3 -type f -name uv | head -1)" && exp
       --index-strategy unsafe-best-match -r /opt/hindsight/requirements.txt \
  && /opt/hindsight/venv/bin/python -c "import hindsight_api, sentence_transformers, torch; assert '+cpu' in torch.__version__"
 
-# PostgreSQL 17 + pgvector from Debian (the base is Debian 13). Not the build
-# pg0-embedded ships, which the reference install uses: its binaries link
-# Ubuntu 22.04's ICU 70 and do not run here. Run directly under s6 at runtime
-# (no cluster from the package; the box makes its own under /opt/data).
-RUN mkdir -p /etc/postgresql-common \
+# PostgreSQL 18 + pgvector from the PostgreSQL project's own apt repository
+# (PGDG, trixie-pgdg): the same major as the reference install, so its memory
+# bank can be dumped there and restored here. Not the build pg0-embedded ships
+# (the reference install's): its binaries link Ubuntu 22.04's ICU 70 and do not
+# run on this Debian 13 base. The repository key is checked against its pinned
+# fingerprint before apt trusts it. No cluster from the package; the box makes
+# its own under /opt/data and runs postgres directly under s6.
+ARG PG_MAJOR=18
+ARG PGDG_KEY_FPR=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+RUN apt-get update && apt-get install -y --no-install-recommends gnupg \
+ && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc \
+ && fpr="$(gpg --batch --show-keys --with-colons /tmp/pgdg.asc | awk -F: '/^fpr/ {print $10; exit}')" \
+ && [ "$fpr" = "$PGDG_KEY_FPR" ] || { echo "PGDG key fingerprint mismatch: $fpr" >&2; exit 1; } \
+ && gpg --batch --dearmor -o /usr/share/keyrings/pgdg.gpg /tmp/pgdg.asc && rm /tmp/pgdg.asc \
+ && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main" \
+      > /etc/apt/sources.list.d/pgdg.list \
+ && mkdir -p /etc/postgresql-common \
  && echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.conf \
- && apt-get update && apt-get install -y --no-install-recommends postgresql-17 postgresql-17-pgvector \
+ && apt-get update && apt-get install -y --no-install-recommends "postgresql-${PG_MAJOR}" "postgresql-${PG_MAJOR}-pgvector" \
  && rm -rf /var/lib/apt/lists/* \
- && ln -s /usr/lib/postgresql/17 /opt/hindsight/pgsql \
- && /opt/hindsight/pgsql/bin/postgres --version && test -f /usr/share/postgresql/17/extension/vector.control
+ && ln -s "/usr/lib/postgresql/${PG_MAJOR}" /opt/hindsight/pgsql \
+ && dpkg-query -W -f='${Package} ${Version}\n' "postgresql-${PG_MAJOR}" "postgresql-${PG_MAJOR}-pgvector" | tee /opt/hindsight/POSTGRES_VERSIONS \
+ && /opt/hindsight/pgsql/bin/postgres --version | grep -q "PostgreSQL) ${PG_MAJOR}\." \
+ && test -f "/usr/share/postgresql/${PG_MAJOR}/extension/vector.control"
 
 # Embedding and reranking models, baked in at pinned revisions (no download at
 # first boot; ~220 MB). See docker/README.md for why these two.

@@ -52,6 +52,9 @@ logger = logging.getLogger(__name__)
 _EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
 _ERROR_MAX = 300
 
+# Injectable for tests: () -> Optional[bool], whether a model can answer.
+_ready_probe: Callable[[], Optional[bool]] = lambda: model_ready()
+
 # Injectable for tests: an async callable taking async_call_llm's keyword
 # arguments. None = Hermes' own agent.auxiliary_client.async_call_llm.
 _caller: Optional[Callable[..., Awaitable[Any]]] = None
@@ -65,7 +68,7 @@ _stats: Dict[str, Any] = {}
 def _reset_stats() -> None:
     with _stats_lock:
         _stats.clear()
-        _stats.update(calls_ok=0, calls_failed=0, last_ok_at=None, last_error=None,
+        _stats.update(calls_ok=0, calls_failed=0, calls_idle=0, last_ok_at=None, last_error=None,
                       last_error_at=None, last_model=None, last_ms=None, started_at=time.time())
 
 
@@ -203,6 +206,21 @@ def connected_model() -> Dict[str, str]:
     return {"provider": "", "model": block.strip() if isinstance(block, str) else ""}
 
 
+def model_ready() -> Optional[bool]:
+    """Whether a model can answer, by the setup wizard's own judgement (a fresh
+    Hermes config names a default model with no credential behind it). None =
+    cannot tell; the call is then attempted."""
+    try:
+        try:
+            from .parley_setup import chat_status
+        except ImportError:  # flat-module import path (tests)
+            from parley_setup import chat_status  # type: ignore
+        chat, _needs = chat_status(False)
+        return chat.get("status") == "ready"
+    except Exception:
+        return None
+
+
 def _redact(text: str) -> str:
     try:
         from agent.redact import redact_sensitive_text  # type: ignore
@@ -232,6 +250,13 @@ async def complete(body: Any) -> Dict[str, Any]:
     """One relayed completion. Raises RelayError; records the outcome either way."""
     kwargs = plan_call(body)
     model = connected_model()
+    ready = await asyncio.get_running_loop().run_in_executor(None, _ready_probe)
+    if ready is False:
+        # Before the first model is connected there is nothing to call; this is
+        # memory being idle, not failing — counted apart and not logged.
+        with _stats_lock:
+            _stats["calls_idle"] += 1
+        raise RelayError(503, "no_model", "no model connected yet (Settings > Agent); memory is idle until one is")
     started = time.monotonic()
     try:
         async with _gate():
@@ -271,6 +296,7 @@ def status() -> Dict[str, Any]:
     with _stats_lock:
         out = dict(_stats)
     out["connected"] = connected_model()
+    out["ready"] = _ready_probe()
     out["enabled"] = enabled()
     return out
 
@@ -314,7 +340,7 @@ async def handle_status(ctx, request):
     from aiohttp import web
     if _denied(ctx, request):
         return _err(401, "authentication_error", "invalid token")
-    return web.json_response(status())
+    return web.json_response(await asyncio.get_running_loop().run_in_executor(None, status))
 
 
 def register_llm_routes(app, ctx) -> None:

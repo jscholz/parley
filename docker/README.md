@@ -20,7 +20,7 @@ for moving ports.
 | `main-hermes` (from the Hermes image) | the agent; also loads the Parley plugin, whose adapter Parley talks to | `PARLEY_PLATFORM_PORT` 8645; Hermes' API server `API_SERVER_PORT` 8642 |
 | `parley-proxy` | the web app and its server | `PARLEY_BOX_PORT` 3001 (and `PARLEY_BOX_HOST`) |
 | `parley-audio` | calls, dictation, meeting transcription | `PARLEY_AUDIO_PORT` 8643 |
-| `memory-db` | PostgreSQL 17 + pgvector for memory | `PARLEY_MEMORY_DB_PORT` 8766 |
+| `memory-db` | PostgreSQL 18 + pgvector for memory | `PARLEY_MEMORY_DB_PORT` 8766 |
 | `memory` (+ `memory-log`) | the memory server, Hindsight | `PARLEY_MEMORY_PORT` 8765 |
 | `memory-watch` | memory health check every 15 min | — |
 | `dashboard` (from the Hermes image) | off unless `HERMES_DASHBOARD=1` | `HERMES_DASHBOARD_PORT` 9119 |
@@ -46,7 +46,7 @@ saving on/off), Settings › Health shows whether it works.
 
 ```
 Hermes (gateway)                       memory server (Hindsight 0.6.2)          memory-db
-  hindsight plugin 2.0.0  ── recall/save ─▶  /v1/default/banks/box/...  ── SQL ─▶  PostgreSQL 17
+  hindsight plugin 2.0.0  ── recall/save ─▶  /v1/default/banks/box/...  ── SQL ─▶  PostgreSQL 18
   (memory.provider)                          embeddings + reranking: in            + pgvector
                                              process, on the CPU
   Parley plugin: /v1/llm  ◀── fact extraction (OpenAI chat API, token-gated) ──┘
@@ -59,10 +59,12 @@ Hermes (gateway)                       memory server (Hindsight 0.6.2)          
   started through `memory/serve.py`, which splits a single over-long message
   (a pasted PDF) before extraction instead of overflowing the model (same
   patch as the reference install; the build runs its self-test).
-* **Database**: Debian's PostgreSQL 17 + pgvector, run directly under s6 so it
-  is supervised and shut down cleanly. (The reference install uses the
-  PostgreSQL 18 build `pg0-embedded` ships; its binaries need Ubuntu 22.04's
-  ICU 70 and do not run on the Debian 13 base.) Data
+* **Database**: PostgreSQL 18 + pgvector from the PostgreSQL project's apt
+  repository (`trixie-pgdg`, key checked against its pinned fingerprint),
+  run directly under s6 so it is supervised and shut down cleanly. Same major
+  as the reference install (which uses `pg0-embedded`'s build; those binaries
+  need Ubuntu 22.04's ICU 70 and do not run on the Debian 13 base), so a bank
+  dumped there restores here. Exact versions: `/opt/hindsight/POSTGRES_VERSIONS`. Data
   in `/opt/data/memory/postgres`, a random password in `/opt/data/memory/db-password`.
 * **Embeddings and reranking**: on the CPU inside the server process
   (Hindsight's own `local` providers, sentence-transformers on CPU-only torch),
@@ -103,7 +105,26 @@ Server log: `docker logs <box>` or `/opt/data/logs/memory/current`.
 
 ### Resources
 
-MODEL_AND_RAM_TABLE
+Measured on a 12-thread Ryzen 5 5500U, 11 GB RAM, no GPU (2026-12-20, with a
+stand-in model, so the times below exclude the model's own answer time):
+
+| | |
+|---|---|
+| Embedding model | `BAAI/bge-small-en-v1.5` (384 dims; Hindsight's own default; English) |
+| Reranker | `cross-encoder/ms-marco-MiniLM-L6-v2` |
+| Embed 1 / 10 / 30 short facts (4 threads) | 17 / 85 / 232 ms |
+| Rerank 100 candidates (4 threads) | 0.49 s |
+| One save (retain), end to end minus the model | ~1.4 s |
+| 20 saves at once | all done in 4.5 s |
+| Recall (budget mid, 100 candidates) | 0.2–1.8 s; runs after the turn, not before the reply |
+| Container RAM idle (everything: Hermes, Parley, memory) | 1.9 GB, of which the memory server 0.95 GB |
+| Container RAM peak in the 20-save burst | 2.25 GB (memory server 1.25 GB) |
+| First boot to memory + app ready / agent's Parley adapter up | 39 s / 60 s |
+| Image size | 12.2 GB (8.84 GB without memory: +3.4 GB, mostly CPU torch and the server's dependencies) |
+
+The models are baked (~220 MB) rather than downloaded at first boot: a box
+must work offline from its first start, and the size is small next to the
+server's own dependencies.
 
 `PARLEY_MEMORY_THREADS` (default 4) caps the CPU threads embeddings and
 reranking use, and the server runs at nice 10, so calls and dictation keep

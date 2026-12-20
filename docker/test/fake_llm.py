@@ -151,11 +151,30 @@ class Handler(BaseHTTPRequestHandler):
             message = {"role": "assistant", "content": None, "tool_calls": calls}
         elif rf or _SCHEMA_RE.search(system):
             message["content"] = answer_json(system, user)
-        self._send(200, {"id": "chatcmpl-" + uuid.uuid4().hex[:12], "object": "chat.completion", "created": int(time.time()),
-                         "model": req.get("model") or "stub-model",
-                         "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if calls else "stop"}],
-                         "usage": {"prompt_tokens": len(system + user) // 4, "completion_tokens": 20,
-                                   "total_tokens": len(system + user) // 4 + 20}})
+        finish = "tool_calls" if calls else "stop"
+        usage = {"prompt_tokens": len(system + user) // 4, "completion_tokens": 20, "total_tokens": len(system + user) // 4 + 20}
+        cid, model = "chatcmpl-" + uuid.uuid4().hex[:12], req.get("model") or "stub-model"
+        if req.get("stream"):
+            return self._stream(cid, model, message, finish, usage)
+        self._send(200, {"id": cid, "object": "chat.completion", "created": int(time.time()), "model": model,
+                         "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage})
+
+    def _stream(self, cid, model, message, finish, usage):
+        """The same answer as server-sent events (the agent's own turns stream)."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        delta = {"role": "assistant"}
+        if message.get("tool_calls"):
+            delta["tool_calls"] = [dict(c, index=i) for i, c in enumerate(message["tool_calls"])]
+        else:
+            delta["content"] = message.get("content") or ""
+        base = {"id": cid, "object": "chat.completion.chunk", "created": int(time.time()), "model": model}
+        for chunk in ({**base, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
+                      {**base, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}], "usage": usage}):
+            self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
 
 
 if __name__ == "__main__":
