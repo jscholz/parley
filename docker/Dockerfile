@@ -45,7 +45,20 @@ RUN npm ci --no-audit --no-fund && npm cache clean --force
 # Versions move together; the reference install runs the same server and
 # plugin: hindsight-api-slim 0.6.2, Hermes plugin 2.0.0 (the commit Hermes'
 # own plugin catalog pins), hindsight-client 0.10.1. Database below.
+#
+# The client pin is enforced where the GATEWAY gets its packages: Hermes builds
+# its plugin environment from the plugin's own pyproject.toml (PM reads
+# project.dependencies), which asks for "hindsight-client>=0.10.1,<2" and so
+# resolved to the newest client (1.3.3 on 2026-12-20). 0.10.1 is the oldest
+# client the plugin accepts (its 2.0.0 calls need operation_id, min_scores,
+# get_mental_model(detail=); 0.6.2, the server's own release, lacks them) and
+# the one the reference install has run against server 0.6.2 since 2026-09.
+# The plugin's declaration is rewritten to exact pins below; first boot builds
+# the environment from it (plugin-deps.py), and the memory health check reports
+# what the gateway itself imports.
 ARG HINDSIGHT_PLUGIN_SHA=0aca9f80ec87237756c445ac27bf9e5affdc67fe
+ARG HINDSIGHT_CLIENT_VERSION=0.10.1
+ARG HINDSIGHT_EMBED_VERSION=1.3.0
 ARG EMBED_MODEL=BAAI/bge-small-en-v1.5
 ARG EMBED_REVISION=5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
 ARG RERANK_MODEL=cross-encoder/ms-marco-MiniLM-L6-v2
@@ -57,7 +70,7 @@ ARG RERANK_REVISION=233902d25c440f23af6f7d6e94d2946bac0bee0a
 # provider with an undeclared-missing package as broken.
 RUN uv="$(find /opt/hermes/tools -maxdepth 3 -type f -name uv | head -1)" && test -x "$uv" \
  && "$uv" pip install --python /opt/hermes/.venv/bin/python --no-cache --no-deps \
-      --target /opt/parley-pydeps "hindsight-client==0.10.1" "hindsight-embed==1.3.0" \
+      --target /opt/parley-pydeps "hindsight-client==${HINDSIGHT_CLIENT_VERSION}" "hindsight-embed==${HINDSIGHT_EMBED_VERSION}" \
  && PYTHONPATH=/opt/parley-pydeps /opt/hermes/.venv/bin/python -c "import hindsight_client, hindsight_client_api, hindsight_embed, aiohttp_retry, dateutil"
 
 # The provider plugin itself, from the pinned commit.
@@ -65,7 +78,12 @@ RUN mkdir -p /opt/hindsight/plugin \
  && curl -fsSL "https://codeload.github.com/vectorize-io/hindsight/tar.gz/${HINDSIGHT_PLUGIN_SHA}" \
     | tar -xz -C /opt/hindsight/plugin --strip-components=3 "hindsight-${HINDSIGHT_PLUGIN_SHA}/hindsight-integrations/hermes" \
  && grep -q '^version: 2.0.0' /opt/hindsight/plugin/plugin.yaml && test -f /opt/hindsight/plugin/__init__.py \
- && rm -rf /opt/hindsight/plugin/tests /opt/hindsight/plugin/docs
+ && rm -rf /opt/hindsight/plugin/tests /opt/hindsight/plugin/docs \
+ && sed -i -E -e "s/\"hindsight-client[^\"]*\"/\"hindsight-client==${HINDSIGHT_CLIENT_VERSION}\"/" \
+      -e "s/\"hindsight-embed[^\"]*\"/\"hindsight-embed==${HINDSIGHT_EMBED_VERSION}\"/" /opt/hindsight/plugin/pyproject.toml \
+ && /opt/hermes/.venv/bin/python -c "import tomllib, sys; d = tomllib.load(open('/opt/hindsight/plugin/pyproject.toml', 'rb'))['project']['dependencies']; \
+      want = ['hindsight-client==${HINDSIGHT_CLIENT_VERSION}', 'hindsight-embed==${HINDSIGHT_EMBED_VERSION}']; \
+      sys.exit(0 if d == want else f'plugin dependencies not pinned: {d}')"
 
 # The memory server in its own Python (3.12, like the reference install) and
 # environment, every package pinned (docker/hindsight/requirements.txt; torch
@@ -122,6 +140,25 @@ RUN curl -fsSL "https://github.com/restic/restic/releases/download/v${RESTIC_VER
  && rm /tmp/restic.bz2 && chmod 0755 /usr/local/bin/restic \
  && /usr/local/bin/restic version | grep -q "^restic ${RESTIC_VERSION} "
 
+# The GPU embedding option (docker/README.md, Memory): llama.cpp's own Linux
+# build with the Vulkan backend, pinned and checksum-verified, plus the Vulkan
+# loader. ~100 MB. Vulkan rather than CUDA: the CUDA build needs the CUDA
+# runtime beside it (~840 MB compressed, ~2 GB unpacked) on every box,
+# GPU or not; Vulkan uses the NVIDIA driver the container toolkit mounts (with
+# the `graphics` capability, set below). Without a GPU it lists no device, and
+# the option is not offered. Only llama-server and its libraries are kept.
+ARG LLAMA_CPP_TAG=b13040
+ARG LLAMA_CPP_SHA256=e6c620757a8b2dca87356d082215153cd5517492f5cd405a184d9f1e3c1e0f16
+RUN apt-get update && apt-get install -y --no-install-recommends libvulkan1 && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL "https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_CPP_TAG}/llama-${LLAMA_CPP_TAG}-bin-ubuntu-vulkan-x64.tar.gz" -o /tmp/llama.tgz \
+ && echo "${LLAMA_CPP_SHA256}  /tmp/llama.tgz" | sha256sum -c - \
+ && mkdir -p /opt/llama.cpp \
+ && tar -xzf /tmp/llama.tgz -C /opt/llama.cpp --strip-components=1 --wildcards "*/llama-server" "*/lib*.so*" \
+ && rm /tmp/llama.tgz && echo "${LLAMA_CPP_TAG}" > /opt/llama.cpp/VERSION \
+ && /opt/llama.cpp/llama-server --version 2>&1 | grep -q "build ${LLAMA_CPP_TAG#b}" \
+ && /opt/llama.cpp/llama-server --list-devices >/dev/null 2>&1
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
+
 COPY . .
 RUN npm run build && chown -R hermes:hermes /opt/parley
 
@@ -131,11 +168,14 @@ RUN chmod 0755 /etc/cont-init.d/03-parley-box \
       /opt/parley-box/*.sh /opt/parley-box/*.py /opt/parley-box/memory/*.sh /opt/parley-box/memory/*.py \
       /opt/parley-box/backup/*.py /usr/local/bin/parley-box-backup /usr/local/bin/parley-box-restore \
  && cd /opt/hindsight && /opt/hindsight/venv/bin/python /opt/parley-box/memory/serve.py --self-test \
+ && /opt/hindsight/venv/bin/python /opt/parley-box/memory/embeddings.py self-test \
  && /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py selftest
 
 ENV PARLEY_HOME=/opt/data/parley \
     PARLEY_LLM_RELAY=1 \
     PARLEY_HEALTH_RUNNERS="memory=/opt/hermes/.venv/bin/python /opt/parley-box/memory/health.py;backup=/opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py health" \
-    PARLEY_BACKUP_CMD="/opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py"
+    PARLEY_BACKUP_CMD="/opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py" \
+    PARLEY_MEMORY_CMD="/opt/hindsight/venv/bin/python /opt/parley-box/memory/embeddings.py" \
+    PARLEY_HINDSIGHT_CLIENT_PIN=${HINDSIGHT_CLIENT_VERSION}
 EXPOSE 3001
 CMD ["gateway", "run"]

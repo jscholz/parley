@@ -1,0 +1,9 @@
+#!/command/with-contenv sh
+# llama.cpp serving the GPU embedding model (Vulkan), only while the GPU option
+# is chosen or being switched to and its downloaded model is verified;
+# otherwise parked. docker/README.md, Memory.
+. /opt/parley-box/memory/env.sh
+if ! memory_enabled; then
+    exit 0
+fi
+exec /command/s6-setuidgid hermes /opt/hindsight/venv/bin/python /opt/parley-box/memory/embeddings.py gpu-serve 2>&1

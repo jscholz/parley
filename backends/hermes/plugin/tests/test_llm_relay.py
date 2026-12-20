@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -171,3 +172,25 @@ def test_unknown_readiness_still_calls(monkeypatch):
     monkeypatch.setattr(rl, "_caller", ok)
     monkeypatch.setattr(rl, "_ready_probe", lambda: None)
     assert _run(rl.complete({"messages": [{"role": "user", "content": "x"}]}))["choices"][0]["message"]["content"] == "ok"
+
+
+def test_status_reports_the_memory_client_this_process_imports(monkeypatch):
+    import types
+    from importlib import metadata
+
+    versions = {"hindsight-client": "0.10.1"}
+
+    def fake_distribution(name):
+        if name in versions:
+            return SimpleNamespace(version=versions[name], locate_file=lambda p: "/gen/site-packages/" + p)
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "distribution", fake_distribution)
+    monkeypatch.setitem(sys.modules, "hindsight_client", types.SimpleNamespace(__file__="/gen/site-packages/hindsight_client/__init__.py"))
+    mc = rl.status()["memory_client"]
+    assert mc["hindsight-client"] == "0.10.1" and mc["hindsight-embed"] is None
+    assert mc["client_site"] == "/gen/site-packages/"
+    assert mc["loaded_from"] == "/gen/site-packages/hindsight_client/__init__.py"
+    assert mc["python"] == sys.executable
+    monkeypatch.delitem(sys.modules, "hindsight_client")
+    assert rl.status()["memory_client"]["loaded_from"] is None

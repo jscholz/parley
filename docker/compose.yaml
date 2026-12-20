@@ -35,6 +35,17 @@ services:
       # (sudo chown 10000:10000 /srv/parley-backups), then add it in
       # Settings > Storage > Backups. docker/README.md, "Backups".
       # - /srv/parley-backups:/backup-folder
+    # Optional: an NVIDIA GPU for memory's GPU embedding option (setup wizard >
+    # Memory). Needs the NVIDIA driver and the NVIDIA Container Toolkit on the
+    # host; the image asks the toolkit for the driver's Vulkan files too
+    # (NVIDIA_DRIVER_CAPABILITIES includes graphics). docker/README.md, Memory.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
 
 volumes:
   parley-box-data:

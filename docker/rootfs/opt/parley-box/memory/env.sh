@@ -42,8 +42,16 @@ export HINDSIGHT_API_LLM_TIMEOUT="${HINDSIGHT_API_LLM_TIMEOUT:-300}"
 # Extraction output is small; the 64000 default exceeds most hosted models' output cap.
 export HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS="${HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS:-8192}"
 
-# Embeddings and reranking on the CPU, in the server's own process, from
-# models baked into the image (no download at boot, nothing leaves the box).
+# Embeddings: by default on the CPU, in the server's own process, from the model
+# baked into the image (no download at boot, nothing leaves the box). The setup
+# wizard's Memory step can choose another (embeddings.py; memory/run exports
+# its choice) — unless box.env sets the provider itself, which then wins.
+# Reranking always runs on the CPU here.
+export PARLEY_MEMORY_EMBED_PORT="${PARLEY_MEMORY_EMBED_PORT:-8767}"
+export PARLEY_MEMORY_GPU_PORT="${PARLEY_MEMORY_GPU_PORT:-8768}"
+if [ -n "${HINDSIGHT_API_EMBEDDINGS_PROVIDER:-}" ] && [ -z "${PARLEY_EMBEDDINGS_FROM_ENV:-}" ]; then
+    export PARLEY_EMBEDDINGS_FROM_ENV=1
+fi
 export HINDSIGHT_API_EMBEDDINGS_PROVIDER="${HINDSIGHT_API_EMBEDDINGS_PROVIDER:-local}"
 export HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL="${HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL:-/opt/hindsight/models/embed}"
 export HINDSIGHT_API_EMBEDDINGS_LOCAL_FORCE_CPU=true
