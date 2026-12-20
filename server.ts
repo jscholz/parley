@@ -175,6 +175,26 @@ const MIME = {
   '.onnx': 'application/octet-stream',
 };
 
+/** Files in the checkout that must never be served, whatever the URL.
+ *  The static handler serves the repo folder itself, which also holds the
+ *  deployment's secrets (.env, a symlink to every key), git metadata, the
+ *  deployment yaml and server-side code. 2026-12-20: GET /.env answered 200
+ *  to anyone who could reach the proxy. Dot-segments anywhere, env/yaml/key
+ *  files, and the server-only trees are refused. */
+const PRIVATE_TOP_DIRS = new Set([
+  'backends', 'proxy', 'scripts', 'docker', 'audio-bridge', 'mobile', 'desktop', 'test', 'tests',
+]);
+function isPrivatePath(rel: string): boolean {
+  const parts = rel.split(/[\\/]+/).filter(Boolean);
+  if (parts.some((p) => p.startsWith('.'))) return true;
+  if (parts.length > 1 && PRIVATE_TOP_DIRS.has(parts[0])) return true;
+  const base = (parts[parts.length - 1] || '').toLowerCase();
+  if (/\.(env|ya?ml|pem|key|p8|p12|crt|sqlite|db|log)$/.test(base) || /(^|[._-])env$/.test(base)) return true;
+  if (parts.length === 1 && /\.(ts|mts|py|sh|lock)$/.test(base)) return true;
+  if (parts.length === 1 && (base === 'package-lock.json' || base === 'tsconfig.json')) return true;
+  return false;
+}
+
 async function serveStatic(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   let filePath = url.pathname;
@@ -191,7 +211,9 @@ async function serveStatic(req, res) {
     } catch { /* no hashed build present */ }
   }
   const full = path.join(__dirname, filePath);
-  if (!full.startsWith(__dirname)) { res.writeHead(403); res.end('forbidden'); return; }
+  if (!full.startsWith(__dirname) || isPrivatePath(path.relative(__dirname, full))) {
+    res.writeHead(404); res.end('not found'); return;
+  }
   try {
     const data = await fs.readFile(full);
     const ext = path.extname(full).toLowerCase();
