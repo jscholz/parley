@@ -512,6 +512,22 @@ export function project(state: ChatState): BubbleSpec[] {
         });
         break;
       }
+      case 'live_rows': {
+        // A live call's line that arrived while something was inflight
+        // (store.insertLiveRows): drawn in arrival order, after the call's
+        // card and any agent turn it followed. Durable copies win.
+        for (const r of env.rows || []) {
+          const key = String(r.parley_id || '');
+          if (!key || liveLineKeys.has(key)) continue;
+          liveLineKeys.add(key);
+          specs.push({
+            kind: 'liveLine', key, timestamp: inflightTs++,
+            role: r.role === 'user' ? 'user' : 'assistant',
+            text: r.content || '',
+          });
+        }
+        break;
+      }
       case 'doc_show': {
         // A live showing whose card the durable page does not hold yet
         // (store.applyArtifactShow keeps at most one per card id, and

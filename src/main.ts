@@ -2672,7 +2672,14 @@ async function boot() {
       // `ready` needs no words (the listening cue plays); the rest do.
       log('[live] state', ev.state, ev.detail || '');
       if (ev.state === 'reconnecting') status.setStatus('Live voice reconnecting…', 'live');
-      else if (ev.state === 'failed') status.setStatus(`Live voice unavailable: ${ev.detail || 'server not reachable'}`, 'err');
+      else if (ev.state === 'failed' || ev.state === 'ended') {
+        // Terminal: the bridge will not reconnect (server gone or busy
+        // for good, or it closed the session — idle, time limit). Hang
+        // up so the mic and camera stop with it (duplex #10), THEN say
+        // why: the close's own idle status would wipe the reason.
+        const why = callStyle.liveEndMessage(ev.state, ev.detail);
+        void webrtcControls.closeIfOpen(`live-${ev.state}`).finally(() => status.setStatus(why, ev.state === 'ended' ? null : 'err'));
+      }
       else if (ev.state === 'error') status.setStatus(`Live voice: ${ev.detail || 'error'}`, 'err');
       else if (ev.state === 'ready') status.setStatus('On call · duplex (live voice)', 'ok');
       return;
@@ -5101,6 +5108,10 @@ async function boot() {
   }, true);
   if (btnCall) {
     btnCall.addEventListener('pointerdown', (e) => {
+      // Only a primary press starts or ends a call: a right-click (or a
+      // macOS ctrl-click) opens the call options via contextmenu below
+      // and must not also place or hang up the call (duplex #7).
+      if (!callStyle.isCallPress(e)) return;
       if (e.pointerType === 'touch' && !webrtcControls.isOpen() && !listenActive) {
         e.preventDefault();
         clearPress();
@@ -5673,6 +5684,10 @@ async function boot() {
     if (e.key !== 'Escape' || !callModeMenu || callModeMenu.hasAttribute('hidden')) return;
     setMenuOpen(callModeMenu, btnCallMode, false);
     btnCallMode?.focus();
+    // This Esc was for the menu: it must not also reach the "Esc ends the
+    // call" handler below (options opened by right-click mid-call).
+    e.preventDefault();
+    e.stopImmediatePropagation();
   });
 
   // Send-button intercept — when dictate is active, clicking Send (or

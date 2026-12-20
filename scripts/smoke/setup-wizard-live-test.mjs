@@ -4,7 +4,9 @@
 //   1  Sage preset: the URL field shows the shape of an address (a
 //      placeholder, not a value), the model is cleared, no key is asked
 //      for, the voice is a picker (Server default / redacted / Thalia); OpenAI
-//      after it turns the voice back into a text box
+//      after it turns the voice back into a text box; a key typed for
+//      OpenAI is emptied when Sage is picked, so neither Test connection
+//      nor Save sends it to the GPU server (review duplex #3)
 //   2  Test connection: run by the AUDIO BRIDGE (here the mock stands in
 //      for it), with what is typed; the result is compact and distinct per
 //      state — Reachable (session, audio round trip, capacity), Busy (the
@@ -32,7 +34,7 @@ const form = () => {
   return {
     url: f('url').value, urlPlaceholder: f('url').placeholder, model: f('model').value,
     voiceTag: f('voice').tagName, voiceOptions: f('voice').tagName === 'SELECT' ? [...f('voice').options].map((o) => `${o.value}:${o.textContent}`) : null,
-    voice: f('voice').value,
+    voice: f('voice').value, key: f('api_key')?.value ?? null,
     pressed: [...c.querySelectorAll('.setup-preset')].filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.preset),
     test: t && !t.hidden ? { state: t.dataset.state, tone: t.dataset.tone, headline: t.querySelector('.setup-live-test-headline')?.textContent,
       lines: [...t.querySelectorAll('.setup-live-test-line')].map((l) => `${l.dataset.ok}:${l.textContent.slice(1)}`) } : null,
@@ -51,8 +53,12 @@ export default async function run({ page, log, mock }) {
 
   // ── 1 ────────────────────────────────────────────────────────────────
   await page.click(`${CARD} .setup-preset[data-preset="openai"]`);
+  await page.fill(`${CARD} input[name="api_key"]`, 'sk-typed-for-openai-0000');
+  await page.click(`${CARD} .setup-preset[data-preset="openai"]`);       // the same preset again keeps it
+  assert((await page.evaluate(form)).key === 'sk-typed-for-openai-0000', '1: pressing the same preset again must keep the typed key');
   await page.click(`${CARD} .setup-preset[data-preset="sage"]`);
   let f = await page.evaluate(form);
+  assert(f.key === '', `1: switching to Sage must empty the OpenAI key: ${JSON.stringify(f)}`);
   assert(f.url === '' && f.urlPlaceholder === 'wss://your-gpu-host:10443/v1/realtime' && f.model === '' && f.pressed.join() === 'sage',
     `1: Sage shows the address shape, clears OpenAI's values: ${JSON.stringify(f)}`);
   assert(f.voiceTag === 'SELECT' && JSON.stringify(f.voiceOptions) === '[":Server default","redacted:redacted","thalia:Thalia"]', `1: Sage voices are a picker: ${JSON.stringify(f)}`);
@@ -74,7 +80,7 @@ export default async function run({ page, log, mock }) {
     && JSON.stringify(f.test.lines) === JSON.stringify(['yes:Reachable from the audio service', 'yes:Session started', 'yes:Audio round trip 1.4 s', 'info:0 of 2 calls in use']),
     `2: reachable: ${JSON.stringify(f.test)}`);
   const asked = mock.getSetupLog().filter((e) => e.route === 'speech-test').at(-1);
-  assert(asked && asked.option_id === 'realtime' && asked.fields.sort().join() === 'PARLEY_LIVE_URL,PARLEY_LIVE_VOICE', `2: the bridge was asked with what was typed: ${JSON.stringify(asked)}`);
+  assert(asked && asked.option_id === 'realtime' && asked.fields.sort().join() === 'PARLEY_LIVE_URL,PARLEY_LIVE_VOICE', `2: the bridge was asked with what was typed (and no OpenAI key): ${JSON.stringify(asked)}`);
   assert(mock.getSpeechEnvNames().join() === envBefore, '2: a test saves nothing');
 
   mock.setLiveTest({ state: 'busy', detail: 'The server is up, and busy with other calls right now.', server: 'wss://gpu.example:10443/v1/realtime',

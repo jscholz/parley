@@ -18,8 +18,17 @@ from aiohttp import web
 
 
 class FakeRealtimeServer:
+    SAGE_CAPABILITIES = ["speak_control", "context_seed", "frames_clear", "idle_warning"]
+
     def __init__(self, *, legacy: bool = False, refuse: Optional[int] = None, acknowledge: bool = True,
-                 auto: bool = False, reject_images: bool = False, call_tools: bool = True) -> None:
+                 auto: bool = False, reject_images: bool = False, call_tools: bool = True,
+                 sage: bool = False, created_delay: float = 0.0) -> None:
+        # sage=True: advertise Sage's extensions (session.sage) and answer
+        # sage.frames.clear like it (docs/LIVE_VOICE.md, live_protocol.py).
+        self.sage = sage
+        self.created_delay = created_delay
+        # Every client event in order, audio included, as (connection, type).
+        self.order: List[Any] = []
         self.legacy = legacy
         self.refuse = refuse
         self.acknowledge = acknowledge
@@ -59,10 +68,14 @@ class FakeRealtimeServer:
         ws = web.WebSocketResponse()
         await ws.prepare(request)
         self.ws = ws
-        await self.send("session.created", session={"id": f"sess_{len(self.connections)}", "object": "realtime.session", "type": "realtime"})
+        conn = len(self.connections)
+        if self.created_delay:
+            await asyncio.sleep(self.created_delay)
+        await self.send("session.created", session=self._session({"id": f"sess_{conn}", "object": "realtime.session", "type": "realtime"}))
         async for msg in ws:
             event = json.loads(msg.data)
             kind = event.get("type")
+            self.order.append((conn, "audio" if kind == "input_audio_buffer.append" else event))
             if kind == "input_audio_buffer.append":
                 pcm = base64.b64decode(event["audio"])
                 self.audio.extend(pcm)
@@ -74,7 +87,9 @@ class FakeRealtimeServer:
                 await self._auto_event(event)
                 continue
             if kind == "session.update" and self.acknowledge:
-                await self.send("session.updated", session=event["session"])
+                await self.send("session.updated", session=self._session(dict(event["session"])))
+            elif kind == "sage.frames.clear" and self.sage:
+                await self.send("sage.frames.cleared", dropped=len(self.images()))
             elif kind == "response.cancel":
                 await self.send("response.done", response={
                     "id": event.get("response_id") or "resp_active", "status": "cancelled",
@@ -86,6 +101,36 @@ class FakeRealtimeServer:
         if self.ws is ws:
             self.ws = None
         return ws
+
+    def _session(self, session: Dict[str, Any]) -> Dict[str, Any]:
+        if self.sage:
+            session["sage"] = {"capabilities": list(self.SAGE_CAPABILITIES), "max_session_seconds": 14400,
+                               "idle_seconds": 600, "speak": "always", "names": []}
+        return session
+
+    def on_connection(self, connection: int) -> List[Any]:
+        """Client events of one connection (1-based), in order: the event
+        dict, or the string "audio" for an input_audio_buffer.append."""
+        return [e for conn, e in self.order if conn == connection]
+
+    @staticmethod
+    def text_items(events: List[Any]) -> List[Dict[str, Any]]:
+        """The text message items (user input_text / assistant text) among ``events``."""
+        out: List[Dict[str, Any]] = []
+        for e in events:
+            if not isinstance(e, dict) or e.get("type") != "conversation.item.create":
+                continue
+            item = e.get("item") or {}
+            if item.get("type") == "message" and any(p.get("type") in ("input_text", "text") for p in item.get("content") or []):
+                out.append(item)
+        return out
+
+    async def end_session(self, reason: str = "idle") -> None:
+        """Sage closing a call on purpose: sage.session_ending, then close."""
+        await self.send("sage.session_ending", reason=reason)
+        ws = self.ws
+        if ws is not None:
+            await ws.close()
 
     async def send(self, kind: str, **fields: Any) -> None:
         self._n += 1

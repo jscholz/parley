@@ -605,6 +605,10 @@ export async function handleSetupSpeech(req: http.IncomingMessage, res: http.Ser
 
 const LIVE_TEST_TIMEOUT_MS = 30_000;
 
+/** The bridge's answer to a test that it refused because another one is
+ *  running (HTTP 429): one test at a time (audio-bridge/live_test.py). */
+export const LIVE_TEST_BUSY = Symbol('live-test-busy');
+
 async function bridgeLiveTest(values: Record<string, string>): Promise<unknown | null> {
   if (deps?.testLiveConnection) return deps.testLiveConnection(values);
   const base = deps?.bridgeUrl ? deps.bridgeUrl() : '';
@@ -613,16 +617,30 @@ async function bridgeLiveTest(values: Record<string, string>): Promise<unknown |
     const r = await fetch(new URL('/v1/live/test', base).toString(), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ values }), signal: AbortSignal.timeout(LIVE_TEST_TIMEOUT_MS),
+      // The bridge's own route: never follow a redirect away from it.
+      redirect: 'manual',
     });
+    if (r.status === 429) return LIVE_TEST_BUSY;
     if (!r.ok) return null;
     return await r.json();
   } catch { return null; }
 }
 
+/** `text` with every one of `secrets` (the values the person typed) cut
+ *  out. The bridge already never forwards a server's own words; this is
+ *  the second lock on the same door (duplex #5). */
+export function redactSecrets(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const sec of secrets) {
+    if (sec && sec.length >= 4) out = out.split(sec).join('[redacted]');
+  }
+  return out;
+}
+
 /** The bridge's answer, kept to the fields the screen shows (and nothing
- *  that could carry a key). */
-export function cleanLiveTest(doc: any): Record<string, unknown> | null {
-  const states = ['reachable', 'busy', 'refused', 'unreachable', 'not_configured'];
+ *  that could carry a key: `secrets` are cut out of the words). */
+export function cleanLiveTest(doc: any, secrets: readonly string[] = []): Record<string, unknown> | null {
+  const states = ['reachable', 'busy', 'refused', 'unreachable', 'failed', 'not_configured'];
   if (!doc || typeof doc !== 'object' || !states.includes(doc.state)) return null;
   const c = doc.checks && typeof doc.checks === 'object' ? doc.checks : {};
   const tri = (v: unknown) => (v === true ? true : v === false ? false : null);
@@ -636,7 +654,7 @@ export function cleanLiveTest(doc: any): Record<string, unknown> | null {
     ...(Number.isInteger(h.max_conversations) ? { max_conversations: h.max_conversations } : {}),
   } : null;
   return {
-    state: doc.state, detail: typeof doc.detail === 'string' ? doc.detail.slice(0, 300) : '',
+    state: doc.state, detail: typeof doc.detail === 'string' ? redactSecrets(doc.detail, secrets).slice(0, 300) : '',
     server: typeof doc.server === 'string' ? doc.server.replace(/[?#].*$/, '').slice(0, 300) : '',
     checks: { reachable: tri(c.reachable), session: tri(c.session), audio },
     health,
@@ -656,7 +674,10 @@ export async function handleSetupSpeechTest(req: http.IncomingMessage, res: http
   if (source !== 'bridge') return json(res, 502, { error: { message: 'The audio service is not answering, so it cannot test a server right now.' } });
   const plan = planTest(cat, body);
   if ('status' in plan) return json(res, plan.status, { error: { message: plan.message } });
-  const result = cleanLiveTest(await bridgeLiveTest(plan.values));
+  const answer = await bridgeLiveTest(plan.values);
+  if (answer === LIVE_TEST_BUSY) return json(res, 429, { error: { message: 'Another connection test is running. Try again in a moment.' } });
+  const secrets = plan.option.fields.filter((f) => f.type === 'secret').map((f) => plan.values[f.name]).filter(Boolean);
+  const result = cleanLiveTest(answer, secrets);
   if (!result) return json(res, 502, { error: { message: 'The audio service did not run the test (it may need a restart to learn how).' } });
   json(res, 200, { ok: true, ...result });
 }

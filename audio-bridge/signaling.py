@@ -726,8 +726,17 @@ async def handle_live_test(request: "web.Request") -> "web.Response":
     import live_test
     import live_voice
 
-    config = live_test.config_from_request(payload)
-    result = await live_test.run_test(config, instructions=live_voice.INSTRUCTIONS, tools=[live_voice.TOOL])
+    values = payload.get("values") if isinstance(payload.get("values"), dict) else {}
+    typed = str(values.get("PARLEY_LIVE_URL") or "").strip()
+    if typed and not live_test.url_allowed(typed):
+        return _err("only http, https, ws and wss addresses can be tested", status=400, code="live_test_bad_url")
+    if live_test.TEST_LOCK.locked():
+        # One at a time: each test holds a connection (and on a server
+        # like Sage, a call slot) for up to ~15 s.
+        return _err("another connection test is running", status=429, code="live_test_busy")
+    async with live_test.TEST_LOCK:
+        config = live_test.config_from_request(payload)
+        result = await live_test.run_test(config, instructions=live_voice.INSTRUCTIONS, tools=[live_voice.TOOL])
     return web.json_response(result)
 
 

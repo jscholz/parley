@@ -26,7 +26,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Union
 
 logger = logging.getLogger(__name__)
 
@@ -158,10 +158,14 @@ class AgentTurns:
     # ── one request ───────────────────────────────────────────────────
 
     async def ask(self, text: str, timeout_s: float = DEFAULT_TIMEOUT_S,
-                  attachments: Optional[List[Dict[str, Any]]] = None) -> AgentReply:
+                  attachments: Union[None, List[Dict[str, Any]], Callable[[], List[Dict[str, Any]]]] = None,
+                  ) -> AgentReply:
         """``attachments``: ordinary message attachments (``{type, mimeType,
         fileName, content: data URL}``, what the web client sends for a
-        picked image) — live voice passes the camera frames here."""
+        picked image) — live voice passes the camera frames here — or a
+        function returning them, called only right before the request is
+        posted (after any wait for an earlier request): what may be sent
+        can change while a request waits (the camera turned off)."""
         async with self._lock:
             try:
                 await asyncio.wait_for(self._connected.wait(), STREAM_READY_WAIT_S)
@@ -170,6 +174,8 @@ class AgentTurns:
             turn = _Turn(user_message_id=f"umsg_{uuid.uuid4().hex}")
             self._turn = turn
             try:
+                if callable(attachments):
+                    attachments = attachments()
                 posted = await self._post(text, turn.user_message_id, attachments)
                 if posted:
                     return AgentReply(False, error=posted)

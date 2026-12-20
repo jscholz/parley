@@ -29,7 +29,7 @@ import {
   transcriptFilePath,
 } from './capture.ts';
 import { fmtLocalStamp, fmtOffset } from './captureTranscribe.ts';
-import { appendLiveRows, type LiveRowInput } from './liveRows.ts';
+import { appendLiveRows, readJsonBody, type LiveRowInput } from './liveRows.ts';
 import { pushEnvelope } from './stream.ts';
 
 export interface LiveLine {
@@ -190,7 +190,13 @@ export function appendLines(id: string, raw: unknown): Promise<{ added: number; 
     if (captureKind(m) !== 'live-call') {
       throw new CaptureError(409, `capture ${id} is a ${captureKind(m)}; lines belong to live calls`);
     }
-    if (m.status === 'discarded') throw new CaptureError(409, `capture ${id} is discarded`);
+    // Frozen like its segments and frames (capture.ts putSegment/putFrame):
+    // a finished, failed or discarded call takes no more lines (live #10).
+    // The bridge delivers every line before its /stop, so nothing it sent
+    // in time is refused.
+    if (m.status !== 'recording' && m.status !== 'transcribing' && m.status !== 'pending') {
+      throw new CaptureError(409, `capture ${id} is ${m.status}; its lines are frozen`);
+    }
     const incoming = (Array.isArray(raw) ? raw : []).slice(0, MAX_LINES_PER_POST)
       .map((x) => cleanLine(x, m)).filter((x): x is LiveLine => !!x);
     const have = await readLines(id);
@@ -265,14 +271,9 @@ export async function recoverLiveCalls(): Promise<void> {
 /** POST /api/parley/captures/{id}/lines — {lines: [{item_id, role, text, t_ms, at?, interrupted?}]} */
 export async function handleCaptureLines(req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
   try {
-    let raw = '';
-    for await (const c of req) {
-      raw += c;
-      if (raw.length > 2_000_000) throw new CaptureError(413, 'body too large');
-    }
-    let body: any;
-    try { body = raw ? JSON.parse(raw) : {}; } catch { throw new CaptureError(400, 'invalid json body'); }
-    sendJson(res, 200, { ok: true, ...(await appendLines(id, body?.lines)) });
+    const read = await readJsonBody(req);
+    if ('status' in read) throw new CaptureError(read.status, read.status === 400 ? 'invalid json body' : read.error);
+    sendJson(res, 200, { ok: true, ...(await appendLines(id, read.body?.lines)) });
   } catch (err) { sendError(res, err); }
 }
 

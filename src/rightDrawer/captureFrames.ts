@@ -11,7 +11,7 @@
  */
 
 import { apiUrl } from '../apiBase.ts';
-import { acquireEngine, fmtClock } from './capturePlayer.ts';
+import { acquireEngine, fmtClock, onAudioPurged, seekEngine } from './capturePlayer.ts';
 
 export interface FrameRef { t_ms: number; bytes?: number }
 
@@ -33,11 +33,18 @@ export function frameUrl(captureId: string, tMs: number): string {
   return apiUrl(`/api/parley/captures/${encodeURIComponent(captureId)}/frames/${tMs}.jpg`);
 }
 
-const listCache = new Map<string, FrameRef[]>();
+/** Frame lists, kept briefly: a call's frames can still go away (Delete
+ *  audio here, or the storage sweep on the server), so an entry is reused
+ *  for LIST_TTL_MS only, an empty answer is never kept, and a purge in
+ *  this page drops it at once (live #8). */
+export const LIST_TTL_MS = 60_000;
+const listCache = new Map<string, { at: number; frames: FrameRef[] }>();
+export function forgetFrames(captureId: string): void { listCache.delete(captureId); }
+onAudioPurged(forgetFrames);
 
-export async function fetchFrames(captureId: string): Promise<FrameRef[]> {
+export async function fetchFrames(captureId: string, now = Date.now()): Promise<FrameRef[]> {
   const hit = listCache.get(captureId);
-  if (hit) return hit;
+  if (hit && now - hit.at < LIST_TTL_MS) return hit.frames;
   try {
     const res = await fetch(apiUrl(`/api/parley/captures/${encodeURIComponent(captureId)}/frames`));
     if (!res.ok) return [];
@@ -45,8 +52,8 @@ export async function fetchFrames(captureId: string): Promise<FrameRef[]> {
     const frames = (Array.isArray(body?.frames) ? body.frames : [])
       .filter((f: any) => f && Number.isInteger(f.t_ms))
       .sort((a: FrameRef, b: FrameRef) => a.t_ms - b.t_ms);
-    // A finished call's frames never change; cache for the page's life.
-    listCache.set(captureId, frames);
+    if (frames.length) listCache.set(captureId, { at: now, frames });
+    else listCache.delete(captureId);
     return frames;
   } catch {
     return [];
@@ -106,7 +113,7 @@ export function buildFrameStrip(captureId: string): HTMLElement {
     range.addEventListener('input', () => {
       const i = Number(range.value);
       showIdx(i);
-      try { audio.currentTime = frames[i].t_ms / 1000; } catch { /* not seekable yet */ }
+      seekEngine(captureId, frames[i].t_ms / 1000);
     });
   });
   return strip;

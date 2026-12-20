@@ -42,7 +42,7 @@ import { getPermission } from './notifications/permission.ts';
 import { getActiveSubscription, isPushSupported, subscribe as pushSubscribe } from './notifications/subscription.ts';
 import {
   collectValues, countdown, flowSettled, groupOptions, isIos, memoryGroups, memoryJobActive, memoryJobFraction, memoryJobLine,
-  liveTestView, memorySpecLine, memorySummary, notificationState, requiredFields, slotSummary,
+  liveTestView, memorySpecLine, valuesForPreset, memorySummary, notificationState, requiredFields, slotSummary,
   speechConnected, speechGroups, speechSummary, statusNeedsSetup, backupScheduleText,
 } from './setupModel.ts';
 import type { LiveTestResult, MemoryConfirm, MemoryStatus, NotificationState, OptionGroup, SetupFlow, SetupOption, SetupPreset, SetupStatus, SlotState } from './setupModel.ts';
@@ -665,10 +665,14 @@ function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBac
     bar.appendChild(el('span', 'setup-field-label', 'Fill in for'));
     for (const p of option.presets) {
       const b = button('setup-btn setup-preset', p.label, () => {
+        const current: Record<string, string> = {};
+        inputs.forEach((i, k) => { current[k] = i.value; });
+        // Another server: its key is not this one's (duplex #3).
+        const next = valuesForPreset(option.fields, preset, p, current, option.presets || []);
         preset = p;
-        for (const [name, value] of Object.entries(p.values || {})) {
+        for (const [name, value] of Object.entries(next)) {
           const inp = inputs.get(name);
-          if (inp) inp.value = value;
+          if (inp && inp.value !== value) inp.value = value;
         }
         // Placeholders and pickers belong to the preset that set them.
         for (const f of option.fields) {

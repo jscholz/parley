@@ -1,6 +1,6 @@
 # Audio subsystem
 
-PWA-side voice I/O. Two **transports** (turn-based vs. realtime / WebRTC) are surfaced through two **buttons** on the composer (mic vs. call); each button routes to a transport based on a single setting in its menu.
+PWA-side voice I/O. Two **transports** (turn-based vs. realtime / WebRTC) are surfaced through two **buttons** on the composer (mic vs. call). The mic routes by a setting in its menu; the call button by the per-device **call style** (turn-based, streaming, duplex — see "The two transports").
 
 ## The composer surface (two buttons, four modes)
 
@@ -10,7 +10,7 @@ Since the 2026-05 two-button-split refactor, the composer has a dedicated **mic*
 |---|---|---|---|
 | **Mic** (right) | Voice memo (record blob → /transcribe → composer) | `streaming` | Live STT into composer cursor (cursor-aware dictation) |
 | **Mic** | (independent) | `micAutoSend` | Skip composer review on end-of-utterance |
-| **Call** (left) | Turn-based Listen (record + commit on silence/sendword) | `realtime` | WebRTC duplex (low-latency talk/stream) |
+| **Call** (left) | The call style picked in its options: turn-based Listen, streaming (WebRTC talk/stream) or duplex (WebRTC live) | — | (the style picker replaced the `realtime` switch, 2026-12-20) |
 | **Call** | (independent) | `tts` | Speak replies (talk-mode WebRTC; turn-based plays /tts blob) |
 
 `speak-replies` (`tts`) is **call-only** — outside a call the user reads replies on screen and the per-bubble play button (`turn-based/replyPlayer.ts`) handles on-demand replay. Inside a call the toggle picks talk vs. stream WebRTC mode.
@@ -28,9 +28,9 @@ Both transports are **handsfree call-mode** — mic open, no tap-to-talk, the ag
 | STT | Live, streaming, on the bridge | One-shot per utterance, served by the bridge over HTTP |
 | Resilience | Sensitive to flaky networks (peer rebuilds) | Survives drops; retries the HTTP call |
 
-The user picks the call's transport with `settings.realtime` (call-menu chevron → "Realtime"). Default OFF (turn-based). The mic button has its own picker (`settings.streaming`) for memo vs. dictation but doesn't open a call — that's the call button's job.
+The call button starts one of three **call styles** (`realtime/callStyle.ts`, chosen per device in the call button's options — the chevron, a long-press on touch, or a right-click): **turn-based** (the right-hand column above), **streaming** (the left-hand column: WebRTC `talk` / `stream`) and **duplex** (WebRTC `live`: a speech-to-speech server holds the call and asks the agent for real work — `audio-bridge/live_voice.py`, `docs/LIVE_VOICE.md`). Only the styles this box can do are offered (from `GET /api/parley/speech/effective`). The old synced `realtime` / `tts` switches are read once to pick the first style and are not the selector any more. The mic button has its own picker (`settings.streaming`) for memo vs. dictation but doesn't open a call — that's the call button's job.
 
-**Both modes ride the same agent contract**: `POST /api/parley/messages` for the user turn, `GET /api/parley/stream` for the agent's reply. Realtime mode just has the bridge make those calls instead of the PWA. The text/agent path is identical; only audio in/out differ. (See "What changes for a duplex model" below — this stops being true the day a duplex-native backend lands.)
+**Turn-based and streaming ride the same agent contract**: `POST /api/parley/messages` for the user turn, `GET /api/parley/stream` for the agent's reply. Streaming just has the bridge make those calls instead of the PWA. The text/agent path is identical; only audio in/out differ. **Duplex is different**: the speech model answers by itself and only its `ask_agent` hand-overs become agent turns (through the same two routes, made by the bridge); the call's own lines are Parley-owned rows of the chat (`docs/LIVE_VOICE.md` §Recording).
 
 For the wire-protocol view (which proxy + agent endpoints each mode hits), see the top-level `README.md` "Two voice modes" section.
 

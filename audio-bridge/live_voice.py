@@ -39,18 +39,23 @@ Configuration (environment, read at boot):
 
 Data-channel envelopes this mode sends to the client:
 
-    {type:'live-state', state:'connecting'|'ready'|'reconnecting'|'error'|'failed', detail?}
+    {type:'live-state', state:'connecting'|'ready'|'reconnecting'|'error'|'failed'|'ended', detail?}
+                                            failed/ended are terminal: the client hangs up; 'ended'
+                                            detail = why the server closed it ('idle' | 'max_seconds')
     {type:'listening'}                      once per (re)connection, on ready
     {type:'live-transcript', role:'user'|'assistant', text, is_final, item_id, interrupted?}
     {type:'live-interrupted'}               playback was cut because the user spoke
     {type:'live-delegation', state:'started'|'finished'|'failed', request?, detail?}
     {type:'live-recording', capture_id}     the call is being recorded (live_recording.py)
     {type:'live-camera', state:'forwarding'|'dropped', dropped?}   frame forwarding health
+    {type:'live-idle-warning', seconds_left}  the server will close the call for silence
+    {type:'live-idle-cleared'}              …no longer (speech, or Keep going)
 
 And reads, besides the ones every call mode reads:
 
     {type:'live-frame', id, part, parts, data}   a camera frame in pieces (live_frames.py)
     {type:'live-camera-off'}                     the camera was turned off: forget its frames
+    {type:'live-keepalive'}                      "Keep going" on the idle warning
 
 Recording. Every live call is a capture (live_recording.py): both sides'
 audio, the transcript lines, and the camera frames go into the call's
@@ -97,6 +102,17 @@ MAX_CONNECT_FAILURES = 6
 # How long a finished function waits for the model to stop talking before
 # its result is handed over anyway.
 RESULT_WAIT_FOR_IDLE_S = 30.0
+# A NEW connection of a call whose server re-reads the call so far
+# (context_seed): mic audio waits (held, not dropped) until the server has
+# said what it can do and the earlier lines are sent — at most this long.
+SEED_WAIT_S = 2.0
+HELD_AUDIO_MAX_CHUNKS = 200          # ~4 s of 20 ms mic frames
+# Lines of the call kept for that re-read (the token budget cuts further).
+SEED_LINES = 80
+# After the session ended for good (server gone, busy, or it closed the
+# call), how long the client gets to hear why before the bridge tears the
+# peer down itself (mic, camera frames, recording all stop with it).
+TERMINAL_GRACE_S = 5.0
 
 DEFAULT_TRANSCRIBE_MODEL = "gpt-transcribe"
 OPENAI_REALTIME_URL = "wss://api.openai.com/v1/realtime"
@@ -259,6 +275,26 @@ class LiveSession:
         self.frames_forgotten = 0
         self._dropped_reported = 0
         self._connections = 0
+        # What the server said it can do beyond the protocol (session.sage);
+        # per connection, empty for any server that says nothing.
+        self._caps = proto.ServerExtensions()
+        self._caps_seen = False
+        # The call's final lines across connections, for re-seeding a new
+        # connection (context_seed). Oldest first.
+        self._seed_lines: Deque[Tuple[str, str]] = collections.deque(maxlen=SEED_LINES)
+        self.seed_items_sent = 0
+        self.seed_trimmed = 0
+        # Mic audio waits here while a new connection is being seeded.
+        self._audio_open = True
+        self._held_audio: Deque[bytes] = collections.deque(maxlen=HELD_AUDIO_MAX_CHUNKS)
+        self._seed_timer: Optional[asyncio.Task] = None
+        # The server closed the session on purpose (sage.session_ending).
+        self._ending: Optional[str] = None
+        self._idle_warned = False
+        # Bumps on every camera-off: an ask_agent request snapshots frames
+        # under one value and sends them only if it is unchanged.
+        self._camera_gen = 0
+        self.frames_cleared_server = 0
 
     # ── outbound helpers ──────────────────────────────────────────────
 
@@ -306,12 +342,17 @@ class LiveSession:
         UI's indicator). Sent when the capture opens and again whenever
         the data channel (re)opens."""
         rec = self.recorder
+        payload: Optional[Dict[str, Any]] = None
         if rec is None:
-            self._dc({"type": "live-recording", "state": "off"})
+            payload = {"type": "live-recording", "state": "off"}
         elif rec.capture_id:
-            self._dc({"type": "live-recording", "state": "on", "capture_id": rec.capture_id})
+            payload = {"type": "live-recording", "state": "on", "capture_id": rec.capture_id}
         elif rec.failed:
-            self._dc({"type": "live-recording", "state": "off", "detail": "the recording could not be started"})
+            payload = {"type": "live-recording", "state": "off", "detail": "the recording could not be started"}
+        if payload is not None and not self._dc(payload):
+            # The channel could not carry it (not open yet, or reopening):
+            # the mic pump's announce_if_needed tries again (live #4).
+            self._unannounced = True
 
     async def _send(self, event: Dict[str, Any]) -> bool:
         ws = self._ws
@@ -324,9 +365,14 @@ class LiveSession:
             return False
 
     async def send_audio(self, pcm: bytes) -> None:
-        """Mic audio, already 24 kHz mono. Dropped while disconnected."""
-        if self._ws is not None and pcm:
-            await self._send(proto.audio_append(pcm))
+        """Mic audio, already 24 kHz mono. Dropped while disconnected; held
+        (in order, bounded) while a new connection is being seeded."""
+        if self._ws is None or not pcm:
+            return
+        if not self._audio_open:
+            self._held_audio.append(pcm)
+            return
+        await self._send(proto.audio_append(pcm))
 
     # ── connection lifecycle ──────────────────────────────────────────
 
@@ -364,6 +410,11 @@ class LiveSession:
                     await self._serve(ws)
                     if self.peer.closed:
                         return
+                    if self._ending:
+                        # The server closed the call on purpose (idle, its
+                        # time limit): the call is over, not dropped.
+                        self._state("ended", self._ending)
+                        return
                     # A session that lasted is not part of a failing streak.
                     failures = 0 if time.monotonic() - connected_at > 5.0 else failures + 1
                 if failures >= MAX_CONNECT_FAILURES:
@@ -375,8 +426,36 @@ class LiveSession:
         finally:
             for task in list(self._tool_tasks):
                 task.cancel()
+            if self._seed_timer is not None:
+                self._seed_timer.cancel()
             await self._close_ws()
             self._finish_recording()
+            if not self.peer.closed and (self._last_state or {}).get("state") in ("failed", "ended"):
+                self._end_peer_later()
+
+    def _end_peer_later(self) -> None:
+        """The session is over for good but the peer is not: the client is
+        told (live-state failed/ended) and hangs up; if it does not within
+        TERMINAL_GRACE_S, the bridge ends the peer itself so no microphone
+        or camera keeps flowing into a call with nobody on the other end
+        (duplex #10)."""
+        close = getattr(self.peer, "close", None)
+        if close is None:
+            return
+
+        async def end() -> None:
+            await asyncio.sleep(TERMINAL_GRACE_S)
+            if not self.peer.closed:
+                logger.info("[live] peer %s session over (%s); closing the peer",
+                            self.peer.peer_id, (self._last_state or {}).get("detail") or "-")
+                try:
+                    await close()
+                except Exception:
+                    logger.debug("[live] peer close failed", exc_info=True)
+
+        task = asyncio.ensure_future(end())
+        _CLOSING.add(task)
+        task.add_done_callback(_CLOSING.discard)
 
     def _finish_recording(self) -> None:
         """The call is over (hung up, failed, or the server gave up): close
@@ -392,6 +471,9 @@ class LiveSession:
             "frames_abandoned_client": self._frames.abandoned,
             "frames_rejected": self._frames.rejected,
             "connections": self._connections,
+            "frames_cleared_server": self.frames_cleared_server,
+            "context_seed_items": self.seed_items_sent,
+            "context_seed_trimmed": self.seed_trimmed,
         }})
         reason = "hung up" if self.peer.closed else str((self._last_state or {}).get("detail") or "the live session ended")
         task = asyncio.ensure_future(rec.close(reason))
@@ -432,18 +514,36 @@ class LiveSession:
         still arriving in pieces. The recording keeps what it recorded
         (that is the call's record, not the agent's context).
 
-        The model server keeps its own copies; the protocol has no way to
-        ask it to drop them yet (live_protocol.frames_forget)."""
+        The model server keeps its own copies: one that advertises
+        ``frames_clear`` is asked to drop them (live_protocol.frames_forget);
+        any other is not (the OpenAI protocol has no way to)."""
         dropped = len(self._recent_frames)
         self._recent_frames.clear()
         self._frames.forget()
+        self._camera_gen += 1           # requests already waiting lose their frames too
         self.frames_forgotten += dropped
-        forget = proto.frames_forget()
+        forget = proto.frames_forget(self._caps)
         if forget is not None and self._ws is not None:
             task = asyncio.ensure_future(self._send(forget))
             self._tool_tasks.add(task)
             task.add_done_callback(self._tool_tasks.discard)
         logger.info("[live] peer %s camera off: %d recent frame(s) forgotten", self.peer.peer_id, dropped)
+
+    def on_keepalive(self) -> None:
+        """"Keep going" on the idle warning: tell the server someone is
+        still here (only one that has an idle close takes the message)."""
+        msg = proto.keepalive(self._caps)
+        if msg is not None and self._ws is not None:
+            task = asyncio.ensure_future(self._send(msg))
+            self._tool_tasks.add(task)
+            task.add_done_callback(self._tool_tasks.discard)
+        self._clear_idle_warning("keep going")
+
+    def _clear_idle_warning(self, why: str) -> None:
+        if self._idle_warned:
+            self._idle_warned = False
+            self._dc({"type": "live-idle-cleared"})
+            logger.info("[live] peer %s idle warning cleared (%s)", self.peer.peer_id, why)
 
     def _clock_ms(self) -> int:
         """The call's clock: the recording's when there is one (so a frame's
@@ -496,12 +596,29 @@ class LiveSession:
             # One call = one capture; a new connection is a new
             # conversation for the model, so the manifest says where.
             self.recorder.note({"reconnect": {"t_ms": self.recorder.t_ms(), "connection": self._connections}})
+        # Everything keyed by the server's ids belongs to ONE connection: a
+        # server may number items and calls from 1 again (live #5).
+        self._item_t.clear()
+        self._interrupted_items.clear()
+        self._user_partial.clear()
+        self._assistant_partial.clear()
+        self._seen_calls.clear()
+        self._caps = proto.ServerExtensions()
+        self._caps_seen = False
+        self._ending = None
+        self._idle_warned = False
         self._ws = ws
         self._ready = False
         self._active_response = None
         self._idle.set()
         self._muted.clear()
         self._reset_playback()
+        self._held_audio.clear()
+        # A reconnect with something to re-read holds the mic until the
+        # server has said whether it takes earlier turns (context_seed).
+        self._audio_open = not (self._connections > 1 and self._seed_lines)
+        if not self._audio_open:
+            self._seed_timer = asyncio.ensure_future(self._open_audio_after(SEED_WAIT_S, self._generation))
         logger.info(
             "[live] peer %s connected to %s model=%s voice=%s",
             self.peer.peer_id, self.config.host(), self.config.model or "<server default>",
@@ -521,6 +638,11 @@ class LiveSession:
         except Exception as e:
             logger.warning("[live] peer %s connection lost: %s", self.peer.peer_id, type(e).__name__)
         finally:
+            if self._seed_timer is not None:
+                self._seed_timer.cancel()
+                self._seed_timer = None
+            self._held_audio.clear()
+            self._audio_open = True
             self._ws = None
             self._ready = False
             self._active_response = None
@@ -532,6 +654,83 @@ class LiveSession:
             except (Exception, asyncio.CancelledError):
                 pass
 
+    # ── a new connection: re-read the call, then the mic ──────────────
+
+    async def _open_audio_after(self, delay: float, generation: int) -> None:
+        await asyncio.sleep(delay)
+        if generation == self._generation and not self._audio_open:
+            logger.info("[live] peer %s server said nothing of earlier turns in %.1fs; mic open",
+                        self.peer.peer_id, delay)
+            await self._open_audio()
+
+    async def _seed_then_open_audio(self) -> None:
+        items = proto.context_seed(self._caps, list(self._seed_lines))
+        for item in items:
+            if not await self._send(item):
+                break
+            self.seed_items_sent += 1
+        if items:
+            logger.info("[live] peer %s re-read the call to the new connection: %d line(s)",
+                        self.peer.peer_id, len(items))
+        await self._open_audio()
+
+    async def _open_audio(self) -> None:
+        if self._audio_open:
+            return
+        timer, self._seed_timer = self._seed_timer, None
+        if timer is not None and timer is not asyncio.current_task():
+            timer.cancel()
+        held = len(self._held_audio)
+        while self._held_audio and self._ws is not None:
+            await self._send(proto.audio_append(self._held_audio.popleft()))
+        self._held_audio.clear()
+        self._audio_open = True
+        if held:
+            logger.info("[live] peer %s mic open (%d held chunk(s) sent)", self.peer.peer_id, held)
+
+    def _on_extensions(self, event: Dict[str, Any]) -> None:
+        ext = proto.server_extensions(event)
+        if ext is None:
+            return
+        first = not self._caps_seen
+        self._caps, self._caps_seen = ext, True
+        if first:
+            logger.info("[live] peer %s server extensions: %s", self.peer.peer_id, ext)
+
+    async def _on_sage_event(self, kind: str, event: Dict[str, Any]) -> None:
+        if kind == proto.S_SAGE_FRAMES_CLEARED:
+            dropped = event.get("dropped")
+            if isinstance(dropped, int) and dropped > 0:
+                self.frames_cleared_server += dropped
+            logger.info("[live] peer %s server forgot %s camera frame(s)", self.peer.peer_id, dropped)
+        elif kind == proto.S_SAGE_IDLE_WARNING:
+            left = event.get("seconds_left")
+            left = int(left) if isinstance(left, (int, float)) and not isinstance(left, bool) and left > 0 else 60
+            self._idle_warned = True
+            self._dc({"type": "live-idle-warning", "seconds_left": left})
+            logger.info("[live] peer %s server will close the call for silence in %ds", self.peer.peer_id, left)
+        elif kind == proto.S_SAGE_SESSION_ENDING:
+            reason = str(event.get("reason") or "")
+            self._ending = reason if reason in proto.ENDING_REASONS else (reason[:40] or "the server ended the session")
+            logger.info("[live] peer %s server is ending the session: %s", self.peer.peer_id, self._ending)
+            ws = self._ws
+            if ws is not None:
+                # The server closes next; do not wait on it.
+                task = asyncio.ensure_future(ws.close())
+                self._tool_tasks.add(task)
+                task.add_done_callback(self._tool_tasks.discard)
+        elif kind == proto.S_SAGE_CONTEXT_TRIMMED:
+            dropped = event.get("dropped_items")
+            if isinstance(dropped, int) and dropped > 0:
+                self.seed_trimmed += dropped
+            logger.info("[live] peer %s server kept %s of the re-read lines (%s tokens), dropped %s",
+                        self.peer.peer_id, event.get("kept_items"), event.get("kept_tokens"), dropped)
+        elif kind in (proto.S_SAGE_REPLY_HELD, proto.S_SAGE_REPLY_DROPPED):
+            # Speak control (meetings): not used by calls; noted only.
+            logger.info("[live] peer %s %s item=%s", self.peer.peer_id, kind, event.get("item_id"))
+        else:
+            logger.debug("[live] peer %s unhandled server extension %s", self.peer.peer_id, kind)
+
     # ── inbound events ────────────────────────────────────────────────
 
     async def _on_event(self, event: Dict[str, Any]) -> None:
@@ -541,6 +740,10 @@ class LiveSession:
             # A server that never acknowledged the configuration but is
             # plainly conversing: the call works, say so.
             self._mark_ready()
+        if kind in (proto.S_SESSION_CREATED, proto.S_SESSION_UPDATED):
+            self._on_extensions(event)
+            if not self._audio_open:
+                await self._seed_then_open_audio()
         if kind == proto.S_AUDIO_DELTA:
             self._on_audio(event)
         elif kind == proto.S_SESSION_UPDATED:
@@ -548,6 +751,7 @@ class LiveSession:
         elif kind == proto.S_SESSION_CREATED:
             pass  # configuration is already on its way; ready at session.updated
         elif kind == proto.S_SPEECH_STARTED:
+            self._clear_idle_warning("speech")
             await self.interrupt("the user started speaking")
         elif kind == proto.S_RESPONSE_CREATED:
             self._active_response = str((event.get("response") or {}).get("id") or "") or "active"
@@ -564,6 +768,8 @@ class LiveSession:
             logger.info("[live] peer %s could not transcribe one user turn", self.peer.peer_id)
         elif kind == proto.S_ERROR:
             self._on_error(event)
+        elif kind.startswith("sage."):
+            await self._on_sage_event(kind, event)
         if kind in (proto.S_FUNCTION_ARGS_DONE, proto.S_OUTPUT_ITEM_DONE, proto.S_ITEM_DONE, proto.S_RESPONSE_DONE):
             for call in proto.function_calls(event):
                 self._start_tool(call)
@@ -589,7 +795,9 @@ class LiveSession:
     def _note_item(self, event: Dict[str, Any]) -> None:
         """First time an item shows up = when its line happened."""
         item_id = event.get("item_id")
-        if not item_id or self.recorder is None:
+        if not item_id or self.recorder is None or not self.recorder.begun:
+            # Before the recording began its clock is not the call's yet
+            # (live #7): the line is stamped when it is final instead.
             return
         item_id = str(item_id)
         if item_id not in self._item_t:
@@ -716,22 +924,33 @@ class LiveSession:
             return
         payload: Dict[str, Any] = {
             "type": "live-transcript", "role": role, "text": text,
-            "is_final": final, "item_id": item_id,
+            "is_final": final, "item_id": self._line_id(item_id),
         }
         if final and role == "assistant" and item_id in self._interrupted_items:
             payload["interrupted"] = True  # the user did not hear all of this
         self._dc(payload)
         if final:
             self._lines.append((role, text))
+            self._seed_lines.append((role, text))
+            if role == "user":
+                self._clear_idle_warning("speech")
             if self.recorder is not None:
                 self.recorder.add_line(
-                    role=role, item_id=item_id, text=text, t_ms=self._item_t.get(item_id),
+                    role=role, item_id=self._line_id(item_id), text=text, t_ms=self._item_t.get(item_id),
                     interrupted=bool(payload.get("interrupted")),
                 )
             logger.info(
                 "[live] peer %s %s said: %s%s", self.peer.peer_id, role,
                 text[:120], "..." if len(text) > 120 else "",
             )
+
+    def _line_id(self, item_id: str) -> str:
+        """A line's id within the CALL: the server's item id, prefixed with
+        the connection after a reconnect (a new connection may reuse ids;
+        the capture and the chat dedupe lines on this)."""
+        if self._connections > 1 and item_id:
+            return f"c{self._connections}:{item_id}"
+        return item_id
 
     # ── delegation ────────────────────────────────────────────────────
 
@@ -783,10 +1002,23 @@ class LiveSession:
         self._dc({"type": "live-delegation", "state": "started", "request": request})
         self.peer.touch()
         started = time.monotonic()
+        # The frames are chosen NOW (what the camera showed when asked) but
+        # sent only if the camera was not turned off meanwhile: the request
+        # may wait behind another one for minutes (duplex #2).
+        frames, camera_gen = self.request_attachments(), self._camera_gen
+
+        def attachments() -> list:
+            if camera_gen != self._camera_gen:
+                if frames:
+                    logger.info("[live] peer %s camera turned off while the request waited; %d frame(s) withheld",
+                                self.peer.peer_id, len(frames))
+                return []
+            return frames
+
         try:
             reply = await self.agent.ask(
                 with_digest(request, list(self._lines)), self.config.agent_timeout_s,
-                attachments=self.request_attachments(),
+                attachments=attachments,
             )
         except asyncio.CancelledError:
             raise

@@ -97,3 +97,22 @@ test('resolveStyle asks the server only when the speech document is unknown', as
   // The server cannot be asked: the older styles.
   assert.equal(await resolveStyle({}, () => null, async () => { throw new Error('offline'); }), 'streaming');
 });
+
+import { isCallPress, liveEndMessage } from './callStyle.ts';
+
+test('duplex #7: only a primary press places or ends a call; right-click and ctrl-click open the options', () => {
+  assert.equal(isCallPress({ button: 0, pointerType: 'mouse' }), true);
+  assert.equal(isCallPress({ button: 2, pointerType: 'mouse' }), false);
+  assert.equal(isCallPress({ button: 1, pointerType: 'mouse' }), false);
+  assert.equal(isCallPress({ button: 0, ctrlKey: true, pointerType: 'mouse' }), false);
+  assert.equal(isCallPress({ button: 0, pointerType: 'touch' }), true);
+  assert.equal(isCallPress({ button: 0, ctrlKey: true, pointerType: 'touch' }), true);
+  assert.equal(isCallPress({}), true, 'a synthetic tap with no button is a press');
+});
+
+test('a live call ended by the server says why, plainly', () => {
+  assert.match(liveEndMessage('ended', 'idle'), /nobody spoke/);
+  assert.match(liveEndMessage('ended', 'max_seconds'), /time limit/);
+  assert.equal(liveEndMessage('failed', 'the live voice server is busy with other calls'), 'Live voice unavailable: the live voice server is busy with other calls');
+  assert.equal(liveEndMessage('failed'), 'Live voice unavailable: server not reachable');
+});

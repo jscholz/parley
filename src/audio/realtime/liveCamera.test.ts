@@ -110,3 +110,14 @@ describe('camera switch, mirroring and the sending cue', () => {
     assert.match(SNAPSHOT_NOTE, /one snapshot a second.*not video/);
   });
 });
+
+import { idleWarningLabel, KEEPALIVE_MESSAGE } from './liveCallPanel.ts';
+
+describe('the idle warning', () => {
+  it('counts down in whole seconds and says what Keep going sends', () => {
+    assert.equal(idleWarningLabel(60), 'Call ends in 60 s');
+    assert.equal(idleWarningLabel(0.2), 'Call ends in 1 s');
+    assert.equal(idleWarningLabel(0), 'Call ending…');
+    assert.deepEqual({ ...KEEPALIVE_MESSAGE }, { type: 'live-keepalive' });
+  });
+});

@@ -166,9 +166,10 @@ function dropCompletedTurnEnvelopes(
   for (const d of durable) {
     if (d.parley_id) durableParleyIds.add(d.parley_id);
   }
-  // A live artifact card the durable page now carries: durable owns it.
-  if (envs.some((e) => isArtifactShow(e) && durableParleyIds.has(e.artifact_id!))) {
-    envs = envs.filter((e) => !(isArtifactShow(e) && durableParleyIds.has(e.artifact_id!)));
+  // A live artifact card (or a live call's line) the durable page now
+  // carries: durable owns it.
+  if (envs.some((e) => isConfirmedLiveEnvelope(e, durableParleyIds))) {
+    envs = envs.filter((e) => !isConfirmedLiveEnvelope(e, durableParleyIds));
     if (envs.length === 0) return envs;
   }
   // Walk from end; find the most recent reply_final whose message_id
@@ -504,10 +505,11 @@ export function setInflight(chatId: string, envelopes: ParleyEnvelope[]): void {
   }
   // The snapshot is the agent's turn buffer; a live artifact card is
   // proxy-made and never in it. Keep the ones no durable page carries yet.
-  const durableIds = new Set(s.durable.map((d) => d.parley_id).filter(Boolean));
+  const durableIds = new Set(s.durable.map((d) => d.parley_id).filter(Boolean)) as Set<string>;
   const incomingIds = new Set(envelopes.filter(isArtifactShow).map((e) => e.artifact_id));
   const keep = s.inflight.filter((e) =>
-    isArtifactShow(e) && !durableIds.has(e.artifact_id) && !incomingIds.has(e.artifact_id));
+    (isArtifactShow(e) && !durableIds.has(e.artifact_id) && !incomingIds.has(e.artifact_id))
+    || (isLiveRowsEnvelope(e) && !isConfirmedLiveEnvelope(e, durableIds)));
   s.inflight = envelopes.concat(keep);
   notify(chatId);
 }
@@ -534,11 +536,25 @@ function isArtifactShow(e: ParleyEnvelope): e is ArtifactShowEnvelope {
   return e.type === 'doc_show' && typeof e.artifact_id === 'string' && !!e.artifact_id;
 }
 
-/** Drop live cards a just-merged page carries (load-earlier / load-later). */
+type LiveRowsEnvelope = Extract<ParleyEnvelope, { type: 'live_rows' }>;
+
+function isLiveRowsEnvelope(e: ParleyEnvelope): e is LiveRowsEnvelope {
+  return e.type === 'live_rows' && Array.isArray((e as LiveRowsEnvelope).rows);
+}
+
+/** A live card / live-call line envelope whose row(s) `durableIds` holds. */
+function isConfirmedLiveEnvelope(e: ParleyEnvelope, durableIds: Set<string>): boolean {
+  if (isArtifactShow(e)) return durableIds.has(e.artifact_id!);
+  if (isLiveRowsEnvelope(e)) return e.rows.every((r) => durableIds.has(r.parley_id));
+  return false;
+}
+
+/** Drop live cards (and live-call lines) a just-merged page carries
+ *  (load-earlier / load-later). */
 function pruneConfirmedArtifactShows(s: ChatState): void {
-  if (!s.inflight.some(isArtifactShow)) return;
-  const ids = new Set(s.durable.map((d) => d.parley_id).filter(Boolean));
-  s.inflight = s.inflight.filter((e) => !(isArtifactShow(e) && ids.has(e.artifact_id)));
+  if (!s.inflight.some((e) => isArtifactShow(e) || isLiveRowsEnvelope(e))) return;
+  const ids = new Set(s.durable.map((d) => d.parley_id).filter(Boolean)) as Set<string>;
+  s.inflight = s.inflight.filter((e) => !isConfirmedLiveEnvelope(e, ids));
 }
 
 export interface LiveArtifactCard {
@@ -645,20 +661,39 @@ export function upsertArtifactCard(
 }
 
 /** A live voice call's new lines (`live_rows` envelope, docs/LIVE_VOICE.md
- *  §Recording): durable rows placed by time. Only into a chat that is loaded
- *  and whose tail is on screen — otherwise the next page read brings them.
- *  Rows already held (same parley_id) are left alone. Returns how many
- *  were inserted. */
+ *  §Recording). Only into a chat that is loaded and whose tail is on
+ *  screen — otherwise the next page read brings them. Rows already held
+ *  (same parley_id, durable or inflight) are left alone. Returns how many
+ *  were inserted.
+ *
+ *  Where a line goes follows the same rule as a live card
+ *  (upsertArtifactCard): the projection draws every durable row before
+ *  every inflight one, so while anything is inflight (the call's own card,
+ *  an ask_agent turn) a line at the tail rides `inflight` too, in arrival
+ *  order — after the card and after the agent's reply it followed (live
+ *  #2: tail lines inserted into durable rendered ABOVE both). A line
+ *  earlier than the loaded tail, or with nothing inflight, is a durable
+ *  row placed by time. Inflight lines drop out once a durable page holds
+ *  them (dropCompletedTurnEnvelopes / pruneConfirmedArtifactShows). */
 export function insertLiveRows(chatId: string, rows: ConversationItem[]): number {
   const s = peekState(chatId);
   if (!s || !rows.length || s.pagination.hasMoreNewer) return 0;
   const have = new Set(s.durable.map((d) => d.parley_id).filter(Boolean));
+  for (const e of s.inflight) if (isLiveRowsEnvelope(e)) for (const r of e.rows) have.add(r.parley_id);
+  let newest = 0;
+  for (const d of s.durable) if (d.role !== 'gap') newest = Math.max(newest, normTs(d));
   let durable = s.durable;
+  let inflight = s.inflight;
   let added = 0;
   for (const row of rows) {
     if (!row.parley_id || have.has(row.parley_id)) continue;
     have.add(row.parley_id);
     const t = normTs(row);
+    if (inflight.length && !(t < newest)) {
+      inflight = [...inflight, liveRowsEnvelopeOf(chatId, row)];
+      added += 1;
+      continue;
+    }
     let at = durable.length;
     while (at > 0 && normTs(durable[at - 1]) > t) at -= 1;
     durable = [...durable.slice(0, at), row, ...durable.slice(at)];
@@ -666,8 +701,21 @@ export function insertLiveRows(chatId: string, rows: ConversationItem[]): number
   }
   if (!added) return 0;
   s.durable = durable;
+  s.inflight = inflight;
   notify(chatId);
   return added;
+}
+
+function liveRowsEnvelopeOf(chatId: string, row: ConversationItem): LiveRowsEnvelope {
+  const ts = typeof row.timestamp === 'number' ? row.timestamp : normTs(row) / 1000;
+  return {
+    type: 'live_rows', chat_id: chatId,
+    rows: [{
+      parley_id: String(row.parley_id), item_id: String(row.parley_id),
+      role: row.role === 'user' ? 'user' : 'assistant', content: row.content || '',
+      created_at: ts, origin: 'live', kind: 'live',
+    }],
+  };
 }
 
 /** Withdraw a card (meeting discarded, unlinked, or moved to another chat). */

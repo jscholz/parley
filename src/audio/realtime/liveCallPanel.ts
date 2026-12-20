@@ -12,6 +12,7 @@
 
 import * as camera from './liveCamera.ts';
 import * as selfView from './selfView.ts';
+import * as conn from './realtime.ts';
 import { log } from '../../util/log.ts';
 
 const NOTICE_KEY = 'parley.liveRecordingNoticeSeen';
@@ -23,12 +24,26 @@ const CAMERA_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 
 export type RecordingState = 'pending' | 'on' | 'off';
 
+/** What the "Keep going" button sends: the bridge turns it into the
+ *  server's keepalive (audio-bridge/live_voice.py, `sage.keepalive`). */
+export const KEEPALIVE_MESSAGE = Object.freeze({ type: 'live-keepalive' });
+
+/** The idle warning's words. Pure. */
+export function idleWarningLabel(secondsLeft: number): string {
+  const s = Math.max(0, Math.ceil(secondsLeft));
+  return s > 0 ? `Call ends in ${s} s` : 'Call ending…';
+}
+
 let panel: HTMLElement | null = null;
 let shown = false;
 let recording: RecordingState = 'pending';
 let recordingDetail = '';
 let note = '';
 let noteTimer: ReturnType<typeof setTimeout> | null = null;
+// The server's idle warning (Sage `idle_warning`): when the call will be
+// closed for lack of speech, unless someone speaks or presses Keep going.
+let idleEndsAt = 0;
+let idleTimer: ReturnType<typeof setInterval> | null = null;
 
 /** Whether the one-time "live calls are recorded" sentence is still due. */
 export function noticeDue(): boolean {
@@ -56,10 +71,12 @@ function build(): HTMLElement {
       <span class="live-rec" role="status" aria-live="polite"><span class="live-rec-dot"></span><span class="live-rec-text"></span></span>
       <button type="button" class="live-cam-btn" aria-pressed="false" title="Camera">${CAMERA_SVG}<span class="live-cam-label">Camera</span></button>
     </div>
+    <div class="live-idle" role="alert" hidden><span class="live-idle-text"></span><button type="button" class="live-idle-keep">Keep going</button></div>
     <div class="live-call-note" hidden></div>
     <div class="live-call-notice" hidden></div>`;
   const btn = el.querySelector('.live-cam-btn') as HTMLButtonElement;
   btn.addEventListener('click', () => { void toggleCamera(); });
+  (el.querySelector('.live-idle-keep') as HTMLButtonElement).addEventListener('click', () => keepGoing());
   document.body.appendChild(el);
   return el;
 }
@@ -77,6 +94,13 @@ function paint(): void {
   btn.classList.toggle('on', on);
   btn.title = on ? 'Turn the camera off' : 'Turn the camera on (one picture a second goes to the voice)';
   (panel.querySelector('.live-cam-label') as HTMLElement).textContent = on ? 'Camera on' : 'Camera';
+  const idle = panel.querySelector('.live-idle') as HTMLElement;
+  idle.hidden = !idleEndsAt;
+  if (idleEndsAt) {
+    const words = idleWarningLabel((idleEndsAt - Date.now()) / 1000);
+    const t = idle.querySelector('.live-idle-text') as HTMLElement;
+    if (t.textContent !== words) t.textContent = words;
+  }
   const n = panel.querySelector('.live-call-note') as HTMLElement;
   n.hidden = !note;
   if (n.textContent !== note) n.textContent = note;
@@ -87,6 +111,21 @@ function showNote(text: string, ms = 8000): void {
   if (noteTimer) clearTimeout(noteTimer);
   noteTimer = setTimeout(() => { note = ''; paint(); }, ms);
   paint();
+}
+
+function setIdleWarning(secondsLeft: number | null): void {
+  if (idleTimer) { clearInterval(idleTimer); idleTimer = null; }
+  idleEndsAt = secondsLeft != null && secondsLeft > 0 ? Date.now() + secondsLeft * 1000 : 0;
+  if (idleEndsAt) idleTimer = setInterval(() => paint(), 1000);
+  paint();
+}
+
+/** "Keep going": the call is wanted. The warning goes at once; the bridge
+ *  tells the server (and says `live-idle-cleared` when it has). */
+export function keepGoing(): void {
+  conn.sendDataChannel({ ...KEEPALIVE_MESSAGE });
+  setIdleWarning(null);
+  log('[live-panel] keep going');
 }
 
 let endCall: () => void = () => {};
@@ -136,7 +175,10 @@ async function startCamera(): Promise<void> {
 }
 
 export async function toggleCamera(): Promise<void> {
-  if (camera.isOn()) {
+  // isActive, not isOn: a press while the camera is still coming up (the
+  // permission prompt, the remembered choice starting it) turns it off —
+  // it must not start a second one (review 2026-12-20, live #1).
+  if (camera.isActive()) {
     camera.stop();
     camera.rememberCamera(false);
   } else {
@@ -156,8 +198,8 @@ export function show(): void {
   if (shown) return;
   shown = true;
   snapshotNoteShown = false;
-  recording = 'pending';
-  recordingDetail = '';
+  // NOT a reset of the recording mark: the bridge's `live-recording` can
+  // arrive before the peer reports connected (live #4); hide() resets it.
   const notice = panel.querySelector('.live-call-notice') as HTMLElement;
   if (noticeDue()) {
     notice.textContent = RECORDING_NOTICE;
@@ -175,6 +217,10 @@ export function show(): void {
 export function hide(): void {
   camera.stop();
   setPreview(null);
+  // The next call starts from "Starting recording…" until its bridge says.
+  recording = 'pending';
+  recordingDetail = '';
+  setIdleWarning(null);
   if (!shown) return;
   shown = false;
   note = '';
@@ -189,12 +235,17 @@ export function onEnvelope(ev: any): void {
     recording = ev.state === 'on' ? 'on' : 'off';
     recordingDetail = typeof ev.detail === 'string' ? ev.detail : '';
     paint();
+  } else if (ev.type === 'live-idle-warning') {
+    const left = Number(ev.seconds_left);
+    setIdleWarning(Number.isFinite(left) && left > 0 ? left : 60);
+  } else if (ev.type === 'live-idle-cleared') {
+    setIdleWarning(null);
   } else if (ev.type === 'live-camera' && ev.state === 'dropped') {
     showNote('The voice is not keeping up with the camera; some pictures were skipped (all are still recorded).');
   }
 }
 
 /** Test seam. */
-export function _stateForTest(): { shown: boolean; recording: RecordingState } {
-  return { shown, recording };
+export function _stateForTest(): { shown: boolean; recording: RecordingState; idleWarning: boolean } {
+  return { shown, recording, idleWarning: idleEndsAt > 0 };
 }

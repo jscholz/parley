@@ -7994,6 +7994,19 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .live-cam-btn svg { width: 16px; height: 16px; }
 .live-cam-btn.on { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
 .live-cam-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* The server's idle warning: the call is about to be closed for silence. */
+.live-idle {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 8px; border-radius: var(--radius-md, 8px);
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--fg);
+  font-weight: 600;
+}
+.live-idle[hidden] { display: none; }
+.live-idle-keep {
+  flex: 0 0 auto; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--primary);
+  background: var(--primary); color: var(--primary-fg); font: inherit; font-weight: 600; cursor: pointer;
+}
+.live-idle-keep:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .live-call-note, .live-call-notice { font-size: 12px; line-height: 1.4; color: var(--muted); max-width: 260px; }
 .live-call-note[hidden], .live-call-notice[hidden] { display: none; }
 @media (max-width: 600px) {

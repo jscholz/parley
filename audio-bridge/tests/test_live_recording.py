@@ -170,7 +170,7 @@ async def test_recorder_lifecycle_segments_frames_lines_and_stop_last(monkeypatc
         {"item_id": "item_a1", "role": "assistant", "text": "Hi.", "t_ms": 900, "at": 1797000000900, "interrupted": True},
     ]
     assert {"ended": {"t_ms": 1200, "reason": "hung up"}} in caps.notes
-    assert {"counters": {"frames_lost_upload": 0, "segments_lost_upload": 0}} in caps.notes
+    assert {"counters": {"frames_lost_upload": 0, "segments_lost_upload": 0, "items_before_start": 0}} in caps.notes
 
 
 def rec_title():
@@ -195,7 +195,9 @@ async def test_no_capture_means_no_recording_and_nothing_breaks():
 @pytest.mark.asyncio
 async def test_frames_beyond_the_queue_are_dropped_and_counted(monkeypatch):
     monkeypatch.setattr(live_recording, "MAX_QUEUED_FRAMES", 3)
-    rec = LiveRecorder("http://127.0.0.1:9", None)        # never started: nothing drains
+    rec = LiveRecorder("http://127.0.0.1:9", None)
+    # Begun (the clock runs) but its uploader never drains: a stand-in task.
+    rec._task = asyncio.get_running_loop().create_future()  # noqa: SLF001
     kept = [rec.add_frame(JPEG) for _ in range(5)]
     assert kept == [True, True, True, False, False]
     assert (rec.frames_kept, rec.frames_lost) == (3, 2)
@@ -586,6 +588,7 @@ async def test_camera_off_forgets_recent_frames_so_ask_agent_carries_none():
 
 
 def test_forgetting_the_servers_frames_is_one_hook_in_the_protocol_module():
-    # No such message in the protocol yet (asked of the server team);
-    # the session sends whatever this returns.
+    # The OpenAI protocol has no such message; a server that advertises
+    # frames_clear (Sage) has one. The session sends whatever this returns.
     assert proto.frames_forget() is None
+    assert proto.frames_forget(proto.ServerExtensions(["frames_clear"])) == {"type": "sage.frames.clear"}

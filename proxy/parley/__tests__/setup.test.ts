@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { startRig } from './proxy-harness.ts';
-import { initSetup, splitArgv, __resetSetupForTest } from '../setup.ts';
+import { initSetup, splitArgv, __resetSetupForTest, cleanLiveTest, redactSecrets, LIVE_TEST_BUSY } from '../setup.ts';
 import { canTranscribeRecordings, publicFieldNames, readEnvFile } from '../speechCatalogue.ts';
 import type { RawCatalogue } from '../speechCatalogue.ts';
 
@@ -413,6 +413,34 @@ test('speech/effective — provider, capabilities and voices per slot; nothing c
     eff = await get();
     assert.deepEqual([eff.source, eff.stt.provider, eff.tts.provider, eff.tts.voices.length, eff.read_aloud.available], ['fallback', 'deepgram', 'deepgram_aura', 9, true]);
   } finally { await rig.stop(); }
+});
+
+test('setup — Test connection never returns the typed key, reports a failed audio check, and passes on "one at a time" (duplex #4, #5, #9)', async () => {
+  const rig = await startRig();
+  try {
+    const KEY = 'sk-live-test-0123456789';
+    let answer: any = { state: 'failed', detail: `Connected and the session started, but the server rejected the test audio: echo ${KEY}.`,
+      server: 'wss://gpu.example/v1/realtime', checks: { reachable: true, session: true, audio: { ok: false, ms: null, event: 'error' } }, health: null };
+    wire(rig.fakeAgent.url, { liveTest: async () => answer });
+    const url = `${rig.proxyUrl}/api/parley/setup/speech/test`;
+    let r = await post(url, { slot: 'live', option_id: 'realtime', values: { url: 'wss://gpu.example/v1/realtime', api_key: KEY } });
+    assert.equal(r.status, 200);
+    const doc: any = await r.json();
+    assert.equal(doc.state, 'failed');
+    assert.ok(!JSON.stringify(doc).includes(KEY), 'the typed key is cut out of the words');
+    assert.match(doc.detail, /\[redacted\]/);
+    answer = LIVE_TEST_BUSY;
+    r = await post(url, { slot: 'live', option_id: 'realtime', values: { url: 'wss://gpu.example/v1/realtime' } });
+    assert.equal(r.status, 429);
+    assert.match(((await r.json()) as any).error.message, /Another connection test is running/);
+  } finally { await rig.stop(); }
+});
+
+test('setup — cleanLiveTest keeps the new failed state and redacts secrets', () => {
+  const out: any = cleanLiveTest({ state: 'failed', detail: 'key abcd1234 was wrong', checks: {} }, ['abcd1234']);
+  assert.equal(out.state, 'failed');
+  assert.equal(out.detail, 'key [redacted] was wrong');
+  assert.equal(redactSecrets('abc', ['abc']), 'abc', 'too short to be a key: left alone');
 });
 
 test('setup — live voice Test connection: run by the bridge with the typed values, nothing saved, answer cleaned', async () => {
