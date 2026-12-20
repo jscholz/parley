@@ -52,6 +52,9 @@ export PARLEY_MEMORY_GPU_PORT="${PARLEY_MEMORY_GPU_PORT:-8768}"
 if [ -n "${HINDSIGHT_API_EMBEDDINGS_PROVIDER:-}" ] && [ -z "${PARLEY_EMBEDDINGS_FROM_ENV:-}" ]; then
     export PARLEY_EMBEDDINGS_FROM_ENV=1
 fi
+# Said explicitly either way: the default provider exported below must not read as
+# "set in box.env" to a service that sources this file (embeddings.py job-loop).
+export PARLEY_EMBEDDINGS_FROM_ENV="${PARLEY_EMBEDDINGS_FROM_ENV:-0}"
 export HINDSIGHT_API_EMBEDDINGS_PROVIDER="${HINDSIGHT_API_EMBEDDINGS_PROVIDER:-local}"
 export HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL="${HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL:-/opt/hindsight/models/embed}"
 export HINDSIGHT_API_EMBEDDINGS_LOCAL_FORCE_CPU=true

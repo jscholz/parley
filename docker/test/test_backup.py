@@ -304,6 +304,8 @@ class RestoreSelectionTest(unittest.TestCase):
         self.home.mkdir()
         self.b = load(self.home)
         self.b.key_init()
+        self.b.STATE.mkdir(parents=True, exist_ok=True)
+        os.environ["HOME"] = str(self.home)
         self.b.ensure_local_repo()
 
     def tearDown(self):
