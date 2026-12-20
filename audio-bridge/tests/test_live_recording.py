@@ -1,0 +1,436 @@
+"""Recording a live call (live_recording.py + its wiring in live_voice.py),
+against the fake Realtime server and a fake capture API: the capture's
+lifecycle (open, close, abnormal end, reconnect in the same capture),
+both directions of audio time-aligned with an interruption reflected,
+transcript lines, the digest handed to ask_agent with the spoken result
+capped, camera frames forwarded the Realtime way and kept, and the drop
+when the model link is busy."""
+
+import asyncio
+import base64
+import contextlib
+import io
+import json
+import os
+import sys
+import wave
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from fake_realtime import FakeCaptures, FakeProxy, FakeRealtimeServer  # noqa: E402
+from fakes import dominant_hz, rms, serve, tone  # noqa: E402
+
+import live_frames  # noqa: E402
+import live_protocol as proto  # noqa: E402
+import live_recording  # noqa: E402
+import live_voice  # noqa: E402
+from agent_turn import AgentReply, AgentTurns  # noqa: E402
+from live_recording import LiveRecorder, StereoAligner, encode_segment, wav_bytes  # noqa: E402
+from live_voice import LiveConfig, LiveSession  # noqa: E402
+from tts_bridge import PCMTrack  # noqa: E402
+
+RATE = 24000
+JPEG = b"\xff\xd8\xff\xe0" + bytes(range(256)) * 300 + b"\xff\xd9"   # ~77 KB, JPEG magic
+
+
+def wav_encode(pcm):
+    return wav_bytes(pcm), "audio/wav"
+
+
+def stereo_of(segments):
+    """All recorded segments (WAV) → (left, right) int16 arrays."""
+    left, right = [], []
+    for seq in sorted(segments):
+        with wave.open(io.BytesIO(segments[seq]["bytes"])) as w:
+            assert (w.getnchannels(), w.getframerate(), w.getsampwidth()) == (2, RATE, 2)
+            a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+        left.append(a[0::2])
+        right.append(a[1::2])
+    return np.concatenate(left), np.concatenate(right)
+
+
+async def until(predicate, timeout=4.0):
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not predicate():
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError("condition not reached in time")
+        await asyncio.sleep(0.005)
+
+
+class _Peer:
+    def __init__(self):
+        self.peer_id = "rec-test-peer-0001"
+        self.closed = False
+        self.extra = {}
+
+    def touch(self):
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _fast(monkeypatch):
+    monkeypatch.setattr(live_voice, "RECONNECT_BASE_S", 0.02)
+    monkeypatch.setattr(live_voice, "RECONNECT_MAX_S", 0.05)
+    monkeypatch.setattr(live_recording, "UPLOAD_RETRY_BASE_S", 0.01)
+    monkeypatch.setattr(live_recording, "UPLOAD_RETRY_MAX_S", 0.02)
+
+
+# ── the aligner, on a fake clock ──────────────────────────────────────
+
+class Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_aligner_places_both_channels_on_one_clock_and_pads_holes():
+    clock = Clock()
+    a = StereoAligner(clock)
+    user = tone(RATE, 0.02, 300)
+    model = tone(RATE, 0.02, 900)
+    # 1 s of both, 20 ms at a time.
+    for _ in range(50):
+        clock.t += 0.02
+        a.feed(0, user)
+        a.feed(1, model)
+    # The user's mic drops out for 2 s while the model keeps playing.
+    for _ in range(100):
+        clock.t += 0.02
+        a.feed(1, model)
+    # …and comes back.
+    for _ in range(50):
+        clock.t += 0.02
+        a.feed(0, user)
+        a.feed(1, model)
+    a.flush_pending()
+    st = np.frombuffer(a.take(), dtype=np.int16)
+    left, right = st[0::2], st[1::2]
+    assert abs(len(left) - 4 * RATE) <= RATE // 50
+    # The hole is silence at its own time, and what follows is where it was.
+    assert rms(left[int(1.3 * RATE):int(2.7 * RATE)].tobytes()) == 0
+    assert dominant_hz(left[int(3.1 * RATE):int(3.9 * RATE)].tobytes(), RATE) == pytest.approx(300, abs=5)
+    assert dominant_hz(right[: 4 * RATE - 1000].tobytes(), RATE) == pytest.approx(900, abs=5)
+
+
+def test_aac_segment_is_a_self_contained_stereo_file():
+    av = pytest.importorskip("av")
+    st = np.zeros(RATE * 2, dtype=np.int16)
+    st[0::2] = np.frombuffer(tone(RATE, 1.0, 300), dtype=np.int16)
+    data, mime = encode_segment(st.tobytes())
+    assert mime == "audio/mp4" and data[4:8] == b"ftyp"
+    with av.open(io.BytesIO(data)) as c:
+        s = c.streams.audio[0]
+        assert (s.codec_context.name, s.channels, s.rate) == ("aac", 2, RATE)
+
+
+# ── the recorder against the capture API ──────────────────────────────
+
+@pytest.mark.asyncio
+async def test_recorder_lifecycle_segments_frames_lines_and_stop_last(monkeypatch):
+    monkeypatch.setattr(live_recording, "SEGMENT_S", 0.5)
+    caps = FakeCaptures()
+    caps.fail_next = {"segment": 2, "frames": 1}         # a busy proxy is retried
+    async with serve(caps.routes) as base:
+        clock = Clock()
+        rec = LiveRecorder(base, "parley:chat-1", clock=clock, wall=lambda: 1797000000.0, encode=wav_encode)
+        opened = []
+        rec.on_open = opened.append
+        rec.start()
+        await until(lambda: rec.capture_id is not None)
+        assert opened == ["cap_1797000000000_abcdef"]
+        assert caps.created == [{"kind": "live-call", "title": rec_title(), "diarize": False,
+                                 "auto_ingest": False, "linked_chat": "parley:chat-1"}]
+        assert [c["action"] for c in caps.calls[:2]] == ["create", "activate"]
+        assert caps.calls[0]["client"] == "live-bridge"
+        for _ in range(60):                               # 1.2 s
+            clock.t += 0.02
+            rec.feed_user(tone(RATE, 0.02, 300))
+            rec.feed_model(tone(RATE, 0.02, 900))
+        assert rec.add_frame(JPEG)
+        rec.add_line(role="user", item_id="item_u1", text=" Hello there ", t_ms=120)
+        rec.add_line(role="assistant", item_id="item_a1", text="Hi.", t_ms=900, interrupted=True)
+        rec.add_line(role="user", item_id="item_u2", text="   ")      # nothing said: nothing kept
+        await rec.close("hung up")
+    assert caps.calls[-1] == {"action": "stop"}
+    # Two full 0.5 s segments while the call ran, the tail at close.
+    assert sorted(caps.segments) == [0, 1, 2]
+    assert [caps.segments[i]["t0_ms"] for i in (0, 1, 2)] == [0, 500, 1000]
+    assert all(s["mime"] == "audio/wav" and len(s["sha256"]) == 64 for s in caps.segments.values())
+    left, right = stereo_of(caps.segments)
+    assert dominant_hz(left.tobytes(), RATE) == pytest.approx(300, abs=5)
+    assert dominant_hz(right.tobytes(), RATE) == pytest.approx(900, abs=5)
+    assert caps.frames == [{"t_ms": 1200, "bytes": JPEG, "type": "image/jpeg"}]
+    assert caps.lines == [
+        {"item_id": "item_u1", "role": "user", "text": "Hello there", "t_ms": 120, "at": 1797000000120},
+        {"item_id": "item_a1", "role": "assistant", "text": "Hi.", "t_ms": 900, "at": 1797000000900, "interrupted": True},
+    ]
+    assert {"ended": {"t_ms": 1200, "reason": "hung up"}} in caps.notes
+    assert {"counters": {"frames_lost_upload": 0, "segments_lost_upload": 0}} in caps.notes
+
+
+def rec_title():
+    from datetime import datetime
+    return "Live call " + datetime.fromtimestamp(1797000000).strftime("%Y-%m-%d %H:%M")
+
+
+@pytest.mark.asyncio
+async def test_no_capture_means_no_recording_and_nothing_breaks():
+    caps = FakeCaptures(create_status=500)
+    async with serve(caps.routes) as base:
+        rec = LiveRecorder(base, None, encode=wav_encode)
+        rec.start()
+        await until(lambda: rec.failed)
+        rec.feed_user(tone(RATE, 0.1))
+        rec.add_frame(JPEG)
+        await asyncio.wait_for(rec.close(), 3)
+    assert "linked_chat" not in caps.created[0]
+    assert [c["action"] for c in caps.calls] == ["create"] * 3
+
+
+@pytest.mark.asyncio
+async def test_frames_beyond_the_queue_are_dropped_and_counted(monkeypatch):
+    monkeypatch.setattr(live_recording, "MAX_QUEUED_FRAMES", 3)
+    rec = LiveRecorder("http://127.0.0.1:9", None)        # never started: nothing drains
+    kept = [rec.add_frame(JPEG) for _ in range(5)]
+    assert kept == [True, True, True, False, False]
+    assert (rec.frames_kept, rec.frames_lost) == (3, 2)
+
+
+# ── a whole call ──────────────────────────────────────────────────────
+
+@contextlib.asynccontextmanager
+async def recorded_call(server, *, proxy=None, segment_s=60.0):
+    caps = FakeCaptures()
+    async with contextlib.AsyncExitStack() as stack:
+        base = await stack.enter_async_context(serve(server.routes))
+        cap_base = await stack.enter_async_context(serve(caps.routes))
+        agent = agent_task = None
+        if proxy is not None:
+            proxy_base = await stack.enter_async_context(serve(proxy.routes))
+            agent = AgentTurns(proxy_base, "chat-1")
+            agent_task = asyncio.create_task(agent.run())
+        peer, sent = _Peer(), []
+        track = PCMTrack(sample_rate=RATE, max_frames=live_voice.MAX_PLAYBACK_FRAMES)
+        rec = LiveRecorder(cap_base, "chat-1", encode=wav_encode)
+        track.on_frame = rec.feed_model
+        session = LiveSession(peer, LiveConfig(url=base + "/v1/realtime"), track, agent,
+                              lambda _p, payload: (sent.append(payload), True)[1], recorder=rec)
+        rec.on_open = lambda _cid: session.announce_recording()
+        rec.start()
+        task = asyncio.create_task(session.run())
+        try:
+            await until(lambda: session._ready)  # noqa: SLF001
+            yield session, track, rec, caps, sent, peer
+        finally:
+            peer.closed = True
+            for t in (task, agent_task):
+                if t is not None:
+                    t.cancel()
+            await asyncio.gather(*[t for t in (task, agent_task) if t is not None], return_exceptions=True)
+            await asyncio.wait_for(caps.stopped.wait(), 5)
+
+
+async def play(track, seconds):
+    """Pull the outbound track like the WebRTC sender does."""
+    for _ in range(int(seconds / 0.02)):
+        await track.recv()
+
+
+@pytest.mark.asyncio
+async def test_call_records_what_the_user_heard_and_the_transcript():
+    server = FakeRealtimeServer()
+    async with recorded_call(server) as (session, track, rec, caps, sent, peer):
+        await until(lambda: any(e.get("type") == "live-recording" for e in sent))
+        assert {"type": "live-recording", "state": "on", "capture_id": "cap_1797000000000_abcdef"} in sent
+        await server.user_speaks("What time is it?", item_id="item_u1")
+        await server.start_reply("resp_1", "item_a1")
+        await server.reply_audio(tone(RATE, 2.0, 900), "resp_1", "item_a1")
+        await until(lambda: track.queued_frames() > 90)
+        await play(track, 0.5)                          # half a second was heard…
+        await server.user_speaks("Stop.", item_id="item_u2")   # …then the user cut in
+        await until(lambda: server.sent("response.cancel"))
+        await server.finish_reply("It is ten past three, and the weather is", "resp_1", "item_a1")
+        await play(track, 0.5)                          # what follows is silence
+        rec.feed_user(tone(RATE, 0.02, 300))
+    trunc = server.sent("conversation.item.truncate")[0]
+    assert trunc["item_id"] == "item_a1" and 380 <= trunc["audio_end_ms"] <= 600
+    left, right = stereo_of(caps.segments)
+    loud = np.flatnonzero(np.abs(right) > 2000)
+    heard_s = (loud[-1] - loud[0]) / RATE
+    assert 0.35 <= heard_s <= 0.65                      # NOT the two seconds generated
+    lines = {(l["role"], l["item_id"]): l for l in caps.lines}
+    assert lines[("user", "item_u1")]["text"] == "What time is it?"
+    assert lines[("user", "item_u2")]["text"] == "Stop."
+    cut = lines[("assistant", "item_a1")]
+    assert cut["interrupted"] is True and cut["text"].startswith("It is ten past three")
+    # Lines are placed when their item began, so they read in order.
+    assert lines[("user", "item_u1")]["t_ms"] <= cut["t_ms"] <= lines[("user", "item_u2")]["t_ms"]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_the_server_cuts_by_itself_is_cut_in_the_recording():
+    server = FakeRealtimeServer()
+    async with recorded_call(server) as (session, track, rec, caps, sent, peer):
+        await server.start_reply("resp_1", "item_a1")
+        await server.reply_audio(tone(RATE, 2.0, 900), "resp_1", "item_a1")
+        await until(lambda: track.queued_frames() > 90)
+        await play(track, 0.3)
+        await server.cancel_reply("resp_1")             # its own barge-in detection
+        await until(lambda: server.sent("conversation.item.truncate"))
+        assert track.queued_frames() == 0
+        assert not server.sent("response.cancel")       # it already stopped
+        assert {"type": "live-interrupted"} in sent
+        await server.reply_audio(tone(RATE, 0.5, 900), "resp_1", "item_a1")   # late deltas: dropped
+        await asyncio.sleep(0.05)
+        assert track.queued_frames() == 0
+        await play(track, 0.3)
+    left, right = stereo_of(caps.segments)
+    loud = np.flatnonzero(np.abs(right) > 2000)
+    assert 0.2 <= (loud[-1] - loud[0]) / RATE <= 0.4
+
+
+@pytest.mark.asyncio
+async def test_reconnect_keeps_one_capture_and_says_where():
+    server = FakeRealtimeServer()
+    async with recorded_call(server) as (session, track, rec, caps, sent, peer):
+        await server.drop()
+        await until(lambda: len(server.connections) == 2 and session._ready)  # noqa: SLF001
+    assert len(caps.created) == 1
+    assert [n for n in caps.notes if "reconnect" in n][0]["reconnect"]["connection"] == 2
+    assert caps.calls[-1] == {"action": "stop"}
+
+
+@pytest.mark.asyncio
+async def test_server_gone_for_good_closes_the_capture(monkeypatch):
+    monkeypatch.setattr(live_voice, "MAX_CONNECT_FAILURES", 2)
+    server = FakeRealtimeServer()
+    caps = FakeCaptures()
+    async with serve(caps.routes) as cap_base:
+        async with serve(server.routes) as base:
+            peer = _Peer()
+            track = PCMTrack(sample_rate=RATE, max_frames=100)
+            rec = LiveRecorder(cap_base, "chat-1", encode=wav_encode)
+            rec.start()
+            session = LiveSession(peer, LiveConfig(url=base + "/v1/realtime"), track, None,
+                                  lambda *_: True, recorder=rec)
+            task = asyncio.create_task(session.run())
+            await until(lambda: session._ready)  # noqa: SLF001
+            server.refuse = 503                  # busy: retried…
+            await server.drop()
+            await asyncio.wait_for(task, 5)      # …until the bridge gives up
+            await asyncio.wait_for(caps.stopped.wait(), 5)
+    ended = [n["ended"] for n in caps.notes if "ended" in n][0]
+    assert "not reachable" in ended["reason"]
+    assert len(server.connections) == 2          # the drop, then a 503 retried before giving up
+
+
+# ── ask_agent: the digest out, the spoken result back ─────────────────
+
+def test_digest_is_short_plain_and_last_lines_first_to_go():
+    lines = [("user", "Book the  dentist\nfor me"), ("assistant", "Which day?"), ("user", "Friday.")]
+    out = live_voice.with_digest("Book the dentist on Friday", lines)
+    assert out == (
+        "[Live call, the last things said (most recent last)]\n"
+        "User: Book the dentist for me\nVoice: Which day?\nUser: Friday.\n\n"
+        "[Request from the live call]\nBook the dentist on Friday"
+    )
+    assert live_voice.with_digest("x", []) == "x"
+    long = [("user", "a" * 900), ("assistant", "b" * 900), ("user", "c" * 100)]
+    out = live_voice.with_digest("go", long)
+    assert "a" * 900 not in out and "b" * 900 in out and len(out) < live_voice.DIGEST_MAX_CHARS + 120
+
+
+def test_spoken_result_is_plain_and_capped():
+    md = "## Tomorrow\n\n- **Standup** at 9 ([invite](https://x.example/1))\n- Review at `2pm`\n\n| a | b |\n|---|---|\n"
+    assert live_voice.plain_text(md) == "Tomorrow. Standup at 9 (invite). Review at 2pm. a b"
+    long = "This is a sentence. " * 60
+    out = live_voice.spoken(long)
+    assert len(out) <= live_voice.MAX_SPOKEN_RESULT_CHARS and out.endswith("sentence.…")
+    tool = live_voice.spoken_tool_output(AgentReply(False, text="**partial**", error="slow"))
+    assert tool == {"error": "slow", "partial_reply": "partial"}
+
+
+@pytest.mark.asyncio
+async def test_ask_agent_carries_the_digest_and_the_lines_are_recorded():
+    server, proxy = FakeRealtimeServer(), FakeProxy()
+    async with recorded_call(server, proxy=proxy) as (session, track, rec, caps, sent, peer):
+        await server.user_speaks("Can you check my calendar for tomorrow?", item_id="item_u1")
+        await server.say("Sure, one moment.", tone(RATE, 0.1), "resp_1", "item_a1")
+        await server.call_function("ask_agent", {"request": "What is on the calendar tomorrow?"})
+        await asyncio.wait_for(proxy.posted.wait(), 3)
+        text = proxy.posts[0]["text"]
+        assert text.startswith("[Live call, the last things said")
+        assert "User: Can you check my calendar for tomorrow?\nVoice: Sure, one moment." in text
+        assert text.endswith("[Request from the live call]\nWhat is on the calendar tomorrow?")
+        await proxy.agent_replies("You have **one** meeting: [standup](https://cal/1) at 9.")
+        await until(lambda: server.sent("response.create"))
+        out = json.loads(server.sent("conversation.item.create")[-1]["item"]["output"])
+        assert out == {"reply": "You have one meeting: standup at 9."}
+    assert [l["text"] for l in caps.lines] == ["Can you check my calendar for tomorrow?", "Sure, one moment."]
+
+
+# ── camera frames ─────────────────────────────────────────────────────
+
+def test_frame_assembly_newest_only():
+    asm = live_frames.FrameAssembler()
+    a = live_frames.split_frame(1, JPEG, piece=20000)
+    b = live_frames.split_frame(2, JPEG, piece=20000)
+    assert len(a) > 3
+    for m in a[:-1]:
+        assert asm.feed(m) is None
+    assert asm.feed(b[0]) is None                # a newer frame abandons the old one
+    assert asm.feed(a[-1]) is None               # the old frame's straggler is ignored
+    frames = [f for f in (asm.feed(m) for m in b[1:]) if f]
+    assert len(frames) == 1 and frames[0].jpeg == JPEG and frames[0].id == 2
+    assert (asm.completed, asm.abandoned) == (1, 1)
+    assert asm.feed({"type": "live-frame", "id": 3, "part": 0, "parts": 1,
+                     "data": base64.b64encode(b"not a jpeg").decode()}) is None
+    assert asm.rejected == 1
+
+
+@pytest.mark.asyncio
+async def test_frames_go_to_the_model_the_realtime_way_and_all_are_kept():
+    server = FakeRealtimeServer()
+    async with recorded_call(server) as (session, track, rec, caps, sent, peer):
+        for fid in range(3):
+            for m in live_frames.split_frame(fid, JPEG):
+                session.on_frame_message(m)
+            await until(lambda: not session._frame_inflight)  # noqa: SLF001
+        await until(lambda: len(server.images()) == 3)
+        # Busy link: a frame arriving while the previous one is still being
+        # sent is dropped for the model, never queued — and still kept.
+        session._frame_inflight = True  # noqa: SLF001
+        for m in live_frames.split_frame(9, JPEG):
+            session.on_frame_message(m)
+        session._frame_inflight = False  # noqa: SLF001
+        assert session.frames_dropped == 1
+    expected = "data:image/jpeg;base64," + base64.b64encode(JPEG).decode()
+    assert server.images() == [expected] * 3
+    item = server.sent("conversation.item.create")[0]["item"]
+    assert item == {"type": "message", "role": "user", "content": [{"type": "input_image", "image_url": expected}]}
+    assert not server.sent("response.create")    # a frame is context, not a turn
+    assert len(caps.frames) == 4 and all(f["bytes"] == JPEG for f in caps.frames)
+    counters = [n["counters"] for n in caps.notes if "counters" in n and "frames_forwarded" in n["counters"]][0]
+    assert counters["frames_forwarded"] == 3 and counters["frames_dropped_model"] == 1
+
+
+@pytest.mark.asyncio
+async def test_frames_while_disconnected_are_dropped_for_the_model():
+    session = LiveSession(_Peer(), LiveConfig(url="ws://127.0.0.1:9/x"), PCMTrack(sample_rate=RATE, max_frames=10),
+                          None, lambda *_: True)
+    for m in live_frames.split_frame(0, JPEG):
+        session.on_frame_message(m)
+    assert session.frames_dropped == 1 and session.frames_forwarded == 0
+
+
+def test_frame_item_shape_lives_in_the_protocol_module():
+    assert proto.input_image_item("QUJD") == {
+        "type": "conversation.item.create",
+        "item": {"type": "message", "role": "user",
+                 "content": [{"type": "input_image", "image_url": "data:image/jpeg;base64,QUJD"}]},
+    }

@@ -1,8 +1,9 @@
 """A Realtime-compatible server for tests: it speaks the protocol exactly
 as docs/LIVE_VOICE.md states it (current names by default, the preview
 generation's with ``legacy=True``) and records everything the bridge
-sends. Also a stand-in for the Parley proxy's two routes that
-delegation uses."""
+sends, camera frames (``input_image`` items) included. Also a stand-in
+for the Parley proxy's two routes that delegation uses, and for the
+capture API a live call is recorded through (FakeCaptures)."""
 
 from __future__ import annotations
 
@@ -75,6 +76,18 @@ class FakeRealtimeServer:
     def sent(self, kind: str) -> List[Dict[str, Any]]:
         return [e for e in self.events if e.get("type") == kind]
 
+    def images(self) -> List[str]:
+        """The image_url of every input_image the bridge sent, in order."""
+        out: List[str] = []
+        for e in self.sent("conversation.item.create"):
+            item = e.get("item") or {}
+            if item.get("type") != "message" or item.get("role") != "user":
+                continue
+            for part in item.get("content") or []:
+                if part.get("type") == "input_image":
+                    out.append(part.get("image_url") or "")
+        return out
+
     # ── scripted server behaviour ─────────────────────────────────────
 
     async def user_speaks(self, transcript: str, item_id: str = "item_user_1") -> None:
@@ -114,6 +127,14 @@ class FakeRealtimeServer:
         await self.send("response.output_item.done", response_id=response_id, output_index=0, item=item)
         await self.send("conversation.item.done", item=item)
         await self.send("response.done", response={"id": response_id, "status": "completed", "output": [item]})
+
+    async def cancel_reply(self, response_id: str = "resp_1") -> None:
+        """The server cuts its own reply (it heard a barge-in) — the bridge
+        did not ask."""
+        await self.send("response.done", response={
+            "id": response_id, "status": "cancelled",
+            "status_details": {"type": "cancelled", "reason": "turn_detected"}, "output": [],
+        })
 
     async def drop(self) -> None:
         """Lose the connection without a goodbye."""
@@ -178,3 +199,69 @@ class FakeProxy:
         if lifecycle:
             await self.push(type="turn_end", chat_id=chat_id, turn_id="t1", user_message_id=umid,
                             outcome="success", replied=True, active_turns=0)
+
+
+class FakeCaptures:
+    """The proxy's capture API as a live call's recorder uses it
+    (docs/CAPTURE_API.md): create, activate, segments, frames, lines,
+    live-notes, stop. Records every request in order."""
+
+    def __init__(self, *, create_status: int = 201) -> None:
+        self.create_status = create_status
+        self.calls: List[Dict[str, Any]] = []
+        self.created: List[Dict[str, Any]] = []
+        self.segments: Dict[int, Dict[str, Any]] = {}
+        self.frames: List[Dict[str, Any]] = []
+        self.lines: List[Dict[str, Any]] = []
+        self.notes: List[Dict[str, Any]] = []
+        self.stopped = asyncio.Event()
+        self.fail_next: Dict[str, int] = {}     # path kind -> how many 503s first
+
+    def routes(self, app: web.Application) -> None:
+        app.router.add_post("/api/parley/captures", self._create)
+        app.router.add_post("/api/parley/captures/{id}/{action}", self._action)
+        app.router.add_post("/api/parley/captures/{id}/segments/{seq}", self._segment)
+
+    async def _create(self, request: web.Request):
+        body = await request.json()
+        self.calls.append({"action": "create", "client": request.headers.get("x-parley-client")})
+        self.created.append(body)
+        if self.create_status not in (200, 201):
+            return web.json_response({"error": "nope"}, status=self.create_status)
+        return web.json_response({"capture": {"id": "cap_1797000000000_abcdef", "status": "pending", **body}}, status=201)
+
+    def _maybe_fail(self, kind: str) -> bool:
+        n = self.fail_next.get(kind, 0)
+        if n > 0:
+            self.fail_next[kind] = n - 1
+            return True
+        return False
+
+    async def _action(self, request: web.Request):
+        action = request.match_info["action"]
+        self.calls.append({"action": action})
+        if self._maybe_fail(action):
+            return web.json_response({"error": "busy"}, status=503)
+        if action == "frames":
+            data = await request.read()
+            self.frames.append({"t_ms": int(request.query["t_ms"]), "bytes": data,
+                                "type": request.headers.get("content-type")})
+        elif action == "lines":
+            self.lines.extend((await request.json())["lines"])
+        elif action == "live-notes":
+            self.notes.append(await request.json())
+        elif action == "stop":
+            self.stopped.set()
+        return web.json_response({"ok": True})
+
+    async def _segment(self, request: web.Request):
+        self.calls.append({"action": "segment"})
+        if self._maybe_fail("segment"):
+            return web.json_response({"error": "busy"}, status=503)
+        data = await request.read()
+        self.segments[int(request.match_info["seq"])] = {
+            "bytes": data, "mime": request.headers.get("content-type"),
+            "t0_ms": int(request.headers.get("x-parley-t0-ms") or 0),
+            "sha256": request.headers.get("x-parley-sha256"),
+        }
+        return web.json_response({"ok": True})

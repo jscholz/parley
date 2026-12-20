@@ -83,6 +83,26 @@ LEGACY_SERVER_ALIASES = {
 
 ITEM_FUNCTION_CALL = "function_call"
 ITEM_FUNCTION_OUTPUT = "function_call_output"
+ITEM_MESSAGE = "message"
+CONTENT_INPUT_IMAGE = "input_image"
+
+# ── Camera frames ─────────────────────────────────────────────────────
+#
+# How a still image reaches the model. The ONE place that knows: change
+# it here if a server wants frames another way (the owner's local duplex
+# server confirmed this form on 2026-12-20; OpenAI's Realtime API
+# documents the same item).
+#
+#   {"type": "conversation.item.create",
+#    "item": {"type": "message", "role": "user",
+#             "content": [{"type": "input_image",
+#                          "image_url": "data:image/jpeg;base64,<…>"}]}}
+#
+# No ``response.create`` follows: a frame is context, not a turn. The
+# server attaches the newest frame to its next unit of conversation and
+# may drop frames; the bridge sends at most one per second and drops a
+# frame rather than queue it when the link is backed up.
+FRAME_MIME = "image/jpeg"
 
 # response.done → response.status
 STATUS_COMPLETED = "completed"
@@ -188,6 +208,19 @@ def function_output(call_id: str, output: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def input_image_item(jpeg_b64: str, mime: str = FRAME_MIME) -> Dict[str, Any]:
+    """One camera frame for the model (see "Camera frames" above).
+    ``jpeg_b64`` is the image already base64-encoded (it arrives that way
+    from the client; re-encoding a second of video is wasted work)."""
+    return {
+        "type": C_ITEM_CREATE,
+        "item": {
+            "type": ITEM_MESSAGE, "role": "user",
+            "content": [{"type": CONTENT_INPUT_IMAGE, "image_url": f"data:{mime};base64,{jpeg_b64}"}],
+        },
+    }
+
+
 def response_create() -> Dict[str, Any]:
     return {"type": C_RESPONSE_CREATE}
 
@@ -230,8 +263,8 @@ def error_summary(event: Dict[str, Any]) -> Dict[str, str]:
 
 
 __all__ = [n for n in dir() if n.startswith(("C_", "S_", "STATUS_", "ITEM_"))] + [
-    "AUDIO_FORMAT", "CLIENT_EVENTS", "LEGACY_SERVER_ALIASES", "PROTOCOL_NAME", "SAMPLE_RATE",
-    "audio_append", "canonical", "decode_audio", "error_summary", "function_calls",
+    "AUDIO_FORMAT", "CLIENT_EVENTS", "CONTENT_INPUT_IMAGE", "FRAME_MIME", "LEGACY_SERVER_ALIASES",
+    "PROTOCOL_NAME", "SAMPLE_RATE", "audio_append", "input_image_item", "canonical", "decode_audio", "error_summary", "function_calls",
     "function_output", "function_tool", "item_truncate", "parse", "response_cancel",
     "response_create", "session_update",
 ]
