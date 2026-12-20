@@ -58,6 +58,8 @@ export default async function run({ page, log }) {
   assert(/free 1\.12 GB/.test(shown.due || '') && /3 meetings' audio/.test(shown.due || ''), `next-sweep forecast (got ${shown.due})`);
   assert(shown.purgeButtons === 2, 'purge verbs only on the two sweepable categories');
   assert(shown.ttl === '365', 'policy knob shows the server value');
+  // Not a Parley box (the sandbox has no backup tool → 404): no Backups block at all.
+  assert(await page.$eval('#backup-host', (e) => e.hidden && !e.querySelector('[data-role="backup-status"]')), 'no Backups block without a backup tool');
   log('inventory, forecast, policy rendered ✓');
 
   await page.fill('#storage-host input[data-role="captureAudioTtlDays"]', '180');

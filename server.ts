@@ -28,6 +28,7 @@ import { isLiveDataHome, dataHome } from './proxy/dataHome.mjs';
 import * as playbackAudit from './proxy/parley/playbackAudit.ts';
 import * as uploads from './proxy/parley/uploads.ts';
 import * as storage from './proxy/parley/storage.ts';
+import { routeBackup } from './proxy/parley/backup.ts';
 import * as docShelf from './proxy/parley/docShelf.ts';
 import * as drafts from './proxy/parley/drafts.ts';
 import { handleParleySpeech, READ_ALOUD_NEEDS_DEEPGRAM } from './proxy/parley/speech.ts';
@@ -1377,6 +1378,8 @@ const requestHandler: http.RequestListener = async (req, res) => {
     if (attachmentGet) {
       return parley.handleAttachmentGet(req, res, attachmentGet[1]);
     }
+    // Backups (the Parley box; proxy/parley/backup.ts): status, run, download, key, destinations.
+    if (routeBackup(req, res)) return;
     // Storage governance (2026-10-24): inventory, policy, sweep, purge.
     if (req.method === 'GET' && req.url === '/api/parley/storage') return storage.handleStorageGet(req, res);
     if (req.method === 'PUT' && req.url === '/api/parley/storage/policy') return storage.handleStoragePolicyPut(req, res);

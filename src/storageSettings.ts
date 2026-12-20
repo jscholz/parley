@@ -14,6 +14,7 @@ import { apiUrl } from './apiBase.ts';
 import { confirmDialog } from './confirmDialog.ts';
 import { toast } from './toast.ts';
 import { settingRow } from './settings/row.ts';
+import * as backupSettings from './backupSettings.ts';
 
 interface CategoryStat { bytes: number; files: number; oldest: number | null; items: number }
 interface Policy { captureAudioTtlDays: number; uploadsTtlDays: number; maxTotalMb: number; autoSweep: boolean }
@@ -69,9 +70,23 @@ async function fetchReport(): Promise<Report> {
   return res.json();
 }
 
+/** The Backups block (src/backupSettings.ts) sits above the inventory in its own
+ *  host, so the inventory's re-render never wipes it. Made here, not in index.html. */
+function backupHost(storageHost: HTMLElement): HTMLElement {
+  let h = document.getElementById('backup-host');
+  if (!h) {
+    h = el('div', 'backup-host');
+    h.id = 'backup-host';
+    h.hidden = true;
+    storageHost.parentElement?.insertBefore(h, storageHost);
+  }
+  return h;
+}
+
 export async function load(): Promise<void> {
   const host = document.getElementById('storage-host');
   if (!host || loading) return;
+  void backupSettings.mount(backupHost(host)).catch(() => {});
   loading = true;
   try {
     report = await fetchReport();
@@ -98,6 +113,7 @@ function render(host: HTMLElement): void {
   const r = report;
   host.innerHTML = '';
   host.dataset.total = String(r.totalBytes);
+  host.appendChild(el('div', 'settings-subhead', 'Space used'));
 
   // Headline: total, disk, what the next sweep takes.
   const head = el('div', 'storage-headline');

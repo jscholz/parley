@@ -7476,6 +7476,69 @@ a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cu
 @media (max-width: 699px) {
   .storage-table th:nth-child(3), .storage-table td:nth-child(3) { display: none; }
 }
+/* Settings › Storage › Backups (src/backupSettings.ts). */
+.backup-host { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-4); }
+.backup-host .settings-subhead { padding-bottom: 0; }
+.backup-callout {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  padding: 12px 14px; border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--approval) 55%, transparent);
+  background: color-mix(in srgb, var(--approval) 10%, transparent);
+}
+.backup-callout p { margin: 0; font-size: calc(var(--content-size) - 1px); }
+.backup-status {
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px;
+  border-radius: 10px; border: 1px solid var(--border-subtle); background: var(--surface-subtle);
+}
+.backup-status .status-dot { --dot: 10px; margin-top: 6px; }
+.backup-status[data-tone="busy"] .status-dot { animation: cron-run-pulse 1.2s ease-in-out infinite; }
+.backup-status[data-tone="bad"] { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.backup-status-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.backup-status-title { font-weight: 600; font-size: var(--content-size); }
+.backup-error { color: var(--danger); font-size: calc(var(--content-size) - 2px); line-height: 1.4; overflow-wrap: anywhere; }
+.backup-where {
+  font-size: calc(var(--content-size) - 2px); line-height: 1.45; color: var(--fg);
+  padding: 8px 12px; border-left: 3px solid var(--approval); background: color-mix(in srgb, var(--approval) 7%, transparent);
+  border-radius: 0 8px 8px 0;
+}
+.backup-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.backup-dests { display: flex; flex-direction: column; gap: 10px; margin-top: var(--space-2); }
+.backup-dests-head { font-weight: 600; font-size: calc(var(--content-size) - 1px); }
+.backup-dest {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border-radius: 10px; border: 1px solid var(--border-subtle);
+}
+.backup-dest[data-ok="0"] { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.backup-dest-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.backup-dest-label { font-weight: 500; overflow-wrap: anywhere; }
+.backup-add { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.backup-howto code, .backup-foot code { font-family: var(--font-mono); font-size: 0.95em; overflow-wrap: anywhere; }
+.backup-form {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 14px;
+  border-radius: 10px; border: 1px solid var(--border);
+}
+.backup-form-title { font-weight: 600; }
+.backup-field { display: flex; flex-direction: column; gap: 4px; }
+#settings .backup-field span { font-size: calc(var(--content-size) - 2px); color: var(--muted); font-weight: 500; }
+.backup-field input {
+  font: inherit; font-size: var(--content-size); color: var(--fg); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; min-width: 0; width: 100%; box-sizing: border-box;
+}
+.backup-field input:focus { outline: none; border-color: var(--primary); }
+.backup-key {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px;
+  border-radius: 10px; border: 1px solid var(--primary-soft); background: var(--surface-subtle);
+}
+.backup-key-code {
+  font-family: var(--font-mono); font-size: 17px; font-weight: 600; letter-spacing: 0.04em;
+  padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
+  user-select: all; -webkit-user-select: all; word-break: keep-all; max-width: 100%;
+}
+.backup-key p { margin: 0; }
+.backup-key-confirm { display: flex; align-items: center; gap: 8px; font-size: calc(var(--content-size) - 1px); }
+.backup-key-confirm input { accent-color: var(--primary); width: 16px; height: 16px; margin: 0; }
+.setup-card .backup-key { width: 100%; box-sizing: border-box; }
+.setup-card .backup-key-code { font-size: 18px; }
 /* Attachment swept by the storage policy: the chip stays, greyed. */
 .pdf-chip.purged { opacity: 0.55; cursor: default; text-decoration: line-through; }
 .info-build { font-family: var(--font-mono); font-size: 11px; color: var(--muted); margin: -4px 0 10px; }

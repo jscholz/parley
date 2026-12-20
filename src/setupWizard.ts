@@ -38,6 +38,7 @@ import {
   speechConnected, speechGroups, speechSummary, statusNeedsSetup,
 } from './setupModel.ts';
 import type { NotificationState, OptionGroup, SetupFlow, SetupOption, SetupPreset, SetupStatus, SlotState } from './setupModel.ts';
+import * as backups from './backupSettings.ts';
 
 const POLL_MS = 1500;
 const MAX_WAIT_MS = 20 * 60_000;
@@ -105,7 +106,7 @@ const SLOTS: SlotDef[] = [
 
 const RESTART_NOTE = 'Saved. The audio service has to restart before the new choice is used.';
 
-type StepId = 'chat' | 'speech' | 'notifications' | 'done';
+type StepId = 'chat' | 'speech' | 'notifications' | 'backup' | 'done';
 type Mode = 'first-run' | 'manage';
 
 // ── state ────────────────────────────────────────────────────────────
@@ -121,6 +122,14 @@ let banner = '';
 let liveCancel: (() => void) | null = null;
 let ticker: number | null = null;
 let notificationsOn = false;
+/** The box's backups (src/backupSettings.ts): their recovery key is shown once, here,
+ *  until the person confirms they saved it. null = no backups on this server. */
+let backupInfo: { keySaved: boolean } | null = null;
+
+async function refreshBackupInfo(): Promise<void> {
+  const st = await backups.fetchStatus();
+  backupInfo = st && st.available ? { keySaved: st.recovery_key.acknowledged } : null;
+}
 
 /** True while setup is needed — the composer holds sends. */
 export function needsSetup(): boolean {
@@ -148,7 +157,7 @@ async function fetchStatus(detail = false): Promise<SetupStatus | null> {
 /** Fetch status; auto-open when setup is needed. Fail-open: any error
  *  means no gate (a broken probe must never lock a working install). */
 export async function init(): Promise<void> {
-  status = await fetchStatus();
+  [status] = await Promise.all([fetchStatus(), refreshBackupInfo()]);
   if (statusNeedsSetup(status) && (status?.options || []).length > 0) {
     diag('[setup] no working chat model — offering the setup wizard');
     show('first-run');
@@ -254,7 +263,7 @@ function show(m: Mode, manageStep: 'chat' | 'speech' = 'chat'): void {
   banner = '';
   if (m === 'manage') { steps = manageStep === 'chat' ? ['chat', 'done'] : ['speech']; step = manageStep; }
   else {
-    steps = ['chat', 'speech', 'notifications', 'done'];
+    steps = ['chat', 'speech', 'notifications', ...(backupInfo && !backupInfo.keySaved ? ['backup' as StepId] : []), 'done'];
     // Re-opened after the model was connected (hidden mid-way): carry on.
     step = needsSetup() ? 'chat' : (step === 'chat' ? 'speech' : step);
   }
@@ -341,6 +350,7 @@ function render(): void {
   c.scrollTop = 0;
   c.dataset.step = step;
   if (step === 'notifications') { void renderNotifications(c); return; }
+  if (step === 'backup') { void renderRecoveryKey(c); return; }
   if (step === 'done') { renderDone(c); return; }
   renderSlot(c, SLOTS.find((s) => s.id === step)!);
 }
@@ -856,6 +866,39 @@ async function renderNotifications(c: HTMLElement): Promise<void> {
   c.appendChild(footer(cont));
 }
 
+// ── backups: the recovery key, once ──────────────────────────────────
+
+async function renderRecoveryKey(c: HTMLElement): Promise<void> {
+  c.dataset.view = 'recovery-key';
+  c.appendChild(header('Your recovery key',
+    'This box backs up everything every night, encrypted with this key. Without it, a backup cannot be restored. '
+    + 'This is the only time it is shown without asking; later it is in Settings › Storage.'));
+  if (banner) c.appendChild(noteBox(banner, 'ok'));
+  const slot = el('div', 'setup-status');
+  slot.setAttribute('aria-live', 'polite');
+  c.appendChild(slot);
+  const later = button('setup-btn setup-btn-quiet', 'Later', () => advance());
+  later.dataset.role = 'key-later';
+  c.appendChild(footer(later));
+  let key = '';
+  try { key = await backups.revealKey(); } catch (e: any) {
+    setStatus(slot, 'error', `Could not load the recovery key: ${e?.message ?? e}. It is in Settings › Storage.`);
+    return;
+  }
+  if (step !== 'backup' || !overlay || overlay.hidden) return;
+  slot.replaceWith(backups.keyPanel(key, {
+    acknowledged: false,
+    confirmLabel: 'Continue',
+    onSaved: () => backups.markKeySaved().then(() => {
+      if (backupInfo) backupInfo.keySaved = true;
+      advance('Recovery key saved.');
+    }, (e) => {
+      c.insertBefore(noteBox(`Could not record that: ${e?.message ?? e}`, 'error'), c.lastElementChild);
+      throw e;
+    }),
+  }));
+}
+
 // ── done ─────────────────────────────────────────────────────────────
 
 function renderDone(c: HTMLElement): void {
@@ -875,6 +918,7 @@ function renderDone(c: HTMLElement): void {
     const voice = speechSummary(status?.speech);
     line('Voice', voice || 'Not set up', !!voice);
     line('Notifications', notificationsOn ? 'On' : 'Off', notificationsOn);
+    if (backupInfo) line('Backups', backupInfo.keySaved ? 'Every night · recovery key saved' : 'Every night · save your recovery key in Settings › Storage', backupInfo.keySaved);
   }
   c.appendChild(list);
   if (status?.speech?.restart_required && !manage) {
