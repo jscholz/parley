@@ -2,9 +2,8 @@ import AVFoundation
 import SwiftUI
 import WebRTC
 
-/// A hands-free call with the agent. The phone sends the microphone to the audio bridge over WebRTC and plays what
-/// comes back; the bridge transcribes, posts the turn to the chat, and speaks the reply. What the phone decides is
-/// when the user's turn is over (the send word, or a silence) and when to cut the agent off (the user talks over it).
+/// One microphone owner. Streaming and Duplex share the peer, audio routing and ordered
+/// data channel. Only Streaming dispatches turns. The Duplex model handles its own turns.
 @MainActor @Observable
 final class CallSession {
     enum Phase: Equatable {
@@ -36,6 +35,41 @@ final class CallSession {
 
     var isActive: Bool { phase != .idle }
 
+    // Reserve audio before any permission or network await, including for callers outside the chat.
+    private static weak var current: CallSession?
+    static var inProgress: Bool { current != nil }
+    var legacyStyle = CallStyle.streaming
+    var serverVoice = true
+    private var capabilities: CallCapabilities?
+    private var checked = Date.distantPast
+    private var preference = UserDefaults.standard.string(forKey: "parley.callStyle").flatMap(CallStyle.init(rawValue:))
+    var styles: [CallStyle] { CallCapabilities.styles(capabilities) }
+    var selection: CallStyle {
+        get { (preference ?? legacyStyle).resolved(in: styles) }
+        set {
+            preference = newValue
+            UserDefaults.standard.set(newValue.rawValue, forKey: "parley.callStyle")
+        }
+    }
+    private(set) var style = CallStyle.streaming
+    var voices: [String: String] = [:]
+    private var useServerVoice = true
+    private(set) var live = LiveCallState()
+    private(set) var showNotice = false
+    let camera = LiveCamera()
+    private var recorder: Dictation?
+    private var recordedTurn = RecordedTurn()
+    private var reply = RecordedReply()
+    private weak var reading: ReplyPlayer?
+    private var audioConfigured = false
+
+    func refreshStyles(api: ParleyAPI) async {
+        if let speech = await api.callCapabilities() {
+            capabilities = speech
+            checked = Date()
+        }
+    }
+
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
         return RTCPeerConnectionFactory()
@@ -61,40 +95,64 @@ final class CallSession {
     private var lastBarge = Date.distantPast
     private var silenced = false
     private var lastKeepalive = Date()
+    private var channelDeadline: Date?
 
     // MARK: Start and stop
 
     func start(chat: String, api: ParleyAPI, voice: String, keyterms: [String]) async {
-        guard phase == .idle else { return }
+        guard phase == .idle, !Self.inProgress else { return }
         error = nil
-        guard !NativeRecorder.shared.isRunning else {
+        guard !MeetingRecorder.shared.isRecording, !NativeRecorder.shared.isRunning else {
             error = "A meeting is being recorded. Stop it before starting a call."
             return
         }
-        guard await AVAudioApplication.requestRecordPermission() else {
-            error = "Microphone access is off. Turn it on in Settings › Parley."
-            return
-        }
+        Self.current = self
+        phase = .connecting
+        let run = generation
+        style = selection
         self.api = api
-        self.voice = voice
-        self.keyterms = keyterms
         chatID = chat
         attempt = 0
-        phase = .connecting
-        let settings = await api.callSettings()
-        sendWord = settings.sendWord
-        silence = settings.silence
-        sendDelay = settings.sendDelay
+        if Date().timeIntervalSince(checked) > 60 { await refreshStyles(api: api) }
+        guard generation == run else { return }
+        guard !styles.isEmpty else { return fail("No call styles are configured on this server.") }
+        style = selection
+        useServerVoice = serverVoice
+        self.voice = capabilities?.voice(defaultVoice: voice, choices: voices) ?? voice
+        self.keyterms = capabilities == nil || capabilities?.stt?.capabilities.contains("keyterms") == true ? keyterms : []
+        let allowed = await AVAudioApplication.requestRecordPermission()
+        guard generation == run else { return }
+        guard allowed else { return fail("Microphone access is off. Turn it on in Settings › Parley.") }
+        if style != .duplex {
+            let settings = await api.callSettings()
+            guard generation == run else { return }
+            sendWord = settings.sendWord
+            silence = settings.silence
+            sendDelay = settings.sendDelay
+        }
         UIApplication.shared.isIdleTimerDisabled = true
-        await connect()
+        AudioSessionController.shared.noteCapture(active: true)
+        audioConfigured = true
+        if style == .turnBased { return await listen() }
         startTicker()
+        await connect()
     }
 
     func hangUp() {
         guard phase != .idle else { return }
         keepLeftover()
+        recorder?.cancel()
+        recorder = nil
+        reply = RecordedReply()
+        reading?.stop()
+        reading = nil
+        Self.current = nil
         let old = peerID
         teardown()
+        if audioConfigured { AudioSessionController.shared.endCapture(); audioConfigured = false }
+        live = LiveCallState()
+        showNotice = false
+        sendAt = nil
         turn.clear()
         phase = .idle
         chatID = nil
@@ -109,19 +167,107 @@ final class CallSession {
 
     /// Send what has been said so far without waiting for the send word or the silence.
     func sendNow() {
+        if style == .turnBased { return finishRecording() }
+        guard style == .streaming else { return }
         guard !turn.isEmpty || !turn.shown.isEmpty else { return }
         dispatch(turn.shown)
     }
 
     func toggleMute() {
+        if style == .turnBased {
+            guard phase == .listening else { return }
+            muted.toggle()
+            if muted {
+                recorder?.cancel()
+                recorder = nil
+            } else {
+                phase = .connecting
+                Task { await listen() }
+            }
+            return
+        }
         muted.toggle()
         mic?.isEnabled = !muted
     }
 
     /// Stop the agent talking (the user tapped, rather than spoke over it).
     func interrupt() {
+        if style == .turnBased { reading?.stop(); return }
         guard ttsPlaying || phase == .speaking else { return }
         barge()
+    }
+
+    // MARK: Turn-based (one whole recording, then re-arm)
+
+    private func listen() async {
+        guard isActive, style == .turnBased, !muted else { return }
+        let clip = Dictation()
+        recorder = clip
+        recordedTurn = RecordedTurn()
+        clip.onLevel = { [weak self] level in
+            guard let self, self.recordedTurn.sample(level, at: Date(), silence: self.silence) else { return }
+            self.finishRecording()
+        }
+        await clip.start { self.recorder === clip }
+        guard recorder === clip else { return }
+        guard clip.isRecording else { return fail(clip.error ?? "Couldn't start recording.") }
+        phase = .listening
+    }
+
+    private func finishRecording() {
+        guard let clip = recorder, phase == .listening, clip.isRecording, let api, let chatID else { return }
+        phase = .thinking
+        // A late reply to the previous turn must not discard the recording being transcribed.
+        reply = RecordedReply()
+        error = nil
+        Task {
+            let text = await clip.finish(api: api, keyterms: keyterms)
+            guard recorder === clip else { return }
+            if let text {
+                turn.hear(text, final: true, now: Date())
+                let body = turn.endingWith(sendWord: sendWord) ?? text
+                turn.clear()
+                if !body.isEmpty {
+                    if useServerVoice { reply.expect() }
+                    do {
+                        try await api.send(chat: chatID, text: body, messageID: TranscriptStore.mintMessageID(), voice: true)
+                    } catch {
+                        guard recorder === clip else { return }
+                        leftover = (chatID, body)
+                        return fail(error.localizedDescription)
+                    }
+                }
+            } else {
+                error = clip.error
+            }
+            guard recorder === clip else { return }
+            await listen()
+        }
+    }
+
+    /// Pause the batch recorder for playback to avoid sending the agent its own reply.
+    /// If another turn has already started, keep recording the user instead.
+    func chatEvent(_ event: LiveEvent, player: ReplyPlayer, voice: String) {
+        guard style == .turnBased, let chatID, let api, case .envelope(let envelope) = event,
+              let text = reply.receive(envelope, chatID: chatID),
+              phase == .thinking || (phase == .listening && !recordedTurn.hasSpeech) else { return }
+        recorder?.cancel()
+        recorder = nil
+        phase = .speaking
+        reading = player
+        player.toggle(Message(id: -3, key: envelope.messageID, text: text, date: nil),
+                      chat: chatID, api: api, voice: voice, title: "Parley")
+        if player.playingID == nil { playbackEnded() }
+    }
+
+    func playbackEnded() {
+        guard style == .turnBased, phase == .speaking else { return }
+        reading = nil
+        phase = .listening
+        if !muted {
+            phase = .connecting
+            Task { await listen() }
+        }
     }
 
     // MARK: Connection
@@ -158,21 +304,28 @@ final class CallSession {
         channelConfig.isOrdered = true
         channel = peer.dataChannel(forLabel: "events", configuration: channelConfig)
         channel?.delegate = relay
+        if style == .duplex { channelDeadline = Date().addingTimeInterval(35) }
 
         do {
             let offer = try await peer.offer(for: RTCMediaConstraints(mandatoryConstraints: ["OfferToReceiveAudio": "true"], optionalConstraints: nil))
-            try await peer.setLocalDescription(offer)
-            var body: [String: Any] = ["sdp": offer.sdp, "type": "offer", "mode": "talk", "chat_id": chatID, "keyterms": keyterms]
-            if !voice.isEmpty { body["voice"] = voice }
-            let (answer, status) = await api.rtc("offer", body)
             guard run == generation else { return }
+            try await peer.setLocalDescription(offer)
+            guard run == generation else { return }
+            guard let body = style.offer(sdp: offer.sdp, chatID: chatID, serverVoice: useServerVoice,
+                                         voice: voice, keyterms: keyterms) else { return }
+            let (answer, status) = await api.rtc("offer", body)
+            guard run == generation else {
+                if let id = answer["peer_id"] as? String { await api.rtc("close", ["peer_id": id]) }
+                return
+            }
             guard status == 200, let sdp = answer["sdp"] as? String, let id = answer["peer_id"] as? String else {
                 let reason = ((answer["error"] as? [String: Any])?["message"] as? String) ?? (answer["error"] as? String)
+                if style == .duplex { return fail(LiveCallState.offerError(status, detail: reason)) }
                 return connectionLost(reason ?? (status == 0 ? "The server can't be reached." : "The audio bridge refused the call (HTTP \(status))."))
             }
+            peerID = id
             try await peer.setRemoteDescription(RTCSessionDescription(type: .answer, sdp: sdp))
             guard run == generation else { return }
-            peerID = id
             let waiting = queuedCandidates
             queuedCandidates = []
             for candidate in waiting { send(candidate) }
@@ -188,12 +341,15 @@ final class CallSession {
         let config = RTCAudioSessionConfiguration.webRTC()
         config.category = AVAudioSession.Category.playAndRecord.rawValue
         config.mode = AVAudioSession.Mode.voiceChat.rawValue
-        config.categoryOptions = [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+        config.categoryOptions = AudioSessionController.options(for: .playAndRecord).subtracting(.mixWithOthers)
         RTCAudioSessionConfiguration.setWebRTC(config)
     }
 
     private func teardown() {
         generation += 1
+        channelDeadline = nil
+        camera.stop()
+        camera.send = nil
         channel?.delegate = nil
         channel?.close()
         channel = nil
@@ -221,21 +377,15 @@ final class CallSession {
     }
 
     private func fail(_ message: String) {
-        keepLeftover()
-        teardown()
-        turn.clear()
-        heard = ""
-        phase = .idle
-        chatID = nil
-        ticker?.cancel()
-        ticker = nil
-        UIApplication.shared.isIdleTimerDisabled = false
+        hangUp()
         error = message
     }
 
     /// The connection dropped or could not be made: try again a few times, then give up and say why.
     private func connectionLost(_ reason: String) {
         guard phase != .idle else { return }
+        // The bridge reconnects the model itself. A second live offer would start a second recording.
+        if style == .duplex { return fail("Live call ended: " + reason) }
         attempt += 1
         guard attempt <= 6 else { return fail("The call dropped: \(reason)") }
         let old = peerID
@@ -269,20 +419,50 @@ final class CallSession {
         switch state {
         case .connected, .completed:
             attempt = 0
-            if phase == .connecting || phase == .reconnecting { phase = .listening }
+            if style != .duplex && (phase == .connecting || phase == .reconnecting) { phase = .listening }
         case .failed: connectionLost("the connection failed")
-        case .closed: break
+        case .closed:
+            if style == .duplex { hangUp() }
         default: break
         }
     }
 
     fileprivate func channelOpened(generation run: Int) {
         guard run == generation else { return }
-        channel?.sendData(RTCDataBuffer(data: CallCommand.bargeQuery, isBinary: false))
+        guard style == .duplex else {
+            channel?.sendData(RTCDataBuffer(data: CallCommand.bargeQuery, isBinary: false))
+            return
+        }
+        channelDeadline = nil
+        let key = "parley.liveRecordingNoticeSeen"
+        showNotice = !UserDefaults.standard.bool(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        camera.send = { [weak self] pieces in
+            guard let channel = self?.channel, channel.readyState == .open else { return false }
+            if pieces.first != CameraFrames.off && channel.bufferedAmount > CameraFrames.backlogLimit { return false }
+            return pieces.allSatisfy { channel.sendData(RTCDataBuffer(data: $0, isBinary: false)) }
+        }
+        if camera.wanted, UIApplication.shared.applicationState != .background { camera.start() }
+    }
+
+    fileprivate func channelClosed(generation run: Int) {
+        guard run == generation, style == .duplex else { return }
+        hangUp()
     }
 
     fileprivate func received(_ data: Data, generation run: Int) {
         guard run == generation, phase != .idle else { return }
+        if style == .duplex {
+            if let reason = live.receive(data) { return fail(reason) }
+            poorLink = live.poorLink
+            switch live.link {
+            case .connecting: phase = .connecting
+            case .reconnecting: phase = .reconnecting
+            case .ready: phase = live.asking ? .thinking : .listening
+            default: break
+            }
+            return
+        }
         let now = Date()
         switch CallEvent.parse(data) {
         case .userTranscript(let text, let final):
@@ -358,14 +538,17 @@ final class CallSession {
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
-                guard let self, self.phase != .idle else { return }
+                guard !Task.isCancelled, let self, self.phase != .idle else { return }
                 let now = Date()
+                if let deadline = self.channelDeadline, now >= deadline {
+                    return self.fail(LiveCallState.offerError(0, detail: nil))
+                }
                 if let due = self.sendAt, now >= due {
                     self.sendAt = nil
                     // Still ends with the send word, and nothing more is being said: send it.
                     if let body = self.turn.endingWith(sendWord: self.sendWord) { self.dispatch(body) }
                 }
-                if !self.ttsPlaying, let body = self.turn.afterSilence(of: self.silence, now: now) { self.dispatch(body) }
+                if self.style == .streaming, !self.ttsPlaying, let body = self.turn.afterSilence(of: self.silence, now: now) { self.dispatch(body) }
                 if self.silenced, now.timeIntervalSince(self.lastBarge) > 3 { self.restoreVolume() }
                 // The bridge drops a call ten minutes after the last candidate it was sent, however busy the call
                 // is. An empty candidate counts, so one is sent every four minutes.
@@ -397,6 +580,9 @@ private final class Relay: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDe
     }
 
     func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {
+        if dataChannel.readyState == .closed {
+            Task { @MainActor [session, generation] in session?.channelClosed(generation: generation) }
+        }
         guard dataChannel.readyState == .open else { return }
         Task { @MainActor [session, generation] in session?.channelOpened(generation: generation) }
     }
@@ -437,14 +623,38 @@ struct CallBar: View {
     let call: CallSession
 
     var body: some View {
-        // One row, about the composer pill's height. What is heard is shown only in the chat's dictating
-        // bubble; on hang-up an unsent turn goes back into the composer (CallSession.leftover).
+        VStack(alignment: .leading, spacing: 4) {
+            if call.style == .duplex {
+                livePanel
+            }
+            buttons
+        }
+        .padding(Theme.Space.sm)
+    }
+
+    private var livePanel: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if call.showNotice {
+                Text("Live calls are recorded. Both voices, the transcript and snapshots while the camera is on are kept with this chat.")
+            }
+            if let note = call.camera.message ?? call.live.note { Text(note).foregroundStyle(Theme.Colors.danger) }
+            if !call.live.caption.isEmpty {
+                Text(call.live.caption).font(Theme.Fonts.small).lineLimit(2).truncationMode(.head)
+                    .foregroundStyle(Theme.Colors.text)
+            }
+        }
+        .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+        .padding(.horizontal, Theme.Space.sm)
+    }
+
+    private var buttons: some View {
         HStack(spacing: Theme.Space.sm) {
             Button { call.toggleMute() } label: {
                 Image(systemName: call.muted ? "mic.slash.fill" : "mic.fill").frame(width: 40, height: 40)
                     .foregroundStyle(call.muted ? Theme.Colors.danger : Theme.Colors.text)
                     .background(Theme.Colors.surfaceRaised, in: Circle())
             }
+            .disabled(call.style == .turnBased && call.phase != .listening)
             .accessibilityLabel(call.muted ? "Unmute" : "Mute")
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: Theme.Space.xs) {
@@ -455,12 +665,28 @@ struct CallBar: View {
                             .accessibilityLabel("Weak connection")
                     }
                 }
-                Text(call.poorLink ? "Weak connection" : hint)
-                    .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
-                    .lineLimit(1).truncationMode(.tail)
+                if call.style == .duplex {
+                    HStack(spacing: 4) {
+                        Circle().fill(call.live.recording == .on ? Theme.Colors.danger : Theme.Colors.textSecondary)
+                            .frame(width: 7, height: 7)
+                        Text(call.live.recordingLabel).font(Theme.Fonts.caption)
+                    }.accessibilityElement(children: .combine)
+                } else {
+                    Text(call.poorLink ? "Weak connection" : hint)
+                        .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                        .lineLimit(1).truncationMode(.tail)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if call.phase == .speaking {
+            if call.style == .duplex {
+                Button(action: call.camera.toggle) {
+                    Image(systemName: call.camera.active ? "video.fill" : "video.slash.fill")
+                        .foregroundStyle(call.camera.active ? Theme.Colors.accent : Theme.Colors.text)
+                        .frame(width: 40, height: 40).background(Theme.Colors.surfaceRaised, in: Circle())
+                }
+                .disabled(call.camera.send == nil)
+                .accessibilityLabel(call.camera.active ? "Camera off" : "Camera on")
+            } else if call.phase == .speaking {
                 Button { call.interrupt() } label: {
                     Image(systemName: "hand.raised.fill").frame(width: 40, height: 40)
                         .background(Theme.Colors.surfaceRaised, in: Circle())
@@ -469,10 +695,10 @@ struct CallBar: View {
             } else {
                 Button { call.sendNow() } label: {
                     Image(systemName: "arrow.up").font(.body.weight(.semibold)).frame(width: 40, height: 40)
-                        .foregroundStyle(call.heard.isEmpty ? Theme.Colors.textSecondary : .white)
-                        .background(call.heard.isEmpty ? Theme.Colors.surfaceRaised : Theme.Colors.accent, in: Circle())
+                        .foregroundStyle(!canSend ? Theme.Colors.textSecondary : .white)
+                        .background(!canSend ? Theme.Colors.surfaceRaised : Theme.Colors.accent, in: Circle())
                 }
-                .disabled(call.heard.isEmpty)
+                .disabled(!canSend)
                 .accessibilityLabel("Send now")
             }
             Button { call.hangUp() } label: {
@@ -483,7 +709,10 @@ struct CallBar: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(Theme.Colors.text)
-        .padding(.horizontal, Theme.Space.sm).padding(.vertical, Theme.Space.sm)
+    }
+
+    private var canSend: Bool {
+        call.style == .turnBased ? call.phase == .listening && !call.muted : !call.heard.isEmpty
     }
 
     private var status: String {
@@ -491,7 +720,7 @@ struct CallBar: View {
         case .idle: return ""
         case .connecting: return "Connecting…"
         case .listening: return call.muted ? "Muted" : "Listening"
-        case .thinking: return "Working…"
+        case .thinking: return call.style == .duplex ? "Asking your agent…" : "Working…"
         case .speaking: return "Speaking"
         case .reconnecting: return "Reconnecting…"
         }
@@ -509,10 +738,51 @@ struct CallBar: View {
     private var hint: String {
         switch call.phase {
         case .listening:
+            if call.style == .turnBased {
+                return call.silence > 0 ? "Tap send or pause for \(Int(call.silence)) s." : "Tap send when done."
+            }
             let quiet = call.silence > 0 ? " or pause for \(Int(call.silence)) s" : ""
             return "Say “\(call.sendWord)” to send\(quiet)."
-        case .speaking: return "Talk over it to interrupt."
+        case .speaking: return call.style == .turnBased ? "Tap to interrupt." : "Talk over it to interrupt."
         default: return " "
+        }
+    }
+}
+
+struct CallButton: View {
+    let call: CallSession
+    let start: () -> Void
+
+    private var video: Bool { call.selection == .duplex && call.camera.wanted }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Menu {
+                Picker("Call style", selection: Binding(get: { call.selection }, set: { call.selection = $0 })) {
+                    ForEach(call.styles, id: \.self) { style in
+                        Text(style.label).tag(style)
+                    }
+                }
+                .pickerStyle(.inline)
+                if call.selection == .duplex {
+                    Toggle("Camera", systemImage: "video", isOn: Binding(get: { call.camera.wanted }, set: { call.camera.wanted = $0 }))
+                }
+            } label: {
+                Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
+                    .frame(width: 30, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Call style, " + call.selection.label)
+            Button(action: start) {
+                if video {
+                    Image(systemName: "video.fill").font(.system(size: 15)).foregroundStyle(Theme.Colors.onAccent)
+                        .frame(width: 30, height: 30).background(Theme.Colors.accent, in: Circle())
+                        .frame(width: 40, height: 44)
+                } else {
+                    Image(systemName: "waveform.circle.fill").font(.system(size: 30)).symbolRenderingMode(.palette)
+                        .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent).frame(width: 40, height: 44)
+                }
+            }
+            .accessibilityLabel(video ? "Start a Duplex video call" : "Start a call, " + call.selection.label)
         }
     }
 }

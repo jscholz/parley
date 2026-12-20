@@ -9,6 +9,9 @@ struct ShelfDoc: Codable, Identifiable, Hashable {
     var format: String
     var source: String?
     var captureId: String?
+    var captureKind: String?
+    var durationMS: Double?
+    var isCall: Bool { captureKind == "live-call" }
     var chatId: String?
     var updatedAt: Double
     var closedAt: Double?
@@ -30,6 +33,8 @@ struct ShelfDoc: Codable, Identifiable, Hashable {
         format = (try? c.decode(String.self, forKey: .format)) ?? "text"
         source = try? c.decode(String.self, forKey: .source)
         captureId = try? c.decode(String.self, forKey: .captureId)
+        captureKind = try? c.decode(String.self, forKey: .captureKind)
+        durationMS = try? c.decode(Double.self, forKey: .durationMS)
         chatId = try? c.decode(String.self, forKey: .chatId)
         updatedAt = (try? c.decode(Double.self, forKey: .updatedAt)) ?? 0
         closedAt = try? c.decode(Double.self, forKey: .closedAt)
@@ -118,9 +123,11 @@ enum DocID {
         let title = envelope.string("title") ?? "Document"
         let path = envelope.string("path")
         let format = envelope.string("format") ?? "text"
-        let doc = ShelfDoc(id: of(path: path, title: title), title: title, path: path, format: format, source: envelope.string("source"),
+        var doc = ShelfDoc(id: of(path: path, title: title), title: title, path: path, format: format, source: envelope.string("source"),
                            captureId: envelope.string("capture_id"), chatId: envelope.chatID.flatMap { $0.isEmpty ? nil : $0 },
                            updatedAt: envelope.number("displayed_at") ?? now.timeIntervalSince1970 * 1000)
+        doc.captureKind = envelope.string("capture_kind")
+        doc.durationMS = envelope.number("duration_ms")
         return (doc, DocContent(title: title, content: content, format: format))
     }
 }

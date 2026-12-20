@@ -152,13 +152,15 @@ struct ParleyAPI {
 
     /// The synced settings audio needs: the reading voice and the vocabulary hints for transcription.
     /// nil when the server could not be read.
-    func audioSettings() async -> (voice: String, keyterms: [String], liveDictation: Bool, twoPass: Bool)? {
+    func audioSettings() async -> (voice: String, keyterms: [String], liveDictation: Bool, twoPass: Bool, legacyStyle: CallStyle, serverVoice: Bool, voices: [String: String])? {
         guard let settings = try? await prefs() else { return nil }
         let voice = (settings["voice"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "aura-2-thalia-en"
         // "Live dictation" (the web's dictateRealtime; on unless turned off): words stream into the text box.
         // "Two-pass live dictation": on stop, the dictation is transcribed again in one pass and swapped in.
         return (voice, settings["stt_keyterms"] as? [String] ?? [], settings["dictateRealtime"] as? Bool ?? true,
-                settings["dictationTwoPass"] as? Bool ?? true)
+                settings["dictationTwoPass"] as? Bool ?? true, CallStyle.legacy(settings),
+                settings["tts"] as? Bool != false && settings["ttsEngine"] as? String != "local",
+                settings["ttsVoices"] as? [String: String] ?? [:])
     }
 
     /// Full-text search across every chat, on the server (the same search the web app uses).
@@ -338,6 +340,16 @@ struct ParleyAPI {
 
     func cancelHealthFlow(_ flowID: String) async {
         _ = await raw("POST", "health/flows/\(pathPart(flowID))/cancel")
+    }
+
+    func callFrames(_ id: String) async -> FrameTimeline? {
+        let (data, status) = await raw("GET", "captures/\(pathPart(id))/frames")
+        guard status == 200 else { return nil }
+        return try? JSONDecoder().decode(FrameTimeline.self, from: data)
+    }
+
+    func frameURL(_ id: String, milliseconds: Int) -> URL {
+        endpoint("captures/\(pathPart(id))/frames/\(milliseconds).jpg", query: [])
     }
 
     private func pathPart(_ s: String) -> String {

@@ -136,7 +136,7 @@ final class DocShelfStore {
         } else if let shown = DocID.doc(from: envelope) {
             contents[shown.doc.id] = shown.content
             // A replay only brings the text up to date; a document shown just now goes on the shelf and is offered.
-            guard !envelope.isReplay else { return }
+            guard !envelope.isReplay, !shown.doc.isCall else { return }
             // The rolling transcript of a meeting in progress is re-sent every few seconds: once it is on the shelf
             // there is nothing more to file or announce.
             let known = shelf.docs[shown.doc.id]

@@ -114,6 +114,17 @@ struct AppShell: View {
             .animation(.snappy, value: MeetingRecorder.shared.phase)
             .animation(.snappy, value: docs.fresh)
         }
+        // Keep the microphone and camera controls reachable away from the original chat.
+        .overlay {
+            if path.isEmpty && audio.call.camera.active {
+                CallSelfView(camera: audio.call.camera, end: audio.call.hangUp)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if audio.call.isActive && audio.call.chatID != path.last?.chatID {
+                CallBar(call: audio.call).background(Theme.Colors.surface)
+            }
+        }
         .sheet(isPresented: $showRecording) { RecordingSheet(recorder: MeetingRecorder.shared) }
         .sheet(isPresented: $showAttention) {
             AttentionSheet(center: attention, api: api, chatTitle: chatTitle) { chatID in
@@ -156,7 +167,12 @@ struct AppShell: View {
             path = [.saved(chat)]
         }
         .onChange(of: path) { _, new in PushRouter.shared.visibleChatID = new.last?.chatID }
+        .onDisappear { audio.call.hangUp() }
+        .onChange(of: audio.player.playingID) { _, id in
+            if id == nil { audio.call.playbackEnded() }
+        }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .background { audio.call.camera.stop() }
             if phase == .active {
                 Task { await chats.refresh(api: api) }
                 // Vocabulary and reading voice can change on another device.
@@ -182,6 +198,9 @@ struct AppShell: View {
             // The icon shows the server's unread total whenever the app has it, so it cannot drift from the web
             // badge between badge pushes.
             chats.onBadgeTotal = { total in UNUserNotificationCenter.current().setBadgeCount(total) }
+            hub.watch("turn-based") { [audio] event in
+                audio.call.chatEvent(event, player: audio.player, voice: audio.voice)
+            }
             hub.watch("attention+docs") { [attention, docs, api] event in
                 attention.receive(event, api: api)
                 docs.receive(event, api: api)

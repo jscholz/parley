@@ -87,7 +87,14 @@ struct MessageRow: Codable, Identifiable, Hashable {
         /// A meeting still being recorded or transcribed.
         var live: Bool
 
-        enum CodingKeys: String, CodingKey { case title, format, path, source, live; case docID = "doc_id", captureID = "capture_id" }
+        var captureKind: String?
+        var durationMS: Double?
+        var video: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case title, format, path, source, live, video
+            case docID = "doc_id", captureID = "capture_id", captureKind = "capture_kind", durationMS = "duration_ms"
+        }
 
         init(docID: String, title: String, format: String = "markdown", path: String? = nil, source: String? = nil, captureID: String? = nil, live: Bool = false) {
             self.docID = docID; self.title = title; self.format = format; self.path = path; self.source = source; self.captureID = captureID; self.live = live
@@ -101,6 +108,9 @@ struct MessageRow: Codable, Identifiable, Hashable {
             path = try? c.decode(String.self, forKey: .path)
             source = try? c.decode(String.self, forKey: .source)
             captureID = try? c.decode(String.self, forKey: .captureID)
+            captureKind = try? c.decode(String.self, forKey: .captureKind)
+            durationMS = try? c.decode(Double.self, forKey: .durationMS)
+            video = try? c.decode(Bool.self, forKey: .video)
             live = (try? c.decode(Bool.self, forKey: .live)) ?? false
         }
 
@@ -109,6 +119,8 @@ struct MessageRow: Codable, Identifiable, Hashable {
         func shelfDoc(chat: String, date: Date?, card: String? = nil) -> ShelfDoc {
             var doc = ShelfDoc(id: docID, title: title, path: path, format: format, source: source, captureId: captureID, chatId: chat,
                                updatedAt: (date ?? Date()).timeIntervalSince1970 * 1000)
+            doc.captureKind = captureKind
+            doc.durationMS = durationMS
             doc.artifactId = card
             doc.artifactChatId = card == nil ? nil : chat
             return doc
@@ -256,6 +268,7 @@ struct ToolStep: Hashable, Identifiable {
 enum TranscriptItem: Identifiable, Hashable {
     case user(Message)
     case assistant(Message)
+    case spoken(Message, role: String)
     case tools(id: Int, steps: [ToolStep])
     /// The agent is working and has not produced the next piece yet.
     case working(id: Int)
@@ -272,7 +285,7 @@ enum TranscriptItem: Identifiable, Hashable {
 
     var id: Int {
         switch self {
-        case .user(let m), .assistant(let m): return m.id
+        case .user(let m), .assistant(let m), .spoken(let m, _): return m.id
         case .tools(let id, _), .working(let id), .artifact(let id, _, _, _), .note(let id, _), .approval(let id, _, _, _), .parleyNote(let id, _, _, _), .dictating(let id, _): return id
         }
     }
@@ -300,6 +313,11 @@ enum TranscriptItem: Identifiable, Hashable {
             if !run.isEmpty { out.append(.tools(id: runID, steps: run)); run = [] }
         }
         for row in rows {
+            if row.spoken {
+                flush()
+                out.append(.spoken(Message(id: row.displayID, key: row.parleyID, text: row.content, date: row.date), role: row.role))
+                continue
+            }
             for call in row.toolCalls { arguments[call.id] = call.arguments }
             switch row.role {
             case "tool":
@@ -331,7 +349,7 @@ enum TranscriptItem: Identifiable, Hashable {
                 }
             case "notification" where row.artifact != nil:
                 flush()
-                if let artifact = row.artifact { out.append(.artifact(id: row.id, key: row.parleyID, artifact: artifact, date: row.date)) }
+                if let artifact = row.artifact { out.append(.artifact(id: row.displayID, key: row.parleyID, artifact: artifact, date: row.date)) }
             default:
                 continue
             }
@@ -345,7 +363,7 @@ enum TranscriptItem: Identifiable, Hashable {
                 if agentAfter { message.delivery = .seen; out[i] = .user(message) }
             case .assistant, .tools, .working, .approval:
                 agentAfter = true
-            case .artifact, .note, .parleyNote, .dictating:
+            case .artifact, .note, .parleyNote, .dictating, .spoken:
                 break
             }
         }
@@ -392,7 +410,7 @@ enum TranscriptItem: Identifiable, Hashable {
 enum TranscriptMerge {
     static func unique(_ rows: [MessageRow]) -> [MessageRow] {
         var seen = Set<Int>()
-        return rows.filter { seen.insert($0.id).inserted }
+        return rows.filter { seen.insert($0.displayID).inserted }
     }
 
     /// While a turn is being saved the server can list the same message twice for a moment: once from its
@@ -407,7 +425,7 @@ enum TranscriptMerge {
         }
         /// Seconds, whichever unit the row came with.
         func seconds(_ row: MessageRow) -> Double? { row.timestamp.map { $0 < 1e12 ? $0 : $0 / 1000 } }
-        let candidates = rows.enumerated().filter { $0.element.role == "user" || $0.element.role == "assistant" }
+        let candidates = rows.enumerated().filter { !$0.element.spoken && ($0.element.role == "user" || $0.element.role == "assistant") }
         var drop = Set<Int>()
         var claimed = Set<Int>()        // each saved row accounts for at most one provisional twin
         let saved = candidates.filter { isSaved($0.element) }
@@ -445,7 +463,7 @@ enum TranscriptMerge {
                 drop.insert(stored.element.id)
             }
         }
-        return drop.isEmpty ? rows : rows.filter { !drop.contains($0.id) }
+        return drop.isEmpty ? rows : rows.filter { !drop.contains($0.displayID) }
     }
 
     /// Put the newest page under the older rows already held. `replaced` is true when the page no longer overlaps
@@ -453,8 +471,8 @@ enum TranscriptMerge {
     /// rather than a transcript with a hole in the middle, and paging must restart from the page's cursor.
     static func merged(existing: [MessageRow], newest: [MessageRow]) -> (rows: [MessageRow], replaced: Bool) {
         let fresh = dropTwins(unique(newest))
-        let freshIDs = Set(fresh.map(\.id))
-        guard let overlap = existing.firstIndex(where: { freshIDs.contains($0.id) }), overlap > 0 else {
+        let freshIDs = Set(fresh.map(\.displayID))
+        guard let overlap = existing.firstIndex(where: { freshIDs.contains($0.displayID) }), overlap > 0 else {
             return (fresh, true)
         }
         return (Array(existing[..<overlap]) + fresh, false)
@@ -462,14 +480,14 @@ enum TranscriptMerge {
 
     /// Put a newer page below the rows already held (reading forward from a window in the middle of a chat).
     static func appended(newer: [MessageRow], to existing: [MessageRow]) -> [MessageRow] {
-        let known = Set(existing.map(\.id))
-        return existing + unique(newer.filter { !known.contains($0.id) })
+        let known = Set(existing.map(\.displayID))
+        return existing + unique(newer.filter { !known.contains($0.displayID) })
     }
 
     /// Put an older page above the rows already held.
     static func prepended(older: [MessageRow], to existing: [MessageRow]) -> [MessageRow] {
-        let known = Set(existing.map(\.id))
-        return unique(older.filter { !known.contains($0.id) }) + existing
+        let known = Set(existing.map(\.displayID))
+        return unique(older.filter { !known.contains($0.displayID) }) + existing
     }
 }
 
@@ -755,7 +773,7 @@ struct SearchResults: Equatable {
 enum TurnMath {
     /// A user turn as hermes counts it: a message, not a slash command (those never enter the chat's history).
     static func isUserTurn(_ row: MessageRow) -> Bool {
-        row.role == "user" && !row.content.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
+        row.role == "user" && !row.spoken && !row.content.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
     }
 
     private static func index(of key: String, in rows: [MessageRow]) -> Int? {

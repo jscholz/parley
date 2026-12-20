@@ -26,7 +26,12 @@ final class AudioServices {
     /// Re-read on launch, on returning to the app and on leaving Settings. A failed read keeps what was loaded
     /// before (an empty list would quietly drop the vocabulary from every dictation).
     func loadSettings(api: ParleyAPI) async {
-        guard let settings = await api.audioSettings() else { return }
+        async let prefs = api.audioSettings()
+        await call.refreshStyles(api: api)
+        guard let settings = await prefs else { return }
+        call.legacyStyle = settings.legacyStyle
+        call.serverVoice = settings.serverVoice
+        call.voices = settings.voices
         voice = settings.voice
         keyterms = settings.keyterms
         liveDictation = settings.liveDictation
@@ -57,11 +62,12 @@ final class Dictation {
 
     private let engine = AVAudioEngine()
     private var writer: AudioWriter?
-    private var file: URL { FileManager.default.temporaryDirectory.appendingPathComponent("parley-dictation.m4a") }
+    private let file = FileManager.default.temporaryDirectory.appendingPathComponent("parley-\(UUID()).m4a")
+    var onLevel: ((Double) -> Void)?
 
     var isRecording: Bool { if case .recording = state { return true } else { return false } }
 
-    func start() async {
+    func start(stillWanted: () -> Bool = { true }) async {
         guard state == .idle else { return }
         error = nil
         // The meeting recorder owns the microphone and the audio session while it runs.
@@ -73,6 +79,7 @@ final class Dictation {
             error = "Microphone access is off. Turn it on in Settings › Parley."
             return
         }
+        guard stillWanted() else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
@@ -106,6 +113,7 @@ final class Dictation {
     private func push(_ level: Double) {
         guard isRecording else { return }
         levels.append(level)
+        onLevel?(level)
         if levels.count > Self.waveformBars { levels.removeFirst(levels.count - Self.waveformBars) }
     }
 
@@ -121,7 +129,12 @@ final class Dictation {
         stopEngine()
         state = .transcribing
         Haptics.tap()
-        defer { teardown() }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        defer {
+            levels = []
+            state = .idle
+            try? FileManager.default.removeItem(at: file)
+        }
         guard let data = try? Data(contentsOf: file), data.count > 1_000 else {
             error = "Nothing was recorded."
             return nil

@@ -4,8 +4,8 @@ import SwiftUI
 /// kind glyph + title; then **Chat** (back to where the document came up in its chat), then **⋯** (Share; for
 /// meetings Rename and Delete audio). The meta line and the meeting player sit under it, in `DocumentView`.
 struct DocumentChrome: ViewModifier {
-    enum Kind { case document, meeting, webPage
-        var symbol: String { switch self { case .document: "doc.text"; case .meeting: "waveform"; case .webPage: "globe" } }
+    enum Kind { case document, meeting, webPage, call
+        var symbol: String { switch self { case .call: "phone.fill"; case .document: "doc.text"; case .meeting: "waveform"; case .webPage: "globe" } }
     }
 
     let title: String

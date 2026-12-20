@@ -154,6 +154,10 @@ struct ChatScreen: View {
                 return await store.send(text, attachments: files, voice: voice, api: api)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+            if audio.call.camera.active {
+                CallSelfView(camera: audio.call.camera, end: audio.call.hangUp)
+                    .padding(.bottom, composerHeight)
+            }
         }
         .tint(Theme.Colors.accent)
         .navigationBarTitleDisplayMode(.inline)
@@ -207,6 +211,7 @@ struct ChatScreen: View {
             actions.showImage = { url, name in viewedImage = ViewedImage(url: url, name: name) }
             actions.audio = audio
             actions.togglePlay = { [audio, api, agentLabel, chatID] message in
+                guard !audio.call.isActive else { return }
                 audio.player.toggle(message, chat: chatID, api: api, voice: audio.voice, title: agentLabel)
             }
             takeJump()
@@ -302,6 +307,14 @@ struct TranscriptItemView: View {
 
     var body: some View {
         switch item {
+        case .spoken(let message, let role):
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                Label((role == "user" ? "You" : actions.agentLabel) + " · live call", systemImage: "phone.fill")
+                    .font(Theme.Fonts.caption.weight(.semibold)).foregroundStyle(Theme.Colors.textSecondary)
+                Text(message.text).font(.system(size: TextSize.points)).foregroundStyle(Theme.Colors.text)
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .user(let message):
             VStack(alignment: .trailing, spacing: Theme.Space.xs) {
                 if !message.attachments.isEmpty {
@@ -986,21 +999,15 @@ private extension ComposerBar {
         // Always there, text or not: typing, pasting and dictating interleave (2026-12-17); the words land where
         // the caret was.
         Button { startDictation() } label: { BareIcon(symbol: "mic") }
+            .disabled(audio.call.isActive)
             .accessibilityLabel("Dictate")
-        if !canSend && !audio.call.isActive {
-            // Nothing to send: the same spot starts a hands-free call in this chat.
-            Button {
+        if !canSend && !audio.call.isActive && !audio.call.styles.isEmpty {
+            CallButton(call: audio.call) {
                 audio.player.stop()
+                MeetingAudio.shared.stop()
                 focused = false
                 Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
-            } label: {
-                Image(systemName: "waveform.circle.fill")
-                    .font(.system(size: 30))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent)
-                    .frame(width: 40, height: 44)
             }
-            .accessibilityLabel("Start a hands-free call")
         } else {
             Button {
                 submit()

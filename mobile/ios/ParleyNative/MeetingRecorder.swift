@@ -75,11 +75,13 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     func start(title: String? = nil, linkedChat: String? = nil, newChat: Bool = false) async {
         guard phase == .idle, let api else { return }
         error = nil
+        guard !CallSession.inProgress else { error = "End the call before recording a meeting."; return }
+        phase = .starting
         guard await AVAudioApplication.requestRecordPermission() else {
+            phase = .idle
             error = "Microphone access is off. Turn it on in Settings › Parley."
             return
         }
-        phase = .starting
         let now = Date()
         let entry = LedgerEntry(id: MeetingLedger.mintCaptureID(now: now),
                                 title: title?.trimmingCharacters(in: .whitespaces).nilIfEmpty ?? MeetingLedger.defaultTitle(now: now),

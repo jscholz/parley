@@ -141,6 +141,10 @@ final class TranscriptStore {
     private(set) var error: String?
     private(set) var loadedOnce = false
     private var rows: [MessageRow] = []
+    // A page requested before a line arrived or a card changed can be stale.
+    // Replay just the call events received during this read after merging the page.
+    private var refreshing = 0
+    private var duringRefresh: [Envelope] = []
     private var olderCursor: Int?
     /// True when the rows are a window in the middle of the chat (reached from a search hit or a pin), with newer
     /// rows not loaded. Refreshes and live updates wait until the reader is back at the latest message.
@@ -182,6 +186,12 @@ final class TranscriptStore {
     }
 
     func refresh(api: ParleyAPI) async {
+        let start = duringRefresh.count
+        refreshing += 1
+        defer {
+            refreshing -= 1
+            if refreshing == 0 { duringRefresh = [] }
+        }
         do {
             let page = try await api.messages(chat: chatID, limit: Self.pageSize)
             if hasNewer {
@@ -190,10 +200,11 @@ final class TranscriptStore {
                 return
             }
             merge(newest: page)
+            for event in duringRefresh.dropFirst(start) { applyCallEvent(event) }
             if page.turnActive == true { working = true } else if liveReplies.isEmpty && liveTools.isEmpty { working = false }
             rebuild()
             error = nil
-            DiskCache.save(Array(page.messages), key: DiskCache.chatKey(chatID))
+            DiskCache.save(Array(rows.suffix(Self.pageSize)), key: DiskCache.chatKey(chatID))
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription
@@ -315,7 +326,7 @@ final class TranscriptStore {
     private func checkForkReply() {
         guard let fork = pendingFork else { return }
         let since = fork.started.timeIntervalSince1970 - 2
-        let saved = rows.suffix(6).filter { $0.role == "assistant" && ($0.timestamp ?? 0) >= since }.map(\.content)
+        let saved = rows.suffix(6).filter { !$0.spoken && $0.role == "assistant" && ($0.timestamp ?? 0) >= since }.map(\.content)
         for text in liveReplies.map(\.text) + saved {
             guard let copy = TurnMath.branchChatID(inReply: text), copy != chatID else { continue }
             pendingFork = nil
@@ -359,7 +370,8 @@ final class TranscriptStore {
     func itemID(forKey key: String) -> Int? {
         for item in items {
             switch item {
-            case .user(let m), .assistant(let m): if m.key == key { return m.id }
+            case .user(let m), .assistant(let m), .spoken(let m, _): if m.key == key { return m.id }
+            case .artifact(let id, let card, _, _): if card == key { return id }
             default: continue
             }
         }
@@ -425,6 +437,14 @@ final class TranscriptStore {
                     liveTools = []
                 }
             }
+        case "doc_show" where envelope.string("capture_kind") == "live-call":
+            // Rolling transcript documents do not create extra cards.
+            return
+        case "live_rows",
+             "capture_changed" where envelope.capture?["kind"]?.string == "live-call":
+            guard !hasNewer, !envelope.isReplay else { return }
+            if refreshing > 0 { duringRefresh.append(envelope) }
+            applyCallEvent(envelope)
         case "doc_show", "capture_changed":
             // A document was shown or a meeting started, stopped or moved: its card is a row in this chat.
             Task { await refresh(api: api) }
@@ -456,6 +476,15 @@ final class TranscriptStore {
         scheduleRebuild()
     }
 
+    private func applyCallEvent(_ envelope: Envelope) {
+        if envelope.type == "live_rows" {
+            TranscriptMerge.insertSpoken(envelope.spoken, into: &rows)
+        } else if envelope.string("kind") == "artifact", let capture = envelope.capture,
+                  let key = envelope.string("artifact_id") {
+            TranscriptMerge.updateCallCard(key: key, capture: capture, cause: envelope.string("artifact_cause"), rows: &rows)
+        }
+    }
+
     /// Streamed text arrives many times a second; redraw at most about twenty times a second.
     private func scheduleRebuild() {
         guard !rebuildScheduled else { return }
@@ -475,9 +504,9 @@ final class TranscriptStore {
             return
         }
         // A reply that has already been saved must not also show as live.
-        let saved = Set(rows.suffix(40).filter { $0.role == "assistant" }.map { $0.content.trimmingCharacters(in: .whitespacesAndNewlines) })
+        let saved = Set(rows.suffix(40).filter { !$0.spoken && $0.role == "assistant" }.map { $0.content.trimmingCharacters(in: .whitespacesAndNewlines) })
         // A sent message stays as a pending bubble until its saved row arrives.
-        let savedUser = Set(rows.suffix(40).filter { $0.role == "user" }.map { TranscriptItem.stripSpeakerPrefix($0.content) })
+        let savedUser = Set(rows.suffix(40).filter { !$0.spoken && $0.role == "user" }.map { TranscriptItem.stripSpeakerPrefix($0.content) })
         let savedKeys = Set(rows.suffix(40).compactMap(\.parleyID))
         pendingSends.removeAll { savedKeys.contains($0.id) || (!$0.text.isEmpty && savedUser.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines))) }
         var pendingKeys: [Int: String] = [:]
@@ -504,7 +533,7 @@ final class TranscriptStore {
     /// The newest user message on screen: a send still in flight, else the newest saved one.
     private func lastUserMessage() -> String? {
         if let pending = pendingSends.last { return pending.id }
-        guard let row = rows.last(where: { $0.role == "user" && $0.origin == nil }) else { return nil }
+        guard let row = rows.last(where: { !$0.spoken && $0.role == "user" && $0.origin == nil }) else { return nil }
         return row.parleyID ?? "row:\(row.id)"
     }
 

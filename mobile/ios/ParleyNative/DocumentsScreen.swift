@@ -76,7 +76,7 @@ struct DocumentReader: View {
 
     /// "Meeting · updated 2h ago" / "Markdown · updated 2h ago".
     private var meta: String {
-        let kind = doc.captureId != nil ? "Meeting" : doc.format == "markdown" ? "Markdown" : doc.format == "html" ? "Web page" : "Text"
+        let kind = doc.isCall ? "Live call" : doc.captureId != nil ? "Meeting" : doc.format == "markdown" ? "Markdown" : doc.format == "html" ? "Web page" : "Text"
         guard let date = doc.updated else { return kind }
         return kind + " · updated " + date.formatted(.relative(presentation: .named))
     }
@@ -88,7 +88,7 @@ struct DocumentReader: View {
                     HTMLDocument(html: content.content, base: api.base)
                 } else {
                     DocumentView(title: content.title, text: content.content, markdown: content.format == "markdown",
-                                 meeting: doc.captureId.map { ($0, api, nil) }, meta: meta)
+                                 meeting: doc.captureId.map { ($0, api, doc.durationMS.map { $0 / 1000 }) }, isCall: doc.isCall, meta: meta)
                 }
             } else if loaded {
                 if doc.captureId != nil {
@@ -105,13 +105,17 @@ struct DocumentReader: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.Colors.bg)
         .documentChrome(title: content?.title ?? doc.title,
-                        kind: doc.captureId != nil ? .meeting : content?.format == "html" ? .webPage : .document,
+                        kind: doc.isCall ? .call : doc.captureId != nil ? .meeting : content?.format == "html" ? .webPage : .document,
                         shareText: content?.content,
                         openChat: (doc.artifactChatId ?? doc.chatId).map { chat in { DocOpener.shared.showInChat(chat, key: doc.artifactId, title: doc.title) } },
-                        meeting: doc.captureId.map { ($0, api) })
+                        meeting: doc.isCall ? nil : doc.captureId.map { ($0, api) })
         // The store's copy changes when the agent shows the document again (a live transcript does, repeatedly).
         .task(id: store.contents[doc.id]) {
-            content = await store.content(for: doc, api: api)
+            if doc.isCall, let id = doc.captureId, let transcript = try? await api.captureTranscript(id) {
+                content = DocContent(title: doc.title, content: transcript, format: "markdown")
+            } else {
+                content = await store.content(for: doc, api: api)
+            }
             loaded = true
             // The meeting being recorded right now: its transcript grows, so read it again every few seconds.
             while let capture = doc.captureId, MeetingRecorder.shared.captureID == capture, !Task.isCancelled {
@@ -210,7 +214,7 @@ struct ArtifactCard: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: Theme.Space.md) {
-                Image(systemName: artifact.isMeeting ? "waveform" : artifact.format == "html" ? "globe" : "doc.text")
+                Image(systemName: artifact.isCall ? "phone.fill" : artifact.isMeeting ? "waveform" : artifact.format == "html" ? "globe" : "doc.text")
                     .font(.title3).foregroundStyle(artifact.live ? Theme.Colors.danger : Theme.Colors.accent)
                     .frame(width: 40, height: 40).background(Theme.Colors.bg, in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
@@ -230,6 +234,7 @@ struct ArtifactCard: View {
     }
 
     private var subtitle: String {
+        if artifact.isCall { return artifact.callSubtitle }
         if artifact.isMeeting { return artifact.live ? "Meeting · recording…" : "Meeting transcript" }
         return artifact.format == "markdown" ? "Document" : artifact.format == "html" ? "Web page" : "Text"
     }

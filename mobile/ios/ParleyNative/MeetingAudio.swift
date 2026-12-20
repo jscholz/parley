@@ -18,14 +18,16 @@ final class MeetingAudio {
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var title = ""
+    private var isCall = false
     private var commandsReady = false
 
-    func load(capture: String, title: String, api: ParleyAPI, durationHint: Double?) {
+    func load(capture: String, title: String, api: ParleyAPI, durationHint: Double?, isCall: Bool = false) {
         guard captureID != capture else { return }
         stop()
         guard let url = api.absolute("/api/parley/captures/\(capture)/audio") else { return }
         captureID = capture
         self.title = title
+        self.isCall = isCall
         duration = durationHint ?? 0
         failed = false
         let item = AVPlayerItem(url: url)
@@ -50,6 +52,7 @@ final class MeetingAudio {
     func toggle() {
         guard let player else { return }
         if playing { player.pause(); playing = false; return }
+        guard !CallSession.inProgress else { return }
         // While a meeting is being recorded, its audio session is left alone and this plays through it.
         if !NativeRecorder.shared.isRunning {
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
@@ -95,7 +98,7 @@ final class MeetingAudio {
     private func updateNowPlaying() {
         guard captureID != nil else { return }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-            MPMediaItemPropertyTitle: title, MPMediaItemPropertyArtist: "Parley meeting",
+            MPMediaItemPropertyTitle: title, MPMediaItemPropertyArtist: isCall ? "Parley live call" : "Parley meeting",
             MPMediaItemPropertyPlaybackDuration: duration, MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: playing ? Double(rate) : 0,
         ]
