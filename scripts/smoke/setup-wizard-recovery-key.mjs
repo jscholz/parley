@@ -61,7 +61,7 @@ export default async function run({ page, log }) {
   await onStep(page, 'done', 'done');
   assert(s.saved === 1, 'Continue recorded the key as saved');
   const summary = await page.$$eval(`${CARD} .setup-summary-row`, (rows) => rows.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
-  assert(summary.some((l) => /^Backups Every night · recovery key saved$/.test(l)), `summary: ${JSON.stringify(summary)}`);
+  assert(summary.some((l) => /^Backups Every night at \d\d:\d\d · recovery key saved$/.test(l)), `summary: ${JSON.stringify(summary)}`);
   assert(!(await page.content()).includes(KEY), 'the key is gone from the page after the step');
   log('Continue records it; summary line ✓');
 }
