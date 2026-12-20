@@ -157,7 +157,11 @@ class AgentTurns:
 
     # ── one request ───────────────────────────────────────────────────
 
-    async def ask(self, text: str, timeout_s: float = DEFAULT_TIMEOUT_S) -> AgentReply:
+    async def ask(self, text: str, timeout_s: float = DEFAULT_TIMEOUT_S,
+                  attachments: Optional[List[Dict[str, Any]]] = None) -> AgentReply:
+        """``attachments``: ordinary message attachments (``{type, mimeType,
+        fileName, content: data URL}``, what the web client sends for a
+        picked image) — live voice passes the camera frames here."""
         async with self._lock:
             try:
                 await asyncio.wait_for(self._connected.wait(), STREAM_READY_WAIT_S)
@@ -166,18 +170,21 @@ class AgentTurns:
             turn = _Turn(user_message_id=f"umsg_{uuid.uuid4().hex}")
             self._turn = turn
             try:
-                posted = await self._post(text, turn.user_message_id)
+                posted = await self._post(text, turn.user_message_id, attachments)
                 if posted:
                     return AgentReply(False, error=posted)
                 return await self._wait(turn, timeout_s)
             finally:
                 self._turn = None
 
-    async def _post(self, text: str, user_message_id: str) -> str:
+    async def _post(self, text: str, user_message_id: str,
+                    attachments: Optional[List[Dict[str, Any]]] = None) -> str:
         """Hand the turn to the proxy. Returns an error string, or ''."""
         import aiohttp  # type: ignore
 
-        body = {"chat_id": self.chat_id, "text": text, "voice": True, "user_message_id": user_message_id}
+        body: Dict[str, Any] = {"chat_id": self.chat_id, "text": text, "voice": True, "user_message_id": user_message_id}
+        if attachments:
+            body["attachments"] = attachments
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
                 async with http.post(f"{self.proxy_url}/api/parley/messages", json=body) as resp:

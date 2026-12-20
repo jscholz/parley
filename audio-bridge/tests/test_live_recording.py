@@ -434,3 +434,62 @@ def test_frame_item_shape_lives_in_the_protocol_module():
         "item": {"type": "message", "role": "user",
                  "content": [{"type": "input_image", "image_url": "data:image/jpeg;base64,QUJD"}]},
     }
+
+
+# ── frames on an ask_agent request ────────────────────────────────────
+
+def test_request_frame_rule_newest_and_recent_within_the_window_max_three():
+    sel = live_frames.select_request_frames
+    frames = [(t, b"f%d" % t) for t in (1000, 5000, 9000, 12000, 13000, 14000)]
+    # Newest + the most recent earlier ones, oldest first, at most three.
+    assert [t for t, _ in sel(frames, 14500)] == [12000, 13000, 14000]
+    # Only what lies within 10 s of the request.
+    assert [t for t, _ in sel(frames[:3], 14500)] == [5000, 9000]
+    # A camera turned off long ago contributes nothing.
+    assert sel(frames, 40000) == []
+    # Order of the input does not matter; a frame stamped "after now" is now.
+    assert [t for t, _ in sel(list(reversed(frames)), 13900)] == [12000, 13000, 14000]
+    assert sel(frames, 14500, max_frames=0) == []
+    assert (live_frames.REQUEST_FRAMES_MAX, live_frames.REQUEST_FRAME_WINDOW_MS) == (3, 10_000)
+
+
+@pytest.mark.asyncio
+async def test_ask_agent_carries_recent_frames_as_ordinary_image_attachments():
+    server, proxy = FakeRealtimeServer(), FakeProxy()
+    async with recorded_call(server, proxy=proxy) as (session, track, rec, caps, sent, peer):
+        frames = [JPEG[:-2] + bytes([i]) + b"\xff\xd9" for i in range(5)]
+        for fid, jpeg in enumerate(frames):
+            for m in live_frames.split_frame(fid, jpeg):
+                session.on_frame_message(m)
+            await until(lambda: not session._frame_inflight)  # noqa: SLF001
+        await server.call_function("ask_agent", {"request": "What am I holding?"})
+        await asyncio.wait_for(proxy.posted.wait(), 3)
+        post = proxy.posts[0]
+        atts = post["attachments"]
+        assert len(atts) == 3
+        assert [a["content"] for a in atts] == [
+            "data:image/jpeg;base64," + base64.b64encode(j).decode() for j in frames[2:]
+        ]
+        assert all(a["type"] == "image" and a["mimeType"] == "image/jpeg"
+                   and a["fileName"].startswith("camera-") for a in atts)
+        assert post["text"].endswith("What am I holding?")
+        await proxy.agent_replies("A red mug.")
+        await until(lambda: server.sent("response.create"))
+    # The attached frames are the recorded ones (same bytes the capture kept).
+    kept = [f["bytes"] for f in caps.frames]
+    assert all(base64.b64decode(a["content"].split(",", 1)[1]) in kept for a in atts)
+
+
+@pytest.mark.asyncio
+async def test_ask_agent_without_camera_sends_no_attachments_and_a_long_answer_is_capped_plain():
+    server, proxy = FakeRealtimeServer(), FakeProxy()
+    async with recorded_call(server, proxy=proxy) as (session, track, rec, caps, sent, peer):
+        await server.call_function("ask_agent", {"request": "Summarise my week"})
+        await asyncio.wait_for(proxy.posted.wait(), 3)
+        assert "attachments" not in proxy.posts[0]
+        long_md = "## Week\n\n" + "\n".join(f"- **Item {i}**: something that happened on day {i}." for i in range(60))
+        await proxy.agent_replies(long_md)
+        await until(lambda: server.sent("response.create"))
+        out = json.loads(server.sent("conversation.item.create")[-1]["item"]["output"])["reply"]
+        assert len(out) <= live_voice.MAX_SPOKEN_RESULT_CHARS
+        assert "**" not in out and "##" not in out and "- " not in out[:3]

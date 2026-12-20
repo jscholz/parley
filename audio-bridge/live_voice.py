@@ -60,6 +60,7 @@ Parley-owned rows of the chat (proxy → the agent's live-rows route).
 from __future__ import annotations
 
 import asyncio
+import base64
 import collections
 import json
 import logging
@@ -73,7 +74,7 @@ from typing import Any, Deque, Dict, Mapping, Optional, Set, Tuple
 import live_protocol as proto
 from agent_turn import DEFAULT_TIMEOUT_S, AgentReply, AgentTurns
 from catalogue import register_live_options
-from live_frames import FrameAssembler
+from live_frames import RECENT_FRAMES_KEPT, FrameAssembler, select_request_frames
 from providers.base import ProviderError, ProviderField, ProviderInfo, safe_error_text, ws_connect
 
 logger = logging.getLogger(__name__)
@@ -244,6 +245,9 @@ class LiveSession:
         self._lines: Deque[Tuple[str, str]] = collections.deque(maxlen=DIGEST_LINES)
         # Camera frames: pieces from the client, one forward in flight.
         self._frames = FrameAssembler()
+        # The last few frames (t_ms, jpeg) — what an ask_agent request
+        # carries (live_frames.select_request_frames).
+        self._recent_frames: Deque[Tuple[int, bytes]] = collections.deque(maxlen=RECENT_FRAMES_KEPT)
         self._frame_inflight = False
         self.frames_forwarded = 0
         self.frames_dropped = 0
@@ -389,8 +393,15 @@ class LiveSession:
         frame = self._frames.feed(msg)
         if frame is None:
             return
+        t_ms = self._clock_ms()
         if self.recorder is not None:
-            self.recorder.add_frame(frame.jpeg)   # every frame is kept
+            # Every frame is kept. What a request to the agent carries
+            # comes from these recorded copies: a frame the recorder had
+            # to drop is not offered either.
+            if self.recorder.add_frame(frame.jpeg, t_ms):
+                self._recent_frames.append((t_ms, frame.jpeg))
+        else:
+            self._recent_frames.append((t_ms, frame.jpeg))
         if self._ws is None or not self._ready or self._frame_inflight:
             # The model link is down or still busy with the previous
             # frame: drop this one (a newer one comes in a second).
@@ -401,6 +412,25 @@ class LiveSession:
         task = asyncio.ensure_future(self._forward_frame(frame.b64))
         self._tool_tasks.add(task)
         task.add_done_callback(self._tool_tasks.discard)
+
+    def _clock_ms(self) -> int:
+        """The call's clock: the recording's when there is one (so a frame's
+        time here is its frames/<t_ms>.jpg name), else monotonic."""
+        if self.recorder is not None:
+            return self.recorder.t_ms()
+        return int(time.monotonic() * 1000)
+
+    def request_attachments(self) -> list:
+        """The camera frames an ask_agent request carries, as ordinary
+        image attachments (the shape the web client sends for a picked
+        image: proxy /api/parley/messages → the agent's usual path)."""
+        out = []
+        for t_ms, jpeg in select_request_frames(list(self._recent_frames), self._clock_ms()):
+            out.append({
+                "type": "image", "mimeType": "image/jpeg", "fileName": f"camera-{t_ms}.jpg",
+                "content": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"),
+            })
+        return out
 
     async def _forward_frame(self, b64: str) -> None:
         try:
@@ -722,7 +752,10 @@ class LiveSession:
         self.peer.touch()
         started = time.monotonic()
         try:
-            reply = await self.agent.ask(with_digest(request, list(self._lines)), self.config.agent_timeout_s)
+            reply = await self.agent.ask(
+                with_digest(request, list(self._lines)), self.config.agent_timeout_s,
+                attachments=self.request_attachments(),
+            )
         except asyncio.CancelledError:
             raise
         except Exception as e:

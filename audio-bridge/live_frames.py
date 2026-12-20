@@ -51,6 +51,7 @@ class FrameAssembler:
     abandoned: int = 0
     rejected: int = 0
     last_id: int = -1
+    newest: int = -1                     # highest id seen
 
     def feed(self, msg: Dict[str, object]) -> Optional[Frame]:
         """One data-channel message; the finished frame when this piece
@@ -66,8 +67,9 @@ class FrameAssembler:
         if not isinstance(data, str) or not (0 < parts <= MAX_PARTS) or not (0 <= part < parts):
             self.rejected += 1
             return None
-        if fid <= self.last_id and fid != self.current_id:
+        if fid < self.newest or (fid <= self.last_id and fid != self.current_id):
             return None                          # an old frame's straggler
+        self.newest = fid
         if self.current_id != fid:
             if self.current_id is not None and self.parts:
                 self.abandoned += 1
@@ -102,6 +104,32 @@ class FrameAssembler:
         self.current_id, self.parts, self.expected, self.size = None, {}, 0, 0
 
 
+# ── Frames that ride an ask_agent request ─────────────────────────────
+#
+# When the speech model hands a request to the agent, the agent should see
+# what the camera saw when it was asked — not a raw video feed (the agent's
+# context gets no frames otherwise). The rule, in ONE place:
+#
+#   the newest frame, plus the most recent earlier ones, all taken within
+#   REQUEST_FRAME_WINDOW_MS before the request — at most REQUEST_FRAMES_MAX.
+#
+# A camera that was turned off a minute ago contributes nothing (its newest
+# frame is older than the window). Frames go oldest first, so the agent
+# reads them in the order they happened.
+REQUEST_FRAMES_MAX = 3
+REQUEST_FRAME_WINDOW_MS = 10_000
+RECENT_FRAMES_KEPT = 12
+
+
+def select_request_frames(frames, now_ms: int, *, window_ms: int = REQUEST_FRAME_WINDOW_MS,
+                          max_frames: int = REQUEST_FRAMES_MAX) -> list:
+    """``frames``: ``(t_ms, jpeg)`` pairs in any order. Returns at most
+    ``max_frames`` of them, oldest first, all within ``window_ms`` before
+    ``now_ms`` (a frame stamped after ``now_ms`` counts as now)."""
+    recent = sorted((f for f in frames if now_ms - f[0] <= window_ms), key=lambda f: f[0])
+    return recent[-max_frames:] if max_frames > 0 else []
+
+
 def split_frame(fid: int, jpeg: bytes, piece: int = 16000) -> list:
     """The client's side, for tests and the probe: one frame → messages."""
     b64 = base64.b64encode(jpeg).decode("ascii")
@@ -109,4 +137,7 @@ def split_frame(fid: int, jpeg: bytes, piece: int = 16000) -> list:
     return [{"type": MESSAGE_TYPE, "id": fid, "part": i, "parts": len(chunks), "data": c} for i, c in enumerate(chunks)]
 
 
-__all__ = ["Frame", "FrameAssembler", "MESSAGE_TYPE", "split_frame"]
+__all__ = [
+    "Frame", "FrameAssembler", "MESSAGE_TYPE", "REQUEST_FRAMES_MAX", "REQUEST_FRAME_WINDOW_MS",
+    "RECENT_FRAMES_KEPT", "select_request_frames", "split_frame",
+]
