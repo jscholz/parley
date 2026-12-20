@@ -146,6 +146,31 @@ export async function appendLiveRows(chatId: string, rows: LiveRowInput[]): Prom
   return stored;
 }
 
+/** A JSON request body, collected as bytes and decoded ONCE (live #9: a
+ *  per-chunk string join split multi-byte UTF-8 at chunk edges). Over
+ *  `maxBytes` the rest is drained, not torn down, so the 413 reaches the
+ *  client. Resolves `{status}` on failure. */
+export function readJsonBody(req: IncomingMessage, maxBytes = 2_000_000): Promise<{ body: any } | { status: number; error: string }> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    let over = false;
+    req.on('data', (c: Buffer | string) => {
+      if (over) return;
+      const b = typeof c === 'string' ? Buffer.from(c) : c;
+      n += b.length;
+      if (n > maxBytes) { over = true; chunks.length = 0; return; }
+      chunks.push(b);
+    });
+    req.on('end', () => {
+      if (over) return resolve({ status: 413, error: 'body too large' });
+      const text = Buffer.concat(chunks).toString('utf8');
+      try { resolve({ body: text ? JSON.parse(text) : {} }); } catch { resolve({ status: 400, error: 'invalid json' }); }
+    });
+    req.on('error', () => resolve({ status: 400, error: 'request failed' }));
+  });
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(body));
@@ -156,14 +181,9 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
  *  that is not the bundled audio bridge (the bridge's lines reach it
  *  through the call's capture, POST /captures/{id}/lines). */
 export async function handleLiveRowsPost(req: IncomingMessage, res: ServerResponse, chatId: string): Promise<void> {
-  let raw = '';
-  for await (const c of req) {
-    raw += c;
-    if (raw.length > 2_000_000) return sendJson(res, 413, { error: 'body too large' });
-  }
-  let body: any;
-  try { body = raw ? JSON.parse(raw) : {}; } catch { return sendJson(res, 400, { error: 'invalid json' }); }
-  const rows = cleanRows(body?.rows);
+  const read = await readJsonBody(req);
+  if ('status' in read) return sendJson(res, read.status, { error: read.error });
+  const rows = cleanRows(read.body?.rows);
   if (!rows.length) return sendJson(res, 400, { error: 'rows required: [{item_id, role: user|assistant, text, at (ms)}]' });
   const stored = await appendLiveRows(chatId, rows);
   if (stored === null) return sendJson(res, 501, { error: 'the agent keeps no live-call rows (optional route /v1/live-rows)' });

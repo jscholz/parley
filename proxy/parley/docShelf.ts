@@ -158,6 +158,9 @@ export function mergeShelf(
   current: ShelfState,
   incoming: { base_version?: number; by?: string; order?: string[]; docs?: Record<string, any> | ShelfDoc[] },
   now = Date.now(),
+  /** Captures that never go to Recently closed (live calls): left out
+   *  BEFORE the list is capped, so they cannot push real documents off. */
+  hiddenCaptures: ReadonlySet<string> = new Set(),
 ): ShelfState {
   const by = typeof incoming.by === 'string' ? incoming.by.slice(0, 64) : '';
   const list: ShelfDoc[] = (Array.isArray(incoming.docs) ? incoming.docs : Object.values(incoming.docs || {}))
@@ -206,6 +209,7 @@ export function mergeShelf(
   const closed: ClosedDoc[] = [];
   for (const c of [...dropped, ...prevClosed]) {
     if (docs[c.id] || seen.has(c.id)) continue;
+    if (c.captureId && hiddenCaptures.has(c.captureId)) continue;
     seen.add(c.id);
     closed.push(c);
     if (closed.length >= MAX_CLOSED_DOCS) break;
@@ -239,7 +243,8 @@ function serialized<T>(fn: () => Promise<T>): Promise<T> {
 export async function updateShelf(incoming: Parameters<typeof mergeShelf>[1]): Promise<ShelfState> {
   return serialized(async () => {
     const current = await readShelf();
-    const next = mergeShelf(current, incoming);
+    const hidden = await hiddenCaptureIds().catch(() => new Set<string>());
+    const next = mergeShelf(current, incoming, Date.now(), hidden);
     await writeShelf(next);
     try {
       pushEnvelope({ type: 'doc_shelf_changed', chat_id: SHELF_CHAT_ID, version: next.version, by: next.by } as any);
@@ -357,7 +362,9 @@ export async function handleShelfPut(req: IncomingMessage, res: ServerResponse):
   try { body = await readJson(req); } catch (e) { return sendJson(res, 400, { error: 'bad_body', detail: String((e as Error)?.message || e) }); }
   if (!body || typeof body !== 'object') return sendJson(res, 400, { error: 'bad_body' });
   const next = await updateShelf(body);
-  sendJson(res, 200, next);
+  // The same view GET gives: the browser adopts this answer as the shelf,
+  // closed list included (duplex #8).
+  sendJson(res, 200, { ...next, closed: await withoutHiddenCaptures(next.closed) });
 }
 
 export async function handleDocGet(_req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {

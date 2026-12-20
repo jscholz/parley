@@ -372,3 +372,147 @@ test('the shelf and artifact search drop a live call known only by its capture i
   const plain = [{ id: 'x', title: 'x' }];
   assert.equal(await withoutHiddenCaptures(plain), plain);
 });
+
+// ── review fixes, 2026-12-20 ("live #N" recording review, "duplex #N") ──
+
+import { Readable } from 'node:stream';
+import { handleCaptureFrame, parseFrameTime, validFrameTime, MAX_FRAME_T_MS } from '../capture.ts';
+import { handleCaptureLines } from '../captureLive.ts';
+import { readJsonBody, handleLiveRowsPost } from '../liveRows.ts';
+import { handleShelfPut, setDocShelfRootForTests, readShelf } from '../docShelf.ts';
+import { searchArtifacts, __setArtifactIndexForTests } from '../artifactSearch.ts';
+
+/** A request whose body arrives in the given chunks (Buffers split anywhere). */
+function req(url: string, chunks: Buffer[]): any {
+  const r: any = Readable.from(chunks);
+  r.url = url;
+  r.method = 'POST';
+  r.headers = {};
+  return r;
+}
+function res(): { r: any; done: Promise<{ status: number; body: any }> } {
+  let resolve!: (v: { status: number; body: any }) => void;
+  const done = new Promise<{ status: number; body: any }>((ok) => { resolve = ok; });
+  let status = 0;
+  const r: any = {
+    writeHead: (s: number) => { status = s; return r; },
+    setHeader: () => r,
+    end: (b?: string) => { resolve({ status, body: b ? JSON.parse(b) : null }); },
+  };
+  return { r, done };
+}
+
+test('live #3: frame time is validated; no unbounded slot search; a missing t_ms is a 400, not 0', async () => {
+  assert.ok(Number.isNaN(parseFrameTime(null)));
+  assert.ok(Number.isNaN(parseFrameTime('')));
+  assert.ok(Number.isNaN(parseFrameTime('  ')));
+  assert.ok(Number.isNaN(parseFrameTime('1e21')));
+  assert.ok(Number.isNaN(parseFrameTime('-5')));
+  assert.equal(parseFrameTime('1200'), 1200);
+  assert.ok(validFrameTime(0) && validFrameTime(MAX_FRAME_T_MS));
+  assert.ok(!validFrameTime(2 ** 53) && !validFrameTime(1e21) && !validFrameTime(-1) && !validFrameTime(NaN));
+  const call = await liveCall();
+  const other = Buffer.concat([JPEG, Buffer.from([1])]);
+  // The values that used to spin forever under the capture lock answer at once.
+  await assert.rejects(putFrame(call.id, 2 ** 53, JPEG), (e: unknown) => (e as CaptureError).status === 400);
+  await assert.rejects(putFrame(call.id, 1e21, other), (e: unknown) => (e as CaptureError).status === 400);
+  for (const url of [`/api/parley/captures/${call.id}/frames`, `/api/parley/captures/${call.id}/frames?t_ms=`]) {
+    const { r, done } = res();
+    await handleCaptureFrame(req(url, [JPEG]), r, call.id);
+    assert.equal((await done).status, 400, url);
+  }
+  assert.deepEqual(await listFrames(call.id), []);           // nothing landed at 0.jpg
+  const { r, done } = res();
+  await handleCaptureFrame(req(`/api/parley/captures/${call.id}/frames?t_ms=1500`, [JPEG]), r, call.id);
+  assert.deepEqual((await done), { status: 200, body: { ok: true, t_ms: 1500, duplicate: false } });
+  // The lock is free: the call stops normally.
+  await stopCapture(call.id);
+  await until(async () => (await getCapture(call.id)).status === 'complete');
+});
+
+test('live #9: line bodies are decoded once, so UTF-8 split across chunks survives', async () => {
+  const call = await liveCall();
+  const text = 'Café — 東京で会いましょう 👋';
+  const raw = Buffer.from(JSON.stringify({ lines: [{ item_id: 'u1', role: 'user', text, t_ms: 5 }] }), 'utf8');
+  // Split inside the multi-byte characters, one byte at a time around them.
+  const cut = raw.indexOf(Buffer.from('東', 'utf8')) + 1;
+  const { r, done } = res();
+  await handleCaptureLines(req('/x', [raw.subarray(0, cut), raw.subarray(cut, cut + 1), raw.subarray(cut + 1)]), r, call.id);
+  assert.equal((await done).status, 200);
+  assert.equal((await readLines(call.id))[0].text, text);
+  // Over the limit: a 413 that reaches the client.
+  const big = await readJsonBody(req('/x', [Buffer.alloc(3000, 0x20)]), 1000);
+  assert.deepEqual(big, { status: 413, error: 'body too large' });
+  const ok = await readJsonBody(req('/x', [Buffer.from('{"a":'), Buffer.from('"é"}')]));
+  assert.deepEqual(ok, { body: { a: 'é' } });
+  // The proxy's own live-rows route reads the same way.
+  __setLiveRowsCallerForTests(async (_path: string, body: any) => ({ status: 200, body: { rows: body.rows.map((x: any) => ({ item_id: x.item_id, parley_id: 'p1', created: true, created_at: 1 })) } }), () => {});
+  const rowsBody = Buffer.from(JSON.stringify({ rows: [{ item_id: 'i', role: 'user', text: '東京', at: 1797000000000 }] }), 'utf8');
+  const at = rowsBody.indexOf(Buffer.from('東', 'utf8')) + 2;
+  const out = res();
+  await handleLiveRowsPost(req('/x', [rowsBody.subarray(0, at), rowsBody.subarray(at)]), out.r, 'parley:chat-1');
+  const answer = await out.done;
+  __setLiveRowsCallerForTests(null);
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+});
+
+test('live #10: a finished or failed call takes no more lines (frozen like frames)', async () => {
+  const call = await liveCall();
+  await appendLines(call.id, [{ item_id: 'u1', role: 'user', text: 'In time', t_ms: 1 }]);
+  await stopCapture(call.id);
+  await until(async () => (await getCapture(call.id)).status === 'complete');
+  await assert.rejects(appendLines(call.id, [{ item_id: 'u2', role: 'user', text: 'Late', t_ms: 2 }]),
+    (e: unknown) => (e as CaptureError).status === 409);
+  assert.deepEqual((await readLines(call.id)).map((l) => l.text), ['In time']);
+  const before = rowCalls.length;
+  const failed = await liveCall();
+  const mf = path.join(dir, failed.id, 'manifest.json');
+  const m = JSON.parse(await fs.readFile(mf, 'utf8'));
+  m.status = 'failed';
+  await fs.writeFile(mf, JSON.stringify(m));
+  await assert.rejects(appendLines(failed.id, [{ item_id: 'u', role: 'user', text: 'x', t_ms: 0 }]), /frozen/);
+  assert.equal(rowCalls.length, before, 'no chat rows for a refused line');
+});
+
+test('duplex #8: the shelf PUT answers without live calls, and they never take a Recently closed slot', async () => {
+  const shelfDir = await fs.mkdtemp(path.join(os.tmpdir(), 'parley-shelf-live-'));
+  setDocShelfRootForTests(() => shelfDir);
+  try {
+    const call = await liveCall();
+    __resetLiveCallIdsCacheForTests();
+    const put = async (body: any) => {
+      const { r, done } = res();
+      await handleShelfPut(req('/api/parley/docs/shelf', [Buffer.from(JSON.stringify(body))]), r);
+      return (await done).body;
+    };
+    const docs = [
+      { id: 'live1', title: 'Live call', format: 'markdown', updatedAt: 1, source: 'capture', captureId: call.id },
+      ...Array.from({ length: 10 }, (_, i) => ({ id: `d${i}`, title: `Doc ${i}`, format: 'markdown', updatedAt: 1 })),
+    ];
+    const v1 = await put({ base_version: 0, by: 'a', order: docs.map((d) => d.id), docs });
+    assert.equal(v1.version, 1);
+    // Close everything: ten documents and the call.
+    const v2 = await put({ base_version: 1, by: 'a', order: [], docs: [] });
+    assert.deepEqual(v2.closed.map((c: any) => c.id).sort(), docs.slice(1).map((d) => d.id).sort());
+    assert.ok(!(await readShelf()).closed.some((c) => c.captureId === call.id), 'not stored either');
+  } finally {
+    await fs.rm(shelfDir, { recursive: true, force: true });
+  }
+});
+
+test('duplex #11: live-call transcripts are left out before ranking, so documents still fill the page', async () => {
+  const call = await liveCall();
+  __resetLiveCallIdsCacheForTests();
+  const docs = [
+    ...Array.from({ length: 12 }, (_, i) => ({ id: `c${i}`, title: `Budget call ${i}`, content: 'budget budget', format: 'markdown',
+      source: 'capture', capture_id: call.id, displayed_at: 100 + i })),
+    { id: 'doc1', title: 'Notes', content: 'the budget for next year', format: 'markdown', displayed_at: 1 },
+  ];
+  __setArtifactIndexForTests(docs as any);
+  try {
+    const hits = await searchArtifacts('budget', 8);
+    assert.deepEqual(hits.map((h) => h.id), ['doc1']);
+  } finally {
+    __setArtifactIndexForTests(null);
+  }
+});

@@ -1068,18 +1068,39 @@ export function putFrame(id: string, tMs: number, body: Buffer): Promise<{ t_ms:
   return withCaptureLock(id, () => putFrameLocked(id, tMs, body));
 }
 
+/** A frame's time: a whole, non-negative number of milliseconds no later
+ *  than MAX_FRAME_T_MS (~31 years: far past any call, and every value
+ *  prints as plain digits, so frames/<t>.jpg can be listed back). */
+export const MAX_FRAME_T_MS = 1e12;
+const MAX_FRAME_SLOT_PROBES = 1000;
+export function validFrameTime(tMs: number): boolean {
+  return Number.isFinite(tMs) && tMs >= 0 && tMs <= MAX_FRAME_T_MS;
+}
+
+/** The `t_ms` query value of a frame upload, or NaN when it is missing,
+ *  blank or not a plain number (Number('') would be 0). */
+export function parseFrameTime(raw: string | null): number {
+  if (raw == null || !/^\d+(\.\d+)?$/.test(raw.trim())) return NaN;
+  return Number(raw.trim());
+}
+
 async function putFrameLocked(id: string, tMs: number, body: Buffer): Promise<{ t_ms: number; duplicate: boolean }> {
   const m = await readManifest(id);
   assertLiveCall(m, 'frames');
   if (m.status !== 'recording' && m.status !== 'transcribing' && m.status !== 'pending') {
     throw new CaptureError(409, `capture ${id} is ${m.status}; frames are frozen`);
   }
-  if (!Number.isFinite(tMs) || tMs < 0) throw new CaptureError(400, `invalid t_ms: ${tMs}`);
+  if (!validFrameTime(tMs)) throw new CaptureError(400, `invalid t_ms: ${tMs}`);
   if (body.length < 4 || body[0] !== 0xff || body[1] !== 0xd8) throw new CaptureError(400, 'a frame must be a JPEG');
   const dir = framesDir(id);
   await fs.mkdir(dir, { recursive: true });
+  // Two different frames for the same millisecond: the later one moves up
+  // a millisecond at a time — a bounded number of times (live #3: an
+  // unbounded loop at t ≥ 2^53, where t + 1 === t, held the capture lock
+  // forever).
   let t = Math.floor(tMs);
-  for (;;) {
+  for (let attempt = 0; ; attempt++) {
+    if (attempt >= MAX_FRAME_SLOT_PROBES) throw new CaptureError(409, `no free frame slot near t_ms ${Math.floor(tMs)}`);
     const file = path.join(dir, `${t}.jpg`);
     let existing: Buffer | null = null;
     try { existing = await fs.readFile(file); } catch { /* free */ }
@@ -2235,7 +2256,9 @@ export async function handleCaptureFrame(
   try {
     const q = new URL(req.url || '', 'http://x').searchParams;
     const body = await readBody(req, MAX_FRAME_BYTES);
-    const r = await putFrame(id, Number(q.get('t_ms')), body);
+    const tMs = parseFrameTime(q.get('t_ms'));
+    if (!validFrameTime(tMs)) throw new CaptureError(400, 't_ms is required: whole milliseconds since the call began');
+    const r = await putFrame(id, tMs, body);
     sendJson(res, 200, { ok: true, ...r });
   } catch (err) { sendError(res, err); }
 }

@@ -68,7 +68,8 @@ def _clean(raw: Any) -> Optional[Dict[str, Any]]:
         "text": text.strip()[:MAX_TEXT],
         "at": float(at) / 1000.0,
         "capture_id": cap if isinstance(cap, str) and cap else None,
-        "interrupted": raw.get("interrupted") is True,
+        # ``interrupted`` is accepted and not kept: a chat row has no place
+        # for it; the call's transcript.md marks it (ABSTRACT_AGENT_PROTOCOL.md).
     }
 
 

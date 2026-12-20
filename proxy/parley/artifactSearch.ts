@@ -204,12 +204,20 @@ async function pruneMissing(hits: ArtifactHit[]): Promise<ArtifactHit[]> {
   return out;
 }
 
+async function withoutEntriesOfHiddenCaptures(list: Entry[]): Promise<Entry[]> {
+  const keep = new Set(await withoutHiddenCaptures(list.map((e) => e.doc)));
+  return list.filter((e) => keep.has(e.doc));
+}
+
 export async function searchArtifacts(q: string, limit = 8): Promise<ArtifactHit[]> {
   const terms = parseTerms(q);
   if (!terms.length) return [];
   const idx = await ensureLoaded();
+  // A live call's transcript is not a document to find (docShelf.ts
+  // withoutHiddenCaptures) — left out BEFORE ranking, so a dozen calls
+  // that match better cannot fill the page and hide the documents (duplex #11).
+  const eligible = await withoutEntriesOfHiddenCaptures([...idx.values()]);
   // Over-fetch a little so pruning rarely leaves the page short.
-  const ranked = rankArtifacts(idx.values(), terms, limit + 4);
-  // A live call's transcript is not a document to find (docShelf.ts withoutHiddenCaptures).
-  return (await withoutHiddenCaptures(await pruneMissing(ranked))).slice(0, limit);
+  const ranked = rankArtifacts(eligible, terms, limit + 4);
+  return (await pruneMissing(ranked)).slice(0, limit);
 }

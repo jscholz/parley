@@ -1103,6 +1103,11 @@ POST /v1/live-rows
 - The proxy announces newly created rows on the stream as one
   `live_rows` envelope (`{chat_id, rows: [{parley_id, item_id, role,
   content, created_at, origin, kind, capture_id?, interrupted?}]}`).
+- **`interrupted` is informational and need not be kept.** An agent may
+  ignore it (the hermes plugin does: a chat row has no place for it), and
+  the web client does not show it on the row. Where it IS kept is the
+  call's own `transcript.md`, which marks a reply the user cut short
+  `_(cut off)_` — that file is the call's record.
 
 `404` → a live call keeps no rows in the chat; its transcript, audio and
 frames are still in the call's capture folder. The hermes plugin
