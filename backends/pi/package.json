@@ -1,0 +1,9 @@
+{
+  "name": "parley-backend-pi",
+  "private": true,
+  "type": "module",
+  "description": "Parley agent-contract adapter for the Pi coding agent",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0"
+  }
+}
