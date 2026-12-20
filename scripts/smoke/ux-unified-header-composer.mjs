@@ -149,7 +149,7 @@ export default async function run({ page, log, mock }) {
     .filter((b) => b.getBoundingClientRect().height > 0).map((b) => b.textContent.trim()));
   log(`+ menu: ${JSON.stringify(plus)}`);
   assert(plus.includes('Photos & files') && plus.includes('Record a meeting'), `C: + menu items (got ${JSON.stringify(plus)})`);
-  assert(plus.includes('Camera') === mobile, `C: Camera is offered on touch only (mobile=${mobile}, items=${JSON.stringify(plus)})`);
+  assert(plus.includes('Camera'), `C: Camera is offered on desktop (photo dialog) and touch (OS camera) (mobile=${mobile}, items=${JSON.stringify(plus)})`);
   await page.keyboard.press('Escape');
   await pollUntil(page, () => document.getElementById('plus-menu')?.hidden, undefined, { timeout: 3_000, label: 'C: Esc should close the + menu' });
 
