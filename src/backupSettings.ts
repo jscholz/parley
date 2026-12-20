@@ -15,10 +15,11 @@
  * Hidden entirely when the server has no backup tool (404): only the box has one.
  * Strip-only TS: no enums, parameter properties or namespaces.
  */
-import { apiUrl } from './apiBase.ts';
+import { apiHost, apiUrl } from './apiBase.ts';
 import { confirmDialog } from './confirmDialog.ts';
 import { toast } from './toast.ts';
 import { backupScheduleText } from './setupModel.ts';
+import { downloadRecoveryKey } from './recoveryKeyFile.ts';
 
 export interface KindField { id: string; label: string; placeholder?: string; secret?: boolean; required?: boolean }
 export interface DestinationKind {
@@ -141,7 +142,7 @@ export async function markKeySaved(): Promise<void> {
   await getJson('/api/parley/backup/recovery-key/saved', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
 }
 
-/** The key in large type, a Copy button and the "I saved it" confirmation.
+/** The key in large type, Copy and Download buttons and the "I saved it" confirmation.
  *  Shared by Settings and the setup wizard's recovery-key step. */
 export function keyPanel(key: string, opts: { acknowledged: boolean; onSaved: () => Promise<void> | void; onHide?: () => void; confirmLabel?: string }): HTMLElement {
   const box = el('div', 'backup-key');
@@ -157,6 +158,12 @@ export function keyPanel(key: string, opts: { acknowledged: boolean; onSaved: ()
   const row = el('div', 'backup-actions');
   row.appendChild(btn('Copy', 'copy-key', () => {
     void navigator.clipboard?.writeText(key).then(() => toast('Recovery key copied'), () => toast('Copy failed — select the key and copy it', 'err'));
+  }));
+  // A text file with the key, what it is for and the restore command, made
+  // here from the key already on screen (no route serves the key as a file).
+  row.appendChild(btn('Download', 'download-key', () => {
+    try { downloadRecoveryKey(key, apiHost()); toast('Recovery key file saved — keep it away from the backups'); }
+    catch { toast('Download failed — copy the key instead', 'err'); }
   }));
   box.appendChild(row);
   box.appendChild(el('p', 'hint', 'Keep it somewhere outside this box: a password manager, or printed and filed. '

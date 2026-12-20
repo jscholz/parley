@@ -7,7 +7,7 @@
 //   4  a server without backups (every other wizard smoke) has no such step
 import { waitForReady, assert } from './lib.mjs';
 import { CARD, wizardOpen, onStep, cardText } from './setup-wizard-lib.mjs';
-import { backupState } from './settings-storage-backups.mjs';
+import { backupState, assertKeyDownload } from './settings-storage-backups.mjs';
 
 export const NAME = 'setup-wizard-recovery-key';
 export const DESCRIPTION = 'Setup wizard: the box recovery key step — explicit reveal, "I saved it" gates Continue, summary line';
@@ -52,6 +52,7 @@ export default async function run({ page, log }) {
   assert(/Step 4 of 4/.test(text) && /Your recovery key/.test(text) && /cannot be restored/.test(text), `the step explains itself: ${text.slice(0, 240)}`);
   assert(await page.$eval(`${CARD} [data-role="recovery-key"]`, (e) => e.textContent) === KEY, 'the key is shown');
   assert(s.reveals.length === 1 && s.reveals[0] === 'show-recovery-key', `one explicit reveal: ${JSON.stringify(s.reveals)}`);
+  await assertKeyDownload(page, CARD, KEY, s.reveals);
   assert(await page.$eval(`${CARD} [data-role="key-saved"]`, (b) => b.disabled), 'Continue waits for "I saved it"');
   log('key step: explicit reveal, Continue gated ✓');
 

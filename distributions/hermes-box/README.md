@@ -377,7 +377,10 @@ You can also ask your agent to copy backups somewhere; nothing depends on it.
 wizard shows it once, with an "I saved it" confirmation; afterwards Settings ›
 Storage › Show recovery key (asks first; `POST /api/parley/backup/recovery-key`
 with the header `x-parley-intent: show-recovery-key` is the only route that
-returns it). **Without it no backup can be restored.** It and the S3
+returns it). Next to Copy, Download saves
+`parley-recovery-key-<box>-<date>.txt` (the key, what it is for, the restore
+command below), made in the page from the key already shown: no route serves
+the key as a file. **Without it no backup can be restored.** It and the S3
 credentials (`destinations.json`, mode 600) live in the volume, so a restore
 brings them back; they never appear in logs, status responses or file names.
 

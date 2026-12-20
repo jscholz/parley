@@ -114,6 +114,8 @@ export default async function run({ page, log }) {
   await page.waitForFunction((b) => document.querySelector(`${b} [data-role="recovery-key"]`)?.textContent, B, { timeout: 5_000, polling: 100 });
   assert(await page.$eval(`${B} [data-role="recovery-key"]`, (e) => e.textContent) === KEY, 'the key is shown');
   assert(s.reveals.length === 1 && s.reveals[0] === 'show-recovery-key', `reveal carried the explicit header: ${JSON.stringify(s.reveals)}`);
+  await assertKeyDownload(page, B, KEY, s.reveals);
+  log('Download saves the key as a text file ✓');
   assert(await page.$eval(`${B} [data-role="key-saved"]`, (b) => b.disabled), 'Done waits for "I saved it"');
   await page.check(`${B} [data-role="key-saved-check"]`);
   await page.click(`${B} [data-role="key-saved"]`);
@@ -191,3 +193,20 @@ export default async function run({ page, log }) {
 
 /** Scenario 6 lives in every other Storage smoke: the isolated server has no backup tool, so its
  *  /api/parley/backup answers 404 and #backup-host stays hidden (asserted in settings-storage). */
+
+/** Download next to Copy: a text file made in the page from the key already
+ *  shown (no second reveal), named parley-recovery-key-<box>-<date>.txt. */
+export async function assertKeyDownload(page, scope, key, reveals) {
+  const before = reveals.length;
+  const [dl] = await Promise.all([
+    page.waitForEvent('download', { timeout: 8_000 }),
+    page.click(`${scope} [data-role="recovery-key-panel"] [data-role="download-key"]`),
+  ]);
+  const name = dl.suggestedFilename();
+  assert(/^parley-recovery-key-[a-z0-9-]+-\d{4}-\d{2}-\d{2}\.txt$/.test(name), `file name: ${name}`);
+  assert(/^blob:/.test(dl.url()) && !dl.url().includes(key), `served from a blob, the key not in the URL: ${dl.url()}`);
+  const path = await dl.path();
+  const text = (await import('node:fs')).readFileSync(path, 'utf8');
+  assert(text.includes(key) && /parley-box-restore/.test(text) && /backup can be restored/.test(text), `file text: ${text.slice(0, 200)}`);
+  assert(reveals.length === before, 'the download asked the server for nothing more');
+}
