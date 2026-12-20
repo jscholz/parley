@@ -96,9 +96,9 @@ const SLOTS: SlotDef[] = [
   },
   {
     id: 'speech', title: 'Voice', optional: true, primary: 'Save', stays: true,
-    lead: 'Optional. Pick a service for each kind of voice: turning your speech into text, and reading replies aloud. You can change this later in Settings.',
+    lead: 'Optional. Add as many as you like: speech to text, reading replies aloud, live voice. Switch between them later from the call button or in Settings.',
     manageTitle: 'Voice services',
-    manageLead: 'The services Parley uses to turn your speech into text and to read replies aloud.',
+    manageLead: 'Add as many as you like: speech to text, reading replies aloud, live voice. Switch between them from the call button or in Settings.',
     state: () => null,
     groups: (s) => speechGroups(s.speech),
     connected: (s) => speechConnected(s.speech),
