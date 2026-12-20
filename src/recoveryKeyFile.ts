@@ -31,7 +31,7 @@ export function recoveryKeyFileName(host: string | null | undefined, now: Date =
 }
 
 /** What the file says: the key, what it is for, how to restore with it
- *  (distributions/hermes-box/README.md "Restore"). */
+ *  (the box README, "Restore"). */
 export function recoveryKeyFileText(key: string, host: string | null | undefined, now: Date = new Date()): string {
   const box = boxLabel(host);
   return [
@@ -57,13 +57,13 @@ export function recoveryKeyFileText(key: string, host: string | null | undefined
     'Into an empty volume, from a box that is not running (see the box',
     'README, "Restore"):',
     '',
-    '    docker compose -p <project> -f distributions/hermes-box/compose.yaml down -v',
-    '    docker compose -p <project> -f distributions/hermes-box/compose.yaml create',
+    '    docker compose -p <project> -f <compose file> down -v',
+    '    docker compose -p <project> -f <compose file> create',
     '    tar -xf parley-backup-YYYY-MM-DD.tar',
     '    docker run --rm -it -v <project>_parley-box-data:/opt/data \\',
     '      -v "$PWD/parley-backup-YYYY-MM-DD:/restore:ro" \\',
     '      --entrypoint /usr/local/bin/parley-box-restore <image> --from /restore/repo latest',
-    '    docker compose -p <project> -f distributions/hermes-box/compose.yaml up -d',
+    '    docker compose -p <project> -f <compose file> up -d',
     '',
     'The restore asks for the key above (any case; spaces or dashes are fine),',
     'or takes it from --key-file FILE or -e PARLEY_RECOVERY_KEY.',
