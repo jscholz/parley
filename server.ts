@@ -199,6 +199,19 @@ function isPrivatePath(rel: string): boolean {
   return false;
 }
 
+/** The web app's public files: an ALLOW-list on top of isPrivatePath (review
+ *  finding 9 — a deny-list misses whatever new file lands in the folder next,
+ *  e.g. docker/box2.env baked into the box image). Exactly these files, or
+ *  anything under these folders; everything else in the checkout is 404. */
+const PUBLIC_FILES = new Set(['index.html', 'manifest.json', 'sw.js', 'capture-probe.html']);
+const PUBLIC_DIRS = new Set(['build', 'assets', 'styles']);
+function isPublicPath(rel: string): boolean {
+  const parts = rel.split(/[\\/]+/).filter(Boolean);
+  if (!parts.length || parts.includes('..') || isPrivatePath(rel)) return false;
+  if (parts.length === 1) return PUBLIC_FILES.has(parts[0]);
+  return PUBLIC_DIRS.has(parts[0]);
+}
+
 async function serveStatic(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   let filePath = url.pathname;
@@ -215,7 +228,8 @@ async function serveStatic(req, res) {
     } catch { /* no hashed build present */ }
   }
   const full = path.join(__dirname, filePath);
-  if (!full.startsWith(__dirname) || isPrivatePath(path.relative(__dirname, full))) {
+  const rel = path.relative(__dirname, full);
+  if (rel.startsWith('..') || path.isAbsolute(rel) || !isPublicPath(rel)) {
     res.writeHead(404); res.end('not found'); return;
   }
   try {

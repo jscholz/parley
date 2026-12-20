@@ -444,7 +444,9 @@ latest --target out` — files in `out/opt/data`; databases in
 
 For rehearsals. Host networking means every port must differ; the compose
 project, container name and volume must too. Put the moved ports in a second
-env file next to compose.yaml, e.g. `box2.env`:
+env file next to compose.yaml, e.g. `box2.env` (git and the image build
+ignore every `*.env` file, and the web server serves only the app's public
+files, so keys in it never end up in a commit, an image or a browser):
 
 ```
 PARLEY_BOX_PORT=3101

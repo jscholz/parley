@@ -37,5 +37,7 @@ __pycache__/
 # A symlink is a file, not a directory: "node_modules/" does not match one (2026-12-14 outage).
 node_modules
 
-# Parley box secrets
+# Parley box secrets: box.env, box2.env (a second box), any other env file
 docker/box.env
+*.env
+**/*.env

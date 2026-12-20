@@ -10,4 +10,14 @@ audio-bridge/.venv
 **/__pycache__
 **/.pytest_cache
 docker/box.env
+# Any env file — box2.env for a second box (docker/README.md), a copy kept
+# beside compose.yaml — and any key: never part of the image (review finding 9).
+*.env
+**/*.env
+!docker/box.env.example
+.certs
+**/*.pem
+**/*.key
+**/*.p8
+**/*.p12
 *.tmp.mjs
