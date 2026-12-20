@@ -22,7 +22,7 @@ describe('describeSchedule', () => {
     for (const [raw, words] of cases) assert.equal(describeSchedule(raw), words, raw);
   });
 
-  it('reads hermes shorthand', () => {
+  it('reads the gateway shorthand', () => {
     assert.equal(describeSchedule('every 30m'), 'Every 30 minutes');
     assert.equal(describeSchedule('Every 1h'), 'Every hour');
     assert.equal(describeSchedule('every 2 d'), 'Every 2 days');

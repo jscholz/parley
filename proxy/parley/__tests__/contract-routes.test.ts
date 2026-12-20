@@ -1,6 +1,6 @@
 /**
  * The /v1 route catalogue (proxy/parley/contract/routes.ts) vs what the
- * hermes plugin actually registers (2026-10-26 audit §1.1): a family on
+ * backend plugin actually registers (2026-10-26 audit §1.1): a family on
  * one side without the other fails here instead of 502-ing on a phone.
  */
 import { test } from 'node:test';
@@ -25,7 +25,7 @@ function pluginRegisteredRoutes(): Set<string> {
   return out;
 }
 
-test('contract: every catalogued route is registered by the hermes plugin', () => {
+test('contract: every catalogued route is registered by the backend plugin', () => {
   const registered = pluginRegisteredRoutes();
   assert.ok(registered.size > 20, `found only ${registered.size} plugin routes — regex drift?`);
   const missing = [...catalogueRouteKeys()].filter((k) => !registered.has(k));

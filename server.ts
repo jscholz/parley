@@ -187,7 +187,7 @@ const MIME = {
  *  to anyone who could reach the proxy. Dot-segments anywhere, env/yaml/key
  *  files, and the server-only trees are refused. */
 const PRIVATE_TOP_DIRS = new Set([
-  'backends', 'proxy', 'scripts', 'docker', 'audio-bridge', 'mobile', 'desktop', 'test', 'tests',
+  'backends', 'proxy', 'scripts', 'docker', 'distributions', 'audio-bridge', 'mobile', 'desktop', 'test', 'tests',
 ]);
 function isPrivatePath(rel: string): boolean {
   const parts = rel.split(/[\\/]+/).filter(Boolean);
@@ -202,7 +202,7 @@ function isPrivatePath(rel: string): boolean {
 
 /** The web app's public files: an ALLOW-list on top of isPrivatePath (review
  *  finding 9 — a deny-list misses whatever new file lands in the folder next,
- *  e.g. docker/box2.env baked into the box image). Exactly these files, or
+ *  e.g. a second box env file baked into the box image). Exactly these files, or
  *  anything under these folders; everything else in the checkout is 404. */
 const PUBLIC_FILES = new Set(['index.html', 'manifest.json', 'sw.js', 'capture-probe.html']);
 const PUBLIC_DIRS = new Set(['build', 'assets', 'styles']);
@@ -1013,10 +1013,7 @@ async function handleConfig(_req, res) {
     agentLabel: cfgVal('PARLEY_AGENT_LABEL', 'app.agent_label', 'Agent'),
     // Any valid CSS color (hex, rgb(), hsl()). Empty = keep stylesheet default.
     themePrimary: cfgVal('PARLEY_THEME_PRIMARY', 'app.theme_primary', ''),
-    // Which BackendAdapter the client loads. Always 'hermes-gateway'
-    // post-refactor — the legacy openclaw / openai-compat / zeroclaw
-    // direct-PWA-to-LLM adapters were removed in step 7. Setting any
-    // other value loads hermes-gateway anyway.
+    // Preserve the legacy adapter identifier in /config.
     backend: cfgVal('PARLEY_BACKEND', 'backend.type', 'hermes-gateway'),
     // What the upstream says it implements (contract/capabilities.ts);
     // null until probed / for a legacy upstream — the PWA then probes
@@ -1042,9 +1039,7 @@ const HOME = os.homedir();
 // ─── Parley agent contract ────────────────────────────────────────────
 // The proxy talks to ANY upstream that speaks the abstract agent
 // contract (HTTP+SSE — see docs/ABSTRACT_AGENT_PROTOCOL.md).
-// backends/hermes/plugin is the typical upstream; the stub agent under
-// `agent/` is a hermes-free reference. With no token configured,
-// `/api/parley/*` endpoints return 503.
+// See backends/stub/ for a standalone reference implementation.
 const PARLEY_UPSTREAM_URL = cfgVal('PARLEY_PLATFORM_URL',
   ['backend.parley_platform.url'],
   'http://127.0.0.1:8645') as string;
@@ -1285,7 +1280,7 @@ const requestHandler: http.RequestListener = async (req, res) => {
     }));
     return;
   }
-  // WebRTC voice signaling proxy → /v1/rtc/* on hermes upstream.
+  // WebRTC voice signaling proxy → /v1/rtc/* on the gateway upstream.
   if (req.url && req.url.startsWith('/api/rtc')) return handleRtcProxy(req, res);
   // Parley agent-contract endpoints. Match before the static
   // fallback. The DELETE pattern's chat_id capture group is permissive
@@ -1432,7 +1427,7 @@ const requestHandler: http.RequestListener = async (req, res) => {
     // Agent-pushed media (proxy/parley/media.ts): any local agent
     // registers a produced file, embeds the returned url in its reply
     // as markdown, and the client renders a video/image card. Backend-
-    // agnostic by design — hermes, claude-code and openclaw agents all
+    // agnostic by design — claude-code and openclaw agents all
     // hit the same two routes.
     if (req.method === 'POST' && req.url === '/api/parley/media/register') {
       return parley.handleMediaRegister(req, res);
@@ -1445,7 +1440,7 @@ const requestHandler: http.RequestListener = async (req, res) => {
     // Agent-pushed ATTACHMENTS (proxy/parley/attachments.ts): the general-
     // file sibling of the media lane — any file type, download-only
     // (Content-Disposition: attachment, nosniff), rendered as a card with a
-    // Download button. The hermes plugin's send_document falls back to it
+    // Download button. The backend plugin's send_document falls back to it
     // when the media registry refuses a document (2026-10-08).
     if (req.method === 'POST' && req.url === '/api/parley/attachments/register') {
       return parley.handleAttachmentRegister(req, res);

@@ -1,4 +1,4 @@
-// Backups — Settings › Storage › Backups (the Parley box, docker/README.md "Backups").
+// Backups — Settings › Storage › Backups (see the box README under "Backups").
 //
 // The proxy is a thin door to the box's backup tool (PARLEY_BACKUP_CMD, the box
 // sets it to `python /opt/parley-box/backup/backup.py`). Every decision — what

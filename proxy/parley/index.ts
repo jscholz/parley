@@ -119,12 +119,12 @@ let upstream: UpstreamAgent | null = null;
 /** Wire env-derived config and construct the upstream singleton.
  *  Called once from server.ts at startup. The bearer token is OPTIONAL —
  *  the bundled stub agent and any upstream that doesn't require auth
- *  work without one. Hermes (and other auth-gated upstreams) will reject
+ *  work without one. The gateway (and other auth-gated upstreams) will reject
  *  unauthenticated calls and the user sees an upstream 401 in the UI. */
 export function init(opts: { token: string; url: string; backend?: string; claudeCode?: Record<string, unknown> }): void {
   // Backend switch (claude-code wiring, 2026-07-14). Selection:
   // PARLEY_BACKEND env wins, then the config `backend:` key, default
-  // 'http' (hermes/stub over /v1). The claude-code upstream is
+  // 'http' (the gateway/stub over /v1). The claude-code upstream is
   // in-process (no HTTP hop) — constructed lazily via dynamic import so
   // installs that never select it don't pay the SDK load.
   const backend = (readEnv('PARLEY_BACKEND') || opts.backend || 'http').trim().toLowerCase();

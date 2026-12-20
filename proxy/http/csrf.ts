@@ -14,7 +14,7 @@
 //      listed in PARLEY_TRUSTED_ORIGINS (comma-separated, for a front that
 //      rewrites Host). `Origin: null` (sandboxed frames, file://) is refused.
 //      Neither header = not a browser (the native app's URLSession, the audio
-//      bridge, the Hermes plugin, curl, node scripts): allowed — those clients
+//      bridge, the backend plugin, curl, node scripts): allowed — those clients
 //      cannot be driven by a foreign web page.
 //   2. Body type. A JSON body must say `Content-Type: application/json`. The
 //      three types a browser sends cross-origin WITHOUT a preflight — text/plain,

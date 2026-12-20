@@ -18,7 +18,7 @@
  * without a string match?"): a row matches on what the drawer SHOWS —
  * its display label (title, else first-message snippet, else raw id)
  * plus the source chip. ALL terms+globs must hit in that text. Hidden
- * fields (the snippet behind a title, rolled-up hermes session ids)
+ * fields (the snippet behind a title, rolled-up agent session ids)
  * never produce a text match. Pasted ids are served by a separate,
  * explicit id pass (`matchSession` → 'id') so the UI can label the
  * reason.
@@ -37,7 +37,7 @@ export type SessionRow = {
   title?: string | null;
   snippet?: string | null;
   source?: string | null;
-  /** Space-joined raw hermes session ids rolled up into this row.
+  /** Space-joined raw agent session ids rolled up into this row.
    *  Lets a pasted session id (e.g. 20260611_223425_98bd2b) match
    *  even though the row's own id is the parley:<uuid> chat id (source-prefixed, gateway-drawer form). */
   sessionIds?: string | null;
@@ -82,7 +82,7 @@ function globToRegex(glob: string): RegExp {
   return new RegExp(pattern, 'i');
 }
 
-/** The label the drawer renders for a row: user/hermes title, else the
+/** The label the drawer renders for a row: user or agent title, else the
  *  first-message snippet, else the raw id. Search matches THIS string so
  *  a hit is always visible in the row that claims it. */
 export function displayLabel(s: SessionRow): string {
@@ -91,7 +91,7 @@ export function displayLabel(s: SessionRow): string {
 
 /** Why a row matched: `'title'` = every term/glob hit the visible label
  *  (or source chip); `'id'` = the single query token is a fragment of the
- *  row's chat id or one of its rolled-up hermes session ids. */
+ *  row's chat id or one of its rolled-up agent session ids. */
 export type SessionMatch = 'title' | 'id';
 
 /** A lone `[A-Za-z0-9_]{4,}` token is the only shape we treat as a

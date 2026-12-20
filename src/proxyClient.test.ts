@@ -133,7 +133,7 @@ test('voice + attachment flags ride along with the address', async () => {
 
 test('deleteSession: a stray bare-id twin never becomes a server DELETE (the server would delete the real parley:<id> chat)', async () => {
   // 2026-12-18: a local row under a bare uuid sat next to the real chat in
-  // the sidebar; the hermes plugin reads `DELETE /sessions/<bare>` as
+  // the sidebar; the backend plugin reads `DELETE /sessions/<bare>` as
   // `parley:<bare>` and hard-deletes it (the 2026-05-03 data loss).
   const UUID = 'redacted-53aa-4819-b594-d21652c89397';
   __setServerChatIdsForTests([`parley:${UUID}`, 'parley:other', 'plain-backend-id']);

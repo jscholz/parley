@@ -2,8 +2,8 @@
  * User-upload lane — GET /api/parley/uploads/<user_message_id>/<idx>
  *
  * Serves the durable copy of a file the USER attached to a message
- * (written by the hermes plugin under `<dataHome>/uploads/<umsg>/<idx>-<name>`,
- * indexed in parley.db; see backends/hermes/plugin/parley_user_uploads.py).
+ * (written by the backend plugin under `<dataHome>/uploads/<umsg>/<idx>-<name>`,
+ * indexed in parley.db; see parley_user_uploads.py).
  * The transcript's user bubbles reference these URLs after any rebuild,
  * so thumbnails survive reloads and a Download works (2026-10-11).
  *

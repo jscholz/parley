@@ -55,7 +55,7 @@ function stopReconnectTickLoop(): void {
 }
 
 /** Resolve the (sessionId, chatId) pair to ship in the offer payload.
- *  hermes-gateway uses chat_ids; everything else uses the legacy
+ *  proxy client uses chat_ids; everything else uses the legacy
  *  conv_name/sessionId. The bridge picks the dispatch route based on
  *  which one is set — see audio-bridge/stt_bridge.py:_dispatch_to_agent. */
 function resolveCallSession(): { sessionId: string | null; chatId: string | null } {

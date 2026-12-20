@@ -5,7 +5,7 @@
 //   GET /api/parley/commands     → list of CommandDef
 //
 // Forwards to the upstream's /v1/commands contract (slash-command
-// registry surfaced by hermes_cli.commands.COMMAND_REGISTRY).
+// registry surfaced by COMMAND_REGISTRY).
 //
 // 404 from the upstream propagates as 404 to the PWA — agents that
 // don't implement the extension simply have the autocomplete popover

@@ -3,19 +3,17 @@
  * proxy's /api/parley/* HTTP+SSE surface (served by
  * proxy/parley/) into the BackendAdapter contract. Fully
  * agent-agnostic: the proxy translates /api/parley/* to the agent
- * contract (/v1/*) on its own. Filename was historically
- * `hermes-gateway.ts`; renamed during the post-refactor cleanup
- * after the proxy module rename to proxy/parley/.
+ * contract (/v1/*) on its own.
  *
  * Wire path:
  *   PWA → POST /api/parley/messages {chat_id, text}    (fire-and-forget)
- *           ↓ (proxy WS client)
- *   hermes platform adapter (in-process, ws://127.0.0.1:8645)
+ *           ↓ (proxy HTTP client)
+ *   upstream agent (POST /v1/responses)
  *           ↓
  *   gateway agent run, owns sessions per chat_id
  *           ↓
  *   adapter → reply_delta / reply_final / image / typing /
- *             session_changed / notification envelopes back over WS
+ *             session_changed / notification envelopes over SSE
  *           ↓
  *   proxy fans every envelope onto /api/parley/stream (one
  *   persistent SSE channel for the lifetime of the PWA tab).
@@ -25,7 +23,7 @@
  *   into the live UI, events for background views accumulate as
  *   system rows in those threads.
  *
- * Why a single persistent stream instead of per-POST SSE: hermes
+ * Why a single persistent stream instead of per-POST SSE: the gateway
  * platform adapters emit multiple `send()` calls per turn (bootstrap
  * nudges, the actual reply, possibly tool-result-as-text). The old
  * per-POST SSE closed on the first reply_final and dropped every
@@ -321,10 +319,10 @@ interface SessionsResponse {
     created_at?: string | number | null;
     /** Snippet of the first user message in the session, truncated to
      *  ~80 chars by the proxy. Drawer falls back to this when title
-     *  is empty (hermes hasn't generated one yet — model error or
+     *  is empty (the gateway hasn't generated one yet — model error or
      *  race). Replaced once a `session_changed` envelope arrives. */
     first_user_message?: string | null;
-    /** Space-joined raw hermes session ids (root + rotated children)
+    /** Space-joined raw agent session ids (root + rotated children)
      *  rolled up into this conversation. Fed into the session-filter
      *  haystack so pasting a raw session id finds its chat. */
     session_ids?: string;
@@ -899,7 +897,7 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
 
     case 'agent_question': {
       // Unified elicitation: the agent thread is BLOCKED on a user
-      // answer (hermes clarify; approvals carry the same shape via
+      // answer (a clarification; approvals carry the same shape via
       // notification kind for now). Not replay-gated here — the popup
       // itself skips questions whose expires_at already passed, so a
       // ring replay resurfaces a STILL-LIVE question (good: the tab
@@ -1054,7 +1052,7 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
     }
 
     case 'session_changed': {
-      // Compression rotated the gateway session, or hermes finished
+      // Compression rotated the gateway session, or the gateway finished
       // titling the chat after the first message. Update the local
       // IDB title and notify the shell so the drawer re-renders in
       // place. Without the callback, the new title only surfaces on
@@ -1563,14 +1561,14 @@ export const proxyClientAdapter = {
            : Math.floor(new Date(e.last_active_at).getTime() / 1000))
         : (localConv ? Math.floor(localConv.last_message_at / 1000) : 0);
       // Title fallback chain: server-side title wins (the eventual
-      // hermes-generated one), else local IDB title (cross-device
+      // agent-generated one), else local IDB title (cross-device
       // shadow), else fall through to the snippet (first user message
       // truncated to 80 chars). Only when both are empty AND there's
       // no snippet do we substitute "New chat" as a last-resort
       // placeholder. The local IDB defaults to "New chat" on hydrate
       // (conversations.ts:141) — treat that exact string as a
       // placeholder, not a real user-set title, so it doesn't shadow
-      // the snippet for chats hermes hasn't titled yet.
+      // the snippet for chats the gateway hasn't titled yet.
       const localTitle = localConv?.title === 'New chat' ? '' : (localConv?.title || '');
       // Server title wins (since v0.420 — server-side rename PATCH now
       // exists, so the server is the source of truth for cross-device
@@ -1589,7 +1587,7 @@ export const proxyClientAdapter = {
       //   - real title or snippet → use as-is
       //   - empty title + empty snippet + messageCount > 0
       //         → "(processing…)" — chat has real content but neither
-      //           hermes-generated title NOR first_user_message has
+      //           agent-generated title NOR first_user_message has
       //           landed yet. Surfaced 2026-05-03 ~07:58 when an SW
       //           reload mid agent tool-loop left a row with msgCount
       //           but no title/snippet for several minutes; "New chat"
@@ -2134,7 +2132,7 @@ export const proxyClientAdapter = {
   async deleteSession(id: string) {
     if (id.startsWith('__parley:hint:')) return;
     // A stray twin (see listSessions): a bare id the server does not list,
-    // whose `<source>:<id>` form it does. The hermes plugin reads a bare-id
+    // whose `<source>:<id>` form it does. The backend plugin reads a bare-id
     // DELETE as `parley:<id>`, so sending one would hard-delete the REAL
     // chat (the 2026-05-03 data loss). Local row only.
     if (strayTwinOf(id, lastServerChatIds)) {

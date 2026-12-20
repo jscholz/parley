@@ -1,7 +1,7 @@
 /**
  * @fileoverview `/cron` — a Parley-side slash command.
  *
- * hermes has a `/cron` command, but it is `cli_only` (TUI/desktop
+ * The gateway has a `/cron` command, but it is `cli_only` (TUI/desktop
  * terminal): the gateway never dispatches it, so exposing the catalog
  * entry would just send "/cron …" to the model as text. Parley owns the
  * cron surface (Settings › Tasks over `/v1/jobs`), so the command is

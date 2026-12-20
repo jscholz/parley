@@ -1,7 +1,7 @@
 /**
  * @fileoverview Recognise an in-app chat deep link inside rendered text.
  *
- * The agent (hermes' `/branch` reply via the Parley plugin, push payloads,
+ * The agent (a `/branch` reply via the Parley plugin, push payloads,
  * anything else that wants to point at a chat) writes links in the PWA's
  * own URL grammar: `/?chat=<id>` with an optional `&msg=<id>`. Followed as
  * a real navigation that URL works — main.ts reads `?chat=` at boot — but

@@ -1,6 +1,6 @@
 // With PARLEY_PUSH_OWNED_BY_PLUGIN=true (the live setting — APNs needs
-// it), push storage + dispatch live in the hermes plugin
-// (backends/hermes/plugin/parley_routes.py /v1/push/*, parley_apns.py).
+// it), push storage + dispatch live in the backend plugin
+// (parley_routes.py /v1/push/*, parley_apns.py).
 // The proxy just forwards the PWA's /api/parley/notifications/* calls
 // to upstream /v1/push/* and skips local dispatch in stream.ts. The
 // in-proxy web-push stack behind the flag is the legacy path, slated
@@ -294,7 +294,7 @@ async function retireAnsweredQuestion(questionId: string): Promise<void> {
 }
 
 /** POST /api/parley/questions/{id} → plugin /v1/questions/{id}.
- *  Resolves a blocking agent question (hermes clarify). 404 from
+ *  Resolves a blocking agent question (a clarification). 404 from
  *  upstream = the question lapsed (answered elsewhere / expired) —
  *  the PWA renders that state rather than treating it as an error.
  *
@@ -310,7 +310,7 @@ export async function delegateQuestionAnswer(
   catch (e: any) { return sendJson(res, 400, { error: 'bad_body', detail: e?.message }); }
   // In-process upstreams (claude-code) expose answerQuestion directly —
   // no HTTP hop, and their questions never exist on the plugin side.
-  // false → 404 keeps "question lapsed" semantics identical to hermes.
+  // false → 404 keeps "question lapsed" semantics identical to the gateway.
   try {
     const { getUpstream } = await import('../index.ts');
     const up: any = getUpstream?.();

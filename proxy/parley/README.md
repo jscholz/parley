@@ -2,7 +2,7 @@
 
 Node-side handlers for the `/api/parley/*` PWA-facing surface plus
 the `UpstreamAgent` adapter the proxy uses to talk `/v1/*` to whichever
-agent is wired in (hermes plugin, stub agent, raw OAI third-party).
+agent is wired in (backend plugin, stub agent, raw OAI third-party).
 
 ## Files
 
@@ -15,7 +15,7 @@ agent is wired in (hermes plugin, stub agent, raw OAI third-party).
 | `history.ts` | `GET /api/parley/sessions/{id}/messages` — transcript replay. |
 | `settings.ts` | `/api/parley/settings/*` — wraps upstream `/v1/settings/*`. |
 | `commands.ts` | `GET /api/parley/commands` — slash-command catalog. |
-| `modelModalities.ts` | Model capabilities + auxiliary-vision passthrough — thin proxy to hermes plugin's models.dev lookup; powers attach-button gating. (Filename pre-dates the refactor; content is now ground-truth caps, not modalities.) |
+| `modelModalities.ts` | Model capabilities + auxiliary-vision passthrough — thin proxy to backend plugin's models.dev lookup; powers attach-button gating. (Filename pre-dates the refactor; content is now ground-truth caps, not modalities.) |
 | `frontend-config.ts` | yaml-backed PWA settings (`/api/parley/config`). Distinct from `/v1/settings` — those are agent-owned. |
 | `upstream.ts` | The `UpstreamAgent` interface + `HTTPAgentUpstream` implementation. The `ParleyEnvelope` union here is the canonical wire-shape reference. |
 | `__tests__/proxy.test.ts` | Integration tests against a `FakeAgent`. Run via `npm test`. |

@@ -168,7 +168,7 @@ async function handleSessionMessagesViaUpstream(
     trace('upstream-call-end', `n=${r.items?.length ?? 0}`);
     const messages = r.items.map(shapeHistoryItem);
     // In-flight envelopes carried from the upstream's
-    // /v1/conversations/{id}/items response. Plugin (hermes + openclaw)
+    // /v1/conversations/{id}/items response. The plugin
     // owns the TurnBuffer and now emits live-SSE-shape envelopes under
     // `inflight: [...]`. PWA's `backend.replayInflight()` feeds them
     // through the same handlers the live SSE stream uses, so a

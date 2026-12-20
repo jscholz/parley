@@ -1,7 +1,6 @@
 // Pinned-messages store — server-driven, cross-device coherent.
 //
-// SSOT for pins lives in the backend plugin's `pins` table (see
-// project_hermes_parley_parity.md). This module is a read-through
+// SSOT for pins lives in the backend plugin's `pins` table. This module is a read-through
 // cache + thin client over those routes:
 //   GET    /api/parley/pins              → snapshot
 //   POST   /api/parley/pins              ← {chat_id, msg_id, role, text, timestamp}

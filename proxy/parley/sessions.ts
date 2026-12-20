@@ -1,6 +1,6 @@
 // /api/parley/sessions handlers — drawer list + per-chat delete.
 // Both go through the agent contract (HTTP+SSE), which means the
-// proxy doesn't reach into the upstream's filesystem (e.g. hermes's
+// proxy doesn't reach into the upstream's filesystem (e.g. the agent's
 // state.db / sessions.json / jsonl) anymore — the plugin owns that read.
 //
 //   GET    /api/parley/sessions          → drawer list
@@ -9,7 +9,7 @@
 //
 // Drawer-list behavior:
 //   1. Probe `/v1/gateway/conversations` (gateway extension). A
-//      multi-platform agent (e.g. hermes) implements it and returns
+//      multi-platform agent implements it and returns
 //      cross-source rows with `source` + `chat_type` in metadata.
 //   2. On 404 (single-channel agent — stub, raw OAI third-party),
 //      fall back to `/v1/conversations` and stamp `source: 'parley'`
@@ -43,7 +43,7 @@ interface ParleySessionRow {
    *  (model error / blip / race). Null when no user message exists
    *  on disk yet. */
   first_user_message: string | null;
-  /** Space-joined raw hermes session ids rolled up into this row,
+  /** Space-joined raw agent session ids rolled up into this row,
    *  for session-id matching in the client filter. Optional. */
   session_ids?: string;
 }

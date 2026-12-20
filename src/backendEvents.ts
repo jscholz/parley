@@ -28,7 +28,7 @@ import * as chat from './chat.ts';
 
 /** Push notification handler — cron output, /background results,
  *  scheduled reminders. Backends that support out-of-band push (today:
- *  hermes-gateway via /api/parley/notifications) call this; others
+ *  proxy client via /api/parley/notifications) call this; others
  *  never fire it. For the currently-viewed chat: append a styled
  *  notification row matching the persisted transcript shape (so
  *  reload finds the same data-message-id and dedups). For off-screen
@@ -196,7 +196,7 @@ export function handleUserMessage({ conversation, text, messageId, isReplay, att
     const resolution =
       verb === 'deny' ? 'denied'
       : verb === 'approve session' ? 'approved_session'
-      // /approve always carries a scope handled by hermes; for the
+      // /approve always carries a scope handled by the gateway; for the
       // activity tray it's still a user "approved" decision.
       : 'approved';
     activityStore.resolveApprovalsForChat(conversation, resolution);

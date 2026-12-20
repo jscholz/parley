@@ -1,6 +1,6 @@
 /**
  * @fileoverview Hide the machine-written attachment notes in a USER
- * bubble (2026-10-15). When files are sent to the model, hermes appends
+ * bubble (2026-10-15). When files are sent to the model, the gateway appends
  * a line per image ("[Image attached at: /tmp/…png]" from image_routing,
  * "[screenshot]" from its text-only DB projection), plus a count such as
  * "[94 images]". A 94-page PDF ballooned his message with ~190 such
@@ -30,8 +30,8 @@ const FILE_BLOCK = /^\[File attached: [^\n]*\](?:\n[\s\S]*?)?\n\[end of file: [^
  *  "[Audio attached: …]" … "[end of audio: …]". The bubble shows the player. */
 const AUDIO_BLOCK = /^\[Audio attached: [^\n]*\](?:\n[\s\S]*?)?\n\[end of audio: [^\n]*\]$/gm;
 
-/** hermes' recalled-memory block, stored INSIDE a multimodal user row
- *  (hermes keeps it durable for prompt-cache parity). The plugin strips it
+/** The agent's recalled-memory block, stored INSIDE a multimodal user row
+ *  (the gateway keeps it durable for prompt-cache parity). The plugin strips it
  *  on read (2026-10-20); this covers rows already cached in IDB. */
 const MEMORY_CONTEXT = /\s*<\s*memory-context\s*>[\s\S]*?<\/\s*memory-context\s*>\s*/gi;
 

@@ -1,0 +1,53 @@
+#!/command/with-contenv sh
+# First boot (and every boot, idempotently): make a fresh Hermes home talk to
+# Parley. Runs after Hermes' own setup (01-hermes-setup) has seeded /opt/data.
+set -eu
+HOME_DIR="${HERMES_HOME:-/opt/data}"
+install -d -o hermes -g hermes "$HOME_DIR/plugins" "$HOME_DIR/parley"
+ln -sfn /opt/parley/backends/hermes/plugin "$HOME_DIR/plugins/parley"
+# Long-term memory: the Hindsight memory provider (pinned in the image) and the
+# memory server's own directory (database, password). See distributions/hermes-box/README.md.
+ln -sfn /opt/hindsight/plugin "$HOME_DIR/plugins/hindsight"
+install -d -o hermes -g hermes "$HOME_DIR/memory" "$HOME_DIR/hindsight" "$HOME_DIR/logs" \
+    "$HOME_DIR/logs/memory" "$HOME_DIR/logs/health"
+if [ ! -s "$HOME_DIR/memory/db-password" ]; then
+    head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$HOME_DIR/memory/db-password"
+fi
+chown hermes:hermes "$HOME_DIR/memory/db-password"
+chmod 600 "$HOME_DIR/memory/db-password"
+
+touch "$HOME_DIR/.env"
+chmod 600 "$HOME_DIR/.env"
+if ! grep -q '^PARLEY_PLATFORM_TOKEN=.' "$HOME_DIR/.env"; then
+    token="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    printf 'PARLEY_PLATFORM_TOKEN=%s\n' "$token" >> "$HOME_DIR/.env"
+fi
+grep -q '^PARLEY_PLATFORM_ALLOW_ALL_USERS=' "$HOME_DIR/.env" \
+    || printf 'PARLEY_PLATFORM_ALLOW_ALL_USERS=true\n' >> "$HOME_DIR/.env"
+# A home chat, so Hermes does not answer the very first message with its
+# "no home channel is set" notice (which drops that message).
+if ! grep -q '^PARLEY_HOME_CHANNEL=.' "$HOME_DIR/.env"; then
+    printf 'PARLEY_HOME_CHANNEL=%s\n' "$(cat /proc/sys/kernel/random/uuid)" >> "$HOME_DIR/.env"
+fi
+# Push-notification identity, made once and shared by the plugin and the proxy.
+if ! grep -q '^VAPID_PRIVATE_KEY=.' "$HOME_DIR/.env"; then
+    /opt/hermes/.venv/bin/python /opt/parley-box/vapid.py >> "$HOME_DIR/.env"
+fi
+grep -q '^VAPID_SUBJECT=' "$HOME_DIR/.env" \
+    || printf 'VAPID_SUBJECT=%s\n' "${PARLEY_BOX_CONTACT:-mailto:admin@example.com}" >> "$HOME_DIR/.env"
+chown hermes:hermes "$HOME_DIR/.env"
+
+/command/s6-setuidgid hermes /opt/hermes/.venv/bin/python /opt/parley-box/configure.py "$HOME_DIR/config.yaml"
+
+# The plugins enabled above need their Python packages in Hermes' dependency
+# environment before the gateway starts (plugin-deps.py says why). Needs the
+# package index on a fresh volume; on failure the boot goes on as before.
+/command/s6-setuidgid hermes /usr/bin/env -u PYTHONPATH timeout 900 \
+    /opt/hermes/.venv/bin/python /opt/parley-box/plugin-deps.py 2>&1 \
+    || echo "[parley-box] plugin dependencies: not built; the gateway may start without some plugin packages"
+
+# Backups (distributions/hermes-box/README.md, "Backups"): the recovery key, made once. Shown in
+# the setup wizard and in Settings > Storage; the box-backup directory is the
+# owner's alone.
+install -d -m 700 -o hermes -g hermes "$HOME_DIR/box-backup"
+/command/s6-setuidgid hermes /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py key init >/dev/null

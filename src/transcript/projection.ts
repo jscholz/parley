@@ -31,10 +31,10 @@
  */
 import { stripAttachmentNotes, pdfNotices } from './attachmentNotes.ts';
 
-/** The text that identifies a USER message for twin matching. hermes runs
+/** The text that identifies a USER message for twin matching. The gateway runs
  *  "/steer X" / "/queue X" sent to an idle agent as a plain message and
  *  stores "X" — so mid-turn the client held "/steer X" under its own key
- *  and hermes' not-yet-linked row "X" under another, and the content
+ *  and the agent's not-yet-linked row "X" under another, and the content
  *  match that collapses such twins missed: two bubbles (field 2026-10-20).
  *  Display text is untouched; only matching ignores the prefix. */
 export function userIdentityText(text: string): string {
@@ -696,7 +696,7 @@ export function project(state: ChatState): BubbleSpec[] {
     }
   }
 
-  // ── 4c. Processing marks (👀 → ✓ / ✗) on the user bubbles hermes has
+  // ── 4c. Processing marks (👀 → ✓ / ✗) on the user bubbles the gateway has
   // reported on, plus the inline notice for a turn that failed or was
   // stopped without answering: "no reply" = no assistant bubble between
   // this message and the next one.
@@ -765,9 +765,9 @@ export function project(state: ChatState): BubbleSpec[] {
   // nothing below may claim otherwise — not an unanswered user row in
   // history, not an unfinished tool row, not a stale heartbeat.
   const serverSaysIdle = state.turnActive === false;
-  // Lifecycle backend: the indicator is up exactly while hermes says a
+  // Lifecycle backend: the indicator is up exactly while the gateway says a
   // turn is running, plus the moment between committing a send and its
-  // turn_start (a young send hermes hasn't marked yet). Nothing else —
+  // turn_start (a young send the gateway hasn't marked yet). Nothing else —
   // not an open tool row, not a heartbeat, not a straggler typing.
   const lifecycle = state.turnLifecycle === true;
   // An own send stays "young and un-acked" past its own user_message
@@ -911,7 +911,7 @@ function assistantKey(item: ConversationItem): string {
 function normalizeTimestamp(item: ConversationItem): number {
   const raw = item.timestamp ?? item.created_at;
   if (raw == null) return 0;
-  // < 1e12 → unix seconds (hermes); ≥ 1e12 → ms (openclaw).
+  // < 1e12 → unix seconds; ≥ 1e12 → ms (openclaw).
   return raw < 1e12 ? raw * 1000 : raw;
 }
 
@@ -1053,7 +1053,7 @@ function identityKey(item: ConversationItem): string {
  *  Earlier-and-annotated-wins because every observed duplicate shape
  *  appends a degraded copy AFTER the original: the reconcile legacy:
  *  twin, the platform-ingest double-write (2026-05-27, ~4s later),
- *  and hermes-core's compaction re-flush (field 2026-07-16), whose
+ *  and the gateway's compaction re-flush (field 2026-07-16), whose
  *  replay rows are UNANNOTATED and — for assistant rows — re-stamped
  *  with the flush time. Preferring highest-timestamp there tore the
  *  assistant bubble away from its turn to a flush-time cluster at the
@@ -1256,7 +1256,7 @@ function pickDuplicateLosers(
     if (it.role !== role || !it.content) continue;
     // A live call's lines are their own rows, never a twin of a turn.
     if (isLiveLineItem(it)) continue;
-    // User twins can differ only in hermes' model-only attachment notes
+    // User twins can differ only in the agent's model-only attachment notes
     // (field 2026-10-15: a 94-page PDF turn stored twice — once with the
     // "[Image attached at: …]" lines, once with "[screenshot]" lines).
     // Compare what the bubble actually shows.

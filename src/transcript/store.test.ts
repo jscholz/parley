@@ -364,7 +364,7 @@ describe('storeNs.setTurnActive (server-authoritative live-turn flag)', () => {
   });
 });
 
-describe('store: turn lifecycle (hermes turn_start/turn_end, 2026-09-23)', () => {
+describe('store: turn lifecycle (the gateway turn_start/turn_end, 2026-09-23)', () => {
   it('start → active + 👀; nested end keeps it active; last end idles and marks', async () => {
     const { noteTurnStart, noteTurnEnd, hasTurnLifecycle, resetTurnLifecycleBackend } = await import('./store.ts');
     resetTurnLifecycleBackend();

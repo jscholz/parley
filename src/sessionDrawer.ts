@@ -1020,7 +1020,7 @@ function newestMessageSec(messages: any[]): number | null {
   for (const m of messages) {
     const raw = m?.timestamp ?? m?.created_at;
     if (typeof raw !== 'number') continue;
-    // < 1e12 → unix seconds (hermes); ≥ 1e12 → ms (openclaw).
+    // < 1e12 → unix seconds; ≥ 1e12 → ms (openclaw).
     const sec = raw < 1e12 ? raw : raw / 1000;
     if (max == null || sec > max) max = sec;
   }
@@ -1711,7 +1711,7 @@ function renderRow(s: any, activeId: string, pinned = false): HTMLLIElement {
   if (unread > 0) li.classList.add('unread');
   // Expose the chat/session id on the li so tests + future code can
   // target rows without depending on title/snippet text (which may be
-  // a placeholder until hermes generates the title).
+  // a placeholder until the gateway generates the title).
   li.dataset.chatId = s.id;
   // Meeting badge (field 2026-07-09 #7): sessions with recordings get
   // the record glyph; a count when several meetings share the session
@@ -1754,7 +1754,7 @@ function renderRow(s: any, activeId: string, pinned = false): HTMLLIElement {
   // slack/whatsapp/etc rows are visually distinguished from the user's
   // primary parley transcripts. Parley is the default; we don't
   // clutter every row with a redundant "PARLEY" label. (api_server
-  // is the legacy hermes-backend default name; preserved here for
+  // is the legacy backend default name; preserved here for
   // back-compat with any older entries that still report that source.)
   // No "· current" text — the border highlight from li.active communicates
   // the same thing without adding a 4th meta item that would overflow +
@@ -2974,7 +2974,7 @@ export function handleSessionAnnounced(ev: { id?: string; snippet?: string; sour
   // ('New chat' / empty), patch them with the supplied snippet so the
   // drawer shows the user's actual message text rather than a
   // misleading "New chat 0 msgs" line. The server-side session_changed
-  // envelope still wins later (hermes-derived title overrides snippet).
+  // envelope still wins later (agent-derived title overrides snippet).
   const cached = cachedSessions.find(s => s.id === ev.id);
   if (cached) {
     if (snippet) {
@@ -2986,7 +2986,7 @@ export function handleSessionAnnounced(ev: { id?: string; snippet?: string; sour
         // 'New chat' title back from conversations.ts and the snippet
         // is lost. updateTitle treats whatever string we pass as the
         // display name; session_changed later overwrites it again
-        // with the canonical hermes-generated title.
+        // with the canonical agent-generated title.
         void conversations.updateTitle(ev.id, snippet).catch(() => {});
         if (listEl) renderListFiltered(listEl, active());
       }
@@ -3062,9 +3062,9 @@ export function applyCapabilities() {
 //
 // Cross-platform sessions (telegram, slack, etc.) don't fire a parley-
 // targeted `session_changed` envelope when they get activity — only
-// chats backends/hermes/plugin owns (Platform.PARLEY) do. To get sub-1s lag
+// chats the upstream plugin owns (Platform.PARLEY) do. To get sub-1s lag
 // for "telegram chat just got a new message" → drawer reflects it,
-// we'd need a backends/hermes/plugin extension that emits cross-platform
+// we'd need an upstream plugin extension that emits cross-platform
 // session_activity envelopes. Pragmatic v1: poll listSessions every
 // few seconds while the tab is foregrounded. ~3-5s lag for non-
 // parley chats; parley chats already update live via the existing

@@ -6,7 +6,7 @@
  *   POST /api/parley/media/register {path} → {id, url, mime, size}
  *   GET  /api/parley/media/{id}            → bytes (Range/206)
  *
- * Any local agent (hermes plugin session, claude-code backend, openclaw
+ * Any local agent (backend plugin session, claude-code backend, openclaw
  * — anything that can curl the parley server) registers a file it
  * produced and embeds the returned url in its reply as a markdown image
  * (`![caption](/api/parley/media/<id>)`); the client's card fallback
@@ -20,7 +20,7 @@
  *   - register resolves symlinks (realpath) BEFORE validating, accepts
  *     only regular files under the allowed roots (default $HOME + /tmp,
  *     override PARLEY_MEDIA_ROOTS=path:path), and rejects any path
- *     with a dotfile component (~/.ssh, ~/.hermes/.env stay out of
+ *     with a dotfile component (~/.ssh, the agent env file stay out of
  *     reach even though they're under $HOME).
  *   - only known media extensions get served — this is a media lane,
  *     not a general file server.
@@ -115,7 +115,7 @@ export class MediaError extends Error {
 /** The filesystem guard both agent-push lanes share (media here,
  *  attachments.ts for everything else): realpath BEFORE the checks so a
  *  symlink cannot launder a path in, allowed roots only, no dotfile
- *  components (~/.ssh, ~/.hermes, ~/.parley stay out of reach even though
+ *  components (~/.ssh, the agent home directory, ~/.parley stay out of reach even though
  *  $HOME is a root), regular files only. Returns the resolved path + stat. */
 export async function resolveServablePath(rawPath: string): Promise<{ real: string; size: number }> {
   if (typeof rawPath !== 'string' || !rawPath.trim()) {

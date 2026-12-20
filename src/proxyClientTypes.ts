@@ -127,7 +127,7 @@
  * @property {(e: {messages: SessionMessage[]; conversation: string; firstId?: number|null; hasMore?: boolean}) => void} [onResume]
  *   Adapter-driven transcript replay. Fires when the adapter has
  *   refetched a session's history and wants the shell to re-render —
- *   currently only the hermes-gateway adapter, when its persistent SSE
+ *   currently only the proxy client adapter, when its persistent SSE
  *   channel has been down long enough that the server's replay ring
  *   may have rolled over. The shell handles this the same way as a
  *   drawer-click resume (clear + re-render); other adapters can leave
@@ -157,7 +157,7 @@
 // side-channel UI signals from the agent. ToolCallEvent / ToolResultEvent
 // surface the agent's tool USAGE itself (web_search, run_terminal,
 // browser_extract, …) as inline transcript rows so the user can see what
-// the agent did during a turn. The hermes-gateway adapter is the only
+// the agent did during a turn. The proxy client adapter is the only
 // adapter that emits these today — others leave the callbacks unset.
 //
 // Adapter is faithful relay: it does NOT filter or summarize. The PWA's
@@ -186,7 +186,7 @@ export interface ToolResultEvent {
   toolName?: string;
   /** Tool's return value as a string; null if the tool returned None. */
   result: string | null;
-  /** Currently always null — hermes surfaces errors inside `result`. Reserved. */
+  /** Currently always null — the gateway surfaces errors inside `result`. Reserved. */
   error: string | null;
   /** True when the adapter trimmed `result` to fit the wire budget. */
   truncated: boolean;
@@ -320,7 +320,7 @@ export interface SearchOpts {
  * Session index entry — one row in the session drawer.
  *
  * @typedef {Object} SessionInfo
- * @property {string} id              - Identifier the backend uses to resume (e.g. hermes conversation name).
+ * @property {string} id              - Identifier the backend uses to resume (e.g. the gateway conversation name).
  * @property {string} [title]         - Optional display label. Falls back to snippet or id.
  * @property {number} lastMessageAt   - Unix-epoch seconds of the most recent turn.
  * @property {number} messageCount

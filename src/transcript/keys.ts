@@ -6,7 +6,7 @@
  * rows key off `parley_id || id` (userKey/assistantKey, projection.ts),
  * which is one of `umsg_<epoch-ms>_…` (client-minted user sends,
  * main.ts), `msg_…` / `notif_…` / `sk-<unix>-<seq>` (plugin/state.db-
- * minted — see backends/hermes/plugin/parley_db.py's `id TEXT PRIMARY
+ * minted — see parley_db.py's `id TEXT PRIMARY
  * KEY` comment and the openclaw schema, which enumerate exactly these
  * four shapes plus bare numeric ids), a bare numeric `id` (state.db
  * rowid, used when `parley_id` is absent), or `legacy:<state_id>`

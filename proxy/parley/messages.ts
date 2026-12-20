@@ -41,7 +41,7 @@ import type { UpstreamAgent } from './upstream.ts';
 // JSON envelope (a 4 MB JPEG → ~5.4 MB base64 → +~10% JSON quoting).
 // Bumped to 50 MB to cover any reasonable single-image attachment;
 // should match the upstream plugin's body-size limit (e.g. aiohttp
-// client_max_size in backends/hermes/plugin) so the limits don't
+// client_max_size in the upstream plugin) so the limits don't
 // disagree silently end-to-end.
 const MAX_BODY_BYTES = 50 * 1024 * 1024;
 
@@ -142,7 +142,7 @@ export async function handleParleyMessage(req, res) {
  *  a user's composer message rides, callable by other proxy modules.
  *  Capture uses it for the post-meeting ingest turn, never for start
  *  notifications (which must stay silent): the message lands as
- *  a normal turn on ANY backend — hermes, Claude Code, stub — which is
+ *  a normal turn on ANY backend — Claude Code, stub — which is
  *  the whole backend-neutrality trick. Fire-and-forget; returns false
  *  when the upstream isn't initialized (caller decides whether that's
  *  worth surfacing). */

@@ -1,0 +1,26 @@
+services:
+  parley:
+    build:
+      context: ../..
+      dockerfile: distributions/common/Dockerfile
+      target: parley
+    image: ${PARLEY_IMAGE:-parley}
+    restart: unless-stopped
+    init: true
+    environment:
+      PARLEY_PLATFORM_URL: ${PARLEY_PLATFORM_URL:?Set the agent base URL}
+      PARLEY_PLATFORM_TOKEN:
+      DEEPGRAM_API_KEY:
+      ELEVENLABS_API_KEY:
+      OPENAI_API_KEY:
+      PARLEY_OPENAI_SPEECH_KEY:
+      PARLEY_AUDIO_STT_PROVIDER:
+      PARLEY_AUDIO_TTS_PROVIDER:
+      PARLEY_AUDIO_PORT:
+    ports:
+      - "127.0.0.1:${PARLEY_PORT:-3001}:3001"
+    volumes:
+      - parley-data:/data
+
+volumes:
+  parley-data:

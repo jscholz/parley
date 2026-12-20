@@ -237,7 +237,7 @@ export function handleReplyFinal({ replyId, text, content = [], conversation, me
   // `interim` final (gateway inactivity warning) is likewise not the
   // agent moving on.
   if (!isReplay && !interim && conversation) {
-    // Heartbeat detection: real hermes typically streams the body via
+    // Heartbeat detection: the gateway typically streams the body via
     // reply_delta and emits reply_final with EMPTY text (final = done
     // signal, not body carrier). So `text` from this envelope is often
     // '' — we must look up the accumulated bubble text by messageId to
@@ -299,7 +299,7 @@ export function handleReplyFinal({ replyId, text, content = [], conversation, me
   }
 
   // Fall back to the accumulated reply_delta text when the adapter
-  // sends an empty reply_final. Hermes does this on some real runs:
+  // sends an empty reply_final. The gateway does this on some real runs:
   // the transcript can still render from delta state, and Activity
   // should show the same useful text instead of an empty notification.
   let finalText = text || '';

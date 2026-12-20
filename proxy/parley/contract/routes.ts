@@ -4,7 +4,7 @@
  *
  * `required`: the proxy cannot serve the PWA without it. `optional`: a
  * 404 (or absence) degrades to `degrade` — the documented fallback. The
- * contract test checks that every family the hermes plugin registers is
+ * contract test checks that every family the backend plugin registers is
  * catalogued and that every catalogued family is registered, so a route
  * added on one side without the other fails `npm test` instead of 502-ing
  * on a phone. Paths use aiohttp placeholder syntax (`{id}`), which is
@@ -51,13 +51,13 @@ export const UPSTREAM_ROUTES: readonly UpstreamRouteFamily[] = [
       'DELETE /v1/jobs/{job_id}'],
     support: 'optional', degrade: '404 → Settings › Tasks says the agent has no scheduled jobs.', doc: 'ABSTRACT_AGENT_PROTOCOL §jobs' },
   { family: 'usage', routes: ['GET /v1/usage'], support: 'optional',
-    degrade: '404 → the Usage screen says the agent does not report usage (native: hidden).', doc: 'backends/hermes/plugin/parley_route_insights.py' },
+    degrade: '404 → the Usage screen says the agent does not report usage (native: hidden).', doc: 'ABSTRACT_AGENT_PROTOCOL §Upstream routes' },
   { family: 'skills', routes: ['GET /v1/skills'], support: 'optional',
-    degrade: '404 → the Skills screen says the agent does not list its skills (native: hidden).', doc: 'backends/hermes/plugin/parley_route_insights.py' },
+    degrade: '404 → the Skills screen says the agent does not list its skills (native: hidden).', doc: 'ABSTRACT_AGENT_PROTOCOL §Upstream routes' },
   { family: 'skill-files', routes: ['GET /v1/skills/file', 'PUT /v1/skills/file'], support: 'optional',
-    degrade: '404 → a skill row shows its description only (no SKILL.md viewer or editor).', doc: 'backends/hermes/plugin/parley_route_agent_files.py' },
+    degrade: '404 → a skill row shows its description only (no SKILL.md viewer or editor).', doc: 'ABSTRACT_AGENT_PROTOCOL §Upstream routes' },
   { family: 'memory', routes: ['GET /v1/memory', 'GET /v1/memory/{file_id}', 'PUT /v1/memory/{file_id}'], support: 'optional',
-    degrade: '404 → the Memory screen says the agent has no editable memory files.', doc: 'backends/hermes/plugin/parley_route_agent_files.py' },
+    degrade: '404 → the Memory screen says the agent has no editable memory files.', doc: 'ABSTRACT_AGENT_PROTOCOL §Upstream routes' },
   { family: 'capabilities', routes: ['GET /v1/capabilities'], support: 'optional',
     degrade: '404 → null; proxy and PWA discover each feature by probing, as before.', doc: 'ABSTRACT_AGENT_PROTOCOL §capabilities' },
   { family: 'health', routes: ['GET /v1/health', 'POST /v1/health/{check_id}/run'], support: 'optional',
@@ -72,7 +72,7 @@ export const UPSTREAM_ROUTES: readonly UpstreamRouteFamily[] = [
     doc: 'ABSTRACT_AGENT_PROTOCOL §setup' },
   { family: 'llm-relay', routes: ['GET /v1/llm/models', 'POST /v1/llm/chat/completions', 'GET /v1/llm/status'],
     support: 'optional', degrade: 'Not called by the proxy: the Parley box\'s memory server uses it for fact extraction (served only with PARLEY_LLM_RELAY=1). Absent → that server has no model and memory saves fail visibly in Settings › Health.',
-    doc: 'docker/README.md §Memory' },
+    doc: 'ABSTRACT_AGENT_PROTOCOL §Upstream routes' },
   { family: 'models', routes: ['GET /v1/parley/auxiliary-models', 'GET /v1/parley/model-capabilities'], support: 'optional',
     degrade: 'Any failure → null → attach button follows the primary model only.', doc: 'ARCHITECTURE' },
   { family: 'upload', routes: ['POST /v1/parley/upload'], support: 'optional',
@@ -100,7 +100,7 @@ export const UPSTREAM_ROUTES: readonly UpstreamRouteFamily[] = [
     degrade: '404 / timeout → no transcript cards: doc_show goes out without artifact_id, shelf and capture rows carry no jump-back id. Documents and meetings work as before.',
     doc: 'docs/ARTIFACTS.md' },
   { family: 'transcript-ops', routes: ['GET /v1/transcript/health', 'POST /v1/transcript/repair', 'POST /v1/transcript/adopt-orphans'],
-    support: 'optional', degrade: 'Ops-only (health digests, repair scripts); the proxy never calls these.', doc: 'backends/hermes/README' },
+    support: 'optional', degrade: 'Ops-only (health digests, repair scripts); the proxy never calls these.', doc: 'ABSTRACT_AGENT_PROTOCOL §Upstream routes' },
 ];
 
 /** `METHOD /path` with placeholders normalised to `{}` for comparison. */

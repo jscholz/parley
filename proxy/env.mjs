@@ -4,7 +4,7 @@
  * Historical note: from the 2026-08 Sidekick → Parley rename until the
  * identity purge later that month, `readEnv` resolved a legacy
  * `SIDEKICK_*` fallback spelling. The purge flipped every deployment
- * surface (systemd units, ~/.hermes/.env, the gateway drop-in) to
+ * surface (systemd units, the agent env file, the gateway drop-in) to
  * `PARLEY_*`, meeting the documented removal condition, so the fallback
  * is gone. `readEnv`/`envIsSet`/`setDefaultEnv` remain the single
  * call-site convention — do not scatter raw `process.env` chains.
@@ -16,7 +16,7 @@
  * Plain .mjs (not .ts) so both the type-stripped TS server code and the
  * un-stripped scripts/*.mjs + bin/cli.mjs can import it.
  *
- * Python twin: backends/hermes/plugin/parley_env.py (and the copy in
+ * Python twin: parley_env.py (and the copy in
  * audio-bridge/parley_env.py) — keep the three in sync.
  */
 

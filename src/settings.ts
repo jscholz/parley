@@ -113,7 +113,7 @@ async function refreshModelState() {
     sel.appendChild(placeholder);
 
     // Ensure the currently-active model is ALWAYS present in the dropdown,
-    // even if it didn't survive the catalog's filter (e.g. hermes config
+    // even if it didn't survive the catalog's filter (e.g. agent config
     // set something the openrouter feed dropped below the 64K context floor
     // or doesn't carry at all). Without this, `sel.value = current` would
     // silently fail and the picker would fall back to the placeholder.
@@ -206,7 +206,7 @@ function startModelPoll() {
 //   * **Workflow defaults**: model selection, attach-image vision
 //     gate, realtime call mode.
 //
-// Persists in `~/.hermes/parley.db` (table `user_settings`, one row
+// Persists in `parley.db` (table `user_settings`, one row
 // per key). Read via GET /api/parley/prefs, written via PUT
 // /api/parley/prefs/<key>. YAML (`parley.config.yaml`, GET
 // /api/parley/config) survives ONLY as a one-time read-only seed: a

@@ -158,7 +158,7 @@ const PUSH_ELIGIBLE_TYPES = new Set<string>([
   // 2026-08-25 despite the envelope minting itself `urgent: true`, so
   // questions never reached a phone at all (field bug 2026-08-23).
   // Keep in sync with _is_push_eligible in
-  // backends/hermes/plugin/parley_dispatcher.py.
+  // parley_dispatcher.py.
   'agent_question',
 ]);
 
@@ -189,8 +189,8 @@ export function isPushEligibleType(envelopeType: string): boolean {
   return PUSH_ELIGIBLE_TYPES.has(envelopeType);
 }
 
-/** Hermes' cron scheduler wraps the agent's reply in a fixed boilerplate
- *  shell (see hermes-agent/cron/scheduler.py:515-522):
+/** The agent's cron scheduler wraps the agent's reply in a fixed boilerplate
+ *  shell:
  *
  *      Cronjob Response: {task_name}
  *      (job_id: {job_id})
@@ -215,7 +215,7 @@ export function parseCronContent(raw: string): {
   const m = headerRe.exec(raw);
   if (!m) {
     // Not the canonical shape — return raw as body, no metadata
-    // extracted. Defensive: future hermes versions could change the
+    // extracted. Defensive: future gateway versions could change the
     // template; we degrade gracefully to "show the whole content."
     return { taskName: '', jobId: '', body: raw };
   }
@@ -229,7 +229,7 @@ export function parseCronContent(raw: string): {
 // approvalPreview / stripLeadingMetadata come from the PWA's shared
 // parser (src/notifications/approvalText.ts). The proxy kept its own copy
 // that only knew the pre-0.21.5 gateway wording ("Dangerous command
-// requires approval"), so after hermes changed the prompt the push body
+// requires approval"), so after the gateway changed the prompt the push body
 // was the whole raw prompt (2026-10-26 audit). One parser, both wordings;
 // re-exported below so existing imports keep working.
 
@@ -246,7 +246,7 @@ export function parseCronContent(raw: string): {
 export function isProgressHeartbeat(raw: string): boolean {
   const s = (raw || '').trim();
   if (!s) return false;
-  // hermes 0.21 shortened the beat to "⏳ Working — N min — iteration i/n,
+  // gateway 0.21 shortened the beat to "⏳ Working — N min — iteration i/n,
   // tool"; the older "⏳ Still working… (N min elapsed — …)" still matches.
   return /^⏳\s*(Working|Still working)\b/i.test(s)
     || /\bStill working\.{0,3}\s*\(\s*\d+\s*min elapsed\b.*\biteration\s*\d+\s*\/\s*\d+/i.test(s);
@@ -295,7 +295,7 @@ export function envelopeToPayload(env: Record<string, any>, bodyOverride?: strin
   //      a future emitter could.
   //   2. Shape-detected: content matches the canonical
   //      "Cronjob Response: <task>\n(job_id: X)\n-------..."
-  //      wrapper. This is what hermes' cron scheduler ACTUALLY
+  //      wrapper. This is what the agent's cron scheduler ACTUALLY
   //      produces — and it ships as reply_delta + reply_final via
   //      the parley adapter's send() method, not as a notification
   //      envelope. The kind-only gate never fires in production, so

@@ -18,7 +18,7 @@
 // Future evolution (NOT this commit):
 //   v2 — per-(subscription, chat_id) keying so a phone mute leaves
 //        the Mac alone. Same JSON file, wider key.
-//   v3 — bridge to hermes config.yaml `parley.push.muted_chats:`
+//   v3 — bridge to agent config.yaml `parley.push.muted_chats:`
 //        for cross-host sync (matches whatsapp.group_muted pattern).
 //
 // Both upgrades are storage-schema changes only; the gate API

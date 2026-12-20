@@ -1,7 +1,7 @@
 /**
  * @fileoverview Pure helpers for Settings › Usage (no DOM): the numbers the
  * screen shows and the geometry of its chart. Shapes follow
- * `GET /api/parley/usage` (backends/hermes/plugin/parley_route_insights.py);
+ * `GET /api/parley/usage` (parley_route_insights.py);
  * the arithmetic matches the native app's Usage screen.
  */
 

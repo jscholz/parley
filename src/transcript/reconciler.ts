@@ -408,7 +408,7 @@ function createParleyNote(spec: UserBubbleSpec, batch: boolean): HTMLElement | n
 
 function createUser(spec: UserBubbleSpec, batch: boolean): HTMLElement | null {
   // Not the user's words: Parley's own instruction to the agent, or a
-  // timeline event hermes wrote itself (delegation finished, …).
+  // timeline event the gateway wrote itself (delegation finished, …).
   if (spec.origin === 'parley' || spec.origin === 'hermes') return createParleyNote(spec, batch);
   const cls = ['line', 's0'];
   if (spec.pending) cls.push('pending');
@@ -426,7 +426,7 @@ function createUser(spec: UserBubbleSpec, batch: boolean): HTMLElement | null {
   return el || null;
 }
 
-// hermes' per-message processing mark — the Parley twin of Slack's 👀
+// the agent's per-message processing mark — the Parley twin of Slack's 👀
 // reaction — and the "no reply" notice for a turn that failed or was
 // stopped. Self-contained on purpose: one call site per create/update,
 // so the mark can be flagged off or dropped without touching the rest.
@@ -598,7 +598,7 @@ function createNotification(spec: NotificationBubbleSpec, batch: boolean): HTMLE
 }
 
 // ── Approval card ──────────────────────────────────────────
-// The hermes approval prompt used to render as a plain markdown
+// The gateway approval prompt used to render as a plain markdown
 // notification: a "⚠️ approval" speaker line, then the body's own
 // "⚠️ Dangerous command requires approval:" header, the full command,
 // the reason, and the "Reply /approve …" instructions — two stacked

@@ -1,4 +1,4 @@
-// Persistent SSE channel: every outbound envelope from the hermes
+// Persistent SSE channel: every outbound envelope from the gateway
 // parley adapter is mirrored to subscribed PWA tabs, tagged with
 // chat_id. The PWA opens this once on connect and keeps it open;
 // turn lifecycle is decoupled from the connection lifecycle.
@@ -7,7 +7,7 @@
 //
 // Why a single persistent channel (replacing the per-message SSE):
 //
-//   - Hermes platform adapters can emit multiple `send()` calls per
+//   - The gateway platform adapters can emit multiple `send()` calls per
 //     turn (system bootstrap nudges, the actual agent reply, possibly
 //     tool-result-as-text). The old per-POST SSE closed on the FIRST
 //     reply_final, dropping every subsequent bubble. `reply_final`
@@ -381,7 +381,7 @@ function maybeDispatchPush(env: Envelope, prevBroadcastAt: number, bodyOverride?
  *  feed through here, so cross-device-broadcast envelopes
  *  (user_message, tool_call) and the in-turn stream are both cached.
  *  An earlier version recorded only in dispatch — out-of-turn
- *  tool_call envelopes broadcast by hermes-core for cross-device
+ *  tool_call envelopes broadcast by the gateway for cross-device
  *  visibility then silently bypassed the cache and a switch-back
  *  found nothing. Centralizing here keeps the two channels
  *  consistent. */
@@ -435,7 +435,7 @@ function fanOut(env: ParleyEnvelope | Envelope): void {
   const chatId = typeof (env as any).chat_id === 'string' ? (env as any).chat_id : '';
   // (Previously: the proxy maintained an in-memory `inflight` cache of
   // envelopes for mid-turn switch-away replay. Retired 2026-05-17 once
-  // both plugins (hermes + openclaw) became authoritative for in-flight
+  // both plugins became authoritative for in-flight
   // state via their TurnBuffer → /v1/conversations/{id}/items merge.
   // Crack C of the turn-taking audit. Production has been running with
   // `PARLEY_INFLIGHT_OWNED_BY_PLUGIN=true` on both parley.service

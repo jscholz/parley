@@ -4,7 +4,7 @@
  * The transcript is a PURE FUNCTION of
  * two non-overlapping sources of truth:
  *
- *   1. `state.db`        — durable rows from hermes / openclaw plugin's
+ *   1. `state.db`        — durable rows from the backend plugin's
  *                          `/v1/conversations/{id}/items` response.
  *   2. `TurnBuffer`      — in-flight envelopes for the current turn,
  *                          surfaced as the `inflight: [...]` field on
@@ -77,12 +77,12 @@ export interface ChatState {
    *  is fact, not inference — the projection stops guessing from open
    *  tool rows, heartbeats and unanswered sends. */
   turnLifecycle?: boolean;
-  /** turn_ids hermes has started and not yet ended for this chat (live
+  /** turn_ids the gateway has started and not yet ended for this chat (live
    *  turn_start/turn_end envelopes). More than one while a follow-up
    *  drains inside a running turn. */
   activeTurns?: string[];
   /** Per-message processing marks keyed by the user bubble's id:
-   *  👀 while hermes processes it, then ✓ / ✗. From turn_start/turn_end
+   *  👀 while the gateway processes it, then ✓ / ✗. From turn_start/turn_end
    *  live and the items page's `turn_acks` on resume. */
   turnAcks?: Record<string, TurnAck>;
   /** Lifecycle backend: own sends whose user_message echo has arrived but
@@ -190,7 +190,7 @@ export interface ConversationItem {
   gap_older_id?: string | null;
   gap_newer_id?: string | null;
   gap_after_id?: number | null;
-  /** Timestamp — unix seconds (hermes) or ms (openclaw / openai-compat).
+  /** Timestamp — unix seconds or ms (openclaw / openai-compat).
    *  Projection normalizes. */
   timestamp?: number;
   created_at?: number;
@@ -310,7 +310,7 @@ export interface UserBubbleSpec {
    *  "parley" = an instruction Parley itself sent the agent (the meeting
    *  hand-off). Rendered as Parley's, collapsed, not as the user's bubble. */
   origin?: string;
-  /** hermes' own label for a timeline event it wrote (origin "hermes"). */
+  /** The agent's own label for a timeline event it wrote. */
   displayText?: string;
   /** Stable reconcile key. message_id from the user_message envelope
    *  or parley_id from a durable row. */
@@ -368,7 +368,7 @@ export interface NotificationBubbleSpec {
   timestamp: number;
   /** 'cron' / 'reminder' / etc. — emoji + label dispatch. */
   notificationKind: string;
-  /** Approval cards (hermes 0.21.5+): the gated command and the reason,
+  /** Approval cards (gateway 0.21.5+): the gated command and the reason,
    *  as the plugin's exec-approval hook put them on the envelope — the
    *  card prefers these over parsing the prompt text. */
   command?: string;

@@ -1,10 +1,6 @@
 // UpstreamAgent — the proxy's contract with whatever's behind it.
 //
-// Today: backends/hermes/plugin (in-process with hermes-agent, exposing /v1/*
-// HTTP endpoints — see backends/hermes/plugin/__init__.py).
-// Tomorrow: a stub agent (echo / gemini / ollama), or any third-party
-// /v1/*-speaking server (OpenAI, Groq, Together, an Ollama OpenAI-compat
-// proxy, the openclaw plugin via api.registerHttpRoute).
+// See docs/ABSTRACT_AGENT_PROTOCOL.md for the HTTP and SSE contract.
 //
 // One interface, one implementation. The PWA-facing routes in
 // proxy/parley/{messages,sessions,history}.ts call into this.
@@ -54,7 +50,7 @@ export interface ConversationSummary {
     tool_count?: number;
     last_active_at: number;
     first_user_message: string | null;
-    /** Space-joined raw hermes session ids (root + rotated children)
+    /** Space-joined raw agent session ids (root + rotated children)
      *  rolled up into this conversation, so the client's session
      *  filter can match a pasted session id. Optional — older
      *  plugins don't emit it. */
@@ -77,7 +73,7 @@ export interface GatewayConversationSummary extends ConversationSummary {
 
 /** Slash-command catalog entry — agent-declared via /v1/commands.
  *  Surfaced in the PWA composer's autocomplete popover. The shape
- *  mirrors hermes_cli.commands.CommandDef (the upstream's single
+ *  mirrors CommandDef (the upstream's single
  *  source of truth). Aliases stay on the canonical row — the PWA
  *  matches both names against the same entry. */
 export interface CommandDef {
@@ -179,7 +175,7 @@ export interface ConversationItem {
    *  'approval', etc.) when the row was persisted by the cron
    *  scheduler / background-task path. Plumbed through from
    *  parley.db msg_links.kind. State.db role stays 'assistant' (single
-   *  source of truth — hermes' context loader sees these too, which
+   *  source of truth — the agent's context loader sees these too, which
    *  is correct: the agent should know what cron output it produced).
    *  PWA reads this as the discriminator to render the row as a
    *  styled notification instead of a regular reply. Absent on
@@ -350,7 +346,7 @@ export class UpstreamHTTPError extends Error {
 // init); UPSTREAM_URL is the legacy alias kept for callers that never init.
 const DEFAULT_URL = process.env.PARLEY_PLATFORM_URL || process.env.UPSTREAM_URL || 'http://127.0.0.1:8645';
 // Fall back to the same shared secret the WS path uses; this lets
-// backends/hermes/plugin auth both transports with one env var.
+// the upstream plugin authenticate both transports with one env var.
 // PARLEY_/PARLEY_ fallback matches proxy/env.mjs (this module stays
 // import-free by design, so the shim is inlined here).
 const DEFAULT_AUTH = (
@@ -384,7 +380,7 @@ export class HTTPAgentUpstream implements UpstreamAgent {
     // Hit the plugin-served `/v1/health` path rather than the bare
     // `/health` (which on openclaw is the gateway's own built-in
     // route — passes even when the parley plugin failed to load).
-    // Hermes plugin exposes both /health and /v1/health to the same
+    // Backend plugin exposes both /health and /v1/health to the same
     // handler. Field bug 2026-05-15: pointed the proxy at openclaw
     // and the bare /health check passed even though the parley
     // plugin wasn't serving any /v1/* routes.

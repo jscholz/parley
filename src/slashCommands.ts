@@ -10,7 +10,7 @@
  * we just make typing them faster + discoverable).
  *
  * Hard constraints:
- *   1. All command logic stays in hermes (this module is rendering +
+ *   1. All command logic stays in the gateway (this module is rendering +
  *      dispatch, NOT validation or execution).
  *   2. Core parley machinery (main.ts/settings.ts/chat.ts) gets only
  *      a small `init({input, onDispatch})` hook; the composer textarea
@@ -61,7 +61,7 @@ let onDispatchCb: ((text: string) => void) | null = null;
  *  Parley-frontend-only (no gateway restart). */
 const PARLEY_SYNTHETIC_COMMANDS: CommandDef[] = [
   {
-    // hermes' own /cron is cli_only (never dispatched by the gateway), so
+    // the agent's own /cron is cli_only (never dispatched by the gateway), so
     // Parley handles this one locally: open Settings › Tasks, or fire a
     // job now — see cronCommand.ts and handleCronLocally().
     name: 'cron',

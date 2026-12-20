@@ -3,7 +3,7 @@
  * built-in memory file — shown as a page inside a settings section, with a
  * plain-text editor for the ones that may be edited.
  *
- * The agent owns the files (backends/hermes/plugin/parley_route_agent_files.py):
+ * The agent owns the files (parley_route_agent_files.py):
  * it says whether a file is editable and why not, and a save is a
  * compare-and-swap on the hash it handed out with the content. If the file
  * changed in between (the agent wrote a memory, another tab saved), the save
@@ -46,7 +46,7 @@ export interface OpenFile {
 
 const DISCARD = { title: 'Discard your changes?', body: 'Your edits to this file have not been saved.', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', danger: true };
 
-/** hermes counts memory against its budget entry by entry, joined by "\n§\n", padding dropped. */
+/** The gateway counts memory against its budget entry by entry, joined by "\n§\n", padding dropped. */
 function memoryChars(text: string): number {
   return text.split('\n§\n').map((e) => e.trim()).filter(Boolean).join('\n§\n').length;
 }

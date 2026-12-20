@@ -303,7 +303,7 @@ def memory_client() -> Dict[str, Any]:
     """The memory provider's client packages as THIS process resolves them: the
     versions on the gateway's own sys.path (what an import loads), and where the
     client module was loaded from once the memory provider has imported it.
-    The box's image pins them; its health check compares (docker/README.md, Memory)."""
+    The box's image pins them; its health check compares (distributions/hermes-box/README.md, Memory)."""
     out: Dict[str, Any] = {"python": sys.executable}
     try:
         from importlib import metadata

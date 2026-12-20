@@ -60,7 +60,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export function describeSchedule(raw: string | null | undefined): string {
   const text = (raw ?? '').trim();
   if (!text) return 'No schedule';
-  // hermes' own shorthand: "every 30m", "every 2h".
+  // the agent's own shorthand: "every 30m", "every 2h".
   const every = /^every\s+(\d+)\s*([mhd])$/i.exec(text);
   if (every) {
     const n = Number(every[1]);

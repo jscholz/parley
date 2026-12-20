@@ -5,7 +5,7 @@
  *  newer message must exclude these:
  *    - backendEventHandlers.handleReplyFinal — a heartbeat reply_final must
  *      not auto-dismiss pending approvals (or spam agent_reply tray rows).
- *    - activityStore.pruneSupersededApprovals — the hermes plugin persists
+ *    - activityStore.pruneSupersededApprovals — the backend plugin persists
  *      push-delivered heartbeats as agent_reply Activity rows server-side
  *      (_persist_activity_for_push), so the snapshot-time prune sees them
  *      too (field bug 2026-07-07: opening the tray dismissed a pending
@@ -17,9 +17,9 @@
 export function isProgressHeartbeatText(raw: string): boolean {
   const s = (raw || '').trim();
   if (!s) return false;
-  // hermes 0.21 shortened the beat to "⏳ Working — N min — iteration i/n,
+  // gateway 0.21 shortened the beat to "⏳ Working — N min — iteration i/n,
   // tool"; the older "⏳ Still working… (N min elapsed — …)" still matches.
-  // The hermes plugin now converts these into `status` envelopes before
+  // The backend plugin now converts these into `status` envelopes before
   // they reach us, so this is a compatibility gate for older plugins.
   return /^⏳\s*(Working|Still working)\b/i.test(s)
     || /\bStill working\.{0,3}\s*\(\s*\d+\s*min elapsed\b.*\biteration\s*\d+\s*\/\s*\d+/i.test(s);
@@ -37,7 +37,7 @@ export function formatTurnStatus(raw: string): string {
   return s.replace(/\s*·\s*$/, '') || 'Thinking';
 }
 
-/** Agent-side STATUS NOTES that hermes persists as ordinary assistant
+/** Agent-side STATUS NOTES that the gateway persists as ordinary assistant
  *  messages: the hindsight recall / retain indicators ("👁️ Hindsight —
  *  recalled 44 memories"), the progress heartbeat (older plugins) and
  *  the inactivity warning. They are not replies — nothing to read aloud,

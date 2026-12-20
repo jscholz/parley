@@ -83,7 +83,7 @@ async function startGateRig(opts: { subscriptionSuffix?: string } = {}) {
     sent,
     sub,
     /** Push an envelope into the proxy's broadcast loop the same way
-     *  a hermes envelope arriving on the persistent /v1/events SSE
+     *  a gateway envelope arriving on the persistent /v1/events SSE
      *  would land. */
     async pushEnv(env: Record<string, any>) {
       const stream = await import('../stream.ts');
@@ -306,7 +306,7 @@ test('payload: notification envelope uses content field over text', async () => 
 });
 
 test('payload: reply_final body preview is pulled from buffered reply_delta text', async () => {
-  // The hermes plugin spec is explicit: reply_final carries
+  // The backend plugin spec is explicit: reply_final carries
   // {type, chat_id, message_id} — no text. Without buffering, every
   // reply push had an empty body and the OS banner just showed
   // "Parley" with nothing under it. stream.ts threads the cumulative
@@ -450,7 +450,7 @@ test('payload: cron envelope strips scheduler boilerplate, leads with agent repl
 });
 
 test('payload: cron envelope without canonical wrapper degrades gracefully', async () => {
-  // Defensive — future hermes versions may change the template. Plain
+  // Defensive — future gateway versions may change the template. Plain
   // content (not wrapped) should fall through with no exception, just
   // no parsing wins.
   const g = await startGateRig();
@@ -746,7 +746,7 @@ import { envelopeToPayload } from '../notifications/dispatch.ts';
 // 2026-10-26 audit: the proxy's push preview had its own approval parser
 // that only knew the pre-0.21.5 wording, so a current approval's push body
 // was the whole raw prompt. It now shares src/notifications/approvalText.
-test('approval push body uses the shared parser for the hermes 0.21.5 wording', () => {
+test('approval push body uses the shared parser for the gateway 0.21.5 wording', () => {
   const raw =
     '⚠️ **Hermes wants to run a command that needs your OK**\n' +
     '```\n' +

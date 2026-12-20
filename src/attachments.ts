@@ -102,7 +102,7 @@ export function isTextMime(mime: string | undefined | null): boolean {
 }
 /** Anything that is not an image, video, PDF, text or audio file: a zip,
  *  a spreadsheet, a binary (2026-12-13). The plugin keeps a durable copy
- *  and hermes tells the agent where it is saved ("The user sent a
+ *  and the gateway tells the agent where it is saved ("The user sent a
  *  document: … It is saved at: …"); nothing is shown to the model, so no
  *  model capability is needed. */
 export function isOtherFileMime(mime: string | undefined | null): boolean {
@@ -267,7 +267,7 @@ export async function add(file) {
   if (!file) return;
   // Accept images + videos + PDFs. The gateway currently bundles
   // images and videos as `{ type: 'image', ... }`; PDFs are rasterized
-  // server-side by the hermes parley plugin (per-page PNGs), so by
+  // server-side by the backend plugin (per-page PNGs), so by
   // the time the agent sees them they're back to image content blocks.
   // Some multimodal models (Gemini, some Gemma variants) decode video
   // frames; others reject. We keep the client permissive — if the

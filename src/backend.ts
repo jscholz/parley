@@ -3,13 +3,8 @@
  * install-time config (PARLEY_BACKEND env var → /config → this module)
  * and re-exports its methods as the shell's single entry point.
  *
- * Post-refactor, parley has a single backend: the proxy's hermes-
- * gateway (the agent contract over /api/parley/*). The legacy
- * openclaw / openai-compat / zeroclaw direct-PWA-to-LLM adapters were
- * removed in step 7 of the parley backend refactor; new
- * deployments wire any agent — hermes, stub, openclaw plugin,
- * a third-party `/v1/responses`-speaker — through the proxy by
- * setting PARLEY_PLATFORM_URL + PARLEY_PLATFORM_TOKEN.
+ * All deployments use the proxy client. Set PARLEY_PLATFORM_URL and
+ * PARLEY_PLATFORM_TOKEN to connect the proxy to a different agent.
  *
  * @typedef {import('./proxyClientTypes.ts').BackendAdapter} BackendAdapter
  */

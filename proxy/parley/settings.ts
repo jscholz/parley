@@ -48,7 +48,7 @@ export async function handleParleySettingsSchema(_req, res) {
     return;
   }
   // No proxy-side filtering — the agent owns the catalog AND the
-  // filter (e.g. hermes-plugin reads its `parley.preferred_models`
+  // filter (e.g. the plugin reads its `parley.preferred_models`
   // config and pre-filters before returning). Parley is a thin
   // forward.
   res.writeHead(200, { 'content-type': 'application/json' });

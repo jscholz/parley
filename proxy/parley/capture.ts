@@ -1,10 +1,8 @@
 /**
- * Capture store + HTTP surface — the server half of meeting capture
- * (design: workspace/documents/agent-development/
- * the 2026-07-07 capture design doc §3.1/§3.3 (redacted)).
+ * Capture store + HTTP surface — the server half of meeting capture.
  *
- * PROXY-owned by design (not the hermes plugin): capture must work on
- * every backend — hermes, Claude Code, even the npx stub with only a
+ * PROXY-owned by design (not the backend plugin): capture must work on
+ * every backend — Claude Code, even the npx stub with only a
  * Deepgram key. Storage is plain files under the parley data home;
  * everything agent-facing is filesystem + chat-message based, so any
  * backend with file tools can read transcripts.
@@ -277,7 +275,7 @@ let capturesDirOverride: string | null = null;
 
 /** Test seam + explicit boot configuration. Production resolution
  *  order: PARLEY_CAPTURES_DIR (redacted points this at his agent
- *  workspace so hermes reads transcripts as plain files) → the
+ *  workspace so the gateway reads transcripts as plain files) → the
  *  parley data home (dataHome(): PARLEY_HOME, else ~/.parley)
  *  /captures. */
 export function initCapture(opts?: { dir?: string }): void {
@@ -539,7 +537,7 @@ export interface StallWarningPayload {
 }
 
 /** Where the warning goes. Push ownership decides the lane: when the
- *  hermes plugin owns push (PARLEY_PUSH_OWNED_BY_PLUGIN) it holds every
+ *  backend plugin owns push (PARLEY_PUSH_OWNED_BY_PLUGIN) it holds every
  *  subscription \u2014 web AND the native shell's APNs tokens \u2014 and this
  *  proxy's own store is empty, which is exactly how the 2026-10-21
  *  warning was "sent" to nobody while a phone with a registered APNs

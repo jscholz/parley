@@ -1,5 +1,5 @@
 // Memory embeddings — the setup wizard's Memory step and Settings › Agent › Memory
-// (the Parley box; docker/README.md "Memory" › "Choosing the embedding model").
+// (see the box README "Memory" › "Choosing the embedding model").
 //
 // A thin door to the box's embedding tool (PARLEY_MEMORY_CMD; the box sets it to
 // `python /opt/parley-box/memory/embeddings.py`). The tool declares the catalogue
