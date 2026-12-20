@@ -5,6 +5,16 @@ set -eu
 HOME_DIR="${HERMES_HOME:-/opt/data}"
 install -d -o hermes -g hermes "$HOME_DIR/plugins" "$HOME_DIR/parley"
 ln -sfn /opt/parley/backends/hermes/plugin "$HOME_DIR/plugins/parley"
+# Long-term memory: the Hindsight memory provider (pinned in the image) and the
+# memory server's own directory (database, password). See docker/README.md.
+ln -sfn /opt/hindsight/plugin "$HOME_DIR/plugins/hindsight"
+install -d -o hermes -g hermes "$HOME_DIR/memory" "$HOME_DIR/hindsight" "$HOME_DIR/logs" \
+    "$HOME_DIR/logs/memory" "$HOME_DIR/logs/health"
+if [ ! -s "$HOME_DIR/memory/db-password" ]; then
+    head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$HOME_DIR/memory/db-password"
+fi
+chown hermes:hermes "$HOME_DIR/memory/db-password"
+chmod 600 "$HOME_DIR/memory/db-password"
 
 touch "$HOME_DIR/.env"
 chmod 600 "$HOME_DIR/.env"

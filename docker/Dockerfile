@@ -8,7 +8,10 @@
 #   docker compose -f docker/compose.yaml up -d --build
 #
 # Build context = the repository root.
-ARG HERMES_IMAGE=nousresearch/hermes-agent:latest
+#
+# The base is pinned (tag + digest), not :latest: a Hermes update is a
+# deliberate change here, tested together with the memory provider pin below.
+ARG HERMES_IMAGE=nousresearch/hermes-agent:v1.0.7@sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f
 FROM ${HERMES_IMAGE}
 
 USER root
@@ -36,15 +39,73 @@ RUN python3 -m venv audio-bridge/.venv \
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund && npm cache clean --force
 
+# ── Long-term memory (docker/README.md, "Memory") ───────────────────────
+# Versions move together; the reference install runs the same server and
+# plugin: hindsight-api-slim 0.6.2, Hermes plugin 2.0.0 (the commit Hermes'
+# own plugin catalog pins), hindsight-client 0.10.1. Database below.
+ARG HINDSIGHT_PLUGIN_SHA=0aca9f80ec87237756c445ac27bf9e5affdc67fe
+ARG EMBED_MODEL=BAAI/bge-small-en-v1.5
+ARG EMBED_REVISION=5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
+ARG RERANK_MODEL=cross-encoder/ms-marco-MiniLM-L6-v2
+ARG RERANK_REVISION=233902d25c440f23af6f7d6e94d2946bac0bee0a
+
+# The memory provider's client library, beside the Parley plugin's packages
+# (same sealed-environment rule as above). hindsight-embed is only used by the
+# provider's "local embedded" mode, but it is declared, and Hermes reports a
+# provider with an undeclared-missing package as broken.
+RUN uv="$(find /opt/hermes/tools -maxdepth 3 -type f -name uv | head -1)" && test -x "$uv" \
+ && "$uv" pip install --python /opt/hermes/.venv/bin/python --no-cache --no-deps \
+      --target /opt/parley-pydeps "hindsight-client==0.10.1" "hindsight-embed==1.3.0" \
+ && PYTHONPATH=/opt/parley-pydeps /opt/hermes/.venv/bin/python -c "import hindsight_client, hindsight_client_api, hindsight_embed, aiohttp_retry, dateutil"
+
+# The provider plugin itself, from the pinned commit.
+RUN mkdir -p /opt/hindsight/plugin \
+ && curl -fsSL "https://codeload.github.com/vectorize-io/hindsight/tar.gz/${HINDSIGHT_PLUGIN_SHA}" \
+    | tar -xz -C /opt/hindsight/plugin --strip-components=3 "hindsight-${HINDSIGHT_PLUGIN_SHA}/hindsight-integrations/hermes" \
+ && grep -q '^version: 2.0.0' /opt/hindsight/plugin/plugin.yaml && test -f /opt/hindsight/plugin/__init__.py \
+ && rm -rf /opt/hindsight/plugin/tests /opt/hindsight/plugin/docs
+
+# The memory server in its own Python (3.12, like the reference install) and
+# environment, every package pinned (docker/hindsight/requirements.txt; torch
+# is the CPU-only build).
+COPY docker/hindsight/requirements.txt /opt/hindsight/requirements.txt
+RUN uv="$(find /opt/hermes/tools -maxdepth 3 -type f -name uv | head -1)" && export UV_PYTHON_INSTALL_DIR=/opt/hindsight/python \
+ && "$uv" python install --no-config 3.12.15 \
+ && "$uv" venv --no-config --python "$("$uv" python find --no-config 3.12.15)" /opt/hindsight/venv \
+ && "$uv" pip install --no-config --no-cache --no-deps --python /opt/hindsight/venv/bin/python \
+      --index-url https://pypi.org/simple --extra-index-url https://download.pytorch.org/whl/cpu \
+      --index-strategy unsafe-best-match -r /opt/hindsight/requirements.txt \
+ && /opt/hindsight/venv/bin/python -c "import hindsight_api, sentence_transformers, torch; assert '+cpu' in torch.__version__"
+
+# PostgreSQL 17 + pgvector from Debian (the base is Debian 13). Not the build
+# pg0-embedded ships, which the reference install uses: its binaries link
+# Ubuntu 22.04's ICU 70 and do not run here. Run directly under s6 at runtime
+# (no cluster from the package; the box makes its own under /opt/data).
+RUN mkdir -p /etc/postgresql-common \
+ && echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.conf \
+ && apt-get update && apt-get install -y --no-install-recommends postgresql-17 postgresql-17-pgvector \
+ && rm -rf /var/lib/apt/lists/* \
+ && ln -s /usr/lib/postgresql/17 /opt/hindsight/pgsql \
+ && /opt/hindsight/pgsql/bin/postgres --version && test -f /usr/share/postgresql/17/extension/vector.control
+
+# Embedding and reranking models, baked in at pinned revisions (no download at
+# first boot; ~220 MB). See docker/README.md for why these two.
+COPY docker/hindsight/fetch-models.py /opt/hindsight/fetch-models.py
+RUN cd /opt/hindsight && HF_HOME=/tmp/hf HF_HUB_DISABLE_TELEMETRY=1 /opt/hindsight/venv/bin/python fetch-models.py embed "$EMBED_MODEL" "$EMBED_REVISION" /opt/hindsight/models/embed \
+ && HF_HOME=/tmp/hf HF_HUB_DISABLE_TELEMETRY=1 /opt/hindsight/venv/bin/python fetch-models.py rerank "$RERANK_MODEL" "$RERANK_REVISION" /opt/hindsight/models/rerank \
+ && rm -rf /tmp/hf && printf '%s@%s\n%s@%s\n' "$EMBED_MODEL" "$EMBED_REVISION" "$RERANK_MODEL" "$RERANK_REVISION" > /opt/hindsight/models/VERSIONS
+
 COPY . .
 RUN npm run build && chown -R hermes:hermes /opt/parley
 
 COPY docker/rootfs/ /
 RUN chmod 0755 /etc/cont-init.d/03-parley-box \
-      /etc/s6-overlay/s6-rc.d/parley-proxy/run \
-      /etc/s6-overlay/s6-rc.d/parley-audio/run \
-      /opt/parley-box/*.sh /opt/parley-box/*.py
+      /etc/s6-overlay/s6-rc.d/*/run /etc/s6-overlay/s6-rc.d/*/finish \
+      /opt/parley-box/*.sh /opt/parley-box/*.py /opt/parley-box/memory/*.sh /opt/parley-box/memory/*.py \
+ && cd /opt/hindsight && /opt/hindsight/venv/bin/python /opt/parley-box/memory/serve.py --self-test
 
-ENV PARLEY_HOME=/opt/data/parley
+ENV PARLEY_HOME=/opt/data/parley \
+    PARLEY_LLM_RELAY=1 \
+    PARLEY_HEALTH_RUNNERS="memory=/opt/hermes/.venv/bin/python /opt/parley-box/memory/health.py"
 EXPOSE 3001
 CMD ["gateway", "run"]

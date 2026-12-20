@@ -1,0 +1,18 @@
+#!/command/with-contenv sh
+# The memory server (Hindsight), started through serve.py, which splits
+# over-long messages before fact extraction. Runs from /opt/hindsight because
+# the server loads the first .env it finds walking up from its working
+# directory (with override), and /opt/data holds Hermes' own .env.
+. /opt/parley-box/memory/env.sh
+if ! memory_enabled; then
+    exit 0
+fi
+# The database comes up first (s6 dependency) but may still be recovering.
+i=0
+until "$PGBIN/pg_isready" -q -h 127.0.0.1 -p "$PARLEY_MEMORY_DB_PORT"; do
+    i=$((i + 1)); [ "$i" -gt 120 ] && { echo "[memory] database not ready after 120 s"; exit 1; }
+    sleep 1
+done
+cd /opt/hindsight
+exec /command/s6-setuidgid hermes nice -n 10 /opt/hindsight/venv/bin/python /opt/parley-box/memory/serve.py \
+    --host 127.0.0.1 --port "$PARLEY_MEMORY_PORT" 2>&1

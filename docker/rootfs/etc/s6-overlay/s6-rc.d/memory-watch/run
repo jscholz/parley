@@ -1,0 +1,8 @@
+#!/command/with-contenv sh
+# Memory health, every 15 minutes: writes the report Settings > Health shows
+# and pushes a notification when memory stops working.
+. /opt/parley-box/memory/env.sh
+if ! memory_enabled; then
+    exit 0
+fi
+exec /command/s6-setuidgid hermes /opt/hermes/.venv/bin/python /opt/parley-box/memory/health.py --watch 900 2>&1

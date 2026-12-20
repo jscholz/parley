@@ -8,7 +8,12 @@ for key in VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY VAPID_SUBJECT; do
     value="$(sed -n "s/^$key=//p" "$HOME_DIR/.env" | tail -1)"
     [ -n "$value" ] && export "$key=$value"
 done
-export PARLEY_PLATFORM_URL="${PARLEY_PLATFORM_URL:-http://127.0.0.1:8645}"
+# Ports (box.env can move every one, so two boxes can share a host): the
+# Parley plugin's adapter inside Hermes, and the audio bridge.
+export PARLEY_PLATFORM_PORT="${PARLEY_PLATFORM_PORT:-8645}"
+export PARLEY_PLATFORM_URL="${PARLEY_PLATFORM_URL:-http://127.0.0.1:${PARLEY_PLATFORM_PORT}}"
+export PARLEY_AUDIO_PORT="${PARLEY_AUDIO_PORT:-8643}"
+export PARLEY_AUDIO_BRIDGE_URL="${PARLEY_AUDIO_BRIDGE_URL:-http://127.0.0.1:${PARLEY_AUDIO_PORT}}"
 export PARLEY_HOME="${PARLEY_HOME:-$HOME_DIR/parley}"
 export PARLEY_ENV_FILE="$PARLEY_HOME/parley.env"
 # Settings saved from the browser (a speech key from the setup wizard) live in

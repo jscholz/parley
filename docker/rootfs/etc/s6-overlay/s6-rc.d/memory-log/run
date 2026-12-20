@@ -1,0 +1,5 @@
+#!/command/with-contenv sh
+# Memory server log: to docker logs (the "1") and to a rotated file the health
+# check reads ($HERMES_HOME/logs/memory/current).
+dir="${HERMES_HOME:-/opt/data}/logs/memory"
+exec /command/s6-setuidgid hermes /command/s6-log 1 n10 s1000000 T "$dir"

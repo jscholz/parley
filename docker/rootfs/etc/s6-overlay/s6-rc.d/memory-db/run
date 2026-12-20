@@ -1,0 +1,9 @@
+#!/command/with-contenv sh
+# The memory server's database: PostgreSQL 18 + pgvector (the build pg0-embedded
+# ships), data in $HERMES_HOME/memory/postgres so a volume backup or wipe covers it.
+. /opt/parley-box/memory/env.sh
+if ! memory_enabled; then
+    echo "[memory-db] PARLEY_BOX_MEMORY=${PARLEY_BOX_MEMORY}: not starting"
+    exit 0
+fi
+exec /command/s6-setuidgid hermes /opt/parley-box/memory/db-run.sh 2>&1

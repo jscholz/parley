@@ -1,0 +1,299 @@
+"""Memory health for the Parley box — what Settings > Health shows as "memory".
+
+Memory fails silently: a reply never says that nothing was saved. This check
+makes it visible. It writes the report Parley's Health section reads
+(``<state dir>/memory.report.txt`` + ``memory.last-run``, the format of
+backends/hermes/plugin/parley_route_health.py) and, in --watch mode, pushes a
+notification when memory goes from working to failing.
+
+  health.py                 one run with the end-to-end probe (Settings > Health > Run;
+                            the runner appends --no-alert)
+  health.py --watch 900     every 900 s, light checks only (no model tokens), alerts on FAIL
+
+Checks:
+  server      the memory server and its database answer (/health)
+  model       which model extraction goes to (the agent's own, via the relay); no model
+              connected = memory idle, not an error
+  extraction  the relay's last call (a failure there is a dropped memory)
+  saves       the bank's recent retain operations: the latest failed, or saves stuck waiting
+  writes      saves the Hermes plugin gave up on (errors.log, unsent-retains)
+  probe       (one-shot only) save a code word into a scratch bank and find it again
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, List, Optional, Tuple
+
+HOME = Path(os.environ.get("HERMES_HOME") or "/opt/data")
+STATE_DIR = Path(os.environ.get("PARLEY_HEALTH_STATE_DIR") or HOME / "logs" / "health")
+MEM_URL = "http://127.0.0.1:%s" % (os.environ.get("PARLEY_MEMORY_PORT") or "8765")
+PLATFORM_URL = (os.environ.get("PARLEY_PLATFORM_URL")
+                or "http://127.0.0.1:%s" % (os.environ.get("PARLEY_PLATFORM_PORT") or "8645")).rstrip("/")
+NAME = "memory"
+PROBE_BANK = "healthcheck"
+STUCK_S = 30 * 60
+RECENT_S = 2 * 3600
+
+Result = Tuple[str, str, str]  # (OK|WARN|FAIL, id, detail)
+
+
+def _env_file_value(key: str) -> str:
+    value = os.environ.get(key, "")
+    try:
+        for line in (HOME / ".env").read_text().splitlines():
+            if line.startswith(key + "="):
+                value = line[len(key) + 1:].strip()  # last one wins, like env.sh
+    except OSError:
+        pass
+    return value
+
+
+def _token() -> str:
+    return os.environ.get("PARLEY_PLATFORM_TOKEN") or _env_file_value("PARLEY_PLATFORM_TOKEN")
+
+
+def _http(method: str, url: str, body: Any = None, token: str = "", timeout: float = 10) -> Tuple[int, Any]:
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            code = r.status
+    except urllib.error.HTTPError as e:
+        raw, code = e.read(), e.code
+    try:
+        return code, json.loads(raw or b"null")
+    except ValueError:
+        return code, raw.decode(errors="replace")[:300]
+
+
+def _ago(ts: Optional[float]) -> str:
+    if not ts:
+        return "never"
+    s = max(0, int(time.time() - ts))
+    return f"{s}s ago" if s < 120 else f"{s // 60} min ago" if s < 7200 else f"{s // 3600} h ago"
+
+
+def _iso_ts(text: Optional[str]) -> Optional[float]:
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def bank_id() -> str:
+    try:
+        return json.loads((HOME / "hindsight" / "config.json").read_text()).get("bank_id") or "hermes"
+    except Exception:
+        return "hermes"
+
+
+def check_server() -> Result:
+    try:
+        code, body = _http("GET", MEM_URL + "/health", timeout=5)
+    except Exception as e:
+        return "FAIL", "server", f"memory server not answering on {MEM_URL} ({e.__class__.__name__}) — see docker logs, [memory]"
+    if code != 200:
+        return "FAIL", "server", f"memory server unhealthy ({code}): {str(body)[:200]}"
+    version = ""
+    try:
+        _, v = _http("GET", MEM_URL + "/version", timeout=5)
+        version = f" (hindsight {v.get('api_version')})" if isinstance(v, dict) else ""
+    except Exception:
+        pass
+    return "OK", "server", f"memory server and database up{version}"
+
+
+def relay_status() -> Optional[dict]:
+    try:
+        code, body = _http("GET", PLATFORM_URL + "/v1/llm/status", token=_token(), timeout=5)
+    except Exception:
+        return None
+    return body if code == 200 and isinstance(body, dict) else None
+
+
+def check_model(st: Optional[dict]) -> Result:
+    if st is None:
+        return "WARN", "model", "the agent is not answering (gateway starting?) — extraction cannot run"
+    model = (st.get("connected") or {}).get("model")
+    if not model:
+        return "OK", "model", "no model connected yet — memory is idle until one is (Settings > Agent)"
+    return "OK", "model", f"extraction uses the agent's model: {model}"
+
+
+def check_extraction(st: Optional[dict]) -> Result:
+    if st is None:
+        return "WARN", "extraction", "relay status unavailable"
+    ok_at, err_at = st.get("last_ok_at"), st.get("last_error_at")
+    counts = f"{st.get('calls_ok', 0)} ok / {st.get('calls_failed', 0)} failed since the agent started"
+    if err_at and (not ok_at or err_at > ok_at):
+        level = "FAIL" if time.time() - err_at < RECENT_S else "WARN"
+        return level, "extraction", f"last model call FAILED {_ago(err_at)}: {st.get('last_error')} ({counts})"
+    if not ok_at:
+        return "OK", "extraction", f"no extraction calls yet ({counts})"
+    return "OK", "extraction", f"last model call ok {_ago(ok_at)}, {st.get('last_ms')} ms ({counts})"
+
+
+def check_saves(bank: str) -> Result:
+    try:
+        code, body = _http("GET", f"{MEM_URL}/v1/default/banks/{bank}/operations?type=retain&limit=50", timeout=10)
+    except Exception as e:
+        return "WARN", "saves", f"could not list saves ({e.__class__.__name__})"
+    if code == 404:
+        return "OK", "saves", f"bank {bank} has no memories yet"
+    if code != 200 or not isinstance(body, dict):
+        return "WARN", "saves", f"could not list saves ({code})"
+    ops = body.get("operations") or []
+    if not ops:
+        return "OK", "saves", f"no saves yet in bank {bank}"
+    now = time.time()
+    done = [o for o in ops if o.get("status") == "completed"]
+    failed = [o for o in ops if o.get("status") == "failed"]
+    stuck = [o for o in ops if o.get("status") in ("pending", "processing")
+             and now - (_iso_ts(o.get("created_at")) or now) > STUCK_S]
+    latest = ops[0]
+    summary = f"{len(done)} done, {len(failed)} failed of the last {len(ops)} in bank {bank}"
+    if latest.get("status") == "failed":
+        return "FAIL", "saves", f"latest save FAILED ({_ago(_iso_ts(latest.get('created_at')))}): {(latest.get('error_message') or '')[:200]} — {summary}"
+    if stuck:
+        return "WARN", "saves", f"{len(stuck)} saves waiting over {STUCK_S // 60} min — {summary}"
+    last_ok = _iso_ts(done[0].get("created_at")) if done else None
+    return "OK", "saves", f"last save completed {_ago(last_ok)}; {summary}"
+
+
+def check_writes() -> Result:
+    """Saves the Hermes plugin dropped before they reached the server (a 4xx from a
+    server/plugin version skew looked like this for two days on the reference install)."""
+    since = time.time() - 86400
+    drops: List[str] = []
+    for name in ("errors.log", "agent.log"):
+        try:
+            for line in (HOME / "logs" / name).read_text(errors="replace").splitlines()[-5000:]:
+                if "Hindsight retain failed" in line:
+                    ts = _iso_ts(line[:19].replace(" ", "T") + "+00:00") or 0
+                    if ts >= since:
+                        drops.append(line.strip())
+        except OSError:
+            pass
+        if drops:
+            break
+    unsent = HOME / "hindsight" / "unsent-retains"
+    waiting = len(list(unsent.glob("*"))) if unsent.is_dir() else 0
+    if drops:
+        return "FAIL", "writes", f"{len(drops)} saves dropped by the agent in 24 h, latest: {drops[-1][-200:]}"
+    if waiting:
+        return "WARN", "writes", f"{waiting} saves queued on disk, not yet accepted by the memory server"
+    return "OK", "writes", "no saves dropped by the agent in 24 h"
+
+
+def probe() -> Result:
+    """Save a code word into a scratch bank and recall it: extraction (model), embeddings,
+    database and search in one round trip. Costs one small extraction call."""
+    _http("DELETE", f"{MEM_URL}/v1/default/banks/{PROBE_BANK}", timeout=30)
+    code_word = "amber-%s-%04d" % (time.strftime("%H%M%S"), os.getpid() % 10000)
+    content = (f"User: Please remember this for the box's health log: today the memory probe code word is "
+               f"{code_word}. It replaces any earlier code word.\nAssistant: Noted. The memory probe code word is now {code_word}.")
+    t0 = time.monotonic()
+    code, out = _http("POST", f"{MEM_URL}/v1/default/banks/{PROBE_BANK}/memories",
+                      {"items": [{"content": content, "context": "health-probe"}], "async": False}, timeout=300)
+    retain_s = time.monotonic() - t0
+    if code != 200 or not (isinstance(out, dict) and out.get("success")):
+        return "FAIL", "probe", f"saving a test memory FAILED ({code}): {str(out)[:200]}"
+    t1 = time.monotonic()
+    code, rec = _http("POST", f"{MEM_URL}/v1/default/banks/{PROBE_BANK}/memories/recall",
+                      {"query": "What is the memory probe code word?", "budget": "low"}, timeout=120)
+    recall_s = time.monotonic() - t1
+    text = json.dumps(rec)
+    if code != 200:
+        return "FAIL", "probe", f"saved, but recall FAILED ({code}): {text[:200]}"
+    if code_word not in text:
+        return "FAIL", "probe", (f"saved in {retain_s:.1f}s but recall did not find the code word — extraction "
+                                 f"stored nothing usable: {text[:160]}")
+    return "OK", "probe", f"saved and recalled a test memory (save {retain_s:.1f}s, recall {recall_s:.2f}s)"
+
+
+def run(deep: bool) -> Tuple[str, str]:
+    results: List[Result] = [check_server()]
+    st = relay_status()
+    results += [check_model(st), check_extraction(st)]
+    server_up = results[0][0] == "OK"
+    if server_up:
+        results.append(check_saves(bank_id()))
+    results.append(check_writes())
+    model_connected = bool(st and (st.get("connected") or {}).get("model"))
+    if deep and server_up and model_connected:
+        try:
+            results.append(probe())
+        except Exception as e:
+            results.append(("FAIL", "probe", f"probe crashed: {e.__class__.__name__}: {e}"))
+    worst = "FAIL" if any(r[0] == "FAIL" for r in results) else "WARN" if any(r[0] == "WARN" for r in results) else "OK"
+    icon = {"OK": "✅", "WARN": "🟡", "FAIL": "🔴"}[worst]
+    n = {s: sum(1 for r in results if r[0] == s) for s in ("FAIL", "WARN", "OK")}
+    lines = [f"{icon} memory health — {time.strftime('%Y-%m-%d %H:%M')} — {n['FAIL']} FAIL · {n['WARN']} WARN · {n['OK']} OK"]
+    for level in ("FAIL", "WARN", "OK"):
+        lines += [f"{level:<4} {rid} — {detail}" for lv, rid, detail in results if lv == level]
+    return worst, "\n".join(lines) + "\n"
+
+
+def write_state(worst: str, report: str) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_DIR / f".{NAME}.report.tmp"
+    tmp.write_text(report)
+    tmp.replace(STATE_DIR / f"{NAME}.report.txt")
+    (STATE_DIR / f"{NAME}.last-run").write_text(f"{int(time.time())} {worst}\n")
+
+
+def alert_on_transition(worst: str, report: str) -> None:
+    """One push when memory goes to FAIL (not every 15 min while it stays there)."""
+    marker = STATE_DIR / f"{NAME}.alerted"
+    if worst != "FAIL":
+        marker.unlink(missing_ok=True)
+        return
+    if marker.exists():
+        return
+    first = next((ln for ln in report.splitlines() if ln.startswith("FAIL")), "memory check failed")
+    try:
+        _http("POST", PLATFORM_URL + "/v1/push/system", {"title": "Memory is not saving", "body": first[5:][:240],
+                                                          "tag": "parley-memory"}, token=_token(), timeout=10)
+        marker.write_text(str(int(time.time())))
+    except Exception as e:
+        print(f"[memory-watch] push failed: {e}", file=sys.stderr)
+
+
+def main(argv: List[str]) -> int:
+    if "--watch" in argv:
+        interval = int(argv[argv.index("--watch") + 1]) if len(argv) > argv.index("--watch") + 1 else 900
+        time.sleep(min(120, interval))  # let the server and the gateway come up first
+        while True:
+            try:
+                worst, report = run(deep=False)
+                write_state(worst, report)
+                alert_on_transition(worst, report)
+                if worst != "OK":
+                    print(report, end="", flush=True)
+            except Exception as e:  # never let the watcher die quietly
+                print(f"[memory-watch] check crashed: {e.__class__.__name__}: {e}", flush=True)
+            time.sleep(interval)
+    worst, report = run(deep="--no-probe" not in argv)
+    write_state(worst, report)
+    if "--no-alert" not in argv:
+        alert_on_transition(worst, report)
+    print(report, end="")
+    return {"OK": 0, "WARN": 1, "FAIL": 2}[worst]
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

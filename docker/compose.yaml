@@ -1,4 +1,4 @@
-# Parley box: Hermes + Parley in one container.
+# Parley box: Hermes + Parley + long-term memory in one container.
 #
 #   docker compose -f docker/compose.yaml up -d --build
 #   open http://127.0.0.1:3001          # first run asks for a model in the browser
@@ -9,19 +9,24 @@
 # the machine's real addresses. The app listens on 127.0.0.1 only; put it
 # behind something that adds HTTPS and access control (e.g. `tailscale serve`)
 # before using it from another device — the microphone needs HTTPS.
+#
+# A second box on the same machine (rehearsals): its own project name, its own
+# env file with every port moved (docker/README.md, "Two boxes on one host"):
+#   PARLEY_BOX_NAME=parley-box-2 PARLEY_BOX_ENV_FILE=box2.env \
+#     docker compose -p parleybox2 -f docker/compose.yaml up -d
 services:
   parley-box:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    image: parley-box
-    container_name: parley-box
+    image: ${PARLEY_BOX_IMAGE:-parley-box}
+    container_name: ${PARLEY_BOX_NAME:-parley-box}
     restart: unless-stopped
     network_mode: host
     # Optional: a blank box is set up in the browser. Use box.env only to hand
-    # someone a box that already has keys.
+    # someone a box that already has keys, or to move its ports.
     env_file:
-      - path: box.env
+      - path: ${PARLEY_BOX_ENV_FILE:-box.env}
         required: false
     volumes:
       - parley-box-data:/opt/data
