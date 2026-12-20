@@ -164,6 +164,189 @@ class BackupToolTest(unittest.TestCase):
         nxt = self.b.next_run_at(st)
         self.assertEqual(nxt, self.b._slot(local + timedelta(days=1)))
 
+    # ── review fixes (2026-12-20) ──────────────────────────────────────
+
+    def _no_sqlite(self):
+        class NoLib:
+            version = "test"
+
+            def copy(self, src, dst):
+                raise AssertionError("no SQLite databases in these tests")
+        self.b._SQLite = NoLib
+        self.b.find_sqlite = lambda home=None: []
+
+    def _pgdata(self):
+        pg = self.home / "memory" / "postgres"
+        pg.mkdir(parents=True)
+        (pg / "PG_VERSION").write_text("17\n")
+        (self.home / "memory" / "db-password").write_text("pw\n")
+
+    def test_memory_down_makes_an_incomplete_snapshot(self):
+        """Finding 1: the manifest says what is missing, and the snapshot is tagged so."""
+        self._no_sqlite()
+        self._pgdata()
+        os.environ["PARLEY_BOX_MEMORY"] = "on"
+        self.b.pg_running = lambda port: False
+        manifest, excludes, errors = self.b.make_dumps(lambda phase: None)
+        self.assertFalse(manifest["complete"])
+        self.assertTrue(manifest["postgres_expected"])
+        self.assertIsNone(manifest["postgres"])
+        self.assertIn("not running", manifest["missing"][0])
+        self.assertIn(str(self.home / "memory" / "postgres"), excludes)
+        on_disk = json.loads((self.home / "box-backup" / "dumps" / "MANIFEST.json").read_text())
+        self.assertFalse(on_disk["complete"])
+        seen = []
+        self.b.STATE.mkdir(parents=True, exist_ok=True)
+        self.b.restic = lambda args, **kw: seen.append(args) or type("P", (), {
+            "returncode": 0, "stdout": json.dumps({"message_type": "summary", "snapshot_id": "abc"}), "stderr": ""})()
+        self.b.snapshot([], "nightly", complete=False)
+        self.assertIn("incomplete", seen[-1])
+        self.b.snapshot([], "nightly", complete=True)
+        self.assertIn("complete", seen[-1])
+        self.assertNotIn("incomplete", seen[-1])
+
+    def test_retention_never_lets_incomplete_snapshots_push_out_complete_ones(self):
+        """Finding 1: forget runs per tag; untagged (older) snapshots are tagged by their manifest first."""
+        calls = []
+        snaps = [{"id": "old1", "tags": ["parley-box", "nightly"], "paths": ["/opt/data"]},
+                 {"id": "new1", "tags": ["parley-box", "nightly", "complete"], "paths": ["/opt/data"]}]
+        manifests = {"old1": {"sqlite": [], "postgres": {"method": "pg_dump"}}}
+
+        def fake(args, repo=None, env=None, **kw):
+            calls.append(args)
+            out = ""
+            rc = 0
+            if args[0] == "snapshots":
+                out = json.dumps(snaps)
+            elif args[0] == "dump":
+                m = manifests.get(args[2])
+                rc, out = (0, json.dumps(m)) if m and args[3].endswith("MANIFEST.json") else (1, "")
+            return type("P", (), {"returncode": rc, "stdout": out, "stderr": ""})()
+        self.b.restic = fake
+        self.assertIsNone(self.b.forget_prune())
+        self.assertEqual(calls[2][:2], ["tag", "--add"])
+        self.assertEqual(calls[2][2:], ["complete", "old1"])
+        forgets = [c for c in calls if c[0] == "forget"]
+        self.assertEqual(forgets[0][forgets[0].index("--tag") + 1], "incomplete")
+        self.assertIn("--keep-last", forgets[0])
+        self.assertNotIn("--prune", forgets[0])
+        self.assertEqual(forgets[1][forgets[1].index("--tag") + 1], "complete")
+        self.assertIn("--keep-daily", forgets[1])
+        self.assertIn("--prune", forgets[1])
+
+    def test_an_old_snapshot_without_its_memory_dump_counts_as_incomplete(self):
+        def fake(args, repo=None, env=None, **kw):
+            path = args[3] if args[0] == "dump" else ""
+            if path.endswith("MANIFEST.json"):
+                return type("P", (), {"returncode": 0, "stdout": json.dumps({"sqlite": [], "postgres": None}), "stderr": ""})()
+            if path.endswith("memory/db-password"):
+                return type("P", (), {"returncode": 0, "stdout": "pw", "stderr": ""})()
+            return type("P", (), {"returncode": 1, "stdout": "", "stderr": ""})()
+        self.b.restic = fake
+        snap = {"id": "x", "tags": ["parley-box"], "paths": ["/opt/data"]}
+        self.assertFalse(self.b.snapshot_complete(snap, None, None))
+        self.assertFalse(self.b.snapshot_complete({**snap, "tags": ["incomplete"]}, None, None))
+        self.assertTrue(self.b.snapshot_complete({**snap, "tags": ["complete"]}, None, None))
+
+    def test_a_dump_waits_for_a_memory_model_swap(self):
+        """Finding 5: the dump and the embedding choice are taken under the swap lock."""
+        import fcntl
+        self._no_sqlite()
+        self._pgdata()
+        os.environ["PARLEY_BOX_MEMORY"] = "on"
+        self.b.pg_running = lambda port: True
+        self.b.SWAP_LOCK_WAIT_S = 1
+        fd = os.open(self.home / "memory" / ".swap.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            manifest, _, errors = self.b.make_dumps(lambda phase: None)
+        finally:
+            os.close(fd)
+        self.assertFalse(manifest["complete"])
+        self.assertIn("switching over", errors[0])
+
+    def test_the_embedding_choice_is_captured_with_the_database(self):
+        """Finding 5: memory off and stopped: the files at rest + the choice files beside them."""
+        self._no_sqlite()
+        self._pgdata()
+        os.environ["PARLEY_BOX_MEMORY"] = "off"
+        try:
+            (self.home / "memory" / "embedding.json").write_text('{"active": {"key": "server|x|m|768"}}')
+            manifest, _, errors = self.b.make_dumps(lambda phase: None)
+        finally:
+            os.environ["PARLEY_BOX_MEMORY"] = "on"
+        self.assertTrue(manifest["complete"], errors)
+        self.assertEqual(manifest["memory_config"], ["embedding.json"])
+        self.assertIn("server|x|m|768", (self.home / "box-backup" / "dumps" / "memory-config" / "embedding.json").read_text())
+
+    def test_destination_times_are_iso_strings(self):
+        """Finding 13: the browser parses these with Date.parse."""
+        d = {"id": "abc123", "kind": "folder"}
+        out = self.b.public_dest(d, {"destinations": {"abc123": {"ok": True, "last_copy_at": 1766246400.5,
+                                                               "last_ok_at": 1766246400.5}}})
+        for k in ("last_copy_at", "last_ok_at"):
+            self.assertIsInstance(out[k], str)
+            self.assertEqual(datetime.fromisoformat(out[k]).timestamp(), 1766246400.5)
+        self.assertIsNone(self.b.public_dest(d, {})["last_ok_at"])
+
+
+RESTIC = os.environ.get("PARLEY_RESTIC") or "/usr/local/bin/restic"
+
+
+@unittest.skipUnless(os.path.exists(RESTIC), "restic is not installed here (runs in the box image)")
+class RestoreSelectionTest(unittest.TestCase):
+    """Finding 1 with the real restic: `latest` restores the newest COMPLETE snapshot."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.b = load(self.home)
+        self.b.key_init()
+        self.b.ensure_local_repo()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _snap(self, note: str, complete: bool):
+        dumps = self.home / "box-backup" / "dumps"
+        dumps.mkdir(parents=True, exist_ok=True)
+        (self.home / "note.txt").write_text(note)
+        self.b.write_json(dumps / "MANIFEST.json", {"format": 2, "sqlite": [], "postgres": None, "memory_config": [],
+                                                    "postgres_expected": not complete, "complete": complete,
+                                                    "missing": [] if complete else ["memory database: down"]})
+        self.b.snapshot([], "nightly", complete=complete)
+        time.sleep(1.1)
+
+    def _restore(self, target: Path, *extra: str) -> int:
+        import argparse
+        a = argparse.Namespace(target=str(target), key=None, key_file=str(self.b.KEY_FILE), from_=str(self.b.REPO),
+                               list=False, snapshot="latest", in_place=False, allow_running=True, allow_incomplete=False)
+        for e in extra:
+            if e == "--allow-incomplete":
+                a.allow_incomplete = True
+            else:
+                a.snapshot = e
+        return self.b.restore(a)
+
+    def test_latest_skips_an_incomplete_snapshot(self):
+        self._snap("good", complete=True)
+        self._snap("memory was down", complete=False)
+        target = self.root / "t1"
+        self.assertEqual(self._restore(target), 0)
+        self.assertEqual((target / "note.txt").read_text(), "good")
+        snaps = self.b.repo_snapshots()
+        bad = next(s for s in snaps if "incomplete" in s["tags"])
+        self.assertEqual(self._restore(self.root / "t2", bad["short_id"]), 1, "an incomplete one needs --allow-incomplete")
+        self.assertFalse((self.root / "t2" / "note.txt").exists(), "and nothing was written")
+        self.assertEqual(self._restore(self.root / "t3", bad["short_id"], "--allow-incomplete"), 0)
+        self.assertEqual((self.root / "t3" / "note.txt").read_text(), "memory was down")
+
+    def test_only_incomplete_snapshots_refuse_latest(self):
+        self._snap("memory was down", complete=False)
+        self.assertEqual(self._restore(self.root / "t"), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

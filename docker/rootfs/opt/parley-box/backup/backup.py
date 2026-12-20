@@ -113,6 +113,13 @@ EXCLUDES = [
 
 ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32: no I, L, O, U
 
+# Shared with memory/embeddings.py (its swap holds it; a dump waits for it).
+MEMORY_SWAP_LOCK = ".swap.lock"
+MEMORY_CONFIG_FILES = ("embedding.json", "embedding-job.json")
+SWAP_LOCK_WAIT_S = 30 * 60
+INCOMPLETE_KEEP = 3                # incomplete snapshots kept (newest), apart from the complete ones' retention
+MANIFEST_REL = "box-backup/dumps/MANIFEST.json"
+
 EX_BUSY = 75                       # export / run: another run holds the lock
 
 
@@ -128,6 +135,13 @@ def now() -> float:
 
 def iso(ts: Optional[float]) -> Optional[str]:
     return datetime.fromtimestamp(ts, timezone.utc).isoformat() if ts else None
+
+
+def _iso_any(v: Any) -> Optional[str]:
+    """A stored time (Unix seconds, or already ISO) as ISO 8601."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return iso(float(v))
+    return v if isinstance(v, str) and v else None
 
 
 def tz() -> Any:
@@ -312,7 +326,9 @@ def public_dest(d: dict, st: dict) -> dict:
     """A destination as the UI sees it: never a credential."""
     s = (st.get("destinations") or {}).get(d["id"], {})
     out = {"id": d["id"], "kind": d["kind"], "label": dest_label(d), "added_at": d.get("added_at"),
-           "last_copy_at": s.get("last_copy_at"), "last_ok_at": s.get("last_ok_at"),
+           # ISO 8601, like every other time in status (review finding 13: Unix seconds
+           # read as "Copied NaN days ago" in the browser).
+           "last_copy_at": _iso_any(s.get("last_copy_at")), "last_ok_at": _iso_any(s.get("last_ok_at")),
            "ok": s.get("ok"), "error": s.get("error"), "snapshots": s.get("snapshots")}
     if d["kind"] == "s3":
         out.update({"endpoint": d.get("endpoint"), "bucket": d.get("bucket"), "prefix": d.get("prefix") or FOLDER_REPO_NAME})
@@ -562,11 +578,44 @@ def pg_running(port: str) -> bool:
                           capture_output=True, timeout=10).returncode == 0
 
 
+@contextlib.contextmanager
+def memory_swap_lock(wait_s: float) -> Iterator[bool]:
+    """The lock memory/embeddings.py holds from a model change's swap until its choice
+    file follows (review finding 5): the dump and the embedding choice it is paired
+    with are taken under it, so a snapshot never pairs old vectors with a new model."""
+    path = HOME / "memory" / MEMORY_SWAP_LOCK
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    got = False
+    deadline = now() + wait_s
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                got = True
+                break
+            except BlockingIOError:
+                if now() >= deadline:
+                    break
+                time.sleep(2)
+        yield got
+    finally:
+        if got:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
 def make_dumps(progress) -> Tuple[dict, List[str], List[str]]:
-    """Dump every live database into DUMPS. Returns (manifest, extra excludes, errors)."""
+    """Dump every live database into DUMPS. Returns (manifest, extra excludes, errors).
+
+    Any error makes the snapshot INCOMPLETE (manifest "complete": false, restic tag
+    "incomplete"): it is still taken (the files in it are worth having), but a
+    restore of "latest" skips it and retention never lets it push out a complete
+    one (review finding 1)."""
     shutil.rmtree(DUMPS, ignore_errors=True)
     (DUMPS / "sqlite").mkdir(parents=True)
-    manifest: Dict[str, Any] = {"made_at": iso(now()), "home": str(HOME), "sqlite": [], "postgres": None}
+    manifest: Dict[str, Any] = {"format": 2, "made_at": iso(now()), "home": str(HOME), "sqlite": [], "postgres": None,
+                                "postgres_expected": False, "memory_config": [], "complete": False, "missing": []}
     excludes: List[str] = []
     errors: List[str] = []
     progress("copying chat databases")
@@ -582,32 +631,58 @@ def make_dumps(progress) -> Tuple[dict, List[str], List[str]]:
             errors.append(f"{rel}: {e}")
     pgdata = HOME / "memory" / "postgres"
     if (pgdata / "PG_VERSION").exists():
+        manifest["postgres_expected"] = True
         pg = pg_settings()
-        if pg_running(pg["port"]):
-            progress("dumping the memory database")
-            out = DUMPS / "postgres" / "hindsight.dump"
-            out.parent.mkdir(parents=True)
-            cmd = [str(PGBIN / "pg_dump"), "-h", "127.0.0.1", "-p", pg["port"], "-U", "hindsight", "-d", "hindsight",
-                   "--format=custom", "--compress=0", "--file", str(out),   # restic compresses and deduplicates
-                   # a re-index in progress: its side table rebuilds itself (resumable)
-                   "--exclude-table-data=public.parley_embed_stage"]
-            proc = subprocess.run(["ionice", "-c3", "nice", "-n", "19"] + cmd if shutil.which("ionice") else cmd,
-                                  env={**os.environ, "PGPASSWORD": pg["password"]}, capture_output=True, text=True, timeout=3600)
-            if proc.returncode == 0:
-                manifest["postgres"] = {"method": "pg_dump", "database": "hindsight", "file": "postgres/hindsight.dump",
-                                        "version": (pgdata / "PG_VERSION").read_text().strip()}
-                excludes.append(str(pgdata))
-            else:
-                errors.append("memory database: pg_dump failed: " + _scrub(proc.stderr.strip())[:300])
-                excludes.append(str(pgdata))   # a running server's files are never a consistent copy
-        elif memory_enabled():
-            errors.append("memory database: the server is not running, so it could not be dumped")
-            excludes.append(str(pgdata))
-        else:
-            # Memory is off and its server stopped: the files at rest are consistent.
-            manifest["postgres"] = {"method": "files", "path": "memory/postgres"}
+        with memory_swap_lock(SWAP_LOCK_WAIT_S) as got_swap:
+            _dump_postgres(progress, pg, pgdata, got_swap, manifest, excludes, errors)
+    manifest["complete"] = not errors
+    manifest["missing"] = [_scrub(e)[:300] for e in errors]
     write_json(DUMPS / "MANIFEST.json", manifest)
     return manifest, excludes, errors
+
+
+def _copy_memory_config(manifest: dict) -> None:
+    """The embedding choice and job files as they were at the dump (under the swap lock)."""
+    out = DUMPS / "memory-config"
+    out.mkdir(parents=True, exist_ok=True)
+    for name in MEMORY_CONFIG_FILES:
+        src = HOME / "memory" / name
+        if src.exists():
+            shutil.copy2(src, out / name)
+            manifest["memory_config"].append(name)
+
+
+def _dump_postgres(progress, pg: Dict[str, str], pgdata: Path, got_swap: bool, manifest: dict,
+                   excludes: List[str], errors: List[str]) -> None:
+    if not got_swap:
+        errors.append("memory database: a change of memory model was switching over for "
+                      f"{SWAP_LOCK_WAIT_S // 60} min, so it could not be dumped")
+        excludes.append(str(pgdata))
+    elif pg_running(pg["port"]):
+        progress("dumping the memory database")
+        out = DUMPS / "postgres" / "hindsight.dump"
+        out.parent.mkdir(parents=True)
+        cmd = [str(PGBIN / "pg_dump"), "-h", "127.0.0.1", "-p", pg["port"], "-U", "hindsight", "-d", "hindsight",
+               "--format=custom", "--compress=0", "--file", str(out),   # restic compresses and deduplicates
+               # a re-index in progress: its side table rebuilds itself (resumable)
+               "--exclude-table-data=public.parley_embed_stage"]
+        proc = subprocess.run(["ionice", "-c3", "nice", "-n", "19"] + cmd if shutil.which("ionice") else cmd,
+                              env={**os.environ, "PGPASSWORD": pg["password"]}, capture_output=True, text=True, timeout=3600)
+        if proc.returncode == 0:
+            manifest["postgres"] = {"method": "pg_dump", "database": "hindsight", "file": "postgres/hindsight.dump",
+                                    "version": (pgdata / "PG_VERSION").read_text().strip()}
+            _copy_memory_config(manifest)
+            excludes.append(str(pgdata))
+        else:
+            errors.append("memory database: pg_dump failed: " + _scrub(proc.stderr.strip())[:300])
+            excludes.append(str(pgdata))   # a running server's files are never a consistent copy
+    elif memory_enabled():
+        errors.append("memory database: the server is not running, so it could not be dumped")
+        excludes.append(str(pgdata))
+    else:
+        # Memory is off and its server stopped: the files at rest are consistent.
+        manifest["postgres"] = {"method": "files", "path": "memory/postgres"}
+        _copy_memory_config(manifest)
 
 
 def _glob_escape(p: str) -> str:
@@ -664,11 +739,12 @@ def save_status(st: dict) -> None:
     write_json(STATUS_FILE, st)
 
 
-def snapshot(excludes: List[str], reason: str) -> Tuple[dict, List[str]]:
+def snapshot(excludes: List[str], reason: str, complete: bool = True) -> Tuple[dict, List[str]]:
     exclude_file = STATE / "excludes.txt"
     lines = [str(HOME / e) for e in EXCLUDES] + [_glob_escape(e) for e in excludes]
     exclude_file.write_text("\n".join(lines) + "\n")
     proc = restic(["backup", str(HOME), "--json", "--host", SNAPSHOT_HOST, "--tag", "parley-box", "--tag", reason,
+                   "--tag", "complete" if complete else "incomplete",
                    "--exclude-file", str(exclude_file)], timeout=12 * 3600)
     summary: dict = {}
     warnings: List[str] = []
@@ -711,11 +787,66 @@ def copy_to(d: dict) -> Dict[str, Any]:
 
 
 def forget_prune(repo: Optional[str] = None, env: Optional[Dict[str, str]] = None) -> Optional[str]:
-    args = ["forget", "--prune", "--host", SNAPSHOT_HOST]
+    """Retention applies to COMPLETE snapshots only; incomplete ones are thinned to
+    the newest few on their own, so a run of failed memory dumps can never push the
+    last good snapshot out of the daily/weekly/monthly slots (review finding 1)."""
+    err = tag_untagged(repo, env)
+    if err:
+        return err
+    proc = restic(["forget", "--host", SNAPSHOT_HOST, "--tag", "incomplete", "--keep-last", str(INCOMPLETE_KEEP)],
+                  repo=repo, env=env, timeout=3600)
+    if proc.returncode != 0:
+        return restic_error(proc, env)
+    args = ["forget", "--prune", "--host", SNAPSHOT_HOST, "--tag", "complete"]
     for k, v in RETENTION.items():
         args += [f"--keep-{k}", str(v)]
     proc = restic(args, repo=repo, env=env, timeout=12 * 3600)
     return None if proc.returncode == 0 else restic_error(proc, env)
+
+
+def snapshot_complete(snap: dict, repo: Optional[str], env: Optional[Dict[str, str]],
+                      password_file: Optional[Path] = None) -> bool:
+    """Whether a snapshot holds every database it should. Tagged since review finding 1;
+    an older snapshot is judged by its manifest (a box whose memory had a password
+    but whose manifest has no memory dump is missing its memory)."""
+    tags = snap.get("tags") or []
+    if "incomplete" in tags:
+        return False
+    if "complete" in tags:
+        return True
+    home = (snap.get("paths") or [str(HOME)])[0].rstrip("/")
+    proc = restic(["dump", "--no-lock", snap["id"], f"{home}/{MANIFEST_REL}"], repo=repo, env=env,
+                  password_file=password_file, low_priority=False, timeout=600)
+    try:
+        manifest = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except ValueError:
+        manifest = None
+    if not isinstance(manifest, dict):
+        return False
+    if "complete" in manifest:
+        return bool(manifest["complete"])
+    if manifest.get("postgres"):
+        return True
+    pw = restic(["dump", "--no-lock", snap["id"], f"{home}/memory/db-password"], repo=repo, env=env,
+                password_file=password_file, low_priority=False, timeout=600)
+    return pw.returncode != 0          # memory existed, its database is not in the snapshot
+
+
+def tag_untagged(repo: Optional[str] = None, env: Optional[Dict[str, str]] = None) -> Optional[str]:
+    """Snapshots from before the complete/incomplete tags get the one their manifest earns."""
+    try:
+        snaps = repo_snapshots(repo, env)
+    except BackupError as e:
+        return str(e)
+    for s in snaps:
+        tags = s.get("tags") or []
+        if "complete" in tags or "incomplete" in tags:
+            continue
+        tag = "complete" if snapshot_complete(s, repo, env) else "incomplete"
+        proc = restic(["tag", "--add", tag, s["id"]], repo=repo, env=env, timeout=600)
+        if proc.returncode != 0:
+            return restic_error(proc, env)
+    return None
 
 
 def run_backup(reason: str, wait_s: float) -> Dict[str, Any]:
@@ -737,15 +868,17 @@ def run_backup(reason: str, wait_s: float) -> Dict[str, Any]:
         try:
             key_init()
             ensure_local_repo()
-            _manifest, excludes, dump_errors = make_dumps(progress)
+            manifest, excludes, dump_errors = make_dumps(progress)
             progress("taking the snapshot")
-            summary, warnings = snapshot(excludes, reason)
+            summary, warnings = snapshot(excludes, reason, complete=bool(manifest.get("complete")))
             took_snapshot = True
             rec.update(snapshot_id=summary.get("snapshot_id"), files_new=summary.get("files_new"),
                        files_changed=summary.get("files_changed"), bytes_added=summary.get("data_added"),
                        bytes_total=summary.get("total_bytes_processed"), warnings=warnings[:10])
             if dump_errors:
-                rec["error"] = "snapshot taken, but " + "; ".join(dump_errors)[:500]
+                rec["incomplete"] = True
+                rec["error"] = ("incomplete snapshot (a restore of the latest backup skips it): "
+                                + "; ".join(dump_errors))[:500]
             else:
                 rec["ok"] = True
         except Exception as e:
@@ -1199,6 +1332,21 @@ def restore_postgres(target: Path, dump: Path) -> None:
                                 "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'"],
                                env=env, capture_output=True, text=True)
         log(f"memory database: restored ({count.stdout.strip()} tables)")
+        # The vectors' model (the marker table a model change writes) against the choice
+        # file restored with them: they must agree, or memory would embed new text in a
+        # different space than the bank (review finding 5).
+        marker = subprocess.run([str(PGBIN / "psql"), *conn, "-d", "hindsight", "-tAc",
+                                 "SELECT CASE WHEN to_regclass('public.parley_box_embedding') IS NULL THEN '' "
+                                 "ELSE (SELECT spec_key FROM public.parley_box_embedding WHERE id = 1) END"],
+                                env=env, capture_output=True, text=True).stdout.strip()
+        choice = read_json(target / "memory" / "embedding.json", {}) or {}
+        active = ((choice.get("active") or {}) if isinstance(choice, dict) else {}).get("key") or "cpu|BAAI/bge-small-en-v1.5|384"
+        if marker and marker != active:
+            # memory/embeddings.py `env` reconciles this at the box's start (it adopts the
+            # job's target or previous model when one matches the marker); say so here.
+            log(f"WARNING: the memory database's vectors are from {marker!r} but the restored embedding "
+                f"choice is {active!r}; the box reconciles them when memory starts, or Settings › Agent › "
+                "Memory offers a re-index")
     finally:
         server.send_signal(signal.SIGINT)
         try:
@@ -1268,11 +1416,45 @@ def restore(args: argparse.Namespace) -> int:
         if not snaps:
             raise BackupError("the repository has no snapshots")
         want = args.snapshot
-        snap = snaps[-1] if want == "latest" else next((s for s in snaps if s["id"].startswith(want) or s["short_id"] == want), None)
-        if not snap:
-            raise BackupError(f"no snapshot {want!r} (use --list)")
+        if want == "latest":
+            # The newest COMPLETE snapshot (review finding 1): one taken while memory
+            # was down has no memory in it, and must not quietly win over yesterday's.
+            snap = None
+            skipped = []
+            for s in reversed(snaps):
+                if snapshot_complete(s, repo, env, keyfile):
+                    snap = s
+                    break
+                skipped.append(s)
+                if args.allow_incomplete:
+                    snap = s
+                    break
+            if snap is None:
+                raise BackupError("every snapshot here is incomplete (a database could not be copied when it was "
+                                  "taken); name one from --list and add --allow-incomplete to restore it anyway")
+            for s in skipped:
+                if s is not snap:
+                    log(f"skipping incomplete snapshot {s['short_id']} from {s['time'][:19]}")
+        else:
+            snap = next((s for s in snaps if s["id"].startswith(want) or s["short_id"] == want), None)
+            if not snap:
+                raise BackupError(f"no snapshot {want!r} (use --list)")
+            if not snapshot_complete(snap, repo, env, keyfile) and not args.allow_incomplete:
+                raise BackupError(f"snapshot {snap['short_id']} is incomplete (a database could not be copied when it "
+                                  "was taken; memory may be missing). Restore it anyway with --allow-incomplete")
         src_home = (snap.get("paths") or [str(HOME)])[0]
         log(f"snapshot {snap['short_id']} from {snap['time'][:19]} ({src_home})")
+        # Validate the manifest BEFORE anything in the target moves.
+        mproc = restic(["dump", "--no-lock", snap["id"], f"{src_home.rstrip('/')}/{MANIFEST_REL}"], repo=repo, env=env,
+                       password_file=keyfile, low_priority=False)
+        try:
+            pre_manifest = json.loads(mproc.stdout) if mproc.returncode == 0 else None
+        except ValueError:
+            pre_manifest = None
+        if not isinstance(pre_manifest, dict):
+            raise BackupError("the snapshot has no box-backup/dumps/MANIFEST.json — not a Parley box snapshot?")
+        if pre_manifest.get("missing"):
+            log("this snapshot is incomplete: " + "; ".join(pre_manifest["missing"])[:400])
 
         # Target: an empty data volume, or --in-place (the current data moves aside first).
         if Path("/run/service/main-hermes").exists() and not args.allow_running:
@@ -1311,9 +1493,21 @@ def restore(args: argparse.Namespace) -> int:
                     Path(str(dst) + suffix).unlink()
             shutil.copy2(dumps / "sqlite" / rel, dst)
             log(f"database {rel}: put back")
+        # The embedding choice that goes with the dumped vectors (review finding 5): the
+        # raw copies in the snapshot may be newer than the dump.
+        for name in manifest.get("memory_config") or []:
+            if name in MEMORY_CONFIG_FILES and (dumps / "memory-config" / name).is_file():
+                shutil.copy2(dumps / "memory-config" / name, target / "memory" / name)
+                log(f"memory/{name}: put back as it was at the dump")
+        if manifest.get("format", 1) >= 2 and manifest.get("postgres") and not manifest.get("memory_config"):
+            for name in MEMORY_CONFIG_FILES:            # none existed at the dump: the defaults then
+                with contextlib.suppress(FileNotFoundError):
+                    (target / "memory" / name).unlink()
         pg = manifest.get("postgres") or {}
         if pg.get("method") == "pg_dump":
             restore_postgres(target, dumps / pg["file"])
+        elif manifest.get("postgres_expected") and not args.allow_incomplete:
+            raise BackupError("the snapshot has no copy of the memory database")
         shutil.rmtree(dumps, ignore_errors=True)
         write_json(target / "box-backup" / "restored-from.json",
                    {"snapshot": snap["id"], "snapshot_time": snap["time"], "restored_at": iso(now()),
@@ -1378,6 +1572,8 @@ def main(argv: List[str]) -> int:
     rs.add_argument("--list", action="store_true", help="list the snapshots and stop")
     rs.add_argument("--in-place", action="store_true", help="move the current data aside into box-backup/before-restore-*")
     rs.add_argument("--allow-running", action="store_true", help=argparse.SUPPRESS)
+    rs.add_argument("--allow-incomplete", action="store_true",
+                    help="restore a snapshot taken while a database could not be copied (memory may be missing)")
     a = p.parse_args(argv)
 
     try:
