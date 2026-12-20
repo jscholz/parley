@@ -410,7 +410,16 @@ enum TranscriptItem: Identifiable, Hashable {
 enum TranscriptMerge {
     static func unique(_ rows: [MessageRow]) -> [MessageRow] {
         var seen = Set<Int>()
-        return rows.filter { seen.insert($0.displayID).inserted }
+        var result = rows.filter { seen.insert($0.displayID).inserted }
+        // History may put the first line before its card at the same millisecond.
+        for card in result where card.artifact?.isCall == true {
+            guard let start = card.date,
+                  let line = result.firstIndex(where: { $0.spoken && $0.date == start }),
+                  let index = result.firstIndex(where: { $0.displayID == card.displayID }), line < index else { continue }
+            result.remove(at: index)
+            result.insert(card, at: line)
+        }
+        return result
     }
 
     /// While a turn is being saved the server can list the same message twice for a moment: once from its
@@ -758,6 +767,8 @@ struct SearchResults: Equatable {
             out.chats.append(ChatHit(chatID: id, title: text(item["title"]) ?? "Chat", snippet: text(item["snippet"]) ?? ""))
         }
         for item in object["hits"] as? [[String: Any]] ?? [] {
+            guard text(item["capture_kind"]) != "live-call", text(item["kind"]) != "live-call",
+                  text(item["kind"]) != "live", text(item["origin"]) != "live" else { continue }
             guard let id = text(item["session_id"]) else { continue }
             out.messages.append(MessageHit(chatID: id, messageKey: text(item["message_id"]), chatTitle: text(item["session_title"]) ?? "Chat",
                                            role: text(item["role"]) ?? "assistant", snippet: text(item["snippet"]) ?? "", date: time(item["timestamp"])))

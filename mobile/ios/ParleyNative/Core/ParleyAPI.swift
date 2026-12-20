@@ -152,14 +152,16 @@ struct ParleyAPI {
 
     /// The synced settings audio needs: the reading voice and the vocabulary hints for transcription.
     /// nil when the server could not be read.
-    func audioSettings() async -> (voice: String, keyterms: [String], liveDictation: Bool, twoPass: Bool, legacyStyle: CallStyle, serverVoice: Bool, voices: [String: String])? {
+    func audioSettings() async -> (voice: String, keyterms: [String], transcription: Bool, twoPass: Bool, legacyStyle: CallStyle, serverVoice: Bool, sensitivity: Int, voices: [String: String])? {
         guard let settings = try? await prefs() else { return nil }
         let voice = (settings["voice"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "aura-2-thalia-en"
-        // "Live dictation" (the web's dictateRealtime; on unless turned off): words stream into the text box.
-        // "Two-pass live dictation": on stop, the dictation is transcribed again in one pass and swapped in.
-        return (voice, settings["stt_keyterms"] as? [String] ?? [], settings["dictateRealtime"] as? Bool ?? true,
-                settings["dictationTwoPass"] as? Bool ?? true, CallStyle.legacy(settings),
-                settings["tts"] as? Bool != false && settings["ttsEngine"] as? String != "local",
+        let threshold = settings["bargeVadThreshold"] as? Double ?? 0.5
+        let sensitivity = settings["bargeIn"] as? Bool == false ? 0 : Int(((1 - min(1, max(0, threshold))) * 20).rounded()) * 5
+        let realtime = settings["liveVoice"] as? Bool == true
+        let transcription = (settings["realtime"] as? Bool) ?? (settings["dictateRealtime"] as? Bool) ?? true
+        return (voice, settings["stt_keyterms"] as? [String] ?? [], transcription,
+                settings["dictationTwoPass"] as? Bool ?? true, realtime ? .realtime : .turnBased,
+                settings["tts"] as? Bool != false && settings["ttsEngine"] as? String != "local", sensitivity,
                 settings["ttsVoices"] as? [String: String] ?? [:])
     }
 
@@ -189,7 +191,7 @@ struct ParleyAPI {
     func meetingChats() async -> Set<String> {
         guard let data = try? await call("GET", "captures", query: [URLQueryItem(name: "limit", value: "500")]),
               let captures = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["captures"] as? [[String: Any]] else { return [] }
-        return Set(captures.compactMap { $0["linked_chat"] as? String })
+        return Set(captures.compactMap { $0["kind"] as? String == "live-call" ? nil : $0["linked_chat"] as? String })
     }
 
     // MARK: Tasks, usage, skills, settings
@@ -263,7 +265,7 @@ struct ParleyAPI {
     // MARK: Storage
 
     func setStoragePolicy(_ policy: StorageReport.Policy) async throws {
-        _ = try await call("POST", "storage/policy", json: [
+        _ = try await call("PUT", "storage/policy", json: [
             "captureAudioTtlDays": policy.captureAudioTtlDays, "uploadsTtlDays": policy.uploadsTtlDays,
             "maxTotalMb": policy.maxTotalMb, "autoSweep": policy.autoSweep,
         ])
@@ -340,6 +342,12 @@ struct ParleyAPI {
 
     func cancelHealthFlow(_ flowID: String) async {
         _ = await raw("POST", "health/flows/\(pathPart(flowID))/cancel")
+    }
+
+    func callRecording(_ id: String) async -> CallRecording? {
+        let (data, status) = await raw("GET", "captures/\(pathPart(id))/transcript")
+        guard status == 200 else { return nil }
+        return try? JSONDecoder().decode(CallRecording.self, from: data)
     }
 
     func callFrames(_ id: String) async -> FrameTimeline? {
@@ -500,15 +508,21 @@ struct ParleyAPI {
         return parts.url
     }
 
-    @discardableResult
-    private func call(_ method: String, _ path: String, query: [URLQueryItem] = [], json: [String: Any]? = nil, timeout: TimeInterval = 20) async throws -> Data {
+    /// Shared by both proxy request paths, including bodyless mutations.
+    func jsonRequest(_ method: String, _ path: String, query: [URLQueryItem] = [], json: [String: Any]? = nil,
+                     headers: [String: String] = [:], timeout: TimeInterval = 20) throws -> URLRequest {
         var request = URLRequest(url: endpoint(path, query: query))
         request.httpMethod = method
         request.timeoutInterval = timeout
-        if let json {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: json)
-        }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        if method != "GET" { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if let json { request.httpBody = try JSONSerialization.data(withJSONObject: json) }
+        return request
+    }
+
+    @discardableResult
+    private func call(_ method: String, _ path: String, query: [URLQueryItem] = [], json: [String: Any]? = nil, timeout: TimeInterval = 20) async throws -> Data {
+        let request = try jsonRequest(method, path, query: query, json: json, timeout: timeout)
         let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw APIError.badStatus(http.statusCode) }
         return data
@@ -517,15 +531,8 @@ struct ParleyAPI {
     /// A call whose status the caller wants to read for itself: the body and the HTTP status, 0 when the server
     /// could not be reached.
     func raw(_ method: String, _ path: String, query: [URLQueryItem] = [], json: [String: Any]? = nil, headers: [String: String] = [:], timeout: TimeInterval = 20) async -> (data: Data, status: Int) {
-        var request = URLRequest(url: endpoint(path, query: query))
-        request.httpMethod = method
-        request.timeoutInterval = timeout
-        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-        if let json {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try? JSONSerialization.data(withJSONObject: json)
-        }
-        guard let (data, response) = try? await session.data(for: request) else { return (Data(), 0) }
+        guard let request = try? jsonRequest(method, path, query: query, json: json, headers: headers, timeout: timeout),
+              let (data, response) = try? await session.data(for: request) else { return (Data(), 0) }
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 

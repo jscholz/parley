@@ -1,19 +1,47 @@
 import Foundation
 
 enum CallStyle: String, CaseIterable {
-    case turnBased = "turn-based", streaming, duplex
+    case turnBased = "turn-based", realtime
 
-    var label: String {
-        switch self {
-        case .turnBased: "Turn-based"
-        case .streaming: "Streaming"
-        case .duplex: "Duplex"
-        }
+    var label: String { self == .realtime ? "Realtime" : "Turn-based" }
+
+    func resolved(in available: [Self]) -> Self {
+        available.contains(self) ? self : available.first ?? self
     }
+}
+
+/// The original picker encoded two independent choices in a single string.
+/// Save the transcription bit first so a new Turn-based choice never resets it on launch.
+struct CallPreferences {
+    var style: CallStyle?
+    var transcription: Bool?
+
+    init(defaults: UserDefaults = .standard) {
+        let raw = defaults.string(forKey: "parley.callStyle")
+        transcription = defaults.object(forKey: "parley.liveTranscription") as? Bool
+        switch raw {
+        case "streaming", "turn-based":
+            style = .turnBased
+            if transcription == nil { transcription = raw == "streaming" }
+        case "duplex", "realtime": style = .realtime
+        default: style = nil
+        }
+        save(defaults: defaults)
+    }
+
+    func save(defaults: UserDefaults = .standard) {
+        if let transcription { defaults.set(transcription, forKey: "parley.liveTranscription") }
+        if let style { defaults.set(style.rawValue, forKey: "parley.callStyle") }
+    }
+}
+
+/// The two Turn-based transports still use different audio pipelines.
+enum CallTransport {
+    case batch, streaming, duplex
 
     func mode(serverVoice: Bool) -> String? {
         switch self {
-        case .turnBased: nil
+        case .batch: nil
         case .streaming: serverVoice ? "talk" : "stream"
         case .duplex: "live"
         }
@@ -26,43 +54,108 @@ enum CallStyle: String, CaseIterable {
         if mode == "talk", !voice.isEmpty { body["voice"] = voice }
         return body
     }
-
-    static func legacy(_ prefs: [String: Any]) -> Self {
-        if prefs["liveVoice"] as? Bool == true { return .duplex }
-        return prefs["realtime"] as? Bool == false ? .turnBased : .streaming
-    }
-
-    func resolved(in available: [Self]) -> Self {
-        if available.contains(self) { return self }
-        return [Self.streaming, .turnBased, .duplex].first(where: available.contains) ?? self
-    }
 }
 
 /// GET speech/effective. The native recorder sends completed turns to the batch transcriber.
 struct CallCapabilities: Decodable {
-    struct Transcription: Decodable { let capabilities: [String] }
+    struct Transcription: Decodable {
+        let capabilities: [String]
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.singleValueContainer().decode([String: JSONValue].self)
+            capabilities = fields["capabilities"]?.strings ?? []
+        }
+    }
     struct Live: Decodable { let configured: Bool }
-    struct Voice: Decodable { let id: String }
-    struct Synthesis: Decodable { let provider: String; let voices: [Voice]? }
+    struct Voice: Decodable {
+        let id: String?
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            id = (try? value.decode(String.self)) ?? (try? value.decode([String: JSONValue].self))?["id"]?.string
+        }
+    }
+    struct Synthesis: Decodable {
+        let provider: String
+        let voices: [Voice]
+        enum CodingKeys: String, CodingKey { case provider, voices }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            provider = try c.decode(String.self, forKey: .provider)
+            voices = (try? c.decode([Voice].self, forKey: .voices)) ?? []
+        }
+    }
     let tts: Synthesis?
     let stt: Transcription?
     let live: Live
 
+    enum CodingKeys: String, CodingKey { case tts, stt, live }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tts = try? c.decode(Synthesis.self, forKey: .tts)
+        stt = try? c.decode(Transcription.self, forKey: .stt)
+        live = (try? c.decode(Live.self, forKey: .live)) ?? Live(configured: false)
+    }
+
     func voice(defaultVoice: String, choices: [String: String]) -> String {
         guard let tts else { return "" }
         if tts.provider == "deepgram_aura" { return defaultVoice }
-        guard let id = choices[tts.provider], tts.voices?.contains(where: { $0.id == id }) == true else { return "" }
+        guard let id = choices[tts.provider], tts.voices.contains(where: { $0.id == id }) else { return "" }
         return id
     }
 
     static func styles(_ speech: Self?) -> [CallStyle] {
-        guard let speech else { return [.turnBased, .streaming] }
+        guard let speech else { return [.turnBased] }
         let caps = speech.stt?.capabilities ?? []
         var styles = [CallStyle]()
-        if caps.contains("batch") { styles.append(.turnBased) }
-        if caps.contains("live") { styles.append(.streaming) }
-        if speech.live.configured { styles.append(.duplex) }
+        if caps.contains("batch") || caps.contains("live") { styles.append(.turnBased) }
+        if speech.live.configured { styles.append(.realtime) }
         return styles
+    }
+
+    static func streams(_ speech: Self?, preferred: Bool) -> Bool {
+        guard let speech else { return preferred }
+        let caps = speech.stt?.capabilities ?? []
+        return caps.contains("live") && (preferred || !caps.contains("batch"))
+    }
+}
+
+/// A brief path change can recover without a new offer. A missing peer
+/// cannot. Retry one lost signalling request before abandoning working media.
+struct CallConnectivity {
+    private(set) var deadline: Date?
+    private var missedProbe = false
+
+    mutating func disconnected(now: Date) {
+        if deadline == nil { deadline = now.addingTimeInterval(12) }
+    }
+
+    mutating func connected() { deadline = nil }
+
+    enum Probe: Equatable { case ok, retry, lost }
+    mutating func keepalive(status: Int) -> Probe {
+        if status == 404 { return .lost }
+        if status == 0 {
+            if missedProbe { return .lost }
+            missedProbe = true
+            return .retry
+        }
+        missedProbe = false
+        return .ok
+    }
+}
+
+/// Bridge VAD reports transitions, not probabilities. Require longer sustained
+/// speech at lower sensitivity. Zero disables automatic interruption.
+struct BargeGate {
+    private var since: Date?
+
+    mutating func speech(_ active: Bool, now: Date) {
+        since = active ? (since ?? now) : nil
+    }
+
+    func shouldInterrupt(now: Date, sensitivity: Int) -> Bool {
+        guard sensitivity > 0, let since else { return false }
+        return now.timeIntervalSince(since) >= Double(max(0, 100 - sensitivity)) / 200
     }
 }
 
@@ -76,10 +169,10 @@ extension ParleyAPI {
 
 /// The bridge sends cumulative captions. Only live_rows (on the chat stream) creates chat messages.
 struct LiveCallState {
-    enum Link: String { case connecting, ready, reconnecting, failed, error }
+    enum Link: String { case connecting, ready, reconnecting, failed, ended, error }
     enum Delegation: String { case started, finished, failed }
     enum Speaker: String { case user, assistant }
-    enum Recording: String { case pending, on, off }
+    enum Recording: String { case pending, unknown, on, off }
 
     private(set) var link = Link.connecting
     private(set) var recording = Recording.pending
@@ -92,9 +185,27 @@ struct LiveCallState {
     private var speaker: Speaker?
     private(set) var note: String?
 
+    private var noteUntil: Date?
+    private var recordingDeadline: Date?
+    private(set) var idleDeadline: Date?
+    static let keepalive = Data(#"{"type":"live-keepalive"}"#.utf8)
+
+    mutating func clearIdleWarning() { idleDeadline = nil }
+
+    mutating func showNote(_ text: String, now: Date = Date()) {
+        note = text
+        noteUntil = now.addingTimeInterval(8)
+    }
+
+    mutating func tick(_ now: Date) {
+        if let noteUntil, now >= noteUntil { note = nil; self.noteUntil = nil }
+        if recording == .pending, let recordingDeadline, now >= recordingDeadline { recording = .unknown }
+    }
+
     var recordingLabel: String {
         switch recording {
         case .pending: "Starting recording…"
+        case .unknown: "Recording status unknown"
         case .on: "Recording"
         case .off: recordingDetail.map { "Not recording: " + $0 } ?? "Not recording"
         }
@@ -108,8 +219,8 @@ struct LiveCallState {
         }
     }
 
-    /// Returns a reason to end the call only for a terminal bridge failure.
-    mutating func receive(_ data: Data) -> String? {
+    /// Returns a reason to end the call for a terminal bridge state.
+    mutating func receive(_ data: Data, now: Date = Date()) -> String? {
         guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = event["type"] as? String else { return nil }
         let state = event["state"] as? String ?? ""
@@ -117,15 +228,26 @@ struct LiveCallState {
         switch type {
         case "live-state", "listening":
             guard let next = Link(rawValue: type == "listening" ? "ready" : state) else { return nil }
-            if next == .error { note = detail ?? "Live voice error"; return nil }
+            if next == .error { showNote(detail ?? "Live voice error", now: now); return nil }
             link = next
-            note = nil
-            if next == .failed { return detail ?? Self.offerError(0, detail: nil) }
-            if next == .reconnecting { asking = false; clearCaption() }
+            if next == .ready, recordingDeadline == nil { recordingDeadline = now.addingTimeInterval(15) }
+            if next == .failed { return "Live voice unavailable: " + (detail ?? "server not reachable") }
+            if next == .ended {
+                switch detail {
+                case "idle": return "Call ended because nobody spoke for a while."
+                case "max_seconds": return "Call ended at the live voice server’s time limit."
+                default: return detail.map { "Call ended: " + $0 } ?? "Call ended."
+                }
+            }
+            if next == .reconnecting { asking = false; note = nil; clearCaption(); clearIdleWarning() }
+        case "live-idle-warning":
+            let left = (event["seconds_left"] as? Double) ?? 60
+            idleDeadline = now.addingTimeInterval(left > 0 && left.isFinite ? left : 60)
+        case "live-idle-cleared": clearIdleWarning()
         case "live-delegation":
             guard let step = Delegation(rawValue: state) else { return nil }
             asking = step == .started
-            note = step == .failed ? (detail ?? "Your agent did not answer.") : nil
+            if step == .failed { showNote(detail ?? "Your agent did not answer.", now: now) }
         case "live-transcript":
             guard let role = Speaker(rawValue: event["role"] as? String ?? ""),
                   let text = event["text"] as? String, let final = event["is_final"] as? Bool else { return nil }
@@ -141,13 +263,12 @@ struct LiveCallState {
         case "live-interrupted":
             if speaker == .assistant { clearCaption() }
         case "live-recording":
-            guard let value = Recording(rawValue: state) else { return nil }
-            recording = value
+            captureID = (event["capture_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            recording = state == "on" || (state != "off" && captureID != nil) ? .on : .off
             recordingDetail = detail
-            captureID = event["capture_id"] as? String
         case "link-quality": poorLink = state == "degraded"
         case "live-camera" where state == "dropped":
-            note = "The voice skipped some snapshots. They are still recorded."
+            showNote("The voice skipped some snapshots. They are still recorded.", now: now)
         default: break
         }
         return nil

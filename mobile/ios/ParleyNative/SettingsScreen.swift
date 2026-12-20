@@ -415,13 +415,6 @@ private struct VoiceSettings: View {
     var body: some View {
         List {
             Section {
-                Toggle(isOn: Binding(get: { model.prefs["dictateRealtime"] as? Bool ?? true }, set: { model.setPref("dictateRealtime", $0) })) {
-                    SettingsLabel("Live dictation", icon: "text.bubble")
-                }
-            } footer: {
-                Text("On: your words appear in the text box as you speak. Off: the clip is recorded and transcribed when you stop. Shared with the web app.")
-            }
-            Section {
                 NavigationLink { VocabularySettings(model: model) } label: {
                     SettingsLabel("Dictation vocabulary", icon: "character.book.closed", value: vocabularyValue)
                 }
@@ -435,10 +428,10 @@ private struct VoiceSettings: View {
                 } footer: { Text("The voice that reads replies aloud and speaks in calls.") }
                 Section {
                     Toggle(isOn: Binding(get: { model.prefs["dictationTwoPass"] as? Bool ?? true }, set: { model.setPref("dictationTwoPass", $0) })) {
-                        Text("Two-pass live dictation")
+                        Text("Polish live transcription")
                     }
                 } footer: {
-                    Text("When live dictation stops, the whole dictation is transcribed again in one pass and replaces the live words: punctuation follows the sentence, not your pauses (as in memo mode). Off: the live words stay as they are. Shared with the web app.")
+                    Text("Choose Live transcription in the call options beside the composer. It applies to the mic and Turn-based calls. With polishing on, dictation gets a second pass for punctuation when you stop.")
                 }
                 Section {
                     LabeledContent("Send word") {

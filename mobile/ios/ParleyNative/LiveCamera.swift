@@ -6,11 +6,14 @@ final class LiveCamera {
     var wanted = UserDefaults.standard.bool(forKey: "parley.liveCamera") {
         didSet { UserDefaults.standard.set(wanted, forKey: "parley.liveCamera") }
     }
-    private(set) var active = false
-    private(set) var preview: AVCaptureSession?
+    var active: Bool { preview != nil }
+    var busy: Bool { starting || active }
+    private var starting = false
+    private var feedStarted = false
+    private(set) var preview: AVCaptureVideoPreviewLayer?
     private(set) var front = true
     private(set) var canSwitch = false
-    private(set) var message: String?
+    var report: ((String) -> Void)?
     private(set) var lastSent = Date.distantPast
     private var generation = CameraGeneration()
     private var feed: CameraFeed?
@@ -18,18 +21,15 @@ final class LiveCamera {
     var send: (([Data]) -> Bool)?
 
     func toggle() {
-        wanted = !active
-        if active { stop() } else { start() }
+        wanted = !busy
+        if busy { stop() } else { start() }
     }
 
     func start(front: Bool = true) {
+        guard !starting else { return }
+        let previous = active ? self.front : nil
+        starting = true
         let token = generation.begin()
-        feed?.stop()
-        feed = nil
-        preview = nil
-        active = true
-        message = nil
-        self.front = front
         Task {
             guard generation.accepts(token) else { return }
             let allowed = await AVCaptureDevice.requestAccess(for: .video)
@@ -38,65 +38,94 @@ final class LiveCamera {
             let cameras = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera],
                                                            mediaType: .video, position: .unspecified).devices
             canSwitch = cameras.contains { $0.position == .front } && cameras.contains { $0.position == .back }
-            guard let camera = cameras.first(where: { $0.position == (front ? .front : .back) }) ?? cameras.first else {
-                return failed("No camera was found.")
+            let target = cameras.first { $0.position == (front ? .front : .back) }
+            let fallback = previous.flatMap { facing in cameras.first { $0.position == (facing ? .front : .back) } }
+            guard let camera = target ?? fallback ?? cameras.first else { return failed("No camera was found.") }
+            open(camera, fallback: target == nil ? nil : fallback)
+        }
+    }
+
+    private func open(_ device: AVCaptureDevice, fallback: AVCaptureDevice?) {
+        let token = generation.begin()
+        self.feed?.stop()
+        preview = nil
+        lastSent = .distantPast
+        let feed = CameraFeed { [weak self] jpeg in
+            guard let self, self.generation.accepts(token), self.active else { return }
+            self.nextID += 1
+            if self.send?(CameraFrames.pieces(jpeg, id: self.nextID)) == true { self.lastSent = Date() }
+        }
+        self.feed = feed
+        // Attach before startRunning. The same layer follows the view through size changes.
+        let layer = AVCaptureVideoPreviewLayer(session: feed.session)
+        layer.videoGravity = .resizeAspectFill
+        feed.start(device, interrupted: { [weak self] in
+            guard let self, self.generation.accepts(token) else { return }
+            if self.starting, let fallback { self.open(fallback, fallback: nil); return }
+            self.failed("Camera interrupted.")
+        }) { [weak self] started in
+            guard let self, self.generation.accepts(token) else { return }
+            guard started else {
+                if let fallback { self.open(fallback, fallback: nil); return }
+                return self.failed("The camera could not be started.")
             }
-            self.front = camera.position == .front
-            // Register ownership before starting. Stop is queued on the same serial queue as startRunning,
-            // even if the user switches cameras or hangs up while startRunning is blocked.
-            let feed = CameraFeed { [weak self] jpeg in
-                guard let self, self.generation.accepts(token) else { return }
-                self.nextID += 1
-                if self.send?(CameraFrames.pieces(jpeg, id: self.nextID)) == true { self.lastSent = Date() }
-            }
-            self.feed = feed
-            feed.start(camera) { [weak self] session in
-                guard let self, self.generation.accepts(token) else { return }
-                guard let session else { return self.failed("The camera could not be started.") }
-                self.preview = session
-            }
+            let restored = self.feedStarted && self.front == (device.position == .front)
+            self.front = device.position == .front
+            self.starting = false
+            self.feedStarted = true
+            self.preview = layer
+            if restored { self.report?("Couldn’t switch cameras. The previous camera is back on.") }
         }
     }
 
     private func failed(_ reason: String) {
+        let firstStart = !feedStarted
         stop()
-        wanted = false
-        message = reason + " The call continues with audio only."
+        if firstStart { wanted = false }
+        report?(reason + " The call continues with audio only.")
     }
 
     func stop() {
         generation.stop()
-        if active { _ = send?([CameraFrames.off]) }
+        if feedStarted { _ = send?([CameraFrames.off]) }
+        feedStarted = false
+        starting = false
         feed?.stop()
         feed = nil
         preview = nil
         lastSent = .distantPast
-        message = nil
-        active = false
     }
 }
 
 /// Session work and JPEG encoding stay off the main actor. The preview layer alone mirrors the front camera.
 private final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private static let queue = DispatchQueue(label: "parley.live.camera", qos: .userInitiated)
-    private let session = AVCaptureSession()
-    private let context = CIContext()
+    let session = AVCaptureSession()
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+    private var observers: [NSObjectProtocol] = []
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var last = -Double.infinity
     private let deliver: @MainActor (Data) -> Void
 
     init(deliver: @escaping @MainActor (Data) -> Void) { self.deliver = deliver }
 
-    func start(_ device: AVCaptureDevice, completion: @escaping @MainActor (AVCaptureSession?) -> Void) {
+    func start(_ device: AVCaptureDevice, interrupted: @escaping @MainActor () -> Void,
+               completion: @escaping @MainActor (Bool) -> Void) {
+        // An interruption ends this feed. Resuming requires an explicit tap on Camera.
+        for name in [AVCaptureSession.wasInterruptedNotification, AVCaptureSession.runtimeErrorNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: session, queue: nil) { _ in
+                DispatchQueue.main.async { interrupted() }
+            })
+        }
         Self.queue.async { [self] in
             session.automaticallyConfiguresApplicationAudioSession = false
             if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
             let output = AVCaptureVideoDataOutput()
             guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
-                return DispatchQueue.main.async { completion(nil) }
+                return DispatchQueue.main.async { completion(false) }
             }
             session.addInput(input)
-            guard session.canAddOutput(output) else { return DispatchQueue.main.async { completion(nil) } }
+            guard session.canAddOutput(output) else { return DispatchQueue.main.async { completion(false) } }
             session.addOutput(output)
             output.alwaysDiscardsLateVideoFrames = true
             output.setSampleBufferDelegate(self, queue: Self.queue)
@@ -106,12 +135,14 @@ private final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             }
             rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
             session.startRunning()
-            let started = session.isRunning
-            DispatchQueue.main.async { [self] in completion(started ? session : nil) }
+            let started = session.isRunning && !session.isInterrupted
+            DispatchQueue.main.async { completion(started) }
         }
     }
 
     func stop() {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
         Self.queue.async { [self] in session.stopRunning() }
     }
 
@@ -119,58 +150,64 @@ private final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let time = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
         guard time - last >= 1, let pixel = CMSampleBufferGetImageBuffer(buffer) else { return }
         last = time
-        let angle = rotation?.videoRotationAngleForHorizonLevelCapture ?? 90
-        let rotated = CIImage(cvPixelBuffer: pixel).transformed(by: .init(rotationAngle: -angle * .pi / 180))
-        let size = CameraFrames.outputSize(rotated.extent.size)
-        let scale = max(size.width / rotated.extent.width, size.height / rotated.extent.height)
-        let image = rotated.transformed(by: .init(scaleX: scale, y: scale))
-        // Translate before cropping so rounding a fractional origin cannot add a pixel.
-        let centered = image.transformed(by: .init(translationX: size.width / 2 - image.extent.midX,
-                                                   y: size.height / 2 - image.extent.midY))
-        guard let result = context.createCGImage(centered, from: CGRect(origin: .zero, size: size)),
-              let data = UIImage(cgImage: result).jpegData(compressionQuality: 0.85) else { return }
-        DispatchQueue.main.async { [deliver] in deliver(data) }
+        autoreleasepool {
+            let angle = rotation?.videoRotationAngleForHorizonLevelCapture ?? 90
+            let rotated = CIImage(cvPixelBuffer: pixel).transformed(by: .init(rotationAngle: -angle * .pi / 180))
+            let size = CameraFrames.outputSize(rotated.extent.size)
+            let scale = max(size.width / rotated.extent.width, size.height / rotated.extent.height)
+            let image = rotated.transformed(by: .init(scaleX: scale, y: scale))
+            // Translate before cropping so rounding a fractional origin cannot add a pixel.
+            let centered = image.transformed(by: .init(translationX: size.width / 2 - image.extent.midX,
+                                                       y: size.height / 2 - image.extent.midY))
+            guard let result = Self.context.createCGImage(centered, from: CGRect(origin: .zero, size: size)),
+                  let data = UIImage(cgImage: result).jpegData(compressionQuality: 0.85) else { return }
+            DispatchQueue.main.async { [deliver] in deliver(data) }
+        }
     }
 }
 
 private struct CameraPreview: UIViewRepresentable {
-    let session: AVCaptureSession
+    let video: AVCaptureVideoPreviewLayer
     let mirrored: Bool
 
     final class Preview: UIView {
-        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-        var video: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        var video: AVCaptureVideoPreviewLayer?
+        var rotation: AVCaptureDevice.RotationCoordinator?
+        var observation: NSKeyValueObservation?
+
         override func layoutSubviews() {
             super.layoutSubviews()
-            let angle: CGFloat
-            switch window?.windowScene?.interfaceOrientation {
-            case .landscapeLeft: angle = 180
-            case .landscapeRight: angle = 0
-            case .portraitUpsideDown: angle = 270
-            default: angle = 90
-            }
-            if let connection = video.connection, connection.isVideoRotationAngleSupported(angle) {
-                connection.videoRotationAngle = angle
-            }
+            video?.frame = bounds
         }
     }
 
     func makeUIView(context: Context) -> Preview { Preview() }
     func updateUIView(_ view: Preview, context: Context) {
-        guard view.video.session !== session else { return }
-        view.video.session = session
-        view.video.videoGravity = .resizeAspectFill
-        if let connection = view.video.connection, connection.isVideoMirroringSupported {
+        guard view.video !== video else { return }
+        view.observation = nil
+        view.video?.removeFromSuperlayer()
+        view.video = video
+        view.layer.addSublayer(video)
+        video.frame = view.bounds
+        if let connection = video.connection, connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false
             connection.isVideoMirrored = mirrored
         }
-        view.setNeedsLayout()
+        guard let input = video.session?.inputs.first as? AVCaptureDeviceInput else { return }
+        let rotation = AVCaptureDevice.RotationCoordinator(device: input.device, previewLayer: video)
+        view.rotation = rotation
+        // VERIFY-COMPILE: Check the SDK's Swift KVO key path and actor isolation.
+        view.observation = rotation.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak video] coordinator, _ in
+            let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+            if let connection = video?.connection, connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
+        }
     }
 }
 
 struct CallSelfView: View {
     let camera: LiveCamera
-    let end: () -> Void
     @AppStorage("parley.selfViewCorner") private var corner = SelfViewArea.Corner.topRight
     @State private var minimized = false
     @GestureState private var drag = CGSize.zero
@@ -181,8 +218,8 @@ struct CallSelfView: View {
             let anchor = area.position(corner)
             let point = area.clamp(CGPoint(x: anchor.x + drag.width, y: anchor.y + drag.height))
             let compact = area.size.width < 120
-            if let session = camera.preview {
-                CameraPreview(session: session, mirrored: camera.front)
+            if let video = camera.preview {
+                CameraPreview(video: video, mirrored: camera.front)
                     .frame(width: area.size.width, height: area.size.height)
                     .overlay {
                         if compact {
@@ -194,7 +231,7 @@ struct CallSelfView: View {
                     .clipShape(RoundedRectangle(cornerRadius: compact ? 28 : 18))
                     .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
                     .contentShape(Rectangle())
-                    .simultaneousGesture(DragGesture(coordinateSpace: .global)
+                    .highPriorityGesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
                         .updating($drag) { value, state, _ in state = value.translation }
                         .onEnded { value in
                             let drop = CGPoint(x: anchor.x + value.translation.width, y: anchor.y + value.translation.height)
@@ -217,24 +254,23 @@ struct CallSelfView: View {
             Spacer()
             TimelineView(.periodic(from: .now, by: 1)) { tick in
                 if tick.date.timeIntervalSince(camera.lastSent) <= 2.5 {
-                    Text("Agent sees · 1/s").font(.caption2.bold()).foregroundStyle(.white)
+                    Text("Voice sees · 1/s").font(.caption2.bold()).foregroundStyle(.white)
                         .padding(4).background(.black.opacity(0.65), in: Capsule())
                 }
             }
             HStack {
                 control("video.slash.fill", "Camera off", action: camera.toggle)
                 Spacer()
-                control("phone.down.fill", "End call", color: Theme.Colors.danger, action: end)
             }
         }
         .padding(2)
     }
 
-    private func control(_ symbol: String, _ label: String, color: Color = .black.opacity(0.55),
+    private func control(_ symbol: String, _ label: String,
                          action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.footnote.bold()).foregroundStyle(.white)
-                .frame(width: 34, height: 34).background(color, in: Circle()).frame(width: 44, height: 44)
+                .frame(width: 34, height: 34).background(.black.opacity(0.55), in: Circle()).frame(width: 44, height: 44)
         }
         .buttonStyle(.plain).accessibilityLabel(label)
     }

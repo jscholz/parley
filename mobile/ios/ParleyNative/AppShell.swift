@@ -117,12 +117,19 @@ struct AppShell: View {
         // Keep the microphone and camera controls reachable away from the original chat.
         .overlay {
             if path.isEmpty && audio.call.camera.active {
-                CallSelfView(camera: audio.call.camera, end: audio.call.hangUp)
+                CallSelfView(camera: audio.call.camera)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if audio.call.isActive && audio.call.chatID != path.last?.chatID {
                 CallBar(call: audio.call).background(Theme.Colors.surface)
+            } else if path.isEmpty, let message = audio.call.error {
+                HStack {
+                    Text(message).font(Theme.Fonts.small)
+                    Spacer()
+                    Button("Dismiss") { audio.call.dismissError() }
+                }
+                .padding(Theme.Space.md).background(Theme.Colors.surface)
             }
         }
         .sheet(isPresented: $showRecording) { RecordingSheet(recorder: MeetingRecorder.shared) }

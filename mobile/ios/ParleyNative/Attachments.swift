@@ -135,6 +135,7 @@ final class TranscriptActions {
     let api: ParleyAPI
     let store: TranscriptStore
     let markUnreadFrom: (Date?) -> Void
+    var showCall: (CallPlayback) -> Void = { _ in }
     /// Show what a run of tool steps did.
     var showTools: ([ToolStep]) -> Void = { _ in }
     /// Ask to rewind the chat to this (user) message.

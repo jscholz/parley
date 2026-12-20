@@ -8,7 +8,8 @@ let package = Package(
     platforms: [.macOS(.v14), .iOS(.v18)],
     targets: [
         .target(name: "ParleyCore", path: "ParleyNative/Core"),
-        .testTarget(name: "ParleyCoreTests", dependencies: ["ParleyCore"], path: "Tests/ParleyCoreTests", resources: [.copy("Fixtures")]),
+        .target(name: "ParleySpeech", path: "ParleyNative/Speech"),
+        .testTarget(name: "ParleyCoreTests", dependencies: ["ParleyCore", "ParleySpeech"], path: "Tests/ParleyCoreTests", resources: [.copy("Fixtures")]),
     ],
     swiftLanguageModes: [.v5]
 )

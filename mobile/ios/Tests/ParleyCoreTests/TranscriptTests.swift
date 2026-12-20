@@ -1,6 +1,7 @@
 import AVFoundation
 import XCTest
 @testable import ParleyCore
+@testable import ParleySpeech
 
 final class TranscriptMergeTests: XCTestCase {
     private func row(_ id: Int, _ role: String = "assistant", _ text: String = "x") -> MessageRow {

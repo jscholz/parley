@@ -161,6 +161,7 @@ final class TranscriptStore {
     /// call or words): it and everything before it show as seen even before any reply is saved. `working` alone is
     /// not enough — it is set the moment a message is sent, and stays set while an earlier turn finishes.
     private var turnFor: String?
+    private var turnStarted: Date?
     private var rebuildScheduled = false
     /// Messages sent from this device that are not in the saved rows yet.
     private var pendingSends: [(id: String, text: String, date: Date, files: Int, accepted: Bool)] = []
@@ -201,7 +202,13 @@ final class TranscriptStore {
             }
             merge(newest: page)
             for event in duringRefresh.dropFirst(start) { applyCallEvent(event) }
-            if page.turnActive == true { working = true } else if liveReplies.isEmpty && liveTools.isEmpty { working = false }
+            if page.turnActive == true {
+                working = true
+                if turnStarted == nil { turnStarted = rows.last(where: { !$0.spoken && $0.role == "user" })?.date ?? Date() }
+            } else if liveReplies.isEmpty && liveTools.isEmpty {
+                working = false
+                turnStarted = nil
+            }
             rebuild()
             error = nil
             DiskCache.save(Array(rows.suffix(Self.pageSize)), key: DiskCache.chatKey(chatID))
@@ -421,6 +428,11 @@ final class TranscriptStore {
             Task { await refresh(api: api) }
             return
         }
+        if ["turn_start", "typing", "reply_delta", "reply_final", "tool_call"].contains(envelope.type),
+           turnStarted == nil || envelope.type == "turn_start" {
+            let stamp = envelope.number("timestamp") ?? envelope.number("created_at") ?? envelope.number("ts")
+            turnStarted = stamp.map { Date(timeIntervalSince1970: $0 < 1e12 ? $0 : $0 / 1000) } ?? Date()
+        }
         switch envelope.type {
         case "turn_start", "typing":
             working = true
@@ -444,7 +456,13 @@ final class TranscriptStore {
              "capture_changed" where envelope.capture?["kind"]?.string == "live-call":
             guard !hasNewer, !envelope.isReplay else { return }
             if refreshing > 0 { duringRefresh.append(envelope) }
+            // An updated summary may be the first event after a missed creation.
+            // Upsert immediately, then reconcile the window and the durable card key.
+            let missed = envelope.string("artifact_cause") == "updated" &&
+                envelope.capture?["kind"]?.string == "live-call" &&
+                !rows.contains { $0.artifact?.captureID == envelope.capture?["id"]?.string }
             applyCallEvent(envelope)
+            if missed { Task { await refresh(api: api) } }
         case "doc_show", "capture_changed":
             // A document was shown or a meeting started, stopped or moved: its card is a row in this chat.
             Task { await refresh(api: api) }
@@ -460,6 +478,7 @@ final class TranscriptStore {
                 liveTools = []
                 working = false
                 turnFor = nil
+                turnStarted = nil
                 rebuild()
             }
             return
@@ -517,15 +536,24 @@ final class TranscriptStore {
             all.append(.user(Message(id: Self.liveID(pending.id, index), key: nil, text: text, date: pending.date, pending: true,
                                      delivery: pending.accepted ? .accepted : .sending)))
         }
+        var overlay: [TranscriptItem] = []
         for (index, reply) in liveReplies.enumerated() {
             let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if saved.contains(text) { continue }
-            all.append(.assistant(Message(id: Self.liveID(reply.id, index), key: nil, text: text, date: nil, pending: true)))
+            overlay.append(.assistant(Message(id: Self.liveID(reply.id, index), key: nil, text: text, date: nil, pending: true)))
         }
         if !liveTools.isEmpty {
-            all.append(.tools(id: -2, steps: liveTools.enumerated().map { ToolStep(id: -1000 - $0.offset, name: $0.element) }))
+            overlay.append(.tools(id: -2, steps: liveTools.enumerated().map { ToolStep(id: -1000 - $0.offset, name: $0.element) }))
         }
-        if working { all.append(.working(id: -1)) }
+        if working { overlay.append(.working(id: -1)) }
+        // Speech continues while ask_agent runs. Keep that turn together at
+        // its start, even when late finals arrive between successive deltas.
+        let anchor = turnStarted ?? pendingSends.last?.date ?? .distantFuture
+        let insertion = all.firstIndex { item in
+            if case .spoken(let line, _) = item, let time = line.date { return time > anchor }
+            return false
+        } ?? all.endIndex
+        all.insert(contentsOf: overlay, at: insertion)
         if let turnFor { Self.markSeen(through: turnFor, in: &all, pendingKeys: pendingKeys) }
         items = all
     }

@@ -6,10 +6,11 @@ extension MessageRow {
     }
 
     /// Stored rows can share a millisecond id. Keep that cursor for paging, but use the line's
-    /// parley_id for merging and for the collection view, including when a page replaces SSE.
+    /// parley_id (the capture id for cards) when a page replaces SSE.
     var displayID: Int {
-        guard spoken || artifact?.isCall == true, let parleyID else { return id }
-        return Int.min / 2 + parleyID.hashValue % (Int.max / 4)
+        guard spoken || artifact?.isCall == true else { return id }
+        guard let key = artifact?.captureID ?? parleyID else { return id }
+        return Int.min / 2 + key.hashValue % (Int.max / 4)
     }
 }
 
@@ -36,8 +37,7 @@ extension TranscriptMerge {
         var known = Set(rows.compactMap(\.parleyID))
         for row in incoming where row.spoken {
             guard let key = row.parleyID, known.insert(key).inserted, let date = row.date else { continue }
-            var at = rows.endIndex
-            while at > 0, let before = rows[at - 1].date, before > date { at -= 1 }
+            let at = rows.firstIndex { ($0.date ?? .distantPast) > date } ?? rows.endIndex
             rows.insert(row, at: at)
         }
     }
@@ -65,9 +65,21 @@ struct FrameTimeline: Decodable {
     let times: [Int]
 
     init(from decoder: Decoder) throws {
-        struct List: Decodable { let frames: [[String: JSONValue]] }
-        let list = try List(from: decoder)
-        times = list.frames.compactMap { $0["t_ms"]?.number.flatMap(Int.init(exactly:)) }.sorted()
+        struct Frame: Decodable {
+            let time: Int?
+            init(from decoder: Decoder) throws {
+                let fields = try? decoder.singleValueContainer().decode([String: JSONValue].self)
+                time = fields?["t_ms"]?.number.flatMap(Int.init(exactly:))
+            }
+        }
+        struct List: Decodable { let frames: [Frame]? }
+        let list = try? List(from: decoder)
+        times = (list?.frames ?? []).compactMap(\.time).filter { $0 >= 0 }.sorted()
+    }
+
+    func sliderIndex(_ value: Double) -> Int? {
+        guard !times.isEmpty, value.isFinite else { return nil }
+        return Int(min(max(0, value.rounded()), Double(times.count - 1)))
     }
 
     func index(at seconds: Double) -> Int? {
@@ -92,20 +104,57 @@ extension TranscriptMerge {
         }
         let title = capture["title"]?.string ?? "Live call"
         var card = index.flatMap { rows[$0].artifact }
-            ?? MessageRow.Artifact(docID: capture["doc_id"]?.string ?? id, title: title, source: "capture", captureID: id)
+            ?? MessageRow.Artifact(docID: "", title: title, source: "capture", captureID: id)
         card.title = title
-        card.live = ["recording", "transcribing"].contains(capture["status"]?.string ?? "")
+        card.live = ["pending", "recording", "transcribing"].contains(capture["status"]?.string ?? "")
         card.captureKind = "live-call"
         card.durationMS = capture["duration_ms"]?.number
         card.video = (capture["frame_count"]?.number ?? 0) > 0
         if let index {
             rows[index].artifact = card
-        } else if cause != "updated", let start = capture["started_at"]?.number, let ms = Int(exactly: start) {
-            var row = MessageRow(id: ms, role: "notification", content: "", timestamp: start / 1000, parleyID: key)
+        } else if let start = capture["started_at"]?.number, let ms = Int(exactly: start.rounded()) {
+            var row = MessageRow(id: ms, role: "notification", content: "", timestamp: Double(ms) / 1000, parleyID: key)
             row.kind = "artifact"
             row.artifact = card
-            let at = rows.firstIndex { ($0.date ?? .distantPast) > (row.date ?? .distantPast) } ?? rows.endIndex
+            let at = rows.firstIndex { other in
+                guard let date = other.date, let start = row.date else { return false }
+                return date > start || (other.spoken && date == start)
+            } ?? rows.endIndex
             rows.insert(row, at: at)
         }
+    }
+}
+
+/// The capture transcript endpoint is the read API for a call's lines. Only the
+/// time-stamped speech goes into the player, never the document header or notes.
+struct CallRecording: Decodable {
+    struct Line: Equatable {
+        let seconds: Int
+        let speaker: String
+        var text: String
+    }
+    let lines: [Line]
+    let live: Bool
+    let duration: Double?
+
+    enum CodingKeys: String, CodingKey { case content, status, duration = "duration_ms" }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let text = try c.decode(String.self, forKey: .content)
+        live = ["pending", "recording", "transcribing"].contains(try c.decode(String.self, forKey: .status))
+        duration = (try? c.decode(Double.self, forKey: .duration)).map { $0 / 1000 }
+        var spoken: [Line] = []
+        for paragraph in text.components(separatedBy: "\n\n") {
+            let block = paragraph.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let match = block.prefixMatch(of: #/\*\*\[\+((?:\d{1,4}:)?\d{1,2}:\d{2})\]\*\* \*\*(.+?):\*\* /#),
+               let seconds = TranscriptSeek.seconds(String(match.1)) {
+                let words = String(block[match.range.upperBound...]).replacingOccurrences(of: " _(cut off)_", with: " (cut off)")
+                spoken.append(Line(seconds: seconds, speaker: String(match.2), text: words))
+            } else if !spoken.isEmpty, !block.isEmpty, !block.hasPrefix("_[+"), !block.hasPrefix("_Ended:") {
+                spoken[spoken.count - 1].text += "\n\n" + block
+            }
+        }
+        lines = spoken
     }
 }

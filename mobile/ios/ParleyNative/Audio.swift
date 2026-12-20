@@ -20,7 +20,6 @@ final class AudioServices {
     /// The reading voice and the vocabulary hints, from the synced settings.
     private(set) var voice = "aura-2-thalia-en"
     private(set) var keyterms: [String] = []
-    private(set) var liveDictation = true
     private(set) var dictationTwoPass = true
 
     /// Re-read on launch, on returning to the app and on leaving Settings. A failed read keeps what was loaded
@@ -30,11 +29,12 @@ final class AudioServices {
         await call.refreshStyles(api: api)
         guard let settings = await prefs else { return }
         call.legacyStyle = settings.legacyStyle
-        call.serverVoice = settings.serverVoice
+        call.legacyVoice = settings.serverVoice
+        call.legacySensitivity = settings.sensitivity
         call.voices = settings.voices
         voice = settings.voice
         keyterms = settings.keyterms
-        liveDictation = settings.liveDictation
+        call.legacyTranscription = settings.transcription
         dictationTwoPass = settings.twoPass
     }
 }

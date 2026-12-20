@@ -20,6 +20,7 @@ struct ChatScreen: View {
     @State private var actions: TranscriptActions
     @State private var composerHeight: CGFloat = 64
     @State private var jumpTo: Int?
+    @State private var playback: CallPlayback?
     @State private var toolSteps: [ToolStep]?
     @State private var fetchingAround = false
     @State private var rewindTarget: Message?
@@ -155,7 +156,7 @@ struct ChatScreen: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
             if audio.call.camera.active {
-                CallSelfView(camera: audio.call.camera, end: audio.call.hangUp)
+                CallSelfView(camera: audio.call.camera)
                     .padding(.bottom, composerHeight)
             }
         }
@@ -177,6 +178,9 @@ struct ChatScreen: View {
         .sheet(isPresented: Binding(get: { toolSteps != nil }, set: { if !$0 { toolSteps = nil } })) {
             ToolStepsSheet(steps: toolSteps ?? [])
         }
+        .sheet(item: $playback) { recording in
+            CallPlayer(recording: recording, api: api, call: audio.call)
+        }
         .fullScreenCover(item: $viewedImage) { ImageViewer(image: $0) }
         .confirmationDialog("Rewind to this message?", isPresented: Binding(get: { rewindTarget != nil }, set: { if !$0 { rewindTarget = nil } }),
                             titleVisibility: .visible, presenting: rewindTarget) { message in
@@ -192,6 +196,7 @@ struct ChatScreen: View {
                  : "\(agentLabel) forgets this message, its reply, and the \(later) later turn\(later == 1 ? "" : "s"). The text comes back to the composer so you can change it and send again.")
         }
         .onAppear {
+            actions.showCall = { playback = $0 }
             actions.showTools = { toolSteps = $0 }
             actions.rewind = { rewindTarget = $0 }
             actions.agentLabel = agentLabel
@@ -315,6 +320,7 @@ struct TranscriptItemView: View {
                     .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        // TODO: Match the compact “Asked your agent” hand-over when src/transcript/projection.ts renders it.
         case .user(let message):
             VStack(alignment: .trailing, spacing: Theme.Space.xs) {
                 if !message.attachments.isEmpty {
@@ -378,7 +384,14 @@ struct TranscriptItemView: View {
             Text(text).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
         case .artifact(_, let key, let artifact, let date):
-            ArtifactCard(artifact: artifact) { DocOpener.shared.open(artifact.shelfDoc(chat: actions.store.chatID, date: date, card: key)) }
+            ArtifactCard(artifact: artifact) {
+                if artifact.isCall {
+                    if let id = artifact.captureID { actions.showCall(CallPlayback(id: id, card: artifact)) }
+                } else {
+                    DocOpener.shared.open(artifact.shelfDoc(chat: actions.store.chatID, date: date, card: key))
+                }
+            }
+            .disabled(artifact.isCall && artifact.captureID == nil)
         }
     }
 }
@@ -966,6 +979,7 @@ private extension ComposerBar {
     var attachMenu: some View {
         Menu {
             Button("Camera", systemImage: "camera") { showCamera = true }
+                .disabled(audio.call.camera.busy)
             Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
             Button("Files", systemImage: "folder") { showFiles = true }
             if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
@@ -1041,11 +1055,10 @@ private extension ComposerBar {
         return audio.dictation.state == .idle ? nil : "Transcribing…"
     }
 
-    /// Live dictation streams words into the text box where the caret is; with Live dictation off (Settings ›
-    /// Voice on the web), the clip is recorded and the words land at the caret when it stops.
+    /// The same Live transcription choice controls the mic and Turn-based calls.
     func startDictation() {
         audio.player.stop()
-        if audio.liveDictation {
+        if audio.call.liveTranscription {
             caret.view?.beginLive(at: caret.location)
             let vocabulary = Set(audio.keyterms)
             audio.live.onWords = { [weak view = caret.view] words, final in view?.liveWords(words, final: final, vocabulary: vocabulary) }

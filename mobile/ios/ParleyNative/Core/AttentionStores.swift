@@ -134,9 +134,10 @@ final class DocShelfStore {
         if envelope.type == "doc_shelf_changed" {
             if envelope.string("by") != device { Task { await refresh(api: api) } }
         } else if let shown = DocID.doc(from: envelope) {
+            guard !shown.doc.isCall else { return }
             contents[shown.doc.id] = shown.content
             // A replay only brings the text up to date; a document shown just now goes on the shelf and is offered.
-            guard !envelope.isReplay, !shown.doc.isCall else { return }
+            guard !envelope.isReplay else { return }
             // The rolling transcript of a meeting in progress is re-sent every few seconds: once it is on the shelf
             // there is nothing more to file or announce.
             let known = shelf.docs[shown.doc.id]
@@ -149,6 +150,7 @@ final class DocShelfStore {
     func dismissFresh() { fresh = nil }
 
     func content(for doc: ShelfDoc, api: ParleyAPI) async -> DocContent? {
+        guard !doc.isCall else { return nil }
         if let known = contents[doc.id] { return known }
         let fetched = await api.docContent(doc)
         if let fetched { contents[doc.id] = fetched }

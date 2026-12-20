@@ -10,7 +10,6 @@ struct DocumentView: View {
     /// A meeting transcript: the audio player sits at the top and timestamps seek it.
     var meeting: (capture: String, api: ParleyAPI, duration: Double?)? = nil
     /// The line under the title: kind and when ("Meeting · 15 Dec 11:54 · 20:00").
-    var isCall = false
     var meta: String? = nil
     @State private var chunks: [String] = []
 
@@ -23,11 +22,7 @@ struct DocumentView: View {
             }
             if let meeting {
                 MeetingAudioBar(audio: MeetingAudio.shared)
-                    .onAppear { MeetingAudio.shared.load(capture: meeting.capture, title: title, api: meeting.api, durationHint: meeting.duration, isCall: isCall) }
-                if isCall {
-                    CallFramesView(capture: meeting.capture, api: meeting.api)
-                        .id(meeting.capture)
-                }
+                    .onAppear { MeetingAudio.shared.load(capture: meeting.capture, title: title, api: meeting.api, durationHint: meeting.duration) }
             }
             scroll
         }
@@ -57,39 +52,154 @@ struct DocumentView: View {
     }
 }
 
-/// Frame selection follows playback and seeking a frame also moves the player.
+struct CallPlayback: Identifiable {
+    let id: String
+    let card: MessageRow.Artifact
+}
+
+/// A chat attachment. Live calls can be inspected without starting another audio session.
+struct CallPlayer: View {
+    let recording: CallPlayback
+    let api: ParleyAPI
+    let call: CallSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var details: CallRecording?
+    @State private var frames: FrameTimeline?
+    @State private var loaded = false
+    @State private var previewTime = 0.0
+
+    private var live: Bool {
+        call.live.captureID == recording.id || (details?.live ?? recording.card.live)
+    }
+
+    private var canPlay: Bool { !live && !call.isActive }
+    private var position: Double { canPlay ? MeetingAudio.shared.position : previewTime }
+
+    private func seek(_ time: Double) {
+        if canPlay { MeetingAudio.shared.seek(to: time) }
+        else { previewTime = time }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if canPlay {
+                    MeetingAudioBar(audio: MeetingAudio.shared)
+                        .onAppear {
+                            MeetingAudio.shared.load(capture: recording.id, title: recording.card.title, api: api,
+                                                     durationHint: details?.duration ?? recording.card.durationMS.map { $0 / 1000 }, isCall: true)
+                        }
+                } else {
+                    Text(live ? "Recording · playback available after the call" : "Playback available after the call")
+                        .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                }
+                if let frames, !frames.times.isEmpty {
+                    CallFramesView(capture: recording.id, api: api, frames: frames, position: position, seek: seek)
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: Theme.Space.md) {
+                        if let details, !details.lines.isEmpty {
+                            ForEach(details.lines.indices, id: \.self) { index in
+                                let line = details.lines[index]
+                                Button { seek(Double(line.seconds)) } label: {
+                                    HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+                                        Text(MeetingAudioBar.clock(Double(line.seconds))).monospacedDigit()
+                                            .foregroundStyle(Theme.Colors.accent)
+                                        (Text(line.speaker + "  ").bold() + Text(line.text))
+                                            .foregroundStyle(Theme.Colors.text).multilineTextAlignment(.leading)
+                                    }
+                                    .font(Theme.Fonts.small)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } else if loaded {
+                            Text(live ? "Nothing said yet." : details == nil ? "Call lines unavailable." : "Nothing was said.")
+                                .foregroundStyle(Theme.Colors.textSecondary)
+                        } else {
+                            ProgressView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Theme.Space.lg)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if call.isActive { CallBar(call: call).background(Theme.Colors.surface) }
+            }
+            .background(Theme.Colors.bg)
+            .navigationTitle("Live call")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .task(id: recording.id) {
+                repeat {
+                    async let lines = api.callRecording(recording.id)
+                    async let timeline = api.callFrames(recording.id)
+                    let (next, photos) = await (lines, timeline)
+                    guard !Task.isCancelled else { return }
+                    if let next { details = next }
+                    if let photos { frames = photos }
+                    loaded = true
+                    if !live { return }
+                    try? await Task.sleep(for: .seconds(4))
+                } while !Task.isCancelled
+            }
+        }
+        .tint(Theme.Colors.accent)
+        .presentationDetents(call.isActive ? [.large] : [.medium, .large])
+    }
+}
+
+/// Keep the previous frame visible while loading. A drag previews frames but
+/// commits only one audio seek, even if the timeline grows during the gesture.
 private struct CallFramesView: View {
     let capture: String
     let api: ParleyAPI
-    @State private var frames: FrameTimeline?
+    let frames: FrameTimeline
+    let position: Double
+    let seek: (Double) -> Void
+    @State private var dragging: Double?
+    @State private var image: UIImage?
+    @State private var failed = false
     @Environment(\.verticalSizeClass) private var heightClass
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let frames, let index = frames.index(at: MeetingAudio.shared.position) {
-                let time = frames.times[index]
-                VStack(spacing: 4) {
-                    AsyncImage(url: api.frameURL(capture, milliseconds: time)) { phase in
-                        if let image = phase.image { image.resizable().scaledToFit() }
-                        else if phase.error != nil { Image(systemName: "photo") }
-                        else { ProgressView() }
-                    }
-                    .frame(maxWidth: .infinity).frame(height: heightClass == .compact ? 76 : 168)
-                    .accessibilityLabel("Camera frame")
-                    HStack {
-                        if frames.times.count > 1 {
-                            Slider(value: Binding(get: { Double(index) }, set: { value in
-                                MeetingAudio.shared.seek(to: Double(frames.times[Int(value)]) / 1000)
-                            }), in: 0...Double(frames.times.count - 1), step: 1)
-                            .accessibilityLabel("Camera frames")
-                        }
-                        Text("\(MeetingAudioBar.clock(Double(time) / 1000)) · \(index + 1)/\(frames.times.count)")
-                            .font(.caption2.monospacedDigit())
-                    }
+        if let index = dragging.flatMap(frames.sliderIndex) ?? frames.index(at: position) {
+            let time = frames.times[index]
+            VStack(spacing: 4) {
+                Group {
+                    if let image { Image(uiImage: image).resizable().scaledToFit() }
+                    else if failed { Image(systemName: "photo") }
+                    else { ProgressView() }
                 }
-                .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.xs)
+                .frame(maxWidth: .infinity).frame(height: heightClass == .compact ? 76 : 140)
+                .accessibilityLabel("Camera frame")
+                .task(id: time) {
+                    if dragging != nil { try? await Task.sleep(for: .milliseconds(120)) }
+                    guard !Task.isCancelled else { return }
+                    let url = api.frameURL(capture, milliseconds: time)
+                    let result = try? await api.session.data(from: url)
+                    guard !Task.isCancelled else { return }
+                    if let result, let next = UIImage(data: result.0) {
+                        image = next
+                        failed = false
+                    } else { failed = true }
+                }
+                HStack {
+                    if frames.times.count > 1 {
+                        Slider(value: Binding(get: { Double(index) }, set: { dragging = $0 }),
+                               in: 0...Double(frames.times.count - 1), step: 1) { editing in
+                            if !editing, let value = dragging, let selected = frames.sliderIndex(value) {
+                                dragging = nil
+                                seek(Double(frames.times[selected]) / 1000)
+                            }
+                        }
+                        .accessibilityLabel("Camera frames")
+                    }
+                    Text("\(MeetingAudioBar.clock(Double(time) / 1000)) · \(index + 1)/\(frames.times.count)")
+                        .font(.caption2.monospacedDigit())
+                }
             }
+            .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.xs)
         }
-        .task(id: capture) { frames = await api.callFrames(capture) }
     }
 }

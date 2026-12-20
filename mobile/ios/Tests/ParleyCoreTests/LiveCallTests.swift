@@ -9,43 +9,103 @@ final class CallStyleTests: XCTestCase {
     func testDuplexOnlyNeedsNoTranscriber() throws {
         let caps = try decode(CallCapabilities.self, #"{"live":{"configured":true},"stt":null,"tts":null}"#)
         let styles = CallCapabilities.styles(caps)
-        XCTAssertEqual(styles, [.duplex])
-        XCTAssertEqual(CallStyle.streaming.resolved(in: styles), .duplex)
-        XCTAssertEqual(CallStyle.turnBased.resolved(in: styles), .duplex)
+        XCTAssertEqual(styles, [.realtime])
+        XCTAssertEqual(CallStyle.turnBased.resolved(in: styles), .realtime)
+        XCTAssertEqual(CallStyle.realtime.resolved(in: [.turnBased]), .turnBased)
     }
 
     func testSpeechCapabilitiesAndOrder() throws {
-        func available(_ caps: [String], live: Bool) -> [CallStyle] {
-            CallCapabilities.styles(CallCapabilities(tts: nil, stt: .init(capabilities: caps), live: .init(configured: live)))
-        }
-        XCTAssertEqual(available(["live", "batch"], live: true), CallStyle.allCases)
-        XCTAssertEqual(available(["batch"], live: false), [.turnBased])
-        XCTAssertEqual(available(["live"], live: false), [.streaming])
-        XCTAssertEqual(available([], live: false), [])
-        XCTAssertEqual(CallCapabilities.styles(nil), [.turnBased, .streaming])
+        let both = try decode(CallCapabilities.self, #"{"live":{"configured":true},"stt":{"capabilities":["live","batch"]}}"#)
+        XCTAssertEqual(CallCapabilities.styles(both), CallStyle.allCases)
+        XCTAssertTrue(CallCapabilities.streams(both, preferred: true))
+        XCTAssertFalse(CallCapabilities.streams(both, preferred: false))
+        let batch = try decode(CallCapabilities.self, #"{"stt":{"capabilities":["batch"]}}"#)
+        XCTAssertEqual(CallCapabilities.styles(batch), [.turnBased])
+        XCTAssertFalse(CallCapabilities.streams(batch, preferred: true))
+        let stream = try decode(CallCapabilities.self, #"{"stt":{"capabilities":["live"]}}"#)
+        XCTAssertEqual(CallCapabilities.styles(stream), [.turnBased])
+        XCTAssertTrue(CallCapabilities.streams(stream, preferred: false))
+        XCTAssertEqual(CallCapabilities.styles(try decode(CallCapabilities.self, "{}")), [])
+        XCTAssertEqual(CallCapabilities.styles(nil), [.turnBased])
     }
 
-    func testLegacyAndUnavailablePreference() {
-        XCTAssertEqual(CallStyle.legacy([:]), .streaming)
-        XCTAssertEqual(CallStyle.legacy(["realtime": false]), .turnBased)
-        XCTAssertEqual(CallStyle.legacy(["realtime": false, "liveVoice": true]), .duplex)
-        XCTAssertEqual(CallStyle.duplex.resolved(in: [.turnBased, .streaming]), .streaming)
-        XCTAssertEqual(CallStyle.streaming.resolved(in: [.turnBased, .duplex]), .turnBased)
-        XCTAssertEqual(CallStyle.turnBased.resolved(in: [.streaming, .duplex]), .streaming)
-        XCTAssertEqual(CallStyle.duplex.resolved(in: []), .duplex)
+    func testDamagedSpeechSlotsDoNotHideRealtime() throws {
+        let caps = try decode(CallCapabilities.self, """
+        {"live":{"configured":true},"stt":{},"tts":{"provider":"p","voices":[null,2,{"id":0},"one",{"id":"two"}]}}
+        """)
+        XCTAssertEqual(CallCapabilities.styles(caps), [.realtime])
+        for id in ["one", "two"] {
+            XCTAssertEqual(caps.voice(defaultVoice: "", choices: ["p": id]), id)
+        }
+        let malformed = try decode(CallCapabilities.self, #"{"live":{"configured":true},"stt":"bad","tts":false}"#)
+        XCTAssertEqual(CallCapabilities.styles(malformed), [.realtime])
+    }
+
+    func testStoredStylesMigrateOnlyOnce() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertNil(CallPreferences(defaults: defaults).style)
+        for old in ["streaming", "turn-based", "duplex"] {
+            defaults.removePersistentDomain(forName: suite)
+            defaults.set(old, forKey: "parley.callStyle")
+            var settings = CallPreferences(defaults: defaults)
+            XCTAssertEqual(settings.style, old == "duplex" ? .realtime : .turnBased)
+            XCTAssertEqual(settings.transcription, old == "duplex" ? nil : old == "streaming")
+            XCTAssertEqual(defaults.string(forKey: "parley.callStyle"), settings.style?.rawValue)
+            settings.transcription = old != "streaming"
+            settings.save(defaults: defaults)
+            XCTAssertEqual(CallPreferences(defaults: defaults).transcription, settings.transcription)
+        }
+    }
+
+    func testDisconnectGraceDoesNotSlideAndKeepaliveRetriesOnce() {
+        let now = Date()
+        var link = CallConnectivity()
+        link.disconnected(now: now)
+        link.disconnected(now: now + 10)
+        XCTAssertEqual(link.deadline, now + 12)
+        link.connected()
+        XCTAssertNil(link.deadline)
+        XCTAssertEqual(link.keepalive(status: 0), .retry)
+        XCTAssertEqual(link.keepalive(status: 200), .ok)
+        XCTAssertEqual(link.keepalive(status: 0), .retry)
+        XCTAssertEqual(link.keepalive(status: 0), .lost)
+        XCTAssertEqual(CallConnectivity.Probe.lost, link.keepalive(status: 404))
+    }
+
+    func testBargeSensitivityAndRelease() {
+        var gate = BargeGate()
+        let now = Date()
+        gate.speech(true, now: now)
+        XCTAssertFalse(gate.shouldInterrupt(now: now + 1, sensitivity: 0))
+        XCTAssertTrue(gate.shouldInterrupt(now: now + 0.2, sensitivity: 75))
+        XCTAssertFalse(gate.shouldInterrupt(now: now + 0.2, sensitivity: 25))
+        gate.speech(false, now: now + 0.3)
+        XCTAssertFalse(gate.shouldInterrupt(now: now + 1, sensitivity: 100))
+    }
+
+    func testJSONHeadersEvenWithoutBody() throws {
+        let api = ParleyAPI(base: URL(string: "https://example.invalid")!)
+        for method in ["POST", "PUT", "PATCH", "DELETE"] {
+            let request = try api.jsonRequest(method, "test")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+            XCTAssertNil(request.httpBody)
+        }
+        XCTAssertNil(try api.jsonRequest("GET", "test").value(forHTTPHeaderField: "Content-Type"))
     }
 
     func testOfferRouting() throws {
-        let live = try XCTUnwrap(CallStyle.duplex.offer(sdp: "s", chatID: "parley:x", serverVoice: false, voice: "v", keyterms: []))
+        let live = try XCTUnwrap(CallTransport.duplex.offer(sdp: "s", chatID: "parley:x", serverVoice: false, voice: "v", keyterms: []))
         XCTAssertTrue(JSONSerialization.isValidJSONObject(live))
         XCTAssertEqual(live["mode"] as? String, "live")
         XCTAssertEqual(live["chat_id"] as? String, "parley:x")
         XCTAssertEqual(live["sdp"] as? String, "s")
         XCTAssertEqual(live["type"] as? String, "offer")
         XCTAssertNil(live["voice"])
-        XCTAssertNil(CallStyle.turnBased.mode(serverVoice: true))
-        XCTAssertEqual(CallStyle.streaming.mode(serverVoice: true), "talk")
-        XCTAssertEqual(CallStyle.streaming.mode(serverVoice: false), "stream")
+        XCTAssertNil(CallTransport.batch.mode(serverVoice: true))
+        XCTAssertEqual(CallTransport.streaming.mode(serverVoice: true), "talk")
+        XCTAssertEqual(CallTransport.streaming.mode(serverVoice: false), "stream")
     }
 
     func testServerVoiceMustBelongToCurrentProvider() throws {
@@ -97,10 +157,42 @@ final class DuplexEnvelopeTests: XCTestCase {
     }
 
     func testFailureTerminatesAndBusyIsDistinct() {
-        XCTAssertEqual(receive(#"{"type":"live-state","state":"failed","detail":"busy with other calls"}"#), "busy with other calls")
+        XCTAssertEqual(receive(#"{"type":"live-state","state":"failed","detail":"busy with other calls"}"#), "Live voice unavailable: busy with other calls")
         XCTAssertTrue(LiveCallState.offerError(503, detail: nil).contains("busy"))
         XCTAssertTrue(LiveCallState.offerError(0, detail: nil).contains("reached"))
         XCTAssertTrue(LiveCallState.offerError(501, detail: nil).contains("configured"))
+    }
+
+    func testIdleWarningClearKeepaliveAndTerminalReasons() throws {
+        let now = Date()
+        _ = state.receive(Data(#"{"type":"live-idle-warning","seconds_left":27}"#.utf8), now: now)
+        XCTAssertEqual(state.idleDeadline, now + 27)
+        receive(#"{"type":"live-idle-cleared"}"#)
+        XCTAssertNil(state.idleDeadline)
+        _ = state.receive(Data(#"{"type":"live-idle-warning"}"#.utf8), now: now)
+        XCTAssertEqual(state.idleDeadline, now + 60)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: LiveCallState.keepalive) as? [String: String], ["type": "live-keepalive"])
+        state.clearIdleWarning()
+        XCTAssertNil(state.idleDeadline)
+        XCTAssertTrue(try XCTUnwrap(receive(#"{"type":"live-state","state":"ended","detail":"idle"}"#)).contains("nobody spoke"))
+        XCTAssertTrue(try XCTUnwrap(receive(#"{"type":"live-state","state":"ended","detail":"max_seconds"}"#)).contains("time limit"))
+    }
+
+    func testLatestNoteExpiresAndLateRecordingRecovers() {
+        let now = Date()
+        _ = state.receive(Data(#"{"type":"listening"}"#.utf8), now: now)
+        state.showNote("Camera interrupted", now: now)
+        _ = state.receive(Data(#"{"type":"live-delegation","state":"failed"}"#.utf8), now: now + 5)
+        state.tick(now + 9)
+        XCTAssertEqual(state.note, "Your agent did not answer.")
+        state.tick(now + 16)
+        XCTAssertNil(state.note)
+        XCTAssertEqual(state.recording, .unknown)
+        receive(#"{"type":"live-recording","capture_id":"cap"}"#)
+        XCTAssertEqual(state.recording, .on)
+        receive(#"{"type":"live-recording"}"#)
+        XCTAssertEqual(state.recording, .off)
+        XCTAssertNil(state.captureID)
     }
 
     func testPartialReplacesAndLateFinalDoesNotClearNewerLine() {
@@ -296,11 +388,10 @@ final class CallHistoryTests: XCTestCase {
         let cached = try JSONDecoder().decode(MessageRow.self, from: JSONEncoder().encode(row))
         guard case .artifact(_, let key, let card, _) = TranscriptItem.fold([cached]).first else { return XCTFail() }
         XCTAssertEqual(card.callSubtitle, "Live call · 1:35 · with video")
-        let doc = card.shelfDoc(chat: "c", date: nil, card: key)
-        XCTAssertTrue(doc.isCall)
-        XCTAssertEqual(doc.captureId, "cap")
-        XCTAssertEqual(doc.durationMS, 95000)
-        XCTAssertEqual(doc.artifactId, "art")
+        XCTAssertEqual(card.captureID, "cap")
+        XCTAssertTrue(card.isCall)
+        XCTAssertEqual(card.durationMS, 95000)
+        XCTAssertEqual(key, "art")
     }
 
     func testCaptureCreatedUpdatedAndRemoved() throws {
@@ -334,5 +425,77 @@ final class CallHistoryTests: XCTestCase {
         XCTAssertNil(try decode(FrameTimeline.self, #"{"frames":[]}"#).index(at: 5))
         let api = ParleyAPI(base: URL(string: "https://example.test/base")!)
         XCTAssertEqual(api.frameURL("a/b", milliseconds: 820).absoluteString, "https://example.test/base/api/parley/captures/a%2Fb/frames/820.jpg")
+    }
+
+    func testLateLineCrossesUndatedRowsAndUpdatedCardWinsTie() throws {
+        let event = try decode(Envelope.self, #"{"type":"live_rows","rows":[{"role":"user","parley_id":"u","content":"hi","created_at":100}]}"#)
+        var rows = [MessageRow(id: 1, role: "user", content: "later", timestamp: 105),
+                    MessageRow(id: 2, role: "tool", content: "undated")]
+        TranscriptMerge.insertSpoken(event.spoken, into: &rows)
+        XCTAssertEqual(rows.map(\.content), ["hi", "later", "undated"])
+        let capture: [String: JSONValue] = ["id": .string("cap"), "started_at": .number(100000.1)]
+        TranscriptMerge.updateCallCard(key: "art", capture: capture, cause: "updated", rows: &rows)
+        XCTAssertEqual(rows.first?.artifact?.captureID, "cap")
+        let page = TranscriptMerge.unique([rows[1], rows[0], rows[0]])
+        XCTAssertEqual(page.compactMap(\.parleyID), ["art", "u"])
+    }
+
+    @MainActor
+    func testInFlightAgentTurnStaysAheadOfLaterSpeech() async throws {
+        let store = TranscriptStore(chatID: UUID().uuidString)
+        let api = ParleyAPI(base: URL(string: "https://example.invalid")!)
+        for json in [
+            #"{"type":"turn_start","timestamp":102}"#,
+            #"{"type":"reply_delta","text":"checking"}"#,
+            #"{"type":"tool_call","tool_name":"calendar"}"#,
+            #"{"type":"live_rows","rows":[{"role":"user","parley_id":"u","content":"later","created_at":105},{"role":"assistant","parley_id":"v","content":"earlier","created_at":101}]}"#
+        ] {
+            store.receive(.envelope(try decode(Envelope.self, json)), api: api)
+        }
+        for _ in 0..<100 where store.items.count < 5 { try await Task.sleep(for: .milliseconds(10)) }
+        guard store.items.count == 5, case .spoken(let first, _) = store.items[0],
+              case .assistant = store.items[1], case .tools = store.items[2],
+              case .working = store.items[3], case .spoken(let last, _) = store.items[4] else { return XCTFail() }
+        XCTAssertEqual(first.text, "earlier")
+        XCTAssertEqual(last.text, "later")
+    }
+
+    @MainActor
+    func testCallsExcludedFromShelfCacheAndSearch() async throws {
+        var shelf = try decode(Shelf.self, """
+        {"order":["call","meeting","old"],"docs":{"call":{"id":"call","captureKind":"live-call"},
+        "meeting":{"id":"meeting","source":"capture","captureId":"meeting"},"old":{"id":"old","captureId":"cap"}},
+        "closed":[{"id":"closed","capture_kind":"live-call"}]}
+        """)
+        shelf.excludeCalls(["cap"])
+        XCTAssertEqual(shelf.open.map(\.id), ["meeting"])
+        XCTAssertTrue(shelf.closed.isEmpty)
+        let store = DocShelfStore(device: "test")
+        let shown = try decode(Envelope.self, #"{"type":"doc_show","content":"speech","capture_kind":"live-call","capture_id":"cap"}"#)
+        store.receive(.envelope(shown), api: ParleyAPI(base: URL(string: "https://example.invalid")!))
+        XCTAssertNil(store.fresh)
+        XCTAssertTrue(store.contents.isEmpty)
+        let results = SearchResults.parse(Data(#"{"hits":[{"session_id":"a","capture_kind":"live-call"},{"session_id":"a","origin":"live"},{"session_id":"b","role":"user"}]}"#.utf8))
+        XCTAssertEqual(results.messages.map(\.chatID), ["b"])
+    }
+
+    func testPlayerExtractsOnlySeekableCallLines() throws {
+        let recording = try decode(CallRecording.self, ##"{"status":"recording","duration_ms":84000,"content":"# Title\n\n_Live call_\n\n**[+1:02]** **You:** Hello\n\nAnother paragraph.\n\n_[+1:03] reconnected_\n\n**[+1:04]** **Voice:** Hi _(cut off)_\n"}"##)
+        XCTAssertTrue(recording.live)
+        XCTAssertEqual(recording.duration, 84)
+        XCTAssertEqual(recording.lines.map(\.seconds), [62, 64])
+        XCTAssertEqual(recording.lines.map(\.speaker), ["You", "Voice"])
+        XCTAssertEqual(recording.lines.first?.text, "Hello\n\nAnother paragraph.")
+        XCTAssertTrue(recording.lines.last?.text.contains("(cut off)") == true)
+    }
+
+    func testPartialFrameListAndSliderBounds() throws {
+        let frames = try decode(FrameTimeline.self, #"{"frames":[null,7,{},{"t_ms":-10},{"t_ms":200},{"t_ms":900}]}"#)
+        XCTAssertEqual(frames.times, [200, 900])
+        XCTAssertEqual(frames.sliderIndex(-1), 0)
+        XCTAssertEqual(frames.sliderIndex(0.6), 1)
+        XCTAssertEqual(frames.sliderIndex(500), 1)
+        XCTAssertNil(frames.sliderIndex(.nan))
+        XCTAssertNil(try decode(FrameTimeline.self, #"{"frames":null}"#).sliderIndex(1))
     }
 }

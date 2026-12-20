@@ -40,9 +40,14 @@ struct ShelfDoc: Codable, Identifiable, Hashable {
         closedAt = try? c.decode(Double.self, forKey: .closedAt)
         artifactId = try? c.decode(String.self, forKey: .artifactId)
         artifactChatId = try? c.decode(String.self, forKey: .artifactChatId)
+        if captureKind == nil || captureId == nil {
+            let fields = try? decoder.singleValueContainer().decode([String: JSONValue].self)
+            captureKind = captureKind ?? fields?["capture_kind"]?.string
+            captureId = captureId ?? fields?["capture_id"]?.string
+        }
     }
 
-    var isMeeting: Bool { source == "capture" }
+    var isMeeting: Bool { source == "capture" && !isCall }
     var isLive: Bool { title.hasSuffix("(live)") }
     var updated: Date? { updatedAt > 0 ? Date(timeIntervalSince1970: updatedAt / 1000) : nil }
 
@@ -71,6 +76,15 @@ struct Shelf: Decodable, Equatable {
         order = (try? c.decode([String].self, forKey: .order)) ?? []
         docs = (try? c.decode([String: ShelfDoc].self, forKey: .docs)) ?? [:]
         closed = (try? c.decode([ShelfDoc].self, forKey: .closed)) ?? []
+        excludeCalls([])
+    }
+
+    mutating func excludeCalls(_ ids: Set<String>) {
+        func isCall(_ doc: ShelfDoc) -> Bool { doc.isCall || doc.captureId.map(ids.contains) == true }
+        docs = docs.filter { !isCall($0.value) }
+        closed.removeAll(where: isCall)
+        let retained = Set(docs.keys)
+        order.removeAll { !retained.contains($0) }
     }
 
     enum CodingKeys: String, CodingKey { case version, order, docs, closed }
@@ -85,6 +99,7 @@ struct Shelf: Decodable, Equatable {
 
     /// The shelf with one document added (or refreshed) at the front.
     func adding(_ doc: ShelfDoc) -> Shelf {
+        guard !doc.isCall else { return self }
         var next = self
         next.docs[doc.id] = doc
         next.order = [doc.id] + order.filter { $0 != doc.id }
@@ -133,10 +148,24 @@ enum DocID {
 }
 
 extension ParleyAPI {
+    // Older web clients wrote captureId but no captureKind into their open tabs.
+    private func visibleShelf(_ data: Data) async throws -> Shelf {
+        var shelf = try JSONDecoder().decode(Shelf.self, from: data)
+        guard (shelf.open + shelf.closed).contains(where: { $0.captureId != nil && $0.captureKind == nil }) else { return shelf }
+        let (list, status) = await raw("GET", "captures", query: [
+            URLQueryItem(name: "kind", value: "live-call"), URLQueryItem(name: "include", value: "discarded")
+        ])
+        if status == 200, let body = try? JSONSerialization.jsonObject(with: list) as? [String: Any],
+           let rows = body["captures"] as? [[String: Any]] {
+            shelf.excludeCalls(Set(rows.compactMap { $0["kind"] as? String == "live-call" ? $0["id"] as? String : nil }))
+        }
+        return shelf
+    }
+
     func docShelf() async throws -> Shelf {
         let (data, status) = await raw("GET", "docs/shelf")
         guard (200..<300).contains(status) else { throw APIError.badStatus(status) }
-        return try JSONDecoder().decode(Shelf.self, from: data)
+        return try await visibleShelf(data)
     }
 
     /// Write the shelf. Sent with the version it was read at, the list replaces the shelf (that is how a close
@@ -148,7 +177,7 @@ extension ParleyAPI {
             "docs": Dictionary(uniqueKeysWithValues: open.map { ($0.id, $0.wire) }),
         ])
         guard (200..<300).contains(status) else { throw APIError.badStatus(status) }
-        return try JSONDecoder().decode(Shelf.self, from: data)
+        return try await visibleShelf(data)
     }
 
     /// A document's text: the server's copy of what was shown, or for a meeting, its transcript.

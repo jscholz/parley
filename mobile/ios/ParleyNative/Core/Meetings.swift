@@ -4,6 +4,7 @@ import Foundation
 struct Capture: Decodable, Identifiable, Hashable {
     let id: String
     var title: String
+    var kind: String?
     var linkedChat: String?
     var status: String
     var startedAt: Double?
@@ -14,7 +15,7 @@ struct Capture: Decodable, Identifiable, Hashable {
     var artifactID: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, status
+        case id, title, status, kind
         case artifactID = "artifact_id"
         case linkedChat = "linked_chat", startedAt = "started_at", endedAt = "ended_at", durationMs = "duration_ms", segmentCount = "segment_count"
     }
@@ -23,6 +24,7 @@ struct Capture: Decodable, Identifiable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         title = (try? c.decode(String.self, forKey: .title)) ?? "Meeting"
+        kind = try? c.decode(String.self, forKey: .kind)
         linkedChat = try? c.decode(String.self, forKey: .linkedChat)
         status = (try? c.decode(String.self, forKey: .status)) ?? ""
         startedAt = try? c.decode(Double.self, forKey: .startedAt)
@@ -111,7 +113,7 @@ extension ParleyAPI {
         struct List: Decodable { let captures: [Capture] }
         let (data, status) = await raw("GET", "captures")
         guard (200..<300).contains(status) else { throw APIError.badStatus(status) }
-        return try JSONDecoder().decode(List.self, from: data).captures.sorted { ($0.startedAt ?? 0) > ($1.startedAt ?? 0) }
+        return try JSONDecoder().decode(List.self, from: data).captures.filter { $0.kind != "live-call" }.sorted { ($0.startedAt ?? 0) > ($1.startedAt ?? 0) }
     }
 
     /// A meeting's transcript as Markdown; nil when there is none yet.
