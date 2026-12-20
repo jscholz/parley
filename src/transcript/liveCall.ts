@@ -15,13 +15,13 @@ export function fmtCallDuration(ms: number): string {
 }
 
 /** The line under a live call card's title: recording, or how long the
- *  call was and whether the camera was recorded. */
+ *  call was and "with video" when the camera was recorded (owner, box
+ *  round 1: "Live call · m:ss", never "Meeting transcript"). */
 export function callCardSubtitle(spec: { live?: boolean; durationMs?: number; video?: boolean }): string {
   if (spec.live) return 'Live call · recording…';
   const parts = ['Live call'];
   if (typeof spec.durationMs === 'number' && spec.durationMs > 0) parts.push(fmtCallDuration(spec.durationMs));
   if (spec.video === true) parts.push('with video');
-  else if (spec.video === false) parts.push('audio only');
   return parts.join(' · ');
 }
 

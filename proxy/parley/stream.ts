@@ -388,6 +388,9 @@ function maybeDispatchPush(env: Envelope, prevBroadcastAt: number, bodyOverride?
 export function pushEnvelope(env: ParleyEnvelope | Envelope): void {
   if (!env || typeof env.type !== 'string') return;
   if (!FANOUT_TYPES.has(env.type)) return;
+  // Live calls are never documents (owner, box round 1): their transcript
+  // stays in the capture folder; the chat has the lines and one call card.
+  if (env.type === 'doc_show' && (env as any).capture_kind === 'live-call') return;
   // A shown document gets its transcript card first (artifacts.ts), so
   // the envelope a client receives already names the row to draw.
   if (env.type === 'doc_show' && typeof (env as any).chat_id === 'string' && (env as any).chat_id

@@ -158,13 +158,17 @@ export function mergeShelf(
   current: ShelfState,
   incoming: { base_version?: number; by?: string; order?: string[]; docs?: Record<string, any> | ShelfDoc[] },
   now = Date.now(),
-  /** Captures that never go to Recently closed (live calls): left out
-   *  BEFORE the list is capped, so they cannot push real documents off. */
+  /** Captures that are never documents (live calls — owner, box round 1:
+   *  only meetings are user-facing records). Left out of the open shelf
+   *  and of Recently closed, BEFORE the lists are capped, so they cannot
+   *  push real documents off; a device still holding one from before is
+   *  told the shelf no longer has it, and closes it. */
   hiddenCaptures: ReadonlySet<string> = new Set(),
 ): ShelfState {
   const by = typeof incoming.by === 'string' ? incoming.by.slice(0, 64) : '';
+  const shown = (d: ShelfDoc) => !(d.captureId && hiddenCaptures.has(d.captureId));
   const list: ShelfDoc[] = (Array.isArray(incoming.docs) ? incoming.docs : Object.values(incoming.docs || {}))
-    .map(sanitizeDoc).filter((d): d is ShelfDoc => !!d);
+    .map(sanitizeDoc).filter((d): d is ShelfDoc => !!d && shown(d));
   const incomingDocs: Record<string, ShelfDoc> = {};
   for (const d of list) incomingDocs[d.id] = d;
   const incomingOrder = (Array.isArray(incoming.order) ? incoming.order : [])
@@ -180,7 +184,7 @@ export function mergeShelf(
     order = incomingOrder;
   } else {
     // Concurrent writers: keep everything either knows, newest copy per doc.
-    docs = { ...current.docs };
+    docs = Object.fromEntries(Object.entries(current.docs || {}).filter(([, d]) => shown(d)));
     for (const d of list) {
       const prev = docs[d.id];
       if (!prev || d.updatedAt >= prev.updatedAt) docs[d.id] = d;
@@ -263,6 +267,7 @@ function cachePath(id: string): string | null {
 /** Called by stream.pushEnvelope for every doc_show it fans out. */
 export function cacheDocShow(env: any): void {
   if (!env || env.type !== 'doc_show' || typeof env.content !== 'string') return;
+  if (env.capture_kind === 'live-call') return;   // calls are not documents
   const title = typeof env.title === 'string' && env.title ? env.title : 'Document';
   const id = docIdFor(typeof env.path === 'string' ? env.path : undefined, title);
   const file = cachePath(id);
@@ -329,10 +334,12 @@ export function withArtifactRefs<T extends ShelfDoc>(docs: T[], found: ArtifactL
   });
 }
 
-/** Captures that must not be LISTED to the user: live calls (capture.ts
- *  liveCallCaptureIds). A call is replayed from its card in the chat;
- *  while open it is a tab like any document, but once closed it does not
- *  sit in "Recently closed" beside the meetings. capture.ts imports this
+/** Captures that are never documents: live calls (capture.ts
+ *  liveCallCaptureIds). A call is recorded on the box and replayed from
+ *  its card in the chat (a call player, not the documents drawer); it is
+ *  never a tab, never in "Recently closed", never in search (owner, box
+ *  round 1). Filtered at read time, so calls recorded before this rule
+ *  disappear too without touching their data. capture.ts imports this
  *  module, so it is loaded lazily here (no cycle at start-up). */
 async function hiddenCaptureIds(): Promise<Set<string>> {
   const { liveCallCaptureIds } = await import('./capture.ts');
@@ -345,8 +352,16 @@ export async function withoutHiddenCaptures<T extends { captureId?: string; capt
   return rows.filter((r) => !hidden.has(r.captureId || r.capture_id || ''));
 }
 
+/** The open part of a shelf without live calls (read time). */
+export async function withoutHiddenOpenDocs(s: ShelfState): Promise<ShelfState> {
+  const kept = await withoutHiddenCaptures(Object.values(s.docs || {}));
+  if (kept.length === Object.keys(s.docs || {}).length) return s;
+  const docs = Object.fromEntries(kept.map((d) => [d.id, d]));
+  return { ...s, docs, order: s.order.filter((id) => docs[id]) };
+}
+
 export async function handleShelfGet(_req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const s = await readShelf();
+  const s = await withoutHiddenOpenDocs(await readShelf());
   const closed = await withoutHiddenCaptures(await pruneMissingClosed(s.closed));
   const all = [...Object.values(s.docs), ...closed];
   const found = all.length ? await lookupArtifacts({
@@ -364,12 +379,13 @@ export async function handleShelfPut(req: IncomingMessage, res: ServerResponse):
   const next = await updateShelf(body);
   // The same view GET gives: the browser adopts this answer as the shelf,
   // closed list included (duplex #8).
-  sendJson(res, 200, { ...next, closed: await withoutHiddenCaptures(next.closed) });
+  sendJson(res, 200, { ...(await withoutHiddenOpenDocs(next)), closed: await withoutHiddenCaptures(next.closed) });
 }
 
 export async function handleDocGet(_req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
   const doc = await readCachedDoc(id);
-  if (!doc) return sendJson(res, 404, { error: 'not_cached' });
+  // A live call's transcript cached before calls stopped being documents.
+  if (!doc || !(await withoutHiddenCaptures([doc])).length) return sendJson(res, 404, { error: 'not_cached' });
   // The cached file remembers the card of the showing it was written
   // from; the store knows whether that is still the newest (or exists).
   const found = await lookupArtifacts({ docIds: [doc.id], captureIds: doc.capture_id ? [doc.capture_id] : [] });

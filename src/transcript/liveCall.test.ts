@@ -93,7 +93,7 @@ describe('a live call card', () => {
   it('says how long and whether video was recorded', () => {
     assert.equal(callCardSubtitle({ live: true }), 'Live call · recording…');
     assert.equal(callCardSubtitle({ durationMs: 95_000, video: true }), 'Live call · 1:35 · with video');
-    assert.equal(callCardSubtitle({ durationMs: 3_725_000, video: false }), 'Live call · 1:02:05 · audio only');
+    assert.equal(callCardSubtitle({ durationMs: 3_725_000, video: false }), 'Live call · 1:02:05');
     assert.equal(callCardSubtitle({}), 'Live call');
     assert.equal(fmtCallDuration(0), '0:00');
     assert.equal(liveLineLabel('user', 'redacted'), 'You · live call');

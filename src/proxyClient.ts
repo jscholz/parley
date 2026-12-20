@@ -919,6 +919,9 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
     }
 
     case 'doc_show': {
+      // A live call is never a document (owner, box round 1); the server
+      // no longer sends one, and an old one replayed from the ring is dropped.
+      if (env?.capture_kind === 'live-call') return;
       // display_doc tool: the agent pushed a document for the Docs
       // drawer tab. Same onToolEvent shape as 'image' — the handler
       // (backendEventHandlers.handleToolEvent) routes it to the doc

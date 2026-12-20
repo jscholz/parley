@@ -8035,6 +8035,67 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .doc-frames-range { flex: 1 1 auto; min-width: 0; accent-color: var(--primary); }
 .doc-frames-clock { flex: 0 0 auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+/* ── Call player (src/transcript/callPlayer.ts) ───────────────────────
+   What a live call's chat card opens: a call is not a document, so it
+   plays here, over the chat, not in the documents drawer. Centered card
+   on desktop, bottom sheet on phones (the pill sheet's idiom). */
+.call-player-overlay {
+  position: fixed; inset: 0; z-index: 250;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+  backdrop-filter: blur(2px);
+  padding: 16px;
+}
+.call-player {
+  display: flex; flex-direction: column; gap: var(--space-3);
+  background: var(--surface); color: var(--fg); border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  width: 100%; max-width: 560px; max-height: min(86vh, 760px); overflow: auto;
+  padding: var(--space-4);
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.45);
+}
+.call-player-head { display: flex; align-items: flex-start; gap: var(--space-3); }
+.call-player-glyph {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; border-radius: var(--radius-md);
+  background: var(--surface-subtle-2); color: var(--primary);
+}
+.call-player-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.call-player-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-player-sub { font-size: 13px; color: var(--muted); }
+.call-player-close {
+  flex: none; width: 44px; height: 44px; margin: -8px -8px 0 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; border-radius: var(--radius-md); color: var(--muted); cursor: pointer;
+}
+.call-player-close:hover { background: var(--surface-subtle-2); color: var(--fg); }
+.call-player-close:focus-visible, .call-player-time:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.call-player-media { display: flex; flex-direction: column; gap: var(--space-2); }
+.call-player-media:empty { display: none; }
+.call-player-media .doc-frames { margin: 0; max-width: none; }
+.call-player-note { margin: 0; font-size: 14px; color: var(--muted); }
+.call-player-lines {
+  list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2);
+  border-top: 1px solid var(--border-subtle); padding-top: var(--space-3);
+}
+.call-player-line { display: grid; grid-template-columns: auto 1fr; column-gap: var(--space-2); row-gap: 2px; align-items: baseline; }
+.call-player-time {
+  grid-row: span 2; min-width: 52px; padding: 2px 6px; border: 0; border-radius: var(--radius-sm, 6px);
+  background: transparent; color: var(--primary); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; text-align: left;
+}
+.call-player-time:disabled { color: var(--muted); cursor: default; }
+.call-player-who { font-size: 12px; color: var(--muted); }
+.call-player-said { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.call-player-empty { color: var(--muted); font-size: 14px; }
+@media (max-width: 699px) {
+  .call-player-overlay { align-items: flex-end; padding: 0; }
+  .call-player {
+    max-width: none; max-height: 88vh;
+    border-radius: 16px 16px 0 0; border-bottom: none;
+    padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 /* ── Floating camera self-view (src/audio/realtime/selfView.ts) ──────────
    A video call's own picture: rounded, draggable anywhere, snaps to a
    corner of the free area (under the header, above the composer and the

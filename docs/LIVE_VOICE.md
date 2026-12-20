@@ -468,8 +468,10 @@ Every live call is recorded, like a meeting:
   `transcript.md` (time + speaker, interrupted replies marked).
 - **In the chat**: each line as a Parley row marked as from a live call
   (`kind`/`origin` `live`), plus one card for the call (duration, and
-  whether video was recorded) that opens the transcript with audio
-  playback and a frame scrubber synced to it. These rows are **not**
+  whether video was recorded: "Live call · 1:05 · with video") that opens
+  the **call player** — a sheet over the chat with audio playback, the
+  frame scrubber synced to it and the call's lines (`GET
+  /api/parley/captures/{id}/lines`), not the documents drawer. These rows are **not**
   agent turns and the agent does **not** see them in its own history —
   it gets the digest with each `ask_agent` request instead (§6). The
   chat rows need the agent's optional append route
@@ -481,9 +483,14 @@ Every live call is recorded, like a meeting:
   capture, but it is not a record the user manages: `GET
   /api/parley/captures` leaves `kind: live-call` out unless asked
   (`?kind=live-call` or `?kind=all`), so it is not in the Meetings
-  lists (web and iPhone), the meeting badges, Recently Deleted, the docs
-  shelf's Recently closed or document search. The card in the chat is the
-  way to replay a call.
+  lists (web and iPhone), the meeting badges or Recently Deleted. **Nor is
+  it a document** (owner, box round 1): no `doc_show` is sent for a call,
+  so it is never auto-opened in the drawer, never a tab on the docs shelf,
+  never in Recently closed or document search. Calls recorded before this
+  rule are filtered at read time (shelf GET/PUT, cached-doc GET, and the
+  client drops a call tab it still holds), and their chat cards are
+  labelled as calls from the capture when the agent's store lacks the
+  facts. The card in the chat is the way to replay a call.
 
 The call screen shows a **Recording** mark while the capture is open,
 and the first call on a device says once that live calls are recorded.

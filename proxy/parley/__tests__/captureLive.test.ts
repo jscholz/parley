@@ -54,9 +54,7 @@ beforeEach(async () => {
   });
   __resetLiveCallsForTests();
   initLiveCallCaptures({
-    pushFn: (env) => { pushed.push(env); },
     appendRowsFn: async (chat, rows) => { rowCalls.push({ chat, rows }); return rows; },
-    pushDebounceMs: 0,
   });
 });
 
@@ -168,17 +166,22 @@ test('lines: idempotent on item id, time-ordered transcript.md with speakers, ch
   ]);
   assert.deepEqual(rowCalls[1].rows.map((r) => r.item_id), ['item_u0']);
   assert.equal((await getCapture(call.id)).live?.lines, 3);
-  // The doc went to the shelf as a capture doc of kind live-call.
-  await until(() => pushed.some((e) => e.type === 'doc_show'));
-  const doc = pushed.filter((e) => e.type === 'doc_show').at(-1);
-  assert.equal(doc.source, 'capture');
-  assert.equal(doc.capture_kind, 'live-call');
-  assert.equal(doc.capture_id, call.id);
-  assert.equal(doc.live, true);
+  // A call is not a document (owner, box round 1): nothing went to the shelf.
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(!pushed.some((e) => e.type === 'doc_show'), 'no doc_show for a live call');
+  // Its lines are served to the call player, time-ordered.
+  const { r: lr, done: ld } = res();
+  await handleCaptureLinesGet({ url: `/api/parley/captures/${call.id}/lines`, method: 'GET', headers: {} } as any, lr, call.id);
+  const got = await ld;
+  assert.equal(got.status, 200);
+  assert.deepEqual(got.body.lines.map((l: any) => l.item_id), ['item_u0', 'item_u1', 'item_a1']);
   // Lines are for live calls only.
   const meeting = await activateCapture((await createCapture({})).id);
   await assert.rejects(appendLines(meeting.id, [{ item_id: 'a', role: 'user', text: 'x', t_ms: 0 }]),
     (e: unknown) => (e as CaptureError).status === 409);
+  const { r: mr, done: md2 } = res();
+  await handleCaptureLinesGet({ url: '', method: 'GET', headers: {} } as any, mr, meeting.id);
+  assert.equal((await md2).status, 409, 'a meeting has no lines route');
 });
 
 test('a call without a chat keeps its transcript and makes no chat rows', async () => {
@@ -201,7 +204,8 @@ test('stop: final transcript says how long, video or not, and how it ended; card
   await recordLiveNote(call.id, { ended: { t_ms: 9999, reason: 'second end is ignored' } });
   await stopCapture(call.id);
   await until(async () => (await getCapture(call.id)).status === 'complete');
-  await until(() => pushed.some((e) => e.type === 'doc_show' && e.live === false));
+  await until(async () => /_Live call · Recorded/.test(await fs.readFile(path.join(dir, call.id, 'transcript.md'), 'utf8').catch(() => '')));
+  assert.ok(!pushed.some((e) => e.type === 'doc_show'), 'the finished call is not pushed as a document either');
   const m = await getCapture(call.id);
   assert.deepEqual(m.live, {
     reconnects: [{ t_ms: 4000, connection: 2 }],
@@ -377,7 +381,7 @@ test('the shelf and artifact search drop a live call known only by its capture i
 
 import { Readable } from 'node:stream';
 import { handleCaptureFrame, parseFrameTime, validFrameTime, MAX_FRAME_T_MS } from '../capture.ts';
-import { handleCaptureLines } from '../captureLive.ts';
+import { handleCaptureLines, handleCaptureLinesGet } from '../captureLive.ts';
 import { readJsonBody, handleLiveRowsPost } from '../liveRows.ts';
 import { handleShelfPut, setDocShelfRootForTests, readShelf } from '../docShelf.ts';
 import { searchArtifacts, __setArtifactIndexForTests } from '../artifactSearch.ts';
@@ -515,4 +519,75 @@ test('duplex #11: live-call transcripts are left out before ranking, so document
   } finally {
     __setArtifactIndexForTests(null);
   }
+});
+
+// ── box round 1: a live call is never a document ─────────────────────
+
+import { handleShelfGet, handleDocGet, cacheDocShow } from '../docShelf.ts';
+import { labelLiveCallCards, shapeHistoryItem } from '../history.ts';
+import { liveCallFacts } from '../capture.ts';
+
+test('box #4: a live call open on the shelf (from before) is left out of GET and PUT; its cached doc reads 404; nothing new is cached', async () => {
+  const shelfDir = await fs.mkdtemp(path.join(os.tmpdir(), 'parley-shelf-open-live-'));
+  setDocShelfRootForTests(() => shelfDir);
+  try {
+    const call = await liveCall();
+    __resetLiveCallIdsCacheForTests();
+    // A shelf written before calls stopped being documents: the call is an open tab.
+    await fs.writeFile(path.join(shelfDir, 'doc-shelf.json'), JSON.stringify({
+      version: 3, updatedAt: 1, by: 'old', order: ['live1', 'n1'], closed: [],
+      docs: {
+        live1: { id: 'live1', title: 'Live call', format: 'markdown', updatedAt: 1, source: 'capture', captureId: call.id },
+        n1: { id: 'n1', title: 'Notes', format: 'markdown', updatedAt: 1 },
+      },
+    }));
+    const { r, done } = res();
+    await handleShelfGet({} as any, r);
+    const got = (await done).body;
+    assert.deepEqual(Object.keys(got.docs), ['n1']);
+    assert.deepEqual(got.order, ['n1']);
+    // A device still holding the call contributes it back: refused, and not "closed" either.
+    const { r: pr, done: pd } = res();
+    await handleShelfPut(req('/api/parley/docs/shelf', [Buffer.from(JSON.stringify({ base_version: 0, by: 'b', order: ['live1', 'n1'], docs: got.docs && {
+      live1: { id: 'live1', title: 'Live call', format: 'markdown', updatedAt: 9, source: 'capture', captureId: call.id }, n1: got.docs.n1 } }))]), pr);
+    const put = (await pd).body;
+    assert.deepEqual(Object.keys(put.docs), ['n1']);
+    assert.ok(!put.closed.some((c: any) => c.captureId === call.id));
+    assert.ok(!Object.values((await readShelf()).docs).some((d) => d.captureId === call.id), 'not stored');
+    // Its transcript cached as a doc by an older build: not served.
+    await fs.mkdir(path.join(shelfDir, 'docs'), { recursive: true });
+    await fs.writeFile(path.join(shelfDir, 'docs', 'abc123.json'), JSON.stringify({ id: 'abc123', title: 'Live call', content: 'x', format: 'markdown', source: 'capture', capture_id: call.id }));
+    const { r: gr, done: gd } = res();
+    await handleDocGet({} as any, gr, 'abc123');
+    assert.equal((await gd).status, 404);
+    // And a live-call doc_show (none is sent any more) is never cached.
+    cacheDocShow({ type: 'doc_show', title: 'Live call x', path: '/tmp/x/transcript.md', content: 'x', capture_kind: 'live-call', capture_id: call.id });
+    await new Promise((ok) => setTimeout(ok, 30));
+    assert.deepEqual((await fs.readdir(path.join(shelfDir, 'docs'))).sort(), ['abc123.json']);
+  } finally {
+    await fs.rm(shelfDir, { recursive: true, force: true });
+  }
+});
+
+test('box #4: a call card reads "live call" with its length and video; the store\'s facts pass through, missing ones come from the capture; meetings untouched', async () => {
+  const call = await liveCall();
+  await putFrame(call.id, 500, JPEG);
+  const meeting = await activateCapture((await createCapture({ linkedChat: 'parley:m' })).id);
+  __resetLiveCallIdsCacheForTests();
+  const card = (capture_id: string, extra: Record<string, unknown> = {}) => shapeHistoryItem({
+    id: 1, role: 'notification', kind: 'artifact', content: 'x',
+    artifact: { doc_id: 'd', title: 't', format: 'markdown', source: 'capture', capture_id, live: false, ...extra },
+  });
+  // From the store, with its facts: passed through (they were dropped before).
+  const withFacts = card(call.id, { capture_kind: 'live-call', duration_ms: 65000, video: false, junk: 1 });
+  assert.deepEqual(withFacts.artifact, { doc_id: 'd', title: 't', format: 'markdown', source: 'capture', capture_id: call.id, live: false, capture_kind: 'live-call', duration_ms: 65000, video: false });
+  // Without them (the box's cards from before): named from the capture at read time.
+  const legacy = card(call.id);
+  const meet = card(meeting.id);
+  await labelLiveCallCards([withFacts, legacy, meet], liveCallFacts);
+  assert.equal((legacy.artifact as any).capture_kind, 'live-call');
+  assert.equal((legacy.artifact as any).video, true);
+  assert.equal(typeof (legacy.artifact as any).duration_ms, 'number');
+  assert.equal((withFacts.artifact as any).duration_ms, 65000, 'the store\'s own facts win');
+  assert.equal((meet.artifact as any).capture_kind, undefined, 'a meeting card is never relabelled');
 });
