@@ -97,7 +97,7 @@ export default async function run({ page, log }) {
   await resetServerSettings(page, { realtime: true, tts: true, liveVoice: false });
   await waitForReady(page);
   await page.evaluate(() => {
-    localStorage.setItem('parley.callStyle', 'duplex');
+    localStorage.setItem('parley.callStyle.v2', 'realtime');
     localStorage.setItem('parley.liveCamera', '1');
     localStorage.removeItem('parley.selfViewCorner');
     window.dispatchEvent(new CustomEvent('parley:settings-changed'));

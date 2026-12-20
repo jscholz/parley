@@ -396,7 +396,7 @@ export async function openSidebar(page, { timeout = 3_000 } = {}) {
  *  voice-output, voice-phrases, interaction. */
 /** Sections that share one nav tab (data-nav-target in index.html). Scenarios
  *  keep addressing the group by its data-section; we click the owning tab. */
-const NAV_TARGET_FOR_SECTION = { 'voice-input': 'voice', 'voice-output': 'voice', 'voice-phrases': 'voice', health: 'integrations' };
+const NAV_TARGET_FOR_SECTION = { 'voice-input': 'voice', 'voice-calls': 'voice', 'voice-output': 'voice', 'voice-phrases': 'voice', health: 'integrations' };
 
 /** Open Settings the way a user does: the sidebar footer row (#sb-account)
  *  opens a menu, and Settings is an item in it (2026-12-14 — it used to be

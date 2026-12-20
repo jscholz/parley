@@ -1,9 +1,9 @@
 // Live voice (docs/LIVE_VOICE.md): which mode the call button opens.
 //
-// A call is `live` when this device's call style is Duplex AND the speech
+// A call is `live` when this device's call style is Realtime AND the speech
 // document (GET /api/parley/speech/effective) says a live server is set up
-// (src/audio/realtime/callStyle.ts). A Duplex pick on a box without one
-// falls back to the nearest style it has (here Streaming → `talk`).
+// (src/audio/realtime/callStyle.ts). A Realtime pick on a box without one
+// falls back to turn-based (transcribed live by default → `talk`).
 //
 // Asserted at the wire: the `mode` in the POST /api/rtc/offer body.
 // Then, for a live call, that the bridge's live-voice envelopes reach
@@ -20,7 +20,7 @@ import { waitForReady, resetServerSettings, pollUntil, send, captureNextChatId }
 import { installFakePeer, dcRecv, upstream, hangUp, assert } from './lib-callround.mjs';
 
 export const NAME = 'live-voice-call-mode';
-export const DESCRIPTION = 'Call button opens mode=live only with Duplex picked and a live server set up; live envelopes reach the status line';
+export const DESCRIPTION = 'Call button opens mode=live only with Realtime picked and a live server set up; live envelopes reach the status line';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -60,39 +60,39 @@ export default async function run({ page, log, mock }) {
     }, undefined, { label: 'the call did not close' });
     await page.evaluate(() => { (window).__TEST_FAKE_PC__ = null; });
   };
-  const pickDuplex = () => page.evaluate(() => {
-    localStorage.setItem('parley.callStyle', 'duplex');
+  const pickRealtime = () => page.evaluate(() => {
+    localStorage.setItem('parley.callStyle.v2', 'realtime');
     window.dispatchEvent(new CustomEvent('parley:settings-changed'));
   });
 
-  // ── 1. The default (Streaming, from the old switch): an ordinary call ──
-  await resetServerSettings(page, { realtime: true, tts: true, liveVoice: false });
+  // ── 1. The default (turn-based, transcribed live): an ordinary call ──
+  await resetServerSettings(page, { realtime: true, tts: true, liveVoice: false, dictateRealtime: true });
   await waitForReady(page);
-  let mode = await openAndReadMode('streaming');
-  assert(mode === 'talk', `Streaming must open as before (talk), got ${mode}`);
+  let mode = await openAndReadMode('turn-based');
+  assert(mode === 'talk', `Turn-based with live transcription must open as before (talk), got ${mode}`);
   await closeCall();
-  log('Streaming → mode=talk');
+  log('Turn-based, live transcription → mode=talk');
 
-  // ── 2. Duplex picked, but the box has no live server → the nearest style
-  await pickDuplex();
-  mode = await openAndReadMode('duplex picked, not configured');
-  assert(mode === 'talk', `Duplex without a live server must fall back to Streaming (talk), got ${mode}`);
+  // ── 2. Realtime picked, but the box has no live server → turn-based
+  await pickRealtime();
+  mode = await openAndReadMode('realtime picked, not configured');
+  assert(mode === 'talk', `Realtime without a live server must fall back to turn-based (talk), got ${mode}`);
   await closeCall();
-  log('Duplex picked, no live server → mode=talk');
+  log('Realtime picked, no live server → mode=talk');
 
-  // ── 3. Duplex and a live server → live ───────────────────────────────
+  // ── 3. Realtime and a live server → live ───────────────────────────────
   mock.setSetup({ needs_setup: false, speech: { connected: { stt: 'deepgram', tts: 'deepgram_aura', live: true } } });
   await waitForReady(page);
-  await pickDuplex();
+  await pickRealtime();
   // A chat to delegate into (a call opened before any chat exists has none).
   const chatIdP = captureNextChatId(page);
   await send(page, 'seed the chat');
   await chatIdP;
-  mode = await openAndReadMode('duplex, configured');
-  assert(mode === 'live', `Duplex with a live server must open mode=live, got ${mode}`);
+  mode = await openAndReadMode('realtime, configured');
+  assert(mode === 'live', `Realtime with a live server must open mode=live, got ${mode}`);
   assert(typeof offers[offers.length - 1].chat_id === 'string' && offers[offers.length - 1].chat_id,
     'a live call must carry the chat id (delegation posts into that chat)');
-  log('Duplex + live server → mode=live, with chat_id');
+  log('Realtime + live server → mode=live, with chat_id');
 
   await page.evaluate(() => (window).__TEST_FAKE_PC__._setConnectionState('connected'));
   await pollUntil(page, () => !!(window).__TEST_DC__, undefined, { label: 'no data channel' });
@@ -111,11 +111,11 @@ export default async function run({ page, log, mock }) {
 
   await dcRecv(page, { type: 'live-state', state: 'ready' });
   await dcRecv(page, { type: 'listening' });
-  await waitStatus(/live voice/i, 'a ready live call does not say it is one');
+  await waitStatus(/on call · realtime/i, 'a ready live call does not say it is one');
   await dcRecv(page, { type: 'live-delegation', state: 'started', request: 'check my calendar' });
   await waitStatus(/asking your agent/i, 'delegation to the agent is not shown');
   await dcRecv(page, { type: 'live-delegation', state: 'finished' });
-  await waitStatus(/live voice/i, 'the status did not return after the agent answered');
+  await waitStatus(/on call · realtime/i, 'the status did not return after the agent answered');
   await dcRecv(page, { type: 'live-delegation', state: 'failed', detail: 'the agent could not be reached (HTTP 503)' });
   await waitStatus(/did not answer.*could not be reached/i, 'a failed delegation does not say why');
   await dcRecv(page, { type: 'live-state', state: 'reconnecting', detail: 'retrying in 0.5s' });

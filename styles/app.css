@@ -4892,9 +4892,9 @@
     outline-offset: 1px;
   }
   /* Call style (callStyle.ts): a small heading and a radio group, the
-     chosen row ticked in the accent; then the Camera switch (Duplex only)
-     and a separator before the dictation / reply rows. Same row chrome as
-     the switches. */
+     chosen row ticked in the accent; then the Camera switch (Realtime
+     only) and, in Advanced mode, a separator before Live transcription /
+     Speak replies / Barge. Same row chrome as the switches. */
   .call-mode-menu .call-menu-heading {
     font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
     color: var(--muted); padding: 6px 10px 2px;
@@ -4910,6 +4910,15 @@
   .call-mode-menu .call-camera-row { min-height: 44px; }
   .call-mode-menu .call-camera-row .mic-menu-icon svg { width: 18px; height: 18px; }
   .call-mode-menu .call-menu-sep { height: 1px; margin: 4px 8px; background: var(--border); }
+  /* Rows that do not apply (callStyle.ts menuRows) are absent, whatever
+     their own display rule says. */
+  .call-mode-menu [hidden] { display: none !important; }
+  /* The caret sits right of the call button (box round 1): it goes with
+     it while the primary slot is Send, and when the menu has nothing to
+     show (no style choice, no camera, Advanced off). */
+  .composer .composer-primary.shows-send + .call-mode-wrap,
+  .composer .call-mode-wrap[data-empty="1"] { display: none; }
+  .composer .call-mode-wrap { margin-left: -2px; }
   @media (pointer: coarse) { .call-mode-menu .mic-toggle-row { min-height: 44px; } }
 
   /* Send: the one filled control, as in the native app — a 30px disc with
