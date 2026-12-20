@@ -124,7 +124,41 @@ let deviceId: string | null = null;
 let facing: Facing = 'user';
 let lastSentAt = 0;
 
+// ── Lifecycle: one operation at a time, and every stop wins ──────────
+//
+// Acquiring a camera is slow (permission prompt, hardware warm-up), and
+// the user can hang up, press Camera again or switch cameras meanwhile.
+// Two rules keep that safe (reviews of 2026-12-20: a stop() during a
+// pending getUserMedia used to be a no-op, so the camera came on AFTER
+// the call ended; a double start leaked a stream and its timer; a stop
+// during a switch let the switch bring the camera back):
+//   1. `gen` counts stops. Every start/switch notes the gen it began in
+//      and, after EVERY await, gives up if a stop has happened since —
+//      stopping the tracks of a stream it acquired too late.
+//   2. start and switch run one after another (`chain`); stop never
+//      waits: it is synchronous and immediate.
+// `wanted` is the user's intent (on from start() until stop()), so a
+// toggle while the camera is still coming up turns it OFF instead of
+// starting a second one.
+let gen = 0;
+let wanted = false;
+let chain: Promise<unknown> = Promise.resolve();
+function serial<T>(fn: () => Promise<T>): Promise<T> {
+  const run = chain.then(fn, fn);
+  chain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+/** Test seam: what a stop sends to the bridge and which call mode is up. */
+let deps = {
+  send: (m: Record<string, unknown>): boolean => conn.sendDataChannel(m),
+  mode: (): string | null => conn.currentMode(),
+};
+export function _setDepsForTest(d: Partial<typeof deps>): void { deps = { ...deps, ...d }; }
+
 export function isOn(): boolean { return !!stream; }
+/** On, or on its way (start() called and not stopped since). */
+export function isActive(): boolean { return wanted || !!stream; }
 export function currentFacing(): Facing { return facing; }
 export function lastFrameSentAt(): number { return lastSentAt; }
 
@@ -149,8 +183,22 @@ export function cameraErrorMessage(err: unknown): string {
   return 'The camera could not be started. The call continues with audio only.';
 }
 
-export async function start(h: CameraHooks = {}, opts: { deviceId?: string } = {}): Promise<boolean> {
+function stopTracks(s: MediaStream | null): void {
+  if (s) for (const t of s.getTracks()) { try { t.stop(); } catch { /* already */ } }
+}
+
+/** Turn the camera on. Resolves true once it is on; false when it could
+ *  not start, or was stopped before it got there. */
+export function start(h: CameraHooks = {}, opts: { deviceId?: string } = {}): Promise<boolean> {
   hooks = h;
+  wanted = true;
+  const my = gen;
+  return serial(() => acquire(my, opts));
+}
+
+/** One acquisition, valid only while no stop() has happened since `my`. */
+async function acquire(my: number, opts: { deviceId?: string }, report = true): Promise<boolean> {
+  if (my !== gen) return false;
   if (stream) return true;
   let s: MediaStream;
   try {
@@ -161,9 +209,20 @@ export async function start(h: CameraHooks = {}, opts: { deviceId?: string } = {
       audio: false,
     });
   } catch (e) {
+    if (my !== gen) return false;          // stopped meanwhile: nothing to say
     log('[live-camera] getUserMedia failed:', (e as Error)?.name || String(e));
-    hooks.onError?.(cameraErrorMessage(e));
-    hooks.onState?.(false);
+    if (report) {
+      wanted = false;
+      hooks.onError?.(cameraErrorMessage(e));
+      hooks.onState?.(false);
+    }
+    return false;
+  }
+  if (my !== gen) {
+    // Stopped (hung up, camera off) while the camera was coming up: this
+    // stream must not live on.
+    stopTracks(s);
+    log('[live-camera] acquisition arrived after a stop; released');
     return false;
   }
   stream = s;
@@ -171,16 +230,19 @@ export async function start(h: CameraHooks = {}, opts: { deviceId?: string } = {
   const settings = track?.getSettings?.() || {};
   deviceId = (settings as { deviceId?: string }).deviceId || opts.deviceId || null;
   facing = facingOf(settings as { facingMode?: string }, track?.label || '');
-  video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.srcObject = s;
-  try { await video.play(); } catch { /* a hidden helper; frames still decode */ }
+  const v = document.createElement('video');
+  video = v;
+  v.muted = true;
+  v.playsInline = true;
+  v.srcObject = s;
+  try { await v.play(); } catch { /* a hidden helper; frames still decode */ }
+  if (my !== gen || stream !== s) return false;   // stop() already released it
   canvas = document.createElement('canvas');
   hooks.onPreview?.(s);
   hooks.onState?.(true);
   // A track that ends on its own (permission revoked, device unplugged).
   for (const t of s.getVideoTracks()) t.addEventListener('ended', () => { if (stream === s) stop(); });
+  if (timer) clearInterval(timer);
   timer = setInterval(() => { void tick(); }, FRAME_INTERVAL_MS);
   void tick();
   log('[live-camera] on');
@@ -188,36 +250,55 @@ export async function start(h: CameraHooks = {}, opts: { deviceId?: string } = {
 }
 
 /** Switch to the next camera (front ↔ back on a phone). Keeps the call and
- *  the frame clock; false when there is no other camera or it would not start. */
-export async function switchCamera(): Promise<boolean> {
-  if (!stream) return false;
-  const next = nextCameraId(await videoInputs(), deviceId);
-  if (!next) return false;
-  const keep = hooks;
-  stop({ silent: true });
-  const ok = await start(keep, { deviceId: next });
-  if (!ok) await start(keep);          // that camera would not start: back to the default one
-  return ok;
+ *  the frame clock; false when there is no other camera or it would not
+ *  start. When neither the next camera nor the default one starts, the
+ *  camera is OFF — said to the user, the self-view and the bridge. */
+export function switchCamera(): Promise<boolean> {
+  const my = gen;
+  return serial(async () => {
+    if (my !== gen || !stream) return false;
+    const ids = await videoInputs();
+    if (my !== gen || !stream) return false;     // stopped while enumerating
+    const next = nextCameraId(ids, deviceId);
+    if (!next) return false;
+    release();                                   // the device changes; the camera stays "on"
+    if (await acquire(my, { deviceId: next }, false)) return true;
+    if (my !== gen) return false;
+    if (await acquire(my, {}, false)) return false;   // back to the default camera
+    if (my !== gen) return false;
+    // Neither would start: finish turning it off properly.
+    hooks.onError?.('The camera could not be switched. The call continues with audio only.');
+    stop({ force: true });
+    return false;
+  });
 }
 
-/** Turn the camera off. In a live call the bridge is told to forget the
- *  frames it has (CAMERA_OFF_MESSAGE), unless `silent` (a camera switch:
- *  the camera stays on, only the device changes). */
-export function stop(opts: { silent?: boolean } = {}): void {
+/** Drop the current stream and its helpers, nothing else. */
+function release(): MediaStream | null {
   if (timer) { clearInterval(timer); timer = null; }
   const s = stream;
   stream = null;
   lastSentAt = 0;
-  if (s && !opts.silent && conn.currentMode() === 'live') conn.sendDataChannel({ ...CAMERA_OFF_MESSAGE });
-  if (s) for (const t of s.getTracks()) { try { t.stop(); } catch { /* already */ } }
+  stopTracks(s);
   if (video) { video.srcObject = null; video = null; }
   canvas = null;
   busy = false;
-  if (s && !opts.silent) {
-    hooks.onPreview?.(null);
-    hooks.onState?.(false);
-    log(`[live-camera] off (sent ${stats.sent}, dropped ${stats.dropped})`);
-  }
+  return s;
+}
+
+/** Turn the camera off, now — including one that is still coming up or
+ *  in the middle of a switch (those are cancelled). In a live call the
+ *  bridge is told to forget the frames it has (CAMERA_OFF_MESSAGE). */
+export function stop(opts: { force?: boolean } = {}): void {
+  gen += 1;
+  const was = wanted || !!stream || !!opts.force;
+  wanted = false;
+  const s = release();
+  if (!was && !s) return;
+  if (deps.mode() === 'live') deps.send({ ...CAMERA_OFF_MESSAGE });
+  hooks.onPreview?.(null);
+  hooks.onState?.(false);
+  log(`[live-camera] off (sent ${stats.sent}, dropped ${stats.dropped})`);
 }
 
 async function tick(): Promise<void> {
