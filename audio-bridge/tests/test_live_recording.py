@@ -493,3 +493,30 @@ async def test_ask_agent_without_camera_sends_no_attachments_and_a_long_answer_i
         out = json.loads(server.sent("conversation.item.create")[-1]["item"]["output"])["reply"]
         assert len(out) <= live_voice.MAX_SPOKEN_RESULT_CHARS
         assert "**" not in out and "##" not in out and "- " not in out[:3]
+
+
+@pytest.mark.asyncio
+async def test_close_delivers_the_tail_segment_even_when_a_note_races_it():
+    """Regression (real server run, 2026-12-20): the session's counters note
+    woke the upload loop, which saw _closing while close() was still
+    encoding the tail and ended without it — no audio, no 'ended'."""
+    import time as _time
+
+    def slow_wav(pcm):
+        _time.sleep(0.3)
+        return wav_bytes(pcm), "audio/wav"
+
+    caps = FakeCaptures()
+    async with serve(caps.routes) as base:
+        clock = Clock()
+        rec = LiveRecorder(base, "chat-1", clock=clock, encode=slow_wav)
+        rec.start()
+        await until(lambda: rec.capture_id is not None)
+        for _ in range(50):
+            clock.t += 0.02
+            rec.feed_user(tone(RATE, 0.02, 300))
+        rec.note({"counters": {"frames_forwarded": 0}})
+        await asyncio.wait_for(rec.close("hung up"), 5)
+    assert sorted(caps.segments) == [0]
+    assert {"ended": {"t_ms": 1000, "reason": "hung up"}} in caps.notes
+    assert caps.calls[-1] == {"action": "stop"}

@@ -224,6 +224,11 @@ class LiveRecorder:
         self._wake = asyncio.Event()
         self._task: Optional[asyncio.Task] = None
         self._closing = False
+        # Set by close() only once the tail segment and the closing notes
+        # are queued: the upload loop may finish only after that (a loop
+        # that ended on _closing alone raced close() and dropped the last
+        # segment — found against a real server, 2026-12-20).
+        self._drained = False
         self._closed = asyncio.Event()
         self._ready = asyncio.Event()      # capture exists (or never will)
         self.failed = False                # the proxy would not create one
@@ -272,7 +277,7 @@ class LiveRecorder:
             while True:
                 item = self._next()
                 if item is None:
-                    if self._closing:
+                    if self._drained:
                         break
                     self._wake.clear()
                     await self._wake.wait()
@@ -347,6 +352,7 @@ class LiveRecorder:
         if self._seal_tasks:
             await asyncio.gather(*list(self._seal_tasks), return_exceptions=True)
         self.note({"ended": {"t_ms": self.t_ms(), "reason": reason}})
+        self._drained = True
         self.start()
         self._wake.set()
         await self._closed.wait()
