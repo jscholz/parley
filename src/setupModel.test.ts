@@ -206,3 +206,44 @@ test('live voice Test connection: one word for where things stand, a line per ch
   assert.deepEqual([key.tone, key.headline], ['error', 'Key refused']);
   assert.equal(liveTestView({ state: 'not_configured' }).headline, 'Nothing to test yet');
 });
+
+import { valuesForPreset, presetMatching } from './setupModel.ts';
+import type { SetupField, SetupPreset } from './setupModel.ts';
+
+test('duplex #3: switching presets empties the key (and a voice only the old server had)', () => {
+  const fields: SetupField[] = [
+    { name: 'PARLEY_LIVE_URL', label: 'URL', type: 'url', required: true },
+    { name: 'PARLEY_LIVE_API_KEY', label: 'Key', type: 'secret', required: false },
+    { name: 'PARLEY_LIVE_MODEL', label: 'Model', type: 'text', required: false },
+    { name: 'PARLEY_LIVE_VOICE', label: 'Voice', type: 'text', required: false },
+  ];
+  const openai: SetupPreset = { id: 'openai', label: 'OpenAI', values: { PARLEY_LIVE_URL: 'wss://api.openai.com/v1/realtime', PARLEY_LIVE_MODEL: 'gpt-realtime-2.1' }, requires: ['PARLEY_LIVE_API_KEY'] };
+  const sage: SetupPreset = { id: 'sage', label: 'Sage', values: { PARLEY_LIVE_URL: '', PARLEY_LIVE_MODEL: '', PARLEY_LIVE_VOICE: '' },
+    choices: { PARLEY_LIVE_VOICE: [{ id: '', label: 'Server default' }, { id: 'redacted', label: 'redacted' }] } };
+  const all = [openai, sage];
+  // OpenAI chosen, key typed, then Sage: the key must not travel to the GPU box.
+  let v = valuesForPreset(fields, null, openai, { PARLEY_LIVE_URL: '', PARLEY_LIVE_API_KEY: '', PARLEY_LIVE_MODEL: '', PARLEY_LIVE_VOICE: '' }, all);
+  v = { ...v, PARLEY_LIVE_API_KEY: 'sk-typed' };
+  const toSage = valuesForPreset(fields, openai, sage, v, all);
+  assert.equal(toSage.PARLEY_LIVE_API_KEY, '');
+  assert.equal(toSage.PARLEY_LIVE_URL, '');
+  // Same preset pressed again: what was typed stays.
+  assert.equal(valuesForPreset(fields, openai, openai, v, all).PARLEY_LIVE_API_KEY, 'sk-typed');
+  // A Sage voice does not follow to OpenAI.
+  const back = valuesForPreset(fields, sage, openai, { ...toSage, PARLEY_LIVE_VOICE: 'redacted' }, all);
+  assert.equal(back.PARLEY_LIVE_VOICE, '');
+  // No preset pressed yet, but the form holds OpenAI's address (typed or saved): leaving it clears the key too.
+  const typedOpenAi = { PARLEY_LIVE_URL: 'wss://api.openai.com/v1/realtime', PARLEY_LIVE_API_KEY: 'sk-typed', PARLEY_LIVE_MODEL: 'gpt-realtime-2.1', PARLEY_LIVE_VOICE: '' };
+  assert.equal(presetMatching(all, typedOpenAi)?.id, 'openai');
+  assert.equal(valuesForPreset(fields, null, sage, typedOpenAi, all).PARLEY_LIVE_API_KEY, '');
+  // A blank form with only a key typed: nothing to leave, the key stays.
+  assert.equal(valuesForPreset(fields, null, openai, { PARLEY_LIVE_API_KEY: 'sk-first' }, all).PARLEY_LIVE_API_KEY, 'sk-first');
+});
+
+test('duplex #9: a connection whose audio the server rejected is a failure, not Reachable', () => {
+  const v = liveTestView({ state: 'failed', detail: 'the server rejected the test audio: invalid audio.',
+    checks: { reachable: true, session: true, audio: { ok: false, ms: null, event: 'error' } }, health: null });
+  assert.equal(v.tone, 'error');
+  assert.equal(v.headline, 'Audio failed');
+  assert.deepEqual(v.lines.map((l) => l.ok), [true, true, false]);
+});

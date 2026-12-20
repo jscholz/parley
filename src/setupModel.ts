@@ -96,11 +96,48 @@ export interface SetupPreset {
 /** What the audio bridge found when it tried a live voice server
  *  (POST /api/parley/setup/speech/test; audio-bridge/live_test.py). */
 export interface LiveTestResult {
-  state: 'reachable' | 'busy' | 'refused' | 'unreachable' | 'not_configured';
+  state: 'reachable' | 'busy' | 'refused' | 'unreachable' | 'failed' | 'not_configured';
   detail?: string;
   server?: string;
   checks?: { reachable: boolean | null; session: boolean | null; audio: { ok: boolean; ms: number | null; event: string | null } | null };
   health?: { ready: boolean; busy: boolean; conversations?: number; max_conversations?: number } | null;
+}
+
+/** The preset whose non-empty values `current` holds, if exactly one does. */
+export function presetMatching(all: readonly SetupPreset[], current: Record<string, string>): SetupPreset | null {
+  const hits = all.filter((p) => {
+    const set = Object.entries(p.values || {}).filter(([, v]) => v);
+    return set.length > 0 && set.every(([k, v]) => (current[k] || '').trim() === v);
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/** The form's values after a preset button is pressed (duplex #3). The
+ *  preset's own values are filled in, as before. When the preset CHANGES
+ *  (another server), every secret is emptied — a key typed for one server
+ *  must never be sent to another, by Test connection or by Save — and a
+ *  value picked from the old preset's list (a voice) that the new one does
+ *  not offer is emptied too. Pressing the same preset again keeps what was
+ *  typed. Before any preset was pressed, the one whose non-empty values the
+ *  form already holds (of `all`) is the one being left. Pure. */
+export function valuesForPreset(
+  fields: readonly SetupField[], prev: SetupPreset | null, next: SetupPreset, current: Record<string, string>,
+  all: readonly SetupPreset[] = [],
+): Record<string, string> {
+  const out: Record<string, string> = { ...current };
+  const from = prev ?? presetMatching(all, current);
+  if (from && from.id !== next.id) {
+    for (const f of fields) {
+      if (f.type === 'secret') out[f.name] = '';
+      const oldChoices = from.choices?.[f.name];
+      if (oldChoices && out[f.name]) {
+        const offered = (next.choices?.[f.name] || []).some((c) => c.id === out[f.name]);
+        if (!offered) out[f.name] = '';
+      }
+    }
+  }
+  for (const [name, value] of Object.entries(next.values || {})) out[name] = value;
+  return out;
 }
 
 export interface LiveTestView {
@@ -132,6 +169,14 @@ export function liveTestView(r: LiveTestResult): LiveTestView {
     if (c?.session === false) lines.push({ ok: false, text: 'The session did not start' });
     lines.push({ ok: false, text: r.detail || 'The audio service could not reach it.' });
     return { tone: 'error', headline: 'Unreachable', lines };
+  }
+  if (r.state === 'failed') {
+    // Connected and configured, then the server rejected the audio (or
+    // dropped the connection): NOT a working setup (duplex #9).
+    lines.push({ ok: true, text: 'The server answers' });
+    lines.push({ ok: c?.session === true, text: c?.session === true ? 'Session started' : 'The session did not start' });
+    lines.push({ ok: false, text: r.detail || 'The server did not accept the test audio.' });
+    return { tone: 'error', headline: 'Audio failed', lines };
   }
   lines.push({ ok: true, text: 'Reachable from the audio service' });
   lines.push({ ok: c?.session === true, text: c?.session === true ? 'Session started' : 'The session did not start' });
