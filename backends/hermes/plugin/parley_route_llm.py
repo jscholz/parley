@@ -24,7 +24,10 @@ needs the platform bearer token; the adapter binds loopback.
   GET  /v1/llm/models            → the connected model (no LLM call)
   POST /v1/llm/chat/completions  → chat.completion (non-streaming; tools and
                                    response_format pass through)
-  GET  /v1/llm/status            → call counters + last error, for health checks
+  GET  /v1/llm/status            → call counters + last error, for health checks;
+                                   also which memory client this gateway imports
+                                   (``memory_client``: the box pins it, and a
+                                   client/server skew once dropped every save)
 
 Env:
   PARLEY_LLM_RELAY                    1/true to serve the routes
@@ -42,6 +45,7 @@ import asyncio
 import json
 import logging
 import os
+import sys
 import threading
 import time
 import uuid
@@ -292,12 +296,41 @@ def _record(ok: bool, error: Optional[str], model: Dict[str, str], ms: Optional[
             _stats["last_error_at"] = now
 
 
+_MEMORY_DISTS = ("hindsight-client", "hindsight-embed")
+
+
+def memory_client() -> Dict[str, Any]:
+    """The memory provider's client packages as THIS process resolves them: the
+    versions on the gateway's own sys.path (what an import loads), and where the
+    client module was loaded from once the memory provider has imported it.
+    The box's image pins them; its health check compares (docker/README.md, Memory)."""
+    out: Dict[str, Any] = {"python": sys.executable}
+    try:
+        from importlib import metadata
+    except ImportError:  # pragma: no cover
+        return out
+    for dist in _MEMORY_DISTS:
+        try:
+            d = metadata.distribution(dist)
+            out[dist] = d.version
+            if dist == "hindsight-client":
+                out["client_site"] = str(d.locate_file(""))   # which environment it resolves from
+        except metadata.PackageNotFoundError:
+            out[dist] = None
+        except Exception:  # a broken dist-info must not break the status route
+            out[dist] = None
+    mod = sys.modules.get("hindsight_client")
+    out["loaded_from"] = getattr(mod, "__file__", None) if mod is not None else None
+    return out
+
+
 def status() -> Dict[str, Any]:
     with _stats_lock:
         out = dict(_stats)
     out["connected"] = connected_model()
     out["ready"] = _ready_probe()
     out["enabled"] = enabled()
+    out["memory_client"] = memory_client()
     return out
 
 

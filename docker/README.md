@@ -22,6 +22,9 @@ for moving ports.
 | `parley-audio` | calls, dictation, meeting transcription | `PARLEY_AUDIO_PORT` 8643 |
 | `memory-db` | PostgreSQL 18 + pgvector for memory | `PARLEY_MEMORY_DB_PORT` 8766 |
 | `memory` (+ `memory-log`) | the memory server, Hindsight | `PARLEY_MEMORY_PORT` 8765 |
+| `memory-embed` | the embedding proxy, when memory does not embed on the CPU (see "Choosing the embedding model") | `PARLEY_MEMORY_EMBED_PORT` 8767 |
+| `memory-gpu` | llama.cpp for the GPU embedding option; parked otherwise | `PARLEY_MEMORY_GPU_PORT` 8768 |
+| `memory-job` | runs a change of embedding model (download, re-index, swap); idle otherwise | — |
 | `memory-watch` | memory health check every 15 min | — |
 | `backup` | nightly encrypted backups, weekly thinning + check, backup health every 15 min | — |
 | `dashboard` (from the Hermes image) | off unless `HERMES_DASHBOARD=1` | `HERMES_DASHBOARD_PORT` 9119 |
@@ -48,8 +51,11 @@ saving on/off), Settings › Health shows whether it works.
 ```
 Hermes (gateway)                       memory server (Hindsight 0.6.2)          memory-db
   hindsight plugin 2.0.0  ── recall/save ─▶  /v1/default/banks/box/...  ── SQL ─▶  PostgreSQL 18
-  (memory.provider)                          embeddings + reranking: in            + pgvector
-                                             process, on the CPU
+  (memory.provider)                          reranking: in process, CPU            + pgvector
+                                             embeddings: in process (CPU, default)
+                                                  or ─▶ memory-embed ─▶ llama.cpp on the GPU
+                                                                      ─▶ your embedding server
+                                                                      ─▶ OpenAI / OpenRouter
   Parley plugin: /v1/llm  ◀── fact extraction (OpenAI chat API, token-gated) ──┘
         │
         └─ Hermes' auxiliary LLM client ─▶ the model the agent is connected to
@@ -67,10 +73,12 @@ Hermes (gateway)                       memory server (Hindsight 0.6.2)          
   need Ubuntu 22.04's ICU 70 and do not run on the Debian 13 base), so a bank
   dumped there restores here. Exact versions: `/opt/hindsight/POSTGRES_VERSIONS`. Data
   in `/opt/data/memory/postgres`, a random password in `/opt/data/memory/db-password`.
-* **Embeddings and reranking**: on the CPU inside the server process
-  (Hindsight's own `local` providers, sentence-transformers on CPU-only torch),
-  models baked into the image at pinned revisions — no download at first
-  boot, nothing leaves the box. See "Models" for the numbers.
+* **Embeddings**: chosen at install (setup wizard › Memory; "Choosing the
+  embedding model" below). By default on the CPU inside the server process
+  (Hindsight's own `local` provider, sentence-transformers on CPU-only torch),
+  the model baked into the image at a pinned revision — no download at first
+  boot, nothing leaves the box. **Reranking** is always that, on the CPU.
+  See "Resources" for the numbers.
 * **Extraction LLM**: the agent's own model, through the Parley plugin's relay
   (`/v1/llm`, `backends/hermes/plugin/parley_route_llm.py`). Hindsight is
   configured once, with no provider of its own; when the model changes in the
@@ -79,12 +87,28 @@ Hermes (gateway)                       memory server (Hindsight 0.6.2)          
   refreshing it logs both out. Before a model is connected, memory is idle
   (there are no turns to save); the server starts without testing the model.
 * **Client**: Hermes' `hindsight` memory provider, plugin 2.0.0 at the commit
-  Hermes' own catalog pins. Its packages come from Hermes' dependency
-  environment, which first boot builds for the enabled plugins
-  (`rootfs/opt/parley-box/plugin-deps.py`): PM resolves the plugin's own
-  declaration, which gave `hindsight-client` 1.3.3 on 2026-12-20, not the
-  0.10.1 pinned in `/opt/parley-pydeps` (that copy only serves the box's own
-  scripts; the hermes launcher resets PYTHONPATH).
+  Hermes' own catalog pins, with **`hindsight-client` 0.10.1** (and
+  `hindsight-embed` 1.3.0, used only by the provider's local-embedded mode).
+  The gateway gets these from Hermes' dependency environment, which PM builds
+  from the plugin's own `pyproject.toml` (`project.dependencies`) at first
+  boot (`rootfs/opt/parley-box/plugin-deps.py`) — not from
+  `/opt/parley-pydeps`, which only serves the box's own scripts (the hermes
+  launcher resets PYTHONPATH). The plugin declares `hindsight-client>=0.10.1,<2`,
+  which resolved to 1.3.3 on 2026-12-20; the image rewrites that declaration to
+  exact pins (Dockerfile, `HINDSIGHT_CLIENT_VERSION`; the build fails if the
+  rewrite does not parse back to them), and an existing box's environment is
+  re-resolved at its next start because the plugin's files changed.
+  Why 0.10.1: the client releases in lockstep with the server, but 0.6.2 (the
+  server's own) lacks calls plugin 2.0.0 makes (`aretain_batch(operation_id=)`,
+  `arecall(min_scores=)`, `aget_mental_model(detail=)`), so the plugin's floor
+  0.10.1 is the oldest client that works with it; it is also what the
+  reference install has run against server 0.6.2 since 2026-09. Checked against
+  0.6.2's API: every field 0.10.1 (or 1.3.3) adds to a request is one the
+  server ignores (its request models do not forbid extras), and every field
+  those clients require in a response, 0.6.2 sends. **Verified in the gateway
+  itself**: the Parley plugin reports the version and environment the gateway
+  process resolves (`GET /v1/llm/status` → `memory_client`), and the health
+  check's `client` line compares it with the pin (`PARLEY_HINDSIGHT_CLIENT_PIN`).
   First boot sets `memory.provider: hindsight` (once — a later choice sticks)
   and writes `/opt/data/hindsight/config.json` (bank `box`; a key you change
   stays changed; `observation_scopes: "combined"` is required with server 0.6.2,
@@ -102,7 +126,9 @@ report and "Run" adds an end-to-end probe (save a code word into a scratch bank
 and recall it; one small model call). Checks: server and database up; which
 model extraction uses (none = idle); the relay's last model call; the bank's
 recent saves (latest failed, or stuck waiting); saves the agent dropped
-(`logs/errors.log`, `hindsight/unsent-retains/`). When memory goes from
+(`logs/errors.log`, `hindsight/unsent-retains/`); which model embeds and
+whether its endpoint answers (`embeddings`), a change of model in progress or
+failed; the memory client the gateway imports against the pin (`client`). When memory goes from
 working to failing, the box sends one push notification.
 
 By hand: `docker exec <box> /opt/hermes/.venv/bin/python /opt/parley-box/memory/health.py`.
@@ -135,6 +161,133 @@ server's own dependencies.
 reranking use, and the server runs at nice 10, so calls and dictation keep
 priority. Database: 128 MB shared buffers, 40 connections.
 
+### Choosing the embedding model
+
+Memory turns every saved fact and every recall query into a vector; the model
+that does it is chosen at install — the setup wizard's **Memory** step, after
+Voice — and can be changed later in **Settings › Agent › Memory** (the model
+in use, the bank's size, a change in progress with Cancel, and Change). The
+step also shows, read-only, which model extracts facts: the chat model from
+the model step ("Your chat model: ChatGPT · gpt-6-astra"); memory follows it.
+
+The options are declared by the box's embedding tool
+(`rootfs/opt/parley-box/memory/embeddings.py status`), the way the Voice step's
+come from the audio bridge; the proxy only fronts it
+(`proxy/parley/memoryEmbeddings.ts`; `GET /api/parley/memory/embeddings`,
+`POST /api/parley/setup/memory`, `POST /api/parley/memory/embeddings/cancel`)
+and adds the catalogue to the setup status document as `memory`. A box with
+memory off has no Memory step.
+
+| Option | Model | Stored as | Offered |
+|---|---|---|---|
+| On this computer (CPU) — default | `BAAI/bge-small-en-v1.5`, baked in, inside the memory server | 384 dims | always; recommended without a GPU |
+| On this computer (GPU) | `Qwen/Qwen3-Embedding-4B-GGUF` Q6_K (rev `f4602530`, sha256 `7e7693eb…`), llama.cpp, shortened to 2000 dims (Matryoshka) and re-normalised — what the reference install runs | 2000 dims | only when the box can use an NVIDIA GPU; then recommended |
+| An embedding server you already run | any OpenAI-compatible `/embeddings` (URL, optional key, model, optional dimensions) | what it returns, ≤ 2000 | always |
+| A cloud key | OpenAI `text-embedding-3-small` (1536) or `-3-large` (asked for 2000); OpenRouter `qwen/qwen3-embedding-4b` (asked for 2000 — the same vectors as the GPU option) or `openai/text-embedding-3-small` | 1536 / 2000 | always; a key already saved in the box (`OPENAI_API_KEY`, `PARLEY_OPENAI_SPEECH_KEY`, `OPENROUTER_API_KEY`) is one tap, "Use the saved key" |
+
+Every choice is checked before anything changes: the endpoint embeds a test
+sentence and its vector length is read. More than 2000 dimensions is refused
+with the reason (pgvector's HNSW index holds at most 2000, and the memory
+server will not start beyond it): ask the server for fewer (the Dimensions
+field sends OpenAI-style `dimensions`, and the answer is checked), or put a
+router in front that truncates. Everything but the CPU option reaches the
+memory server through **the box's embedding proxy** (`memory-embed`,
+`embed_proxy.py`): it holds the provider key (the memory server never sees it;
+the proxy is gated with the platform token), asks for `dimensions` where the
+provider supports it, shortens Matryoshka vectors, re-normalises, retries a
+batch text by text when one text is too long, and counts failures for the
+health check. A choice is stored in `memory/embedding.json` (mode 600; a typed
+key lives there, a saved key is referred to by its name). `HINDSIGHT_API_EMBEDDINGS_PROVIDER`
+in box.env still wins over all of this; the step then says so and offers nothing.
+
+**The GPU option is llama.cpp's own Vulkan build** (`b13040`, sha256-checked,
+~100 MB in the image with the Vulkan loader), not CUDA. CUDA's build needs the
+CUDA runtime beside it — about 840 MB compressed, ~2 GB unpacked, on every box
+whether it has a GPU or not. Vulkan uses the NVIDIA driver the container
+toolkit mounts. The box offers the option only when llama.cpp itself lists a
+Vulkan device (`/dev/nvidia*` alone is not enough; the wizard says what is
+missing). To give the box the GPU (the host needs the NVIDIA driver and the
+NVIDIA Container Toolkit), in compose.yaml under the service:
+
+```
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+```
+
+(`docker run --gpus all` for a plain container.) The image sets
+`NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics`: `graphics` is what makes
+the toolkit mount the driver's Vulkan files. The model is **downloaded when the
+option is chosen** (3.3 GB, resumable, progress in the step and in Settings,
+checked against the pinned sha256 and deleted if it does not match) into
+`memory/models/`, which backups leave out (a restored box downloads it again
+when the option is chosen; until then the health check says the file is
+missing). llama-server runs `--embeddings --pooling last -ngl 999 -c 4096
+-ub 2048 --parallel 2` (`PARLEY_MEMORY_GPU_ARGS` adds flags): ~5 GB of VRAM.
+The CPU-only build of llama.cpp would also run the 4B model — at ~4 texts/s
+(reference measurement), far too slow; without a GPU the CPU option is the
+right one.
+
+**Changing the model when the bank has memories** re-indexes them. The step
+asks first: "N memories will be re-indexed with the new model; this takes
+about X" (X from the endpoint's measured speed, or 100/s CPU, 60/s GPU). The
+change is then a job, `memory/embedding-job.json`, run by the `memory-job`
+service — the browser can close, and a restart resumes it:
+
+1. *download* (GPU only) — as above.
+2. *starting* — the new endpoint answers with the expected dimensions.
+3. *staging* — every memory unit and mental model is embedded again, from the
+   same text the memory server embedded (a unit's text with its date and
+   entity names, exactly as Hindsight's retain pipeline builds it — the image
+   build checks this against the installed server's code — an observation's
+   raw text, a mental model's name and content) into a side table
+   `parley_embed_stage`, in batches, **while the memory server keeps serving
+   recall and saves from the old vectors**. The table is the progress: a
+   restart carries on where it stopped.
+4. *swapping* — the memory server stops (a few seconds to a minute for a large
+   bank); rows saved or changed since staging are caught up; **one
+   transaction** drops the vector indexes, changes the column's dimension,
+   fills it from the stage table, rebuilds the indexes (per bank, as the
+   server made them) and records the model in `parley_box_embedding`; the
+   choice file follows; the memory server starts on the new model.
+
+This is the reference install's staged swap (`reembed-hindsight.py
+--stage-table` + `hindsight-embedding-swap.sh`) made safe to run unattended: a
+failure or a Cancel before the commit leaves memory exactly as it was (the
+stage table is dropped); after the commit the marker in the database says
+which model the vectors are, so a restart between the commit and the choice
+file finishes the switch instead of starting the server on the wrong model.
+Backups skip the stage table's data.
+
+A bank brought in from another install (a restore) can hold vectors made by a
+model the box does not know about. If its dimension matches the chosen model,
+the step asks whether to **keep them as they are** (no re-index) or re-index;
+otherwise it re-indexes. Until then Settings › Agent › Memory says the vectors
+are not the model's in use. This is how the reference install moves into a
+box without re-indexing 120,000 memories: restore its bank, choose "An
+embedding server you already run" with its embedding router
+(`http://127.0.0.1:8012/v1`, model `qwen3-embedding-4b`; 2000 dims), and keep
+them.
+
+How it was tested (redacted, 2026-12-20, no GPU): option GPU not offered
+(nothing visible); an own server returning 2560 dims refused; one honouring
+`dimensions` with a key accepted at 2000; re-index CPU → own server (56
+memories, recall the same before and after; 5 HNSW indexes rebuilt); recall
+answered during staging; Cancel mid-staging (stage table dropped, old model
+kept); the box restarted mid-staging (resumed, the first batch not redone); a
+bank with no marker and a matching dimension kept as it was; the GPU path end
+to end with `PARLEY_MEMORY_GPU_FAKE=1` and a 25 MB GGUF
+(`CompendiumLabs/bge-small-en-v1.5-gguf` q4_k_m: `PARLEY_MEMORY_GPU_REPO`,
+`_REVISION`, `_FILE`, `_SHA256`, `_SIZE`, `_ALIAS`, `_LABEL`, `_DIMS`,
+`_POOLING=`) — download, checksum, llama.cpp (on the CPU), re-index, swap.
+**Not verified: a real GPU** (Vulkan device listing, VRAM use, speed) and real
+cloud keys. Test stand-ins: `docker/test/fake_embeddings.py`; unit tests
+`docker/test/test_embeddings.py`.
+
 ### Turning it off
 
 `PARLEY_BOX_MEMORY=off` in box.env: the memory services stay down and a fresh
@@ -148,8 +301,8 @@ once sent a field the older server rejected, and every save was dropped for
 two days). PostgreSQL's data directory is tied to its major version: a new
 major needs a dump and restore (`pg_dump` from the old image, `psql` into the
 new); the database service refuses to start on a mismatched directory instead
-of damaging it. A different embedding model means re-embedding: start over
-with an empty `memory/` directory or re-import.
+of damaging it. A different embedding model is a re-index, done by the box
+(above).
 
 ## Backups
 
@@ -202,6 +355,7 @@ themselves (constants `EXCLUDES` in backup.py):
 | `installs/` | Hermes' plugin dependency environments (~1.5 GB), rebuilt from the image's lock at first boot |
 | `cache/uv`, `cache/restic`, `cache/scratch`, `.cache/` | package / index / compile caches |
 | `parley/speech-cache/` | read-aloud audio, made again on demand |
+| `memory/models/` | the GPU embedding model (3.3 GB), downloaded again when chosen |
 | `.disk_reserve` | Hermes' ballast file |
 | live database files | replaced by consistent copies, below |
 
@@ -299,6 +453,8 @@ PARLEY_PLATFORM_PORT=8745
 API_SERVER_PORT=8742
 PARLEY_MEMORY_PORT=8865
 PARLEY_MEMORY_DB_PORT=8866
+PARLEY_MEMORY_EMBED_PORT=8867
+PARLEY_MEMORY_GPU_PORT=8868
 ```
 
 ```

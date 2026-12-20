@@ -843,6 +843,9 @@ export async function installMockBackend(page) {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(speechNow().effective) });
   });
   let setupDoc = { needs_setup: false, source: 'none', chat: null, options: [] };
+  // The Parley box's `memory` part (its embedding tool's catalogue): a scenario
+  // hands a function that returns it (null = not a box, the default).
+  let memoryPart = null;
   const setupFlows = new Map();          // flow_id → flow
   const setupLog = [];                   // every setup request: {route, option_id?, fields?, model?, detail?}
   let setupVerifyMs = 600;
@@ -861,7 +864,8 @@ export async function installMockBackend(page) {
     if (method === 'GET' && sub === '/status') {
       setupLog.push({ route: 'status', detail: url.searchParams.get('detail') === '1' });
       const speech = speechNow().view;
-      return json({ ...setupDoc, speech, needsSetup: setupDoc.needs_setup, restart_required: speech.restart_required,
+      const memory = memoryPart ? memoryPart() : null;
+      return json({ ...setupDoc, speech, ...(memory ? { memory } : {}), needsSetup: setupDoc.needs_setup, restart_required: speech.restart_required,
         upstream: { ok: true, kind: 'custom', llm: null }, ollama: { detected: false, models: [] },
         voice: { configured: speech.slots[0].status !== 'missing' } });
     }
@@ -2725,6 +2729,9 @@ export async function installMockBackend(page) {
         options: doc.options || MOCK_SETUP_OPTIONS,
       };
     },
+    /** The Parley box's memory part of the setup document: `fn()` returns it
+     *  (scripts/smoke/setup-wizard-memory.mjs memoryState); null = not a box. */
+    setMemory(fn) { memoryPart = fn; },
     /** How often the app asked what speech can do. */
     getSpeechEffectiveRequests() { return speechEffectiveRequests.length; },
     /** The audio bridge restarts: it now runs what the env file says. */

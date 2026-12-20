@@ -17,6 +17,10 @@ Checks:
   extraction  the relay's last call (a failure there is a dropped memory)
   saves       the bank's recent retain operations: the latest failed, or saves stuck waiting
   writes      saves the Hermes plugin gave up on (errors.log, unsent-retains)
+  embeddings  which model embeds (setup wizard › Memory), whether its endpoint answers,
+              and a change of model in progress or failed
+  client      the memory client the GATEWAY imports (from the agent itself, via the
+              relay) against the version the image pins
   probe       (one-shot only) save a code word into a scratch bank and find it again
 """
 from __future__ import annotations
@@ -30,6 +34,9 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import embedlib  # noqa: E402  (stdlib only)
 
 HOME = Path(os.environ.get("HERMES_HOME") or "/opt/data")
 STATE_DIR = Path(os.environ.get("PARLEY_HEALTH_STATE_DIR") or HOME / "logs" / "health")
@@ -117,6 +124,14 @@ def check_server() -> Result:
     return "OK", "server", f"memory server and database up{version}"
 
 
+def server_version() -> str:
+    try:
+        _, v = _http("GET", MEM_URL + "/version", timeout=5)
+        return str(v.get("api_version") or "") if isinstance(v, dict) else ""
+    except Exception:
+        return ""
+
+
 def relay_status() -> Optional[dict]:
     try:
         code, body = _http("GET", PLATFORM_URL + "/v1/llm/status", token=_token(), timeout=5)
@@ -199,6 +214,54 @@ def check_writes() -> Result:
     return "OK", "writes", "no saves dropped by the agent in 24 h"
 
 
+def check_embeddings() -> Result:
+    spec = embedlib.active_spec()
+    pub = embedlib.public_spec(spec) or {}
+    what = f"{pub.get('label')} · {pub.get('model')} · {pub.get('dims')} dims"
+    job = embedlib.read_json(embedlib.JOB_FILE) or {}
+    target = (embedlib.public_spec(job.get("target")) or {}).get("label")
+    if job.get("phase") in ("queued", "download", "starting", "staging", "swapping"):
+        p = job.get("progress") or {}
+        done = f" ({p.get('done', 0):,}/{p.get('total', 0):,})" if job.get("phase") == "staging" else ""
+        return "OK", "embeddings", f"{what}; changing to {target}: {job.get('phase')}{done}"
+    if job.get("phase") == "failed" and time.time() - float(job.get("finished_at") or 0) < 86400:
+        return "WARN", "embeddings", f"{what}; the change to {target} FAILED: {job.get('error')}"
+    if spec.get("option") == "gpu" and not embedlib.model_verified():
+        return "FAIL", "embeddings", f"{what}: the model file is missing or unverified — choose the GPU option again to download it"
+    if spec.get("option") != "cpu":
+        try:
+            code, body = _http("GET", f"http://127.0.0.1:{embedlib.EMBED_PORT}/health", timeout=5)
+        except Exception as e:
+            return "FAIL", "embeddings", f"{what}: the embedding proxy is not answering ({e.__class__.__name__})"
+        if code != 200:
+            err = body.get("last_error") if isinstance(body, dict) else body
+            up = " (the GPU server is down)" if isinstance(body, dict) and body.get("upstream_up") is False else ""
+            return "FAIL", "embeddings", f"{what}: embedding is failing{up}: {str(err)[:200]}"
+        n = body.get("texts", 0) if isinstance(body, dict) else 0
+        return "OK", "embeddings", f"{what}; {n:,} texts embedded since the proxy started"
+    return "OK", "embeddings", f"{what} (inside the memory server)"
+
+
+def check_client(st: Optional[dict], server_version: str) -> Result:
+    """The client the gateway itself imports — the agent reports it through the relay
+    (a client/server skew once dropped every save for two days on the reference install)."""
+    pin = os.environ.get("PARLEY_HINDSIGHT_CLIENT_PIN", "")
+    mc = (st or {}).get("memory_client")
+    if not isinstance(mc, dict):
+        return "WARN", "client", "the agent did not report its memory client (gateway starting, or an older Parley plugin)"
+    have = mc.get("hindsight-client")
+    srv = f"; server {server_version}" if server_version else ""
+    if not have:
+        return "FAIL", "client", f"the gateway has no hindsight-client package — the memory provider cannot save{srv}"
+    if pin and have != pin:
+        return "WARN", "client", (f"the gateway imports hindsight-client {have}, the image pins {pin}{srv} — "
+                                  "Hermes rebuilt its plugin environment without the pin?")
+    where = " (imported)" if mc.get("loaded_from") else " (not imported yet)"
+    site = str(mc.get("client_site") or "")
+    env = " from Hermes' plugin environment" if "/installs/" in site else (f" from {site}" if site else "")
+    return "OK", "client", f"the gateway imports hindsight-client {have}{env}{where}{', as pinned' if pin else ''}{srv}"
+
+
 def probe() -> Result:
     """Save a code word into a scratch bank and recall it: extraction (model), embeddings,
     database and search in one round trip. Costs one small extraction call."""
@@ -246,6 +309,8 @@ def run(deep: bool) -> Tuple[str, str]:
     if server_up:
         results.append(check_saves(bank_id()))
     results.append(check_writes())
+    results.append(check_embeddings())
+    results.append(check_client(st, server_version() if server_up else ""))
     results += probed
     worst = "FAIL" if any(r[0] == "FAIL" for r in results) else "WARN" if any(r[0] == "WARN" for r in results) else "OK"
     icon = {"OK": "✅", "WARN": "🟡", "FAIL": "🔴"}[worst]

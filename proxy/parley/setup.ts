@@ -7,6 +7,7 @@
  *   GET  /api/parley/setup/flows/{id}      → poll a Flow
  *   POST /api/parley/setup/flows/{id}/cancel
  *   POST /api/parley/setup/speech          → store a speech key (Parley-owned slots)
+ *   POST /api/parley/setup/memory          → choose how memory embeds (the box; memoryEmbeddings.ts)
  *   POST /api/parley/setup                 → legacy stub apply (kept as is)
  *
  * Setup is organised in SLOTS. The chat slot belongs to the agent: when
@@ -40,6 +41,7 @@ import { execFile } from 'node:child_process';
 import { getUpstream } from './index.ts';
 import { buildEffective, buildSpeechStatus, fallbackCatalogue, fetchBridgeCatalogue, planSave, readEnvFile } from './speechCatalogue.ts';
 import type { RawCatalogue, SpeechSource, SpeechStatus } from './speechCatalogue.ts';
+import { memoryForSetup } from './memoryEmbeddings.ts';
 
 type SetupDeps = {
   /** Absolute path of the .env file choices persist to. */
@@ -357,7 +359,7 @@ export async function handleSetupStatus(
 ): Promise<void> {
   if (!deps) return json(res, 503, { error: 'setup not initialized' });
   const detail = /[?&]detail=1\b/.test(req?.url || '');
-  const [speech, agent] = await Promise.all([speechStatus(), agentSetupDoc(detail)]);
+  const [speech, agent, memory] = await Promise.all([speechStatus(), agentSetupDoc(detail), memoryForSetup().catch(() => null)]);
   if (agent) {
     const needs = agent.needs_setup === true;
     json(res, 200, {
@@ -365,6 +367,8 @@ export async function handleSetupStatus(
       chat: agent.chat && typeof agent.chat === 'object' ? agent.chat : { status: 'ready' },
       options: Array.isArray(agent.options) ? agent.options : [],
       speech, restart_required: speech.restart_required,
+      // Parley box only: how long-term memory embeds text (absent elsewhere).
+      ...(memory ? { memory } : {}),
       // Legacy keys, for a cached older bundle.
       upstream: { ok: true, kind: 'custom', llm: null },
       ollama: { detected: false, models: [] },

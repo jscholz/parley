@@ -1,0 +1,10 @@
+#!/command/with-contenv sh
+# Runs a change of embedding model chosen in the setup wizard or Settings:
+# model download, re-index into a side table, the swap. Resumes an unfinished
+# change after a restart. Idle otherwise. docker/README.md, Memory.
+. /opt/parley-box/memory/env.sh
+if ! memory_enabled; then
+    exit 0
+fi
+cd /opt/hindsight
+exec /command/s6-setuidgid hermes nice -n 10 /opt/hindsight/venv/bin/python /opt/parley-box/memory/embeddings.py job-loop 2>&1

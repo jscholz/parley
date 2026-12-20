@@ -1,0 +1,4 @@
+#!/command/with-contenv sh
+# PARLEY_BOX_MEMORY=off: the run script exited on purpose; 125 = do not restart.
+case "${PARLEY_BOX_MEMORY:-on}" in 0|off|false|no|OFF|False|No) exit 125 ;; esac
+exit 0

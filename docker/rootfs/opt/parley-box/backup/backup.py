@@ -106,6 +106,7 @@ EXCLUDES = [
     "parley/speech-cache",      # read-aloud audio, made again on demand
     ".disk_reserve",            # Hermes' emergency ballast file
     "box-backup/before-restore-*",  # data an in-place restore moved aside
+    "memory/models",            # the GPU embedding model (3.3 GB), downloaded again when chosen
 ]
 # Live database files are excluded per run (memory/postgres when dumped, each SQLite
 # file and its -wal/-shm/-journal); their consistent copies are in box-backup/dumps.
@@ -587,7 +588,9 @@ def make_dumps(progress) -> Tuple[dict, List[str], List[str]]:
             out = DUMPS / "postgres" / "hindsight.dump"
             out.parent.mkdir(parents=True)
             cmd = [str(PGBIN / "pg_dump"), "-h", "127.0.0.1", "-p", pg["port"], "-U", "hindsight", "-d", "hindsight",
-                   "--format=custom", "--compress=0", "--file", str(out)]   # restic compresses and deduplicates
+                   "--format=custom", "--compress=0", "--file", str(out),   # restic compresses and deduplicates
+                   # a re-index in progress: its side table rebuilds itself (resumable)
+                   "--exclude-table-data=public.parley_embed_stage"]
             proc = subprocess.run(["ionice", "-c3", "nice", "-n", "19"] + cmd if shutil.which("ionice") else cmd,
                                   env={**os.environ, "PGPASSWORD": pg["password"]}, capture_output=True, text=True, timeout=3600)
             if proc.returncode == 0:

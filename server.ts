@@ -29,6 +29,7 @@ import * as playbackAudit from './proxy/parley/playbackAudit.ts';
 import * as uploads from './proxy/parley/uploads.ts';
 import * as storage from './proxy/parley/storage.ts';
 import { routeBackup } from './proxy/parley/backup.ts';
+import { routeMemoryEmbeddings } from './proxy/parley/memoryEmbeddings.ts';
 import * as docShelf from './proxy/parley/docShelf.ts';
 import * as drafts from './proxy/parley/drafts.ts';
 import { handleParleySpeech, READ_ALOUD_NEEDS_DEEPGRAM } from './proxy/parley/speech.ts';
@@ -1259,6 +1260,8 @@ const requestHandler: http.RequestListener = async (req, res) => {
     if (req.method === 'POST' && req.url === '/api/parley/setup/connect') return handleSetupConnect(req, res);
     if (req.method === 'POST' && req.url === '/api/parley/setup/probe') return handleSetupProbe(req, res);
     if (req.method === 'POST' && req.url === '/api/parley/setup/speech') return handleSetupSpeech(req, res);
+    // Memory step + Settings › Agent › Memory (the Parley box; proxy/parley/memoryEmbeddings.ts).
+    if (routeMemoryEmbeddings(req, res)) return;
     const setupFlow = req.url.match(/^\/api\/parley\/setup\/flows\/([^/?]+)(\/cancel)?(?:\?.*)?$/);
     if (setupFlow && ((req.method === 'GET' && !setupFlow[2]) || (req.method === 'POST' && setupFlow[2]))) {
       return handleSetupFlow(req, res, decodeURIComponent(setupFlow[1]), !!setupFlow[2]);
