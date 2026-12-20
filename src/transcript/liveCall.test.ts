@@ -172,3 +172,20 @@ describe('live #2: a call in progress, lines in arrival order around the card an
     assert.equal(lines.length, 1);
   });
 });
+
+import { liveAskView, liveAskSummary } from './liveCall.ts';
+
+describe('a live call asking the agent (origin live_ask)', () => {
+  it('shows the request; the digest is the context behind it', () => {
+    const text = '[Live call, the last things said (most recent last)]\nVoice: hear you.\nUser: Hey I\'m gonna do a quick audio test\n\n[Request from the live call]\nWhat is on my calendar tomorrow?';
+    assert.deepEqual(liveAskView(text), {
+      request: 'What is on my calendar tomorrow?',
+      context: ['Voice: hear you.', 'User: Hey I\'m gonna do a quick audio test'],
+    });
+    assert.deepEqual(liveAskView('[voice] [Live call, the last things said]\nUser: x\n\n[Request from the live call]\nbook it'), { request: 'book it', context: ['User: x'] },
+      'an older turn tagged [voice] reads the same');
+    assert.deepEqual(liveAskView('book it'), { request: 'book it', context: [] }, 'no digest: all request');
+    assert.equal(liveAskSummary('book it', 'redacted'), 'Asked redacted during the call: book it');
+    assert.equal(liveAskSummary('book it', ''), 'Asked your agent during the call: book it');
+  });
+});

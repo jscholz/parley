@@ -39,6 +39,7 @@ Authorization: Bearer <token>     (optional)
 | `instructions`           | `string`         | no       | System-prompt override for this turn. Parley does not currently send this. |
 | `attachments`            | `array`          | no       | Optional inline attachments. **Backends that don't support attachments MUST return a 400 with a clear error message rather than silently dropping them.** Parley sends image / file attachments here when present. |
 | `store`                  | `boolean`        | no       | Default `true`. When `true`, the backend persists the response for later GET / chaining. Backends that don't persist responses can ignore this. |
+| `metadata`               | `object`         | no       | String-valued Parley extensions, safe for any Responses server to store and ignore: `user_message_id` (the client's id for the user row, for dedup), `voice: "true"` (dictated; the backend may tag it for charitable reading), `origin` (who put the turn when the user did not type or dictate it: `parley` = Parley's own instruction, e.g. the meeting hand-off; `live_ask` = a live call asking the agent, text = the call's digest + the request). A backend that keeps `origin` returns it on the turn's `user_message` envelope and its items row, so clients can show the turn as what it is (a quiet note / one "asked during the call" line) instead of the user's bubble. |
 
 ### Response — non-streaming (`stream: false`)
 

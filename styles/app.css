@@ -7973,6 +7973,11 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   white-space: pre-wrap; margin-top: 6px; padding-left: 10px;
   border-left: 3px solid var(--border-strong); overflow-wrap: anywhere;
 }
+/* A live call asking the agent (origin "live_ask", box round 1): the
+   request on one line, the call context the agent got behind a quiet
+   disclosure under it. */
+#transcript .line.live-ask-note .live-ask-line { color: var(--fg); overflow-wrap: anywhere; }
+#transcript .line.live-ask-note details { margin-top: 2px; }
 
 /* Text glyphs became the shared SVG ones (spec H2, 2026-12-16: never a
    text ×, ✕, › or ‹ in the chrome). The svg sits centred in the box the

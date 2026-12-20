@@ -96,6 +96,7 @@ export class FakeAgent {
    *  tests can assert on it. */
   public lastResponsesConversation: string | null = null;
   public lastResponsesAttachments: unknown[] | null = null;
+  public lastResponsesMetadata: Record<string, unknown> | null = null;
 
   /** Settings extension — null means the agent doesn't implement
    *  /v1/settings/* (the harness returns 404, matching the contract
@@ -523,6 +524,7 @@ export class FakeAgent {
     try { body = JSON.parse(raw); } catch { body = {}; }
     this.lastResponsesConversation = typeof body?.conversation === 'string' ? body.conversation : null;
     this.lastResponsesAttachments = Array.isArray(body?.attachments) ? body.attachments : null;
+    this.lastResponsesMetadata = body?.metadata && typeof body.metadata === 'object' ? body.metadata : null;
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache',

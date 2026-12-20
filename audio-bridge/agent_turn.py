@@ -4,11 +4,16 @@ Ask the user's agent something and wait for its answer.
 Used by live voice (live_voice.py) when the speech model hands work to
 the agent. The request travels the same road a spoken turn does:
 
-    POST <proxy>/api/parley/messages  {chat_id, text, voice: true, user_message_id}
+    POST <proxy>/api/parley/messages  {chat_id, text, origin: "live_ask", user_message_id}
     GET  <proxy>/api/parley/stream?chat_id=…&live_only=1   (reply envelopes)
 
-so it lands in the chat as an ordinary turn, on every device, and the
-bridge never talks to the agent directly.
+so it lands in the chat as a turn on every device, and the bridge never
+talks to the agent directly. It is marked ``origin: "live_ask"`` (the
+turn was put by the call, not typed or dictated by the user): clients
+show it as one compact "asked during the call" line with the call's
+digest behind a disclosure, while the agent gets the whole text. It is
+not flagged ``voice`` — the request is the speech model's own wording,
+not a dictation, so no ``[voice]`` tag is added to it.
 
 The stream is subscribed for the whole call (a reply can start before a
 per-request subscription would be up). One request is in flight at a
@@ -34,6 +39,8 @@ DEFAULT_TIMEOUT_S = 300.0
 QUIET_AFTER_REPLY_S = 3.0
 STREAM_READY_WAIT_S = 5.0
 MAX_REPLY_CHARS = 6000
+#: Who put the turn: the live call asking the agent (proxy messages.ts).
+ORIGIN = "live_ask"
 
 
 @dataclass
@@ -159,6 +166,7 @@ class AgentTurns:
 
     async def ask(self, text: str, timeout_s: float = DEFAULT_TIMEOUT_S,
                   attachments: Union[None, List[Dict[str, Any]], Callable[[], List[Dict[str, Any]]]] = None,
+                  origin: str = ORIGIN,
                   ) -> AgentReply:
         """``attachments``: ordinary message attachments (``{type, mimeType,
         fileName, content: data URL}``, what the web client sends for a
@@ -176,7 +184,7 @@ class AgentTurns:
             try:
                 if callable(attachments):
                     attachments = attachments()
-                posted = await self._post(text, turn.user_message_id, attachments)
+                posted = await self._post(text, turn.user_message_id, attachments, origin)
                 if posted:
                     return AgentReply(False, error=posted)
                 return await self._wait(turn, timeout_s)
@@ -184,11 +192,13 @@ class AgentTurns:
                 self._turn = None
 
     async def _post(self, text: str, user_message_id: str,
-                    attachments: Optional[List[Dict[str, Any]]] = None) -> str:
+                    attachments: Optional[List[Dict[str, Any]]] = None, origin: str = ORIGIN) -> str:
         """Hand the turn to the proxy. Returns an error string, or ''."""
         import aiohttp  # type: ignore
 
-        body: Dict[str, Any] = {"chat_id": self.chat_id, "text": text, "voice": True, "user_message_id": user_message_id}
+        body: Dict[str, Any] = {"chat_id": self.chat_id, "text": text, "user_message_id": user_message_id}
+        if origin:
+            body["origin"] = origin
         if attachments:
             body["attachments"] = attachments
         try:
@@ -235,4 +245,4 @@ class AgentTurns:
         return AgentReply(False, error=turn.error or "the agent finished without a reply")
 
 
-__all__ = ["AgentReply", "AgentTurns", "DEFAULT_TIMEOUT_S", "QUIET_AFTER_REPLY_S"]
+__all__ = ["AgentReply", "AgentTurns", "DEFAULT_TIMEOUT_S", "ORIGIN", "QUIET_AFTER_REPLY_S"]

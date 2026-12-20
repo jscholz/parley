@@ -279,6 +279,25 @@ test('messages — attachments forwarded on /v1/responses request body', async (
   }
 });
 
+test('POST /messages: a live call\'s hand-over carries origin live_ask to the agent; other origins are not a client\'s to claim', async () => {
+  const rig = await startRig({ mode: 'gateway' });
+  try {
+    const post = (body: any) => fetch(`${rig.proxyUrl}/api/parley/messages`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.equal((await post({ chat_id: 'live-ask', text: '[Live call, the last things said]\nUser: hi\n\n[Request from the live call]\nbook it', origin: 'live_ask' })).status, 202);
+    await new Promise<void>((rs) => setTimeout(rs, 150));
+    assert.equal(rig.fakeAgent.lastResponsesMetadata?.origin, 'live_ask');
+    assert.equal(rig.fakeAgent.lastResponsesMetadata?.voice, undefined);
+    // "parley" (Parley's own instruction) is sent from inside the proxy only.
+    assert.equal((await post({ chat_id: 'live-ask', text: 'x', origin: 'parley' })).status, 202);
+    await new Promise<void>((rs) => setTimeout(rs, 150));
+    assert.equal(rig.fakeAgent.lastResponsesMetadata?.origin, undefined);
+  } finally {
+    await rig.stop();
+  }
+});
+
 test('SSE multiplexer — POST /messages dispatches via /v1/responses and fans envelopes', async () => {
   const rig = await startRig({ mode: 'gateway' });
   try {

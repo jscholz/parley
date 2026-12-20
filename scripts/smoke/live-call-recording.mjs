@@ -46,6 +46,8 @@ export function MOCK_SETUP(mock) {
           source: 'capture', capture_id: CAP, live: false, capture_kind: 'live-call', duration_ms: 95_000, video: true } },
       { role: 'user', kind: 'live', origin: 'live', content: 'What am I holding?', parley_id: 'live_lc_u1', timestamp: T0 + 10 },
       { role: 'assistant', kind: 'live', origin: 'live', content: 'Let me ask your agent.', parley_id: 'live_lc_a1', timestamp: T0 + 12 },
+      // The call asking the agent (origin live_ask): digest + request.
+      { role: 'user', origin: 'live_ask', content: '[Live call, the last things said (most recent last)]\nUser: What am I holding?\nVoice: Let me ask your agent.\n\n[Request from the live call]\nLC-ASK-MARK What is the user holding?', parley_id: 'umsg_lc_ask', timestamp: T0 + 13 },
       { role: 'assistant', content: 'LC-REPLY-MARK A red mug.', parley_id: 'msg_lc_1', timestamp: T0 + 20 },
     ],
   });
@@ -120,7 +122,20 @@ export default async function run({ page, log, mock }) {
   assert(idx('umsg_lc_1') < idx('art_00000000000000c1') && idx('art_00000000000000c1') < idx('live_lc_u1')
     && idx('live_lc_u1') < idx('live_lc_a1') && idx('live_lc_a1') < idx('msg_lc_1'), `R1 order: ${st.order}`);
   assert(st.card && st.card.icon === 'call' && st.card.sub === 'Live call · 1:35 · with video', `R1 card: ${JSON.stringify(st.card)}`);
-  log('R1 live lines render as call rows in order; the card says Live call · 1:35 · with video');
+  const ask = await page.evaluate(() => {
+    const t = document.getElementById('transcript');
+    const note = t.querySelector('.line.live-ask-note');
+    const userBubbles = [...t.querySelectorAll('.line.s0')].map((b) => b.textContent);
+    return {
+      line: note?.querySelector('.live-ask-line')?.textContent || null,
+      contextShown: !!note?.querySelector('details[open]'),
+      context: note?.querySelector('.parley-note-body')?.textContent || null,
+      leaked: userBubbles.some((b) => /\[Live call|\[voice\]|LC-ASK-MARK/.test(b)),
+    };
+  });
+  assert(/^Asked .+ during the call: LC-ASK-MARK What is the user holding\?$/.test(ask.line || '') && !ask.contextShown
+    && /User: What am I holding\?/.test(ask.context || '') && !ask.leaked, `R1 the hand-over is one compact line, the digest behind a disclosure: ${JSON.stringify(ask)}`);
+  log('R1 live lines render as call rows in order; the card says Live call · 1:35 · with video; the hand-over is one line');
 
   // ── R2 live_rows envelope ───────────────────────────────────────────
   // Opening the chat runs a cache resume + a delta fetch; let it settle

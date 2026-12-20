@@ -313,6 +313,15 @@ the agent receives:
 
   The agent needs this because the call's own lines are not in its
   history (§10): without it "book that" has no "that".
+
+  The turn is posted with `origin: "live_ask"` (proxy `HTTP_ORIGINS`,
+  forwarded as `metadata.origin`) and without the `voice` flag — the
+  request is the speech model's wording, not a dictation, so no
+  `[voice]` tag. The chat shows it as ONE compact line, "Asked <agent>
+  during the call: <request>", with the digest behind a *Call context*
+  disclosure (src/transcript/liveCall.ts liveAskView); the agent still
+  gets the whole text. An agent that does not keep `origin` shows it as
+  an ordinary user turn, as before.
 - **up to 3 camera frames**, when the camera is on: the newest frame and
   the most recent earlier ones taken within the 10 s before the request
   (`live_frames.select_request_frames`, the one place the rule lives).

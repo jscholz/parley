@@ -29,3 +29,24 @@ export function callCardSubtitle(spec: { live?: boolean; durationMs?: number; vi
 export function liveLineLabel(role: 'user' | 'assistant', agent: string): string {
   return role === 'user' ? 'You · live call' : `${agent} · live call`;
 }
+
+/** The origin of a turn a live call put to the agent (audio-bridge
+ *  agent_turn.py, `ask_agent`): its text is the call's digest, then the
+ *  request (live_voice.py with_digest). Shown as one compact line. */
+export const LIVE_ASK_ORIGIN = 'live_ask';
+const LIVE_ASK_REQUEST = '[Request from the live call]';
+
+/** A hand-over's request and the call context the agent got with it.
+ *  Pure; a text without the digest is all request. */
+export function liveAskView(text: string): { request: string; context: string[] } {
+  const t = String(text || '').replace(/^\s*\[voice\]\s*/, '');
+  const i = t.indexOf(LIVE_ASK_REQUEST);
+  if (i < 0) return { request: t.trim(), context: [] };
+  const context = t.slice(0, i).split('\n').map((l) => l.trim()).filter((l) => l && !/^\[Live call\b/.test(l));
+  return { request: t.slice(i + LIVE_ASK_REQUEST.length).trim(), context };
+}
+
+/** The line the chat shows for a hand-over (owner, box round 1). */
+export function liveAskSummary(request: string, agent: string): string {
+  return `Asked ${agent || 'your agent'} during the call: ${request}`;
+}
