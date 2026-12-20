@@ -34,9 +34,11 @@ outbound transcripts.  Schema:
 
     {type: 'live-frame', id, part, parts, data}
     {type: 'live-camera-off'}
+    {type: 'live-keepalive'}
 
-        Live calls only (live_voice.py): a piece of a camera frame, and
-        "the camera was turned off" — forget the frames taken so far.
+        Live calls only (live_voice.py): a piece of a camera frame,
+        "the camera was turned off" — forget the frames taken so far —
+        and "Keep going" on the server's idle warning.
 
 Every well-formed message also counts as activity for the peer
 registry's idle sweep.
@@ -188,6 +190,11 @@ def _handle_inbound(peer, raw) -> None:
         live = peer.extra.get("live_session")
         if live is not None:
             live.on_camera_off()
+    elif msg_type == "live-keepalive":
+        # "Keep going" on a live call's idle warning (live_voice.on_keepalive).
+        live = peer.extra.get("live_session")
+        if live is not None:
+            live.on_keepalive()
     elif msg_type == "interrupt":
         # Reserved for future barge-in support.
         logger.info("[dispatch-listener] peer %s interrupt (ignored in V1)", peer.peer_id)

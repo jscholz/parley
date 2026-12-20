@@ -70,6 +70,11 @@ MAX_QUEUED_FRAMES = 180           # 3 minutes of 1 Hz video
 UPLOAD_RETRY_BASE_S = 1.0
 UPLOAD_RETRY_MAX_S = 15.0
 UPLOAD_ATTEMPTS = 6
+# The lifecycle calls (activate, the closing notes, stop): fewer tries,
+# shorter waits — a capture left "pending" or "recording" by one proxy
+# blip is worse than a few seconds' delay at hang-up (live #6).
+LIFECYCLE_ATTEMPTS = 4
+LIFECYCLE_RETRY_BASE_S = 0.5
 AAC_BIT_RATE = 64000
 CLIENT_NAME = "live-bridge"
 HTTP_TIMEOUT_S = 30.0
@@ -237,6 +242,9 @@ class LiveRecorder:
         self.frames_lost = 0
         self.segments_lost = 0
         self.lines_sent = 0
+        # Arrived before the recording began (no capture clock yet): not
+        # kept, but counted, so the manifest says so (live #7).
+        self.before_start = 0
         self._seal_tasks: set = set()
 
     # ── time ──────────────────────────────────────────────────────────
@@ -249,6 +257,11 @@ class LiveRecorder:
         return self.started_wall_ms + int(t_ms)
 
     # ── lifecycle ─────────────────────────────────────────────────────
+
+    @property
+    def begun(self) -> bool:
+        """The recording began (begin() ran): its clock is the call's."""
+        return self._task is not None
 
     def start(self) -> None:
         if self._task is None:
@@ -307,8 +320,8 @@ class LiveRecorder:
                     self._requeue(item)
                     await asyncio.sleep(min(UPLOAD_RETRY_MAX_S, UPLOAD_RETRY_BASE_S * (2 ** (item.attempts - 1))))
             if self.capture_id is not None:
-                await self._post_json(f"/live-notes", self._counters())
-                await self._post_json("/stop", {})
+                await self._lifecycle("/live-notes", self._counters())
+                await self._lifecycle("/stop", {})
                 logger.info(
                     "[live-rec] %s closed: %d segments, %d frames kept, %d frames lost, %d segments lost, %d lines",
                     self.capture_id, self._seq, self.frames_kept, self.frames_lost, self.segments_lost, self.lines_sent,
@@ -318,7 +331,21 @@ class LiveRecorder:
         return {"counters": {
             "frames_lost_upload": self.frames_lost,
             "segments_lost_upload": self.segments_lost,
+            "items_before_start": self.before_start,
         }}
+
+    async def _lifecycle(self, suffix: str, body: Dict[str, Any]) -> int:
+        """A lifecycle POST, retried on no answer / 5xx (live #6)."""
+        status = 0
+        for attempt in range(LIFECYCLE_ATTEMPTS):
+            status = await self._post_json(suffix, body)
+            if status and status < 500:
+                return status
+            if attempt + 1 < LIFECYCLE_ATTEMPTS:
+                await asyncio.sleep(LIFECYCLE_RETRY_BASE_S * (2 ** attempt))
+        logger.warning("[live-rec] %s %s failed after %d attempts (last %s)",
+                       self.capture_id, suffix, LIFECYCLE_ATTEMPTS, status)
+        return status
 
     async def _open(self) -> None:
         from datetime import datetime
@@ -340,7 +367,7 @@ class LiveRecorder:
             logger.warning("[live-rec] call is NOT being recorded: the proxy did not create a capture")
             self._opened()
             return
-        status, _ = await self._request("POST", f"/api/parley/captures/{self.capture_id}/activate", json_body={})
+        status = await self._lifecycle("/activate", {})
         logger.info("[live-rec] call recording as %s (activate %s, chat=%s)", self.capture_id, status, (self.chat_id or "-")[:24])
         self._opened()
 
@@ -390,6 +417,9 @@ class LiveRecorder:
         """Keep one camera frame. False when it had to be dropped."""
         if self._closing or not jpeg:
             return False
+        if self._task is None:
+            self.before_start += 1
+            return False
         t = self.t_ms() if t_ms is None else int(t_ms)
         if len(self._frames) >= MAX_QUEUED_FRAMES:
             self.frames_lost += 1
@@ -401,7 +431,10 @@ class LiveRecorder:
 
     def add_line(self, *, role: str, item_id: str, text: str, t_ms: Optional[int] = None,
                  interrupted: bool = False) -> None:
-        if not text.strip():
+        if self._closing or not text.strip():
+            return
+        if self._task is None:
+            self.before_start += 1
             return
         t = self.t_ms() if t_ms is None else int(t_ms)
         line = {"item_id": item_id or f"anon_{t}", "role": role, "text": text.strip(),
@@ -413,6 +446,8 @@ class LiveRecorder:
     def note(self, note: Dict[str, Any]) -> None:
         """Something the manifest should say about the call (a reconnect,
         the end, counters)."""
+        if self._task is None and not self._closing:
+            return                     # no capture will exist to say it in
         self._other.append(_Upload("notes", "/live-notes", note))
         self._wake.set()
 

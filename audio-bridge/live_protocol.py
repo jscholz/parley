@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from typing import Any, Dict, List, Optional
 
 PROTOCOL_NAME = "OpenAI Realtime API (session.type \"realtime\")"
@@ -50,6 +51,8 @@ C_RESPONSE_CANCEL = "response.cancel"
 CLIENT_EVENTS = frozenset({
     C_SESSION_UPDATE, C_AUDIO_APPEND, C_ITEM_CREATE, C_ITEM_TRUNCATE,
     C_RESPONSE_CREATE, C_RESPONSE_CANCEL,
+    # Sent only to a server that advertised the matching capability.
+    "sage.frames.clear", "sage.keepalive",
 })
 
 # ── Server → client (what the bridge reads) ───────────────────────────
@@ -103,6 +106,92 @@ CONTENT_INPUT_IMAGE = "input_image"
 # may drop frames; the bridge sends at most one per second and drops a
 # frame rather than queue it when the link is backed up.
 FRAME_MIME = "image/jpeg"
+
+# ── Server extensions (advertised; used only when advertised) ─────────
+#
+# A server may say, in ``session.created`` / ``session.updated``, what it
+# can do beyond the OpenAI protocol, under ``session.sage``:
+#
+#   {"capabilities": ["speak_control", "context_seed", "frames_clear",
+#                     "idle_warning"],
+#    "max_session_seconds": 14400, "idle_seconds": 600}
+#
+# Sage (github.com/jredacted/sage-realtime) does; OpenAI's server does not,
+# and a server that does not advertise a capability is spoken to exactly
+# as before. What each one means, from the bridge's side:
+#
+#   frames_clear   C: sage.frames.clear          S: sage.frames.cleared {dropped}
+#   idle_warning   S: sage.idle_warning {seconds_left}   C: sage.keepalive
+#                  S: sage.session_ending {reason: "idle"|"max_seconds"},
+#                  then the server closes: the call is over, not dropped.
+#   context_seed   C: conversation.item.create messages (user input_text,
+#                  assistant text) BEFORE the first audio of a connection
+#                  = earlier turns.  S: sage.context_trimmed {dropped_items,
+#                  kept_items, kept_tokens} when it kept fewer.
+#   speak_control  (meetings, not used by calls yet): sage.reply_held,
+#                  sage.reply_dropped are read and logged only.
+CAP_SPEAK_CONTROL = "speak_control"
+CAP_CONTEXT_SEED = "context_seed"
+CAP_FRAMES_CLEAR = "frames_clear"
+CAP_IDLE_WARNING = "idle_warning"
+
+C_SAGE_FRAMES_CLEAR = "sage.frames.clear"
+C_SAGE_KEEPALIVE = "sage.keepalive"
+
+S_SAGE_FRAMES_CLEARED = "sage.frames.cleared"
+S_SAGE_IDLE_WARNING = "sage.idle_warning"
+S_SAGE_SESSION_ENDING = "sage.session_ending"
+S_SAGE_CONTEXT_TRIMMED = "sage.context_trimmed"
+S_SAGE_REPLY_HELD = "sage.reply_held"
+S_SAGE_REPLY_DROPPED = "sage.reply_dropped"
+
+# Why a server ended the session (sage.session_ending.reason).
+ENDING_REASONS = frozenset({"idle", "max_seconds"})
+
+# What the bridge re-sends of the call on a new connection (context_seed),
+# at most: the server's own limit is 2,000 tokens and it drops the oldest.
+SEED_BUDGET_TOKENS = 2000
+
+
+class ServerExtensions:
+    """What a server advertised under ``session.sage`` (empty = nothing)."""
+
+    __slots__ = ("capabilities", "max_session_seconds", "idle_seconds")
+
+    def __init__(self, capabilities=(), max_session_seconds: Optional[int] = None,
+                 idle_seconds: Optional[int] = None) -> None:
+        self.capabilities = frozenset(str(c) for c in capabilities)
+        self.max_session_seconds = max_session_seconds
+        self.idle_seconds = idle_seconds
+
+    def has(self, cap: str) -> bool:
+        return cap in self.capabilities
+
+    def __bool__(self) -> bool:
+        return bool(self.capabilities)
+
+    def __repr__(self) -> str:
+        return (f"ServerExtensions({sorted(self.capabilities)}, max_session_seconds={self.max_session_seconds}, "
+                f"idle_seconds={self.idle_seconds})")
+
+
+def _int_or_none(v: Any) -> Optional[int]:
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+
+
+def server_extensions(event: Dict[str, Any]) -> Optional[ServerExtensions]:
+    """The extensions a ``session.created`` / ``session.updated`` carries,
+    or None when it carries none (any non-Sage server)."""
+    session = event.get("session")
+    if not isinstance(session, dict):
+        return None
+    sage = session.get("sage")
+    if not isinstance(sage, dict):
+        return None
+    caps = sage.get("capabilities")
+    caps = [c for c in caps if isinstance(c, str)] if isinstance(caps, list) else []
+    return ServerExtensions(caps, _int_or_none(sage.get("max_session_seconds")), _int_or_none(sage.get("idle_seconds")))
+
 
 # response.done → response.status
 STATUS_COMPLETED = "completed"
@@ -221,17 +310,58 @@ def input_image_item(jpeg_b64: str, mime: str = FRAME_MIME) -> Dict[str, Any]:
     }
 
 
-def frames_forget() -> Optional[Dict[str, Any]]:
+def frames_forget(caps: "ServerExtensions | None" = None) -> Optional[Dict[str, Any]]:
     """The message that asks the server to forget the camera frames it has
-    kept (the user turned the camera off), or None while the protocol has
-    no such message — the case today: the OpenAI Realtime API has no event
-    for it, and conversation items cannot be deleted by type.
-
-    TODO(server): a compatible server (Sage, first) is adding a way to drop
-    retained frames. When its event is agreed, return it here; the bridge
-    sends whatever this returns (live_voice.LiveSession.on_camera_off) and
-    nothing else needs to change. Keep docs/LIVE_VOICE.md §9 in step."""
+    kept (the user turned the camera off), or None when this server has no
+    such message. The OpenAI Realtime API has none (conversation items
+    cannot be deleted by type); a server that advertises ``frames_clear``
+    (Sage) takes ``sage.frames.clear`` and answers ``sage.frames.cleared``.
+    The bridge sends whatever this returns (live_voice.LiveSession
+    .on_camera_off) and nothing else. Keep docs/LIVE_VOICE.md §9 in step."""
+    if caps is not None and caps.has(CAP_FRAMES_CLEAR):
+        return {"type": C_SAGE_FRAMES_CLEAR}
     return None
+
+
+def keepalive(caps: "ServerExtensions | None" = None) -> Optional[Dict[str, Any]]:
+    """"Someone is still here": resets the server's idle clock. Only for a
+    server that advertises ``idle_warning`` (Sage: ``sage.keepalive``);
+    None for every other server, which has no idle close to put off."""
+    if caps is not None and caps.has(CAP_IDLE_WARNING):
+        return {"type": C_SAGE_KEEPALIVE}
+    return None
+
+
+def estimate_tokens(text: str) -> int:
+    """A conservative token estimate for budgeting (~4 characters a token,
+    rounded up, plus a few for the item's own framing)."""
+    return (len(text or "") + 3) // 4 + 4
+
+
+def context_seed(caps: "ServerExtensions | None", lines, *, budget_tokens: int = SEED_BUDGET_TOKENS) -> List[Dict[str, Any]]:
+    """The call so far as conversation items, for a NEW connection of the
+    same call, sent before its first audio (``context_seed``): a server
+    that advertises it reads them as earlier turns. ``lines`` are
+    ``(role, text)``, oldest first; the newest that fit ``budget_tokens``
+    are kept, and sent oldest first. User lines are ``input_text``,
+    the model's own lines ``text``. Empty for a server without it (it would
+    read a user item as a new typed message and answer it)."""
+    if caps is None or not caps.has(CAP_CONTEXT_SEED):
+        return []
+    picked: List[Dict[str, Any]] = []
+    used = 0
+    for role, text in reversed(list(lines or [])):
+        text = " ".join(str(text or "").split())
+        if not text or role not in ("user", "assistant"):
+            continue
+        cost = estimate_tokens(text)
+        if used + cost > budget_tokens:
+            break
+        used += cost
+        part = {"type": "input_text" if role == "user" else "text", "text": text}
+        picked.append({"type": C_ITEM_CREATE, "item": {"type": ITEM_MESSAGE, "role": role, "content": [part]}})
+    picked.reverse()
+    return picked
 
 
 def response_create() -> Dict[str, Any]:
@@ -266,6 +396,39 @@ def function_calls(event: Dict[str, Any]) -> List[Dict[str, str]]:
     return calls
 
 
+# Known error codes/types → words we control. A provider's own message is
+# never passed on (it can echo the credential it was given).
+_ERROR_WORDS = {
+    "invalid_api_key": "the server refused the key",
+    "authentication_error": "the server refused the key",
+    "unauthorized": "the server refused the key",
+    "permission_denied": "the key is not allowed to use this model",
+    "model_not_found": "the server does not have that model",
+    "invalid_model": "the server does not have that model",
+    "insufficient_quota": "the account behind the key is out of quota",
+    "rate_limit_exceeded": "the server is rate-limiting this key",
+    "session_expired": "the session expired",
+    "invalid_request_error": "the server did not accept the session setup",
+    "server_error": "the server had an internal error",
+}
+_CODE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+
+
+def safe_error_detail(err: Optional[Dict[str, str]], *secrets: Optional[str]) -> str:
+    """Words for a server ``error`` (an ``error_summary``) that are safe to
+    show anyone: a known code becomes a fixed sentence, an unknown one is
+    named by its code alone (when it is a plain identifier and not one of
+    ``secrets``). The provider's free-text message is never included."""
+    err = err or {}
+    for key in (err.get("code") or "", err.get("type") or ""):
+        if key in _ERROR_WORDS:
+            return _ERROR_WORDS[key]
+    for key in (err.get("code") or "", err.get("type") or ""):
+        if key and _CODE_RE.match(key) and not any(sec and sec in key for sec in secrets):
+            return f"the server reported an error ({key})"
+    return "the server reported an error"
+
+
 def error_summary(event: Dict[str, Any]) -> Dict[str, str]:
     err = event.get("error") if isinstance(event.get("error"), dict) else {}
     return {
@@ -275,7 +438,9 @@ def error_summary(event: Dict[str, Any]) -> Dict[str, str]:
     }
 
 
-__all__ = [n for n in dir() if n.startswith(("C_", "S_", "STATUS_", "ITEM_"))] + [
+__all__ = [n for n in dir() if n.startswith(("C_", "S_", "STATUS_", "ITEM_", "CAP_"))] + [
+    "ENDING_REASONS", "SEED_BUDGET_TOKENS", "ServerExtensions", "context_seed", "estimate_tokens",
+    "frames_forget", "keepalive", "server_extensions", "safe_error_detail",
     "AUDIO_FORMAT", "CLIENT_EVENTS", "CONTENT_INPUT_IMAGE", "FRAME_MIME", "LEGACY_SERVER_ALIASES",
     "PROTOCOL_NAME", "SAMPLE_RATE", "audio_append", "input_image_item", "canonical", "decode_audio", "error_summary", "function_calls",
     "function_output", "function_tool", "item_truncate", "parse", "response_cancel",

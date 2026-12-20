@@ -59,7 +59,15 @@ Thalia or the server's default). **Test connection** asks the audio bridge
 connecting, so the test never takes the last slot), the handshake (401/403
 = key refused, 503 = busy), `session.update` → `session.updated`, and a
 short voiced test signal's round trip. A model that waits for real words
-may not react to the signal; that is reported, not counted as a failure.
+may not react to the signal; that is reported, not counted as a failure —
+but an explicit `error` for the audio, or the server closing the
+connection during it, is (*Audio failed*). Switching presets empties the
+key (a key typed for one server is never sent to another). The answer
+never carries the server's own words (fixed sentences per error code), so
+a provider that echoes the credential cannot leak it. Because the test
+makes the bridge contact an address the caller chose, it takes only
+http(s)/ws(s) URLs, follows no redirects, runs one at a time (a second
+gets 429) and gives up after 25 s.
 
 ## The protocol, in one paragraph
 
@@ -369,8 +377,15 @@ in the chat as an ordinary turn.
   stops playback, reconnects with backoff (0.5 s doubling to 8 s),
   configures the new session as in §2, and carries on. **A new
   connection is a new conversation**: the bridge does not replay
-  history. After six consecutive failed connections it gives up and
-  tells the user.
+  history — unless the server advertises `context_seed` (§11), when
+  the call's recent lines are re-sent before any audio. Ids are the
+  server's per connection: a line's id in the recording and the chat is
+  prefixed with the connection after a reconnect (`c2:item_1`), and
+  everything the bridge keyed by item or call id (interrupted replies,
+  answered calls, partial transcripts) starts empty on the new
+  connection. After six consecutive failed connections it gives up and
+  tells the user; the client then hangs up (mic and camera stop), and if
+  it does not within 5 s the bridge ends the peer itself.
 - OpenAI ends a session after 60 minutes; that is handled as any other
   close.
 - A function result that becomes ready after a reconnect is not sent
@@ -416,9 +431,12 @@ client sends `{type:'live-camera-off'}` on the data channel. The bridge
 then forgets the frames it kept for `ask_agent` requests and any frame
 still arriving in pieces, so no picture taken before that moment reaches
 the agent afterwards (`LiveSession.on_camera_off`). The recording keeps
-what it recorded. The protocol has no event yet to make the *server*
-drop the frames it holds; `live_protocol.frames_forget()` is the one
-place that message will be returned from once a server offers one.
+what it recorded. An `ask_agent` request that is still waiting (behind
+another one) when the camera goes off is sent without its frames. The
+OpenAI protocol has no event to make the *server* drop the frames it
+holds; a server that advertises `frames_clear` (§11) is sent
+`sage.frames.clear`. `live_protocol.frames_forget()` is the one place
+that decides.
 
 **In the app.** A video call shows a floating self-view (draggable,
 snaps to a corner, mirrored for the front camera; frames to the model
@@ -474,6 +492,33 @@ Bridge side: `audio-bridge/live_recording.py` (the capture client — the
 only place that has both directions as audio), `live_frames.py`;
 proxy side: `proxy/parley/captureLive.ts`, `proxy/parley/liveRows.ts`.
 
+## 11. Server extensions (advertised; used only when advertised)
+
+A server may say what it can do beyond this protocol in `session.created`
+/ `session.updated`, under `session.sage` (Sage,
+github.com/jredacted/sage-realtime, does):
+
+```json
+{ "type": "session.created",
+  "session": { "…": "…", "sage": { "capabilities": ["speak_control", "context_seed", "frames_clear", "idle_warning"],
+                                   "max_session_seconds": 14400, "idle_seconds": 600 } } }
+```
+
+A server that advertises nothing is spoken to exactly as in §1–§10. For
+one that does, per capability (`audio-bridge/live_protocol.py`, "Server
+extensions"):
+
+| Capability | The bridge | The server |
+|---|---|---|
+| `frames_clear` | sends `{"type":"sage.frames.clear"}` when the camera goes off (§9) | drops the frames it holds; answers `{"type":"sage.frames.cleared","dropped":N}` |
+| `idle_warning` | passes `sage.idle_warning {seconds_left}` to the call ("Call ends in 60 s — Keep going"); Keep going sends `{"type":"sage.keepalive"}` | closes a call with no speech and no non-audio client event; warns first; ends with `sage.session_ending {reason: "idle"\|"max_seconds"}` and closes |
+| `context_seed` | on a NEW connection of the same call, sends the call's recent lines as `conversation.item.create` messages (user `input_text`, assistant `text`, oldest first, ≤ ~2,000 tokens) BEFORE any audio; mic audio waits (held, at most 2 s for the server to say what it can do) | reads them as earlier turns; `sage.context_trimmed {dropped_items, kept_items, kept_tokens}` when it kept fewer |
+| `speak_control` | (meetings, not calls yet) `sage.reply_held` / `sage.reply_dropped` are logged only | — |
+
+`sage.session_ending` is not a dropped connection: the bridge does not
+reconnect; it reports `live-state` `ended` with the reason, and the client
+hangs up and says why.
+
 ## Older names
 
 Accepted from the server, never sent:
@@ -518,15 +563,17 @@ On the call's data channel, in `live` mode:
 
 | Envelope | When |
 |---|---|
-| `{type:'live-state', state, detail?}` | `connecting`, `ready`, `reconnecting`, `failed` (the bridge has given up), and `error` (something went wrong, the session continues). |
+| `{type:'live-state', state, detail?}` | `connecting`, `ready`, `reconnecting`, `failed` (the bridge has given up), `ended` (the server closed the call on purpose; detail `idle` or `max_seconds`, §11), and `error` (something went wrong, the session continues). `failed` and `ended` are terminal: the client hangs up. |
 | `{type:'listening'}` | Once per (re)connection, when ready. |
 | `{type:'live-transcript', role, text, is_final, item_id, interrupted?}` | Transcripts (§7). `interrupted` marks an assistant line the user cut short. |
 | `{type:'live-interrupted'}` | Playback was cut because the user spoke. |
 | `{type:'live-delegation', state, request?, detail?}` | `started`, then `finished` or `failed`. |
 | `{type:'live-recording', state:'on'\|'off', capture_id?, detail?}` | Whether the call is being recorded (§10); sent when the capture opens and whenever the channel (re)opens. |
 | `{type:'live-camera', state:'dropped', dropped}` | The model link is not keeping up with the camera (one per 10 dropped frames). |
+| `{type:'live-idle-warning', seconds_left}` | The server will close the call for silence (§11). |
+| `{type:'live-idle-cleared'}` | …no longer: someone spoke, or Keep going was pressed. |
 
-And reads, besides the envelopes every call mode reads: `{type:'live-frame', id, part, parts, data}` and `{type:'live-camera-off'}` (§9).
+And reads, besides the envelopes every call mode reads: `{type:'live-frame', id, part, parts, data}`, `{type:'live-camera-off'}` (§9) and `{type:'live-keepalive'}` (Keep going, §11).
 
 `POST /v1/rtc/offer` with `mode: "live"` answers **501**
 `live_not_configured` when `PARLEY_LIVE_URL` is unset. An offer without

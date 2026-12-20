@@ -19,9 +19,19 @@ One short look, at most one connection, never longer than ~15 s:
                the time until the server reacts to it (speech_started,
                a response, or audio back). A model that waits for real
                words may not react to the test signal; that is reported
-               as "no reaction", not as a failure of the connection.
+               as "no reaction", not as a failure of the connection. An
+               explicit error, or the server closing the connection, IS a
+               failure (state ``failed``).
 
-The answer never contains a key; ``server`` is scheme://host/path only.
+The answer never contains a key, nor any text the server wrote (a
+provider can echo the credential it was given): server errors become
+fixed words (live_protocol.safe_error_detail). ``server`` is
+scheme://host/path only.
+
+The test makes the bridge contact an address the caller chose, so it is
+kept small: http(s)/ws(s) URLs only, no redirects followed, one test at a
+time (signaling answers 429 to a second), and never longer than
+``OVERALL_TIMEOUT_S``. Who may call it at all is the proxy's to decide.
 """
 
 from __future__ import annotations
@@ -42,8 +52,22 @@ SIGNAL_S = 2.0
 SILENCE_S = 2.0
 REACTION_WAIT_S = 6.0          # after the signal ends
 CHUNK_MS = 100
+OVERALL_TIMEOUT_S = 25.0
 
-STATES = ("reachable", "busy", "refused", "unreachable", "not_configured")
+STATES = ("reachable", "busy", "refused", "unreachable", "failed", "not_configured")
+URL_SCHEMES = frozenset({"http", "https", "ws", "wss"})
+
+# One test at a time, process-wide (signaling.handle_live_test).
+TEST_LOCK = asyncio.Lock()
+
+
+def url_allowed(url: str) -> bool:
+    """Only http(s)/ws(s) addresses with a host may be tested."""
+    try:
+        parts = urllib.parse.urlsplit(str(url or "").strip())
+    except ValueError:
+        return False
+    return parts.scheme.lower() in URL_SCHEMES and bool(parts.hostname)
 
 REACTIONS = (proto.S_SPEECH_STARTED, proto.S_RESPONSE_CREATED, proto.S_AUDIO_DELTA,
              proto.S_INPUT_TRANSCRIPT_DELTA, proto.S_INPUT_TRANSCRIPT_DONE)
@@ -101,7 +125,9 @@ async def fetch_health(ws_url: str, *, timeout: float = HEALTH_TIMEOUT_S) -> Opt
 
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as http:
-            async with http.get(health_url(ws_url), headers={"Accept": "application/json"}) as r:
+            # No redirects: the test talks to the address it was given only.
+            async with http.get(health_url(ws_url), headers={"Accept": "application/json"},
+                                allow_redirects=False) as r:
                 if r.status != 200:
                     return None
                 return read_health(await r.json(content_type=None))
@@ -114,12 +140,27 @@ def _result(state: str, detail: str, server: str, health, checks) -> Dict[str, A
 
 
 async def run_test(config, *, signal: Optional[bytes] = None, pace: float = 1.0,
-                   instructions: str = "", tools=None) -> Dict[str, Any]:
+                   instructions: str = "", tools=None, timeout: float = OVERALL_TIMEOUT_S) -> Dict[str, Any]:
     """Test ``config`` (a live_voice.LiveConfig). ``pace`` scales real-time
-    pacing of the test signal (0 = as fast as possible, for tests)."""
-    checks: Dict[str, Any] = {"reachable": None, "session": None, "audio": None}
+    pacing of the test signal (0 = as fast as possible, for tests). Never
+    longer than ``timeout``."""
     if not config.configured:
-        return _result("not_configured", "No server address to test.", "", None, checks)
+        return _result("not_configured", "No server address to test.", "", None,
+                       {"reachable": None, "session": None, "audio": None})
+    if not url_allowed(config.url):
+        return _result("unreachable", "Only http, https, ws and wss addresses can be tested.", "", None,
+                       {"reachable": None, "session": None, "audio": None})
+    checks: Dict[str, Any] = {"reachable": None, "session": None, "audio": None}
+    server = public_server(config.ws_url())
+    try:
+        return await asyncio.wait_for(
+            _run_test(config, checks, signal=signal, pace=pace, instructions=instructions, tools=tools), timeout)
+    except asyncio.TimeoutError:
+        return _result("unreachable", f"The test did not finish within {timeout:g} s.", server, None, checks)
+
+
+async def _run_test(config, checks: Dict[str, Any], *, signal: Optional[bytes], pace: float,
+                    instructions: str, tools) -> Dict[str, Any]:
     url = config.ws_url()
     server = public_server(url)
 
@@ -192,7 +233,8 @@ async def run_test(config, *, signal: Optional[bytes] = None, pace: float = 1.0,
         got = await wait_for(lambda e: e["type"] in (proto.S_SESSION_UPDATED, proto.S_ERROR), 0, SESSION_TIMEOUT_S)
         if got is None or got["type"] == proto.S_ERROR:
             checks["session"] = False
-            why = proto.error_summary(got)["message"] if got else f"no answer to the session setup within {SESSION_TIMEOUT_S:g} s"
+            why = (proto.safe_error_detail(proto.error_summary(got), config.api_key) if got
+                   else f"no answer to the session setup within {SESSION_TIMEOUT_S:g} s")
             return _result("unreachable", f"Connected, but the session did not start: {why}.", server, health, checks)
         checks["session"] = True
 
@@ -202,13 +244,30 @@ async def run_test(config, *, signal: Optional[bytes] = None, pace: float = 1.0,
         step = proto.SAMPLE_RATE * 2 * CHUNK_MS // 1000
         t0 = time.monotonic()
         reaction = None
+        outcome = REACTIONS + (proto.S_ERROR,)
+
+        def audio_failed(why: str) -> Dict[str, Any]:
+            checks["audio"] = {"ok": False, "ms": None, "event": proto.S_ERROR}
+            return _result("failed", f"Connected and the session started, but the server rejected the test audio: {why}.",
+                           server, health, checks)
+
         for n, i in enumerate(range(0, len(pcm), step)):
+            if reader_task.done():
+                break
             await ws.send(json.dumps(proto.audio_append(pcm[i:i + step])))
-            reaction = reaction or next((e for e in events[mark:] if e["type"] in REACTIONS), None)
+            reaction = reaction or next((e for e in events[mark:] if e["type"] in outcome), None)
+            if reaction is not None and reaction["type"] == proto.S_ERROR:
+                break
             delay = t0 + (n + 1) * CHUNK_MS / 1000 * pace - time.monotonic()
             await asyncio.sleep(max(0.0, delay))
         if reaction is None:
-            reaction = await wait_for(lambda e: e["type"] in REACTIONS, mark, REACTION_WAIT_S * (pace or 0.05))
+            reaction = await wait_for(lambda e: e["type"] in outcome, mark, REACTION_WAIT_S * (pace or 0.05))
+        if reaction is not None and reaction["type"] == proto.S_ERROR:
+            return audio_failed(proto.safe_error_detail(proto.error_summary(reaction), config.api_key))
+        if reaction is None and reader_task.done():
+            checks["audio"] = {"ok": False, "ms": None, "event": None}
+            return _result("failed", "Connected and the session started, but the server closed the connection "
+                           "during the test audio.", server, health, checks)
         if reaction is None:
             checks["audio"] = {"ok": False, "ms": None, "event": None}
             return _result("reachable", "Connected and the session started. The server did not react to the test "
@@ -250,5 +309,5 @@ def config_from_request(body: Dict[str, Any], environ=None):
     )
 
 
-__all__ = ["STATES", "config_from_request", "fetch_health", "health_url", "public_server", "read_health",
-           "run_test", "test_signal"]
+__all__ = ["OVERALL_TIMEOUT_S", "STATES", "TEST_LOCK", "config_from_request", "fetch_health", "health_url",
+           "public_server", "read_health", "run_test", "test_signal", "url_allowed"]
