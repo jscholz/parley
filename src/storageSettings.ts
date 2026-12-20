@@ -30,8 +30,8 @@ interface Report {
 }
 
 const LABELS: Record<string, { name: string; hint: string; sweepable: boolean }> = {
-  capture_audio: { name: 'Meeting audio', hint: 'raw recordings — the transcript stays when these go', sweepable: true },
-  capture_text: { name: 'Meeting transcripts', hint: 'transcripts + manifests — never swept', sweepable: false },
+  capture_audio: { name: 'Recording audio', hint: 'meetings and calls: raw audio and camera snapshots — the transcript stays when these go', sweepable: true },
+  capture_text: { name: 'Transcripts', hint: 'meetings and calls: transcripts + manifests — never swept', sweepable: false },
   uploads: { name: 'Attachments', hint: 'files you sent in chats', sweepable: true },
   logs: { name: 'Logs', hint: 'diagnostics', sweepable: false },
   other: { name: 'Everything else', hint: 'settings, saved messages, docs, indexes', sweepable: false },
@@ -135,7 +135,7 @@ function render(host: HTMLElement): void {
     head.appendChild(disk);
   }
   const dueText = r.due.bytes > 0
-    ? `Next sweep will free ${humanBytes(r.due.bytes)} (${r.due.captures} meeting${r.due.captures === 1 ? '' : 's'}' audio, ${r.due.uploads} attachment batch${r.due.uploads === 1 ? '' : 'es'})`
+    ? `Next sweep will free ${humanBytes(r.due.bytes)} (audio of ${r.due.captures} recording${r.due.captures === 1 ? '' : 's'}, ${r.due.uploads} attachment batch${r.due.uploads === 1 ? '' : 'es'})`
     : 'Nothing is due under the current policy';
   const due = el('div', 'storage-due', dueText);
   due.dataset.role = 'due';
@@ -194,7 +194,7 @@ function render(host: HTMLElement): void {
   autoCb.onchange = () => void savePolicy({ autoSweep: autoCb.checked }).then(() => toast(autoCb.checked ? 'Automatic cleanup on' : 'Automatic cleanup off')).catch((e) => toast(String(e?.message ?? e), 'err'));
   pol.appendChild(settingRow({
     label: 'Sweep daily', forId: autoCb.id,
-    description: 'Under the rules below. Only meeting audio and attachments are ever swept; transcripts are kept.',
+    description: 'Under the rules below. Only recording audio (meetings and calls) and attachments are ever swept; transcripts are kept.',
   }, autoCb).row);
   const numRow = (label: string, key: keyof Policy, unit: string, hint: string) => {
     const inp = el('input');
@@ -209,7 +209,7 @@ function render(host: HTMLElement): void {
     };
     pol.appendChild(settingRow({ label, forId: inp.id, description: hint }, inp, el('span', 'storage-policy-unit', unit)).row);
   };
-  numRow('Keep meeting audio for', 'captureAudioTtlDays', 'days', '0 = forever. The transcript is never touched.');
+  numRow('Keep recording audio for', 'captureAudioTtlDays', 'days', '0 = forever. The transcript is never touched.');
   numRow('Keep attachments for', 'uploadsTtlDays', 'days', '0 = forever. The chat still shows that a file was sent.');
   numRow('Ceiling for audio + attachments', 'maxTotalMb', 'MB', '0 = none. Past it, the oldest go first regardless of age.');
   const controls = el('div', 'cron-job-controls');
@@ -221,7 +221,7 @@ function render(host: HTMLElement): void {
       const res = await fetch(apiUrl('/api/parley/storage/sweep'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
       const body = await res.json();
       const s = body?.result;
-      toast(s ? `Freed ${humanBytes(s.bytesFreed)} (${s.capturesPurged.length} meeting audio, ${s.uploadsPurged.length} attachment batches)` : 'Cleanup ran');
+      toast(s ? `Freed ${humanBytes(s.bytesFreed)} (${s.capturesPurged.length} recordings' audio, ${s.uploadsPurged.length} attachment batches)` : 'Cleanup ran');
       await load();
     } catch (e: any) {
       toast(`Cleanup failed: ${e?.message ?? e}`, 'err');
@@ -245,7 +245,7 @@ async function purgeDialog(category: string, name: string): Promise<void> {
   const ok = await confirmDialog({
     title: `Purge ${name.toLowerCase()}?`,
     body: category === 'capture_audio'
-      ? `Raw audio for every finished meeting older than ${days} day${days === 1 ? '' : 's'} will be deleted. Transcripts stay. This cannot be undone.`
+      ? `Raw audio for every finished meeting and call older than ${days} day${days === 1 ? '' : 's'} will be deleted. Transcripts stay. This cannot be undone.`
       : `Attachment files older than ${days} day${days === 1 ? '' : 's'} will be deleted. The chat keeps a "no longer stored" chip for each. This cannot be undone.`,
     confirmLabel: 'Purge',
     danger: true,

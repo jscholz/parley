@@ -4596,6 +4596,13 @@
   }
   .composer #btn-call:hover { filter: brightness(1.08); }
   .composer #btn-call svg { width: 22px; height: 22px; }
+  /* Audio call (waveform) vs video call (camera): one is drawn at a time
+     (main.ts applyCallStyleUi sets .video for Duplex + Camera on). */
+  .composer #btn-call svg[data-icon="video-call"] { display: none; }
+  .composer #btn-call.video svg[data-icon="video-call"] { display: block; }
+  .composer #btn-call.video svg[data-icon="audio-call"] { display: none; }
+  /* A long press opens the call options on touch: no callout, no selection. */
+  .composer #btn-call { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
   @media (pointer: coarse) { .composer #btn-call { width: 44px; height: 44px; } }
   /* Call-active = green (telephony "pickup" convention), distinct from
      mic-active = red ("recording"). Different colors on the two buttons
@@ -4884,6 +4891,26 @@
     outline: 2px solid var(--primary);
     outline-offset: 1px;
   }
+  /* Call style (callStyle.ts): a small heading and a radio group, the
+     chosen row ticked in the accent; then the Camera switch (Duplex only)
+     and a separator before the dictation / reply rows. Same row chrome as
+     the switches. */
+  .call-mode-menu .call-menu-heading {
+    font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--muted); padding: 6px 10px 2px;
+  }
+  .call-mode-menu .call-style-group { display: flex; flex-direction: column; gap: 2px; }
+  .call-mode-menu .call-style-row[hidden], .call-mode-menu .call-camera-row[hidden] { display: none; }
+  .call-mode-menu .call-style-row { min-height: 44px; }
+  .call-mode-menu .call-style-row[aria-checked="true"] { background: var(--primary-soft); }
+  .call-mode-menu .call-style-row[aria-checked="true"] .mic-toggle-label { font-weight: 600; }
+  .call-mode-menu .call-style-check { width: 22px; height: 22px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--primary); visibility: hidden; }
+  .call-mode-menu .call-style-row[aria-checked="true"] .call-style-check { visibility: visible; }
+  .call-mode-menu .call-style-check svg { width: 18px; height: 18px; }
+  .call-mode-menu .call-camera-row { min-height: 44px; }
+  .call-mode-menu .call-camera-row .mic-menu-icon svg { width: 18px; height: 18px; }
+  .call-mode-menu .call-menu-sep { height: 1px; margin: 4px 8px; background: var(--border); }
+  @media (pointer: coarse) { .call-mode-menu .mic-toggle-row { min-height: 44px; } }
 
   /* Send: the one filled control, as in the native app — a 30px disc with
      an up arrow, grey (secondary text at 60%, glyph in the page colour)
@@ -5925,6 +5952,24 @@
 
 .setup-status { display: flex; align-items: flex-start; gap: var(--space-2); min-height: 21px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .setup-status:empty { display: none; }
+/* Test connection result (setupWizard.ts showTest): a headline with a
+   state dot, then one line per check. */
+.setup-live-test { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-2) var(--space-3); background: var(--surface-subtle); font-size: 14px; }
+.setup-live-test[hidden] { display: none; }
+.setup-live-test-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.setup-live-test-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--muted); }
+.setup-live-test[data-tone="ok"] .setup-live-test-dot { background: var(--ok); }
+.setup-live-test[data-tone="warn"] .setup-live-test-dot { background: var(--approval); }
+.setup-live-test[data-tone="error"] .setup-live-test-dot { background: var(--danger); }
+.setup-live-test-headline { font-weight: 600; color: var(--fg); }
+.setup-live-test[data-tone="error"] .setup-live-test-headline { color: var(--danger); }
+.setup-live-test-server { color: var(--muted); font-size: 12px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.setup-live-test-lines { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; color: var(--muted); }
+.setup-live-test-line { display: flex; gap: var(--space-2); align-items: baseline; overflow-wrap: anywhere; }
+.setup-live-test-mark { width: 14px; flex: none; text-align: center; font-weight: 600; }
+.setup-live-test-line[data-ok="yes"] .setup-live-test-mark { color: var(--ok); }
+.setup-live-test-line[data-ok="no"] .setup-live-test-mark { color: var(--danger); }
+.setup-live-test-line[data-ok="yes"], .setup-live-test-line[data-ok="no"] { color: var(--fg); }
 .setup-status[data-tone="error"] { color: var(--danger); }
 .setup-status[data-tone="ok"] { color: var(--fg); }
 .setup-spinner {
@@ -7949,13 +7994,10 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .live-cam-btn svg { width: 16px; height: 16px; }
 .live-cam-btn.on { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
 .live-cam-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.live-cam-preview { width: 200px; align-self: center; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius-md); background: #000; transform: scaleX(-1); }
-.live-cam-preview[hidden] { display: none; }
 .live-call-note, .live-call-notice { font-size: 12px; line-height: 1.4; color: var(--muted); max-width: 260px; }
 .live-call-note[hidden], .live-call-notice[hidden] { display: none; }
 @media (max-width: 600px) {
   .live-call-panel { top: calc(env(safe-area-inset-top, 0px) + 56px); max-width: calc(100vw - 24px); }
-  .live-cam-preview { width: 160px; }
 }
 
 /* A live call's camera frames in the doc reader (captureFrames.ts). */
@@ -7965,3 +8007,77 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .doc-frames-row { display: flex; align-items: center; gap: 10px; }
 .doc-frames-range { flex: 1 1 auto; min-width: 0; accent-color: var(--primary); }
 .doc-frames-clock { flex: 0 0 auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ── Floating camera self-view (src/audio/realtime/selfView.ts) ──────────
+   A video call's own picture: rounded, draggable anywhere, snaps to a
+   corner of the free area (under the header, above the composer and the
+   keyboard). Positioned by transform from JS; this only draws it. Above
+   the drawers and the live-call panel, below menus and dialogs. */
+.self-view {
+  position: fixed; left: 0; top: 0; z-index: 61;
+  border-radius: var(--radius-lg); overflow: hidden;
+  background: #000; color: #fff;
+  box-shadow: 0 10px 28px -10px rgba(0,0,0,.55), 0 0 0 1px var(--border-strong);
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  cursor: grab;
+}
+.self-view[hidden] { display: none; }
+.self-view.dragging { cursor: grabbing; box-shadow: 0 16px 36px -10px rgba(0,0,0,.6), 0 0 0 1px var(--border-strong); }
+.self-view.snapping { transition: transform .22s cubic-bezier(.2,.8,.2,1), width .18s ease, height .18s ease; }
+@media (prefers-reduced-motion: reduce) { .self-view.snapping { transition: none; } }
+.self-view-video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.self-view.mirrored .self-view-video { transform: scaleX(-1); }
+/* "The agent can see this": a pill on the picture while snapshots go out. */
+.self-view-seen {
+  position: absolute; top: 6px; left: 6px; right: 6px; width: max-content; max-width: calc(100% - 12px);
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px 3px 6px; border-radius: var(--radius-pill);
+  background: rgba(0,0,0,.6); color: #fff;
+  font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  pointer-events: none;
+}
+.self-view-seen-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); flex: none; }
+.self-view[data-sending="on"] .self-view-seen-dot { animation: live-rec-pulse 1.6s ease-in-out infinite; }
+.self-view[data-sending="off"] .self-view-seen { color: rgba(255,255,255,.75); }
+.self-view[data-sending="off"] .self-view-seen-dot { background: rgba(255,255,255,.55); }
+@media (prefers-reduced-motion: reduce) { .self-view[data-sending="on"] .self-view-seen-dot { animation: none; } }
+/* Controls: a 2×2 grid of 44 px targets over the picture (phone), one row
+   when the view is wide enough. Shown on hover / keyboard focus with a
+   mouse; a tap shows them on touch (data-controls="shown"). */
+.self-view-controls {
+  position: absolute; inset: auto 0 0 0;
+  display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-end; gap: 4px;
+  padding: 24px 4px 4px;
+  background: linear-gradient(to top, rgba(0,0,0,.55), rgba(0,0,0,0));
+  opacity: 0; pointer-events: none; transition: opacity .15s;
+}
+.self-view[data-controls="shown"] .self-view-controls,
+.self-view:focus-within .self-view-controls { opacity: 1; pointer-events: auto; }
+@media (hover: hover) { .self-view:hover .self-view-controls { opacity: 1; pointer-events: auto; } }
+.self-view-btn {
+  width: 44px; height: 44px; flex: none; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  border: none; cursor: pointer; padding: 0;
+  background: rgba(255,255,255,.16); color: #fff;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.self-view-btn[hidden] { display: none; }
+.self-view-btn svg { width: 20px; height: 20px; }
+@media (hover: hover) { .self-view-btn:hover { background: rgba(255,255,255,.28); } }
+.self-view-btn:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.self-view-btn.self-view-end { background: var(--danger); color: var(--on-danger); }
+@media (hover: hover) { .self-view-btn.self-view-end:hover { filter: brightness(1.08); background: var(--danger); } }
+.self-view-restore { display: none; }
+/* Minimized: a small disc (camera glyph + the live dot); a tap restores. */
+.self-view.minimized { border-radius: 50%; background: var(--surface-2); color: var(--fg); }
+.self-view.minimized .self-view-video,
+.self-view.minimized .self-view-seen,
+.self-view.minimized .self-view-controls { display: none; }
+.self-view.minimized .self-view-restore {
+  display: flex; position: relative; width: 100%; height: 100%;
+  align-items: center; justify-content: center;
+  border: none; border-radius: 50%; background: none; color: inherit; cursor: pointer; padding: 0;
+}
+.self-view.minimized .self-view-restore svg { width: 22px; height: 22px; }
+.self-view.minimized .self-view-restore .self-view-seen-dot { position: absolute; top: 9px; right: 9px; box-shadow: 0 0 0 2px var(--surface-2); }
+.self-view.minimized[data-sending="on"] .self-view-restore .self-view-seen-dot { animation: live-rec-pulse 1.6s ease-in-out infinite; }

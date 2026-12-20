@@ -15,7 +15,7 @@
 //      are not sent
 //   C  the voice picker lists the current provider's voices; one choice per
 //      provider, each coming back when its provider does
-//   D  live voice appears in the call menu once a live server is set up
+//   D  Duplex appears in the call menu's style picker once a live server is set up
 //   E  nothing set up: the Voice section is a single row to Voice services
 import { waitForReady, openSettingsSection, pollUntil, assert } from './lib.mjs';
 import { CARD, wizardOpen, wizardClosed, onStep, cardState, openVoiceCard } from './setup-wizard-lib.mjs';
@@ -36,7 +36,7 @@ const rows = (page) => page.evaluate(() => {
     keytermsOff: off('.row[data-speech-needs="keyterms"]'), keytermsShown: shown('.row[data-speech-needs="keyterms"]'),
     twoPassOff: off('.row[data-speech-needs="two-pass"]'), diarizeOff: off('.row[data-speech-needs="diarize"]'),
     voiceOff: off('#row-tts-voice-server'), voices: [...voice.options].map((o) => o.value), voice: voice.value,
-    liveVoiceOff: off('#call-mode-menu [data-toggle="liveVoice"]'), liveDictationOff: off('#call-mode-menu [data-toggle="dictateRealtime"]'),
+    liveVoiceOff: !!document.querySelector('#call-mode-menu [data-call-style="duplex"]')?.hidden, liveDictationOff: off('#call-mode-menu [data-toggle="dictateRealtime"]'),
     hint: !document.getElementById('speech-depends-hint').hidden, pointer: !document.getElementById('speech-setup-row').hidden,
     sttEngine: document.querySelector('#set-streaming-engine option[value="server"]').textContent,
     ttsEngine: document.querySelector('#set-tts-engine option[value="server"]').textContent,
@@ -87,7 +87,7 @@ export default async function run({ page, log, mock }) {
   await until(page, () => document.querySelector('#set-streaming-engine option[value="server"]').textContent === 'Server (Deepgram)', 'A: the speech document never arrived');
   let r = await rows(page);
   assert(!r.keytermsOff && r.keytermsShown && !r.twoPassOff && !r.diarizeOff && !r.voiceOff && !r.liveDictationOff, `A: every Deepgram row is there: ${JSON.stringify(r)}`);
-  assert(r.liveVoiceOff, 'A: Live voice is not offered without a live server');
+  assert(r.liveVoiceOff, 'A: Duplex is not offered without a live server');
   assert(!r.hint && !r.pointer, 'A: no explanation line and no pointer row when nothing is hidden in Settings');
   assert(await page.evaluate(() => getComputedStyle(document.getElementById('speech-setup-row')).display === 'none'), 'A: the pointer row is really not on screen');
   assert(r.voices.length === 9 && r.voices[0] === 'aura-2-thalia-en' && r.ttsEngine === 'Server (Deepgram Aura)', `A: the picker lists the Aura voices: ${r.voices.length} ${r.ttsEngine}`);
@@ -158,10 +158,10 @@ export default async function run({ page, log, mock }) {
   await page.fill(`${CARD} input[name="url"]`, 'ws://192.168.1.20:8000/v1/realtime');
   await page.click(`${CARD} [data-role="connect"]`);
   await onStep(page, 'speech', 'options');
-  await until(page, () => !document.querySelector('#call-mode-menu [data-toggle="liveVoice"]').classList.contains('speech-off'), 'D: Live voice did not appear in the call menu');
+  await until(page, () => document.querySelector('#call-mode-menu [data-call-style="duplex"]').hidden === false, 'D: Duplex did not appear in the call menu');
   await closeWizard(page);
   assert(await page.evaluate(() => performance.getEntriesByType('navigation').length) === loadsAtBoot && page.url().includes('debug=1'), 'B–D happened without a reload');
-  log('D live server set up: Live voice offered in the call menu ✓');
+  log('D live server set up: Duplex offered in the call menu ✓');
 
   // ── E ────────────────────────────────────────────────────────────────
   mock.setSetup({ needs_setup: false, speech: { connected: false } });

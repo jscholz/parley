@@ -89,7 +89,7 @@ const speech = (stt: 'ready' | 'pending' | 'missing', tts: 'ready' | 'missing' =
       options: [opt('deepgram', '', { state: stt === 'ready' ? 'current' : stt === 'pending' ? 'pending' : null, fields: [dgKey] }), opt('openai', '', { caveats: ['No speaker labels in meeting transcripts.'] })] },
     { id: 'tts', label: 'Text to speech', status: tts, ...(tts === 'ready' ? { provider: 'elevenlabs', provider_label: 'ElevenLabs' } : {}),
       options: [opt('elevenlabs', '', { state: tts === 'ready' ? 'current' : null, key_saved: false })] },
-    { id: 'live', label: 'Live voice', status: live, usage: 'To use it, turn on Live voice in the call menu.',
+    { id: 'live', label: 'Live voice', status: live, usage: 'To use it, pick Duplex in the call button’s options (the arrow beside it).',
       ...(live === 'ready' ? { provider: 'realtime', provider_label: 'Realtime-compatible server' } : {}),
       options: [opt('realtime', '', { kind: 'endpoint' }), opt('gemini-live', '', { available: false, note: 'via a Realtime-compatible gateway' })] },
   ],
@@ -101,7 +101,7 @@ test('speech slots become picker groups in the server order; usage shows once th
     ['tts', 'Text to speech', ['elevenlabs'], undefined],
     ['live', 'Live voice', ['realtime', 'gemini-live'], undefined],
   ]);
-  assert.equal(speechGroups(speech('ready', 'ready', 'ready'))[2].usage, 'To use it, turn on Live voice in the call menu.');
+  assert.equal(speechGroups(speech('ready', 'ready', 'ready'))[2].usage, 'To use it, pick Duplex in the call button’s options (the arrow beside it).');
   assert.deepEqual(speechGroups(null), []);
   assert.deepEqual(speechGroups({ slots: 'nope' } as any), []);
 });
@@ -181,4 +181,28 @@ test('aboutDuration is coarse', () => {
   assert.equal(aboutDuration(1200), 'about 20 minutes');
   assert.equal(aboutDuration(5 * 3600), 'about 5.0 hours');
   assert.equal(aboutDuration(undefined), '');
+});
+
+import { liveTestView } from './setupModel.ts';
+
+test('live voice Test connection: one word for where things stand, a line per check', () => {
+  const ok = liveTestView({ state: 'reachable', checks: { reachable: true, session: true, audio: { ok: true, ms: 1412, event: 'x' } },
+    health: { ready: true, busy: false, conversations: 1, max_conversations: 2 } });
+  assert.equal(ok.tone, 'ok');
+  assert.equal(ok.headline, 'Reachable');
+  assert.deepEqual(ok.lines.map((l) => l.text), ['Reachable from the audio service', 'Session started', 'Audio round trip 1.4 s', '1 of 2 calls in use']);
+  const quiet = liveTestView({ state: 'reachable', checks: { reachable: true, session: true, audio: { ok: false, ms: null, event: null } }, health: null });
+  assert.equal(quiet.tone, 'ok');
+  assert.match(quiet.lines[2].text, /No reaction to the test sound/);
+  assert.equal(quiet.lines.length, 3, 'no capacity line without /api/health');
+  const busy = liveTestView({ state: 'busy', detail: 'busy with other calls', health: { ready: true, busy: true, conversations: 2, max_conversations: 2 } });
+  assert.deepEqual([busy.tone, busy.headline], ['warn', 'Busy']);
+  assert.ok(busy.lines.some((l) => l.text === '2 of 2 calls in use' && l.ok === false));
+  const one = liveTestView({ state: 'busy', health: { ready: true, busy: true, conversations: 1, max_conversations: 1 } });
+  assert.ok(one.lines.some((l) => l.text === '1 of 1 call in use'));
+  const down = liveTestView({ state: 'unreachable', detail: 'Could not connect (ConnectionRefusedError).', checks: { reachable: false, session: null, audio: null } });
+  assert.deepEqual([down.tone, down.headline, down.lines.at(-1)!.text], ['error', 'Unreachable', 'Could not connect (ConnectionRefusedError).']);
+  const key = liveTestView({ state: 'refused', detail: 'The server refused the key (HTTP 401).' });
+  assert.deepEqual([key.tone, key.headline], ['error', 'Key refused']);
+  assert.equal(liveTestView({ state: 'not_configured' }).headline, 'Nothing to test yet');
 });

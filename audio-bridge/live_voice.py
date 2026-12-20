@@ -995,7 +995,8 @@ REALTIME_INFO = ProviderInfo(
         # only shows the shape of one; no key, no model; its voices.
         {"id": "sage", "label": "Sage",
          "values": {"PARLEY_LIVE_URL": "", "PARLEY_LIVE_MODEL": "", "PARLEY_LIVE_VOICE": ""},
-         "placeholders": {"PARLEY_LIVE_URL": SAGE_URL_PLACEHOLDER},
+         "placeholders": {"PARLEY_LIVE_URL": SAGE_URL_PLACEHOLDER, "PARLEY_LIVE_API_KEY": "not needed",
+                          "PARLEY_LIVE_MODEL": "not needed"},
          "choices": {"PARLEY_LIVE_VOICE": [
              {"id": "", "label": "Server default"},
              {"id": "redacted", "label": "redacted"},

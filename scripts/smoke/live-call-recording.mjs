@@ -48,7 +48,7 @@ export function MOCK_SETUP(mock) {
     ],
   });
   mock.addCapture(CHAT, {
-    id: CAP, title: 'Live call 2026-12-20 13:05',
+    id: CAP, kind: 'live-call', title: 'Live call 2026-12-20 13:05',
     transcript: '# Live call 2026-12-20 13:05\n\n_Live call · Recorded 2026-12-20 13:05 · 1:35 · camera on (5 frames)_\n\n**[+0:01]** **You:** LC-TRANSCRIPT-MARK What am I holding?\n\n**[+0:03]** **Voice:** Let me ask your agent.\n',
     transcript_path: `/c/${CAP}/transcript.md`,
   });
@@ -181,7 +181,8 @@ export default async function run({ page, log, mock }) {
       hidden: p.hidden, rec: p.querySelector('.live-rec-text')?.textContent, state: p.dataset.recording,
       notice: p.querySelector('.live-call-notice')?.hidden === false ? p.querySelector('.live-call-notice').textContent : '',
       cam: p.querySelector('.live-cam-btn')?.getAttribute('aria-pressed'),
-      preview: !!p.querySelector('.live-cam-preview') && !p.querySelector('.live-cam-preview').hidden,
+      // The picture is the floating self-view now (selfView.ts), not part of the panel.
+      preview: !!document.getElementById('self-view') && !document.getElementById('self-view').hidden,
     };
   });
   await pollUntil(page, () => { const p = document.getElementById('live-call-panel'); return !!p && !p.hidden; }, null, { timeout: 5000, label: 'R4: no live-call panel' });
@@ -208,7 +209,7 @@ export default async function run({ page, log, mock }) {
     const img = new Image();
     await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = `data:image/jpeg;base64,${b64}`; });
     return { parts: parts.length, declared: parts[0].parts, w: img.naturalWidth, h: img.naturalHeight, jpeg: b64.startsWith('/9j/'),
-      pref: localStorage.getItem('parley.liveCamera'), preview: !document.querySelector('#live-call-panel .live-cam-preview').hidden };
+      pref: localStorage.getItem('parley.liveCamera'), preview: !!document.getElementById('self-view') && !document.getElementById('self-view').hidden };
   });
   assert(frame.jpeg && frame.parts === frame.declared, `R5 a frame reassembles to a JPEG: ${JSON.stringify(frame)}`);
   assert(Math.max(frame.w, frame.h) <= 796 && Math.min(frame.w, frame.h) >= Math.min(448, Math.min(frame.w, frame.h)), `R5 frame size: ${JSON.stringify(frame)}`);

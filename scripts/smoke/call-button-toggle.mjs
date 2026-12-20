@@ -1,30 +1,28 @@
-// Pin the new call-button (btn-call) tap-to-toggle behavior + the
-// Realtime toggle's transport switch.
+// Pin the call button (btn-call) tap-to-toggle behavior + the call-style
+// picker's transport switch.
 //
-// The two-button-split refactor (2026-05) put a dedicated headset
-// button on the LEFT of the composer for calls. Tap behavior depends
-// on the `realtime` setting in the call-menu chevron:
+// Tap behavior depends on this device's call style (the picker at the top
+// of the call options menu; src/audio/realtime/callStyle.ts). A device
+// that never picked inherits the old synced `realtime` switch:
 //
-//   realtime=false (default) → arms turn-based Listen
-//   realtime=true            → opens a WebRTC realtime call
+//   realtime=false (the smoke reset) → Turn-based → arms Listen
+//   Streaming                        → opens a WebRTC call
 //
 // Tapping btn-call again while a call is active ends it.
 //
 // Asserts:
 //   1. #btn-call exists in the composer.
-//   2. The Realtime toggle exists in #call-mode-menu (not the
-//      mic-mode menu — it's a call concern, lives in the call menu).
-//   3. Realtime defaults OFF.
-//   4. Tap btn-call with realtime=false → window.__listen.state goes
-//      armed (no WebRTC opens).
-//   5. Tap btn-call again → Listen disarms.
-//   6. Flip realtime ON while Listen is armed → Listen disarms (the
-//      user's intent — switch transport — wins).
+//   2. The picker is in #call-mode-menu; Turn-based is checked
+//      (migrated from realtime=false), Streaming is not.
+//   3. Tap btn-call → window.__listen.state goes armed (no WebRTC).
+//   4. Tap again → Listen disarms.
+//   5. Pick Streaming while Listen is armed → Listen disarms (the user's
+//      intent — switch transport — wins) and the pick is stored per device.
 
 import { resetServerSettings } from './lib.mjs';
 
 export const NAME = 'call-button-toggle';
-export const DESCRIPTION = 'btn-call tap-to-toggle: realtime=false arms Listen, =true opens WebRTC, tap-again ends';
+export const DESCRIPTION = 'btn-call tap-to-toggle: Turn-based arms Listen, picking Streaming disarms it, tap-again ends';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -60,20 +58,23 @@ export default async function run({ page, log, fail, url }) {
   if (btnCall < 1) fail('expected #btn-call to be present in composer');
   log('btn-call present in composer ✓');
 
-  // 2. Open the call-menu chevron and check Realtime toggle exists IN
-  //    that menu (the one options menu since 2026-12-16 — it also holds
-  //    Live dictation; the mic's own menu is gone).
+  // 2. Open the call-menu chevron: the call-style picker is IN that menu
+  //    (the one options menu since 2026-12-16; since 2026-12-20 the old
+  //    "Live call" switch is the Turn-based / Streaming / Duplex picker,
+  //    per device — src/audio/realtime/callStyle.ts).
   await page.evaluate(() => {
     const btn = document.getElementById('btn-call-mode');
     btn?.click();
   });
-  const rtSel = '#call-mode-menu button.mic-toggle-row[data-toggle="realtime"]';
+  const tbSel = '#call-mode-menu [data-call-style="turn-based"]';
+  const rtSel = '#call-mode-menu [data-call-style="streaming"]';
   await page.waitForSelector(rtSel, { timeout: 5_000 });
 
-  // 3. Realtime defaults OFF.
-  const initial = await page.locator(rtSel).getAttribute('aria-checked');
-  if (initial !== 'false') fail(`expected realtime aria-checked=false initially, got ${initial}`);
-  log('Realtime toggle present in #call-mode-menu, OFF by default ✓');
+  // 3. This device never picked: the old synced switch (realtime=false,
+  //    reset above) means Turn-based.
+  const initial = await page.evaluate(([a, b]) => [document.querySelector(a)?.getAttribute('aria-checked'), document.querySelector(b)?.getAttribute('aria-checked')], [tbSel, rtSel]);
+  if (initial[0] !== 'true' || initial[1] !== 'false') fail(`expected Turn-based checked (migrated from realtime=false), got ${JSON.stringify(initial)}`);
+  log('call-style picker present in #call-mode-menu; Turn-based migrated from the old switch ✓');
 
   // 4. Tap btn-call with realtime=false → Listen arms.
   await tapCall(page);
@@ -95,7 +96,7 @@ export default async function run({ page, log, fail, url }) {
   );
   log('btn-call tap-when-armed disarms Listen ✓');
 
-  // 6. Flip realtime ON while Listen is armed → Listen disarms (intent
+  // 6. Pick Streaming while Listen is armed → Listen disarms (intent
   //    preservation: user wants WebRTC, not turn-based). Tap a third
   //    time to re-arm; capture mutex needs a beat to fully release
   //    after disarm before re-acquire works cleanly.
@@ -105,11 +106,7 @@ export default async function run({ page, log, fail, url }) {
     null,
     { timeout: 10_000, polling: 100 },
   );
-  // Click the realtime toggle. Use an in-page click on the button so
-  // we route through its bound onclick handler (which calls
-  // flipMicSetting). We don't strictly need the menu visible to do
-  // that — flipping the underlying setting is what matters for the
-  // test assertion below.
+  // Click the Streaming row (in-page, through its bound handler).
   await page.evaluate((sel) => {
     const el = document.querySelector(sel);
     if (!el) throw new Error(`${sel} not found`);
@@ -125,5 +122,7 @@ export default async function run({ page, log, fail, url }) {
     null,
     { timeout: 3_000, polling: 100 },
   );
-  log('flipping Realtime ON while armed disarms Listen ✓');
+  const stored = await page.evaluate(() => localStorage.getItem('parley.callStyle'));
+  if (stored !== 'streaming') fail(`the pick must be stored on this device, got ${stored}`);
+  log('picking Streaming while armed disarms Listen; the pick is per device ✓');
 }

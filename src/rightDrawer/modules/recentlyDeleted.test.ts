@@ -59,3 +59,11 @@ test('fmtDurationMs: player-strip clock format, null-safe', () => {
   assert.equal(fmtDurationMs(0), null);
   assert.equal(fmtDurationMs(null), null);
 });
+
+test('a discarded live call is not listed beside the meetings', () => {
+  const rows = discardedCapturesFrom({ captures: [
+    { id: 'cap_m', status: 'discarded', title: 'Standup', discarded_at: 2 },
+    { id: 'cap_c', status: 'discarded', kind: 'live-call', title: 'Live call 2026-12-20', discarded_at: 3 },
+  ] });
+  assert.deepEqual(rows.map((r) => r.id), ['cap_m']);
+});

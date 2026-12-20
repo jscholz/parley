@@ -89,7 +89,7 @@ export default async function run({ page, log, mock }) {
   await save(page);
   await cardState(page, 'live', 'realtime', '1');
   g = await voiceGroups(page);
-  assert(g[2].usage === 'To use it, turn on Live voice in the call menu.', `how to use it: ${g[2].usage}`);
+  assert(g[2].usage === 'To use it, pick Duplex in the call button’s options (the arrow beside it).', `how to use it: ${g[2].usage}`);
   assert(g[0].usage === null && g[1].usage === null, 'only the live group carries a usage line');
   // The preset fills the form in and makes its key required.
   await openVoiceCard(page, 'live', 'realtime');

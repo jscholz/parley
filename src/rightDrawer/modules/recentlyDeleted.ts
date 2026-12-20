@@ -62,6 +62,7 @@ export function discardedCapturesFrom(payload: unknown): DiscardedCapture[] {
   const out: DiscardedCapture[] = [];
   for (const c of rows as any[]) {
     if (!c || c.status !== 'discarded' || typeof c.id !== 'string') continue;
+    if (c.kind === 'live-call') continue;     // calls are not listed beside meetings (server filters too)
     const started = Number(c.started_at);
     const ended = Number(c.ended_at);
     const bytes = typeof c.total_bytes === 'number'

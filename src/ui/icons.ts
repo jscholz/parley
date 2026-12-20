@@ -164,6 +164,26 @@ export const stop = (o?: GlyphOptions) =>
 export const liveCall = (o?: GlyphOptions) =>
   svg('<line x1="6" y1="10.5" x2="6" y2="13.5"/><line x1="9" y1="8" x2="9" y2="16"/><line x1="12" y1="5.5" x2="12" y2="18.5"/><line x1="15" y1="8" x2="15" y2="16"/><line x1="18" y1="10.5" x2="18" y2="13.5"/>', o);
 
+/** video.fill-ish — start a VIDEO call (a duplex call with the camera on).
+ *  Drawn in the button's foreground like `liveCall`; the accent circle is
+ *  the button's own background. */
+export const videoCall = (o?: GlyphOptions) =>
+  svg('<rect x="3" y="7" width="12.5" height="10" rx="2.25"/><path d="M15.5 10.6 21 7.5v9l-5.5-3.1z"/>', o);
+
+/** arrow.triangle.2.circlepath.camera — switch between front and back cameras. */
+export const cameraSwitch = (o?: GlyphOptions) =>
+  svg('<path d="M20.5 18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2H8l1.7-2.5h4.6L16 7h2.5a2 2 0 0 1 2 2z"/>'
+    + '<path d="M9.2 12.2a3 3 0 0 1 5.2-1.2"/><polyline points="14.6 9.4 14.6 11.2 12.8 11.2"/>'
+    + '<path d="M14.8 14.6a3 3 0 0 1-5.2 1.2"/><polyline points="9.4 17.4 9.4 15.6 11.2 15.6"/>', o);
+
+/** video.slash — turn the camera off (the call goes on). */
+export const cameraOff = (o?: GlyphOptions) =>
+  svg('<path d="M15.5 10.6 21 7.5v9l-4.3-2.4"/><path d="M15.5 14.5V9.25A2.25 2.25 0 0 0 13.25 7H8.5M5 7.3A2.25 2.25 0 0 0 3 9.5v5.25A2.25 2.25 0 0 0 5.25 17h8.25"/><line x1="3" y1="3.5" x2="20.5" y2="21"/>', o);
+
+/** arrow.down.right.and.arrow.up.left — make a floating view small. */
+export const minimize = (o?: GlyphOptions) =>
+  svg('<polyline points="4.5 14 10 14 10 19.5"/><line x1="3.5" y1="20.5" x2="10" y2="14"/><polyline points="19.5 10 14 10 14 4.5"/><line x1="20.5" y1="3.5" x2="14" y2="10"/>', o);
+
 /** arrow.up — send. */
 export const send = (o?: GlyphOptions) =>
   svg('<line x1="12" y1="19" x2="12" y2="5.5"/><polyline points="6 11.5 12 5.5 18 11.5"/>', o);
@@ -252,7 +272,7 @@ export const done = (o?: GlyphOptions) => svg('<polyline points="19.5 6.5 9.5 16
 export const GLYPHS = {
   drawerToggle, newChat, shelf, more, copy, pin, bookmark, bookmarkFilled, speak, markUnread, fork, rewind,
   openInChat, fullScreen, share, download, close, recordMeeting, document: document_,
-  meetingDoc, webPage, activity, attach, dictate, stop, liveCall, send, accept,
+  meetingDoc, webPage, activity, attach, dictate, stop, liveCall, videoCall, cameraSwitch, cameraOff, minimize, send, accept,
   chevronDown, pocketLock, camera, photosAndFiles, endCall,
   search, chevronRight, chevronUp, back, fullScreenExit, rename, trash, link,
   back15, forward15, mediaPlay, mediaPause, pauseSpeak, done,

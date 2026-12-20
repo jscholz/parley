@@ -1,9 +1,9 @@
 // Live voice (docs/LIVE_VOICE.md): which mode the call button opens.
 //
-// A call is `live` only when BOTH hold: the user turned Live voice on in
-// the call menu, and the server's provider catalogue
-// (GET /api/parley/speech/providers) reports a configured live provider.
-// Either one missing → the call is what it always was (`talk` here).
+// A call is `live` when this device's call style is Duplex AND the speech
+// document (GET /api/parley/speech/effective) says a live server is set up
+// (src/audio/realtime/callStyle.ts). A Duplex pick on a box without one
+// falls back to the nearest style it has (here Streaming → `talk`).
 //
 // Asserted at the wire: the `mode` in the POST /api/rtc/offer body.
 // Then, for a live call, that the bridge's live-voice envelopes reach
@@ -20,17 +20,11 @@ import { waitForReady, resetServerSettings, pollUntil, send, captureNextChatId }
 import { installFakePeer, dcRecv, upstream, hangUp, assert } from './lib-callround.mjs';
 
 export const NAME = 'live-voice-call-mode';
-export const DESCRIPTION = 'Call button opens mode=live only with Live voice ON and a configured live provider; live envelopes reach the status line';
+export const DESCRIPTION = 'Call button opens mode=live only with Duplex picked and a live server set up; live envelopes reach the status line';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
-const catalogue = (configured) => ({
-  slots: [
-    { id: 'stt', label: 'Speech to text', current: { provider: 'deepgram', configured: true }, options: [] },
-    { id: 'tts', label: 'Text to speech', current: { provider: 'deepgram_aura', configured: true }, options: [] },
-    { id: 'live', label: 'Live voice', current: configured ? { provider: 'realtime', configured: true } : null, options: [] },
-  ],
-});
+export function MOCK_SETUP(mock) { mock.setSetup({ needs_setup: false, speech: { connected: true } }); }
 
 async function tapCall(page) {
   await page.evaluate(() => {
@@ -40,15 +34,9 @@ async function tapCall(page) {
   });
 }
 
-export default async function run({ page, log }) {
-  let liveConfigured = false;
-  let catalogueRequests = 0;
+export default async function run({ page, log, mock }) {
   const offers = [];
   await installFakePeer(page);
-  await page.route('**/api/parley/speech/providers', async (route) => {
-    catalogueRequests += 1;
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(catalogue(liveConfigured)) });
-  });
   page.on('request', (req) => {
     if (req.method() === 'POST' && /\/api\/rtc\/offer$/.test(new URL(req.url()).pathname)) {
       try { offers.push(JSON.parse(req.postData() || '{}')); } catch { offers.push({}); }
@@ -72,56 +60,39 @@ export default async function run({ page, log }) {
     }, undefined, { label: 'the call did not close' });
     await page.evaluate(() => { (window).__TEST_FAKE_PC__ = null; });
   };
+  const pickDuplex = () => page.evaluate(() => {
+    localStorage.setItem('parley.callStyle', 'duplex');
+    window.dispatchEvent(new CustomEvent('parley:settings-changed'));
+  });
 
-  const row = '#call-mode-menu button.mic-toggle-row[data-toggle="liveVoice"]';
-  /** Make sure Live voice is on, through the menu row if it is not. */
-  const turnLiveVoiceOn = async () => {
-    const on = await page.evaluate(async () => {
-      const st = await import('/build/settings.mjs');
-      await st.reload();                       // the synced values, not the boot-time cache
-      return st.get().liveVoice === true;
-    });
-    if (!on) await page.evaluate((sel) => document.querySelector(sel).click(), row);
-    await pollUntil(page, (sel) => document.querySelector(sel)?.getAttribute('aria-checked') === 'true', row,
-      { label: 'the Live voice row did not switch on' });
-  };
-
-  // ── 1. Live voice OFF: the catalogue is not even asked ──────────────
+  // ── 1. The default (Streaming, from the old switch): an ordinary call ──
   await resetServerSettings(page, { realtime: true, tts: true, liveVoice: false });
-  liveConfigured = true;
   await waitForReady(page);
-  assert(await page.locator(row).count() === 1, 'the call menu has no Live voice row');
-  assert(await page.locator(row).getAttribute('aria-checked') === 'false', 'Live voice must be OFF by default');
-  let mode = await openAndReadMode('live voice off');
-  assert(mode === 'talk', `with Live voice OFF the call must open as before (talk), got ${mode}`);
-  assert(catalogueRequests === 0, 'the provider catalogue was fetched although Live voice is off');
+  let mode = await openAndReadMode('streaming');
+  assert(mode === 'talk', `Streaming must open as before (talk), got ${mode}`);
   await closeCall();
-  log('Live voice OFF → mode=talk, catalogue untouched');
+  log('Streaming → mode=talk');
 
-  // ── 2. ON, but the server has no live provider → still an ordinary call
-  // Turned on the way a user does it: the row in the call menu. (The
-  // synced store, not the deployment yaml, owns the value once it exists.)
-  liveConfigured = false;
-  await turnLiveVoiceOn();
-  mode = await openAndReadMode('live voice on, not configured');
-  assert(mode === 'talk', `Live voice ON without a configured provider must fall back to talk, got ${mode}`);
-  assert(catalogueRequests >= 1, 'Live voice is ON but the client never asked the server whether it is configured');
+  // ── 2. Duplex picked, but the box has no live server → the nearest style
+  await pickDuplex();
+  mode = await openAndReadMode('duplex picked, not configured');
+  assert(mode === 'talk', `Duplex without a live server must fall back to Streaming (talk), got ${mode}`);
   await closeCall();
-  log('Live voice ON, no provider → mode=talk');
+  log('Duplex picked, no live server → mode=talk');
 
-  // ── 3. ON and configured → live ─────────────────────────────────────
-  liveConfigured = true;
-  await waitForReady(page);   // a fresh page: the one-minute answer cache starts empty
-  await turnLiveVoiceOn();
+  // ── 3. Duplex and a live server → live ───────────────────────────────
+  mock.setSetup({ needs_setup: false, speech: { connected: { stt: 'deepgram', tts: 'deepgram_aura', live: true } } });
+  await waitForReady(page);
+  await pickDuplex();
   // A chat to delegate into (a call opened before any chat exists has none).
   const chatIdP = captureNextChatId(page);
   await send(page, 'seed the chat');
   await chatIdP;
-  mode = await openAndReadMode('live voice on, configured');
-  assert(mode === 'live', `Live voice ON with a configured provider must open mode=live, got ${mode}`);
+  mode = await openAndReadMode('duplex, configured');
+  assert(mode === 'live', `Duplex with a live server must open mode=live, got ${mode}`);
   assert(typeof offers[offers.length - 1].chat_id === 'string' && offers[offers.length - 1].chat_id,
     'a live call must carry the chat id (delegation posts into that chat)');
-  log('Live voice ON + configured → mode=live, with chat_id');
+  log('Duplex + live server → mode=live, with chat_id');
 
   await page.evaluate(() => (window).__TEST_FAKE_PC__._setConnectionState('connected'));
   await pollUntil(page, () => !!(window).__TEST_DC__, undefined, { label: 'no data channel' });

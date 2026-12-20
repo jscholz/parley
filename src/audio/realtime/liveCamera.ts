@@ -71,6 +71,42 @@ export interface CameraHooks {
   /** Something the user should read (permission denied, no camera). */
   onError?: (message: string) => void;
   onState?: (on: boolean) => void;
+  /** A frame went out on the data channel (the "agent can see this" cue). */
+  onFrameSent?: (at: number) => void;
+}
+
+/** What the bridge is told when the camera stops in a live call: forget
+ *  the frames taken so far, so none reaches the agent afterwards
+ *  (audio-bridge/live_voice.py on_camera_off). */
+export const CAMERA_OFF_MESSAGE = Object.freeze({ type: 'live-camera-off' });
+
+/** Which way a camera faces, from its track settings. Desktop webcams say
+ *  nothing; they face the user. */
+export type Facing = 'user' | 'environment';
+export function facingOf(settings: { facingMode?: string } | null | undefined, label = ''): Facing {
+  const f = settings?.facingMode;
+  if (f === 'environment') return 'environment';
+  if (f === 'user') return 'user';
+  return /\bback\b|rear|environment/i.test(label) ? 'environment' : 'user';
+}
+
+/** The self-view is a mirror for a camera that faces the user (what people
+ *  expect to see), and not for one that faces away. The frames sent to the
+ *  model are never mirrored: they are drawn from the raw video. */
+export function mirroredFor(facing: Facing): boolean { return facing === 'user'; }
+
+/** The camera after `currentId` in `ids` (wrapping); null when there is no other. */
+export function nextCameraId(ids: readonly string[], currentId: string | null): string | null {
+  const list = ids.filter(Boolean);
+  if (list.length < 2) return null;
+  const i = currentId ? list.indexOf(currentId) : -1;
+  return list[(i + 1) % list.length];
+}
+
+/** "Sending" for the cue: a frame went out within the last 2.5 s. */
+export const SENDING_WINDOW_MS = 2500;
+export function isSending(lastSentAt: number, now: number): boolean {
+  return lastSentAt > 0 && now - lastSentAt <= SENDING_WINDOW_MS;
 }
 
 // Frame ids only ever grow for the life of the page: the bridge ignores a
@@ -84,7 +120,21 @@ let busy = false;
 let hooks: CameraHooks = {};
 export const stats = { sent: 0, dropped: 0, failed: 0 };
 
+let deviceId: string | null = null;
+let facing: Facing = 'user';
+let lastSentAt = 0;
+
 export function isOn(): boolean { return !!stream; }
+export function currentFacing(): Facing { return facing; }
+export function lastFrameSentAt(): number { return lastSentAt; }
+
+/** The cameras this device has (labels may be empty before permission). */
+export async function videoInputs(): Promise<string[]> {
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    return all.filter((d) => d.kind === 'videoinput').map((d) => d.deviceId).filter(Boolean);
+  } catch { return []; }
+}
 
 /** Plain words for a getUserMedia failure. The call goes on audio-only. */
 export function cameraErrorMessage(err: unknown): string {
@@ -99,13 +149,15 @@ export function cameraErrorMessage(err: unknown): string {
   return 'The camera could not be started. The call continues with audio only.';
 }
 
-export async function start(h: CameraHooks = {}): Promise<boolean> {
+export async function start(h: CameraHooks = {}, opts: { deviceId?: string } = {}): Promise<boolean> {
   hooks = h;
   if (stream) return true;
   let s: MediaStream;
   try {
     s = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: opts.deviceId
+        ? { deviceId: { exact: opts.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+        : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
       audio: false,
     });
   } catch (e) {
@@ -115,6 +167,10 @@ export async function start(h: CameraHooks = {}): Promise<boolean> {
     return false;
   }
   stream = s;
+  const track = s.getVideoTracks()[0];
+  const settings = track?.getSettings?.() || {};
+  deviceId = (settings as { deviceId?: string }).deviceId || opts.deviceId || null;
+  facing = facingOf(settings as { facingMode?: string }, track?.label || '');
   video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
@@ -124,22 +180,40 @@ export async function start(h: CameraHooks = {}): Promise<boolean> {
   hooks.onPreview?.(s);
   hooks.onState?.(true);
   // A track that ends on its own (permission revoked, device unplugged).
-  for (const t of s.getVideoTracks()) t.addEventListener('ended', () => { stop(); });
+  for (const t of s.getVideoTracks()) t.addEventListener('ended', () => { if (stream === s) stop(); });
   timer = setInterval(() => { void tick(); }, FRAME_INTERVAL_MS);
   void tick();
   log('[live-camera] on');
   return true;
 }
 
-export function stop(): void {
+/** Switch to the next camera (front ↔ back on a phone). Keeps the call and
+ *  the frame clock; false when there is no other camera or it would not start. */
+export async function switchCamera(): Promise<boolean> {
+  if (!stream) return false;
+  const next = nextCameraId(await videoInputs(), deviceId);
+  if (!next) return false;
+  const keep = hooks;
+  stop({ silent: true });
+  const ok = await start(keep, { deviceId: next });
+  if (!ok) await start(keep);          // that camera would not start: back to the default one
+  return ok;
+}
+
+/** Turn the camera off. In a live call the bridge is told to forget the
+ *  frames it has (CAMERA_OFF_MESSAGE), unless `silent` (a camera switch:
+ *  the camera stays on, only the device changes). */
+export function stop(opts: { silent?: boolean } = {}): void {
   if (timer) { clearInterval(timer); timer = null; }
   const s = stream;
   stream = null;
+  lastSentAt = 0;
+  if (s && !opts.silent && conn.currentMode() === 'live') conn.sendDataChannel({ ...CAMERA_OFF_MESSAGE });
   if (s) for (const t of s.getTracks()) { try { t.stop(); } catch { /* already */ } }
   if (video) { video.srcObject = null; video = null; }
   canvas = null;
   busy = false;
-  if (s) {
+  if (s && !opts.silent) {
     hooks.onPreview?.(null);
     hooks.onState?.(false);
     log(`[live-camera] off (sent ${stats.sent}, dropped ${stats.dropped})`);
@@ -165,6 +239,8 @@ async function tick(): Promise<void> {
       if (!conn.sendDataChannel(m)) { stats.failed += 1; return; }
     }
     stats.sent += 1;
+    lastSentAt = Date.now();
+    hooks.onFrameSent?.(lastSentAt);
   } finally {
     busy = false;
   }

@@ -803,7 +803,7 @@ export async function installMockBackend(page) {
               requires: ['PARLEY_LIVE_API_KEY'], help_url: 'https://developers.openai.com/api/docs/guides/realtime-websockets' },
             // audio-bridge/live_voice.py REALTIME_INFO's Sage preset, as the bridge declares it.
             { id: 'sage', label: 'Sage', values: { PARLEY_LIVE_URL: '', PARLEY_LIVE_MODEL: '', PARLEY_LIVE_VOICE: '' },
-              placeholders: { PARLEY_LIVE_URL: 'wss://your-gpu-host:10443/v1/realtime' },
+              placeholders: { PARLEY_LIVE_URL: 'wss://your-gpu-host:10443/v1/realtime', PARLEY_LIVE_API_KEY: 'not needed', PARLEY_LIVE_MODEL: 'not needed' },
               choices: { PARLEY_LIVE_VOICE: [{ id: '', label: 'Server default' }, { id: 'redacted', label: 'redacted' }, { id: 'thalia', label: 'Thalia' }] },
               requires: [], help_url: 'https://github.com/jredacted/sage-realtime' }] },
           { id: 'gemini-live', label: 'Gemini Live', description: "Google's live speech model. It speaks a different protocol.", kind: 'endpoint',
@@ -967,6 +967,7 @@ export async function installMockBackend(page) {
   // DELETE is guarded exactly like the real server. Every lifecycle
   // call is logged so smokes can assert "DELETE was never called".
   const captures = new Map();
+  let captureListFiltersKinds = true;
   const captureLifecycle = [];   // { action, id, body? } in arrival order
   let captureOutage = false;
   // `setCaptureOffline(true)` = NO network at all for the capture API:
@@ -1069,8 +1070,15 @@ export async function installMockBackend(page) {
       // Default view hides Recently Deleted, like the real server
       // (?include=discarded opts in).
       const includeDiscarded = /[?&]include=discarded\b/.test(route.request().url());
+      // Live calls are left out unless ?kind= asks (proxy capture.ts
+      // captureListKind); `setCaptureListFiltersKinds(false)` plays a
+      // server from before that, to prove the client does not count a
+      // call as a meeting either.
+      const km = /[?&]kind=([^&#]*)/.exec(route.request().url());
+      const kind = km && ['live-call', 'all'].includes(km[1]) ? km[1] : 'meeting';
       const rows = Array.from(captures.values())
-        .filter((c) => includeDiscarded || c.status !== 'discarded');
+        .filter((c) => includeDiscarded || c.status !== 'discarded')
+        .filter((c) => !captureListFiltersKinds || kind === 'all' || (c.kind === 'live-call' ? 'live-call' : 'meeting') === kind);
       return route.fulfill({
         status: 200, contentType: 'application/json',
         body: JSON.stringify({ captures: rows }),
@@ -2500,12 +2508,16 @@ export async function installMockBackend(page) {
      *  drawer's has-recording filter + row badges via the GET list
      *  above. Call from MOCK_SETUP so the boot-time meetingsIndex
      *  fetch sees it. */
+    /** false = answer GET /captures like a server from before live calls
+     *  were left out of it (every kind). */
+    setCaptureListFiltersKinds(on) { captureListFiltersKinds = !!on; },
     addCapture(chatId, opts = {}) {
       const id = opts.id || `cap_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
       captures.set(id, {
         id,
-        title: opts.title || `Meeting ${new Date().toISOString().slice(0, 10)}`,
+        title: opts.title || `${opts.kind === 'live-call' ? 'Live call' : 'Meeting'} ${new Date().toISOString().slice(0, 10)}`,
         linked_chat: chatId || null,
+        kind: opts.kind === 'live-call' ? 'live-call' : 'meeting',
         diarize: false,
         status: opts.status || 'complete',
         started_at: opts.startedAt || Date.now() - 60_000,

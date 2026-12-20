@@ -39,9 +39,27 @@ Environment of the audio bridge, read once at boot:
 | `PARLEY_LIVE_AGENT_TIMEOUT_S` | no | How long `ask_agent` waits for the agent. Default 300. |
 | `PARLEY_LIVE_RECORD` | no | `0` turns recording off (tests; a proxy without the capture API). Default on — every live call is recorded (§10). |
 
-In the app: the call button's menu has **Live voice**. With it on, Live
-call on, and a server configured, the call button opens a live call;
-otherwise calls are what they were.
+In the app: the call button's options (the arrow beside it, a right-click,
+or a long press on touch) pick the **call style**, per device: *Turn-based*,
+*Streaming* (WebRTC with speech-to-text and text-to-speech) or *Duplex* —
+this mode. Only the styles the box can do are offered: Duplex appears once
+a live server is configured, and a box with a live server but no
+speech-to-text offers Duplex alone (and can call with it). With Duplex
+picked, a *Camera* switch makes it a video call (the call button shows a
+camera). A device that never picked keeps what the old synced switches
+meant (`liveVoice` → Duplex, `realtime` → Streaming, else Turn-based).
+`src/audio/realtime/callStyle.ts` holds the rules.
+
+Setting it up from the app: Settings › Voice services › Live voice. The
+**Sage** preset fills in the shape of a Sage address (no key; voices redacted,
+Thalia or the server's default). **Test connection** asks the audio bridge
+— the machine that must reach the server during a call — to try it
+(`POST /v1/live/test`, `audio-bridge/live_test.py`): the server's
+`/api/health` when it has one (a full server is reported *busy* without
+connecting, so the test never takes the last slot), the handshake (401/403
+= key refused, 503 = busy), `session.update` → `session.updated`, and a
+short voiced test signal's round trip. A model that waits for real words
+may not react to the signal; that is reported, not counted as a failure.
 
 ## The protocol, in one paragraph
 
@@ -80,7 +98,9 @@ Authorization: Bearer <PARLEY_LIVE_API_KEY>      (only if a key is set)
 - No `OpenAI-Beta` header and no subprotocol are sent.
 - A server that rejects the key must fail the handshake with **401 or
   403**. The bridge then reports the failure and does not retry. Any
-  other handshake failure is retried.
+  other handshake failure is retried. A server that is full should
+  answer **503**: the bridge retries, and when it gives up it says the
+  server is busy rather than unreachable.
 - The server must answer WebSocket ping frames (the bridge pings about
   every 20 s and drops a connection that stops answering).
 - The server should send `session.created` as its first event. The
@@ -391,6 +411,21 @@ unfinished older one.
 Camera permission denied: the call goes on audio-only and the client
 says so. The choice (on/off) is remembered per device; it starts off.
 
+**Camera off.** When the user turns the camera off during a call, the
+client sends `{type:'live-camera-off'}` on the data channel. The bridge
+then forgets the frames it kept for `ask_agent` requests and any frame
+still arriving in pieces, so no picture taken before that moment reaches
+the agent afterwards (`LiveSession.on_camera_off`). The recording keeps
+what it recorded. The protocol has no event yet to make the *server*
+drop the frames it holds; `live_protocol.frames_forget()` is the one
+place that message will be returned from once a server offers one.
+
+**In the app.** A video call shows a floating self-view (draggable,
+snaps to a corner, mirrored for the front camera; frames to the model
+are not mirrored) with switch camera, camera off, minimize and end, and
+an "Agent sees · 1/s" mark while snapshots are going out — one picture a
+second, not video.
+
 ## 10. Recording
 
 Every live call is recorded, like a meeting:
@@ -424,6 +459,13 @@ Every live call is recorded, like a meeting:
   and the transcript is still in the capture.
 - **Storage**: audio and frames follow the storage policy for capture
   media (Settings › Storage counts both); the transcript stays.
+- **Not a meeting.** A call's capture is kept (and backed up) like any
+  capture, but it is not a record the user manages: `GET
+  /api/parley/captures` leaves `kind: live-call` out unless asked
+  (`?kind=live-call` or `?kind=all`), so it is not in the Meetings
+  lists (web and iPhone), the meeting badges, Recently Deleted, the docs
+  shelf's Recently closed or document search. The card in the chat is the
+  way to replay a call.
 
 The call screen shows a **Recording** mark while the capture is open,
 and the first call on a device says once that live calls are recorded.
@@ -484,7 +526,7 @@ On the call's data channel, in `live` mode:
 | `{type:'live-recording', state:'on'\|'off', capture_id?, detail?}` | Whether the call is being recorded (§10); sent when the capture opens and whenever the channel (re)opens. |
 | `{type:'live-camera', state:'dropped', dropped}` | The model link is not keeping up with the camera (one per 10 dropped frames). |
 
-And reads, besides the envelopes every call mode reads: `{type:'live-frame', id, part, parts, data}` (§9).
+And reads, besides the envelopes every call mode reads: `{type:'live-frame', id, part, parts, data}` and `{type:'live-camera-off'}` (§9).
 
 `POST /v1/rtc/offer` with `mode: "live"` answers **501**
 `live_not_configured` when `PARLEY_LIVE_URL` is unset. An offer without

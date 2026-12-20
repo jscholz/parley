@@ -285,7 +285,7 @@
       </li>
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11v-1a8 8 0 0 1 16 0v1"/><rect x="2" y="11" width="5" height="8" rx="1.5"/><rect x="17" y="11" width="5" height="8" rx="1.5"/></svg>
-        <span><strong>Live call</strong> — tap the green waveform button (right of the composer) to start a hands-free call with the agent. The chevron beside it holds <em>Live call</em> (streaming vs. turn-based), <em>Live dictation</em> (streaming vs. batch) and <em>Speak replies</em>.</span>
+        <span><strong>Live call</strong> — tap the green waveform button (right of the composer) to start a hands-free call with the agent. The chevron beside it (or a long press on it) picks the call style — <em>Turn-based</em>, <em>Streaming</em> or, with a duplex voice server, <em>Duplex</em> (with an optional <em>Camera</em> for a video call) — and holds <em>Live dictation</em> (streaming vs. batch) and <em>Speak replies</em>.</span>
       </li>
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
@@ -1110,22 +1110,38 @@
             </button>
           </div>
           <!-- Call + dictation options: ONE small menu (spec C3). Opened by
-               this chevron, or a right-click on the call button. "Live
-               call" = WebRTC vs turn-based; "Live dictation" = streaming
-               vs batch; then Speak replies, barge sensitivity, VAD source. -->
+               this chevron, a right-click on the call button, or a long
+               press on it (touch). Top: the call STYLE, per device
+               (src/audio/realtime/callStyle.ts) — only the styles this box
+               can do are shown — and, for Duplex, the Camera switch (a
+               video call). Then Live dictation (streaming vs batch), Speak
+               replies, barge sensitivity, VAD source. -->
           <div class="call-mode-wrap">
             <button id="btn-call-mode" class="composer-chevron" type="button" aria-label="Call and dictation options" aria-haspopup="true" aria-expanded="false">
               <span data-glyph="chevronDown" data-glyph-size="16"></span>
             </button>
-            <div id="call-mode-menu" class="mic-mode-menu call-mode-menu" role="menu" aria-hidden="true" hidden>
-              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="realtime" data-speech-needs="live-stt" aria-checked="false">
-                <span class="mic-toggle-text"><span class="mic-toggle-label">Live call</span><span class="mic-toggle-sub" data-sub-for="realtime"></span></span>
+            <div id="call-mode-menu" class="mic-mode-menu call-mode-menu" role="menu" aria-label="Call options" aria-hidden="true" hidden>
+              <div class="call-menu-heading" id="call-style-heading">Call style</div>
+              <div class="call-style-group" role="group" aria-labelledby="call-style-heading">
+                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="turn-based" aria-checked="false">
+                  <span class="mic-toggle-text"><span class="mic-toggle-label">Turn-based</span><span class="mic-toggle-sub">Each turn is sent when you stop talking</span></span>
+                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
+                </button>
+                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="streaming" aria-checked="false">
+                  <span class="mic-toggle-text"><span class="mic-toggle-label">Streaming</span><span class="mic-toggle-sub">Live transcript; replies read aloud</span></span>
+                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
+                </button>
+                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="duplex" aria-checked="false" hidden>
+                  <span class="mic-toggle-text"><span class="mic-toggle-label">Duplex</span><span class="mic-toggle-sub">A voice model talks with you and asks your agent</span></span>
+                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
+                </button>
+              </div>
+              <button type="button" class="mic-toggle-row call-camera-row" role="menuitemcheckbox" data-call-camera aria-checked="false" hidden>
+                <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="videoCall" data-glyph-size="18"></span></span>
+                <span class="mic-toggle-text"><span class="mic-toggle-label">Camera</span><span class="mic-toggle-sub">One snapshot a second, not video</span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
               </button>
-              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="liveVoice" data-speech-needs="live-voice" aria-checked="false">
-                <span class="mic-toggle-text"><span class="mic-toggle-label">Live voice</span><span class="mic-toggle-sub" data-sub-for="liveVoice"></span></span>
-                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
-              </button>
+              <div class="call-menu-sep" role="separator"></div>
               <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="dictateRealtime" data-speech-needs="live-stt" aria-checked="false">
                 <span class="mic-toggle-text"><span class="mic-toggle-label">Live dictation</span><span class="mic-toggle-sub" data-sub-for="dictateRealtime"></span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
@@ -1167,7 +1183,9 @@
                every existing handler keeps its element. -->
           <div class="composer-primary">
             <button id="btn-call" class="call-btn" type="button" aria-label="Start a live call" title="Start a live call">
-              <span data-glyph="liveCall" data-glyph-size="22"></span>
+              <span data-glyph="liveCall" data-glyph-icon="audio-call" data-glyph-size="22"></span>
+              <!-- A video call (Duplex + Camera on; callStyle.ts isVideoCall). -->
+              <span data-glyph="videoCall" data-glyph-icon="video-call" data-glyph-size="22"></span>
             </button>
             <button id="composer-send" class="send-btn" type="button" title="Send · ⏎" aria-label="Send" disabled>
               <span data-glyph="send" data-glyph-icon="send" data-glyph-size="20"></span>

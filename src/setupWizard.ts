@@ -42,10 +42,10 @@ import { getPermission } from './notifications/permission.ts';
 import { getActiveSubscription, isPushSupported, subscribe as pushSubscribe } from './notifications/subscription.ts';
 import {
   collectValues, countdown, flowSettled, groupOptions, isIos, memoryGroups, memoryJobActive, memoryJobFraction, memoryJobLine,
-  memorySpecLine, memorySummary, notificationState, requiredFields, slotSummary,
+  liveTestView, memorySpecLine, memorySummary, notificationState, requiredFields, slotSummary,
   speechConnected, speechGroups, speechSummary, statusNeedsSetup,
 } from './setupModel.ts';
-import type { MemoryConfirm, MemoryStatus, NotificationState, OptionGroup, SetupFlow, SetupOption, SetupPreset, SetupStatus, SlotState } from './setupModel.ts';
+import type { LiveTestResult, MemoryConfirm, MemoryStatus, NotificationState, OptionGroup, SetupFlow, SetupOption, SetupPreset, SetupStatus, SlotState } from './setupModel.ts';
 import * as backups from './backupSettings.ts';
 
 const POLL_MS = 1500;
@@ -583,6 +583,8 @@ function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBac
   const form = el('form', 'setup-form');
   form.noValidate = true;
   const inputs = new Map<string, HTMLInputElement | HTMLSelectElement>();
+  /** Each field's text input, kept while a preset swaps in a picker. */
+  const textInputs = new Map<string, HTMLInputElement>();
   const choices = option.model_choices || [];
   const hasModelField = option.fields.some((f) => f.name === 'model');
   const listId = `setup-models-${option.id}`;
@@ -613,8 +615,30 @@ function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBac
     }
     wrap.appendChild(inp);
     inputs.set(f.name, inp);
+    textInputs.set(f.name, inp);
     form.appendChild(wrap);
   }
+
+  /** A preset's choices for a field turn its text box into a picker (a
+   *  server with a fixed set of voices); another preset turns it back. */
+  const useChoices = (name: string, choices: Array<{ id: string; label: string }> | undefined, value: string): void => {
+    const text = textInputs.get(name);
+    if (!text) return;
+    const cur = inputs.get(name)!;
+    if (choices && choices.length) {
+      const sel = el('select', 'setup-input');
+      sel.name = name;
+      sel.dataset.choicesFor = name;
+      for (const c of choices) { const o = el('option', '', c.label); o.value = c.id; sel.appendChild(o); }
+      sel.value = choices.some((c) => c.id === value) ? value : choices[0].id;
+      cur.replaceWith(sel);
+      inputs.set(name, sel);
+    } else if (cur !== text) {
+      cur.replaceWith(text);
+      inputs.set(name, text);
+      text.value = value;
+    }
+  };
 
   // Presets: ready-made values (a hosted server's address and model). The
   // one in use can make an optional field required (its key).
@@ -629,6 +653,13 @@ function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBac
           const inp = inputs.get(name);
           if (inp) inp.value = value;
         }
+        // Placeholders and pickers belong to the preset that set them.
+        for (const f of option.fields) {
+          const text = textInputs.get(f.name)!;
+          text.placeholder = p.placeholders?.[f.name] ?? f.placeholder ?? '';
+          useChoices(f.name, p.choices?.[f.name], p.values?.[f.name] ?? inputs.get(f.name)!.value);
+        }
+        clearTest();
         bar.querySelectorAll('.setup-preset').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
         const need = (p.requires || []).map((n) => inputs.get(n)).find((i) => i && !i.value);
         (need || inputs.values().next().value)?.focus({ preventScroll: true });
@@ -745,10 +776,63 @@ function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBac
     setStatus(out, 'error', flow.error || 'Could not connect.');
   };
 
+  // Test connection (the live voice slot): the AUDIO BRIDGE tries the
+  // server — it is what has to reach it in a call — and says where things
+  // stand. Nothing is saved.
+  let testBtn: HTMLButtonElement | null = null;
+  const testOut = el('div', 'setup-live-test');
+  testOut.hidden = true;
+  testOut.setAttribute('aria-live', 'polite');
+  const clearTest = (): void => { testOut.hidden = true; testOut.innerHTML = ''; delete testOut.dataset.state; };
+  if (option.testable) {
+    form.insertBefore(testOut, out);
+    testBtn = button('setup-btn', 'Test connection', async () => {
+      const raw: Record<string, string> = {};
+      inputs.forEach((i, k) => { raw[k] = i.value; });
+      const { values } = collectValues(option, raw);
+      testBtn!.disabled = true;
+      clearTest();
+      setStatus(out, 'busy', 'The audio service is trying the server…');
+      try {
+        const r = await post('/speech/test', { slot: group?.id || 'live', option_id: option.id, values });
+        setStatus(out, 'idle', '');
+        showTest(testOut, r as LiveTestResult);
+      } catch (e: any) {
+        setStatus(out, 'error', e?.message || 'Could not run the test.');
+      }
+      testBtn!.disabled = false;
+    });
+    testBtn.dataset.role = 'test-connection';
+  }
+
   const back = canGoBack ? null : skipButton(slot);
-  form.appendChild(footer(back, findModels, submit));
+  form.appendChild(footer(back, findModels, testBtn, submit));
   c.appendChild(form);
   (inputs.values().next().value as HTMLInputElement | undefined)?.focus({ preventScroll: true });
+}
+
+/** The compact Test connection result (setupModel.ts liveTestView). */
+function showTest(box: HTMLElement, r: LiveTestResult): void {
+  const v = liveTestView(r);
+  box.innerHTML = '';
+  box.hidden = false;
+  box.dataset.state = r.state;
+  box.dataset.tone = v.tone;
+  if (v.tone === 'error') box.setAttribute('role', 'alert'); else box.removeAttribute('role');
+  const head = el('div', 'setup-live-test-head');
+  head.appendChild(el('span', 'setup-live-test-dot'));
+  head.appendChild(el('span', 'setup-live-test-headline', v.headline));
+  if (r.server) head.appendChild(el('span', 'setup-live-test-server', r.server.replace(/^wss?:\/\//, '')));
+  box.appendChild(head);
+  const list = el('ul', 'setup-live-test-lines');
+  for (const line of v.lines) {
+    const li = el('li', 'setup-live-test-line');
+    li.dataset.ok = line.ok === true ? 'yes' : line.ok === false ? 'no' : 'info';
+    li.appendChild(el('span', 'setup-live-test-mark', line.ok === true ? '✓' : line.ok === false ? '✕' : '·'));
+    li.appendChild(el('span', '', line.text));
+    list.appendChild(li);
+  }
+  box.appendChild(list);
 }
 
 function setStatus(out: HTMLElement, tone: 'idle' | 'busy' | 'ok' | 'error', text: string): void {

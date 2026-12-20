@@ -60,6 +60,9 @@ export function refreshMeetingsIndex(): Promise<void> {
       const next = new Map<string, MeetingRef[]>();
       for (const c of (data?.captures ?? [])) {
         if (!c?.linked_chat) continue;
+        // A live call is not a meeting (the server leaves them out of this
+        // list; an older server did not): no badge, no Transcript button.
+        if (c.kind === 'live-call') continue;
         const list = next.get(c.linked_chat) ?? [];
         list.push({ id: c.id, title: c.title, status: c.status, started_at: c.started_at, ended_at: c.ended_at ?? null, duration_ms: c.duration_ms });
         next.set(c.linked_chat, list);

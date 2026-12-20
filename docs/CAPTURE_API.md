@@ -150,6 +150,13 @@ once the capture finishes (use retro-diarize below instead).
 ### `GET /api/parley/captures` / `GET /api/parley/captures/{id}`
 List summaries / full manifest.
 
+The list is what users see as their meetings (web Meetings index,
+Recently Deleted, the iPhone app's Meetings screen), so by default it
+holds **meetings only**: live calls (`kind: live-call`) are recordings on
+the side, not records the user manages. `?kind=live-call` lists calls
+only, `?kind=all` both; any other value is the default. `?include=discarded`
+works with either. `GET /captures/{id}` answers for any kind.
+
 ### `GET /api/parley/captures/{id}/audio`
 The whole meeting as one mono m4a (lazily stitched, cached, HTTP Range
 supported — scrubbing works). Available once the capture is terminal.

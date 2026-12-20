@@ -124,7 +124,10 @@ import * as webrtcDictation from './audio/realtime/dictation.ts';
 import * as webrtcDictate from './audio/realtime/dictate.ts';
 import * as browserDictate from './audio/streaming/browserDictate.ts';
 import * as webrtcSuppress from './audio/realtime/suppress.ts';
-import * as liveVoice from './audio/realtime/liveVoice.ts';
+import * as callStyle from './audio/realtime/callStyle.ts';
+import * as liveCamera from './audio/realtime/liveCamera.ts';
+import * as liveCallPanel from './audio/realtime/liveCallPanel.ts';
+import * as speechCaps from './speechCapabilities.ts';
 import * as bgTrace from './bgTrace.ts';
 import * as transcriptStore from './transcript/store.ts';
 import { bindTranscriptPipeline } from './transcript/index.ts';
@@ -2671,13 +2674,13 @@ async function boot() {
       if (ev.state === 'reconnecting') status.setStatus('Live voice reconnecting…', 'live');
       else if (ev.state === 'failed') status.setStatus(`Live voice unavailable: ${ev.detail || 'server not reachable'}`, 'err');
       else if (ev.state === 'error') status.setStatus(`Live voice: ${ev.detail || 'error'}`, 'err');
-      else if (ev.state === 'ready') status.setStatus('On call · live voice', 'ok');
+      else if (ev.state === 'ready') status.setStatus('On call · duplex (live voice)', 'ok');
       return;
     }
     if (ev.type === 'live-delegation') {
       if (ev.state === 'started') status.setStatus('Asking your agent…', 'live');
       else if (ev.state === 'failed') status.setStatus(`Your agent did not answer: ${ev.detail || 'unknown reason'}`, 'err');
-      else status.setStatus('On call · live voice', 'ok');
+      else status.setStatus('On call · duplex (live voice)', 'ok');
       return;
     }
     if (ev.type === 'live-transcript') {
@@ -4405,10 +4408,10 @@ async function boot() {
     // the user gets text replies + can use the per-bubble play button
     // (which honors ttsEngine='local'). Set 2026-05-03 v0.401.
     //
-    // Live voice (docs/LIVE_VOICE.md) takes the call instead when the
-    // user turned it on and the server has a live provider configured.
-    // The rule is liveVoice.ts chooseCallMode, shared with toggleCall.
-    const mode = await liveVoice.resolveCallMode(settings.get() as any);
+    // The call style picked on this device (callStyle.ts) decides the
+    // mode: duplex → live (docs/LIVE_VOICE.md), streaming → talk/stream.
+    const st = settings.get() as any;
+    const mode = callStyle.callModeFor(await callStyle.resolveStyle(st), st) ?? callStyle.callModeFor('streaming', st)!;
     try {
       await webrtcControls.openCall(mode);
     } catch (e: any) {
@@ -4601,12 +4604,12 @@ async function boot() {
   // Optional `cursor`: the caret the gesture site would have captured.
   (window as any).__micDispatch = (gesture: 'tap' | 'hold', cursor?: number | null) => startMicMode(gesture, cursor ?? null);
 
-  /** Call-button dispatch. Realtime ON → WebRTC duplex (talk if
-   *  speak-replies is on, else stream). Realtime OFF (the default) →
-   *  turn-based Listen: full local audio buffer, sent to the server
-   *  only when the user finishes speaking. Optimized for fidelity over
-   *  latency; ideal when reply latency is dominated by the LLM
-   *  round-trip. */
+  /** Call-button dispatch, by this device's call style (callStyle.ts):
+   *  turn-based → Listen (full local audio buffer, sent when the user
+   *  finishes speaking); streaming → a WebRTC call (talk if speak-replies
+   *  is on, else stream); duplex → a WebRTC live call held by the speech
+   *  model. A box with only a duplex server starts duplex: nothing here
+   *  needs streaming speech-to-text to open a WebRTC call. */
   // Re-entrancy guard: rapid btn-call taps during the cold-start audio-
   // session prime (~1.5s) used to spawn parallel startListen chains, each
   // creating its own MediaStream — only the last was tracked. Field
@@ -4622,12 +4625,10 @@ async function boot() {
     if (callOpening) return;
     callOpening = true;
     try {
-      const s = settings.get();
-      if ((s as any).realtime) {
-        await startCallStream();
-      } else {
-        await startListen();
-      }
+      const style = await callStyle.resolveStyle(settings.get() as any);
+      log('[call] style', style);
+      if (style === 'turn-based') await startListen();
+      else await startCallStream();
     } finally {
       callOpening = false;
     }
@@ -5081,8 +5082,54 @@ async function boot() {
   // (no "tap and hold to keep recording" ambiguity, no discard zone).
   // pointerdown is good enough; we don't need the gesture state machine.
   const btnCall = document.getElementById('btn-call') as HTMLButtonElement | null;
+  // Touch: a long press opens the call options (Meet's pattern) instead of
+  // starting a call, so on touch the call starts on RELEASE of a short
+  // press. Mouse, pen-less keyboards and synthetic taps keep starting on
+  // pointerdown as before (right-click opens the options there).
+  const LONG_PRESS_MS = 450;
+  let pressTimer: ReturnType<typeof setTimeout> | null = null;
+  let pressId: number | null = null;
+  const clearPress = () => { if (pressTimer) clearTimeout(pressTimer); pressTimer = null; pressId = null; };
+  let swallowClickUntil = 0;
+  // Registered before the menu's own outside-click handler (capture, on
+  // document, in registration order), so it can stop that one click.
+  document.addEventListener('click', (e) => {
+    if (!swallowClickUntil || !btnCall || !btnCall.contains(e.target as Node)) return;
+    const live = Date.now() < swallowClickUntil;
+    swallowClickUntil = 0;
+    if (live) { e.stopImmediatePropagation(); e.preventDefault(); }
+  }, true);
   if (btnCall) {
     btnCall.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch' && !webrtcControls.isOpen() && !listenActive) {
+        e.preventDefault();
+        clearPress();
+        pressId = e.pointerId;
+        pressTimer = setTimeout(() => {
+          pressTimer = null;
+          log('[call] long press — call options');
+          // The click that follows the release must not close the menu
+          // (the menu's outside-click handler would see a click on the
+          // call button).
+          swallowClickUntil = Date.now() + 1500;
+          document.getElementById('btn-call-mode')?.click();
+        }, LONG_PRESS_MS);
+        return;
+      }
+      callTap(e);
+    });
+    btnCall.addEventListener('pointerup', (e) => {
+      if (pressId !== e.pointerId) return;
+      const short = pressTimer !== null;
+      clearPress();
+      if (short) callTap(e);
+    });
+    btnCall.addEventListener('pointercancel', clearPress);
+    btnCall.addEventListener('pointerleave', (e) => { if (pressId === e.pointerId && pressTimer) clearPress(); });
+  }
+  function callTap(e: Event): void {
+    if (!btnCall) return;
+    {
       e.preventDefault();
       // If a mic-mode (memo / dictate) is currently active, tear it
       // down before opening the call so we don't have two voice paths
@@ -5103,7 +5150,9 @@ async function boot() {
       }
       log('[call] pointerdown — startCallMode');
       void startCallMode();
-    });
+    }
+  }
+  if (btnCall) {
     // Keyboard activation (Enter/Space).
     btnCall.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -5145,7 +5194,10 @@ async function boot() {
     document.body.classList.toggle('call-pill-shown', active);
     if (!active) return;
     const title = document.getElementById('call-pill-title');
-    const text = listenActive ? 'Live call · turn-based' : 'Live call · streaming';
+    const mode = webrtcControls.currentMode();
+    const text = listenActive ? 'Live call · turn-based'
+      : mode === 'live' ? (liveCamera.isOn() ? 'Video call · duplex' : 'Live call · duplex')
+      : 'Live call · streaming';
     if (title && title.textContent !== text) title.textContent = text;
     for (const c of ['reconnecting', 'link-degraded']) callPill.classList.toggle(c, !!btnCall?.classList.contains(c));
   }
@@ -5194,7 +5246,11 @@ async function boot() {
   // menu for both voice paths (spec C3, 2026-12-16).
   const micModeWrap = document.querySelector('.mic-mode-wrap') as HTMLElement | null;
 
-  type CallToggleKey = 'realtime' | 'tts' | 'dictateRealtime' | 'liveVoice';
+  // The call STYLE (turn-based / streaming / duplex) is not a toggle: it is
+  // the radio group at the top of the menu, per device (callStyle.ts).
+  // Only these two switches remain; the old "Live call" (realtime) and
+  // "Live voice" (liveVoice) switches became the style picker.
+  type CallToggleKey = 'tts' | 'dictateRealtime';
 
   // Hover-capable, fine-pointer devices (desktop, laptop, iPad+trackpad)
   // get .title tooltips on hover; touch-only devices (iPhone, iPad bare)
@@ -5211,10 +5267,6 @@ async function boot() {
   }
 
   function tooltipForCallToggle(key: CallToggleKey): string {
-    if (key === 'realtime')
-      return 'Live call: ON = streaming WebRTC audio (low latency, lossy on flaky networks). OFF (default) = turn-based: each utterance is recorded in full and sent when you stop.';
-    if (key === 'liveVoice')
-      return 'Live voice: ON = a speech-to-speech model holds the call and asks your agent when there is real work to do. Needs a live voice server configured; without one, calls stay as they are. OFF (default) = your agent answers every turn.';
     if (key === 'dictateRealtime')
       return 'Live dictation: ON (default) = live transcript into the composer as you speak. OFF = record the whole utterance, transcribe once on stop, drop the clean text in the composer without auto-send (better long-form punctuation).';
     return 'Speak replies — TTS audio output during a call (talk mode vs. stream mode)';
@@ -5223,9 +5275,7 @@ async function boot() {
   /** The one-line state under "Live call" / "Live dictation", so each
    *  row says which of its two modes is on without a tooltip. */
   function subForCallToggle(key: CallToggleKey, on: boolean): string {
-    if (key === 'realtime') return on ? 'Streaming (WebRTC)' : 'Turn-based';
     if (key === 'dictateRealtime') return on ? 'Streaming into the composer' : 'Batch — transcribed on stop';
-    if (key === 'liveVoice') return on ? 'Speech-to-speech model' : 'Off';
     return '';
   }
 
@@ -5243,6 +5293,65 @@ async function boot() {
     });
   }
 
+  /** The call-style radio rows, the Camera row and the call button's icon
+   *  (callStyle.ts decides; this paints). Rows for styles this box cannot
+   *  do are hidden, the effective one is checked. */
+  function applyCallStyleUi(s: any): void {
+    const e = speechCaps.get();
+    const available = callStyle.availableStyles(e, s);
+    const style = callStyle.effectiveStyle(e, s);
+    const camOn = liveCamera.wantsCamera();
+    const video = callStyle.isVideoCall(style, camOn);
+    callModeMenu?.querySelectorAll<HTMLButtonElement>('[data-call-style]').forEach((b) => {
+      const st = b.dataset.callStyle as callStyle.CallStyle;
+      b.hidden = !available.includes(st);
+      b.setAttribute('aria-checked', st === style ? 'true' : 'false');
+      b.classList.toggle('on', st === style);
+    });
+    // One style offered: nothing to pick, the group says what calls are.
+    callModeMenu?.classList.toggle('single-style', available.length <= 1);
+    const cam = callModeMenu?.querySelector<HTMLButtonElement>('[data-call-camera]');
+    if (cam) {
+      cam.hidden = style !== 'duplex';
+      cam.setAttribute('aria-checked', camOn ? 'true' : 'false');
+      cam.classList.toggle('on', camOn);
+    }
+    if (callModeWrap) {
+      callModeWrap.dataset.style = style;
+      // Older CSS/tests read data-mode: realtime for any WebRTC call style.
+      callModeWrap.dataset.mode = style === 'turn-based' ? 'turn-based' : 'realtime';
+    }
+    const btn = document.getElementById('btn-call');
+    if (btn) {
+      btn.classList.toggle('video', video);
+      btn.dataset.callStyle = style;
+    }
+  }
+
+  /** The user picked a call style (this device only). Takes effect on the
+   *  next call; a turn-based Listen armed now is disarmed when the pick is
+   *  another style (the intent "call this other way" outweighs it). */
+  function pickCallStyle(style: callStyle.CallStyle): void {
+    callStyle.rememberStyle(style);
+    applyMicModeUi();
+    window.dispatchEvent(new CustomEvent('parley:call-style-changed'));
+    const open = webrtcControls.isOpen() || listenActive;
+    status.setStatus(`Call style: ${callStyle.STYLE_TEXT[style].label}${open ? ' (from the next call)' : ''}`, null);
+    if (style !== 'turn-based' && listenActive) stopListen();
+  }
+
+  /** The Camera switch: this device's choice (liveCamera.ts). In a duplex
+   *  call it turns the camera on or off right away. */
+  function flipCallCamera(): void {
+    if (webrtcControls.isOpen() && webrtcControls.currentMode() === 'live') {
+      void liveCallPanel.toggleCamera().then(() => applyMicModeUi());
+    } else {
+      liveCamera.rememberCamera(!liveCamera.wantsCamera());
+      applyMicModeUi();
+    }
+    status.setStatus(`Camera: ${liveCamera.wantsCamera() ? 'on (video call)' : 'off'}`, null);
+  }
+
   function applyMicModeUi(): void {
     const s = settings.get() as any;
     // Realtime + streamingEngine are conceptually one knob from the
@@ -5254,11 +5363,7 @@ async function boot() {
     // still keep streamingEngine=server AND turn-based mode (real
     // bridge, full-fidelity recording) by leaving Realtime OFF.
     applyMenuRows(callModeMenu, s);
-    // Know before the first tap whether a live call is possible.
-    liveVoice.prefetch(s);
-    if (callModeWrap) {
-      callModeWrap.dataset.mode = s.realtime ? 'realtime' : 'turn-based';
-    }
+    applyCallStyleUi(s);
     if (micModeWrap) {
       micModeWrap.dataset.mode = s.dictateRealtime ? 'dictate' : 'memo';
     }
@@ -5268,13 +5373,10 @@ async function boot() {
     // surfaces here on next applyMicModeUi() trigger.
     const btnCallEl = document.getElementById('btn-call');
     if (btnCallEl) {
-      const what = s.realtime
-        ? (s.tts ? 'streaming, replies spoken' : 'streaming, replies as text')
-        : 'turn-based';
+      const style = callStyle.effectiveStyle(speechCaps.get(), s);
+      const label = callStyle.callButtonLabel(style, callStyle.isVideoCall(style, liveCamera.wantsCamera()));
       const callHk = formatHotkey(s.hotkeyToggleCall || '');
-      setTooltip(btnCallEl, callHk
-        ? `Start a live call (${what})  ·  ${callHk}`
-        : `Start a live call (${what})`);
+      setTooltip(btnCallEl, callHk ? `${label}  ·  ${callHk}` : label);
     }
     // btn-mic tooltip is static in index.html ("Tap = dictate, hold =
     // memo  ·  ⌘⇧D"). Override here so user-rebound hotkeys surface
@@ -5354,6 +5456,8 @@ async function boot() {
   // Engine flip (set-streaming-engine select in the Settings panel)
   // → re-render mic/call UI so btn-call hide/show keeps up live.
   window.addEventListener('parley:engine-changed', () => applyMicModeUi());
+  // What this box can do decides which call styles are offered.
+  window.addEventListener(speechCaps.CHANGED_EVENT, () => applyMicModeUi());
 
   // ── Barge slider (call-mode menu) ──────────────────────────────────
   // Single slider 0..100 that folds the bargeIn boolean into its
@@ -5397,8 +5501,10 @@ async function boot() {
     function applyBargeRowVisibility(): void {
       if (!row) return;
       const s = settings.get() as any;
-      const mode = s.realtime ? 'realtime' : 'turnbased';
-      const { available } = headphones.isBargeAvailable(mode);
+      const style = callStyle.effectiveStyle(speechCaps.get(), s);
+      // Duplex: the speech model's server owns interruption.
+      if (style === 'duplex') { row.hidden = true; return; }
+      const { available } = headphones.isBargeAvailable(style === 'streaming' ? 'realtime' : 'turnbased');
       row.hidden = !available;
     }
     headphones.onChange(() => applyBargeRowVisibility());
@@ -5406,6 +5512,8 @@ async function boot() {
       readSettingsToSlider();
       applyBargeRowVisibility();
     });
+    window.addEventListener('parley:call-style-changed', applyBargeRowVisibility);
+    window.addEventListener(speechCaps.CHANGED_EVENT, applyBargeRowVisibility);
     applyBargeRowVisibility();
   }
 
@@ -5469,28 +5577,10 @@ async function boot() {
     const cur = !!(settings.get() as any)[key];
     const next = !cur;
     settings.set(key, next);
-    // Flipping Realtime ON requires the WebRTC bridge — coerce
-    // streamingEngine away from 'local' so the toggle is meaningful
-    // immediately. One-way coupling: turning Realtime OFF leaves the
-    // engine alone (user may still want server-engine turn-based,
-    // which is a valid combination).
-    if (key === 'realtime' && next) {
-      const engine = (settings.get() as any).streamingEngine;
-      if (engine === 'local') settings.set('streamingEngine', 'server');
-    }
     applyMicModeUi();
-    const label = key === 'realtime' ? 'Live call (streaming)'
-      : key === 'liveVoice' ? 'Live voice'
-      : key === 'dictateRealtime' ? 'Live dictation (streaming)'
-      : 'Speak replies';
+    const label = key === 'dictateRealtime' ? 'Live dictation (streaming)' : 'Speak replies';
     const live = !!(settings.get() as any)[key];
     status.setStatus(`${label}: ${live ? 'on' : 'off'}`, null);
-    // Flipping `realtime` ON while a turn-based Listen session is
-    // armed should disarm — the user's intent ("switch to realtime")
-    // outweighs leaving the local recorder running.
-    if (key === 'realtime' && next && listenActive) {
-      stopListen();
-    }
     // Toggling speak-replies OFF stops any in-flight text-mode TTS so
     // the user gets immediate silence (otherwise an active mp3 keeps
     // playing through to its end).
@@ -5560,6 +5650,18 @@ async function boot() {
     }, true);
   }
   wireMenu(btnCallMode, callModeMenu, callModeWrap);
+  callModeMenu?.querySelectorAll<HTMLButtonElement>('[data-call-style]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      pickCallStyle(b.dataset.callStyle as callStyle.CallStyle);
+    });
+  });
+  callModeMenu?.querySelector<HTMLButtonElement>('[data-call-camera]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    flipCallCamera();
+  });
+  // The camera turned on/off from inside a call (panel, self-view).
+  window.addEventListener('parley:call-camera-changed', () => applyMicModeUi());
   // The options menu also opens from a right-click on the call button
   // (spec C3). A long-press can't: the call starts on pointerdown.
   btnCall?.addEventListener('contextmenu', (e) => {

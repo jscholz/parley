@@ -21,7 +21,7 @@ import * as suppress from './suppress.ts';
 import * as realtimeBarge from './realtimeBarge.ts';
 import * as turnGuard from './turnGuard.ts';
 import * as linkQuality from './linkQuality.ts';
-import * as liveVoice from './liveVoice.ts';
+import * as callStyle from './callStyle.ts';
 import * as liveCallPanel from './liveCallPanel.ts';
 import * as settings from '../../settings.ts';
 import * as backend from '../../backend.ts';
@@ -140,6 +140,8 @@ function paintLinkDegraded(on: boolean): void {
 
 export function init(o: ControlsOpts) {
   opts = o;
+  // The self-view's End button hangs up like every other end of a call.
+  liveCallPanel.setEndCall(() => { void closeIfOpen('self-view-end'); });
 
   // Uplink health → amber indicator + the edge chimes. Registered as a
   // tap for the same reason the playback heartbeat below is: the
@@ -377,7 +379,7 @@ export function init(o: ControlsOpts) {
       // 'stream' = the call carries your voice only: replies come back as
       // text because spoken replies are off (or set to this device's voice).
       mode === 'talk' ? 'On call'
-        : mode === 'live' ? 'On call · live voice'
+        : mode === 'live' ? 'On call · duplex (live voice)'
         : 'On call · replies as text (spoken replies are off — Settings › Voice)', 'ok');
     else if (state === 'reconnecting') opts.onStatus('Reconnecting…', 'live');
     else if (state === 'closing') opts.onStatus('Closing…');
@@ -400,12 +402,10 @@ export async function toggleCall(): Promise<void> {
     await conn.close('user-hangup', { source: 'toggle-call' });
     return;
   }
-  // Talk mode requires bridge TTS over the peer track; with
-  // ttsEngine='local' the bridge isn't the audio source so force
-  // stream mode. Live voice, when on and configured, takes the call
-  // instead. One rule for this path and main.ts startCallStream:
-  // liveVoice.ts chooseCallMode.
-  const mode: conn.CallMode = await liveVoice.resolveCallMode(settings.get() as any);
+  // The call style picked on this device (callStyle.ts) decides the mode;
+  // turn-based has no WebRTC call, so this path opens it as streaming.
+  const s = settings.get() as any;
+  const mode: conn.CallMode = callStyle.callModeFor(await callStyle.resolveStyle(s), s) ?? callStyle.callModeFor('streaming', s)!;
   log('[webrtc-controls] toggleCall open mode=', mode);
   try {
     await conn.open(mode, resolveCallSession());

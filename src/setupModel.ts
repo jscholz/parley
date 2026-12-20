@@ -37,6 +37,8 @@ export interface SetupOption {
   key_saved?: boolean;
   /** Ready-made values for a form (e.g. a hosted server's address). */
   presets?: SetupPreset[];
+  /** The live voice slot: a "Test connection" button applies (the audio bridge tries the server). */
+  testable?: boolean;
   /** Memory: the server's recommendation for this machine (a GPU it can use → the GPU option). */
   recommended?: boolean;
   /** Memory: the dimensions this option stores. */
@@ -85,6 +87,58 @@ export interface SetupPreset {
   /** Field names that become required with this preset. */
   requires?: string[];
   help_url?: string;
+  /** Field → placeholder while this preset is chosen (an address only the user knows). */
+  placeholders?: Record<string, string>;
+  /** Field → the values to pick from while this preset is chosen ('' = the server's default). */
+  choices?: Record<string, Array<{ id: string; label: string }>>;
+}
+
+/** What the audio bridge found when it tried a live voice server
+ *  (POST /api/parley/setup/speech/test; audio-bridge/live_test.py). */
+export interface LiveTestResult {
+  state: 'reachable' | 'busy' | 'refused' | 'unreachable' | 'not_configured';
+  detail?: string;
+  server?: string;
+  checks?: { reachable: boolean | null; session: boolean | null; audio: { ok: boolean; ms: number | null; event: string | null } | null };
+  health?: { ready: boolean; busy: boolean; conversations?: number; max_conversations?: number } | null;
+}
+
+export interface LiveTestView {
+  tone: 'ok' | 'warn' | 'error' | 'info';
+  headline: string;
+  lines: Array<{ ok: boolean | null; text: string }>;
+}
+
+/** The compact result a Test connection shows: one word for where things
+ *  stand (Reachable / Busy / Unreachable / Key refused), then a line per
+ *  check. Pure. */
+export function liveTestView(r: LiveTestResult): LiveTestView {
+  const lines: LiveTestView['lines'] = [];
+  const c = r.checks;
+  const h = r.health;
+  const capacity = h && Number.isInteger(h.max_conversations)
+    ? `${h.conversations ?? 0} of ${h.max_conversations} call${h.max_conversations === 1 ? '' : 's'} in use`
+    : '';
+  if (r.state === 'not_configured') return { tone: 'info', headline: 'Nothing to test yet', lines: [{ ok: null, text: 'Enter the server URL first.' }] };
+  if (r.state === 'busy') {
+    lines.push({ ok: true, text: 'The server answers' });
+    if (capacity) lines.push({ ok: false, text: capacity });
+    if (h && h.ready === false) lines.push({ ok: false, text: 'Still starting' });
+    return { tone: 'warn', headline: 'Busy', lines: lines.concat(r.detail ? [{ ok: null, text: r.detail }] : []) };
+  }
+  if (r.state === 'refused') return { tone: 'error', headline: 'Key refused', lines: [{ ok: true, text: 'The server answers' }, { ok: false, text: r.detail || 'It did not accept the key.' }] };
+  if (r.state === 'unreachable') {
+    if (c?.reachable) lines.push({ ok: true, text: 'The server answers' });
+    if (c?.session === false) lines.push({ ok: false, text: 'The session did not start' });
+    lines.push({ ok: false, text: r.detail || 'The audio service could not reach it.' });
+    return { tone: 'error', headline: 'Unreachable', lines };
+  }
+  lines.push({ ok: true, text: 'Reachable from the audio service' });
+  lines.push({ ok: c?.session === true, text: c?.session === true ? 'Session started' : 'The session did not start' });
+  if (c?.audio?.ok) lines.push({ ok: true, text: `Audio round trip ${((c.audio.ms ?? 0) / 1000).toFixed(1)} s` });
+  else lines.push({ ok: null, text: 'No reaction to the test sound (a model may wait for real words)' });
+  if (capacity) lines.push({ ok: null, text: capacity });
+  return { tone: 'ok', headline: 'Reachable', lines };
 }
 
 /** One kind of speech service (speech to text, text to speech, live voice)

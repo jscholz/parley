@@ -77,3 +77,36 @@ describe('frameIndexAt (doc reader scrubber)', () => {
     assert.equal(frameIndexAt([], 5), -1);
   });
 });
+
+import { facingOf, mirroredFor, nextCameraId, isSending, SENDING_WINDOW_MS, CAMERA_OFF_MESSAGE } from './liveCamera.ts';
+import { SNAPSHOT_NOTE } from './liveCallPanel.ts';
+
+describe('camera switch, mirroring and the sending cue', () => {
+  it('mirrors a camera facing the user, not one facing away', () => {
+    assert.equal(facingOf({ facingMode: 'user' }), 'user');
+    assert.equal(facingOf({ facingMode: 'environment' }), 'environment');
+    assert.equal(facingOf({}, 'FaceTime HD Camera'), 'user', 'a desktop webcam says nothing: it faces the user');
+    assert.equal(facingOf({}, 'Back Camera'), 'environment');
+    assert.equal(facingOf(null, 'camera2 1, facing back'), 'environment');
+    assert.equal(mirroredFor('user'), true);
+    assert.equal(mirroredFor('environment'), false);
+  });
+  it('switches to the next camera, wrapping; none when there is only one', () => {
+    assert.equal(nextCameraId(['front', 'back'], 'front'), 'back');
+    assert.equal(nextCameraId(['front', 'back'], 'back'), 'front');
+    assert.equal(nextCameraId(['a', 'b', 'c'], 'c'), 'a');
+    assert.equal(nextCameraId(['a', 'b'], null), 'a');
+    assert.equal(nextCameraId(['a', 'b'], 'gone'), 'a');
+    assert.equal(nextCameraId(['only'], 'only'), null);
+    assert.equal(nextCameraId(['', ''], null), null, 'ids hidden before permission are no cameras');
+  });
+  it('says "sending" only while frames are going out', () => {
+    assert.equal(isSending(0, 5000), false);
+    assert.equal(isSending(1000, 1000 + SENDING_WINDOW_MS), true);
+    assert.equal(isSending(1000, 1001 + SENDING_WINDOW_MS), false);
+  });
+  it('tells the bridge to forget frames when the camera goes off', () => {
+    assert.deepEqual({ ...CAMERA_OFF_MESSAGE }, { type: 'live-camera-off' });
+    assert.match(SNAPSHOT_NOTE, /one snapshot a second.*not video/);
+  });
+});
