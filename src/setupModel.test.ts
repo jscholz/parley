@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { aboutDuration, collectValues, countdown, flowSettled, groupOptions, isIos, memoryGroups, memoryJobActive, memoryJobFraction, memoryJobLine, memorySpecLine, memorySummary, notificationState, requiredFields, slotSummary, speechConnected, speechGroups, speechSummary, statusNeedsSetup } from './setupModel.ts';
+import { aboutDuration, collectValues, countdown, flowSettled, groupOptions, isIos, memoryGroups, memoryJobActive, memoryJobFraction, memoryJobLine, memorySpecLine, memorySummary, notificationState, requiredFields, slotSummary, speechConnected, speechGroups, speechSummary, statusNeedsSetup, backupScheduleText } from './setupModel.ts';
 import type { MemoryJob, MemoryStatus, NotificationEnv, SetupOption, SpeechStatus } from './setupModel.ts';
 
 const opt = (id: string, group: string, extra: Partial<SetupOption> = {}): SetupOption =>
@@ -205,4 +205,12 @@ test('live voice Test connection: one word for where things stand, a line per ch
   const key = liveTestView({ state: 'refused', detail: 'The server refused the key (HTTP 401).' });
   assert.deepEqual([key.tone, key.headline], ['error', 'Key refused']);
   assert.equal(liveTestView({ state: 'not_configured' }).headline, 'Nothing to test yet');
+});
+
+test('backups: the schedule line says OFF when the box has backups turned off (review finding 15)', () => {
+  assert.equal(backupScheduleText(true, '03:30'), 'Every night at 03:30');
+  assert.equal(backupScheduleText(true, null), 'Every night');
+  const off = backupScheduleText(false, '03:30');
+  assert.match(off, /OFF/);
+  assert.doesNotMatch(off, /every night/i);
 });

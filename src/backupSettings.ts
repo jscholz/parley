@@ -18,6 +18,7 @@
 import { apiUrl } from './apiBase.ts';
 import { confirmDialog } from './confirmDialog.ts';
 import { toast } from './toast.ts';
+import { backupScheduleText } from './setupModel.ts';
 
 export interface KindField { id: string; label: string; placeholder?: string; secret?: boolean; required?: boolean }
 export interface DestinationKind {
@@ -279,7 +280,7 @@ function render(): void {
 
   const r = st.retention;
   host.appendChild(el('p', 'hint backup-foot',
-    `Every night, encrypted. Kept: ${r.daily} daily, ${r.weekly} weekly, ${r.monthly} monthly. `
+    `${backupScheduleText(st.enabled, st.schedule?.time)}, encrypted. Kept: ${r.daily} daily, ${r.weekly} weekly, ${r.monthly} monthly. `
     + 'You can also ask your agent to copy backups somewhere.'));
   schedulePoll();
 }

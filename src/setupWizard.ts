@@ -43,7 +43,7 @@ import { getActiveSubscription, isPushSupported, subscribe as pushSubscribe } fr
 import {
   collectValues, countdown, flowSettled, groupOptions, isIos, memoryGroups, memoryJobActive, memoryJobFraction, memoryJobLine,
   liveTestView, memorySpecLine, memorySummary, notificationState, requiredFields, slotSummary,
-  speechConnected, speechGroups, speechSummary, statusNeedsSetup,
+  speechConnected, speechGroups, speechSummary, statusNeedsSetup, backupScheduleText,
 } from './setupModel.ts';
 import type { LiveTestResult, MemoryConfirm, MemoryStatus, NotificationState, OptionGroup, SetupFlow, SetupOption, SetupPreset, SetupStatus, SlotState } from './setupModel.ts';
 import * as backups from './backupSettings.ts';
@@ -172,11 +172,13 @@ let memoryTimer: number | null = null;
 let notificationsOn = false;
 /** The box's backups (src/backupSettings.ts): their recovery key is shown once, here,
  *  until the person confirms they saved it. null = no backups on this server. */
-let backupInfo: { keySaved: boolean } | null = null;
+let backupInfo: { keySaved: boolean; enabled: boolean; time: string | null } | null = null;
 
 async function refreshBackupInfo(): Promise<void> {
   const st = await backups.fetchStatus();
-  backupInfo = st && st.available ? { keySaved: st.recovery_key.acknowledged } : null;
+  backupInfo = st && st.available
+    ? { keySaved: st.recovery_key.acknowledged, enabled: st.enabled !== false, time: st.schedule?.time || null }
+    : null;
 }
 
 /** True while setup is needed — the composer holds sends. */
@@ -1149,7 +1151,10 @@ async function renderNotifications(c: HTMLElement): Promise<void> {
 async function renderRecoveryKey(c: HTMLElement): Promise<void> {
   c.dataset.view = 'recovery-key';
   c.appendChild(header('Your recovery key',
-    'This box backs up everything every night, encrypted with this key. Without it, a backup cannot be restored. '
+    (backupInfo && !backupInfo.enabled
+      ? 'Automatic backups are OFF on this box (PARLEY_BOX_BACKUPS=off), so nothing is backed up until they are turned on. '
+        + 'Any backup this box makes is encrypted with this key; without it, a backup cannot be restored. '
+      : 'This box backs up everything every night, encrypted with this key. Without it, a backup cannot be restored. ')
     + 'This is the only time it is shown without asking; later it is in Settings › Storage.'));
   if (banner) c.appendChild(noteBox(banner, 'ok'));
   const slot = el('div', 'setup-status');
@@ -1197,7 +1202,11 @@ function renderDone(c: HTMLElement): void {
     line('Voice', voice || 'Not set up', !!voice);
     if (memoryGroups(status?.memory).length) line('Memory', memorySpecLine(status?.memory?.active) || 'On this computer', true);
     line('Notifications', notificationsOn ? 'On' : 'Off', notificationsOn);
-    if (backupInfo) line('Backups', backupInfo.keySaved ? 'Every night · recovery key saved' : 'Every night · save your recovery key in Settings › Storage', backupInfo.keySaved);
+    if (backupInfo) {
+      const when = backupScheduleText(backupInfo.enabled, backupInfo.time);
+      line('Backups', backupInfo.keySaved ? `${when} · recovery key saved` : `${when} · save your recovery key in Settings › Storage`,
+        backupInfo.enabled && backupInfo.keySaved);
+    }
   }
   c.appendChild(list);
   if (status?.speech?.restart_required && !manage) {

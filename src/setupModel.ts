@@ -427,3 +427,10 @@ export function memorySummary(memory: MemoryStatus | null | undefined, nowS: num
   const job = memoryJobLine(memory.job, nowS);
   return job ? `${line}. ${job}` : line;
 }
+
+/** What the box's automatic backups do, in one honest phrase (review finding 15:
+ *  the wizard and Settings said "Every night" even with PARLEY_BOX_BACKUPS=off). */
+export function backupScheduleText(enabled: boolean, time?: string | null): string {
+  if (!enabled) return 'Automatic backups are OFF on this box (PARLEY_BOX_BACKUPS=off)';
+  return time ? `Every night at ${time}` : 'Every night';
+}
