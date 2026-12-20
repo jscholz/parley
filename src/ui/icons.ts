@@ -275,8 +275,10 @@ export function docKindIcon(doc: { source?: string; format?: string }): GlyphNam
 
 /** The word for a document's kind in meta lines ("Markdown · updated 2h
  *  ago"), same vocabulary as the iPhone's Documents list. */
-export function docKindLabel(doc: { source?: string; format?: string }): string {
-  if (doc.source === 'capture') return 'Meeting';
+export function docKindLabel(doc: { source?: string; format?: string; content?: string }): string {
+  // A live voice call's transcript (proxy captureLive.ts) says so on its
+  // meta line, under the title.
+  if (doc.source === 'capture') return /^#[^\n]*\n+_Live call\b/.test(doc.content || '') ? 'Live call' : 'Meeting';
   if (doc.format === 'html') return 'Web page';
   if (doc.format === 'markdown') return 'Markdown';
   return 'Text';

@@ -7811,18 +7811,20 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
    device — the sentence saying live calls are recorded. Top right, under
    the header, out of the transcript's and the composer's way. */
 .live-call-panel {
-  position: fixed; z-index: 40;
-  top: calc(env(safe-area-inset-top, 0px) + 60px); right: 16px;
-  width: min(240px, calc(100vw - 32px));
-  display: flex; flex-direction: column; gap: 8px;
-  padding: 10px; border-radius: var(--radius);
+  /* Above the side drawers (50/51) — the call's recording mark must stay
+     in view with a document open — and below menus (400) and dialogs. */
+  position: fixed; z-index: 60;
+  top: calc(env(safe-area-inset-top, 0px) + 60px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: calc(100vw - 32px);
+  display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  padding: 8px 10px; border-radius: var(--radius);
   background: var(--surface); color: var(--fg);
   border: 1px solid var(--border);
   box-shadow: 0 8px 24px -12px rgba(0,0,0,.35);
   font-size: 13px;
 }
 .live-call-panel[hidden] { display: none; }
-.live-call-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.live-call-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .live-rec { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; min-width: 0; }
 .live-rec-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: 0 0 9px; }
@@ -7839,18 +7841,19 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .live-cam-btn svg { width: 16px; height: 16px; }
 .live-cam-btn.on { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
 .live-cam-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.live-cam-preview { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius-md); background: #000; transform: scaleX(-1); }
+.live-cam-preview { width: 200px; align-self: center; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius-md); background: #000; transform: scaleX(-1); }
 .live-cam-preview[hidden] { display: none; }
-.live-call-note, .live-call-notice { font-size: 12px; line-height: 1.4; color: var(--muted); }
+.live-call-note, .live-call-notice { font-size: 12px; line-height: 1.4; color: var(--muted); max-width: 260px; }
 .live-call-note[hidden], .live-call-notice[hidden] { display: none; }
 @media (max-width: 600px) {
-  .live-call-panel { top: calc(env(safe-area-inset-top, 0px) + 56px); right: 12px; width: min(220px, calc(100vw - 24px)); }
+  .live-call-panel { top: calc(env(safe-area-inset-top, 0px) + 56px); max-width: calc(100vw - 24px); }
+  .live-cam-preview { width: 160px; }
 }
 
 /* A live call's camera frames in the doc reader (captureFrames.ts). */
 .doc-frames { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px; max-width: 520px; }
 .doc-frames[hidden] { display: none; }
-.doc-frames-img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; border-radius: var(--radius-md); background: #000; }
+.doc-frames-img { width: 100%; max-height: min(40vh, 360px); aspect-ratio: 4 / 3; object-fit: contain; border-radius: var(--radius-md); background: #000; }
 .doc-frames-row { display: flex; align-items: center; gap: 10px; }
 .doc-frames-range { flex: 1 1 auto; min-width: 0; accent-color: var(--primary); }
 .doc-frames-clock { flex: 0 0 auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }

@@ -177,6 +177,7 @@ test('docKindLabel / docKindIcon: the iPhone vocabulary', () => {
   assert.equal(docKindLabel({ format: 'html' }), 'Web page');
   assert.equal(docKindLabel({ format: 'text' }), 'Text');
   assert.equal(docKindLabel({ source: 'capture', format: 'markdown' }), 'Meeting');
+  assert.equal(docKindLabel({ source: 'capture', format: 'markdown', content: '# Live call 2026-12-20 13:05\n\n_Live call · Recorded …_\n' }), 'Live call');
   assert.equal(docKindIcon({ source: 'capture' }), 'meetingDoc');
   assert.equal(docKindIcon({ format: 'html' }), 'webPage');
   assert.equal(docKindIcon({ format: 'markdown' }), 'document');
