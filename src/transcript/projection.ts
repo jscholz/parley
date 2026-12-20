@@ -135,6 +135,7 @@ export function project(state: ChatState): BubbleSpec[] {
   let currentTurnKey: string | null = null;
   let currentTurnTs = 0;
 
+  const liveLineKeys = new Set<string>();
   // ── 1. Durable rows
   for (let di = 0; di < state.durable.length; di++) {
     const item = state.durable[di];
@@ -162,6 +163,17 @@ export function project(state: ChatState): BubbleSpec[] {
         olderId,
         newerId,
         afterId: item.gap_after_id ?? null,
+      });
+      continue;
+    }
+    if (isLiveLineItem(item)) {
+      const key = String(item.parley_id || item.id);
+      if (liveLineKeys.has(key)) continue;
+      liveLineKeys.add(key);
+      pushDurableSpec({
+        kind: 'liveLine', key, timestamp: ts,
+        role: item.role === 'user' ? 'user' : 'assistant',
+        text: item.content || '',
       });
       continue;
     }
@@ -519,6 +531,11 @@ export function project(state: ChatState): BubbleSpec[] {
           ...(env.source ? { source: env.source } : {}),
           ...(env.capture_id ? { captureId: env.capture_id } : {}),
           live: env.live === true,
+          ...(env.capture_kind === 'live-call' ? {
+            captureKind: 'live-call' as const,
+            ...(typeof env.duration_ms === 'number' ? { durationMs: env.duration_ms } : {}),
+            ...(typeof env.frame_count === 'number' ? { video: env.frame_count > 0 } : {}),
+          } : {}),
         };
         artifactByKey.set(key, spec);
         specs.push(spec);
@@ -821,6 +838,13 @@ function isNotificationLikeItem(item: ConversationItem): boolean {
   return CRONJOB_RESPONSE_RE.test(c);
 }
 
+/** A line said during a live voice call (docs/LIVE_VOICE.md §Recording):
+ *  a Parley-owned row, kind + origin `live`, role user or assistant. Not a
+ *  turn — it never opens an activity row or counts as the agent speaking. */
+export function isLiveLineItem(item: ConversationItem): boolean {
+  return (item.kind === 'live' || (item as any).origin === 'live') && (item.role === 'user' || item.role === 'assistant');
+}
+
 /** An artifact card row: both discriminators, per docs/ARTIFACTS.md. */
 export function isArtifactItem(item: ConversationItem): boolean {
   return item.role === 'notification' && item.kind === 'artifact';
@@ -842,6 +866,9 @@ function artifactSpecFromItem(item: ConversationItem, key: string, ts: number): 
     ...(a?.source ? { source: a.source } : {}),
     ...(a?.capture_id ? { captureId: a.capture_id } : {}),
     live: a?.live === true,
+    ...(a?.capture_kind === 'live-call' ? { captureKind: 'live-call' as const } : {}),
+    ...(typeof a?.duration_ms === 'number' ? { durationMs: a.duration_ms } : {}),
+    ...(typeof a?.video === 'boolean' ? { video: a.video } : {}),
   };
 }
 
@@ -1211,6 +1238,8 @@ function pickDuplicateLosers(
   const byContent = new Map<string, ConversationItem[]>();
   for (const it of items) {
     if (it.role !== role || !it.content) continue;
+    // A live call's lines are their own rows, never a twin of a turn.
+    if (isLiveLineItem(it)) continue;
     // User twins can differ only in hermes' model-only attachment notes
     // (field 2026-10-15: a 94-page PDF turn stored twice — once with the
     // "[Image attached at: …]" lines, once with "[screenshot]" lines).

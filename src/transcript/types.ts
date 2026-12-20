@@ -208,6 +208,11 @@ export interface ArtifactRef {
   capture_id?: string;
   /** Meetings only: recording, or the transcript is still being written. */
   live?: boolean;
+  /** Live voice calls (docs/LIVE_VOICE.md §Recording): 'live-call', how
+   *  long the call was, and whether the camera was recorded. */
+  capture_kind?: 'live-call';
+  duration_ms?: number;
+  video?: boolean;
 }
 
 /**
@@ -234,6 +239,7 @@ export type BubbleSpec =
   | AssistantBubbleSpec
   | NotificationBubbleSpec
   | ArtifactCardSpec
+  | LiveLineSpec
   | ActivityRowSpec
   | GapBubbleSpec
   | SystemLineSpec
@@ -386,6 +392,22 @@ export interface ArtifactCardSpec {
   captureId?: string;
   /** A meeting that is still recording / transcribing. */
   live: boolean;
+  /** A live voice call's card (docs/LIVE_VOICE.md §Recording). */
+  captureKind?: 'live-call';
+  durationMs?: number;
+  video?: boolean;
+}
+
+/** One line said during a live voice call — the user's or the speech
+ *  model's — kept in the chat as a Parley row (origin `live`). Drawn as a
+ *  compact line marked as from a call; not a message bubble: no turn
+ *  marks, no actions, never the "agent replied" anchor. */
+export interface LiveLineSpec {
+  kind: 'liveLine';
+  key: string;
+  timestamp: number;
+  role: 'user' | 'assistant';
+  text: string;
 }
 
 export interface ActivityRowSpec {

@@ -22,6 +22,7 @@ import * as realtimeBarge from './realtimeBarge.ts';
 import * as turnGuard from './turnGuard.ts';
 import * as linkQuality from './linkQuality.ts';
 import * as liveVoice from './liveVoice.ts';
+import * as liveCallPanel from './liveCallPanel.ts';
 import * as settings from '../../settings.ts';
 import * as backend from '../../backend.ts';
 import { playFeedback } from '../shared/feedback.ts';
@@ -173,8 +174,16 @@ export function init(o: ControlsOpts) {
     try { opts?.onCallDropped?.(reason); } catch { /* noop */ }
   });
 
+  // Live voice calls: the recording mark + camera panel. A tap (not the
+  // single-slot listener) for the same reason as the taps above.
+  conn.tapEnvelopes((ev: any) => liveCallPanel.onEnvelope(ev));
+
   conn.setStateListener((state, mode) => {
     log('[webrtc-controls] state=', state, 'mode=', mode);
+    // The live-call panel lives exactly as long as a live call: up once
+    // connected, kept through a reconnect, gone (camera off) at any end.
+    if (state === 'connected' && mode === 'live') liveCallPanel.show();
+    else if (state === 'idle' || state === 'closing' || state === 'failed' || mode !== 'live') liveCallPanel.hide();
     // Suppression arming source: while a talk call is CONNECTED, only
     // the peer's ordered data channel may arm/extend suppression — the
     // SSE stream channel can deliver a reply's deltas AFTER the

@@ -38,7 +38,8 @@ import { approvalFromEnvelope } from '../notifications/approvalText.ts';
 import {
   APPROVAL_ACTION_LABELS, APPROVAL_RESOLUTION_LABELS, sendApprovalAction,
 } from '../notifications/approvalActions.ts';
-import type { ArtifactCardSpec, TurnStatusSpec, ActivityRowSpec, ActivityTool, AssistantBubbleSpec, BubbleSpec, GapBubbleSpec, MemoCardSpec, NotificationBubbleSpec, SystemLineSpec, UserBubbleSpec } from './types.ts';
+import { callCardSubtitle, liveLineLabel } from './liveCall.ts';
+import type { ArtifactCardSpec, LiveLineSpec, TurnStatusSpec, ActivityRowSpec, ActivityTool, AssistantBubbleSpec, BubbleSpec, GapBubbleSpec, MemoCardSpec, NotificationBubbleSpec, SystemLineSpec, UserBubbleSpec } from './types.ts';
 
 const KEY_ATTR = 'data-key';
 
@@ -189,6 +190,7 @@ function createForSpec(spec: BubbleSpec, batch: boolean): HTMLElement | null {
     case 'assistant':  return createAssistant(spec, batch);
     case 'notification': return createNotification(spec, batch);
     case 'artifact':   return createArtifactCard(spec);
+    case 'liveLine':   return createLiveLine(spec);
     case 'activityRow': return createActivityRow(spec);
     case 'gap':        return createGap(spec);
     case 'systemLine': return createSystemLine(spec);
@@ -210,6 +212,7 @@ function createForSpec(spec: BubbleSpec, batch: boolean): HTMLElement | null {
 const ARTIFACT_ICON_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
 const ARTIFACT_ICONS: Record<string, string> = {
   meeting: `${ARTIFACT_ICON_OPEN}<path d="M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10.5v3"/></svg>`,
+  call: `${ARTIFACT_ICON_OPEN}<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>`,
   html: `${ARTIFACT_ICON_OPEN}<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.9 5.2 3.9 8.5s-1.3 6.1-3.9 8.5c-2.6-2.4-3.9-5.2-3.9-8.5S9.4 5.9 12 3.5z"/></svg>`,
   doc: `${ARTIFACT_ICON_OPEN}<path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4M9.8 12h5.4M9.8 15.5h5.4"/></svg>`,
 };
@@ -217,7 +220,8 @@ const ARTIFACT_CHEVRON = '<svg class="artifact-card-chevron" viewBox="0 0 24 24"
 
 /** What the card is and the line under its title. An unknown future
  *  `format` is a generic document. Exported for the unit test. */
-export function artifactCardLabel(spec: Pick<ArtifactCardSpec, 'source' | 'captureId' | 'format' | 'live'>): { icon: 'meeting' | 'html' | 'doc'; subtitle: string } {
+export function artifactCardLabel(spec: Pick<ArtifactCardSpec, 'source' | 'captureId' | 'format' | 'live' | 'captureKind' | 'durationMs' | 'video'>): { icon: 'meeting' | 'call' | 'html' | 'doc'; subtitle: string } {
+  if (spec.captureKind === 'live-call') return { icon: 'call', subtitle: callCardSubtitle(spec) };
   if (spec.source === 'capture' || spec.captureId) {
     return { icon: 'meeting', subtitle: spec.live ? 'Meeting · recording…' : 'Meeting transcript' };
   }
@@ -239,6 +243,7 @@ function applyArtifactCard(row: HTMLElement, spec: ArtifactCardSpec): void {
   const { icon, subtitle } = artifactCardLabel(spec);
   const meeting = icon === 'meeting';
   const live = meeting && spec.live;
+  const call = icon === 'call';
   let card = row.querySelector(':scope > .artifact-card') as HTMLButtonElement | null;
   if (!card) {
     card = document.createElement('button');
@@ -257,9 +262,10 @@ function applyArtifactCard(row: HTMLElement, spec: ArtifactCardSpec): void {
     path: spec.path || '',
     source: spec.source || '',
     captureId: spec.captureId || '',
+    captureKind: spec.captureKind || '',
   };
   for (const [k, v] of Object.entries(data)) if (row.dataset[k] !== v) row.dataset[k] = v;
-  row.classList.toggle('is-live', live);
+  row.classList.toggle('is-live', live || (call && spec.live));
   const iconEl = card.querySelector('.artifact-card-icon') as HTMLElement;
   if (iconEl.dataset.icon !== icon) { iconEl.dataset.icon = icon; iconEl.innerHTML = ARTIFACT_ICONS[icon]; }
   const titleEl = card.querySelector('.artifact-card-title') as HTMLElement;
@@ -282,6 +288,36 @@ function applyArtifactCard(row: HTMLElement, spec: ArtifactCardSpec): void {
   } else {
     note?.remove();
   }
+}
+
+// ── Live call lines (docs/LIVE_VOICE.md §Recording) ─────────────────────
+// What was said during a live voice call, kept in the chat as Parley's own
+// rows. A compact line with a phone glyph, marked as from the call — not a
+// message bubble: the user did not send it as a message and the agent did
+// not write it (the speech model said it). Not a `.line`: carets, pins,
+// play, fork and message navigation skip it.
+
+const LIVE_LINE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>';
+
+function createLiveLine(spec: LiveLineSpec): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'live-line';
+  row.innerHTML = '<span class="live-line-icon"></span><span class="live-line-body">'
+    + '<span class="live-line-who"></span><span class="live-line-text"></span></span>';
+  (row.querySelector('.live-line-icon') as HTMLElement).innerHTML = LIVE_LINE_ICON;
+  applyLiveLine(row, spec);
+  return row;
+}
+
+function applyLiveLine(row: HTMLElement, spec: LiveLineSpec): void {
+  if (row.dataset.role !== spec.role) row.dataset.role = spec.role;
+  const who = row.querySelector('.live-line-who') as HTMLElement | null;
+  const label = liveLineLabel(spec.role, getAgentSpeaker());
+  if (who && who.textContent !== label) who.textContent = label;
+  const text = row.querySelector('.live-line-text') as HTMLElement | null;
+  if (text && text.textContent !== spec.text) text.textContent = spec.text;
+  const title = new Date(spec.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (row.title !== title) row.title = title;
 }
 
 /** Slack-style "New" rule above the first unread message. Not a `.line`:
@@ -758,6 +794,7 @@ function updateForSpec(el: HTMLElement, spec: BubbleSpec): void {
     case 'assistant':  return updateAssistant(el, spec);
     case 'notification': return updateNotification(el, spec);
     case 'artifact':   return applyArtifactCard(el, spec);
+    case 'liveLine':   return applyLiveLine(el, spec);
     case 'activityRow': return updateActivityRow(el, spec);
     case 'gap':        return updateGap(el, spec);
     case 'systemLine':

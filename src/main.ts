@@ -2681,8 +2681,9 @@ async function boot() {
       return;
     }
     if (ev.type === 'live-transcript') {
-      // Not stored in the chat yet (docs/LIVE_VOICE.md §7): logged, so a
-      // debug dump shows what was said.
+      // The chat gets these lines from the call's recording (finals only,
+      // as `live_rows` rows — docs/LIVE_VOICE.md §Recording); here they are
+      // logged, so a debug dump shows what was said.
       if (ev.is_final) log('[live]', ev.role, 'said:', ev.text);
       return;
     }

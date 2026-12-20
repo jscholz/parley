@@ -56,7 +56,7 @@ import { fetchWithTimeout } from './util/fetchWithTimeout.ts';
 import * as reachability from './net/reachability.ts';
 import { isDevMode } from './util/devMode.ts';
 import { SUBSCRIBED_ENVELOPE_TYPES } from './envelopeTypes.ts';
-import { noteCaptureArtifact, noteDocShown } from './transcript/artifactLive.ts';
+import { noteCaptureArtifact, noteDocShown, noteLiveRows } from './transcript/artifactLive.ts';
 
 let subs: any = null;
 let connected = false;
@@ -988,6 +988,15 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
           detail: { version: Number(env?.version) || 0, by: typeof env?.by === 'string' ? env.by : '' },
         }));
       } catch { /* non-browser */ }
+      return;
+    }
+
+    case 'live_rows': {
+      // A live call's lines (docs/LIVE_VOICE.md §Recording). A replay is
+      // history: the next page read brings it.
+      if (env?._replay === true) return;
+      const n = noteLiveRows(chatId, env);
+      if (n) log(`[live] ${n} call line(s) into chat=${chatId}`);
       return;
     }
 
