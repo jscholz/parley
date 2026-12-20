@@ -167,8 +167,10 @@ export default async function run({ page, log, mock }) {
   await page.click('#btn-call-mode');
   await pollUntil(page, () => !document.getElementById('call-mode-menu')?.hidden, undefined, { timeout: 3_000, label: 'C: the chevron should open the options menu' });
   const labels = await page.evaluate(() => Array.from(document.querySelectorAll('#call-mode-menu .mic-toggle-label')).map((e) => e.textContent.trim()));
-  assert(labels.includes('Live call') && labels.includes('Live dictation') && labels.includes('Speak replies'),
-    `C: one options menu with Live call / Live dictation / Speak replies (got ${JSON.stringify(labels)})`);
+  // Since 2026-12-20 the call is a style picker (Turn-based / Streaming /
+  // Duplex, src/audio/realtime/callStyle.ts) at the top of the same menu.
+  assert(labels.includes('Turn-based') && labels.includes('Streaming') && labels.includes('Live dictation') && labels.includes('Speak replies'),
+    `C: one options menu with the call styles / Live dictation / Speak replies (got ${JSON.stringify(labels)})`);
   assert(!labels.includes('Realtime'), 'C: the ambiguous "Realtime" label is gone');
   await page.keyboard.press('Escape');
   await pollUntil(page, () => document.getElementById('call-mode-menu')?.hidden, undefined, { timeout: 3_000, label: 'C: Esc should close the options menu' });

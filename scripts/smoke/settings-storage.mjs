@@ -55,7 +55,7 @@ export default async function run({ page, log }) {
   }));
   assert(shown.total === '4.00 GB', `total shown (got ${shown.total})`);
   assert(shown.audio === '3.98 GB' && shown.uploads === '12.4 MB', `per-category sizes (got ${JSON.stringify(shown)})`);
-  assert(/free 1\.12 GB/.test(shown.due || '') && /3 meetings' audio/.test(shown.due || ''), `next-sweep forecast (got ${shown.due})`);
+  assert(/free 1\.12 GB/.test(shown.due || '') && /audio of 3 recordings/.test(shown.due || ''), `next-sweep forecast (got ${shown.due})`);
   assert(shown.purgeButtons === 2, 'purge verbs only on the two sweepable categories');
   assert(shown.ttl === '365', 'policy knob shows the server value');
   // Not a Parley box (the sandbox has no backup tool → 404): no Backups block at all.
