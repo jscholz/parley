@@ -7,7 +7,8 @@
  *    header, the composer or the on-screen keyboard, never off-screen.
  *    The corner is remembered per device (geometry: selfViewGeometry.ts).
  *  - Controls: switch camera (only with more than one), camera off (the
- *    call goes on), minimize, end call. Shown on hover/focus with a mouse;
+ *    call goes on), minimize. No hang-up here: the call bar's End is the
+ *    one way to end a call (owner, box round 1). Shown on hover/focus with a mouse;
  *    a tap shows them on touch (and they fade after a few seconds).
  *  - Mirrored for a camera that faces the user; the frames sent are not.
  *  - A clear cue while frames are going out: "Agent sees · 1/s" — one
@@ -31,7 +32,6 @@ export const SEEN_TITLE = 'One snapshot a second goes to the voice model, and th
 export interface SelfViewActions {
   switchCamera: () => void;
   cameraOff: () => void;
-  endCall: () => void;
 }
 
 let root: HTMLElement | null = null;
@@ -116,12 +116,10 @@ function build(): HTMLElement {
   sw.hidden = true;
   const off = btn('self-view-off', 'Turn the camera off (the call goes on)', 'cameraOff');
   const min = btn('self-view-min', 'Minimize', 'minimize');
-  const end = btn('self-view-end', 'End call', 'endCall');
   sw.addEventListener('click', (e) => { e.stopPropagation(); actions?.switchCamera(); });
   off.addEventListener('click', (e) => { e.stopPropagation(); actions?.cameraOff(); });
   min.addEventListener('click', (e) => { e.stopPropagation(); setMinimized(true); });
-  end.addEventListener('click', (e) => { e.stopPropagation(); actions?.endCall(); });
-  controls.append(sw, off, min, end);
+  controls.append(sw, off, min);
   // Minimized: a small disc that says the camera is on; a tap restores.
   const pip = document.createElement('button');
   pip.type = 'button';

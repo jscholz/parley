@@ -44,6 +44,9 @@ export type RecorderBarOpts = {
   /** Trash-button click handler — caller decides what cancel means
    *  (memo cancel, listen disarm, etc). */
   onCancel: () => void;
+  /** No trash button: a CALL's bar (turn-based listen). A call ends from
+   *  the call bar's End only (owner, box round 1). */
+  noCancel?: boolean;
   /** The dictation row layout (see the file header). `sendBtn` is ignored. */
   dictation?: {
     mode: 'live' | 'batch';
@@ -153,7 +156,7 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
     btnSend.onclick = () => { if (!btnSend!.disabled) dict.onSend(); };
     barEl.append(btnTrash, canvasEl, timerEl, statusEl, btnStop, btnSend);
   } else {
-    barEl.appendChild(btnTrash);
+    if (!opts.noCancel) barEl.appendChild(btnTrash);
     barEl.appendChild(dot);
     barEl.appendChild(timerEl);
     barEl.appendChild(canvasEl);

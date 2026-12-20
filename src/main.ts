@@ -4455,12 +4455,9 @@ async function boot() {
     // any await so the user sees the bar (with empty waveform) rather
     // than an empty composer.
     mount?.hide();
-    // Move btn-mic into the bar's right-end slot so the user has a
-    // visible "end call" affordance (mirrors how memo embeds the send
-    // button). The btn-mic's existing pointer handlers in main.ts
-    // already do the right thing on click while listenActive: route
-    // through stopVoice → stopListen. The .listening / .active CSS
-    // classes give it the red end-call appearance.
+    // The mic is no longer moved into the bar as an "end call" button:
+    // the call bar's End is the one way out (owner, box round 1). The
+    // restore below still puts it back should anything have moved it.
     const btnMicOriginalParent = btnMic?.parentElement || null;
     const btnMicOriginalNextSibling = btnMic?.nextElementSibling || null;
     const restoreComposerActions = () => {
@@ -4475,7 +4472,10 @@ async function boot() {
     const ok = await turnbased.start({
       barContainer: mount?.container || null,
       barInsertBefore: mount?.insertBefore || null,
-      barRightBtn: btnMic || null,
+      // A call's bar has no trash and no end button of its own: the call
+      // bar's End above the composer is the one way out (owner, box round 1).
+      barNoCancel: true,
+      barRightBtn: null,
       onCommit: async (blob, reason) => {
         // Durable-first: the committed turn rides the same IDB outbox as
         // memos/dictation — memoOutbox owns transcribe (with keyterms +
@@ -4861,6 +4861,13 @@ async function boot() {
         log('[mic-diag] BRANCH: micState !== idle → SILENT NO-OP (state=', micState, ')');
         return;
       }
+      // In a call the mic is the call's listening light, not a control:
+      // the call bar's End is the one way out (owner, box round 1).
+      if (callInProgress()) {
+        e.preventDefault();
+        log('[mic-diag] BRANCH: in a call → no-op (End is in the call bar)');
+        return;
+      }
       // Defensive: if voice somehow active without our state knowing
       // (race / external trigger), treat press as a stop request.
       if (voiceActive()) {
@@ -5089,6 +5096,11 @@ async function boot() {
   // (no "tap and hold to keep recording" ambiguity, no discard zone).
   // pointerdown is good enough; we don't need the gesture state machine.
   const btnCall = document.getElementById('btn-call') as HTMLButtonElement | null;
+  /** A CALL is on (turn-based listen, or a WebRTC call the call button
+   *  opened) — not mic dictation, which also opens the WebRTC peer. */
+  function callInProgress(): boolean {
+    return listenActive || (webrtcControls.isOpen() && !dictateActive);
+  }
   // Touch: a long press opens the call options (Meet's pattern) instead of
   // starting a call, so on touch the call starts on RELEASE of a short
   // press. Mouse, pen-less keyboards and synthetic taps keep starting on
@@ -5122,8 +5134,7 @@ async function boot() {
           // The click that follows the release must not close the menu
           // (the menu's outside-click handler would see a click on the
           // call button).
-          swallowClickUntil = Date.now() + 1500;
-          document.getElementById('btn-call-mode')?.click();
+          openCallOptions();
         }, LONG_PRESS_MS);
         return;
       }
@@ -5138,6 +5149,16 @@ async function boot() {
     btnCall.addEventListener('pointercancel', clearPress);
     btnCall.addEventListener('pointerleave', (e) => { if (pressId === e.pointerId && pressTimer) clearPress(); });
   }
+  /** The call options popover, from the call button itself (long press,
+   *  or a tap while a call is on). The click that follows the press must
+   *  not close it again: the menu's outside-click handler would see a
+   *  click on the call button. */
+  function openCallOptions(): void {
+    swallowClickUntil = Date.now() + 1500;
+    const menu = document.getElementById('call-mode-menu');
+    if (menu && !menu.hidden) return;
+    document.getElementById('btn-call-mode')?.click();
+  }
   function callTap(e: Event): void {
     if (!btnCall) return;
     {
@@ -5149,9 +5170,13 @@ async function boot() {
       // teardown sequence.
       const callOpen = webrtcControls.isOpen() || listenActive;
       if (callOpen) {
-        // Tap on an active call → end it.
-        log('[call] pointerdown — ending active call');
-        void stopVoice();
+        // ONE way to end a call: the call bar's End (owner, box round 1).
+        // A tap here while the call is on opens the call options
+        // (camera, the style of the next call): the button shows the call
+        // is in progress and gives the controls that apply to it, and a
+        // stray tap on the composer can no longer hang up.
+        log('[call] tap during a call — call options');
+        openCallOptions();
         return;
       }
       // If mic-mode is running, stop it first (memo finalizes via send).
@@ -5170,7 +5195,7 @@ async function boot() {
       e.preventDefault();
       const callOpen = webrtcControls.isOpen() || listenActive;
       if (callOpen) {
-        void stopVoice();
+        openCallOptions();   // as a tap: never ends the call (End is in the call bar)
       } else {
         if (voiceActive()) void stopVoice();
         void startCallMode();
@@ -5186,9 +5211,15 @@ async function boot() {
    *  exclude that case. */
   function syncCallButtonVisual(): void {
     if (!btnCall) return;
-    const active = listenActive
-      || (webrtcControls.isOpen() && !dictateActive);
+    const active = callInProgress();
     btnCall.classList.toggle('active', active);
+    // In a call the button says so, and that a tap gives the call's options.
+    btnCall.classList.toggle('in-call', active);
+    if (active) {
+      if (btnCall.getAttribute('aria-label') !== 'Call in progress: call options') setTooltip(btnCall, 'Call in progress: call options');
+    } else if (btnCall.getAttribute('aria-label') === 'Call in progress: call options') {
+      applyMicModeUi();   // back to the "start a call" label
+    }
     syncCallPill(active);
   }
   /** The live-call pill above the composer (spec A3): pocket lock + End,
@@ -5219,7 +5250,11 @@ async function boot() {
   function syncMicIcon(): void {
     const btn = document.getElementById('btn-mic');
     if (!btn) return;
-    btn.classList.toggle('voice-active', voiceActive());
+    // In a call the mic shows no stop glyph: it does not end the call.
+    const inCall = callInProgress();
+    btn.classList.toggle('voice-active', voiceActive() && !inCall);
+    btn.classList.toggle('in-call', inCall);
+    if (inCall) btn.setAttribute('aria-disabled', 'true'); else btn.removeAttribute('aria-disabled');
   }
   // Sync on every settings flip + every voice-state transition we know
   // about. Enough coverage: webrtcControls open/close fires through
@@ -5383,7 +5418,7 @@ async function boot() {
     // toggle-call hotkey so desktop users see "⌘⇧C" and any rebind
     // surfaces here on next applyMicModeUi() trigger.
     const btnCallEl = document.getElementById('btn-call');
-    if (btnCallEl) {
+    if (btnCallEl && !btnCallEl.classList.contains('in-call')) {
       const style = callStyle.effectiveStyle(speechCaps.get(), s);
       const label = callStyle.callButtonLabel(style, callStyle.isVideoCall(style, liveCamera.wantsCamera()));
       const callHk = formatHotkey(s.hotkeyToggleCall || '');

@@ -140,8 +140,6 @@ function paintLinkDegraded(on: boolean): void {
 
 export function init(o: ControlsOpts) {
   opts = o;
-  // The self-view's End button hangs up like every other end of a call.
-  liveCallPanel.setEndCall(() => { void closeIfOpen('self-view-end'); });
 
   // Uplink health → amber indicator + the edge chimes. Registered as a
   // tap for the same reason the playback heartbeat below is: the

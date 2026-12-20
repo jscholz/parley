@@ -8153,8 +8153,6 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .self-view-btn svg { width: 20px; height: 20px; }
 @media (hover: hover) { .self-view-btn:hover { background: rgba(255,255,255,.28); } }
 .self-view-btn:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
-.self-view-btn.self-view-end { background: var(--danger); color: var(--on-danger); }
-@media (hover: hover) { .self-view-btn.self-view-end:hover { filter: brightness(1.08); background: var(--danger); } }
 .self-view-restore { display: none; }
 /* Minimized: a small disc (camera glyph + the live dot); a tap restores. */
 .self-view.minimized { border-radius: 50%; background: var(--surface-2); color: var(--fg); }

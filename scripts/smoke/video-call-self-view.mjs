@@ -195,10 +195,14 @@ export default async function run({ page, log }) {
   await page.evaluate(() => document.querySelector('#self-view .self-view-restore').click());
   w = await settle(page);
   assert(!w.minimized && w.w > 56 && inside(w), `5: restored: ${JSON.stringify(w)}`);
-  await page.evaluate(() => { const v = document.getElementById('self-view'); v.dataset.controls = 'shown'; v.querySelector('.self-view-end').click(); });
-  await until(page, async () => { const c = await import('/build/audio/realtime/controls.mjs'); return !c.isOpen() && !c.isReconnecting(); }, undefined, '5: End on the view did not hang up');
+  // ONE way to end a call (owner, box round 1): the view has no hang-up;
+  // the call bar's End ends the call and the view goes with it.
+  const ctl = await page.evaluate(() => [...document.querySelectorAll('#self-view .self-view-controls button')].map((b) => b.className));
+  assert(!ctl.some((c) => /self-view-end/.test(c)) && ctl.length === 3, `5: switch, off, minimize only: ${JSON.stringify(ctl)}`);
+  await page.click('#call-pill-end');
+  await until(page, async () => { const c = await import('/build/audio/realtime/controls.mjs'); return !c.isOpen() && !c.isReconnecting(); }, undefined, '5: the call bar End did not hang up');
   await until(page, () => document.getElementById('self-view').hidden === true, undefined, '5: the view stayed after the call');
-  log('5 camera back on from the panel; minimize ↔ restore; End on the view hangs up');
+  log('5 camera back on from the panel; minimize ↔ restore; no hang-up on the view; the call bar End ends the call');
 
   await page.evaluate(() => { (window).__TEST_FAKE_PC__ = null; localStorage.removeItem('parley.liveCamera'); });
   await resetServerSettings(page);
