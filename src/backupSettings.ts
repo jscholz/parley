@@ -1,6 +1,6 @@
 /**
  * @fileoverview Settings › Storage › Backups — the Parley box's encrypted
- * nightly backups (docker/README.md "Backups"; server: proxy/parley/backup.ts,
+ * nightly backups (the box README "Backups"; server: proxy/parley/backup.ts,
  * which fronts the box's backup tool).
  *
  * What it shows: when the last backup ran and how big the backups are, whether

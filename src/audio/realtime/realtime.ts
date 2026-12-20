@@ -1284,10 +1284,10 @@ export async function open(
   //               used when the active backend is the /v1/responses
   //               path. Bridge passes it as body.conversation when
   //               dispatching to /api/<backend>/responses.
-  //   chat_id   — hermes-gateway path, opaque PWA-minted UUID per
+  //   chat_id   — proxy client path, opaque PWA-minted UUID per
   //               conversation. When present, bridge dispatches to
   //               /api/parley/messages with {chat_id, text}. Set
-  //               only when the active backend is hermes-gateway.
+  //               only when the active backend is the proxy client.
   //
   // keyterms: per-user STT vocabulary biasing, sourced from the PWA's
   // IDB-backed list (src/keyterms.ts). The bridge merges this into the

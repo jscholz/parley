@@ -159,7 +159,7 @@ function pruneSupersededApprovals(items: Map<string, ActivityItem>, post: Activi
     // — they're the pulse of the very turn that's blocked on the approval.
     // The per-event path already knows this (handleReplyFinal's
     // isProgressHeartbeatText gate never upserts them locally), but the
-    // hermes plugin persists push-DELIVERED heartbeats as agent_reply
+    // backend plugin persists push-DELIVERED heartbeats as agent_reply
     // Activity rows server-side (_persist_activity_for_push), so they
     // arrive here via the snapshot anyway. Field bug 2026-07-07: opening
     // the tray to ACTION a pending approval fired render →

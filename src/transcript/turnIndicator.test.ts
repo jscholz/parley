@@ -1,5 +1,5 @@
 // Field 2026-09-08: the in-transcript "Working" bubble only ever came
-// from a `status` envelope (hermes plugin's conversion of the gateway's
+// from a `status` envelope (backend plugin's conversion of the gateway's
 // periodic heartbeat, default 180s), so any turn under ~3 minutes showed
 // no indicator at all. This suite covers the pure decision
 // (`reduceTurnIndicator` / `turnIndicatorLabel`) and the thin per-chat

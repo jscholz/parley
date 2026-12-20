@@ -149,13 +149,13 @@ describe('readList tri-state', () => {
   });
 
   it('affirmative missing + legacy mirror: adopts onto the server with a null CAS base', async () => {
-    wire(legacyRecord(['Hermes', 'Deepgram']));
+    wire(legacyRecord(['Parley', 'Deepgram']));
     f.queue.push(response(200, { key: 'stt_keyterms', value: null, missing: true, updated_at: null }));
-    f.queue.push(response(200, { ok: true, key: 'stt_keyterms', value: ['Hermes', 'Deepgram'], updated_at: 200.0 }));
-    assert.deepEqual(await readList(), ['Hermes', 'Deepgram']);
+    f.queue.push(response(200, { ok: true, key: 'stt_keyterms', value: ['Parley', 'Deepgram'], updated_at: 200.0 }));
+    assert.deepEqual(await readList(), ['Parley', 'Deepgram']);
     const puts = f.puts();
     assert.equal(puts.length, 1);
-    assert.deepEqual(puts[0].body, { value: ['Hermes', 'Deepgram'], base_updated_at: null });
+    assert.deepEqual(puts[0].body, { value: ['Parley', 'Deepgram'], base_updated_at: null });
     assert.equal(idb.box.rec?.dirty, false);
     assert.equal(idb.box.rec?.serverUpdatedAt, 200.0);
   });
@@ -167,26 +167,26 @@ describe('readList tri-state', () => {
   });
 
   it('INCIDENT REGRESSION: 5xx read + stale mirror returns the mirror and NEVER uploads it', async () => {
-    wire(legacyRecord(['Hermes', 'Deepgram', 'StaleOnly']));
+    wire(legacyRecord(['Parley', 'Deepgram', 'StaleOnly']));
     f.queue.push(response(503, { error: 'upstream_unavailable' }));
-    assert.deepEqual(await readList(), ['Hermes', 'Deepgram', 'StaleOnly']);
+    assert.deepEqual(await readList(), ['Parley', 'Deepgram', 'StaleOnly']);
     assert.equal(f.puts().length, 0, 'a transient read failure must never mutate server state');
     assert.equal(f.calls.length, 1);
   });
 
   it('INCIDENT REGRESSION: network throw (cellular timeout) is equally read-only', async () => {
-    wire(legacyRecord(['Hermes']));
+    wire(legacyRecord(['Parley']));
     f.queue.push(new Error('fetch timed out after 5000ms'));
-    assert.deepEqual(await readList(), ['Hermes']);
+    assert.deepEqual(await readList(), ['Parley']);
     assert.equal(f.puts().length, 0);
   });
 
   it('ambiguous legacy shape (value:null, no missing flag) is treated as an error, not missing', async () => {
     // An old proxy can't distinguish no-row from anything else; without
     // the affirmative flag the client must not write.
-    wire(legacyRecord(['Hermes']));
+    wire(legacyRecord(['Parley']));
     f.queue.push(response(200, { key: 'stt_keyterms', value: null }));
-    assert.deepEqual(await readList(), ['Hermes']);
+    assert.deepEqual(await readList(), ['Parley']);
     assert.equal(f.puts().length, 0);
   });
 });

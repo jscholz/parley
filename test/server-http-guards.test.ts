@@ -3,7 +3,7 @@
 //
 //   * the static handler serves the web app's public files and nothing else
 //     (2026-12-20: GET /.env answered 200 with every key; review finding 9:
-//     docker/box2.env would have been baked into the image and served);
+//     distributions/hermes-box/box2.env would have been baked into the image and served);
 //   * CSRF: state-changing requests from another origin, or with a body type a
 //     browser can send cross-origin without a preflight, are refused, while the
 //     app's own requests and non-browser clients (no Origin) keep working.
@@ -41,7 +41,7 @@ before(async () => {
   copyFileSync(path.join(ROOT, 'example.parley.config.yaml'), config);
   // Private files the handler must refuse even when they exist in the checkout.
   for (const [rel, body] of [['.env', 'SECRET_KEY=planted\n'], ['parley.config.yaml', 'x: 1\n'],
-    ['docker/box2.env', 'OPENAI_API_KEY=planted\n']] as const) {
+    ['distributions/hermes-box/box2.env', 'OPENAI_API_KEY=planted\n']] as const) {
     const p = path.join(ROOT, rel);
     if (!existsSync(p)) { writeFileSync(p, body); planted.push(p); }
   }
@@ -79,7 +79,9 @@ after(() => {
 
 test('static: private files in the checkout are 404', async () => {
   for (const p of ['/.env', '/.git/config', '/.git/HEAD', '/parley.config.yaml', '/server.ts', '/package.json',
-    '/package-lock.json', '/docker/box2.env', '/docker/box.env.example', '/docker/compose.yaml', '/docker/Dockerfile',
+    '/package-lock.json', '/distributions/hermes-box/box2.env', '/distributions/hermes-box/box.env.example',
+    '/distributions/hermes-box/compose.yaml', '/distributions/hermes-box/Dockerfile',
+    '/distributions/parley/compose.yaml', '/distributions/common/Dockerfile',
     '/backends/hermes/plugin/plugin.yaml', '/proxy/parley/backup.ts', '/test/server-http-guards.test.ts',
     '/scripts/build.mjs', '/README.md', '/src/main.ts', '/styles/../.env', '/%2e%2e/etc/passwd', '/assets/.hidden',
     '/example.parley.config.yaml', '/.env.example']) {

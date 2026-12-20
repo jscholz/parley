@@ -1,6 +1,6 @@
 /**
  * @fileoverview Settings › Memory files — the agent's built-in memory files
- * (`GET /api/parley/memory`: for hermes, MEMORY.md and USER.md), each opening
+ * (`GET /api/parley/memory`: for the gateway, MEMORY.md and USER.md), each opening
  * to the same viewer and plain-text editor as a skill's SKILL.md
  * (agentFileEditor.ts). The agent rewrites these files itself as it learns,
  * which is why a save is refused when the file changed since it was opened.

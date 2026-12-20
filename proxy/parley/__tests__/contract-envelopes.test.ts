@@ -36,7 +36,7 @@ test('contract: no duplicates, upstream and proxy lists are disjoint', () => {
   assert.ok(isEnvelopeType('job_run') && !isEnvelopeType('heartbeat'));
 });
 
-test('contract: every type the hermes plugin emits is an upstream type (plugin ⊆ contract)', () => {
+test('contract: every type the backend plugin emits is an upstream type (plugin ⊆ contract)', () => {
   const plugin = pluginEnvelopeTypes();
   const upstream = new Set<string>(UPSTREAM_ENVELOPE_TYPES);
   const unknown = plugin.filter((t) => !upstream.has(t));

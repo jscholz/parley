@@ -40,7 +40,7 @@ const PROMPT_0_21_5 =
   'Reply `/approve` to run it once, `/approve session` to allow this pattern for the rest of this session, `/approve always` to allow it permanently, or `/deny` to cancel.\n' +
   "If you don't answer within 5 minutes it will NOT run.";
 
-describe('approvalText — hermes 0.21.5 wording (2026-09-28 update)', () => {
+describe('approvalText — gateway 0.21.5 wording (2026-09-28 update)', () => {
   it('splits the new prompt: fenced command, "Why it was flagged" reason', () => {
     const p = parseApprovalPrompt(PROMPT_0_21_5);
     assert.equal(p.command, "python3 -c 'import pathlib,json; p=pathlib.Path(\"/home/x/api_key\")'");

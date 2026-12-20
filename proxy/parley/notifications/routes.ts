@@ -136,7 +136,7 @@ export async function handleParleyUnsubscribe(req: any, res: any): Promise<void>
 /** POST /api/parley/notifications/subscribe-native
  *  Capacitor iOS shell registers its APNs device token:
  *    { platform: "ios", token: "<64 hex>", userAgent? }
- *  Only the hermes plugin can send APNs (it owns the token store + key), so this
+ *  Only the backend plugin can send APNs (it owns the token store + key), so this
  *  route exists solely in plugin-owned mode; otherwise 503. */
 export async function handleParleySubscribeNative(req: any, res: any): Promise<void> {
   if (isPushOwnedByPlugin()) return delegateSubscribeNative(req, res);

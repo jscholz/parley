@@ -1,5 +1,5 @@
 /**
- * @fileoverview Hermes approval-prompt parsing shared by every surface
+ * @fileoverview Gateway approval-prompt parsing shared by every surface
  * that renders one (transcript card, in-app banner, Activity tray).
  *
  * The gateway's prompt has a fixed shape:
@@ -22,7 +22,7 @@ export interface ApprovalPrompt {
 }
 
 /** Prefer the structured fields the plugin's exec-approval hook puts on
- *  the envelope (hermes 0.21.5+ hands it the command and reason directly);
+ *  the envelope (gateway 0.21.5+ hands it the command and reason directly);
  *  fall back to parsing the prompt text. */
 export function approvalFromEnvelope(env: { text?: string; content?: string; command?: string; reason?: string } | null | undefined): ApprovalPrompt {
   const command = typeof env?.command === 'string' ? env.command.trim() : '';
@@ -41,10 +41,10 @@ export function stripLeadingMetadata(s: string): string {
   return lines.slice(i).join('\n');
 }
 
-// Two generations of gateway wording (hermes 0.21.5, 2026-09-28, changed
+// Two generations of gateway wording (gateway 0.21.5, 2026-09-28, changed
 // the words and nobody's card matched for a week): the old
 // "⚠️ Dangerous command requires approval:" / "Reason:" / "Reply /approve …"
-// and the new "⚠️ **Hermes wants to run a command that needs your OK**" /
+// and the new "⚠️ **… wants to run a command that needs your OK**" /
 // fenced command / "Why it was flagged: …" / "Reply `/approve` to run it once…".
 const HEADER_RE = /Dangerous command requires approval|wants to run a command that needs your OK/i;
 const REASON_RE = /^\**(?:Reason|Why it was flagged)\**:\s*(.+)$/im;

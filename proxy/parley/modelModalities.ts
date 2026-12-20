@@ -1,13 +1,13 @@
 // Parley proxy — model capability + auxiliary-vision advertisement
 // endpoints. Both are thin pass-throughs to the upstream plugin. No
 // catalog cache, no regex fallback, no OpenRouter dependency — the
-// upstream owns the ground truth (e.g. hermes's models.dev registry +
+// upstream owns the ground truth (e.g. the agent's models.dev registry +
 // live config).
 //
 // Two endpoints exposed:
 //   GET /api/parley/model-capabilities?model=Y[&provider=X]
 //     Returns the full ModelCapabilities shape from the upstream's
-//     capability lookup (e.g. hermes's agent.models_dev
+//     capability lookup (e.g. the agent's agent.models_dev
 //     .get_model_capabilities) — the same data it consults at request
 //     time for native-vs-text image routing.
 //   GET /api/parley/auxiliary-models
@@ -74,7 +74,7 @@ export async function handleParleyAuxiliaryModels(
 
 // ── Model capabilities ────────────────────────────────────────────────
 // Per-model fetch from the upstream's capability registry (e.g.
-// hermes's models.dev). Per-(provider, model) memo so rapid
+// the agent's models.dev). Per-(provider, model) memo so rapid
 // model-switching in the PWA doesn't hammer the plugin. 60s TTL is
 // short enough that capability updates land quickly after an upstream
 // upgrade refreshes its registry.

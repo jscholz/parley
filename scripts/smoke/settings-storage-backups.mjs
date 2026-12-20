@@ -38,7 +38,7 @@ export function backupState(over = {}) {
     destinations: [],
     destination_kinds: [
       { kind: 'folder', label: 'A folder on this computer', description: 'A folder on the machine running the box, mounted into it.', available: false, mounted: false,
-        unavailable_reason: 'no folder is mounted at /backup-folder (see docker/README.md, Backups)', path: '/backup-folder', fields: [] },
+        unavailable_reason: 'no folder is mounted at /backup-folder (see distributions/hermes-box/README.md, Backups)', path: '/backup-folder', fields: [] },
       { kind: 's3', label: 'S3-compatible storage', description: 'Amazon S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO … — anything that speaks S3.', available: true,
         fields: [
           { id: 'endpoint', label: 'Endpoint', placeholder: 'https://s3.us-east-1.amazonaws.com', required: true },

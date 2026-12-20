@@ -1,30 +1,67 @@
 # Parley
 
-**A voice-first portal to your agent — bring your own backend.**
+Parley is a voice-first front end for your agent. The installable web app
+talks through a Node proxy to any agent that streams the OpenAI Responses API.
+A Python audio bridge handles dictation and hands-free calls.
 
-*Formerly Sidekick — same stack, new name.*
+## Install
 
-Hands-free chat with any agent that speaks the OpenAI Responses API. A *parley* is a conference between two parties — and yes, pirates held that the right to one could not be refused; your agent grants the same. Configurable STT + TTS (Deepgram, ElevenLabs, OpenAI Whisper — easy to add others), lockscreen-friendly background audio for in-pocket use, WhatsApp-style voice memos, streaming voice keyboard, and full hands-free calling via WebRTC. Installable PWA shell that runs on anything from a Raspberry Pi to a cloud server.
+Run the Docker commands from the repository root.
 
-<p align="center">
-  <img src="docs/images/hero-desktop.png" alt="Parley on desktop — session drawer + agent reply with inline Google Maps directions card" width="640" />
-  &nbsp;&nbsp;
-  <img src="docs/images/hero-mobile.png" alt="Parley on iOS — same conversation in mobile portrait" width="200" />
-</p>
+### 1. Hermes box
 
-## Try it (one command)
+For a complete agent on an x86 Linux host, the [Hermes box](distributions/hermes-box/)
+includes Hermes, Parley, long-term memory and backups.
+
+```bash
+docker compose -f distributions/hermes-box/compose.yaml up -d --build
+```
+
+Open [Parley](http://127.0.0.1:3001) and connect a model in the browser.
+
+### 2. Parley container in front of your own agent
+
+Set the base URL of your agent as seen from the container. Export
+`PARLEY_PLATFORM_TOKEN` if it requires a bearer token.
+
+```bash
+export PARLEY_PLATFORM_URL=https://agent.example.com
+docker compose -f distributions/parley/compose.yaml up -d --build
+```
+
+Open [Parley](http://127.0.0.1:3001). See the [container guide](distributions/parley/)
+for speech keys, ports and storage.
+
+### 3. Parley from source
+
+For development or machines without Docker, use Node 22+ and run
+`install.sh` or start a checkout with `npm start`.
+
+```bash
+# curl|bash — clones into ./parley and boots the same stack:
+curl -fsSL https://raw.githubusercontent.com/jredacted/parley/master/install.sh | bash
+
+# manual:
+git clone https://github.com/jredacted/parley.git
+cd parley && cp .env.example .env && npm install && npm start
+```
+
+`install.sh` additionally provisions the Python audio-bridge venv
+(server-side voice VAD + streaming mic STT). The npm trial below skips the Python environment.
+
+#### Try the demo without cloning
 
 ```bash
 npx parleyvoo
 ```
 
-Needs Node 22+. That boots the whole stack — the PWA at
+With Node 22+, this starts the PWA at
 `http://localhost:3001` plus a bundled demo agent — and prints a **QR
 code for your phone** (HTTPS is auto-provisioned with a self-signed
 cert, so mic + add-to-home-screen work off-localhost; accept the
 one-time browser warning).
 
-First launch opens a **setup wizard** in the browser. Pick a brain:
+On first launch, choose a backend in the browser setup wizard.
 
 - **Cloud key** — paste one API key (OpenRouter by default; any
   OpenAI-compatible endpoint works).
@@ -39,28 +76,13 @@ Everything the wizard writes lands in `~/.parley/.env` (or the repo
 and you get the echo demo agent — the wizard re-offers whenever the
 demo is still wired.
 
-### Other install paths
-
-```bash
-# curl|bash — clones into ./parley and boots the same stack:
-curl -fsSL https://raw.githubusercontent.com/jredacted/parley/master/install.sh | bash
-
-# manual:
-git clone https://github.com/jredacted/parley.git
-cd parley && cp .env.example .env && npm install && npm start
-```
-
-`install.sh` additionally provisions the Python audio-bridge venv
-(server-side voice VAD + streaming mic STT) — the npx path skips it, so
-use the clone paths for the full voice-input experience.
-
 ### Agent self-install
 
 **Wiring up your own agent backend?** Parley ships with [`AGENTS.md`](AGENTS.md) — a short context file aimed at AI coding assistants (Claude Code, Cursor, Aider, ...). Open the cloned repo in your assistant of choice and say *"set parley up against my agent"*; the file gives it everything it needs (the contract, where to write the adapter, how to test).
 
 ### Make it permanent
 
-Liked the trial? Run it as a service: clone the repo, keep your
+To run Parley as a service, clone the repo, keep your
 `~/.parley/.env`, and wire `npm start` into systemd (see
 `backends/hermes/README.md` for a full hermes-backed deployment) or any
 process manager. For a trusted cert with no browser warning, put
@@ -76,15 +98,22 @@ Sidekick-era install, rename your env vars, config file, and data dir
 to the new names before starting (one-time, mechanical), or start
 fresh.
 
-## What's different
+## Voice and chat
 
-Most chat UIs treat voice as a bolt-on. Parley is voice-first:
+<p align="center">
+  <img src="docs/images/hero-desktop.png" alt="Parley on desktop — session drawer + agent reply with inline Google Maps directions card" width="640" />
+  &nbsp;&nbsp;
+  <img src="docs/images/hero-mobile.png" alt="Parley on iOS — same conversation in mobile portrait" width="200" />
+</p>
+
+Speech providers include Deepgram, ElevenLabs and OpenAI Whisper. The app
+supports voice memos, a streaming voice keyboard and hands-free WebRTC calls.
+It can run on a Raspberry Pi or a cloud server.
 
 - **Two handsfree modes** — turn-based (record-then-send) and realtime (full-duplex WebRTC). User picks per session.
 - **Background-audio survival** — PWA stays alive on iOS lockscreen so you can talk to the agent while your phone is in your pocket. Pocket-lock overlay absorbs touches; mic + TTS + barge-in keep working.
 - **Barge-in** — interrupt the agent mid-sentence by speaking. Client-side Silero VAD + per-device tuning.
 - **Per-bubble TTS replay** — every agent reply has a play button. BT headset skip-fwd/back navigates between replies.
-- **Bring your own agent** — speaks the OpenAI Responses API (`/v1/responses`, `/v1/conversations/*`). Drop-in compatible with any server that does, plus richer plugins for Hermes (and openclaw, soon).
 - **Extensible right drawer** — Pins and Activity share an internal module host, so future surfaces such as notifications, artifacts, or editor canvases can plug into the same right-side rail. See [Right Drawer Modules](docs/RIGHT_DRAWER_MODULES.md).
 
 ## Frontends
@@ -97,12 +126,17 @@ Most chat UIs treat voice as a bolt-on. Parley is voice-first:
 
 ## Backends
 
-| Backend | Status | Use when |
-|---|---|---|
-| **stub** (in-tree) | ✅ Built-in default | First-clone demos, hermes-free dev, CI smoke runs. Echo / Gemini / Ollama LLM adapters. See [`backends/stub/README.md`](backends/stub/README.md). |
-| **Hermes** | ✅ Bundled plugin | Full-featured agent — sessions, multi-platform drawer (Telegram/Slack/WhatsApp surface alongside parley), tool-call activity rows, attachment auto-routing through auxiliary vision. See [`backends/hermes/README.md`](backends/hermes/README.md). |
-| **openclaw** | ✅ Bundled plugin | Full parley contract: drawer, responses streaming, events, push, pins, unread. Reuses the same `parley.db` schema as the hermes plugin. See [`backends/openclaw/README.md`](backends/openclaw/README.md). |
-| **Any `/v1/responses`-compatible server** | ✅ Point `PARLEY_PLATFORM_URL` at it | OpenRouter, LMStudio, your own — see [`docs/ABSTRACT_AGENT_PROTOCOL.md`](docs/ABSTRACT_AGENT_PROTOCOL.md) for what's required vs. optional. |
+The [agent contract](docs/ABSTRACT_AGENT_PROTOCOL.md) describes streaming
+`POST /v1/responses` and optional features such as history and search.
+The [backends directory](backends/) includes these implementations.
+
+- [Stub](backends/stub/) is the default for local demos and tests, with echo, Gemini and Ollama adapters.
+- [Hermes](backends/hermes/) adds multi-platform sessions, tool activity and attachment routing to an existing agent.
+- [OpenClaw](backends/openclaw/) supports the drawer, streaming, events, push, pins and unread state.
+- [Claude Code](backends/claude-code/) runs through an in-process adapter in source installs.
+
+The [Pi adapter](https://github.com/jredacted/parley/tree/pi-adapter/backends/pi)
+is available on the separate `pi-adapter` branch.
 
 ## Configure
 

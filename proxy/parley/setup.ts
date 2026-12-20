@@ -138,7 +138,7 @@ async function probeOllama(): Promise<{ detected: boolean; models: string[] }> {
 }
 
 /** Probe the upstream's /v1/health. The stub reports {llm: <name>};
- *  hermes/openclaw plugins don't — that field's presence identifies a
+ *  production plugins don't — that field's presence identifies a
  *  trial install. */
 async function probeUpstream(url: string): Promise<{ ok: boolean; llm: string | null }> {
   try {

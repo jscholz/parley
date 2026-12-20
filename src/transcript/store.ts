@@ -696,7 +696,7 @@ export function appendInflight(chatId: string, env: ParleyEnvelope): void {
 }
 
 /** Record (or clear, with null) the chat's live turn-status text — the
- *  `status` envelope the hermes plugin derives from the gateway's
+ *  `status` envelope the backend plugin derives from the gateway's
  *  "⏳ Working — …" pulse, OR the empty-string placeholder a `typing`
  *  envelope sets before any heartbeat has arrived (see
  *  transcript/turnIndicator.ts). The projection turns it into the
@@ -726,7 +726,7 @@ export function setTurnActive(chatId: string, active: boolean | null): void {
   notify(chatId);
 }
 
-// ── Turn lifecycle (hermes on_processing_start/complete) ─────────────
+// ── Turn lifecycle (the gateway on_processing_start/complete) ─────────────
 //
 // When the backend brackets turns with turn_start/turn_end, those — and
 // the items page's turn_active — are the ONLY things that start or end a
@@ -775,8 +775,8 @@ function setAck(s: ChatState, umid: string | undefined, ack: TurnAck): void {
 }
 
 /** How long an echoed own send may wait for its turn_start with the dots
- *  up. hermes starts a turn within a moment of the message; a message that
- *  never gets one (a command hermes handles without a turn) must not keep
+ *  up. The gateway starts a turn within a moment of the message; a message that
+ *  never gets one (a command the gateway handles without a turn) must not keep
  *  "Thinking" up for long. */
 export const AWAIT_START_MS = 15_000;
 
@@ -808,7 +808,7 @@ export function noteTurnStart(chatId: string, turnId: string, userMessageId?: st
   notify(chatId);
 }
 
-/** Live turn_end. The chat goes idle when hermes reports no other turn
+/** Live turn_end. The chat goes idle when the gateway reports no other turn
  *  running (`activeTurns` from the plugin; our own set as a fallback). */
 export function noteTurnEnd(
   chatId: string, turnId: string, userMessageId: string | undefined,

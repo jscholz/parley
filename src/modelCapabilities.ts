@@ -16,7 +16,7 @@
 //          "will route through <fallback>".
 //        - Neither: disabled, tooltip explains why.
 //
-// Hermes auto-routes media_urls through `_enrich_message_with_vision`
+// The gateway auto-routes media_urls through `_enrich_message_with_vision`
 // → `vision_analyze_tool` → `auxiliary.vision` (gateway/run.py:6051),
 // so even text-only primaries can accept attachments end-to-end via
 // the fallback. That's why the gate stays enabled when the fallback
@@ -68,7 +68,7 @@ export function getVisionFallbackModel(): string | null {
 }
 
 /** Auxiliary vision advertisement — separate from per-model caps
- *  because it's config-driven on the hermes side, not model-driven.
+ *  because it's config-driven on the gateway side, not model-driven.
  *  Thin pass-through to the plugin's `/v1/parley/auxiliary-models`
  *  via the proxy. Idempotent: if a fetch is in flight or has already
  *  resolved, returns the existing promise. */
@@ -232,7 +232,7 @@ export function updateAttachButtonsState(): void {
   const enabled = primaryVision || !!visionFallbackModel;
   // Tooltip distinguishes the three states so the user knows which
   // path their image is taking — direct multimodal vs. auxiliary
-  // enrichment vs. unsupported. Hermes routes via auxiliary when the
+  // enrichment vs. unsupported. The gateway routes via auxiliary when the
   // primary doesn't support vision, see _enrich_message_with_vision.
   let attachTitle: string;
   let cameraTitle: string;
@@ -294,7 +294,7 @@ export function initModelCapabilities(opts: {
     updateAttachButtonsState();
   });
   // Tab-visibility return: re-fetch the auxiliary model advertisement
-  // (user may have edited hermes config while the PWA was backgrounded).
+  // (user may have edited agent config while the PWA was backgrounded).
   // Per-model caps invalidate via their 60s server-side memo.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {

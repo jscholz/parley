@@ -41,7 +41,7 @@ export interface AgentSettingDef {
   label: string;
   description?: string;
   category?: string;
-  /** Optional sub-heading within a category's section, e.g. hermes'
+  /** Optional sub-heading within a category's section, e.g. the agent's
    *  `runtime_profile` declares category "Agent", group "Runtime" so it
    *  renders under a small "Runtime" sub-label instead of loose among
    *  the top-level Agent rows (docs/LOCAL_MODE.md §1). Purely cosmetic
@@ -59,7 +59,7 @@ export interface AgentSettingDef {
    *  selectable — same treatment as Cron/Health card text) instead of
    *  an input, for ANY `type`. Never POSTed back. Protocol addition:
    *  docs/ABSTRACT_AGENT_PROTOCOL.md "Optional settings extension".
-   *  hermes' memory rows use this for `memory_llm` /
+   *  the agent's memory rows use this for `memory_llm` /
    *  `memory_embeddings` / `memory_status` — values that follow the
    *  active runtime profile and aren't independently editable here
    *  (docs/LOCAL_MODE.md §3). */
@@ -383,7 +383,7 @@ async function getAdapter(): Promise<any> {
  *  forked plugin that emits a novel category still surfaces SOMETHING
  *  rather than silently dropping rows.
  *
- *  Hermes plugin emits "Agent" / "Plugins" / "Session" today; all three
+ *  Backend plugin emits "Agent" / "Plugins" / "Session" today; all three
  *  are agent-internal concerns and slot into the Agent section. If a
  *  future category genuinely belongs in Voice input (e.g. an STT-related
  *  agent setting), add the mapping here.

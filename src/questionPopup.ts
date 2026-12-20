@@ -13,7 +13,7 @@
  *     Typing in the chat ALSO answers it (gateway text-intercept), so a
  *     dismissed pop-up isn't a dead end — the hint line says so.
  *   - approval → sends '/approve' | '/deny' through the normal command
- *     path (approvals resolve via hermes's own flow, not the questions
+ *     path (approvals resolve via the agent's own flow, not the questions
  *     route).
  *
  * Lifetime (redacted's spec): the pop-up STICKS until `expires_at`

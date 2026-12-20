@@ -179,7 +179,7 @@ function hhmmToMinutes(hhmm: string): number {
 }
 
 /** Aggregate push-delivery health for the proxy-owned prefs store
- *  (hermes delegates this to the plugin's /v1/push/health instead —
+ *  (the gateway delegates this to the plugin's /v1/push/health instead —
  *  see delegate.fetchPluginPushHealth). Surfaced through the
  *  notifications/diagnostics endpoint so the PWA can show "pushes are
  *  disabled" without journal access. Push-outage audit 2026-07-25:

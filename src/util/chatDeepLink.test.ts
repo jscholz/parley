@@ -14,7 +14,7 @@ import { parseChatDeepLink } from './chatDeepLink.ts';
 const ORIGIN = 'https://parley.example';
 
 describe('parseChatDeepLink', () => {
-  it('accepts the relative form hermes writes into the ⑂ branch reply', () => {
+  it('accepts the relative form the gateway writes into the ⑂ branch reply', () => {
     assert.deepEqual(parseChatDeepLink('/?chat=parley:abc-123', ORIGIN),
       { chatId: 'parley:abc-123', msgId: null });
   });

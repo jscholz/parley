@@ -1,5 +1,5 @@
 /**
- * Native (APNs) subscribe routes — only the hermes plugin can send APNs, so
+ * Native (APNs) subscribe routes — only the backend plugin can send APNs, so
  * outside plugin-owned mode the proxy answers 503 with a clear reason instead
  * of silently storing a token nobody will ever send to.
  */

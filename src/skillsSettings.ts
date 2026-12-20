@@ -1,7 +1,7 @@
 /**
  * @fileoverview Settings › Skills — everything the agent can load, searchable
  * and grouped by category (`GET /api/parley/skills`). A row opens the skill's
- * SKILL.md; the user's own skills can be edited there, the ones hermes
+ * SKILL.md; the user's own skills can be edited there, the ones the gateway
  * manages (built in, hub, external folders) are read-only and say why
  * (agentFileEditor.ts). Same screen as the native app's Skills, plus the file.
  */

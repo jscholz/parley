@@ -1,7 +1,7 @@
 // App-icon badge + per-chat unread state, server-driven.
 //
 // SSOT for sidebar badges + app badge + push dispatch is the backend
-// plugin's `unread_state` table (see project_hermes_parley_parity.md).
+// plugin's `unread_state` table.
 // This module is a read-through cache + thin client over those routes:
 //   GET  /api/parley/notifications/unread     → snapshot
 //   POST /api/parley/notifications/seen       ← {chat_id}

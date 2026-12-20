@@ -1,0 +1,9 @@
+#!/command/with-contenv sh
+# Backups: the nightly run (PARLEY_BACKUP_TIME, default 03:30 in TZ), weekly
+# thinning + check, and the health report every 15 min (distributions/hermes-box/README.md, "Backups").
+. /opt/parley-box/env.sh
+case "${PARLEY_BOX_BACKUPS:-on}" in 0|off|false|no|OFF|False|No)
+    echo "[backup] PARLEY_BOX_BACKUPS=${PARLEY_BOX_BACKUPS}: not scheduling backups"
+    exec /command/s6-setuidgid hermes /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py health --no-alert >/dev/null 2>&1 ; exit 0 ;;
+esac
+exec /command/s6-setuidgid hermes nice -n 10 /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py watch 2>&1

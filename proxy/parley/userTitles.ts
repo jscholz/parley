@@ -1,7 +1,7 @@
 /**
  * User-set title marker (meeting-polish #25, the never-clobber rule).
  *
- * The upstream has no user-vs-auto title distinction (hermes'
+ * The upstream has no user-vs-auto title distinction (the agent's
  * auto-titler and a manual PATCH rename write the same sessions.title
  * column — the known shadowing backlog item). But every MANUAL rename
  * from any parley client flows through this proxy's

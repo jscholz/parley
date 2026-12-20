@@ -14,7 +14,7 @@ import type { EnvelopeType } from '../proxy/parley/contract/envelopes.ts';
 
 export const SUBSCRIBED_ENVELOPE_TYPES = [
   'reply_delta', 'reply_final', 'image', 'typing',
-  // hermes' processing bracket — see proxyClient handleEnvelope.
+  // the agent's processing bracket — see proxyClient handleEnvelope.
   'turn_start', 'turn_end',
   // Ephemeral working indicator (plugin-converted gateway heartbeat).
   'status',

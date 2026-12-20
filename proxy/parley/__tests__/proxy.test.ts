@@ -663,7 +663,7 @@ test('user_message — broadcast envelope reaches /api/parley/stream subscribers
     const reader = r.body!.getReader();
     const dec = new TextDecoder();
 
-    // Push the envelope as if hermes plugin had just emitted it.
+    // Push the envelope as if backend plugin had just emitted it.
     await new Promise<void>((rs) => setTimeout(rs, 50));
     rig.fakeAgent.pushOutOfTurnEvent({
       type: 'user_message',

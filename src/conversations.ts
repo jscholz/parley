@@ -2,7 +2,7 @@
  * @fileoverview chat_id-keyed conversation registry, IndexedDB-backed.
  *
  * Owns the canonical PWA-side list of conversations for backends that
- * use chat_ids as their session-routing primitive (hermes-gateway and
+ * use chat_ids as their session-routing primitive (proxy client and
  * future peers). Each sidebar row IS one record here; "new chat" mints
  * a fresh UUID locally — the proxy never learns a chat_id exists until
  * the user sends the first message under it.
@@ -222,11 +222,11 @@ export async function updateLastMessageAt(chat_id: string, ts: number): Promise<
 /** Patch the title ONLY when it's still the 'New chat' placeholder
  *  (or empty) AND no userTitle has been set. Used by the send flow to
  *  surface the user's first-message text in the drawer for in-flight
- *  new chats — server-side state.db is empty until hermes' post-turn
+ *  new chats — server-side state.db is empty until the agent's post-turn
  *  append_to_transcript fires, so the drawer's listSessions merge
  *  for a brand-new chat falls back to local IDB; without this, a
  *  20-second tool-using turn would show 'New chat' the whole time.
- *  Idempotent: a row that already has a real title (hermes-generated
+ *  Idempotent: a row that already has a real title (agent-generated
  *  or user-renamed) is left alone. */
 export async function stampPlaceholderTitle(chat_id: string, title: string): Promise<void> {
   if (!title) return;
@@ -264,7 +264,7 @@ export async function updateTitle(chat_id: string, title: string): Promise<void>
 
 /** Same shape but also stamps `userTitle` so the drawer-list merge
  *  prefers it over server-side auto-generated titles. The user
- *  explicitly renamed; stop letting hermes' compression renumber etc.
+ *  explicitly renamed; stop letting the agent's compression renumber etc.
  *  shadow that. Cleared only by deleting the row. */
 export async function setUserTitle(chat_id: string, title: string): Promise<void> {
   const db = await openDB();

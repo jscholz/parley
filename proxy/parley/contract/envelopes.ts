@@ -2,8 +2,7 @@
  * @fileoverview THE envelope contract between the upstream agent, the
  * proxy, and the PWA — one definition, checked in three places.
  *
- * Why this file exists (2026-10-26 coupling audit, docs/
- * PARLEY_HERMES_COUPLING_AUDIT.md §1.2): the set of stream envelope
+ * Why this file exists (2026-10-26 coupling audit): the set of stream envelope
  * types was written down in seven places that disagreed — the plugin's
  * emit sites, `upstream.ts`'s union, `stream.ts`'s hand-maintained
  * FANOUT allow-list, `src/transcript/types.ts`'s mirror, the PWA's
@@ -21,7 +20,7 @@
  *     is in the union but not in a list fails `tsc` (see the exhaustive
  *     check at the bottom), so adding a variant forces the decision.
  *   - The plugin declares the types it emits in
- *     `backends/hermes/plugin/parley_envelopes.py`; the PWA declares what
+ *     `parley_envelopes.py`; the PWA declares what
  *     it subscribes to in `src/envelopeTypes.ts`. The contract test
  *     (`proxy/parley/__tests__/contract-envelopes.test.ts`) pins
  *     plugin ⊆ upstream list, and upstream ∪ proxy == PWA subscriptions.
@@ -52,12 +51,12 @@ export type ParleyEnvelope =
   | { type: 'tool_call'; chat_id: string; call_id: string; tool_name: string; args: unknown; started_at?: string }
   | { type: 'tool_result'; chat_id: string; call_id: string; tool_name: string; result: unknown; duration_ms?: number }
   | { type: 'typing'; chat_id: string }
-  /** Ephemeral working indicator. The hermes plugin converts the gateway's
+  /** Ephemeral working indicator. The backend plugin converts the gateway's
    *  "⏳ Working — N min — iteration i/n, tool" heartbeat into this (keyed
    *  `status_<chat>`), so it renders as the turn-status line, never a
    *  bubble. Not persisted; ignored on ring replay. */
   | { type: 'status'; chat_id: string; message_id?: string; text?: string; state?: 'working' | 'done'; ts?: number }
-  // hermes' processing bracket (plugin on_processing_start/complete).
+  // the agent's processing bracket (plugin on_processing_start/complete).
   // turn_id pairs them; user_message_id names the bubble to mark.
   | { type: 'turn_start'; chat_id: string; turn_id: string; user_message_id?: string }
   | { type: 'turn_end'; chat_id: string; turn_id: string; user_message_id?: string;
@@ -78,7 +77,7 @@ export type ParleyEnvelope =
   | { type: 'error'; chat_id: string; message: string; user_message_id?: string }
   // ── Out-of-turn, upstream-owned (ride `/v1/events`) ────────────────
   // Unified elicitation (2026-07-13): the agent is blocked on a user
-  // answer. hermes emits these for clarify; the claude-code backend
+  // answer. The gateway emits these for clarify; the claude-code backend
   // for canUseTool approvals. The PWA renders a pop-up; answers ride
   // POST /api/parley/questions/{id}. expires_at null = sticks until
   // answered.
@@ -87,7 +86,7 @@ export type ParleyEnvelope =
       kind: string; question: string; choices?: string[];
       allow_free_text?: boolean; expires_at?: number | null; urgent?: boolean;
     }
-  // display_doc → Docs shelf push (hermes plugin + claude-code MCP shim),
+  // display_doc → Docs shelf push (backend plugin + claude-code MCP shim),
   // and the meeting pipeline's transcript pushes (proxy, source 'capture').
   // The proxy adds the transcript card before fan-out (docs/ARTIFACTS.md):
   // `artifact_id` is that row's parley_id (GET …/messages?around=<it>),
@@ -149,7 +148,7 @@ export type ParleyEnvelope =
 export type EnvelopeType = ParleyEnvelope['type'];
 
 /** Types an upstream agent may publish (in-turn stream or `/v1/events`).
- *  The hermes plugin's `parley_envelopes.ENVELOPE_TYPES` must be a
+ *  The backend plugin's `parley_envelopes.ENVELOPE_TYPES` must be a
  *  subset; the contract test enforces it. */
 export const UPSTREAM_ENVELOPE_TYPES = [
   'reply_delta', 'reply_final', 'tool_call', 'tool_result', 'typing', 'status',

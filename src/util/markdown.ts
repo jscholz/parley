@@ -28,7 +28,7 @@ export function phoneFromLabel(label: string): string | null {
 }
 
 /** One markdown link. tel: links become phone links (tap → Call / Copy,
- *  phoneLinks.ts); a tel: target hermes masked ("+442****6690") is
+ *  phoneLinks.ts); a tel: target the gateway masked ("+442****6690") is
  *  rebuilt from the label's digits, which the masker leaves alone. */
 function renderLink(label: string, href: string): string {
   if (/^tel:/i.test(href)) {
@@ -84,7 +84,7 @@ export function miniMarkdown(s) {
   // Inline code
   t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
   // Link TARGETS are lifted out before the emphasis rules: a `*` or `_`
-  // inside a URL is not formatting. Field 2026-10-20: hermes' redaction
+  // inside a URL is not formatting. Field 2026-10-20: the agent's redaction
   // masked a number to `tel:+442****6690` and the bold rule turned the
   // href into "+44 2<strong><strong>6690" on the iPhone dial sheet.
   const hrefs = [];

@@ -1,5 +1,0 @@
-#!/command/with-contenv sh
-# The Parley proxy: serves the web app and talks to the Hermes plugin.
-. /opt/parley-box/env.sh
-cd /opt/parley
-exec /command/s6-setuidgid hermes node --disable-warning=ExperimentalWarning server.ts 2>&1

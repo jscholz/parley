@@ -131,7 +131,7 @@ describe('project: durable only', () => {
     assert.equal(ar.complete, true);
   });
 
-  it('hermes unix-seconds timestamps get normalized to ms', () => {
+  it('the gateway unix-seconds timestamps get normalized to ms', () => {
     const sec = 1_747_000_000;  // < 1e12
     const s = state({ durable: [{ id: 'u1', parley_id: 'umsg_1', role: 'user', content: 'x', timestamp: sec }] });
     const out = project(s);
@@ -606,7 +606,7 @@ describe('project: ordering across turns', () => {
         tool('5', 'c1', 'skill_view', '{"name":"redacted-brain"}', sameSecond - 59),
         a('msg_done', 'Done. Split is live.', sameSecond),
         u('umsg_2', '> I preserved the old monolithic skill here', sameSecond),
-        tool('6', 'c2', 'skill_view', '{"name":"hermes-agent"}', sameSecond),
+        tool('6', 'c2', 'skill_view', '{"name":"example-agent"}', sameSecond),
         a('msg_good', 'Good push. You were right.', sameSecond),
       ],
     });
@@ -854,7 +854,7 @@ describe('project: heal-rekeyed user twin vs live client state (field 2026-07-15
   // drops the client-minted key. But the live client's inflight echo and
   // pendingSend are keyed by its OWN mint — if that key loses, the echo
   // walk re-adds it as a ghost bubble at the transcript tail. Real ids +
-  // timestamps below (unix seconds, hermes shape).
+  // timestamps below (unix seconds, the gateway shape).
   const SENT_SEC = 1_784_148_027;                       // 20:40:27
   const CLIENT_KEY = 'umsg_1784148027542_jy4tqfcm';     // row 74399 (client mint)
   const HEAL_KEY = 'umsg_1784147961892_hfg8d15d';       // row 74532 (heal mint, predates send)
@@ -976,7 +976,7 @@ describe('project: heal-rekeyed user twin vs live client state (field 2026-07-15
 });
 
 describe('project: compaction-replay durable twins (field 2026-07-16)', () => {
-  // Field shape (chat redacted…, session 20260715_133109): hermes-core's
+  // Field shape (chat redacted…, session 20260715_133109): the gateway's
   // in-place compaction re-flushed the rebuilt context into the same
   // session — verbatim copies of every recent message, UNANNOTATED
   // (parley_id null; the plugin heal now refuses to link/insert for
@@ -1417,7 +1417,7 @@ describe('projection: server-authoritative turnActive (2026-09-15)', () => {
   });
 });
 
-describe('projection: lifecycle backend (hermes turn_start/turn_end, 2026-09-23)', () => {
+describe('projection: lifecycle backend (the gateway turn_start/turn_end, 2026-09-23)', () => {
   const nowSec = () => Math.floor(Date.now() / 1000);
   const answered = () => [u('umsg_q1', 'q1', nowSec() - 60), a('msg_e1', 'echo1', nowSec() - 55)];
   const indicator = (out: ReturnType<typeof project>) =>
@@ -1432,7 +1432,7 @@ describe('projection: lifecycle backend (hermes turn_start/turn_end, 2026-09-23)
       turnActive: false,
       turnLifecycle: true,
     }));
-    assert.ok(!indicator(out), 'no indicator once hermes says the turn ended');
+    assert.ok(!indicator(out), 'no indicator once the gateway says the turn ended');
     assert.ok(out.filter(x => x.kind === 'activityRow').every(x => (x as any).complete));
   });
 
@@ -1441,7 +1441,7 @@ describe('projection: lifecycle backend (hermes turn_start/turn_end, 2026-09-23)
     assert.ok(out.some(x => x.kind === 'turnStatus'));
   });
 
-  it('a young send hermes has not started yet carries the indicator; once acked it does not', () => {
+  it('a young send the gateway has not started yet carries the indicator; once acked it does not', () => {
     const now = Date.now();
     const send: PendingSend = { messageId: 'umsg_p1', text: 'q', source: 'text', sentAt: now - 200, failed: false };
     const before = project(state({ durable: answered(), pendingSends: [send], turnLifecycle: true, turnActive: false }));
@@ -1470,9 +1470,9 @@ describe('projection: lifecycle backend (hermes turn_start/turn_end, 2026-09-23)
 });
 
 describe('project: /steer sent to an idle agent (field 2026-10-20)', () => {
-  // The client sent "/steer X" under umsg K; hermes ran it as a plain
+  // The client sent "/steer X" under umsg K; the gateway ran it as a plain
   // message and stored "X". Mid-turn the read served the envelope row
-  // (K, "/steer X") AND hermes' not-yet-linked row ("X", no parley_id).
+  // (K, "/steer X") AND the agent's not-yet-linked row ("X", no parley_id).
   const K = 'umsg_1792520610599_rwd8m5ed';
   const steer = '/steer include links to suppliers';
   const plain = 'include links to suppliers';

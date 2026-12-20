@@ -1,4 +1,4 @@
-// Status-note matcher (2026-10-23): the agent-side notes hermes persists
+// Status-note matcher (2026-10-23): the agent-side notes the gateway persists
 // as assistant messages must never be offered for playback.
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';

@@ -3,7 +3,7 @@
  *
  * Bug: the in-transcript "Working" bubble (`transcript/store.ts`'s
  * `turnStatus`, rendered by projection.ts as the bottom-pinned
- * turn-status line) was set ONLY by a `status` envelope — the hermes
+ * turn-status line) was set ONLY by a `status` envelope — the gateway
  * plugin's conversion of the gateway's periodic progress heartbeat,
  * gated by `agent.gateway_notify_interval` (default 180s, not
  * overridden). `typing` envelopes arrive roughly every 2s throughout a
@@ -192,7 +192,7 @@ export function noteTurnStarted(chatId: string, opts: NoteOpts = {}): void {
  *  end-of-turn signal, so the dots sat there for up to
  *  TURN_INDICATOR_STALE_MS + the sweep's own interval — and the reason a
  *  slash command "fixed" it is that the next turn's envelopes reset the
- *  bookkeeping. hermes does not reliably send a terminal `status` for a
+ *  bookkeeping. The gateway does not reliably send a terminal `status` for a
  *  turn, so `reply_final` is the signal to use.
  *
  *  INTERIM finals do not end anything: a heartbeat/inactivity send carries

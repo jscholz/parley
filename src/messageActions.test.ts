@@ -18,7 +18,7 @@ test('rewind to a user message counts it and every later user turn', () => {
   assert.equal(userTurnsFrom(rows, 'umsg_d'), 1);
 });
 
-test('a persisted slash command is not a user turn hermes would count', () => {
+test('a persisted slash command is not a user turn the gateway would count', () => {
   assert.equal(userTurnsFrom(rows, 'umsg_c'), 1, 'only "third" after the command row');
 });
 

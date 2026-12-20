@@ -12,7 +12,7 @@
  *   - POST   /v1/responses                (streaming SSE)
  *   - GET    /v1/events                   (persistent SSE)
  *
- * The fixture is intentionally minimal: it doesn't simulate hermes's
+ * The fixture is intentionally minimal: it doesn't simulate the agent's
  * full state.db behavior. Tests configure exactly the rows + replies
  * they need via setSessions / setGatewaySessions / setItems /
  * enqueueTurnEvents / pushOutOfTurnEvent.

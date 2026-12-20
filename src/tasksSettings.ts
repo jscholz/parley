@@ -20,7 +20,7 @@
  * `job_run` stream envelope, and opens a Console: the agent's own record of
  * the run, read live and stored nowhere on our side.
  *
- * Generic on purpose: nothing here encodes hermes concepts. An agent
+ * Generic on purpose: nothing here encodes backend-specific concepts. An agent
  * without a scheduler returns 404 and the section says so.
  *
  * Same refresh policy as agentSettings.ts: load() on panel open and close.

@@ -4,7 +4,7 @@
  * Field: "they also have a rewind so that you can undo a send and redirect
  * the conversation … this is basically the exact functionality I want."
  *
- * hermes offers two session commands to gateway clients and nothing
+ * The gateway offers two session commands to clients and nothing
  * finer: `/undo N` soft-deletes the last N user turns and everything
  * after them; `/branch <title>` copies the WHOLE session into a new chat
  * and replies with a link to it. So:
@@ -22,7 +22,7 @@
  * tenants (approvals.destructive_slash_confirm: false): Parley asks once,
  * in its own dialog, before sending the undo.
  *
- * Both refuse while a turn is running: hermes would refuse too (the
+ * Both refuse while a turn is running: the gateway would refuse too (the
  * session lease), and the rows are about to change under the count.
  */
 import { confirmDialog } from './confirmDialog.ts';
@@ -32,8 +32,8 @@ import type { ConversationItem } from './transcript/types.ts';
 import { log } from './util/log.ts';
 
 const rowId = (r: ConversationItem): string => String(r.parley_id ?? r.id);
-/** A user turn hermes counts for /undo: a message, not a slash command
- *  (hermes intercepts those before the session; a backend that persists
+/** A user turn the gateway counts for /undo: a message, not a slash command
+ *  (the gateway intercepts those before the session; a backend that persists
  *  them anyway must not inflate the count). */
 const isUserTurn = (r: ConversationItem): boolean => r.role === 'user' && !/^\s*\//.test(r.content || '');
 
@@ -58,13 +58,13 @@ export function userTurnsAfter(rows: readonly ConversationItem[], messageId: str
   return n;
 }
 
-/** The `/?chat=<id>` link hermes' /branch reply carries. */
+/** The `/?chat=<id>` link the agent's /branch reply carries. */
 export function branchChatIdFromReply(text: string): string | null {
   const m = /[?&]chat=([^&\s)"'>]+)/.exec(text || '');
   return m ? decodeURIComponent(m[1]) : null;
 }
 
-/** The chat's user turns as hermes will count them: durable rows plus
+/** The chat's user turns as the gateway will count them: durable rows plus
  *  sends still in flight (a rewind right after a send is THE case, and
  *  that send is not a durable row yet). */
 export function turnRows(chatId: string): ConversationItem[] {
@@ -119,7 +119,7 @@ export async function requestRewind(opts: { chatId: string; messageId: string; t
   if (!ok) return false;
   // Non-clobbering: whatever is in the box stays, the rewound text follows.
   composerDrafts.appendDraft(opts.chatId, opts.text);
-  // Irreversible on the backend (hermes soft-deletes, no restore for
+  // Irreversible on the backend (the gateway soft-deletes, no restore for
   // gateway clients), so the command is HELD for a few seconds behind an
   // Undo — the mail-client undo-send pattern — on top of the dialog.
   holdRewind(n, opts.chatId);

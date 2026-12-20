@@ -38,6 +38,6 @@ __pycache__/
 node_modules
 
 # Parley box secrets: box.env, box2.env (a second box), any other env file
-docker/box.env
+distributions/hermes-box/box.env
 *.env
 **/*.env

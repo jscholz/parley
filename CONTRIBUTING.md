@@ -73,11 +73,12 @@ Generic / backend-agnostic tests live in `test/`:
 - `commit-word.test.ts`, `voice-interim-promote.test.ts` (voice state machines)
 - `tts-clean.test.ts`, `fallback.test.ts`, `sessionFilter.test.ts`
 
-Backend-specific tests are co-located with the proxy module under
-`proxy/parley/__tests__/` (`proxy.test.ts` + harness, `settings.test.ts`).
-A fork swapping hermes for another backend deletes
-`proxy/parley/` + `backends/hermes/plugin/` and loses no tests
-elsewhere.
+Proxy tests live in `proxy/parley/__tests__/`. The proxy and PWA share
+the [agent contract](docs/ABSTRACT_AGENT_PROTOCOL.md). Keep backend-specific
+logic in `backends/` and packaging in [distributions/](distributions/).
+`test/agent-agnostic.test.ts` guards the boundary. The shared Dockerfile
+has [Parley](distributions/parley/) and [Hermes box](distributions/hermes-box/)
+targets. Both Compose builds use the repository root as context.
 
 UX tests (browser-DOM scenarios) belong in `test/` because they test the
 PWA shell, not a backend. See `docs/UX_TEST_PLAN.md` for the proposed
@@ -319,6 +320,6 @@ and the hermes backend guide) inside a throwaway `ubuntu:24.04`
 container, as a brand-new user would, and prints what broke. Run it
 before changing anything under `backends/hermes/README.md`,
 `backends/hermes/plugin/README.md`, `install.sh` or `bin/cli.mjs`.
-`proxy/parley/__tests__/hermesInstallDocs.test.ts` guards the hermes
+`test/hermesInstallDocs.test.ts` guards the hermes
 guide's load-bearing lines (the `plugins.enabled` opt-in, no references
 to deleted files) in the ordinary unit run.

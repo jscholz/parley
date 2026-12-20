@@ -47,7 +47,7 @@ export interface SetupOption {
 
 /** One way the Parley box can embed memories, the bank, and a change in
  *  progress — the `memory` part of the status document (the box's embedding
- *  tool declares it: docker/rootfs/opt/parley-box/memory/embeddings.py). */
+ *  tool declares it: embeddings.py). */
 export interface MemorySpecView { option: string; label: string; model?: string; dims?: number; base_url?: string }
 export interface MemoryJob {
   id?: string;

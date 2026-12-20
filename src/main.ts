@@ -905,7 +905,7 @@ async function boot() {
   function cleanupAbandonedChat(leavingId: string | null): void {
     if (!leavingId) return;
     if (draft.hasContent() || attachments.hasPending()) return;
-    // In-flight skip: if the user just sent a message and hermes hasn't
+    // In-flight skip: if the user just sent a message and the gateway hasn't
     // yet persisted (post-turn append_to_transcript), `cached.messageCount`
     // is still 0 — the cleanup heuristic below would treat this as an
     // unsent orphan and wipe the local IDB row. On switch-back,
@@ -1399,7 +1399,7 @@ async function boot() {
     };
     wait();
   });
-  // In-app chat links (`/?chat=<id>[&msg=<id>]` — the grammar hermes'
+  // In-app chat links (`/?chat=<id>[&msg=<id>]` — the grammar the agent's
   // /branch reply uses to point at the new chat) switch in place through
   // the notification-tap path instead of reloading the app. Capture phase
   // so bubble-level click handlers (message menus, selection) never see
@@ -1896,7 +1896,7 @@ async function boot() {
         bootMark('onStatus connected');
         status.setStatus('Gateway: connected', 'ok');
         status.setConnectionLost(false);
-        // For backends that browse sessions (hermes), resume the adapter's
+        // For backends that browse sessions, resume the adapter's
         // default conversation on boot. If it's empty (fresh install),
         // replaySessionMessages is a no-op and the user gets the blank
         // welcome. For backends without session browsing (openclaw),
@@ -1909,7 +1909,7 @@ async function boot() {
           // notification click path — service-worker navigates the
           // window to `/?chat=X&msg=Y` and we hydrate that chat + scroll
           // to that message. Previously, the notification content could
-          // be unreachable after navigating to a chat from a banner. The companion fix is the hermes
+          // be unreachable after navigating to a chat from a banner. The companion fix is the gateway
           // plugin persisting notifications to a parley-owned sibling
           // table so the msg is in the transcript by the time we land.
           let urlChatId: string | null = null;
@@ -2201,7 +2201,7 @@ async function boot() {
         result: e.result, duration_ms: e.durationMs,
       });
     },
-    // Adapter-driven reconcile: hermes-gateway fires this when its
+    // Adapter-driven reconcile: proxy client fires this when its
     // persistent SSE channel has been down long enough that the
     // server's replay ring may have rolled over. Re-render the active
     // chat from the freshly-fetched transcript via the same path the
@@ -2231,7 +2231,7 @@ async function boot() {
       // here and the paint (replaySessionMessages re-checks).
       replaySessionMessages(switchCtl.viewTokenFor(e.conversation), messages, pagination, undefined, undefined, { preserveScrollIfLive: true });
     },
-    // Adapter-relayed new-session announcement. The legacy hermes adapter
+    // Adapter-relayed new-session announcement. The legacy gateway adapter
     // surfaces these from the proxy's drawer-events SSE; other adapters
     // leave the callback unfired and the drawer waits for the next list
     // poll to pick up new sessions. The drawer paints a synthetic
@@ -3294,7 +3294,7 @@ async function boot() {
       // comes back through Retry, which restores the text).
       composerDrafts.clearDraft(sendChatId);
       // A typed message in this chat also answers any pending clarify
-      // via the gateway's text-intercept — drop the pop-up so it
+      // via gateway's text-intercept — drop the pop-up so it
       // doesn't outlive the question it was asking.
       if (sendChatId) questionPopup.noteUserSentText(sendChatId);
       autoResize();
@@ -3628,7 +3628,7 @@ async function boot() {
     // Resolve modalities from the live caps lookup. If models.dev knows
     // the model, label is "text" or "text, image" based on supports_vision;
     // otherwise fall back to "text" plus a note if vision_fallback_model
-    // is configured (hermes will route via auxiliary).
+    // is configured (the gateway will route via auxiliary).
     void fetchModelCaps(modelId).then(caps => {
       let inputs: string;
       const fallback = getVisionFallbackModel();
@@ -3850,7 +3850,7 @@ async function boot() {
       // (20260430_092241_ff0bada3 "Series A pitch deck init",
       // 20260501_062917_89254e19 "YouTube investment memo") were wiped
       // by this sweep when their messageCount transiently read 0 during
-      // hermes session-rotation/compression. Reaches into server state
+      // agent session-rotation/compression. Reaches into server state
       // for "tidiness" — a backend-destructive optimization with no
       // user signal. Hard rule: parley never auto-deletes
       // server-side data. Stale empty rows live in the drawer until the
