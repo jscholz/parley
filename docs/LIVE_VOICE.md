@@ -18,8 +18,12 @@ client is `audio-bridge/live_voice.py`; a small server that satisfies it
 is `audio-bridge/tests/fake_realtime.py`.
 
 **Status.** Written from OpenAI's documentation as read on 2026-12-19
-and tested against the fake server only. It has not been run against
-OpenAI's service or any other real server.
+and tested against the fake server. To check a real server against it,
+run the probe (see "Checklist for a server"):
+
+```
+python audio-bridge/tools/realtime_probe.py --url wss://host/v1/realtime [--token KEY] [--wav speech.wav] [--image photo.jpg]
+```
 
 ## Setting it up
 
@@ -33,6 +37,7 @@ Environment of the audio bridge, read once at boot:
 | `PARLEY_LIVE_VOICE` | no | Output voice (OpenAI: `marin`, `cedar`, …). |
 | `PARLEY_LIVE_TRANSCRIBE_MODEL` | no | Model that transcribes the user's speech. Default `gpt-transcribe`; `none` asks for no transcription. |
 | `PARLEY_LIVE_AGENT_TIMEOUT_S` | no | How long `ask_agent` waits for the agent. Default 300. |
+| `PARLEY_LIVE_RECORD` | no | `0` turns recording off (tests; a proxy without the capture API). Default on — every live call is recorded (§10). |
 
 In the app: the call button's menu has **Live voice**. With it on, Live
 call on, and a server configured, the call button opens a live call;
@@ -219,6 +224,14 @@ answer the `response.cancel` with an `error` whose `code` contains
 normal. A `speech_started` with nothing playing and no response in
 progress produces no messages.
 
+**A cancel the server starts.** A server that detects the barge-in
+itself cuts its reply and sends `response.done` with
+`status: "cancelled"` without being asked. The bridge then does steps 1
+and 2 above (no `response.cancel` — the server already stopped): the
+queued audio the user never heard is dropped and the item is truncated
+at what was played, so the model's record, the recording (§10) and the
+transcript line (marked as cut off) all match what the user heard.
+
 The Parley client can also report an interruption it detected locally;
 the bridge handles it exactly as above.
 
@@ -247,7 +260,31 @@ item in `response.done` → `response.output`. `arguments` is a JSON
 complete (`call_id`, `name`, `arguments`).
 
 **While it runs.** The bridge posts the request to the user's agent as a
-normal chat turn and waits for the reply, by default up to 300 s. The
+normal chat turn and waits for the reply, by default up to 300 s. What
+the agent receives:
+
+- **text** — a short plain digest of the call so far (the last 12 lines,
+  at most ~1500 characters, oldest dropped first), then the request:
+
+  ```
+  [Live call, the last things said (most recent last)]
+  User: Can you check my calendar for tomorrow?
+  Voice: Sure, one moment.
+
+  [Request from the live call]
+  What is on the calendar tomorrow?
+  ```
+
+  The agent needs this because the call's own lines are not in its
+  history (§10): without it "book that" has no "that".
+- **up to 3 camera frames**, when the camera is on: the newest frame and
+  the most recent earlier ones taken within the 10 s before the request
+  (`live_frames.select_request_frames`, the one place the rule lives).
+  They are **ordinary image attachments** on the same
+  `POST /api/parley/messages` a picked image from the web client uses
+  (`{type:"image", mimeType:"image/jpeg", fileName:"camera-<t_ms>.jpg",
+  content:"data:image/jpeg;base64,…"}`), taken from the call's recorded
+  copies. These are the only frames that ever reach the agent's context. The
 connection stays open, audio keeps flowing, the user can keep talking
 and the model can keep answering. A server must not close a session
 because a function result is outstanding.
@@ -263,10 +300,12 @@ because a function result is outstanding.
 { "type": "response.create" }
 ```
 
-- `output` is a JSON string: `{"reply": "<the agent's final reply>"}`,
-  or `{"error": "<why there is none>", "partial_reply"?: "…"}`. The
-  reply is the agent's text as written (it may contain Markdown); the
-  model is expected to put it into spoken form.
+- `output` is a JSON string: `{"reply": "<the agent's reply>"}`, or
+  `{"error": "<why there is none>", "partial_reply"?: "…"}`. The reply is
+  **plain text, Markdown stripped, at most ~700 characters** (cut at a
+  sentence end): duplex models read a tool result out nearly verbatim,
+  and some servers cap it. The agent's full reply, as written, is in the
+  chat as its normal turn.
 - If the model is mid-response when the result is ready, the bridge
   sends the `function_call_output` at once and holds `response.create`
   until that response's `response.done` (at most 30 s).
@@ -289,10 +328,12 @@ no text anywhere.
 Completed events may arrive late and out of order relative to the
 replies; they are matched by `item_id`.
 
-What Parley does with them today: each is forwarded to the client on the
-call's data channel and written to the bridge log. They are **not** yet
-stored in the chat. What the agent was asked through `ask_agent`, and
-what it answered, is in the chat as an ordinary turn.
+What Parley does with them: each is forwarded to the client on the
+call's data channel. The final ones (`…transcription.completed`, and
+`…output_audio_transcript.done`) are recorded (§10): into the call's
+`transcript.md`, and into the chat as rows marked as from a live call.
+What the agent was asked through `ask_agent`, and what it answered, is
+in the chat as an ordinary turn.
 
 ## 8. Errors and lifetime
 
@@ -316,6 +357,80 @@ what it answered, is in the chat as an ordinary turn.
   (the new session never made the call). The agent's reply is in the
   chat.
 - When the call ends the bridge closes the socket.
+
+## 9. Images (the camera)
+
+When the user turns the camera on in a live call, the client sends one
+JPEG a second (long side ≤ 768 px, short side ≥ 448 px, quality 0.85) to
+the bridge, which forwards each to the server as a user message, with no
+`response.create` (a frame is context, not a turn):
+
+```json
+{ "type": "conversation.item.create",
+  "item": { "type": "message", "role": "user",
+            "content": [ { "type": "input_image", "image_url": "data:image/jpeg;base64,…" } ] } }
+```
+
+A server may attach only the newest image to its next unit of
+conversation, and may answer with `conversation.item.added` or nothing.
+The bridge sends one frame at a time: a frame that arrives while the
+previous one is still being sent, or while the server is not connected,
+is **dropped** for the model (counted, never queued). Every frame is
+still recorded (§10).
+
+From the browser to the bridge, frames travel on the call's existing
+data channel in JSON pieces — `{type:"live-frame", id, part, parts,
+data}`, where the `data` of all parts concatenates to the frame's base64
+— rather than as a WebRTC video track: the model and the recording both
+want one still JPEG a second, which the page already has; a track would
+carry 30 fps that the bridge would decode and re-encode. The client drops
+(never queues) a frame while more than 256 KB are still waiting on the
+channel. Only the newest frame is assembled: a newer frame abandons an
+unfinished older one.
+
+Camera permission denied: the call goes on audio-only and the client
+says so. The choice (on/off) is remembered per device; it starts off.
+
+## 10. Recording
+
+Every live call is recorded, like a meeting:
+
+- **The capture.** When a call connects, the bridge opens a capture with
+  `kind: "live-call"` linked to the chat (docs/CAPTURE_API.md), and
+  closes it when the call ends — hung up, failed, or the server gone for
+  good after the reconnect attempts. One call is one capture across
+  model-server reconnects (servers cap sessions, e.g. at 30 min); each
+  reconnect is noted in the manifest. The meeting pipeline
+  (transcription, speaker detection, the summary turn) does not run for
+  a call.
+- **Audio, both directions**, written as it happens in 30 s stereo AAC
+  segments (left: the user's microphone as sent to the model; right: the
+  model's voice **as played** — taken from the outbound track, so a reply
+  cut by a barge-in, the client's or the server's, is cut in the
+  recording). Both channels sit on one arrival clock; a gap in one (the
+  model is quiet, ~1 s pauses are normal) is silence at its own time.
+  Playback stitches the segments like a meeting's.
+- **Frames**: every camera frame, at `frames/<ms since the start>.jpg`.
+- **Text**: the final transcript lines, both sides, into the capture's
+  `transcript.md` (time + speaker, interrupted replies marked).
+- **In the chat**: each line as a Parley row marked as from a live call
+  (`kind`/`origin` `live`), plus one card for the call (duration, and
+  whether video was recorded) that opens the transcript with audio
+  playback and a frame scrubber synced to it. These rows are **not**
+  agent turns and the agent does **not** see them in its own history —
+  it gets the digest with each `ask_agent` request instead (§6). The
+  chat rows need the agent's optional append route
+  (ABSTRACT_AGENT_PROTOCOL §live-rows); without it there are no rows,
+  and the transcript is still in the capture.
+- **Storage**: audio and frames follow the storage policy for capture
+  media (Settings › Storage counts both); the transcript stays.
+
+The call screen shows a **Recording** mark while the capture is open,
+and the first call on a device says once that live calls are recorded.
+
+Bridge side: `audio-bridge/live_recording.py` (the capture client — the
+only place that has both directions as audio), `live_frames.py`;
+proxy side: `proxy/parley/captureLive.ts`, `proxy/parley/liveRows.ts`.
 
 ## Older names
 
@@ -343,7 +458,14 @@ Must:
 8. Stay connected while a function result is outstanding.
 
 Should: send `session.created`, `response.output_audio.done`, the
-transcript events, `error` events with a readable `message`.
+transcript events, `error` events with a readable `message`; accept an
+`input_image` message item (§9) without an error.
+
+`audio-bridge/tools/realtime_probe.py` checks a running server against
+this list and prints PASS/FAIL per check (exit 0 when every "must"
+passes). It needs nothing else of the bridge running; pass `--wav` with
+real speech (16 or 24 kHz mono PCM16) so the server's turn detection has
+something to detect, and `--image` for a real picture.
 
 May ignore: `voice`, the transcription model name, `tool_choice`,
 `output_modalities`, `content_index`, the `model` query parameter.
@@ -359,6 +481,10 @@ On the call's data channel, in `live` mode:
 | `{type:'live-transcript', role, text, is_final, item_id, interrupted?}` | Transcripts (§7). `interrupted` marks an assistant line the user cut short. |
 | `{type:'live-interrupted'}` | Playback was cut because the user spoke. |
 | `{type:'live-delegation', state, request?, detail?}` | `started`, then `finished` or `failed`. |
+| `{type:'live-recording', state:'on'\|'off', capture_id?, detail?}` | Whether the call is being recorded (§10); sent when the capture opens and whenever the channel (re)opens. |
+| `{type:'live-camera', state:'dropped', dropped}` | The model link is not keeping up with the camera (one per 10 dropped frames). |
+
+And reads, besides the envelopes every call mode reads: `{type:'live-frame', id, part, parts, data}` (§9).
 
 `POST /v1/rtc/offer` with `mode: "live"` answers **501**
 `live_not_configured` when `PARLEY_LIVE_URL` is unset. An offer without

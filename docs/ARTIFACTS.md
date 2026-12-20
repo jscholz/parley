@@ -67,6 +67,9 @@ A meeting's card:
 | `artifact.source` | `capture` for a meeting transcript; absent otherwise. |
 | `artifact.capture_id` | The meeting (`/api/parley/captures/{id}`, `/transcript`, `/audio`). |
 | `artifact.live` | Meetings only. `true` while it is recording or its transcript is still being written — show "Recording…". `false` once finished. |
+| `artifact.capture_kind` | `live-call` for a live voice call's card (docs/LIVE_VOICE.md §10); absent for meetings. |
+| `artifact.duration_ms` | Live calls: how long the call was (once finished). |
+| `artifact.video` | Live calls: whether camera frames were recorded. A call card opens like a meeting's (transcript + audio) plus a frame scrubber (`GET /api/parley/captures/{id}/frames`). |
 
 A card is not a message: it is never unread, never pushes, never enters
 the Activity pane, is not searched, and is not part of what the model
@@ -216,8 +219,16 @@ cards. All three are called by the proxy only.
 | Route | Body | Answer |
 |---|---|---|
 | `POST /v1/artifacts/show` | `{chat_id, doc_id, title, format?, path?, source?, capture_id?, live?, displayed_at?, started_at?}` (times in ms) | `{artifact_id, created, cause, chat_id}` |
-| `POST /v1/artifacts/capture` | `{capture_id, chat_id\|null, present, create?, purge?, title?, live?, doc_id?, path?, format?, started_at?}` | `{artifact_id, cause, chat_id, previous_chat_id?}` |
+| `POST /v1/artifacts/capture` | `{capture_id, chat_id\|null, present, create?, purge?, title?, live?, doc_id?, path?, format?, started_at?, capture_kind?, duration_ms?, video?}` | `{artifact_id, cause, chat_id, previous_chat_id?}` |
 | `POST /v1/artifacts/lookup` | `{doc_ids?: [], capture_ids?: []}` | `{docs: {id: {artifact_id, chat_id, created_at}}, captures: {…}}` |
+
+`capture_kind` / `duration_ms` / `video` (live calls only) are stored
+with the card and returned on the row's `artifact`; a backend that
+ignores them shows the call as a meeting card.
+
+A live call's spoken lines are a different thing — not cards but rows of
+their own (`kind`/`origin` `live`), appended through the optional
+`POST /v1/live-rows` (ABSTRACT_AGENT_PROTOCOL §live-rows).
 
 The hermes plugin stores the card as a `msg_links` row (role
 `notification`, kind `artifact`, status `final`, no `agent_row_id`) plus
