@@ -686,6 +686,12 @@ def register_routes(app: web.Application, ctx) -> None:
     except ImportError:
         from parley_setup import register_setup_routes  # type: ignore
     register_setup_routes(app, ctx)
+    # LLM relay for local helpers (the box's memory server) — see parley_route_llm.py. Off unless PARLEY_LLM_RELAY.
+    try:
+        from .parley_route_llm import register_llm_routes
+    except ImportError:
+        from parley_route_llm import register_llm_routes  # type: ignore
+    register_llm_routes(app, ctx)
     app.router.add_post("/v1/user-settings", lambda r: handle_user_settings(ctx, r))
     # Inline artifact cards (2026-12-14): the proxy records every shown
     # document and meeting as a transcript row here.

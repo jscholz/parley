@@ -20,7 +20,7 @@ PLUGIN_DIR = Path(__file__).resolve().parent.parent
 NON_ENVELOPE_TYPE_LITERALS = frozenset({
     # OAI Responses / chat shapes
     "message", "function_call", "function_call_output", "output_text", "text", "image_url",
-    "input_text", "input_image", "input_file",
+    "input_text", "input_image", "input_file", "function",  # chat-completions tool call (parley_route_llm)
     # JSON-schema / settings-schema keywords
     "string", "object", "enum", "toggle", "boolean", "integer", "number", "array", "select", "secret",
     # error bodies
