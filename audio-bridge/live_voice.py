@@ -871,6 +871,9 @@ async def _pump_mic(track, session: LiveSession, peer) -> None:
             pcm = mic_frame_to_pcm(resampler, frame)
             if pcm:
                 if session.recorder is not None:
+                    # The call is connected once its audio flows: that is
+                    # when the recording (and its capture) begins.
+                    session.recorder.begin()
                     session.recorder.feed_user(pcm)
                 await session.send_audio(pcm)
     except asyncio.CancelledError:
@@ -910,8 +913,9 @@ def attach(peer, config: LiveConfig, *, proxy_url: Optional[str]) -> None:
     session = LiveSession(peer, config, track, agent, stt_bridge._send_data_channel, recorder=recorder)
     peer.extra["live_session"] = session
     if recorder is not None:
+        # Started by the first microphone audio (_pump_mic): a call that
+        # never connects makes no capture.
         recorder.on_open = lambda _cid: session.announce_recording()
-        recorder.start()
     peer.live_task = asyncio.create_task(session.run(), name=f"live-session-{peer.peer_id[:8]}")
 
     @peer.pc.on("track")

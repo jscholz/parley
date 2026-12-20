@@ -520,3 +520,26 @@ async def test_close_delivers_the_tail_segment_even_when_a_note_races_it():
     assert sorted(caps.segments) == [0]
     assert {"ended": {"t_ms": 1000, "reason": "hung up"}} in caps.notes
     assert caps.calls[-1] == {"action": "stop"}
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_never_connects_makes_no_capture_and_begin_starts_the_clock():
+    caps = FakeCaptures()
+    async with serve(caps.routes) as base:
+        rec = LiveRecorder(base, "chat-1", encode=wav_encode)
+        rec.feed_model(tone(RATE, 0.1, 900))          # before the call connects: not recorded
+        await asyncio.wait_for(rec.close("hung up"), 3)
+        assert caps.calls == [] and rec.capture_id is None
+
+        clock = Clock()
+        rec = LiveRecorder(base, "chat-1", clock=clock, wall=lambda: 1797000000.0, encode=wav_encode)
+        clock.t += 5.0                                 # set up long before the audio flows
+        rec.begin()
+        rec.begin()                                    # idempotent
+        await until(lambda: rec.capture_id is not None)
+        assert rec.t_ms() == 0
+        clock.t += 0.02
+        rec.feed_user(tone(RATE, 0.02, 300))
+        await rec.close("hung up")
+    assert [c["action"] for c in caps.calls].count("create") == 1
+    assert {"ended": {"t_ms": 20, "reason": "hung up"}} in caps.notes

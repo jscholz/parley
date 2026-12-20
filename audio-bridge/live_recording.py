@@ -254,6 +254,16 @@ class LiveRecorder:
         if self._task is None:
             self._task = asyncio.create_task(self._run(), name="live-recorder")
 
+    def begin(self) -> None:
+        """The call is connected (its first microphone audio arrived):
+        the recording starts now — its clock, and the capture. A call
+        that never connects never makes a capture."""
+        if self._task is not None:
+            return
+        self.audio = StereoAligner(self.clock)
+        self.started_wall_ms = int(self.wall() * 1000)
+        self.start()
+
     async def _run(self) -> None:
         try:
             await self._run_inner()
@@ -347,6 +357,11 @@ class LiveRecorder:
             await self._closed.wait()
             return
         self._closing = True
+        if self._task is None:
+            # Never began (the call never connected): nothing to keep.
+            self._ready.set()
+            self._closed.set()
+            return
         self.audio.flush_pending()
         self._seal(final=True)
         if self._seal_tasks:
@@ -360,13 +375,13 @@ class LiveRecorder:
     # ── hot-path inputs (synchronous) ─────────────────────────────────
 
     def feed_user(self, pcm: bytes) -> None:
-        if self._closing:
+        if self._closing or self._task is None:
             return
         self.audio.feed(0, pcm)
         self._maybe_seal()
 
     def feed_model(self, pcm: bytes) -> None:
-        if self._closing:
+        if self._closing or self._task is None:
             return
         self.audio.feed(1, pcm)
         self._maybe_seal()
