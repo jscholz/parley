@@ -147,7 +147,8 @@
 import * as conn from './realtime.ts';
 import * as dictationBinding from '../../dictationBinding.ts';
 import { dictationVocabulary } from '../../composer.ts';
-import { refreshMuted, setMutedSource } from '../../composerQuotes.ts';
+import { flashCorrections, refreshMuted, setMutedSource } from '../../composerQuotes.ts';
+import { changedRanges } from '../../dictationDiff.ts';
 import { pauseStopAt, replaceDictated, spliceLive } from '../../dictationSplice.ts';
 import { log, diag } from '../../util/log.ts';
 import { diffEdit, shiftSpan } from '../../util/textAnchor.ts';
@@ -581,7 +582,10 @@ function replacePassage(text: string): boolean {
   if (!r) return false;
   const start = passStart, end = passEnd;
   const sel = composerInput.selectionStart ?? end;
+  // Once per finalisation: which words did the second pass change?
+  const corrected = changedRanges(value.slice(start, end), r.insert);
   writeRange(start, end, r.insert);
+  if (corrected.length) flashCorrections(corrected.map((c) => ({ start: start + c.start, end: start + c.end })));
   // The caret: one before the passage stays; one at or inside its end goes
   // to the end of the new words; one after it moves with the text.
   const caret = sel <= start ? sel : sel <= end ? r.wordsEnd : sel + r.insert.length - (end - start);

@@ -45,6 +45,51 @@ export function setMutedSource(fn: (() => [number, number] | null) | null): void
   scheduleRender?.();
 }
 
+/** Corrections flash (2026-12-20): the words a two-pass finalisation changed
+ *  are drawn with a soft accent background that fades out, so a correction
+ *  reads as a correction. Set once per finalisation (the diff is
+ *  dictationDiff.ts, run by dictate.ts, never per keystroke); any edit to the
+ *  text, or the timer, drops it. Ranges are offsets into the textarea value. */
+let flash: [number, number][] | null = null;
+let flashTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** How long the flash stays before it is removed (the CSS fade is 1.5 s). */
+const FLASH_MS = 1600;
+const FLASH_REDUCED_MS = 1000;
+
+export function flashCorrections(ranges: ReadonlyArray<{ start: number; end: number }>): void {
+  clearFlash();
+  const rs = ranges.filter((r) => r.end > r.start).map((r) => [r.start, r.end] as [number, number]);
+  if (!rs.length) return;
+  flash = rs;
+  let reduced = false;
+  try { reduced = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { /* no matchMedia */ }
+  flashTimer = setTimeout(clearFlash, reduced ? FLASH_REDUCED_MS : FLASH_MS);
+  scheduleRender?.();
+}
+
+function clearFlash(): void {
+  if (flashTimer) { clearTimeout(flashTimer); flashTimer = null; }
+  if (!flash) return;
+  flash = null;
+  scheduleRender?.();
+}
+
+/** The flashed parts of each line, as [from, to) within the line. Exported for tests. */
+export function flashSegments(lines: string[], ranges: [number, number][] | null): [number, number][][] {
+  let offset = 0;
+  return lines.map((line) => {
+    const s = offset, e = offset + line.length;
+    offset = e + 1;
+    const out: [number, number][] = [];
+    if (ranges) for (const r of ranges) {
+      const a = Math.max(r[0], s), b = Math.min(r[1], e);
+      if (b > a) out.push([a - s, b - s]);
+    }
+    return out;
+  });
+}
+
 /** Redraw after the muted range changed without the text changing. */
 export function refreshMuted(): void { scheduleRender?.(); }
 
@@ -77,8 +122,24 @@ export function splitQuoteLine(line: string): { marker: string; text: string } |
 }
 
 /** Draw line `text` into its inline element; `muted` = the part of it still being dictated. */
-function fill(span: HTMLElement, text: string, last: boolean, muted: [number, number] | null = null): void {
+function fill(span: HTMLElement, text: string, last: boolean, muted: [number, number] | null = null, marks: [number, number][] = []): void {
   const q = splitQuoteLine(text);
+  if (marks.length && !q) {
+    span.className = '';
+    const parts: (string | HTMLElement)[] = [];
+    let at = 0;
+    for (const [a, b] of marks) {
+      if (a > at) parts.push(text.slice(at, a));
+      const m = document.createElement('span');
+      m.className = 'cq-corrected';
+      m.textContent = text.slice(a, b);
+      parts.push(m);
+      at = b;
+    }
+    if (at < text.length) parts.push(text.slice(at));
+    span.replaceChildren(...parts);
+    return;
+  }
   if (muted && !q) {
     span.className = '';
     const m = document.createElement('span');
@@ -102,8 +163,12 @@ function fill(span: HTMLElement, text: string, last: boolean, muted: [number, nu
   }
 }
 
+function segKey(seg: [number, number] | null, marks: [number, number][] | undefined): string {
+  return marks && marks.length ? `${seg}|${marks.join(';')}` : String(seg);
+}
+
 /** Bring `view` from showing `drawn` to showing `lines` (and the muted parts `segs`, drawn before as `drawnSegs`). */
-function update(view: HTMLElement, drawn: string[], lines: string[], segs: ([number, number] | null)[] = [], drawnSegs: string[] = []): void {
+function update(view: HTMLElement, drawn: string[], lines: string[], segs: ([number, number] | null)[] = [], drawnSegs: string[] = [], marks: [number, number][][] = []): void {
   const nodes = view.childNodes;
   const last = lines.length - 1;
   for (let i = 0; i <= last; i++) {
@@ -111,11 +176,11 @@ function update(view: HTMLElement, drawn: string[], lines: string[], segs: ([num
     if (i >= drawn.length) {
       if (i > 0) view.appendChild(document.createTextNode('\n'));
       const span = document.createElement('span');
-      fill(span, lines[i], i === last, seg);
+      fill(span, lines[i], i === last, seg, marks[i]);
       view.appendChild(span);
-    } else if (drawn[i] !== lines[i] || i === last || i === drawn.length - 1 || String(seg) !== (drawnSegs[i] ?? 'null')) {
+    } else if (drawn[i] !== lines[i] || i === last || i === drawn.length - 1 || segKey(seg, marks[i]) !== (drawnSegs[i] ?? 'null')) {
       // The last line (old or new) may gain or lose its placeholder <br>.
-      fill(nodes[2 * i] as HTMLElement, lines[i], i === last, seg);
+      fill(nodes[2 * i] as HTMLElement, lines[i], i === last, seg, marks[i]);
     }
   }
   while (nodes.length > 2 * last + 1) view.lastChild!.remove();
@@ -140,7 +205,7 @@ export function install(el: HTMLTextAreaElement, field: HTMLElement): void {
     const value = el.value;
     const raw = mutedSource?.() ?? null;
     const muted = raw && raw[1] > raw[0] && raw[0] >= 0 && raw[1] <= value.length ? raw : null;
-    const on = hasQuoteLine(value) || !!muted;
+    const on = hasQuoteLine(value) || !!muted || !!flash;
     if (on !== active) {
       active = on;
       field.classList.toggle('has-quotes', on);
@@ -154,9 +219,10 @@ export function install(el: HTMLTextAreaElement, field: HTMLElement): void {
     if (!on) return;
     const lines = value.split('\n');
     const segs = mutedSegments(lines, muted);
-    for (const v of views) update(v, drawn, lines, segs, drawnSegs);
+    const marks = flash ? flashSegments(lines, flash) : [];
+    for (const v of views) update(v, drawn, lines, segs, drawnSegs, marks);
     drawn = lines;
-    drawnSegs = segs.map(String);
+    drawnSegs = segs.map((g, i) => segKey(g, marks[i]));
     // A scrolled textarea (a draft past the height cap): re-apply its offset,
     // since a view may have clamped it while its new lines were not drawn
     // yet. Unscrolled — every short message — costs nothing here.
@@ -168,7 +234,8 @@ export function install(el: HTMLTextAreaElement, field: HTMLElement): void {
   };
 
   scheduleRender = schedule;
-  el.addEventListener('input', schedule);
+  // An edit drops the corrections flash (its offsets no longer hold); one null check per keystroke.
+  el.addEventListener('input', () => { if (flash) clearFlash(); schedule(); });
   el.addEventListener('scroll', () => {
     scrolled = el.scrollTop;
     if (active) for (const v of views) v.scrollTop = scrolled;

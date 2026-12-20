@@ -4327,6 +4327,22 @@
   .composer-quote-bars, .composer-quote-bars .cq-quote, .composer-quote-bars .cq-muted { color: transparent; }
   /* Live dictation's phrase in progress (composerQuotes.ts setMutedSource). */
   .composer-quote-view .cq-muted { color: var(--muted); }
+  /* Words a two-pass finalisation changed (composerQuotes.ts flashCorrections):
+     a soft accent wash that fades out over 1.5 s. Background only — no padding
+     or border — so no glyph moves. The bar layer must not paint it twice. */
+  .composer-quote-view .cq-corrected {
+    background: color-mix(in srgb, var(--accent) 26%, transparent);
+    border-radius: 3px;
+    animation: cq-corrected-fade 1.5s ease-out forwards;
+  }
+  .composer-quote-bars .cq-corrected { background: none; animation: none; }
+  @keyframes cq-corrected-fade {
+    from { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
+    to   { background-color: color-mix(in srgb, var(--accent) 0%, transparent); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .composer-quote-view .cq-corrected { animation: none; }
+  }
   .composer-quote-bars .cq-quote {
     padding-block: 0.15em;
     box-shadow: -2px 0 0 var(--surface-2), -5px 0 0 color-mix(in srgb, var(--muted) 45%, var(--surface-2));
@@ -5050,7 +5066,9 @@
   .composer > .memo-bar.dictation-bar {
     width: 100%; max-width: 100%; margin: 0;
     background: transparent; border-radius: 0;
-    padding: 2px 8px 6px 6px; gap: 8px; min-height: 48px;
+    padding: 2px 8px 6px 6px; gap: 8px;
+    /* Exactly the normal action row (4 + 40 + 8): the text above must not move when dictation starts or ends. */
+    min-height: 52px;
   }
   .dictation-bar .memo-cancel,
   .dictation-bar .memo-stop {
