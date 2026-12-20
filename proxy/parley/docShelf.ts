@@ -325,12 +325,14 @@ export function withArtifactRefs<T extends ShelfDoc>(docs: T[], found: ArtifactL
 }
 
 /** Captures that must not be LISTED to the user: live calls (capture.ts
- *  liveCallCaptureIds — registered by capture.ts, which imports this
- *  module). A call is replayed from its card in the chat; while open it is
- *  a tab like any document, but once closed it does not sit in "Recently
- *  closed" beside the meetings. */
-let hiddenCaptureIds: () => Promise<Set<string>> = async () => new Set();
-export function setHiddenCaptureIds(fn: () => Promise<Set<string>>): void { hiddenCaptureIds = fn; }
+ *  liveCallCaptureIds). A call is replayed from its card in the chat;
+ *  while open it is a tab like any document, but once closed it does not
+ *  sit in "Recently closed" beside the meetings. capture.ts imports this
+ *  module, so it is loaded lazily here (no cycle at start-up). */
+async function hiddenCaptureIds(): Promise<Set<string>> {
+  const { liveCallCaptureIds } = await import('./capture.ts');
+  return liveCallCaptureIds();
+}
 export async function withoutHiddenCaptures<T extends { captureId?: string; capture_id?: string }>(rows: T[]): Promise<T[]> {
   if (!rows.some((r) => r.captureId || r.capture_id)) return rows;
   const hidden = await hiddenCaptureIds().catch(() => new Set<string>());

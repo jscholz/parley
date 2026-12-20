@@ -33,7 +33,7 @@ import { readEnv } from '../env.mjs';
 import { dataHome, isLiveDataHome } from '../dataHome.mjs';
 
 import { pushEnvelope } from './stream.ts';
-import { docIdFor, setHiddenCaptureIds } from './docShelf.ts';
+import { docIdFor } from './docShelf.ts';
 import { lookupArtifacts, syncCaptureArtifact, type CaptureArtifactInput, type CaptureSyncResult } from './artifacts.ts';
 import { setAuditFileResolver, recordCaptureEvent } from './captureAudit.ts';
 
@@ -2322,7 +2322,6 @@ export function liveCallCaptureIds(): Promise<Set<string>> {
   liveCallIdsCache = { at: Date.now(), ids };
   return ids;
 }
-setHiddenCaptureIds(liveCallCaptureIds);
 /** Test seam. */
 export function __resetLiveCallIdsCacheForTests(): void { liveCallIdsCache = null; }
 
