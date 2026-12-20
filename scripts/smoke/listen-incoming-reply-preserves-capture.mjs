@@ -31,7 +31,8 @@ async function tapCall(page) {
 }
 
 export default async function run({ page, log, fail, url, mock }) {
-  await resetServerSettings(page, { realtime: false, tts: true, streamingEngine: 'server' });
+  // Turn-based with Live transcription off = Listen (callStyle.ts, box round 1).
+  await resetServerSettings(page, { realtime: false, dictateRealtime: false, tts: true, streamingEngine: 'server' });
   await page.goto(`${url}/?listen_mock_mic=1&silence_sec=60`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#composer-input', { timeout: 15_000 });
   await page.waitForFunction(() => /Connected/.test(document.body.innerText), null, {

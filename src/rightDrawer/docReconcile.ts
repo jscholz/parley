@@ -82,6 +82,9 @@ async function reconcileOne(doc: DocState): Promise<void> {
   const capId = encodeURIComponent(doc.captureId!);
   try {
     const res = await fetch(apiUrl(`/api/parley/captures/${capId}`));
+    // A finished meeting doc is only asked its KIND: whatever else the
+    // answer says leaves it exactly as before (meetings do not change).
+    if (!isLiveCaptureDoc(doc) && !res.ok) { if (res.status === 404) kindChecked.add(doc.captureId!); return; }
     if (res.status === 404) {
       // The capture is GONE (purged/hard-deleted) — a shelf entry
       // pointing at nothing is litter.
