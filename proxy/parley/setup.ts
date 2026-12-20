@@ -7,6 +7,7 @@
  *   GET  /api/parley/setup/flows/{id}      → poll a Flow
  *   POST /api/parley/setup/flows/{id}/cancel
  *   POST /api/parley/setup/speech          → store a speech key (Parley-owned slots)
+ *   POST /api/parley/setup/speech/test     → the audio bridge tests a live voice server
  *   POST /api/parley/setup/memory          → choose how memory embeds (the box; memoryEmbeddings.ts)
  *   POST /api/parley/setup                 → legacy stub apply (kept as is)
  *
@@ -39,7 +40,7 @@ import type http from 'node:http';
 import { execFile } from 'node:child_process';
 
 import { getUpstream } from './index.ts';
-import { buildEffective, buildSpeechStatus, fallbackCatalogue, fetchBridgeCatalogue, planSave, readEnvFile } from './speechCatalogue.ts';
+import { buildEffective, buildSpeechStatus, fallbackCatalogue, fetchBridgeCatalogue, planSave, planTest, readEnvFile } from './speechCatalogue.ts';
 import type { RawCatalogue, SpeechSource, SpeechStatus } from './speechCatalogue.ts';
 import { memoryForSetup } from './memoryEmbeddings.ts';
 
@@ -61,6 +62,8 @@ type SetupDeps = {
   fetchSpeechCatalogue?: () => Promise<RawCatalogue | null>;
   /** Called with the bridge's catalogue after a speech save (null = unreachable). */
   onSpeechChanged?: (catalogue: RawCatalogue | null) => void;
+  /** Tests: stand in for the bridge's POST /v1/live/test (null = bridge unreachable). */
+  testLiveConnection?: (values: Record<string, string>) => Promise<unknown | null>;
   /** Command that restarts the audio bridge (default: env PARLEY_AUDIO_RESTART_CMD). */
   audioRestartCmd?: () => string;
 };
@@ -598,6 +601,64 @@ export async function handleSetupSpeech(req: http.IncomingMessage, res: http.Ser
     ...(verified === null ? {} : { verified }),
     ...(warning ? { warning } : {}),
   });
+}
+
+const LIVE_TEST_TIMEOUT_MS = 30_000;
+
+async function bridgeLiveTest(values: Record<string, string>): Promise<unknown | null> {
+  if (deps?.testLiveConnection) return deps.testLiveConnection(values);
+  const base = deps?.bridgeUrl ? deps.bridgeUrl() : '';
+  if (!base) return null;
+  try {
+    const r = await fetch(new URL('/v1/live/test', base).toString(), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ values }), signal: AbortSignal.timeout(LIVE_TEST_TIMEOUT_MS),
+    });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch { return null; }
+}
+
+/** The bridge's answer, kept to the fields the screen shows (and nothing
+ *  that could carry a key). */
+export function cleanLiveTest(doc: any): Record<string, unknown> | null {
+  const states = ['reachable', 'busy', 'refused', 'unreachable', 'not_configured'];
+  if (!doc || typeof doc !== 'object' || !states.includes(doc.state)) return null;
+  const c = doc.checks && typeof doc.checks === 'object' ? doc.checks : {};
+  const tri = (v: unknown) => (v === true ? true : v === false ? false : null);
+  const audio = c.audio && typeof c.audio === 'object'
+    ? { ok: c.audio.ok === true, ms: Number.isFinite(c.audio.ms) ? Math.round(c.audio.ms) : null, event: typeof c.audio.event === 'string' ? c.audio.event : null }
+    : null;
+  const h = doc.health && typeof doc.health === 'object' ? doc.health : null;
+  const health = h ? {
+    ready: h.ready === true, busy: h.busy === true,
+    ...(Number.isInteger(h.conversations) ? { conversations: h.conversations } : {}),
+    ...(Number.isInteger(h.max_conversations) ? { max_conversations: h.max_conversations } : {}),
+  } : null;
+  return {
+    state: doc.state, detail: typeof doc.detail === 'string' ? doc.detail.slice(0, 300) : '',
+    server: typeof doc.server === 'string' ? doc.server.replace(/[?#].*$/, '').slice(0, 300) : '',
+    checks: { reachable: tri(c.reachable), session: tri(c.session), audio },
+    health,
+  };
+}
+
+/** POST /api/parley/setup/speech/test `{ slot: 'live', option_id, values }`
+ *  — "Test connection" for a live voice server. The AUDIO BRIDGE runs the
+ *  test (audio-bridge/live_test.py): it is the machine that has to reach
+ *  the server in a call. Nothing is saved. No values typed = test what is
+ *  saved and running. */
+export async function handleSetupSpeechTest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  if (!deps) return json(res, 503, { error: 'setup not initialized' });
+  const body = await readJson(req);
+  if (body === undefined) return json(res, 400, { error: { message: 'body is not valid JSON' } });
+  const { cat, source } = await speechCatalogue();
+  if (source !== 'bridge') return json(res, 502, { error: { message: 'The audio service is not answering, so it cannot test a server right now.' } });
+  const plan = planTest(cat, body);
+  if ('status' in plan) return json(res, plan.status, { error: { message: plan.message } });
+  const result = cleanLiveTest(await bridgeLiveTest(plan.values));
+  if (!result) return json(res, 502, { error: { message: 'The audio service did not run the test (it may need a restart to learn how).' } });
+  json(res, 200, { ok: true, ...result });
 }
 
 /** Test seam: forget module state between rigs. */

@@ -29,7 +29,13 @@
 import fs from 'node:fs';
 
 export interface RawField { name: string; label: string; type: 'secret' | 'text' | 'url'; required: boolean; placeholder?: string; help_url?: string }
-export interface RawPreset { id: string; label: string; values?: Record<string, string>; requires?: string[]; help_url?: string }
+export interface RawPreset {
+  id: string; label: string; values?: Record<string, string>; requires?: string[]; help_url?: string;
+  /** Field → placeholder while this preset is chosen (an address only the user knows). */
+  placeholders?: Record<string, string>;
+  /** Field → the values to pick from while this preset is chosen ('' = the server's default). */
+  choices?: Record<string, Array<{ id: string; label: string }>>;
+}
 export interface RawOption {
   id: string; label: string; description?: string; kind: 'api-key' | 'endpoint';
   fields: RawField[]; capabilities?: string[]; available: boolean; configured?: boolean;
@@ -189,7 +195,12 @@ export interface SpeechOptionView {
   /** Its key is already saved (for another slot): selectable with no typing. */
   key_saved: boolean;
   note?: string; caveats?: string[];
-  presets?: Array<{ id: string; label: string; values: Record<string, string>; requires: string[]; help_url?: string }>;
+  presets?: Array<{
+    id: string; label: string; values: Record<string, string>; requires: string[]; help_url?: string;
+    placeholders?: Record<string, string>; choices?: Record<string, Array<{ id: string; label: string }>>;
+  }>;
+  /** A "Test connection" button applies (the live slot: the bridge tries the server). */
+  testable?: boolean;
 }
 export interface SpeechSlotView {
   id: string; label: string;
@@ -200,6 +211,19 @@ export interface SpeechSlotView {
   options: SpeechOptionView[];
 }
 export interface SpeechStatus { source: SpeechSource; detail?: string; slots: SpeechSlotView[]; restart_required: boolean; effective?: SpeechEffective }
+
+/** `{ENV_NAME: x}` → `{ key: {public_name: x} }`, dropping unknown fields
+ *  and values `clean` refuses; nothing when nothing is left. */
+function publicMap<T>(m: Record<string, unknown> | undefined, names: Map<string, string>, clean: (v: any) => T | null, key: string): Record<string, Record<string, T>> {
+  if (!m || typeof m !== 'object') return {};
+  const out: Record<string, T> = {};
+  for (const [k, v] of Object.entries(m)) {
+    const name = names.get(k);
+    const c = name ? clean(v) : null;
+    if (name && c !== null) out[name] = c;
+  }
+  return Object.keys(out).length ? { [key]: out } : {};
+}
 
 export function buildSpeechStatus(
   cat: RawCatalogue, source: SpeechSource, fileEnv: Record<string, string>,
@@ -218,6 +242,10 @@ export function buildSpeechStatus(
         values: Object.fromEntries(Object.entries(p.values || {}).filter(([k]) => names.has(k)).map(([k, v]) => [names.get(k)!, String(v)])),
         requires: (p.requires || []).filter((k) => names.has(k)).map((k) => names.get(k)!),
         ...(p.help_url ? { help_url: p.help_url } : {}),
+        ...publicMap(p.placeholders, names, (v) => (typeof v === 'string' && v.length <= 200 ? v : null), 'placeholders'),
+        ...publicMap(p.choices, names, (v) => (Array.isArray(v)
+          ? v.filter((c: any) => c && typeof c.id === 'string').slice(0, 50).map((c: any) => ({ id: c.id, label: String(c.label || c.id || 'Default') }))
+          : null), 'choices'),
       }));
       return {
         id: o.id, label: o.label, description: String(o.description || ''), kind: o.kind,
@@ -230,6 +258,7 @@ export function buildSpeechStatus(
         ...(o.note ? { note: String(o.note) } : {}),
         ...(Array.isArray(o.caveats) && o.caveats.length ? { caveats: o.caveats.map(String) } : {}),
         ...(o.available && presets.length ? { presets } : {}),
+        ...(o.available && slot.id === 'live' && o.kind === 'endpoint' ? { testable: true } : {}),
       };
     });
     const status = pending ? 'pending' : current ? 'ready' : slot.options.some((o) => o.available) ? 'missing' : 'unavailable';
@@ -315,6 +344,39 @@ export function planSave(cat: RawCatalogue, body: any, fileEnv: Record<string, s
   const secrets: Record<string, string> = {};
   for (const f of option.fields) if (f.type === 'secret' && given[f.name]) secrets[f.name] = given[f.name];
   return { slot, option, patch, secrets };
+}
+
+// ── testing a connection (the live slot) ─────────────────────────────
+
+export interface TestPlan { slot: RawSlot; option: RawOption; values: Record<string, string> }
+
+/** What to ask the bridge to test: `{slot, option_id, values}` from the
+ *  browser (neutral field names) → env-named values. Only the live slot's
+ *  endpoint options can be tested: the bridge tries the server itself.
+ *  Nothing typed = test what is saved (the bridge uses its own config). */
+export function planTest(cat: RawCatalogue, body: any): TestPlan | SaveRefusal {
+  const slot = cat.slots.find((s) => s.id === (typeof body?.slot === 'string' && body.slot ? body.slot : 'live'));
+  if (!slot || slot.id !== 'live') return { status: 400, message: 'only a live voice server can be tested' };
+  const option = slot.options.find((o) => o.id === String(body?.option_id || ''));
+  if (!option || !option.available || option.kind !== 'endpoint') return { status: 400, message: 'unknown live voice option' };
+  const names = publicFieldNames(option);
+  const raw = body?.values && typeof body.values === 'object' ? body.values : {};
+  const values: Record<string, string> = {};
+  for (const f of option.fields) {
+    const v = raw[names.get(f.name)!];
+    const t = typeof v === 'string' ? v.trim() : '';
+    if (!t) continue;
+    if (t.length > 2048 || /[\s\x00-\x1f\x7f]/.test(t)) return { status: 400, message: `${f.label}: that value is not valid (no spaces or line breaks).` };
+    if (f.type === 'url') {
+      let ok = false;
+      try { ok = URL_SCHEMES.has(new URL(t).protocol); } catch { ok = false; }
+      if (!ok) return { status: 400, message: `${f.label} must start with http://, https://, ws:// or wss://` };
+    }
+    values[f.name] = t;
+  }
+  // A key or voice alone, with no address: test the saved server as saved.
+  const hasUrl = option.fields.some((f) => f.type === 'url' && !!values[f.name]);
+  return { slot, option, values: hasUrl ? values : {} };
 }
 
 // ── what speech can do right now ─────────────────────────────────────

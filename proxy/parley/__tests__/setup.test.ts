@@ -55,7 +55,7 @@ class FakeBridge {
         opt('elevenlabs', 'ElevenLabs', 'ELEVENLABS_API_KEY', 'ElevenLabs API key', ['streaming']),
         opt('openai', 'OpenAI', 'PARLEY_OPENAI_SPEECH_KEY', 'OpenAI API key', ['streaming'], { note: 'OpenAI retires the models behind this route on 2027-01-06.' }),
       ] },
-      { id: 'live', label: 'Live voice', select_env: null, usage: 'To use it, turn on Live voice in the call menu.',
+      { id: 'live', label: 'Live voice', select_env: null, usage: 'To use it, pick Duplex in the call button’s options (the arrow beside it).',
         current: e.PARLEY_LIVE_URL ? { provider: 'realtime', configured: true } : null, options: [
           { id: 'realtime', label: 'Realtime-compatible server', description: 'A speech-to-speech model.', kind: 'endpoint', available: true, configured: !!e.PARLEY_LIVE_URL,
             capabilities: ['speech-to-speech'], env: ['PARLEY_LIVE_URL'],
@@ -65,7 +65,10 @@ class FakeBridge {
               { name: 'PARLEY_LIVE_MODEL', label: 'Model', type: 'text', required: false },
               { name: 'PARLEY_LIVE_VOICE', label: 'Voice', type: 'text', required: false },
             ],
-            presets: [{ id: 'openai', label: 'OpenAI', values: { PARLEY_LIVE_URL: 'wss://api.openai.com/v1/realtime', PARLEY_LIVE_MODEL: 'gpt-realtime' }, requires: ['PARLEY_LIVE_API_KEY'], help_url: 'https://example.test/realtime' }] },
+            presets: [{ id: 'openai', label: 'OpenAI', values: { PARLEY_LIVE_URL: 'wss://api.openai.com/v1/realtime', PARLEY_LIVE_MODEL: 'gpt-realtime' }, requires: ['PARLEY_LIVE_API_KEY'], help_url: 'https://example.test/realtime' },
+              { id: 'sage', label: 'Sage', values: { PARLEY_LIVE_URL: '', PARLEY_LIVE_MODEL: '', PARLEY_LIVE_VOICE: '' }, requires: [],
+                placeholders: { PARLEY_LIVE_URL: 'wss://your-gpu-host:10443/v1/realtime', NOT_A_FIELD: 'x' },
+                choices: { PARLEY_LIVE_VOICE: [{ id: '', label: 'Server default' }, { id: 'redacted', label: 'redacted' }, { id: 'thalia', label: 'Thalia' }] } }] },
           { id: 'gemini-live', label: 'Gemini Live', description: 'It speaks a different protocol.', kind: 'endpoint', fields: [], capabilities: [], available: false, configured: false, note: 'via a Realtime-compatible gateway' },
         ] },
     ] } as RawCatalogue;
@@ -75,6 +78,7 @@ class FakeBridge {
 function wire(agentUrl: string, opts: {
   restartCmd?: string; restarts?: boolean; bridgeDown?: boolean; seedEnv?: string;
   validate?: (k: string, envName: string) => Promise<{ ok: boolean; message?: string } | null>;
+  liveTest?: (values: Record<string, string>) => Promise<unknown | null>;
 } = {}): Wired {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parley-setup-'));
   const envFile = path.join(dir, '.env');
@@ -99,6 +103,7 @@ function wire(agentUrl: string, opts: {
     audioRestartCmd: () => restartCmd,
     fetchSpeechCatalogue: async () => bridge.catalogue(),
     onSpeechChanged: (c) => { changed.push(c); },
+    ...(opts.liveTest ? { testLiveConnection: opts.liveTest } : {}),
   });
   return { envFile, dg, validated, bridge, changed };
 }
@@ -132,9 +137,17 @@ test('setup — an agent with /v1/setup: status merges its chat slot with the sp
     const rt = optOf(live, 'realtime');
     assert.equal(rt.kind, 'endpoint');
     assert.deepEqual(rt.fields.map((f: any) => [f.name, f.type, f.required]), [['url', 'url', true], ['api_key', 'secret', false], ['model', 'text', false], ['voice', 'text', false]]);
-    assert.deepEqual(rt.presets, [{ id: 'openai', label: 'OpenAI', values: { url: 'wss://api.openai.com/v1/realtime', model: 'gpt-realtime' }, requires: ['api_key'], help_url: 'https://example.test/realtime' }]);
+    assert.deepEqual(rt.presets, [
+      { id: 'openai', label: 'OpenAI', values: { url: 'wss://api.openai.com/v1/realtime', model: 'gpt-realtime' }, requires: ['api_key'], help_url: 'https://example.test/realtime' },
+      // Sage: placeholders and choices in the browser's field names; unknown fields dropped.
+      { id: 'sage', label: 'Sage', values: { url: '', model: '', voice: '' }, requires: [],
+        placeholders: { url: 'wss://your-gpu-host:10443/v1/realtime' },
+        choices: { voice: [{ id: '', label: 'Server default' }, { id: 'redacted', label: 'redacted' }, { id: 'thalia', label: 'Thalia' }] } },
+    ]);
+    assert.equal(rt.testable, true, 'a live voice server gets a Test connection button');
+    assert.equal(optOf(stt, 'deepgram').testable, undefined);
     assert.deepEqual([optOf(live, 'gemini-live').available, optOf(live, 'gemini-live').fields.length, optOf(live, 'gemini-live').note], [false, 0, 'via a Realtime-compatible gateway']);
-    assert.equal(live.usage, 'To use it, turn on Live voice in the call menu.');
+    assert.equal(live.usage, 'To use it, pick Duplex in the call button’s options (the arrow beside it).');
     const wireText = JSON.stringify(doc.speech);
     for (const leak of ['DEEPGRAM_API_KEY', 'PARLEY_AUDIO', 'PARLEY_LIVE', 'ELEVENLABS_API_KEY', 'select_env', '"env"']) {
       assert.ok(!wireText.includes(leak), `environment variable names stay on the server (${leak})`);
@@ -290,7 +303,7 @@ test('setup — live voice: a Realtime-compatible server is saved whole and show
     assert.deepEqual([r.state, r.restart_required], ['connected', false]);
     assert.equal('verified' in r, false, 'no key was sent, so nothing to verify');
     const live = slotsOf(r.speech).live;
-    assert.deepEqual([live.status, live.provider_label, live.usage], ['ready', 'Realtime-compatible server', 'To use it, turn on Live voice in the call menu.']);
+    assert.deepEqual([live.status, live.provider_label, live.usage], ['ready', 'Realtime-compatible server', 'To use it, pick Duplex in the call button’s options (the arrow beside it).']);
     const text = fs.readFileSync(w.envFile, 'utf8');
     assert.match(text, /^PARLEY_LIVE_URL=ws:\/\/192\.168\.1\.20:8000\/v1\/realtime$/m);
     assert.match(text, /^PARLEY_LIVE_MODEL=local-s2s$/m);
@@ -399,5 +412,42 @@ test('speech/effective — provider, capabilities and voices per slot; nothing c
     w.dg.key = 'dg';
     eff = await get();
     assert.deepEqual([eff.source, eff.stt.provider, eff.tts.provider, eff.tts.voices.length, eff.read_aloud.available], ['fallback', 'deepgram', 'deepgram_aura', 9, true]);
+  } finally { await rig.stop(); }
+});
+
+test('setup — live voice Test connection: run by the bridge with the typed values, nothing saved, answer cleaned', async () => {
+  const rig = await startRig();
+  try {
+    const asked: Array<Record<string, string>> = [];
+    let answer: any = { state: 'reachable', detail: 'Connected; the server heard the test audio.', server: 'wss://gpu.example:10443/v1/realtime?token=SECRET',
+      checks: { reachable: true, session: true, audio: { ok: true, ms: 1412, event: 'input_audio_buffer.speech_started' } },
+      health: { ready: true, busy: false, conversations: 1, max_conversations: 2, secret: 'nope' }, extra: 'dropped' };
+    const w = wire(rig.fakeAgent.url, { liveTest: async (v) => { asked.push(v); return answer; } });
+    const url = `${rig.proxyUrl}/api/parley/setup/speech/test`;
+    let r = await post(url, { slot: 'live', option_id: 'realtime', values: { url: 'wss://gpu.example:10443/v1/realtime', voice: 'redacted', api_key: '' } });
+    assert.equal(r.status, 200);
+    const doc: any = await r.json();
+    assert.deepEqual(asked[0], { PARLEY_LIVE_URL: 'wss://gpu.example:10443/v1/realtime', PARLEY_LIVE_VOICE: 'redacted' });
+    assert.deepEqual(doc, { ok: true, state: 'reachable', detail: 'Connected; the server heard the test audio.', server: 'wss://gpu.example:10443/v1/realtime',
+      checks: { reachable: true, session: true, audio: { ok: true, ms: 1412, event: 'input_audio_buffer.speech_started' } },
+      health: { ready: true, busy: false, conversations: 1, max_conversations: 2 } });
+    assert.equal(fs.existsSync(w.envFile) ? fs.readFileSync(w.envFile, 'utf8') : '', '', 'a test saves nothing');
+    // Nothing typed: the saved server is tested (the bridge uses its own config).
+    await post(url, { slot: 'live', option_id: 'realtime', values: { voice: 'redacted' } });
+    assert.deepEqual(asked[1], {});
+    // Busy is a state, not an error.
+    answer = { state: 'busy', detail: 'busy', checks: { reachable: true }, health: { ready: true, busy: true, conversations: 2, max_conversations: 2 } };
+    assert.equal(((await (await post(url, { option_id: 'realtime', values: {} })).json()) as any).state, 'busy');
+    // Refusals: another slot, a bad address, a bridge that did not answer.
+    assert.equal((await post(url, { slot: 'stt', option_id: 'deepgram', values: {} })).status, 400);
+    assert.equal((await post(url, { slot: 'live', option_id: 'realtime', values: { url: 'ftp://x' } })).status, 400);
+    answer = null;
+    r = await post(url, { slot: 'live', option_id: 'realtime', values: {} });
+    assert.equal(r.status, 502);
+    w.bridge.down = true;
+    __resetSetupForTest();
+    r = await post(url, { slot: 'live', option_id: 'realtime', values: {} });
+    assert.equal(r.status, 502);
+    assert.match(((await r.json()) as any).error.message, /audio service is not answering/);
   } finally { await rig.stop(); }
 });

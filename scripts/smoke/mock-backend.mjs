@@ -788,7 +788,7 @@ export async function installMockBackend(page) {
     return { slots: [
       { id: 'stt', label: 'Speech to text', select_env: 'PARLEY_AUDIO_STT_PROVIDER', current: { provider: stt, configured: !!e[keyOf[stt]] }, options: sttOptions },
       { id: 'tts', label: 'Text to speech', select_env: 'PARLEY_AUDIO_TTS_PROVIDER', current: { provider: tts, configured: !!e[keyOf[tts]] }, options: ttsOptions },
-      { id: 'live', label: 'Live voice', select_env: null, usage: 'To use it, turn on Live voice in the call menu.',
+      { id: 'live', label: 'Live voice', select_env: null, usage: 'To use it, pick Duplex in the call button’s options (the arrow beside it).',
         current: e.PARLEY_LIVE_URL ? { provider: 'realtime', configured: true } : null, options: [
           { id: 'realtime', label: 'Realtime-compatible server', kind: 'endpoint', available: true, configured: !!e.PARLEY_LIVE_URL,
             description: "A speech-to-speech model that holds the call and hands work to your agent. Any server that speaks the OpenAI Realtime protocol: OpenAI's, or your own.",
@@ -800,7 +800,12 @@ export async function installMockBackend(page) {
               { name: 'PARLEY_LIVE_VOICE', label: 'Voice', type: 'text', required: false, placeholder: 'marin' },
             ],
             presets: [{ id: 'openai', label: 'OpenAI', values: { PARLEY_LIVE_URL: 'wss://api.openai.com/v1/realtime', PARLEY_LIVE_MODEL: 'gpt-realtime' },
-              requires: ['PARLEY_LIVE_API_KEY'], help_url: 'https://developers.openai.com/api/docs/guides/realtime-websockets' }] },
+              requires: ['PARLEY_LIVE_API_KEY'], help_url: 'https://developers.openai.com/api/docs/guides/realtime-websockets' },
+            // audio-bridge/live_voice.py REALTIME_INFO's Sage preset, as the bridge declares it.
+            { id: 'sage', label: 'Sage', values: { PARLEY_LIVE_URL: '', PARLEY_LIVE_MODEL: '', PARLEY_LIVE_VOICE: '' },
+              placeholders: { PARLEY_LIVE_URL: 'wss://your-gpu-host:10443/v1/realtime' },
+              choices: { PARLEY_LIVE_VOICE: [{ id: '', label: 'Server default' }, { id: 'redacted', label: 'redacted' }, { id: 'thalia', label: 'Thalia' }] },
+              requires: [], help_url: 'https://github.com/jredacted/sage-realtime' }] },
           { id: 'gemini-live', label: 'Gemini Live', description: "Google's live speech model. It speaks a different protocol.", kind: 'endpoint',
             fields: [], capabilities: [], available: false, configured: false, note: 'via a Realtime-compatible gateway' },
         ] },
@@ -843,6 +848,11 @@ export async function installMockBackend(page) {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(speechNow().effective) });
   });
   let setupDoc = { needs_setup: false, source: 'none', chat: null, options: [] };
+  // What the bridge's live-voice connection test answers (setLiveTest).
+  let liveTestAnswer = { state: 'reachable', detail: 'Connected; the server heard the test audio.', server: 'wss://gpu.example:10443/v1/realtime',
+    checks: { reachable: true, session: true, audio: { ok: true, ms: 1380, event: 'input_audio_buffer.speech_started' } },
+    health: { ready: true, busy: false, conversations: 0, max_conversations: 2 } };
+  let liveTestDelayMs = 0;
   // The Parley box's `memory` part (its embedding tool's catalogue): a scenario
   // hands a function that returns it (null = not a box, the default).
   let memoryPart = null;
@@ -920,6 +930,16 @@ export async function installMockBackend(page) {
       return json({ ok: true, speech, slot: plan.slot.id, option_id: plan.option.id, state: state === 'current' ? 'connected' : 'saved',
         restart_required: speech.restart_required, restart: bridge.autoRestart ? { ran: true, ok: true } : { ran: false },
         ...(verified === undefined ? {} : { verified }) });
+    }
+    if (method === 'POST' && sub === '/speech/test') {
+      // "Test connection" (proxy setup.ts handleSetupSpeechTest): the real
+      // planner validates, the scenario says what the bridge found.
+      const plan = speechCat.planTest(speechNow().cat, body);
+      if ('status' in plan) return json({ error: { message: plan.message } }, plan.status);
+      setupLog.push({ route: 'speech-test', option_id: plan.option.id, fields: Object.keys(plan.values) });
+      if (liveTestDelayMs) await new Promise((r) => setTimeout(r, liveTestDelayMs));
+      if (!liveTestAnswer) return json({ error: { message: 'The audio service did not run the test (it may need a restart to learn how).' } }, 502);
+      return json({ ok: true, ...liveTestAnswer });
     }
     const fm = sub.match(/^\/flows\/([^/]+)(\/cancel)?$/);
     if (fm) {
@@ -2732,6 +2752,8 @@ export async function installMockBackend(page) {
     /** The Parley box's memory part of the setup document: `fn()` returns it
      *  (scripts/smoke/setup-wizard-memory.mjs memoryState); null = not a box. */
     setMemory(fn) { memoryPart = fn; },
+    /** What the next live-voice "Test connection" finds (null = the bridge did not run it). */
+    setLiveTest(answer, delayMs = 0) { liveTestAnswer = answer; liveTestDelayMs = delayMs; },
     /** How often the app asked what speech can do. */
     getSpeechEffectiveRequests() { return speechEffectiveRequests.length; },
     /** The audio bridge restarts: it now runs what the env file says. */

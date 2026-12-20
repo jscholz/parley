@@ -33,7 +33,7 @@ import { readEnv } from '../env.mjs';
 import { dataHome, isLiveDataHome } from '../dataHome.mjs';
 
 import { pushEnvelope } from './stream.ts';
-import { docIdFor } from './docShelf.ts';
+import { docIdFor, setHiddenCaptureIds } from './docShelf.ts';
 import { lookupArtifacts, syncCaptureArtifact, type CaptureArtifactInput, type CaptureSyncResult } from './artifacts.ts';
 import { setAuditFileResolver, recordCaptureEvent } from './captureAudit.ts';
 
@@ -2290,12 +2290,50 @@ export async function handleCaptureMark(
   } catch (err) { sendError(res, err); }
 }
 
-/** GET /api/parley/captures[?include=discarded] — default view hides
- *  Recently Deleted; the management surface opts in. */
+/** Which kinds a capture list shows. Live calls are NOT user-facing
+ *  records the way meetings are (owner, 2026-12-20): a meeting is what the
+ *  user creates and manages; a call is recorded on the side and replayed
+ *  from its card in the chat. So every list a person sees (the web app's
+ *  Meetings index, Recently Deleted, the iPhone app's Meetings screen)
+ *  gets meetings only, and tools opt in with `?kind=`:
+ *    (none) | meeting → meetings · live-call → calls only · all → both.
+ *  An unknown value is the default, never "everything". Pure. */
+export type CaptureListKind = 'meeting' | 'live-call' | 'all';
+export function captureListKind(url: string | undefined): CaptureListKind {
+  const m = /[?&]kind=([^&#]*)/.exec(url || '');
+  const v = m ? decodeURIComponent(m[1]).trim().toLowerCase() : '';
+  return v === 'live-call' || v === 'all' ? v : 'meeting';
+}
+export function filterCapturesByKind<T extends { kind?: string }>(rows: T[], kind: CaptureListKind): T[] {
+  if (kind === 'all') return rows;
+  return rows.filter((r) => (r.kind === 'live-call' ? 'live-call' : 'meeting') === kind);
+}
+
+/** Ids of every live-call capture (discarded ones included), for the
+ *  lists that only know a capture by id (the docs shelf's Recently closed,
+ *  artifact search). Cached briefly: search asks on every keystroke. */
+let liveCallIdsCache: { at: number; ids: Promise<Set<string>> } | null = null;
+const LIVE_CALL_IDS_TTL_MS = 5_000;
+export function liveCallCaptureIds(): Promise<Set<string>> {
+  if (liveCallIdsCache && Date.now() - liveCallIdsCache.at < LIVE_CALL_IDS_TTL_MS) return liveCallIdsCache.ids;
+  const ids = listCaptures({ includeDiscarded: true })
+    .then((rows) => new Set(rows.filter((r) => r.kind === 'live-call').map((r) => r.id)))
+    .catch(() => new Set<string>());
+  liveCallIdsCache = { at: Date.now(), ids };
+  return ids;
+}
+setHiddenCaptureIds(liveCallCaptureIds);
+/** Test seam. */
+export function __resetLiveCallIdsCacheForTests(): void { liveCallIdsCache = null; }
+
+/** GET /api/parley/captures[?include=discarded][&kind=meeting|live-call|all]
+ *  — default view hides Recently Deleted (the management surface opts in)
+ *  and live calls (captureListKind). */
 export async function handleCaptureList(req: IncomingMessage, res: ServerResponse): Promise<void> {
   try {
     const includeDiscarded = /[?&]include=discarded\b/.test(req.url || '');
-    sendJson(res, 200, { captures: await withArtifactIds(await listCaptures({ includeDiscarded })) });
+    const rows = filterCapturesByKind(await listCaptures({ includeDiscarded }), captureListKind(req.url));
+    sendJson(res, 200, { captures: await withArtifactIds(rows) });
   } catch (err) { sendError(res, err); }
 }
 

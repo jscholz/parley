@@ -25,7 +25,7 @@
 // with one renderer.
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import { cachedDocsDir, onDocCached, type CachedDoc } from './docShelf.ts';
+import { cachedDocsDir, onDocCached, withoutHiddenCaptures, type CachedDoc } from './docShelf.ts';
 
 export interface ArtifactHit {
   id: string;
@@ -210,5 +210,6 @@ export async function searchArtifacts(q: string, limit = 8): Promise<ArtifactHit
   const idx = await ensureLoaded();
   // Over-fetch a little so pruning rarely leaves the page short.
   const ranked = rankArtifacts(idx.values(), terms, limit + 4);
-  return (await pruneMissing(ranked)).slice(0, limit);
+  // A live call's transcript is not a document to find (docShelf.ts withoutHiddenCaptures).
+  return (await withoutHiddenCaptures(await pruneMissing(ranked))).slice(0, limit);
 }

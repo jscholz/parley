@@ -38,7 +38,7 @@ import { fetchBridgeCatalogue, canTranscribeRecordings } from './proxy/parley/sp
 import { installJsonCompression } from './proxy/compressJson.ts';
 import { resolveConfigPath } from './proxy/configPath.mjs';
 import * as parley from './proxy/parley/index.ts';
-import { initSetup, handleSetupStatus, handleSetupApply, handleSetupConnect, handleSetupProbe, handleSetupFlow, handleSetupSpeech, handleSpeechEffective } from './proxy/parley/setup.ts';
+import { initSetup, handleSetupStatus, handleSetupApply, handleSetupConnect, handleSetupProbe, handleSetupFlow, handleSetupSpeech, handleSetupSpeechTest, handleSpeechEffective } from './proxy/parley/setup.ts';
 import {
   FRONTEND_SETTINGS,
   readAllFrontend,
@@ -1260,6 +1260,7 @@ const requestHandler: http.RequestListener = async (req, res) => {
     if (req.method === 'POST' && req.url === '/api/parley/setup/connect') return handleSetupConnect(req, res);
     if (req.method === 'POST' && req.url === '/api/parley/setup/probe') return handleSetupProbe(req, res);
     if (req.method === 'POST' && req.url === '/api/parley/setup/speech') return handleSetupSpeech(req, res);
+    if (req.method === 'POST' && req.url === '/api/parley/setup/speech/test') return handleSetupSpeechTest(req, res);
     // Memory step + Settings › Agent › Memory (the Parley box; proxy/parley/memoryEmbeddings.ts).
     if (routeMemoryEmbeddings(req, res)) return;
     const setupFlow = req.url.match(/^\/api\/parley\/setup\/flows\/([^/?]+)(\/cancel)?(?:\?.*)?$/);

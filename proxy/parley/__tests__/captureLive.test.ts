@@ -313,3 +313,62 @@ test('appendLiveRows: announces only newly created rows as one live_rows envelop
   assert.equal(envs.length, 1);
   __setLiveRowsCallerForTests(null);
 });
+
+// ── live calls are not listed as meetings (owner, 2026-12-20) ─────────
+
+import { captureListKind, filterCapturesByKind, handleCaptureList, liveCallCaptureIds, __resetLiveCallIdsCacheForTests } from '../capture.ts';
+import { withoutHiddenCaptures } from '../docShelf.ts';
+
+test('list kind: default and unknown values are meetings only; tools opt in with ?kind=', () => {
+  assert.equal(captureListKind('/api/parley/captures'), 'meeting');
+  assert.equal(captureListKind('/api/parley/captures?include=discarded'), 'meeting');
+  assert.equal(captureListKind('/api/parley/captures?kind=live-call'), 'live-call');
+  assert.equal(captureListKind('/api/parley/captures?include=discarded&kind=all'), 'all');
+  assert.equal(captureListKind('/api/parley/captures?kind=everything'), 'meeting');
+  assert.equal(captureListKind(undefined), 'meeting');
+  const rows = [{ id: 'a', kind: 'meeting' }, { id: 'b', kind: 'live-call' }, { id: 'c' }];
+  assert.deepEqual(filterCapturesByKind(rows, 'meeting').map((r) => r.id), ['a', 'c']);
+  assert.deepEqual(filterCapturesByKind(rows, 'live-call').map((r) => r.id), ['b']);
+  assert.deepEqual(filterCapturesByKind(rows, 'all').map((r) => r.id), ['a', 'b', 'c']);
+});
+
+test('GET /captures leaves live calls out unless asked; the iPhone and web lists read this route', async () => {
+  const meeting = await createCapture({ title: 'Standup' });
+  const call = await liveCall();
+  const get = async (url: string) => {
+    let body = '';
+    let status = 0;
+    const res: any = {
+      writeHead: (s: number) => { status = s; return res; },
+      setHeader: () => res,
+      end: (b: string) => { body = b; },
+    };
+    await handleCaptureList({ url } as any, res);
+    assert.equal(status, 200);
+    return (JSON.parse(body).captures as any[]).map((c) => c.id).sort();
+  };
+  assert.deepEqual(await get('/api/parley/captures'), [meeting.id]);
+  assert.deepEqual(await get('/api/parley/captures?limit=500'), [meeting.id]);
+  assert.deepEqual(await get('/api/parley/captures?kind=live-call'), [call.id]);
+  assert.deepEqual(await get('/api/parley/captures?kind=all'), [meeting.id, call.id].sort());
+  // The capture itself is untouched: recorded, and kept for backups.
+  assert.equal((await listCaptures()).length, 2);
+});
+
+test('the shelf and artifact search drop a live call known only by its capture id', async () => {
+  const meeting = await createCapture({ title: 'Standup' });
+  const call = await liveCall();
+  __resetLiveCallIdsCacheForTests();
+  const ids = await liveCallCaptureIds();
+  assert.deepEqual([...ids], [call.id]);
+  const closed = [
+    { id: 'd1', title: 'Notes', format: 'markdown' },
+    { id: 'd2', title: 'Standup', format: 'markdown', source: 'capture', captureId: meeting.id },
+    { id: 'd3', title: 'Live call', format: 'markdown', source: 'capture', captureId: call.id },
+    { id: 'd4', title: 'Live call', format: 'markdown', source: 'capture', capture_id: call.id },
+  ];
+  assert.deepEqual((await withoutHiddenCaptures(closed)).map((d) => d.id), ['d1', 'd2']);
+  // Nothing capture-shaped: returned as is, no lookup.
+  const plain = [{ id: 'x', title: 'x' }];
+  assert.equal(await withoutHiddenCaptures(plain), plain);
+});

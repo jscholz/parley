@@ -620,6 +620,7 @@ export async function startRig(opts: { mode?: FakeMode } = {}): Promise<ProxyRig
     if (method === 'POST' && path === '/api/parley/setup/connect') return setup.handleSetupConnect(req, res);
     if (method === 'POST' && path === '/api/parley/setup/probe') return setup.handleSetupProbe(req, res);
     if (method === 'POST' && path === '/api/parley/setup/speech') return setup.handleSetupSpeech(req, res);
+    if (method === 'POST' && path === '/api/parley/setup/speech/test') return setup.handleSetupSpeechTest(req, res);
     if (method === 'GET' && path === '/api/parley/speech/effective') return setup.handleSpeechEffective(req, res);
     const setupFlow = path.match(/^\/api\/parley\/setup\/flows\/([^/]+)(\/cancel)?$/);
     if (setupFlow && ((method === 'GET' && !setupFlow[2]) || (method === 'POST' && setupFlow[2]))) {

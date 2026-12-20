@@ -324,9 +324,23 @@ export function withArtifactRefs<T extends ShelfDoc>(docs: T[], found: ArtifactL
   });
 }
 
+/** Captures that must not be LISTED to the user: live calls (capture.ts
+ *  liveCallCaptureIds — registered by capture.ts, which imports this
+ *  module). A call is replayed from its card in the chat; while open it is
+ *  a tab like any document, but once closed it does not sit in "Recently
+ *  closed" beside the meetings. */
+let hiddenCaptureIds: () => Promise<Set<string>> = async () => new Set();
+export function setHiddenCaptureIds(fn: () => Promise<Set<string>>): void { hiddenCaptureIds = fn; }
+export async function withoutHiddenCaptures<T extends { captureId?: string; capture_id?: string }>(rows: T[]): Promise<T[]> {
+  if (!rows.some((r) => r.captureId || r.capture_id)) return rows;
+  const hidden = await hiddenCaptureIds().catch(() => new Set<string>());
+  if (!hidden.size) return rows;
+  return rows.filter((r) => !hidden.has(r.captureId || r.capture_id || ''));
+}
+
 export async function handleShelfGet(_req: IncomingMessage, res: ServerResponse): Promise<void> {
   const s = await readShelf();
-  const closed = await pruneMissingClosed(s.closed);
+  const closed = await withoutHiddenCaptures(await pruneMissingClosed(s.closed));
   const all = [...Object.values(s.docs), ...closed];
   const found = all.length ? await lookupArtifacts({
     docIds: all.map((d) => d.id),
