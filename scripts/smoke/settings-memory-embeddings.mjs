@@ -76,6 +76,8 @@ export default async function run({ page, log, mock }) {
   const cpu = await page.$eval(`${CARD} .setup-option[data-option="cpu"]`, (o) => ({ rec: !!o.querySelector('[data-role="recommended"]'), on: o.dataset.connected }));
   assert(gpu.tag === 'BUTTON' && gpu.disabled === null && gpu.rec && /NVIDIA GeForce RTX 4090/.test(gpu.text), `GPU offered and recommended: ${JSON.stringify(gpu)}`);
   assert(!cpu.rec && cpu.on === '1', `CPU in use, not recommended on a GPU box: ${JSON.stringify(cpu)}`);
+  assert(await page.$eval(`${CARD} .setup-groups`, (g) => g.getAttribute('role') === 'radiogroup'
+    && [...g.querySelectorAll('[role="radio"][aria-checked="true"]')].map((r) => r.dataset.option).join() === 'cpu'), 'Settings › Memory is the same choose-one list');
   await page.click(`${CARD} .setup-foot button`);
   await page.waitForFunction((sel) => document.querySelector(sel)?.hidden !== false, W, { timeout: 8_000, polling: 100 });
   log('Change opens the Memory step alone; GPU recommended when usable ✓');

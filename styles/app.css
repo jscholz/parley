@@ -5907,6 +5907,20 @@
   border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent); color: var(--primary);
   font-size: 11px; font-weight: 600; line-height: 16px;
 }
+/* A choose-one list (memory: one embedding source): a radio circle per row,
+   the source in use filled, the row itself tinted. */
+.setup-radio {
+  flex: none; width: 20px; height: 20px; border-radius: 50%;
+  border: 2px solid var(--muted); box-sizing: border-box; position: relative;
+}
+.setup-choice[aria-checked="true"] .setup-radio { border-color: var(--primary); }
+.setup-choice[aria-checked="true"] .setup-radio::after {
+  content: ''; position: absolute; inset: 3px; border-radius: 50%; background: var(--primary);
+}
+.setup-choice[aria-checked="true"] { background: var(--surface-subtle); }
+.setup-choice.is-unavailable .setup-radio { opacity: .5; }
+.setup-choice.has-saved-key { cursor: pointer; }
+.setup-choice.has-saved-key:hover { background: var(--surface-subtle); }
 .setup-memory-head { display: flex; flex-direction: column; gap: var(--space-2); }
 .setup-current-stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .setup-memory-job {
