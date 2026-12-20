@@ -263,6 +263,26 @@ which model the vectors are, so a restart between the commit and the choice
 file finishes the switch instead of starting the server on the wrong model.
 Backups skip the stage table's data.
 
+The box marks its own bank with the model in use while the bank is still
+empty (the job loop, within a minute of the memory server creating its
+tables), so its vectors are always of known origin. A bank with vectors and
+no mark — brought in from another install, or a box from before marks — is of
+**unknown origin even when its dimension matches**: two models can both make
+384-dimension vectors in different spaces. Choosing the model in use then
+asks to keep them (which marks them) or re-index.
+
+A change that re-indexes or keeps an existing bank needs a confirmation the
+box itself issued: the first request gets the question with a one-use token
+(15 min, bound to the target's model, endpoint and key), and only a request
+echoing it starts the job — nothing else can send the memories to a new
+endpoint. A switch chosen on an empty bank turns into a re-index if memories
+were saved before the swap (e.g. during the GPU model's download); the swap
+refuses to commit with fewer vectors than it started with; a restart in the
+middle of a swap waits for the database to say whether it committed (memory
+stays paused until it can). Provider errors are shown and logged without the
+key (or anything key-shaped), and a Base URL with user:password@ or a query
+string is refused.
+
 A bank brought in from another install (a restore) can hold vectors made by a
 model the box does not know about. If its dimension matches the chosen model,
 the step asks whether to **keep them as they are** (no re-index) or re-index;
@@ -371,14 +391,28 @@ Hermes base for the WAL-reset bug; the tool refuses anything older than
 with `pg_dump --format=custom` from the box's own server. Both go to
 `box-backup/dumps/` (with `MANIFEST.json`) and into the snapshot; the live
 files (`*.db`, `-wal`, `-shm`, `memory/postgres`) are excluded. With memory
-off and its server stopped, `memory/postgres` is taken as files instead.
+off and its server stopped, `memory/postgres` is taken as files instead. The
+dump is taken under `memory/.swap.lock`, the lock a change of embedding model
+holds from its swap until its choice file follows, and `memory/embedding.json`
++ `embedding-job.json` are copied beside it, so a snapshot never pairs the
+vectors with another model's settings.
+
+**Incomplete snapshots.** If a database cannot be copied (memory down, pg_dump
+failing, a model swap holding the lock for 30 min, a SQLite copy failing), the
+run still takes the snapshot (its files are worth having) but tags it
+`incomplete`, says what is missing in `MANIFEST.json`, and reports the run as
+failed. A restore of `latest` skips incomplete snapshots; naming one needs
+`--allow-incomplete`. Retention never counts them: they are thinned to the
+newest 3 on their own, so a week of failing nights cannot push the last good
+snapshot out.
 
 **Schedule.** The `backup` s6 service: every night at `PARLEY_BACKUP_TIME`
 (default `03:30`) in `TZ` (an IANA name, default UTC; set both in box.env);
 a box that has never backed up makes its first backup 5 minutes after it
 starts; a night missed while the box was off runs on the next start. Weekly
 (first run 7 days after the last): `restic forget --prune` keeping
-**7 daily, 4 weekly, 6 monthly** (also on each destination), and
+**7 daily, 4 weekly, 6 monthly** of the complete snapshots (also on each
+destination), and
 `restic check --read-data-subset=2%`. Runs are nice 19 / idle I/O class,
 restic is held to 2 threads (`PARLEY_BACKUP_THREADS`), one at a time (a lock;
 Back up now while one runs says so), and nothing in a run blocks the agent: the
@@ -394,7 +428,17 @@ one push ("Backups are failing"), not one every 15 minutes.
 **Download backup** gives one file, `parley-backup-YYYY-MM-DD.tar`: a README
 plus `repo/`, the local encrypted restic repository with every snapshot (the
 tool holds its run lock while it streams, so the copy is consistent). Keep it
-and the recovery key in different places.
+and the recovery key in different places. If the export fails part-way the
+connection is cut, so the browser reports a failed download rather than
+saving a truncated file. The page first asks for a one-use, 60-second ticket
+(`POST /api/parley/backup/download-ticket` with `x-parley-intent:
+download-backup`) and downloads with it, so a link on another web site cannot
+start a download.
+
+**Who may ask.** Parley has no login: whoever reaches the proxy is its owner
+(keep it on loopback or behind the tailnet). Within that, every state-changing
+request from a browser must come from Parley's own page (Origin check, CSRF),
+and the recovery key and the download need a same-origin request on top.
 
 ### Restore
 
@@ -415,8 +459,9 @@ any case, spaces or dashes). `--from` also takes the `.tar` itself, a folder
 destination (`/backup-folder/parley-box-backup`), or an S3 repository
 (`s3:https://host/bucket/parley-box-backup` with `-e AWS_ACCESS_KEY_ID -e
 AWS_SECRET_ACCESS_KEY` and `--network host` for a local endpoint); without
-`--from` it uses the volume's own repository. `--list` shows the snapshots;
-name one instead of `latest`. `--in-place` restores over existing data after
+`--from` it uses the volume's own repository. `--list` shows the snapshots
+(and which are `complete` / `incomplete`); name one instead of `latest`
+(`latest` = the newest complete one). `--in-place` restores over existing data after
 moving it to `box-backup/before-restore-<time>/` (for "undo a mistake";
 delete that folder once you are happy).
 
