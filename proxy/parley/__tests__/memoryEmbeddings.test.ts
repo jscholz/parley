@@ -96,7 +96,7 @@ test('choose: the key goes to the tool on stdin, never on its command line; a de
   const ask = await req('POST', '/api/parley/setup/memory', JSON.stringify({ option_id: 'server', values: { base_url: 'http://h:1/v1', api_key: secret, model: 'm' } }));
   assert.equal(ask.status, 200);
   assert.equal(ask.json.needs_confirm.kind, 'reindex');
-  const go = await req('POST', '/api/parley/setup/memory', JSON.stringify({ option_id: 'server', values: { base_url: 'http://h:1/v1', api_key: secret, model: 'm' }, reindex: 'rebuild' }));
+  const go = await req('POST', '/api/parley/setup/memory', JSON.stringify({ option_id: 'server', values: { base_url: 'http://h:1/v1', api_key: secret, model: 'm' }, reindex: 'rebuild', confirm: 'Tok_issued-by-the-tool' }));
   assert.equal(go.status, 200);
   assert.equal(go.json.changed, true);
   assert.ok(!go.raw.includes(secret));
@@ -104,10 +104,12 @@ test('choose: the key goes to the tool on stdin, never on its command line; a de
   assert.ok(chooses.every((c) => c.args.length === 1), 'nothing but the subcommand on the command line');
   assert.equal(JSON.parse(chooses[1].input).values.api_key, secret);
   assert.equal(JSON.parse(chooses[1].input).reindex, 'rebuild');
-  const odd = await req('POST', '/api/parley/setup/memory', JSON.stringify({ option_id: 'cpu', reindex: 'drop-everything', values: { 'A B': 'x' } }));
+  assert.equal(JSON.parse(chooses[1].input).confirm, 'Tok_issued-by-the-tool', 'the confirm token reaches the tool (review finding 3)');
+  const odd = await req('POST', '/api/parley/setup/memory', JSON.stringify({ option_id: 'cpu', reindex: 'drop-everything', confirm: 'bad token with spaces', values: { 'A B': 'x' } }));
   assert.equal(odd.status, 200);
   const last = JSON.parse((await calls()).filter((c) => c.args[0] === 'choose').pop()!.input);
   assert.equal(last.reindex, undefined, 'only keep / rebuild are passed on');
+  assert.equal(last.confirm, undefined);
   assert.deepEqual(last.values, {});
 });
 

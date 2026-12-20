@@ -37,9 +37,13 @@ from and finishes the job's last step.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import fcntl
 import hashlib
+import hmac
 import json
 import os
+import secrets
 import shlex
 import shutil
 import signal
@@ -56,6 +60,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import embedlib as L  # noqa: E402
 
 DB_PORT = os.environ.get("PARLEY_MEMORY_DB_PORT") or "8766"
+# Held from a change's swap until its choice file follows; backup.py takes it around
+# its database dump so a snapshot pairs the vectors with their own model (finding 5).
+SWAP_LOCK = L.MEM_DIR / ".swap.lock"
+# Serialises admitting a change (finding 10).
+CHOOSE_LOCK = L.MEM_DIR / ".choose.lock"
+# A rebuild that would send the memories somewhere new waits for the person's
+# confirmation, bound to this server-issued choice (finding 3).
+PENDING_FILE = L.MEM_DIR / "embedding-pending.json"
+PENDING_TTL_S = 15 * 60
 MEM_PORT = os.environ.get("PARLEY_MEMORY_PORT") or "8765"
 CANCEL_FILE = L.MEM_DIR / "embedding-job.cancel"
 STAGE = "parley_embed_stage"
@@ -168,14 +181,41 @@ def db_info_sync() -> Tuple[Optional[Dict[str, Any]], str]:
 
 
 def vectors_from(info: Dict[str, Any], active: dict) -> Optional[str]:
-    """Which model's vectors the bank holds: the marker the box wrote, else the
-    active choice when the column fits it, else unknown (a bank brought in
-    from another install)."""
+    """Which model's vectors the bank holds: the marker the box wrote, else (an
+    empty bank) the active choice, else unknown. A matching dimension proves
+    nothing — two models can both make 384-dimension vectors in different spaces
+    (review finding 11) — so an unmarked bank with vectors is of unknown origin
+    (brought in from another install, or a box from before markers) until the
+    person keeps or re-indexes it. The job loop marks a bank while it is still
+    empty (mark_native), so a box's own bank is never unknown."""
     if info.get("marker"):
         return info["marker"]
-    if info.get("dims") in (None, active.get("dims")):
+    if not info.get("memories"):
         return active["key"]
     return None
+
+
+# ── locks ────────────────────────────────────────────────────────────────
+
+@contextlib.contextmanager
+def file_lock(path: Path, wait_s: float = 600):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    deadline = time.monotonic() + wait_s
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"{path.name} is held by another process")
+                time.sleep(0.5)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
 
 
 # ── the job file ─────────────────────────────────────────────────────────
@@ -188,7 +228,14 @@ def job_active(job: Optional[dict]) -> bool:
     return bool(job) and job.get("phase") in ACTIVE_PHASES
 
 
+class Superseded(Exception):
+    """The job file now holds another change: this one must not overwrite it."""
+
+
 def save_job(job: dict) -> None:
+    on_disk = read_job()
+    if on_disk and job.get("id") and on_disk.get("id") not in (None, job.get("id")) and job_active(on_disk):
+        raise Superseded(f"another change ({on_disk.get('id')}) holds the job file")
     job["updated_at"] = _now()
     L.write_json(L.JOB_FILE, job)
 
@@ -299,6 +346,10 @@ def _valid_url(u: str) -> str:
     p = urllib.parse.urlparse(u)
     if p.scheme not in ("http", "https") or not p.netloc or any(c.isspace() for c in u):
         raise UserError("Base URL must start with http:// or https://")
+    if p.username or p.password or "@" in p.netloc:
+        raise UserError("Put the key in the API key field, not in the Base URL")
+    if p.query or p.fragment:
+        raise UserError("The Base URL cannot carry a query string (put a key in the API key field)")
     return u.rstrip("/")
 
 
@@ -341,7 +392,7 @@ def target_for(req: dict) -> Tuple[dict, float]:
         try:
             native = len(L.embed_raw(base, model, ["dimension probe"], key, None, timeout=30)[0])
         except L.EmbedError as e:
-            raise UserError(f"The server did not embed a test sentence: {e}")
+            raise UserError(f"The server did not embed a test sentence: {L.redact(e, key)}")
         send = False
         if want_n is None:
             dims = native
@@ -351,7 +402,7 @@ def target_for(req: dict) -> Tuple[dict, float]:
             try:
                 got = len(L.embed_raw(base, model, ["dimension probe"], key, want_n, timeout=30)[0])
             except L.EmbedError as e:
-                raise UserError(f"The server returns {native}-dimension vectors and refused {want_n}: {e}")
+                raise UserError(f"The server returns {native}-dimension vectors and refused {want_n}: {L.redact(e, key)}")
             if got != want_n:
                 raise UserError(f"The server returns {native}-dimension vectors and ignores a request for {want_n}. "
                                 f"Leave Dimensions empty, or have the server shorten its vectors.")
@@ -379,8 +430,37 @@ def target_for(req: dict) -> Tuple[dict, float]:
     try:
         rate = _rate_probe(spec)
     except L.EmbedError as e:
-        raise UserError(f"{L.label_of(spec)} did not embed a test sentence: {e}")
+        raise UserError(f"{L.label_of(spec)} did not embed a test sentence: {L.redact(e, L.upstream_key(spec))}")
     return spec, rate
+
+
+def _fingerprint(spec: dict) -> str:
+    """Everything that decides where memories go and as whom: the model, the
+    endpoint, and the key (hashed; never stored)."""
+    up = spec.get("upstream") or {}
+    raw = json.dumps({"key": spec.get("key"), "base_url": up.get("base_url"), "key_env": up.get("key_env"),
+                      "api_key": hashlib.sha256(L.upstream_key(spec).encode()).hexdigest()}, sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _issue_pending(target: dict, kind: str) -> str:
+    token = secrets.token_urlsafe(18)
+    L.write_json(PENDING_FILE, {"token": token, "fp": _fingerprint(target), "kind": kind,
+                                "expires_at": _now() + PENDING_TTL_S})
+    return token
+
+
+def _take_pending(token: Any, target: dict, kind: str) -> bool:
+    """True (and the pending choice used up) when `token` is the one this server
+    issued for exactly this target and question, and it has not expired."""
+    p = L.read_json(PENDING_FILE) or {}
+    if not isinstance(token, str) or not token or not p.get("token"):
+        return False
+    ok = (hmac.compare_digest(str(p["token"]), token) and p.get("fp") == _fingerprint(target)
+          and p.get("kind") == kind and int(p.get("expires_at") or 0) >= _now())
+    if ok:
+        PENDING_FILE.unlink(missing_ok=True)
+    return ok
 
 
 def choose(req: dict) -> Dict[str, Any]:
@@ -390,7 +470,19 @@ def choose(req: dict) -> Dict[str, Any]:
         raise UserError(ENV_NOTE)
     if job_active(read_job()):
         raise UserError("A memory change is already in progress. Wait for it, or cancel it in Settings › Agent › Memory.")
-    target, rate = target_for(req)
+    target, rate = target_for(req)          # probes the endpoint: may take a while, so outside the lock
+    try:
+        with file_lock(CHOOSE_LOCK, wait_s=200):
+            return _admit(req, target, rate)
+    except RuntimeError as e:
+        raise UserError(f"Another change of memory model is being started ({e}); try again.")
+
+
+def _admit(req: dict, target: dict, rate: float) -> Dict[str, Any]:
+    """Under CHOOSE_LOCK: everything checked again against the state NOW (another
+    device may have started a change while this one probed — finding 10)."""
+    if job_active(read_job()):
+        raise UserError("A memory change is already in progress. Wait for it, or cancel it in Settings › Agent › Memory.")
     active = L.active_spec()
     info, err = db_info_sync()
     if info is None:
@@ -398,6 +490,7 @@ def choose(req: dict) -> Dict[str, Any]:
     frm = vectors_from(info, active)
     n = info["memories"]
     decision = str(req.get("reindex") or "auto")
+    confirm = req.get("confirm")
 
     need_model = target["option"] == "gpu" and not L.model_verified()
     if target["key"] == active["key"] and (n == 0 or frm == active["key"]) and not need_model:
@@ -415,21 +508,30 @@ def choose(req: dict) -> Dict[str, Any]:
     elif frm == target["key"]:
         mode = "keep"                              # the vectors are already this model's
     elif frm is None and info["dims"] == target["dims"]:
-        if decision not in ("keep", "rebuild"):
+        # The decision must answer THIS server's question for THIS target (finding 3):
+        # a request that merely says reindex=keep|rebuild gets the question instead.
+        if decision not in ("keep", "rebuild") or not _take_pending(confirm, target, "adopt"):
             return {"ok": False, "needs_confirm": {
                 "kind": "adopt", "count": n, "dims": info["dims"], "eta_s": int(eta),
-                "message": (f"Your {n:,} memories are already stored as {info['dims']}-dimension vectors from another "
-                            f"install. If that install used this same model, keep them as they are. Otherwise "
-                            f"re-index them with {L.label_of(target)} ({_about(eta)})."),
+                "confirm": _issue_pending(target, "adopt"),
+                "message": (f"Your {n:,} memories are stored as {info['dims']}-dimension vectors from a model this box "
+                            f"did not record (another install, or before this box kept track). If they were made "
+                            f"with this same model, keep them as they are. Otherwise re-index them with "
+                            f"{L.label_of(target)} ({_about(eta)})."),
                 "actions": [{"id": "keep", "label": "Keep them as they are", "primary": True},
                             {"id": "rebuild", "label": "Re-index them"}]}}
         mode = "keep" if decision == "keep" else "reindex"
     else:
-        if decision != "rebuild":
+        if decision != "rebuild" or not _take_pending(confirm, target, "reindex"):
             return {"ok": False, "needs_confirm": {
                 "kind": "reindex", "count": n, "eta_s": int(eta),
+                "confirm": _issue_pending(target, "reindex"),
                 "message": (f"{n:,} memories will be re-indexed with the new model; this takes {_about(eta)}. "
                             "Memory keeps working on the current model until it is done."
+                            + (f" The text of your memories is sent to {L.label_of(target)}"
+                               + (f" at {L.safe_url((target.get('upstream') or {}).get('base_url', ''))}"
+                                  if target["option"] == "server" else "") + "."
+                               if target["option"] not in ("cpu", "gpu") else "")
                             + (f" The {L.human_size(L.GPU_MODEL['size'])} model is downloaded first."
                                if target["option"] == "gpu" and not L.model_verified() else "")),
                 "actions": [{"id": "rebuild", "label": "Re-index and switch", "primary": True}]}}
@@ -757,6 +859,11 @@ async def _swap(conn, job: dict, enc: Optional[Encoder]) -> Dict[str, Any]:
         caught = await _stage_pass(conn, job, enc, catch_up=True)
     async with conn.transaction():
         await conn.execute("LOCK TABLE " + ", ".join(f'public."{t}"' for t in tables) + " IN ACCESS EXCLUSIVE MODE")
+        before = {t: int(await conn.fetchval(f'SELECT count(*) FROM public."{t}" WHERE embedding IS NOT NULL'))
+                  for t in tables}
+        if mode == "switch" and any(before.values()):
+            # Vectors appeared after the choice (finding 4): a switch would erase them.
+            raise RuntimeError("memories were saved while the change was starting; it will re-index them")
         idx = await conn.fetch(
             "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = ANY($1::text[]) "
             "AND indexdef ILIKE '%embedding%' AND (indexdef ILIKE '%hnsw%' OR indexdef ILIKE '%ivfflat%')", tables)
@@ -770,6 +877,12 @@ async def _swap(conn, job: dict, enc: Optional[Encoder]) -> Dict[str, Any]:
                     if t in KNOWN_TABLES:
                         await conn.execute(f'UPDATE public."{t}" t SET embedding = s.embedding FROM public.{STAGE} s '
                                            f"WHERE s.tbl = $1 AND s.id = t.id::text", t)
+            if mode == "reindex":
+                # Every vector the bank had must be there again before this commits.
+                for t in tables:
+                    after = int(await conn.fetchval(f'SELECT count(*) FROM public."{t}" WHERE embedding IS NOT NULL'))
+                    if after < before[t]:
+                        raise RuntimeError(f"{before[t] - after} memories in {t} would lose their vector; nothing was changed")
             await conn.execute("SET LOCAL maintenance_work_mem = '512MB'")
             for r in idx:
                 await conn.execute(r["indexdef"])
@@ -789,27 +902,40 @@ async def _swap(conn, job: dict, enc: Optional[Encoder]) -> Dict[str, Any]:
     return {"caught_up": caught, "indexes": len(idx), "without_vector": missing}
 
 
+async def _prepare_reindex(conn, job: dict) -> "Encoder":
+    enc = Encoder(job["target"])
+    await enc.start()
+    await _ensure_stage(conn, job)
+    return enc
+
+
 async def _run_db(job: dict) -> Dict[str, Any]:
+    """Stage (re-index), then — holding SWAP_LOCK so no backup dumps the bank
+    half-way (finding 5) — stop memory, swap, and make the choice file follow."""
     enc = None
     conn = await db_connect()
     try:
         if job["mode"] == "reindex":
-            enc = Encoder(job["target"])
-            await enc.start()
-            await _ensure_stage(conn, job)
+            enc = await _prepare_reindex(conn, job)
             if job["phase"] != "swapping":
                 p = job.setdefault("progress", {})
                 p["total"] = int((await db_info(conn))["memories"])
                 p["done"] = int(await conn.fetchval(f"SELECT count(*) FROM public.{STAGE}"))
                 _phase(job, "staging", f"Re-indexing {p['total']:,} memories with {L.label_of(job['target'])}")
                 await _stage_pass(conn, job, enc, catch_up=False)
-        _phase(job, "swapping", "Switching memory over (it pauses for a moment)")
-        memory_stop()
-        try:
+        with file_lock(SWAP_LOCK, wait_s=6 * 3600):
+            _phase(job, "swapping", "Switching memory over (it pauses for a moment)")
+            memory_stop()
+            if job["mode"] == "switch" and int((await db_info(conn))["memories"]):
+                # The bank was empty when the change was chosen, and memories were
+                # saved since (e.g. while the GPU model downloaded): re-index them
+                # instead of erasing them (finding 4). Memory is stopped, so the set is final.
+                job["mode"] = "reindex"
+                job.setdefault("progress", {})["total"] = int((await db_info(conn))["memories"])
+                _phase(job, "swapping", "Re-indexing the memories saved while the change started")
+                enc = await _prepare_reindex(conn, job)
             result = await _swap(conn, job, enc)
-        except BaseException:
-            memory_start(wait_s=5)            # the old model is still in place: carry on with it
-            raise
+            finish_switch(job)
         if job["mode"] == "reindex":
             try:
                 await conn.execute(f"DROP TABLE IF EXISTS public.{STAGE}")
@@ -834,14 +960,36 @@ def park_gpu() -> None:
         bounce(str(L.LLAMA_SERVER))
 
 
+DB_WAIT_S = 600
+
+
+def _db_info_waiting(seconds: float) -> Optional[Dict[str, Any]]:
+    """db_info, retried while the database starts or recovers (it may be replaying
+    its log after a crash for a while); None if it never answered."""
+    end = time.monotonic() + seconds
+    while True:
+        info, _ = db_info_sync()
+        if info is not None or time.monotonic() >= end:
+            return info
+        time.sleep(3)
+
+
 def run_job(job: dict) -> None:
     try:
         _check_cancel()
         if job["phase"] == "swapping":
-            # A restart interrupted the swap. The marker says whether it committed.
-            info, _ = db_info_sync()
-            if info and info.get("marker") == job["target"]["key"]:
-                finish_switch(job)
+            # A restart interrupted the swap. The marker says whether it committed —
+            # and only a database that ANSWERS can say it did not (finding 6): until
+            # then the job stays `swapping` and the memory server stays held.
+            L.HOLD_FILE.write_text(str(_now()))
+            info = _db_info_waiting(DB_WAIT_S)
+            if info is None:
+                print(f"[memory-job] {job['id']}: the database is not answering; the swap's outcome is unknown, "
+                      "memory stays paused until it answers", flush=True)
+                return
+            if info.get("marker") == job["target"]["key"]:
+                with file_lock(SWAP_LOCK, wait_s=600):
+                    finish_switch(job)
                 ok = memory_start()
                 job.update(phase="done", finished_at=_now(), message="Done" if ok else "Done; the memory server is still starting")
                 save_job(job)
@@ -852,7 +1000,6 @@ def run_job(job: dict) -> None:
         start_target(job)
         _check_cancel()
         result = asyncio.run(_run_db(job))
-        finish_switch(job)
         ok = memory_start()
         job["result"] = result
         note = "" if ok else " The memory server is still starting."
@@ -862,6 +1009,8 @@ def run_job(job: dict) -> None:
                    message=f"Memory now uses {L.label_of(job['target'])}.{note}")
         save_job(job)
         print(f"[memory-job] {job['id']}: done {result}", flush=True)
+    except Superseded as e:
+        print(f"[memory-job] {job['id']}: stopped: {e}", flush=True)
     except Cancelled:
         _cleanup_stage()
         job.update(phase="cancelled", finished_at=_now(), message="Cancelled; memory keeps its current model")
@@ -870,22 +1019,33 @@ def run_job(job: dict) -> None:
         park_gpu()
         print(f"[memory-job] {job['id']}: cancelled", flush=True)
     except Exception as e:
-        info, _ = db_info_sync()
+        info = _db_info_waiting(DB_WAIT_S if job.get("phase") == "swapping" else 0)
+        if job.get("phase") == "swapping" and info is None:
+            # Committed or not is unknown: keep the job and the hold; the loop asks again.
+            L.HOLD_FILE.write_text(str(_now()))
+            print(f"[memory-job] {job['id']}: error during the swap ({L.redact(e)[:200]}); the database is not "
+                  "answering, so memory stays paused until it can say whether the swap committed", flush=True)
+            return
         if info and info.get("marker") == job["target"]["key"] and job.get("phase") == "swapping":
             # The vectors committed; only something after failed. Finish rather than strand memory.
-            finish_switch(job)
+            with file_lock(SWAP_LOCK, wait_s=600):
+                finish_switch(job)
             ok = memory_start()
             job.update(phase="done", finished_at=_now(), error=None,
                        message=f"Memory now uses {L.label_of(job['target'])}." + ("" if ok else " The memory server is still starting."))
             save_job(job)
             print(f"[memory-job] {job['id']}: done after a late error: {e}", flush=True)
             return
-        job.update(phase="failed", finished_at=_now(), error=f"{e}"[:400],
+        err = L.redact(e, L.upstream_key(job.get("target") or {}))
+        job.update(phase="failed", finished_at=_now(), error=err[:400],
                    message="The change did not finish; memory keeps its current model")
-        save_job(job)
+        try:
+            save_job(job)
+        except Superseded:
+            pass
         park_gpu()
         L.HOLD_FILE.unlink(missing_ok=True)
-        print(f"[memory-job] {job['id']}: FAILED: {e.__class__.__name__}: {e}", flush=True)
+        print(f"[memory-job] {job['id']}: FAILED: {e.__class__.__name__}: {err}", flush=True)
 
 
 def _cleanup_stage() -> None:
@@ -906,11 +1066,52 @@ def job_loop() -> None:
         os.chdir("/opt/hindsight")         # the server's config loads the first .env up from here
     if not job_active(read_job()):
         L.HOLD_FILE.unlink(missing_ok=True)
+    marked_at = 0.0
     while True:
         job = read_job()
         if job_active(job):
             run_job(job)
+        elif time.monotonic() - marked_at > 60:
+            marked_at = time.monotonic()
+            if mark_native():
+                marked_at = float("inf")      # marked (or already was): nothing more to do
         time.sleep(2)
+
+
+def mark_native() -> bool:
+    """Record the active model in the marker table while the bank is still EMPTY: the
+    vectors this box's memory server then writes are known to be that model's, so a
+    bank is only of unknown origin when it was brought in (finding 11). True once the
+    bank carries a marker."""
+    async def go() -> bool:
+        conn = await db_connect()
+        try:
+            if not await _exists(conn, "memory_units"):
+                return False                  # the server has not created its tables yet
+            if await _exists(conn, MARKER) and await conn.fetchval(f"SELECT spec_key FROM public.{MARKER} WHERE id = 1"):
+                return True
+            active = L.active_spec()
+            async with conn.transaction():
+                tables = await vector_tables(conn)
+                if tables:
+                    await conn.execute("LOCK TABLE " + ", ".join(f'public."{t}"' for t in tables) + " IN SHARE MODE")
+                for t in tables:
+                    if await conn.fetchval(f'SELECT EXISTS (SELECT 1 FROM public."{t}" WHERE embedding IS NOT NULL)'):
+                        return True           # vectors of unknown origin: the person keeps or re-indexes them
+                await conn.execute(f"CREATE TABLE IF NOT EXISTS public.{MARKER} (id int PRIMARY KEY, spec_key text NOT NULL, "
+                                   "dims int NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())")
+                await conn.execute(f"INSERT INTO public.{MARKER} (id, spec_key, dims) VALUES (1, $1, $2) "
+                                   "ON CONFLICT (id) DO NOTHING", active["key"], int(active["dims"]))
+            return True
+        finally:
+            await conn.close()
+    if not memory_enabled() or managed_by_env():
+        return True
+    try:
+        with file_lock(SWAP_LOCK, wait_s=0):
+            return asyncio.run(go())
+    except Exception:
+        return False
 
 
 # ── the memory server's environment ──────────────────────────────────────
@@ -920,12 +1121,21 @@ def reconcile() -> dict:
     swap committed but the box stopped before the choice file followed, the
     database's marker says so and the choice file is brought up to date."""
     active = L.active_spec()
-    job = read_job()
-    if job and job.get("phase") == "swapping" and job.get("target", {}).get("key") != active["key"]:
+    job = read_job() or {}
+    candidates = [s for s in (job.get("target"), job.get("previous")) if isinstance(s, dict) and s.get("key")]
+    if any(s["key"] != active["key"] for s in candidates):
         info, _ = db_info_sync()
-        if info and info.get("marker") == job["target"]["key"]:
-            L.set_active(job["target"])
-            return job["target"]
+        marker = (info or {}).get("marker")
+        if marker and marker != active["key"]:
+            # The bank's vectors are another model's than the choice file says: a swap
+            # that committed before its choice file followed, or a restore that paired a
+            # bank with a newer choice (finding 5). Follow the vectors when the job
+            # knows their model.
+            for s in candidates:
+                if s["key"] == marker:
+                    L.set_active(s)
+                    print(f"[memory] the bank's vectors are {L.label_of(s)}'s; the choice follows them", file=sys.stderr)
+                    return s
     return active
 
 

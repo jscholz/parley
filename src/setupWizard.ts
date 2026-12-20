@@ -128,12 +128,27 @@ const SLOTS: SlotDef[] = [
     groups: (s) => memoryGroups(s.memory),
     connected: (s) => !!s.memory?.active,
     connect: async (option, values, model, _group, decision) => {
-      const r = await post('/memory', { option_id: option.id, values, ...(model ? { model } : {}), ...(decision ? { reindex: decision } : {}) });
-      if (r.needs_confirm) return { flow_id: null, status: 'waiting', confirm: r.needs_confirm as MemoryConfirm };
+      // A decision answers the box's own question: it echoes the confirm token the
+      // box issued with it (review finding 3), so no other request can authorise
+      // sending the memories to a new endpoint.
+      const confirm = decision ? memoryConfirmTokens.get(option.id) : undefined;
+      const r = await post('/memory', {
+        option_id: option.id, values, ...(model ? { model } : {}),
+        ...(decision ? { reindex: decision } : {}), ...(confirm ? { confirm } : {}),
+      });
+      if (r.needs_confirm) {
+        const c = r.needs_confirm as MemoryConfirm;
+        if (c.confirm) memoryConfirmTokens.set(option.id, c.confirm); else memoryConfirmTokens.delete(option.id);
+        return { flow_id: null, status: 'waiting', confirm: c };
+      }
+      memoryConfirmTokens.delete(option.id);
       return { flow_id: null, status: 'done', message: String(r.message || 'Saved.') };
     },
   },
 ];
+
+/** The confirm token of the memory question on screen, per option (finding 3). */
+const memoryConfirmTokens = new Map<string, string>();
 
 const RESTART_NOTE = 'Saved. The audio service has to restart before the new choice is used.';
 

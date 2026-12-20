@@ -192,7 +192,7 @@ class Choosing(Base):
         self.assertIn("120,000 memories will be re-indexed", c["message"])
         self.assertIn("about 20 minutes", c["message"])          # 120k at 100/s, said coarsely
         self.assertIsNone(self.job())
-        r = self.choose(reindex="rebuild")
+        r = self.choose(reindex="rebuild", confirm=c["confirm"])
         self.assertTrue(r["ok"])
         self.assertEqual(self.job()["mode"], "reindex")
         self.assertEqual(self.job()["progress"]["total"], 120_000)
@@ -202,7 +202,7 @@ class Choosing(Base):
         r = self.choose()
         self.assertEqual(r["needs_confirm"]["kind"], "adopt")
         self.assertEqual([a["id"] for a in r["needs_confirm"]["actions"]], ["keep", "rebuild"])
-        self.assertTrue(self.choose(reindex="keep")["ok"])
+        self.assertTrue(self.choose(reindex="keep", confirm=r["needs_confirm"]["confirm"])["ok"])
         self.assertEqual(self.job()["mode"], "keep")
 
     def test_vectors_already_from_the_target_are_kept(self):
@@ -212,7 +212,7 @@ class Choosing(Base):
 
     def test_same_model_new_key_only_updates_the_choice(self):
         self.L.set_active(self.L.server_spec("http://127.0.0.1:9/v1", "m", 768, False, "old"))
-        self.info.update(memories=5, dims=768)
+        self.info.update(memories=5, dims=768, marker=self.L.active_spec()["key"])   # this box's own bank
         self.target = self.L.server_spec("http://127.0.0.1:9/v1", "m", 768, False, "new")
         r = self.choose()
         self.assertTrue(r["ok"])
@@ -220,6 +220,71 @@ class Choosing(Base):
         self.assertIsNone(self.job())
         self.assertEqual(self.L.active_spec()["upstream"]["api_key"], "new")
         self.assertEqual(self.bounced, ["embed_proxy.py"])
+
+    # ── review fixes (2026-12-20) ──────────────────────────────────────
+
+    def test_a_rebuild_needs_the_confirmation_this_server_issued(self):
+        """Finding 3: reindex=rebuild alone (one forged request) only gets the question."""
+        self.info.update(memories=40)
+        r = self.choose(reindex="rebuild")
+        self.assertFalse(r["ok"])
+        tok = r["needs_confirm"]["confirm"]
+        self.assertTrue(tok)
+        self.assertIsNone(self.job())
+        self.assertFalse(self.choose(reindex="rebuild", confirm="made-up-token")["ok"])
+        tok = self.choose()["needs_confirm"]["confirm"]
+        other = self.target
+        self.target = self.L.server_spec("http://evil.example/v1", "m", 768, False)
+        self.assertFalse(self.choose(reindex="rebuild", confirm=tok)["ok"], "a token is bound to its target")
+        self.target = other
+        tok = self.choose()["needs_confirm"]["confirm"]
+        pend = self.L.read_json(self.T.PENDING_FILE)
+        pend["expires_at"] = 1
+        self.L.write_json(self.T.PENDING_FILE, pend)
+        self.assertFalse(self.choose(reindex="rebuild", confirm=tok)["ok"], "an old token has expired")
+        tok = self.choose()["needs_confirm"]["confirm"]
+        self.assertTrue(self.choose(reindex="rebuild", confirm=tok)["ok"])
+        self.assertEqual(self.job()["mode"], "reindex")
+        self.assertFalse(self.T.PENDING_FILE.exists(), "used up")
+
+    def test_a_token_is_bound_to_the_key_too(self):
+        self.info.update(memories=40)
+        self.target = self.L.server_spec("http://127.0.0.1:9/v1", "m", 768, False, "key-a")
+        tok = self.choose()["needs_confirm"]["confirm"]
+        self.target = self.L.server_spec("http://127.0.0.1:9/v1", "m", 768, False, "key-b")
+        self.assertFalse(self.choose(reindex="rebuild", confirm=tok)["ok"])
+
+    def test_an_unmarked_bank_of_the_same_size_is_of_unknown_origin(self):
+        """Finding 11: 384 dims does not prove the CPU model made them."""
+        self.info.update(memories=50, dims=384)                 # cpu active (384), column 384, no marker
+        cpu = self.L.cpu_spec()
+        self.assertIsNone(self.T.vectors_from(self.info, cpu))
+        self.target = cpu
+        r = self.T.choose({"option_id": "cpu"})
+        self.assertEqual(r["needs_confirm"]["kind"], "adopt", "choosing the model in use offers explicit adoption")
+        r = self.T.choose({"option_id": "cpu", "reindex": "keep", "confirm": r["needs_confirm"]["confirm"]})
+        self.assertTrue(r["ok"] and r["changed"])
+        self.assertEqual(self.job()["mode"], "keep")            # the job writes the marker
+        self.assertEqual(self.T.vectors_from({"memories": 0, "dims": 384}, cpu), cpu["key"])
+        self.assertEqual(self.T.vectors_from({"memories": 9, "dims": 384, "marker": cpu["key"]}, cpu), cpu["key"])
+
+    def test_a_choice_admitted_while_this_one_probed_wins(self):
+        """Finding 10: the active-job check is repeated under the admission lock."""
+        def slow_probe(req):
+            other = {"id": "other1", "phase": "download", "mode": "keep", "target": self.L.gpu_spec(),
+                     "previous": self.L.cpu_spec(), "created_at": 1}
+            self.L.write_json(self.L.JOB_FILE, other)          # another device got in first
+            return self.target, 100.0
+        self.T.target_for = slow_probe
+        with self.assertRaises(self.T.UserError):
+            self.choose()
+        self.assertEqual(self.job()["id"], "other1")
+
+    def test_the_worker_never_overwrites_another_change(self):
+        self.L.write_json(self.L.JOB_FILE, {"id": "new1", "phase": "queued", "target": self.target})
+        with self.assertRaises(self.T.Superseded):
+            self.T.save_job({"id": "old1", "phase": "staging", "target": self.target})
+        self.assertEqual(self.job()["id"], "new1")
 
     def test_a_change_in_progress_blocks_another(self):
         self.choose()
@@ -251,6 +316,193 @@ class Choosing(Base):
         self.L.write_json(self.L.JOB_FILE, job)
         with self.assertRaises(self.T.UserError):
             self.T.cancel()
+
+
+class FakeConn:
+    """Just enough of asyncpg for _swap / db_info: one vector table, counts scripted."""
+
+    def __init__(self, counts):
+        self.counts = list(counts)       # successive answers to "count(*) ... embedding IS NOT NULL"
+        self.sql = []
+
+    async def fetchval(self, sql, *a):
+        self.sql.append(sql)
+        if "to_regclass" in sql:
+            return True
+        if "atttypmod" in sql:
+            return 384
+        if "spec_key" in sql:
+            return None
+        if "EXISTS" in sql:
+            return self.counts[0] > 0
+        if "count(*)" in sql:
+            return self.counts.pop(0) if len(self.counts) > 1 else self.counts[0]
+        return None
+
+    async def fetch(self, sql, *a):
+        self.sql.append(sql)
+        if "relname" in sql and "pg_type" in sql:
+            return [{"relname": "memory_units"}]
+        return []
+
+    async def execute(self, sql, *a):
+        self.sql.append(sql)
+
+    def transaction(self):
+        conn = self
+
+        class T:
+            async def __aenter__(self):
+                conn.sql.append("BEGIN")
+
+            async def __aexit__(self, et, e, tb):
+                conn.sql.append("ROLLBACK" if et else "COMMIT")
+                return False
+        return T()
+
+    async def close(self):
+        pass
+
+
+class Swap(Base):
+    def arun(self, coro):
+        import asyncio
+        return asyncio.run(coro)
+
+    def test_a_switch_never_erases_vectors_saved_after_the_choice(self):
+        """Finding 4: the bank was empty when chosen; memories arrived during the download."""
+        job = {"id": "j", "mode": "switch", "target": self.L.server_spec("http://h/v1", "m", 768, False)}
+        conn = FakeConn([3])
+        with self.assertRaisesRegex(RuntimeError, "re-index"):
+            self.arun(self.T._swap(conn, job, None))
+        self.assertIn("ROLLBACK", conn.sql)
+        self.assertFalse(any("USING NULL" in q for q in conn.sql))
+
+    def test_run_db_turns_such_a_switch_into_a_reindex(self):
+        job = {"id": "j", "phase": "starting", "mode": "switch", "progress": {},
+               "target": self.L.server_spec("http://h/v1", "m", 768, False), "previous": self.L.cpu_spec()}
+        conn = FakeConn([2])
+        seen = {}
+
+        async def connect():
+            return conn
+
+        async def prepare(c, j):
+            seen["prepared"] = j["mode"]
+            return "encoder"
+
+        async def swap(c, j, enc):
+            seen["mode"], seen["enc"] = j["mode"], enc
+            return {}
+        self.T.db_connect = connect
+        self.T._prepare_reindex = prepare
+        self.T._swap = swap
+        self.T.memory_stop = lambda: None
+        self.T.finish_switch = lambda j: seen.setdefault("finished", True)
+        self.arun(self.T._run_db(job))
+        self.assertEqual(seen, {"prepared": "reindex", "mode": "reindex", "enc": "encoder", "finished": True})
+
+    def test_a_reindex_that_would_lose_vectors_does_not_commit(self):
+        job = {"id": "j", "mode": "reindex", "target": self.L.server_spec("http://h/v1", "m", 768, False)}
+        self.T._stage_pass = lambda *a, **k: _zero()
+        conn = FakeConn([10, 7])          # 10 vectors before, 7 after the fill
+        with self.assertRaisesRegex(RuntimeError, "lose their vector"):
+            self.arun(self.T._swap(conn, job, object()))
+        self.assertIn("ROLLBACK", conn.sql)
+
+    def test_mark_native_marks_only_an_empty_bank(self):
+        conn = FakeConn([0])
+
+        async def connect():
+            return conn
+        self.T.db_connect = connect
+        self.assertTrue(self.T.mark_native())
+        self.assertTrue(any("INSERT INTO public.parley_box_embedding" in q for q in conn.sql))
+        conn2 = FakeConn([4])
+
+        async def connect2():
+            return conn2
+        self.T.db_connect = connect2
+        self.T.mark_native()
+        self.assertFalse(any("INSERT INTO public.parley_box_embedding" in q for q in conn2.sql))
+
+
+async def _zero():
+    return 0
+
+
+class Resume(Base):
+    def test_a_swap_whose_outcome_is_unknown_keeps_memory_held(self):
+        """Finding 6: the database is still recovering after a crash."""
+        target = self.L.server_spec("http://h/v1", "m", 768, False)
+        job = {"id": "j", "phase": "swapping", "mode": "reindex", "target": target, "previous": self.L.cpu_spec()}
+        self.L.write_json(self.L.JOB_FILE, job)
+        self.T.db_info_sync = lambda: (None, "ConnectionRefusedError")
+        self.T.DB_WAIT_S = 0
+        self.T.run_job(dict(job))
+        self.assertEqual(self.L.read_json(self.L.JOB_FILE)["phase"], "swapping")
+        self.assertTrue(self.L.HOLD_FILE.exists(), "the memory server stays held")
+        self.assertEqual(self.L.active_spec()["option"], "cpu")
+
+    def test_a_committed_swap_is_finished_once_the_database_answers(self):
+        target = self.L.server_spec("http://h/v1", "m", 768, False)
+        job = {"id": "j", "phase": "swapping", "mode": "reindex", "target": target, "previous": self.L.cpu_spec()}
+        self.L.write_json(self.L.JOB_FILE, job)
+        self.T.db_info_sync = lambda: ({"marker": target["key"], "memories": 3, "dims": 768}, "")
+        self.T.bounce = lambda p: 0
+        self.T.memory_start = lambda wait_s=240: True
+        self.T.run_job(dict(job))
+        self.assertEqual(self.L.read_json(self.L.JOB_FILE)["phase"], "done")
+        self.assertEqual(self.L.active_spec()["key"], target["key"])
+
+    def test_a_restored_bank_and_a_newer_choice_are_reconciled(self):
+        """Finding 5: the bank's marker is the job's PREVIOUS model (a dump from before the swap)."""
+        old = self.L.server_spec("http://h/v1", "old", 768, False)
+        new = self.L.server_spec("http://h/v1", "new", 1024, False)
+        self.L.set_active(new)
+        self.L.write_json(self.L.JOB_FILE, {"id": "j", "phase": "done", "target": new, "previous": old})
+        self.T.db_info_sync = lambda: ({"marker": old["key"], "memories": 3, "dims": 768}, "")
+        self.assertEqual(self.T.reconcile()["key"], old["key"])
+        self.assertEqual(self.L.active_spec()["key"], old["key"])
+
+
+class Secrets(Base):
+    def test_a_provider_error_never_carries_the_key(self):
+        """Finding 7: providers echo a rejected key."""
+        key = "sk-proj-SENTINEL0123456789abcdefSECRET"
+
+        def handle(h, body):
+            if body.get("model") == "auth":
+                return reply(h, 401, json.dumps({"error": {"message": f"Incorrect API key provided: {key}"}}).encode(),
+                             {"Content-Type": "application/json"})
+            reply(h, 500, json.dumps({"error": {"message": f"upstream failed for {key[:12]}...{key[-8:]} "
+                                                           "Authorization: Bearer sk-other-1234567890abc"}}).encode(),
+                  {"Content-Type": "application/json"})
+        srv = Served(handle)
+        try:
+            for model in ("auth", "other"):
+                with self.assertRaises(self.L.EmbedError) as e:
+                    self.L.embed_raw(srv.url + "/v1", model, ["x"], key)
+                text = str(e.exception)
+                self.assertNotIn(key, text)
+                self.assertNotIn(key[:12], text)
+                self.assertNotIn(key[-8:], text)
+                self.assertNotIn("sk-other-1234567890abc", text)
+            spec = self.L.server_spec(srv.url + "/v1", "auth", 3, False, key)
+            self.T.target_for = self.T.target_for          # the real one
+            with self.assertRaises(self.T.UserError) as e:
+                self.T.target_for({"option_id": "server", "values": {"base_url": srv.url + "/v1", "model": "auth",
+                                                                     "api_key": key}})
+            self.assertNotIn(key, str(e.exception))
+            del spec
+        finally:
+            srv.close()
+
+    def test_credentials_in_the_base_url_are_refused(self):
+        for u in ("https://user:pass@h.example/v1", "https://h.example/v1?api_key=zz"):
+            with self.assertRaises(self.T.UserError):
+                self.T._valid_url(u)
+        self.assertEqual(self.L.safe_url("https://u:p@h.example:8443/v1?key=z"), "https://h.example:8443/v1")
 
 
 class Catalogue(Base):

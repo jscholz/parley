@@ -107,7 +107,7 @@ export default async function run({ page, log, mock }) {
       return { status: 400, body: { error: { message: 'The server returns 2560-dimension vectors; memory\'s index holds at most 2000. Enter 2000 (or less) in Dimensions if the server can shorten its vectors.' } } };
     }
     if (b.option_id === 'server' && !b.reindex) {
-      return { body: { ok: false, needs_confirm: { kind: 'reindex', count: 1234, eta_s: 31,
+      return { body: { ok: false, needs_confirm: { kind: 'reindex', count: 1234, eta_s: 31, confirm: 'tok-issued-by-box-1',
         message: '1,234 memories will be re-indexed with the new model; this takes under a minute. Memory keeps working on the current model until it is done.',
         actions: [{ id: 'rebuild', label: 'Re-index and switch', primary: true }] } } };
     }
@@ -177,6 +177,7 @@ export default async function run({ page, log, mock }) {
   await page.click(`${CARD} [data-role="memory-confirm"] [data-decision="rebuild"]`);
   await onStep(page, 'memory', 'options');
   assert(s.posts[2].reindex === 'rebuild' && s.posts[2].values.base_url === 'http://127.0.0.1:8012/v1', `the decision is posted: ${JSON.stringify(s.posts[2])}`);
+  assert(s.posts[2].confirm === 'tok-issued-by-box-1', `the decision echoes the box's confirm token (review finding 3): ${JSON.stringify(s.posts[2])}`);
   await page.waitForFunction((sel) => /Re-indexing with Your embedding server: \d[\d,]* of 1,234 memories/.test(document.querySelector(`${sel} [data-role="memory-job"]`)?.textContent || ''), CARD, { timeout: 8_000, polling: 100 });
   assert(await page.$eval(`${CARD} .setup-option[data-option="server"]`, (o) => o.dataset.connected) === 'pending', 'the server card says Switching while it runs');
   assert(await page.$(`${CARD} [data-role="memory-job"] progress`), 'a progress bar');

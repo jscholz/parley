@@ -75,6 +75,8 @@ export interface MemoryStatus {
 export interface MemoryConfirm {
   kind: 'reindex' | 'adopt';
   message: string;
+  /** Server-issued; the decision request echoes it (the box refuses a decision without it). */
+  confirm?: string;
   count?: number;
   eta_s?: number;
   actions: Array<{ id: 'keep' | 'rebuild'; label: string; primary?: boolean }>;

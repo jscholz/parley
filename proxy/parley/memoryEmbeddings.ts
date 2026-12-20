@@ -12,7 +12,7 @@
 // the status document has no `memory` part, so the wizard has no Memory step.
 //
 //   GET  /api/parley/memory/embeddings          the tool's status (never a key)
-//   POST /api/parley/setup/memory               {option_id, values, model?, reindex?}
+//   POST /api/parley/setup/memory               {option_id, values, model?, reindex?, confirm?}
 //                                               → {ok, job, message} | {ok:false, needs_confirm} | 400
 //   POST /api/parley/memory/embeddings/cancel   stop a change before its swap
 //
@@ -180,6 +180,8 @@ export async function handleSetupMemory(req: IncomingMessage, res: ServerRespons
     option_id: body.option_id, values,
     ...(typeof body.model === 'string' && body.model ? { model: body.model.slice(0, 200) } : {}),
     ...(body.reindex === 'keep' || body.reindex === 'rebuild' ? { reindex: body.reindex } : {}),
+    // The token the tool issued with its question; it decides whether the decision is valid.
+    ...(typeof body.confirm === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(body.confirm) ? { confirm: body.confirm } : {}),
   };
   const r = await runTool(['choose'], JSON.stringify(payload), 150_000);
   cache = null;

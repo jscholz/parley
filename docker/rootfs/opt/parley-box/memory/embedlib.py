@@ -39,6 +39,7 @@ import shutil
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -264,15 +265,57 @@ def _post(url: str, body: dict, key: str, timeout: float) -> Tuple[int, Any]:
             return e.code, raw.decode(errors="replace")[:300]
 
 
-def _error_text(body: Any) -> str:
+# Anything in a provider's error text that looks like a credential (review finding 7:
+# providers echo a rejected key, "Incorrect API key provided: sk-…").
+_SECRETISH = re.compile(
+    r"(?i)(?P<bearer>bearer\s+)\S+"                                   # Authorization values
+    r"|\b(?:sk|pk|rk|or|gsk|xai|key|api|tok|token)[-_][A-Za-z0-9._\-*]{6,}"  # sk-…, sk-or-v1-…, key-…
+    r"|\b(?:AKIA|ASIA)[A-Z0-9]{12,}"                             # AWS access key ids
+    r"|\b[A-Za-z0-9_\-]{32,}\b"                               # long opaque tokens
+    r"|(?P<assign>(?:api[_-]?key|apikey|key|token|secret|password|authorization)[\"']?\s*[:=]\s*[\"']?)[^\s\"',;&]+")
+
+
+def redact(text: Any, *secrets: str) -> str:
+    """Provider text made safe to show, log or persist: the request's own key (and any
+    fragment of it a provider might echo) and anything credential-shaped removed."""
+    out = str(text or "")
+    for sec in secrets:
+        if sec and len(sec) >= 4:
+            out = out.replace(sec, "***")
+            for n in (12, 8):                 # "sk-abc...wxyz"-style partial echoes
+                if len(sec) > n * 2:
+                    out = out.replace(sec[:n], "***").replace(sec[-n:], "***")
+
+    def sub(m: "re.Match[str]") -> str:
+        if m.group("bearer"):
+            return m.group("bearer") + "***"
+        if m.group("assign"):
+            return m.group("assign") + "***"
+        return "***"
+    return _SECRETISH.sub(sub, out)
+
+
+def safe_url(url: str) -> str:
+    """A URL as it may appear in a message: no user:password@, no query string."""
+    p = urllib.parse.urlsplit(str(url or ""))
+    host = p.hostname or ""
+    if p.port:
+        host = f"{host}:{p.port}"
+    return urllib.parse.urlunsplit((p.scheme, host, p.path, "", ""))
+
+
+def _error_text(body: Any, key: str = "") -> str:
     if isinstance(body, dict):
         err = body.get("error")
         if isinstance(err, dict):
-            return str(err.get("message") or err)[:300]
-        if err:
-            return str(err)[:300]
-        return str(body.get("detail") or body.get("message") or body)[:300]
-    return str(body)[:300]
+            text = str(err.get("message") or err)
+        elif err:
+            text = str(err)
+        else:
+            text = str(body.get("detail") or body.get("message") or body)
+    else:
+        text = str(body)
+    return redact(text, key)[:300]
 
 
 def normalise(vec: List[float], dims: int, truncate: bool) -> List[float]:
@@ -297,12 +340,13 @@ def embed_raw(base_url: str, model: str, texts: List[str], key: str = "", dims: 
     try:
         code, out = _post(base_url.rstrip("/") + "/embeddings", body, key, timeout)
     except (urllib.error.URLError, OSError, ValueError) as e:
-        reason = getattr(e, "reason", e)
-        raise EmbedError(f"could not reach {base_url} ({reason})") from None
+        reason = redact(getattr(e, "reason", e), key)[:200]
+        raise EmbedError(f"could not reach {safe_url(base_url)} ({reason})") from None
     if code in (401, 403):
-        raise EmbedError(f"the key was refused ({code}): {_error_text(out)}", code)
+        # No provider text: an auth failure's diagnostic is where a key gets echoed.
+        raise EmbedError(f"the key was refused ({code}) — check the API key and that it may use this model", code)
     if code != 200 or not isinstance(out, dict) or not isinstance(out.get("data"), list):
-        raise EmbedError(f"{base_url} answered {code}: {_error_text(out)}", code)
+        raise EmbedError(f"{safe_url(base_url)} answered {code}: {_error_text(out, key)}", code)
     data = sorted(out["data"], key=lambda d: d.get("index", 0))
     if len(data) != len(texts):
         raise EmbedError(f"{len(data)} vectors came back for {len(texts)} texts")
