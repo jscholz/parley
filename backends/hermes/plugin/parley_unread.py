@@ -450,6 +450,9 @@ def _compute_unread_uncached(
                 "WHERE msg_links.role = 'assistant' "
                 "  AND msg_links.status = 'final' "
                 "  AND msg_links.agent_row_id IS NULL "
+                # A live call's lines (parley_live_rows.py) were heard on
+                # the call itself: never unread.
+                "  AND COALESCE(msg_links.kind, '') != 'live' "
                 "  AND (msg_links.tool_calls IS NULL OR msg_links.tool_calls = '' "
                 "       OR msg_links.tool_calls = '[]') "
                 "  AND msg_links.created_at > t.last_read_at ",

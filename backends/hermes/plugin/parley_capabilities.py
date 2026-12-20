@@ -49,6 +49,7 @@ FAMILY_PREFIXES = (
     ("/v1/user-settings", "user-settings"),
     ("/v1/transcript/", "transcript-ops"),
     ("/v1/artifacts/", "artifacts"),
+    ("/v1/live-rows", "live-rows"),
 )
 
 

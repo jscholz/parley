@@ -41,6 +41,7 @@ that card whatever the user has said in between.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import secrets
@@ -65,7 +66,7 @@ _PLACEMENT_EPSILON_S = 0.001
 
 _COLUMNS = (
     "id, chat_id, doc_id, title, format, path, source, capture_id, live, "
-    "created_at, updated_at, shown_at, removed_at"
+    "created_at, updated_at, shown_at, removed_at, meta"
 )
 
 
@@ -118,6 +119,32 @@ def _public(row) -> Dict[str, Any]:
     if row["capture_id"]:
         out["capture_id"] = row["capture_id"]
         out["live"] = bool(row["live"])
+        out.update(_meta(row))
+    return out
+
+
+def _meta(row) -> Dict[str, Any]:
+    """A live call's card facts (``capture_kind``, ``duration_ms``,
+    ``video``) — absent for meetings."""
+    raw = row["meta"] if "meta" in row.keys() else None
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return clean_meta(data) if isinstance(data, dict) else {}
+
+
+def clean_meta(data: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    if data.get("capture_kind") == "live-call":
+        out["capture_kind"] = "live-call"
+        dur = data.get("duration_ms")
+        if isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur >= 0:
+            out["duration_ms"] = int(dur)
+        if isinstance(data.get("video"), bool):
+            out["video"] = data["video"]
     return out
 
 
@@ -297,6 +324,7 @@ def sync_capture(db, *, capture_id: str, chat_id: Optional[str], present: bool,
                  title: Any = None, live: Any = None, doc_id: Any = None,
                  path: Any = None, fmt: Any = None, started_at: Optional[float] = None,
                  purge: bool = False, create: bool = True,
+                 meta: Optional[Dict[str, Any]] = None,
                  now: Optional[float] = None) -> Dict[str, Any]:
     """Make a meeting's card match the meeting: there (in ``chat_id``),
     withdrawn, or gone for good (``purge`` — the capture was deleted).
@@ -333,6 +361,8 @@ def sync_capture(db, *, capture_id: str, chat_id: Optional[str], present: bool,
     path = _text(path, _MAX_PATH) or (row["path"] if row is not None else None)
     doc_id = _text(doc_id, 64) or (row["doc_id"] if row is not None else None) or ""
 
+    meta_json = json.dumps(clean_meta(meta), sort_keys=True) if meta and clean_meta(meta) else None
+
     if row is None:
         if not create:
             return {"artifact_id": None, "cause": "none", "chat_id": chat_id}
@@ -341,10 +371,17 @@ def sync_capture(db, *, capture_id: str, chat_id: Optional[str], present: bool,
             source="capture", capture_id=capture_id, live=is_live,
             shown_at=started_at, now=now,
         )
+        if meta_json:
+            db.exec("UPDATE artifacts SET meta = ? WHERE id = ?", (meta_json, artifact_id))
         return {"artifact_id": artifact_id, "cause": "created", "chat_id": chat_id}
 
+    meta_changed = bool(meta_json) and (row["meta"] or None) != meta_json
+    if meta_changed:
+        db.exec("UPDATE artifacts SET meta = ?, updated_at = ? WHERE id = ?", (meta_json, now, row["id"]))
     cause = _update(db, row, chat_id=chat_id, doc_id=doc_id, title=clean_title, fmt=fmt,
                     path=path, live=is_live, now=now)
+    if cause == "unchanged" and meta_changed:
+        cause = "updated"
     out: Dict[str, Any] = {"artifact_id": row["id"], "cause": cause, "chat_id": chat_id}
     if cause == "moved":
         out["previous_chat_id"] = row["chat_id"]
@@ -485,6 +522,7 @@ async def handle_capture(ctx, request):
         title=body.get("title"), live=body.get("live"), doc_id=body.get("doc_id"),
         path=body.get("path"), fmt=body.get("format"),
         started_at=_seconds(body.get("started_at")),
+        meta={k: body[k] for k in ("capture_kind", "duration_ms", "video") if k in body},
     )
     return web.json_response(result)
 

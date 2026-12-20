@@ -82,6 +82,13 @@ export interface StorageReport {
 
 const MS_PER_DAY = 86_400_000;
 const AUDIO_RE = /\.(m4a|webm|wav|bin|mp3|ogg|opus)$/i;
+/** A capture's raw MEDIA: its audio, and a live call's camera frames
+ *  (frames/<t_ms>.jpg — docs/LIVE_VOICE.md §Recording). Both count as
+ *  capture_audio and follow its TTL: purgeCaptureAudio removes both,
+ *  the transcript stays. */
+function isCaptureMedia(f: string): boolean {
+  return AUDIO_RE.test(f) || /[\\/]audio\./.test(f) || /[\\/]frames[\\/]\d+\.jpg$/.test(f);
+}
 
 let homeResolver: () => string = () => dataHome();
 /** Test seam: point the whole module at a scratch data home. */
@@ -169,7 +176,7 @@ async function listCaptureAudio(): Promise<CaptureAudioItem[]> {
     if (m.status !== 'complete' && m.status !== 'failed') continue;   // live meetings are untouchable
     if (m.audio_purged) continue;
     let bytes = 0;
-    await walk(dir, (f, st) => { if (AUDIO_RE.test(f) || /\/audio\./.test(f)) bytes += st.size; });
+    await walk(dir, (f, st) => { if (isCaptureMedia(f)) bytes += st.size; });
     if (!bytes) continue;
     out.push({ id, bytes, endedAt: Number(m.ended_at || m.started_at || 0) });
   }
@@ -203,7 +210,7 @@ export async function inventory(): Promise<StorageReport> {
   for (const e of entries) {
     const p = path.join(root, e.name);
     if (e.name === 'captures') {
-      await walk(p, (f, st) => add(AUDIO_RE.test(f) || /\/audio\./.test(f) ? categories.capture_audio : categories.capture_text, st.size, st.mtimeMs));
+      await walk(p, (f, st) => add(isCaptureMedia(f) ? categories.capture_audio : categories.capture_text, st.size, st.mtimeMs));
     } else if (e.name === 'uploads') {
       await walk(p, (f, st) => { if (!f.endsWith('.purged')) add(categories.uploads, st.size, st.mtimeMs); });
     } else if (e.name === 'logs') {

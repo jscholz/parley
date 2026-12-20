@@ -2508,6 +2508,9 @@ def reconcile_from_state_db(
         # Cron cards are Parley-owned display rows with no hermes twin (the
         # agent's copy is hermes' own delivery mirror): never link them.
         "AND COALESCE(kind, '') != 'cron' "
+        # Live-call lines (parley_live_rows.py) are Parley's own rows with
+        # no hermes twin by construction — never link them by content.
+        "AND COALESCE(kind, '') != 'live' "
         "ORDER BY created_at ASC, rowid ASC",
         (chat_id,),
     )
@@ -2916,7 +2919,10 @@ def attach_origins(db, items: List[Dict[str, Any]], *, chat_id: str) -> None:
     """Add ``origin`` to user rows that did not come from the user (one query
     for the page). "parley" = an instruction Parley itself sent the agent;
     clients show it as Parley's, collapsed, not as the user's own bubble."""
-    ids = [str(it["parley_id"]) for it in items if it.get("role") == "user" and it.get("parley_id")]
+    # User rows (Parley's own instructions to the agent, hermes' events) and
+    # a live call's lines of either role (parley_live_rows.py).
+    ids = [str(it["parley_id"]) for it in items
+           if it.get("parley_id") and (it.get("role") == "user" or it.get("kind") == "live")]
     if not ids:
         return
     try:

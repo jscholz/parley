@@ -694,6 +694,13 @@ def register_routes(app: web.Application, ctx) -> None:
     except ImportError:
         from parley_artifacts import register_artifact_routes  # type: ignore
     register_artifact_routes(app, ctx)
+    # Live voice call lines as chat rows (2026-12-20): append-only, the
+    # proxy is the only caller — see parley_live_rows.py.
+    try:
+        from .parley_live_rows import register_live_rows_routes
+    except ImportError:
+        from parley_live_rows import register_live_rows_routes  # type: ignore
+    register_live_rows_routes(app, ctx)
     # Capability discovery (audit phase 2): computed from the router at
     # request time, so it is always what is actually registered.
     try:
