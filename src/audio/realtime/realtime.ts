@@ -186,11 +186,13 @@ interface LinkQualityEvent {
 /**
  * `live` mode only (audio-bridge/live_voice.py). Where the session with
  * the speech-to-speech server stands: `error` is something that went
- * wrong while the session continues, `failed` means the bridge gave up.
+ * wrong while the session continues, `failed` means the bridge gave up,
+ * `ended` means the server closed the call on purpose (detail `idle` or
+ * `max_seconds`). failed/ended are terminal: the client hangs up.
  */
 interface LiveStateEvent {
   type: 'live-state';
-  state: 'connecting' | 'ready' | 'reconnecting' | 'error' | 'failed';
+  state: 'connecting' | 'ready' | 'reconnecting' | 'error' | 'failed' | 'ended';
   detail?: string;
 }
 /** `live` mode only: what the user or the model said, as text. */

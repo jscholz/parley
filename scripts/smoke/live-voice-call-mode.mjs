@@ -120,8 +120,6 @@ export default async function run({ page, log, mock }) {
   await waitStatus(/did not answer.*could not be reached/i, 'a failed delegation does not say why');
   await dcRecv(page, { type: 'live-state', state: 'reconnecting', detail: 'retrying in 0.5s' });
   await waitStatus(/reconnecting/i, 'a reconnecting live session is not shown');
-  await dcRecv(page, { type: 'live-state', state: 'failed', detail: 'the live voice server is not reachable' });
-  await waitStatus(/not reachable/i, 'a failed live session does not say why');
   log('live-state / live-delegation envelopes reach the status line');
 
   // Spoken words arrive as live-transcript, never as `transcript`: the
@@ -133,6 +131,16 @@ export default async function run({ page, log, mock }) {
   assert(dispatched.length === 0,
     `a live call dispatched ${dispatched.length} turn(s) from the client — the model server owns the conversation`);
   log('live transcripts do not become client dispatches');
+
+  // The bridge gave up for good: the call hangs up (mic and camera stop
+  // with it — review duplex #10) and the reason stays on the status line.
+  await dcRecv(page, { type: 'live-state', state: 'failed', detail: 'the live voice server is not reachable' });
+  await pollUntil(page, async () => {
+    const controls = await import('/build/audio/realtime/controls.mjs');
+    return !controls.isOpen() && !controls.isReconnecting();
+  }, undefined, { label: 'a failed live session left the call up' });
+  await waitStatus(/not reachable/i, 'a failed live session does not say why');
+  log('a failed live session hangs up and says why');
 
   await closeCall();
   await resetServerSettings(page);

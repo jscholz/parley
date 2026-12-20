@@ -129,3 +129,26 @@ export async function resolveStyle(
   const e = get() ?? await refresh().catch(() => null);
   return effectiveStyle(e, s);
 }
+
+/** Whether a pointer press on the call button is one that starts or ends a
+ *  call: the primary button only, and not a macOS ctrl-click (both of those
+ *  open the call options through `contextmenu`). Touch and pen presses
+ *  report button 0. Pure. */
+export function isCallPress(e: { button?: number; ctrlKey?: boolean; pointerType?: string }): boolean {
+  if ((e.button ?? 0) !== 0) return false;
+  if (e.ctrlKey && e.pointerType !== 'touch') return false;
+  return true;
+}
+
+/** What the status line says when a live (duplex) call ends on the server's
+ *  side: `failed` (the server is gone or busy for good) or `ended` (it
+ *  closed the session: `idle` = nobody spoke for a while, `max_seconds` =
+ *  the server's limit on one call). Pure. */
+export function liveEndMessage(state: string, detail?: string): string {
+  if (state === 'ended') {
+    if (detail === 'idle') return 'Call ended: nobody spoke for a while.';
+    if (detail === 'max_seconds') return 'Call ended: it reached the live voice server’s time limit.';
+    return `Call ended${detail ? `: ${detail}` : ''}.`;
+  }
+  return `Live voice unavailable: ${detail || 'server not reachable'}`;
+}
