@@ -29,6 +29,7 @@ import * as playbackAudit from './proxy/parley/playbackAudit.ts';
 import * as uploads from './proxy/parley/uploads.ts';
 import * as storage from './proxy/parley/storage.ts';
 import { routeBackup } from './proxy/parley/backup.ts';
+import { csrfCheck, originAllowed, requestOrigin, NATIVE_SHELL_ORIGINS } from './proxy/http/csrf.ts';
 import { routeMemoryEmbeddings } from './proxy/parley/memoryEmbeddings.ts';
 import * as docShelf from './proxy/parley/docShelf.ts';
 import * as drafts from './proxy/parley/drafts.ts';
@@ -1215,12 +1216,7 @@ function handleRtcProxy(req, res) {
 // Auth is bearer/token-based and the one cross-origin-relevant client fetch
 // uses credentials:'same-origin' (i.e. omitted cross-origin), so we don't
 // send Access-Control-Allow-Credentials.
-const CORS_ALLOWED_ORIGINS = new Set([
-  'capacitor://localhost',
-  'ionic://localhost',
-  'http://localhost',
-  'https://localhost',
-]);
+const CORS_ALLOWED_ORIGINS = NATIVE_SHELL_ORIGINS;
 
 /** Set CORS response headers when the request comes from an allowed
  *  native-shell origin. Uses res.setHeader so the values merge into every
@@ -1248,6 +1244,15 @@ const requestHandler: http.RequestListener = async (req, res) => {
       res.setHeader('Access-Control-Max-Age', '86400');
     }
     res.writeHead(204); res.end(); return;
+  }
+  // CSRF: every state-changing request from a browser must come from this proxy's
+  // own page, and a JSON body must be sent as JSON (proxy/http/csrf.ts).
+  const csrf = csrfCheck(req);
+  if (csrf) {
+    console.warn(`[csrf] refused ${req.method} ${(req.url || '').split('?')[0]} (${csrf.error}; origin ${requestOrigin(req) ?? '-'})`);
+    res.writeHead(csrf.status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' });
+    res.end(JSON.stringify({ error: csrf.error, message: csrf.message }));
+    return;
   }
   // Health probe for the native (Capacitor) bootstrap in mobile/webdir.
   // Returns a READABLE, CORS-enabled sentinel so the app can verify a host
@@ -1857,6 +1862,14 @@ const ZC_TOKEN = readEnv('PARLEY_ZEROCLAW_TOKEN') || '';  // secret — env only
 // the SSE side; it's just not imported here anymore.
 
 const upgradeHandler = (req: http.IncomingMessage, socket: any, head: Buffer) => {
+  // A WebSocket has no CORS at all: a foreign page could open one in the owner's
+  // browser. Same origin policy as every state-changing request (proxy/http/csrf.ts).
+  if (!originAllowed(req)) {
+    console.warn(`[csrf] refused a WebSocket from origin ${requestOrigin(req) ?? '-'}`);
+    socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    socket.destroy();
+    return;
+  }
   const url = new URL(req.url, `http://${req.headers.host}`);
 
   if (url.pathname === '/ws/zeroclaw') {

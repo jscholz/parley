@@ -169,7 +169,10 @@ files, so any agent that can `curl` the Parley proxy can drive it.
 - `POST /api/parley/captures/control` with
   `{action: "start"|"stop", title?, capture_id?}` asks the **user's
   foregrounded device** to start/stop its own mic. This is the one you
-  want for "start recording this meeting" — you are not the recorder.
+  want for "start recording this meeting" — you are not the recorder:
+  `curl -s -X POST http://127.0.0.1:3001/api/parley/captures/control -H 'content-type: application/json' -d '{"action":"start"}'`.
+  Every JSON body needs that `content-type` header: the proxy refuses a
+  JSON route's body sent as form data or text (415).
 - Discard is recoverable (`/discard`); `/purge` is irreversible and
   should be user-confirmed. Never `DELETE`.
 - Transcripts are files: `<capturesDir>/<id>/transcript.md`

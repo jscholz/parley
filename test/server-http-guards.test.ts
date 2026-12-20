@@ -99,3 +99,74 @@ test('static: the web app\'s public files are served', async () => {
     await r.arrayBuffer();
   }
 });
+
+// ── CSRF (review findings 2/3) ────────────────────────────────────────
+
+async function post(p: string, body: string | undefined, headers: Record<string, string>, method = 'POST'): Promise<number> {
+  const r = await fetch(base + p, { method, body, headers });
+  await r.arrayBuffer();
+  return r.status;
+}
+const LOG = JSON.stringify({ sid: 'csrf-test', lines: [] });      // POST /api/debug/logs → 204, harmless
+
+test('csrf: a cross-origin text/plain POST (no preflight in a browser) is refused', async () => {
+  assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'text/plain;charset=UTF-8', origin: 'https://evil.example' }), 403);
+  assert.equal(await post('/api/parley/setup/memory', '{"option_id":"server","reindex":"rebuild"}',
+    { 'content-type': 'text/plain', origin: 'https://evil.example' }), 403);
+  assert.equal(await post('/api/parley/backup/destinations', '{"kind":"s3"}',
+    { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://evil.example' }), 403);
+});
+
+test('csrf: a cross-origin request is refused whatever its body type or method', async () => {
+  const evil = { origin: 'https://evil.example' };
+  assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'application/json', ...evil }), 403);
+  assert.equal(await post('/api/parley/upload', 'file bytes', { 'content-type': 'text/plain', ...evil }), 403);
+  assert.equal(await post('/api/parley/captures/abc/segments/0', 'audio', { 'content-type': 'audio/webm', ...evil }), 403);
+  assert.equal(await post('/api/parley/sessions/abc', undefined, evil, 'DELETE'), 403);
+  assert.equal(await post('/api/parley/prefs/x', '{}', { 'content-type': 'application/json', ...evil }, 'PUT'), 403);
+  assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'application/json', origin: 'null' }), 403);
+  assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'application/json', referer: 'https://evil.example/page' }), 403);
+  assert.equal(await post('/api/rtc/offer', '{}', { 'content-type': 'application/json', ...evil }), 403);
+});
+
+test('csrf: a JSON route takes only JSON, even from the page itself or a non-browser client', async () => {
+  const own = { origin: base };
+  assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'text/plain', ...own }), 415);
+  assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'multipart/form-data; boundary=x' }), 415);
+  assert.equal(await post('/api/debug/logs', LOG, {}), 415, 'a body with no type');
+});
+
+test('csrf: the app, the native app, loopback tools and fronts keep working', async () => {
+  const json = { 'content-type': 'application/json' };
+  assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: base }), 204, 'the PWA (same origin)');
+  assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: base, 'sec-fetch-site': 'same-origin' }), 204);
+  assert.equal(await post('/api/debug/logs', LOG, { ...json, referer: `${base}/?debug=1` }), 204, 'Referer only');
+  assert.equal(await post('/api/debug/logs', LOG, json), 204, 'no Origin: URLSession, the bridge, the plugin, curl');
+  assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'application/json; charset=utf-8' }), 204);
+  assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: 'capacitor://localhost' }), 204, 'the old native shell');
+  assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: 'https://host.example.ts.net', 'x-forwarded-host': 'host.example.ts.net' }), 204,
+    'behind tailscale serve / a TLS front');
+  assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: 'https://box.example.ts.net' }), 204, 'PARLEY_TRUSTED_ORIGINS');
+  // Bodiless state changes need no type; raw-body routes take any type.
+  assert.notEqual(await post('/api/parley/sessions/does-not-exist', undefined, { origin: base }, 'DELETE'), 403);
+  const up = await post('/api/parley/upload', 'plain text file', { 'content-type': 'text/plain', origin: base });
+  assert.ok(up !== 403 && up !== 415, `an uploaded text file is not refused by the guard (${up})`);
+  const tr = await post('/transcribe', 'RIFF', { 'content-type': 'audio/wav' });
+  assert.ok(tr !== 403 && tr !== 415, `transcribe (${tr})`);
+});
+
+test('csrf: a WebSocket from another site is refused at the handshake', async () => {
+  const port = new URL(base).port;
+  const status = await new Promise<string>((resolve) => {
+    const s = net.connect(Number(port), '127.0.0.1', () => {
+      s.write('GET /ws/zeroclaw HTTP/1.1\r\nHost: 127.0.0.1:' + port + '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+        + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: https://evil.example\r\n\r\n');
+    });
+    let buf = '';
+    s.on('data', (d) => { buf += d; });
+    s.on('close', () => resolve(buf.split('\r\n')[0] || ''));
+    s.on('error', () => resolve(buf.split('\r\n')[0] || 'error'));
+    setTimeout(() => { s.destroy(); }, 3000);
+  });
+  assert.match(status, /403/);
+});
