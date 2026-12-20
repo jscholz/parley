@@ -37,6 +37,7 @@
 import type { RightDrawerModule, RightDrawerModuleContext } from '../host.ts';
 import { apiUrl } from '../../apiBase.ts';
 import { buildPlayerStrip, purgeCaptureAudio, isAudioPurged, audioUrlFor, fmtClock } from '../capturePlayer.ts';
+import { buildFrameStrip } from '../captureFrames.ts';
 import { icon, docKindIcon, docKindLabel, type GlyphName } from '../../ui/icons.ts';
 import { miniMarkdown } from '../../util/markdown.ts';
 import { stripLeadingTitleHeading } from '../docTitleDedupe.ts';
@@ -595,6 +596,10 @@ export function createDocModule(opts: {
     // cache) — switching docs and back keeps buffered audio and position.
     if (hasAudio) header.appendChild(buildPlayerStrip(doc));
     opts.body.appendChild(header);
+    // A live call's camera frames, synced to the audio (captureFrames.ts).
+    // Below the sticky head, above the transcript; hidden when the capture
+    // kept no frames (every meeting, a call with the camera off).
+    if (hasAudio) opts.body.appendChild(buildFrameStrip(doc.captureId!));
 
     if (docMeta && !recordedMeta) {
       const sub = document.createElement('div');

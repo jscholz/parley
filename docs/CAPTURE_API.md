@@ -80,8 +80,10 @@ later. Server-side rules that make this safe:
 ### `POST /api/parley/captures` — start
 Body (all optional):
 ```json
-{ "title": "Board sync", "linked_chat": "new", "diarize": true }
+{ "title": "Board sync", "linked_chat": "new", "diarize": true, "kind": "meeting" }
 ```
+- `kind`: `"meeting"` (default; what every capture without the field is)
+  or `"live-call"` — see *Live calls* below. Anything else → `400`.
 - `title` defaults to `Meeting <date>` (instant-start; rename later via PATCH).
 - `linked_chat`: `"new"` mints a fresh `parley:<uuid>` session (what
   the PWA's app-level button sends), a chat id links an existing
@@ -197,6 +199,64 @@ Shortcut triggers a *phone-mic* recording. Anything else (strictly
 validated; unknown actions → `400`). API clients that own their own
 mic don't need this — call the endpoints above directly.
 
+## Live calls (`kind: "live-call"`, 2026-12-20)
+
+A live voice call (docs/LIVE_VOICE.md §10) is recorded as a capture of
+its own kind. Its client is the audio bridge (`x-parley-client:
+live-bridge`, `audio-bridge/live_recording.py`): create → activate →
+segments → lines / frames / live-notes → stop, the same lifecycle as any
+client. What differs:
+
+- **No meeting pipeline.** Transcription, speaker detection, chat
+  titling and the post-meeting ingest turn never run for a call (the
+  hooks are routed by kind to `captureLive.ts`; boot recovery and
+  retro-diarize skip calls). Its transcript is the call's own text.
+- **Not part of the one-active rule.** A call records beside a meeting;
+  neither blocks the other, and a meeting's create never supersedes a
+  call's pending placeholder. `diarize` is always false; the default
+  title is `Live call <date>`.
+- **No stall push.** A call whose bridge died is still healed by the
+  sweep (through the call's pipeline), without a "recording may have
+  stopped" notification.
+- Summaries (`GET /captures`, `capture_changed`) carry `kind` (always —
+  `meeting` for older captures) and `frame_count`.
+
+Live-call-only endpoints (`409` on a meeting):
+
+### `POST /api/parley/captures/{id}/frames?t_ms=<ms>`
+One camera frame, raw JPEG body (must start `FF D8`; ≤ 4 MB), at `t_ms`
+on the capture clock. Stored as `frames/<t_ms>.jpg`; the manifest's
+`frames` counts them (`{count, bytes, first_t_ms, last_t_ms}`). Same bytes
+at the same time → `{duplicate: true}`; a different frame at a taken
+millisecond moves to the next free one. Frozen (`409`) once the capture
+is finished.
+
+### `GET /api/parley/captures/{id}/frames` · `GET …/frames/{t_ms}.jpg`
+The list `[{t_ms, bytes}]` oldest first (empty after an audio purge),
+and one frame (`image/jpeg`, immutable). Available for any capture (a
+meeting has none).
+
+### `POST /api/parley/captures/{id}/lines`
+`{lines: [{item_id, role: "user"|"assistant", text, t_ms, at?, interrupted?}]}`
+— the call's final transcript lines. Idempotent on (role, `item_id`, the
+Realtime item id). Kept in `lines.jsonl`, rendered into `transcript.md`
+in time order (`**[+m:ss]** **You:** …`, `**Voice:**`, `_(cut off)_`,
+reconnects marked), pushed to the Docs shelf as the capture's doc, and —
+when the capture has a `linked_chat` — appended to that chat as live
+rows (`proxy/parley/liveRows.ts` → the agent's optional
+`POST /v1/live-rows`; see ABSTRACT_AGENT_PROTOCOL §live-rows).
+Answers `{ok, added, total}`.
+
+### `POST /api/parley/captures/{id}/live-notes`
+`{reconnect: {t_ms, connection}}` | `{counters: {name: number}}` |
+`{ended: {t_ms, reason}}` — what the recorder says about the call,
+merged into the manifest's `live` block (reconnects appended, counters
+merged, the end recorded once).
+
+Storage: a call's frames are capture media like its audio — counted in
+`capture_audio`, removed by `purge-audio` and the storage policy's
+audio TTL; the transcript and lines stay.
+
 ## On disk
 
 ```
@@ -209,6 +269,8 @@ mic don't need this — call the endpoints above directly.
                          the diarize pass)
   transcript.plain.md    pre-diarize stitched version (when diarized)
   audio.play.<n>.m4a     stitched playback/diarize audio (n = segment count)
+  frames/<t_ms>.jpg      live calls: camera frames (1 per second while on)
+  lines.jsonl            live calls: the call's transcript lines (append-only)
 <capturesDir>/index.json rebuildable list cache
 <capturesDir>/audit.log  append-only lifecycle audit (JSONL) — OUTSIDE the
                          per-capture dirs; survives discard/purge/delete
@@ -221,6 +283,9 @@ reads transcripts natively — that's the backend-neutrality trick.
 ## Events (SSE `/api/parley/stream`)
 
 - `capture_changed` `{kind: created|activated|patched|stopped|completed|discarded|restored|deleted, chat_id, capture}`
+  (`capture.kind` says meeting or live-call)
+- `live_rows` `{chat_id, rows: [{parley_id, item_id, role, content, created_at, origin: "live", kind: "live", capture_id?, interrupted?}]}`
+  — a live call's lines newly appended to the chat
 - `capture_control` `{action, title?, capture_id?}`
 - `doc_show` with `source: "capture"` + `capture_id` — the live
   transcript pushes (the PWA's Docs shelf renders these with a player).

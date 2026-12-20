@@ -96,3 +96,29 @@ test('inventory + sweep: audio and uploads are categorised; an aged upload is pu
   assert.equal(after.categories.uploads.bytes, 200, 'markers do not count');
   assert.equal(after.lastSweep?.bytesFreed, 300);
 });
+
+test('a live call\'s camera frames are capture media: counted with the audio and due under its TTL', async () => {
+  const own = await fs.mkdtemp(path.join(os.tmpdir(), 'parley-storage-frames-'));
+  setStorageHomeForTests(() => own);
+  try {
+    const cap = path.join(own, 'captures', 'cap_2_bbbbbb');
+    await fs.mkdir(path.join(cap, 'seg'), { recursive: true });
+    await fs.mkdir(path.join(cap, 'frames'), { recursive: true });
+    await fs.writeFile(path.join(cap, 'seg', '0.m4a'), Buffer.alloc(1000));
+    await fs.writeFile(path.join(cap, 'frames', '1000.jpg'), Buffer.alloc(400));
+    await fs.writeFile(path.join(cap, 'frames', '2000.jpg'), Buffer.alloc(600));
+    await fs.writeFile(path.join(cap, 'transcript.md'), '# call');
+    const ended = Date.now() - 400 * DAY;
+    await fs.writeFile(path.join(cap, 'manifest.json'), JSON.stringify({
+      id: 'cap_2_bbbbbb', kind: 'live-call', status: 'complete', started_at: ended, ended_at: ended, segments: [],
+    }));
+    const inv = await inventory();
+    assert.equal(inv.categories.capture_audio.bytes, 2000, 'audio 1000 + frames 1000');
+    assert.equal(inv.categories.capture_text.files, 2, 'transcript + manifest');
+    assert.equal(inv.due.captures, 1);
+    assert.equal(inv.due.bytes, 2000);
+  } finally {
+    setStorageHomeForTests(() => home);
+    await fs.rm(own, { recursive: true, force: true });
+  }
+});

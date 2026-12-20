@@ -31,7 +31,7 @@ import asyncio
 import fractions
 import logging
 import time
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator, Callable, Optional
 
 from config import VoiceConfig
 from providers import get_tts_provider
@@ -417,6 +417,10 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
         # Cleared by _run_tts itself after it has drained the leftover
         # text_queue and is ready for a fresh reply round.
         self.halt_event: asyncio.Event = asyncio.Event()
+        # Optional tap: called with every 20 ms frame as it goes on the
+        # wire (silence included). Live voice records the call from here,
+        # so what is recorded is what the user heard (live_recording.py).
+        self.on_frame: Optional[Callable[[bytes], None]] = None
 
     def feed(self, pcm_bytes: bytes) -> None:
         """Synchronous push, kept for any non-async caller.
@@ -493,6 +497,11 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
             self._last_nonsilent_at = now
         except asyncio.QueueEmpty:
             pcm = self._silence
+        if self.on_frame is not None:
+            try:
+                self.on_frame(pcm)
+            except Exception:  # a recorder must never break playback
+                logger.debug("[tts] on_frame tap failed", exc_info=True)
 
         # Build an av.AudioFrame.  layout=mono, format=s16, samples=320.
         arr = np.frombuffer(pcm, dtype=np.int16).reshape(1, -1)

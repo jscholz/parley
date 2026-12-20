@@ -44,22 +44,37 @@ Data-channel envelopes this mode sends to the client:
     {type:'live-transcript', role:'user'|'assistant', text, is_final, item_id, interrupted?}
     {type:'live-interrupted'}               playback was cut because the user spoke
     {type:'live-delegation', state:'started'|'finished'|'failed', request?, detail?}
+    {type:'live-recording', capture_id}     the call is being recorded (live_recording.py)
+    {type:'live-camera', state:'forwarding'|'dropped', dropped?}   frame forwarding health
+
+And reads, besides the ones every call mode reads:
+
+    {type:'live-frame', id, part, parts, data}   a camera frame in pieces (live_frames.py)
+
+Recording. Every live call is a capture (live_recording.py): both sides'
+audio, the transcript lines, and the camera frames go into the call's
+capture folder through the proxy; the transcript lines also become
+Parley-owned rows of the chat (proxy → the agent's live-rows route).
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import collections
 import json
 import logging
 import os
+import re
 import time
 import urllib.parse
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Set
+from typing import Any, Deque, Dict, Mapping, Optional, Set, Tuple
 
 import live_protocol as proto
 from agent_turn import DEFAULT_TIMEOUT_S, AgentReply, AgentTurns
 from catalogue import register_live_options
+from live_frames import RECENT_FRAMES_KEPT, FrameAssembler, select_request_frames
 from providers.base import ProviderError, ProviderField, ProviderInfo, safe_error_text, ws_connect
 
 logger = logging.getLogger(__name__)
@@ -84,6 +99,17 @@ OPENAI_REALTIME_URL = "wss://api.openai.com/v1/realtime"
 OPENAI_REALTIME_MODEL = "gpt-realtime-2.1"
 
 TOOL_NAME = "ask_agent"
+
+# What goes back to the speech model as the tool result: plain text (no
+# Markdown) and at most this long. Servers read it out nearly verbatim
+# and some cap it (the owner's duplex server at ~700 chars). The agent's
+# FULL reply is in the chat as its normal turn either way.
+MAX_SPOKEN_RESULT_CHARS = 700
+
+# The call so far, prepended to an ask_agent request so the agent (which
+# never sees the call's own lines in its context) knows what was said.
+DIGEST_LINES = 12
+DIGEST_MAX_CHARS = 1500
 
 # What the speech model is told. Keep it short and plain: it is read by
 # the model on every session, and by whoever builds a compatible server.
@@ -126,6 +152,10 @@ class LiveConfig:
     voice: Optional[str] = None
     transcribe_model: Optional[str] = DEFAULT_TRANSCRIBE_MODEL
     agent_timeout_s: float = DEFAULT_TIMEOUT_S
+    # Every live call is recorded (owner's decision, 2026-12-20).
+    # PARLEY_LIVE_RECORD=0 exists for tests and for a deployment that
+    # has no proxy capture API; the call UI says when a call is recorded.
+    record: bool = True
 
     @classmethod
     def from_env(cls, environ: Optional[Mapping[str, str]] = None) -> "LiveConfig":
@@ -147,6 +177,7 @@ class LiveConfig:
             voice=get("PARLEY_LIVE_VOICE"),
             transcribe_model=None if transcribe.lower() == "none" else transcribe,
             agent_timeout_s=timeout,
+            record=(get("PARLEY_LIVE_RECORD") or "1").lower() not in ("0", "false", "no", "off"),
         )
 
     @property
@@ -181,8 +212,9 @@ class LiveConfig:
 class LiveSession:
     """One call's conversation with the Realtime-compatible server."""
 
-    def __init__(self, peer, config: LiveConfig, track, agent: Optional[AgentTurns], send) -> None:
+    def __init__(self, peer, config: LiveConfig, track, agent: Optional[AgentTurns], send, recorder=None) -> None:
         self.peer = peer
+        self.recorder = recorder          # live_recording.LiveRecorder, or None
         self.config = config
         self.track = track
         self.agent = agent
@@ -207,6 +239,20 @@ class LiveSession:
         self._last_touch = 0.0
         self._last_state: Optional[Dict[str, Any]] = None
         self._unannounced = False
+        # Recording + digest: when each item was first heard of (capture
+        # clock), and the last final lines of the call.
+        self._item_t: Dict[str, int] = {}
+        self._lines: Deque[Tuple[str, str]] = collections.deque(maxlen=DIGEST_LINES)
+        # Camera frames: pieces from the client, one forward in flight.
+        self._frames = FrameAssembler()
+        # The last few frames (t_ms, jpeg) — what an ask_agent request
+        # carries (live_frames.select_request_frames).
+        self._recent_frames: Deque[Tuple[int, bytes]] = collections.deque(maxlen=RECENT_FRAMES_KEPT)
+        self._frame_inflight = False
+        self.frames_forwarded = 0
+        self.frames_dropped = 0
+        self._dropped_reported = 0
+        self._connections = 0
 
     # ── outbound helpers ──────────────────────────────────────────────
 
@@ -246,7 +292,20 @@ class LiveSession:
             return
         if self._ready:
             self._dc({"type": "listening"})
+        self.announce_recording()
         self._unannounced = False
+
+    def announce_recording(self) -> None:
+        """Tell the client whether this call is being recorded (the call
+        UI's indicator). Sent when the capture opens and again whenever
+        the data channel (re)opens."""
+        rec = self.recorder
+        if rec is None:
+            self._dc({"type": "live-recording", "state": "off"})
+        elif rec.capture_id:
+            self._dc({"type": "live-recording", "state": "on", "capture_id": rec.capture_id})
+        elif rec.failed:
+            self._dc({"type": "live-recording", "state": "off", "detail": "the recording could not be started"})
 
     async def _send(self, event: Dict[str, Any]) -> bool:
         ws = self._ws
@@ -306,6 +365,88 @@ class LiveSession:
             for task in list(self._tool_tasks):
                 task.cancel()
             await self._close_ws()
+            self._finish_recording()
+
+    def _finish_recording(self) -> None:
+        """The call is over (hung up, failed, or the server gave up): close
+        its capture. Detached, so a peer teardown that cancelled us does
+        not cancel the upload of the last segment."""
+        rec, self.recorder = self.recorder, None
+        if rec is None:
+            return
+        rec.note({"counters": {
+            "frames_forwarded": self.frames_forwarded,
+            "frames_dropped_model": self.frames_dropped,
+            "frames_abandoned_client": self._frames.abandoned,
+            "frames_rejected": self._frames.rejected,
+            "connections": self._connections,
+        }})
+        reason = "hung up" if self.peer.closed else str((self._last_state or {}).get("detail") or "the live session ended")
+        task = asyncio.ensure_future(rec.close(reason))
+        _CLOSING.add(task)
+        task.add_done_callback(_CLOSING.discard)
+
+    # ── camera frames ─────────────────────────────────────────────────
+
+    def on_frame_message(self, msg: Dict[str, Any]) -> None:
+        """A piece of a camera frame from the client's data channel."""
+        frame = self._frames.feed(msg)
+        if frame is None:
+            return
+        t_ms = self._clock_ms()
+        if self.recorder is not None:
+            # Every frame is kept. What a request to the agent carries
+            # comes from these recorded copies: a frame the recorder had
+            # to drop is not offered either.
+            if self.recorder.add_frame(frame.jpeg, t_ms):
+                self._recent_frames.append((t_ms, frame.jpeg))
+        else:
+            self._recent_frames.append((t_ms, frame.jpeg))
+        if self._ws is None or not self._ready or self._frame_inflight:
+            # The model link is down or still busy with the previous
+            # frame: drop this one (a newer one comes in a second).
+            self.frames_dropped += 1
+            self._report_drops()
+            return
+        self._frame_inflight = True
+        task = asyncio.ensure_future(self._forward_frame(frame.b64))
+        self._tool_tasks.add(task)
+        task.add_done_callback(self._tool_tasks.discard)
+
+    def _clock_ms(self) -> int:
+        """The call's clock: the recording's when there is one (so a frame's
+        time here is its frames/<t_ms>.jpg name), else monotonic."""
+        if self.recorder is not None:
+            return self.recorder.t_ms()
+        return int(time.monotonic() * 1000)
+
+    def request_attachments(self) -> list:
+        """The camera frames an ask_agent request carries, as ordinary
+        image attachments (the shape the web client sends for a picked
+        image: proxy /api/parley/messages → the agent's usual path)."""
+        out = []
+        for t_ms, jpeg in select_request_frames(list(self._recent_frames), self._clock_ms()):
+            out.append({
+                "type": "image", "mimeType": "image/jpeg", "fileName": f"camera-{t_ms}.jpg",
+                "content": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"),
+            })
+        return out
+
+    async def _forward_frame(self, b64: str) -> None:
+        try:
+            if await self._send(proto.input_image_item(b64)):
+                self.frames_forwarded += 1
+            else:
+                self.frames_dropped += 1
+        finally:
+            self._frame_inflight = False
+
+    def _report_drops(self) -> None:
+        # One envelope per ten dropped frames: enough for the client to
+        # say "the model is not keeping up", never a flood.
+        if self.frames_dropped - self._dropped_reported >= 10:
+            self._dropped_reported = self.frames_dropped
+            self._dc({"type": "live-camera", "state": "dropped", "dropped": self.frames_dropped})
 
     async def _close_ws(self) -> None:
         ws, self._ws = self._ws, None
@@ -318,6 +459,11 @@ class LiveSession:
     async def _serve(self, ws) -> None:
         """One connection: configure, then read until it ends."""
         self._generation += 1
+        self._connections += 1
+        if self._connections > 1 and self.recorder is not None:
+            # One call = one capture; a new connection is a new
+            # conversation for the model, so the manifest says where.
+            self.recorder.note({"reconnect": {"t_ms": self.recorder.t_ms(), "connection": self._connections}})
         self._ws = ws
         self._ready = False
         self._active_response = None
@@ -358,6 +504,7 @@ class LiveSession:
 
     async def _on_event(self, event: Dict[str, Any]) -> None:
         kind = event["type"]
+        self._note_item(event)
         if not self._ready and kind in (proto.S_SPEECH_STARTED, proto.S_RESPONSE_CREATED, proto.S_AUDIO_DELTA):
             # A server that never acknowledged the configuration but is
             # plainly conversing: the call works, say so.
@@ -407,9 +554,28 @@ class LiveSession:
         logger.warning("[live] peer %s server error %s: %s", self.peer.peer_id, code, message)
         self._state("error", message or code)
 
+    def _note_item(self, event: Dict[str, Any]) -> None:
+        """First time an item shows up = when its line happened."""
+        item_id = event.get("item_id")
+        if not item_id or self.recorder is None:
+            return
+        item_id = str(item_id)
+        if item_id not in self._item_t:
+            if len(self._item_t) > 2000:
+                self._item_t.clear()
+            self._item_t[item_id] = self.recorder.t_ms()
+
     async def _on_response_done(self, event: Dict[str, Any]) -> None:
         response = event.get("response") or {}
         status = str(response.get("status") or "")
+        rid = str(response.get("id") or "")
+        if status == proto.STATUS_CANCELLED and rid and rid not in self._muted and (
+            self._active_response in (rid, "active")
+        ):
+            # The server cut its own reply (it heard the user barge in)
+            # without the bridge asking. Whatever of it is still queued
+            # was never heard: stop it, and say how much was.
+            await self._on_server_cancel(rid)
         self._active_response = None
         self._idle.set()
         if status == proto.STATUS_FAILED:
@@ -463,6 +629,22 @@ class LiveSession:
             self._tail.clear()
             self._audio_item_frames += 1
 
+    async def _on_server_cancel(self, response_id: str) -> None:
+        self._muted.add(response_id)
+        playing = self.track.queued_frames() > 0 or bool(self._tail)
+        if not playing:
+            return
+        unplayed = self._flush_playback()
+        item, fed = self._audio_item, self._audio_item_frames
+        self._reset_playback()
+        if item:
+            self._interrupted_items.add(item)
+        logger.info("[live] peer %s server cancelled its reply: dropped %d ms of queued audio",
+                    self.peer.peer_id, unplayed * FRAME_MS)
+        self._dc({"type": "live-interrupted"})
+        if item and fed:
+            await self._send(proto.item_truncate(item, max(0, fed - unplayed) * FRAME_MS))
+
     async def interrupt(self, why: str) -> None:
         """The user spoke over the model: silence now, then tell the server."""
         playing = self.track.queued_frames() > 0 or bool(self._tail)
@@ -508,6 +690,12 @@ class LiveSession:
             payload["interrupted"] = True  # the user did not hear all of this
         self._dc(payload)
         if final:
+            self._lines.append((role, text))
+            if self.recorder is not None:
+                self.recorder.add_line(
+                    role=role, item_id=item_id, text=text, t_ms=self._item_t.get(item_id),
+                    interrupted=bool(payload.get("interrupted")),
+                )
             logger.info(
                 "[live] peer %s %s said: %s%s", self.peer.peer_id, role,
                 text[:120], "..." if len(text) > 120 else "",
@@ -534,7 +722,7 @@ class LiveSession:
             logger.info("[live] peer %s tool result arrived after a reconnect; not spoken", self.peer.peer_id)
             self._dc({"type": "live-delegation", "state": "failed", "detail": "the call reconnected before the agent answered; its reply is in the chat"})
             return
-        await self._send(proto.function_output(call["call_id"], reply.as_tool_output()))
+        await self._send(proto.function_output(call["call_id"], spoken_tool_output(reply)))
         # Asking for a response while one is in progress is an error, so
         # let the model finish whatever it is saying first.
         try:
@@ -564,7 +752,10 @@ class LiveSession:
         self.peer.touch()
         started = time.monotonic()
         try:
-            reply = await self.agent.ask(request, self.config.agent_timeout_s)
+            reply = await self.agent.ask(
+                with_digest(request, list(self._lines)), self.config.agent_timeout_s,
+                attachments=self.request_attachments(),
+            )
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -577,6 +768,78 @@ class LiveSession:
         self._dc({"type": "live-delegation", "state": "finished" if reply.ok else "failed",
                   **({} if reply.ok else {"detail": reply.error})})
         return reply
+
+
+_CLOSING: Set[asyncio.Future] = set()
+
+
+_MD_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_MD_FENCE = re.compile(r"```[^\n]*\n?")
+_MD_HEADING = re.compile(r"^\s{0,3}#{1,6}\s*", re.M)
+_MD_BULLET = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+", re.M)
+_MD_EMPHASIS = re.compile(r"(\*\*|__|\*|_|`|~~)(?=\S)(.+?)(?<=\S)\1")
+_MD_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}.*$", re.M)
+_URL = re.compile(r"https?://\S+")
+
+
+def plain_text(text: str) -> str:
+    """Markdown → the words, for a model that reads them aloud."""
+    out = _MD_FENCE.sub("", text or "")
+    out = _MD_LINK.sub(r"\1", out)
+    out = _MD_TABLE_RULE.sub("", out)
+    out = _MD_HEADING.sub("", out)
+    out = _MD_BULLET.sub("", out)
+    for _ in range(2):
+        out = _MD_EMPHASIS.sub(r"\2", out)
+    out = _URL.sub("(link in the chat)", out)
+    out = out.replace("|", " ")
+    lines = [" ".join(line.split()) for line in out.splitlines()]
+    lines = [line for line in lines if line]
+    # A line break that ended a list item or heading ends a sentence.
+    joined = [line if i == len(lines) - 1 or line.endswith((".", "!", "?", ":", ";", ",")) else line + "."
+              for i, line in enumerate(lines)]
+    return " ".join(" ".join(joined).split())
+
+
+def spoken(text: str, limit: int = MAX_SPOKEN_RESULT_CHARS) -> str:
+    """Plain text, cut at a sentence end before ``limit`` characters."""
+    out = plain_text(text)
+    if len(out) <= limit:
+        return out
+    cut = out[: limit - 1]
+    end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+    if end >= limit // 2:
+        cut = cut[: end + 1]
+    return cut.rstrip() + "…"
+
+
+def spoken_tool_output(reply: AgentReply) -> Dict[str, Any]:
+    """The tool result the speech model gets: the agent's reply as plain,
+    capped text. The chat keeps the agent's reply as it was written."""
+    out = reply.as_tool_output()
+    if "reply" in out:
+        out["reply"] = spoken(out["reply"])
+    if "partial_reply" in out:
+        out["partial_reply"] = spoken(out["partial_reply"])
+    return out
+
+
+def with_digest(request: str, lines) -> str:
+    """The request handed to the agent, after a short plain digest of the
+    call so far. The agent does not see the call's own lines in its
+    context (they are Parley's rows, not its history), so without this a
+    request like "book that" has no "that"."""
+    if not lines:
+        return request
+    rendered = [f"{'User' if role == 'user' else 'Voice'}: {' '.join(text.split())}" for role, text in lines]
+    while rendered and sum(len(r) + 1 for r in rendered) > DIGEST_MAX_CHARS:
+        rendered.pop(0)
+    if not rendered:
+        return request
+    return (
+        "[Live call, the last things said (most recent last)]\n" + "\n".join(rendered)
+        + "\n\n[Request from the live call]\n" + request
+    )
 
 
 def make_mic_resampler():
@@ -607,6 +870,11 @@ async def _pump_mic(track, session: LiveSession, peer) -> None:
             session.announce_if_needed()
             pcm = mic_frame_to_pcm(resampler, frame)
             if pcm:
+                if session.recorder is not None:
+                    # The call is connected once its audio flows: that is
+                    # when the recording (and its capture) begins.
+                    session.recorder.begin()
+                    session.recorder.feed_user(pcm)
                 await session.send_audio(pcm)
     except asyncio.CancelledError:
         raise
@@ -633,8 +901,21 @@ def attach(peer, config: LiveConfig, *, proxy_url: Optional[str]) -> None:
             agent.run(), name=f"live-agent-stream-{peer.peer_id[:8]}",
         )
 
-    session = LiveSession(peer, config, track, agent, stt_bridge._send_data_channel)
+    recorder = None
+    if config.record:
+        from live_recording import LiveRecorder
+
+        recorder = LiveRecorder(proxy_url or "http://127.0.0.1:3001", str(chat_id) if chat_id else None)
+        # What the user actually hears: the frames the outbound track puts
+        # on the wire (an interrupted reply is cut here too).
+        track.on_frame = recorder.feed_model
+
+    session = LiveSession(peer, config, track, agent, stt_bridge._send_data_channel, recorder=recorder)
     peer.extra["live_session"] = session
+    if recorder is not None:
+        # Started by the first microphone audio (_pump_mic): a call that
+        # never connects makes no capture.
+        recorder.on_open = lambda _cid: session.announce_recording()
     peer.live_task = asyncio.create_task(session.run(), name=f"live-session-{peer.peer_id[:8]}")
 
     @peer.pc.on("track")
@@ -699,6 +980,6 @@ register_live_options([REALTIME_INFO, GEMINI_INFO], _catalogue_current)
 
 
 __all__ = [
-    "INSTRUCTIONS", "TOOL", "TOOL_NAME", "LiveConfig", "LiveSession", "attach",
-    "make_mic_resampler", "mic_frame_to_pcm",
+    "INSTRUCTIONS", "MAX_SPOKEN_RESULT_CHARS", "TOOL", "TOOL_NAME", "LiveConfig", "LiveSession", "attach",
+    "make_mic_resampler", "mic_frame_to_pcm", "plain_text", "spoken", "spoken_tool_output", "with_digest",
 ]

@@ -30,7 +30,7 @@ import {
   getCapture, finalizeCapture, segmentPath, setCaptureHooks, captureDirPath, captureDurationMs,
   transcriptFilePath, sendJson, sendError, patchCapture, displayTitle, markCapture,
   type CaptureManifest, type SegmentMeta,
-  captureCoverage, readJournal,
+  captureCoverage, readJournal, captureKind, CaptureError,
 } from './capture.ts';
 import { pushEnvelope } from './stream.ts';
 import { ffmpegStitch } from './captureStitch.ts';
@@ -129,7 +129,7 @@ function segTextPath(m: CaptureManifest, seq: number): string {
 
 function segs(n: number): string { return `${n} segment${n === 1 ? '' : 's'}`; }
 
-function fmtOffset(ms: number): string {
+export function fmtOffset(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(s / 3600);
   const mm = Math.floor((s % 3600) / 60);
@@ -727,6 +727,7 @@ export function initCaptureTranscription(config: TranscribeConfig): void {
 export async function retroDiarize(id: string): Promise<boolean> {
   if (!cfg) return false;
   const m = await getCapture(id);
+  if (captureKind(m) === 'live-call') throw new CaptureError(409, `capture ${id} is a live call; its transcript comes from the call, not from speaker detection`);
   if (m.status !== 'complete') throw new Error(`capture ${id} is ${m.status}; retro-diarize needs a finished capture`);
   const ok = await runDiarizePass(id);
   if (ok) await pushDoc(id, { immediate: true });
@@ -754,6 +755,8 @@ export async function recoverPendingTranscriptions(
   if (!cfg) return;
   for (const row of await listCaptures()) {
     if (row.status !== 'recording' && row.status !== 'transcribing') continue;
+    // A live call is never transcribed here (captureLive.ts recovers it).
+    if ((row as { kind?: string }).kind === 'live-call') continue;
     try {
       const m = await getCapture(row.id);
       for (const seg of m.segments) {

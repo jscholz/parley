@@ -612,3 +612,17 @@ test('liveParagraphs: short paragraphs, every word kept, in order', async () => 
   const long = Array.from({ length: 90 }, (_, i) => `w${i}`).join(' ') + '. Next.';
   assert.equal(liveParagraphs(long).join(' '), long);
 });
+
+test('boot recovery and retro-diarize leave live calls alone (their text comes from the call)', async () => {
+  const call = await createCapture({ kind: 'live-call', linkedChat: 'parley:c' });
+  await activateCapture(call.id);
+  await seg(call.id, 0, 0);
+  const { fn, calls } = fakeBridge((s) => `never ${s}`);
+  wire(fn);
+  await recoverPendingTranscriptions(listCaptures);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(calls, []);
+  await assert.rejects(fs.access(path.join(dir, call.id, 'seg', '0.txt')));
+  const { retroDiarize } = await import('../captureTranscribe.ts');
+  await assert.rejects(retroDiarize(call.id), /live call/);
+});

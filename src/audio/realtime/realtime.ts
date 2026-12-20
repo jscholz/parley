@@ -714,6 +714,30 @@ export function dispatch(text: string, userMessageId?: string): boolean {
   }
 }
 
+/** Send any JSON envelope to the bridge over the call's data channel
+ *  (live voice: camera frames, liveCamera.ts). False when no channel is
+ *  open or the send threw. */
+export function sendDataChannel(env: Record<string, unknown>): boolean {
+  if (!active || !active.dataChannel) return false;
+  if (active.dataChannel.readyState !== 'open') return false;
+  try {
+    active.dataChannel.send(JSON.stringify(env));
+    return true;
+  } catch (e: any) {
+    diag('[webrtc] data channel send failed', e?.message);
+    return false;
+  }
+}
+
+/** Bytes queued on the data channel and not yet sent — the backpressure
+ *  signal for anything that streams over it (a camera frame is dropped,
+ *  never queued, while this is high). Infinity when there is no channel. */
+export function dataChannelBufferedAmount(): number {
+  const dc = active?.dataChannel;
+  if (!dc || dc.readyState !== 'open') return Infinity;
+  return dc.bufferedAmount;
+}
+
 /** Send a {type:'barge'} envelope upstream over the data channel. The
  *  bridge's dispatch_listener calls tts_track.halt() on receipt — the
  *  same halt sequence the (now-retired) bridge-side VAD ran. Returns

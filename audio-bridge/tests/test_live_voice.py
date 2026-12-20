@@ -290,7 +290,8 @@ async def test_ask_agent_round_trip_through_the_proxy(caplog):
         assert len(proxy.posts) == 1 and len(outputs) == 1   # announced four ways, run once
         item = outputs[0]["item"]
         assert (item["type"], item["call_id"]) == ("function_call_output", "call_1")
-        assert json.loads(item["output"]) == {"reply": "You have **two** meetings: standup at 9 and a review at 2."}
+        # The model gets plain text; the chat keeps the agent's Markdown.
+        assert json.loads(item["output"]) == {"reply": "You have two meetings: standup at 9 and a review at 2."}
         order = [e["type"] for e in server.events]
         assert order.index("conversation.item.create") < order.index("response.create")
         assert [e["state"] for e in call.of("live-delegation")] == ["started", "finished"]
@@ -405,9 +406,11 @@ async def test_state_is_announced_once_the_data_channel_can_carry_it():
             session.announce_if_needed()         # still closed: nothing, and nothing forgotten
             channel_open[0] = True
             session.announce_if_needed()         # what the mic pump does on every frame
-            assert delivered == [{"type": "live-state", "state": "ready"}, {"type": "listening"}]
+            # …and whether the call is recorded (no recorder here: it is not).
+            assert delivered == [{"type": "live-state", "state": "ready"}, {"type": "listening"},
+                                 {"type": "live-recording", "state": "off"}]
             session.announce_if_needed()
-            assert len(delivered) == 2           # once
+            assert len(delivered) == 3           # once
         finally:
             peer.closed = True
             task.cancel()

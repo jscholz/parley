@@ -1073,6 +1073,45 @@ list` — as a subprocess, checks a key with the provider's public
 endpoint first (OpenRouter's reports remaining credit), and then writes
 `model.provider` / `model.default` (`model.base_url` for an own server).
 
+## Optional live-rows extension — `POST /v1/live-rows`
+
+What the user and the speech model said during a live voice call
+(docs/LIVE_VOICE.md §10) kept in the chat as Parley-owned rows. Called by
+the proxy only (`proxy/parley/liveRows.ts`), from a live call's capture
+(`POST /api/parley/captures/{id}/lines`) or the proxy route in front of it,
+`POST /api/parley/sessions/{chat}/live-rows`.
+
+```
+POST /v1/live-rows
+{ "chat_id": "parley:<uuid>",
+  "rows": [ { "item_id": "item_7", "role": "user", "text": "What is on tomorrow?",
+              "at": 1797000001200, "capture_id": "cap_1797000000000_abcdef", "interrupted": false } ] }
+→ 200 { "rows": [ { "item_id": "item_7", "parley_id": "live_…", "created": true, "created_at": 1797000001.2 } ] }
+```
+
+- **Append-only, idempotent** on (`capture_id`, or the chat when absent;
+  `item_id` — the Realtime item id). A repeated row answers
+  `created: false` with the existing row's id; the first copy stands.
+- **Time-ordered**: each row is placed at `at` (epoch ms; a stamp in the
+  future is pulled back to now) and served by every items read among the
+  chat's other rows, with `kind: "live"` and `origin: "live"`.
+- **Not turns.** The route starts no agent turn and emits no envelope;
+  the rows are never in the agent's own conversation history, are never
+  unread, and are never matched to the agent's own rows. **The agent does
+  not see them** — what it learns of a call comes with each `ask_agent`
+  request (a digest of the last lines, LIVE_VOICE.md §6).
+- The proxy announces newly created rows on the stream as one
+  `live_rows` envelope (`{chat_id, rows: [{parley_id, item_id, role,
+  content, created_at, origin, kind, capture_id?, interrupted?}]}`).
+
+`404` → a live call keeps no rows in the chat; its transcript, audio and
+frames are still in the call's capture folder. The hermes plugin
+implements it in `backends/hermes/plugin/parley_live_rows.py`
+(`msg_links` rows, role user/assistant, kind + origin `live`, never
+linked to a state.db row).
+
+---
+
 ## Contract summary (generated)
 
 The single source of truth for the envelope types and the `/v1` route
@@ -1113,8 +1152,10 @@ without it looks alive but never pushes anything.
 | `conversation_deleted` | upstream agent |
 | `job_run` | upstream agent |
 | `doc_shelf_changed` | proxy (never crosses the upstream boundary) |
+| `drafts_changed` | proxy (never crosses the upstream boundary) |
 | `capture_changed` | proxy (never crosses the upstream boundary) |
 | `capture_control` | proxy (never crosses the upstream boundary) |
+| `live_rows` | proxy (never crosses the upstream boundary) |
 
 ### Upstream routes
 
@@ -1133,7 +1174,9 @@ without it looks alive but never pushes anything.
 | skills | `GET /v1/skills` | optional | 404 → the Skills screen says the agent does not list its skills (native: hidden). | backends/hermes/plugin/parley_route_insights.py |
 | skill-files | `GET /v1/skills/file`<br>`PUT /v1/skills/file` | optional | 404 → a skill row shows its description only (no SKILL.md viewer or editor). | backends/hermes/plugin/parley_route_agent_files.py |
 | memory | `GET /v1/memory`<br>`GET /v1/memory/{file_id}`<br>`PUT /v1/memory/{file_id}` | optional | 404 → the Memory screen says the agent has no editable memory files. | backends/hermes/plugin/parley_route_agent_files.py |
-| health | `GET /v1/health`<br>`POST /v1/health/{check_id}/run` | optional | 404 → Settings hides Health checks (liveness still works via GET /health). | ABSTRACT_AGENT_PROTOCOL §health |
+| capabilities | `GET /v1/capabilities` | optional | 404 → null; proxy and PWA discover each feature by probing, as before. | ABSTRACT_AGENT_PROTOCOL §capabilities |
+| health | `GET /v1/health`<br>`POST /v1/health/{check_id}/run` | optional | 404 → Settings hides Integrations (liveness still works via GET /health). | ABSTRACT_AGENT_PROTOCOL §health |
+| integrations | `GET /v1/health/catalog`<br>`POST /v1/health/catalog/{provider}/add`<br>`POST /v1/health/custom`<br>`POST /v1/health/{check_id}/actions/{action}`<br>`GET /v1/health/flows/{flow_id}`<br>`POST /v1/health/flows/{flow_id}/cancel`<br>`GET /v1/health/oauth/callback/{server}` | optional | 404 → no Connect / Add integration buttons; the status list still renders. | ABSTRACT_AGENT_PROTOCOL §health (flows) |
 | setup | `GET /v1/setup`<br>`POST /v1/setup/connect`<br>`POST /v1/setup/probe`<br>`GET /v1/setup/flows/{flow_id}`<br>`POST /v1/setup/flows/{flow_id}/cancel` | optional | 404 → the agent has no setup surface: no first-run "connect a model" wizard and no Model connection row; Parley behaves as before. | ABSTRACT_AGENT_PROTOCOL §setup |
 | models | `GET /v1/parley/auxiliary-models`<br>`GET /v1/parley/model-capabilities` | optional | Any failure → null → attach button follows the primary model only. | ARCHITECTURE |
 | upload | `POST /v1/parley/upload` | optional | Status passthrough → the send fails with the upstream status. | ARCHITECTURE |
@@ -1143,10 +1186,9 @@ without it looks alive but never pushes anything.
 | activity | `GET /v1/activity`<br>`POST /v1/activity`<br>`POST /v1/activity/resolve`<br>`POST /v1/activity/seen`<br>`POST /v1/activity/clear`<br>`DELETE /v1/activity/{item_id}` | optional | 502 → Activity tray empty (phase 2: 404 → hide). | ARCHITECTURE |
 | questions | `POST /v1/questions/{question_id}` | optional | 404 = question lapsed; pop-up closes. | src/questionPopup.ts header |
 | user-settings | `GET /v1/user-settings`<br>`POST /v1/user-settings` | optional | 502 → synced prefs stay local to the device. | src/settings.ts |
+| live-rows | `POST /v1/live-rows` | optional | 404 → a live call keeps no rows in the chat; its transcript, audio and frames are still in the call's capture folder. | ABSTRACT_AGENT_PROTOCOL §live-rows |
 | artifacts | `POST /v1/artifacts/show`<br>`POST /v1/artifacts/capture`<br>`POST /v1/artifacts/lookup` | optional | 404 / timeout → no transcript cards: doc_show goes out without artifact_id, shelf and capture rows carry no jump-back id. Documents and meetings work as before. | docs/ARTIFACTS.md |
 | transcript-ops | `GET /v1/transcript/health`<br>`POST /v1/transcript/repair`<br>`POST /v1/transcript/adopt-orphans` | optional | Ops-only (health digests, repair scripts); the proxy never calls these. | backends/hermes/README |
-
----
 
 ## Errors
 

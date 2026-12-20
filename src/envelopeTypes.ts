@@ -30,6 +30,8 @@ export const SUBSCRIBED_ENVELOPE_TYPES = [
   'agent_question',
   // Meeting capture: external start/stop triggers + cross-device state.
   'capture_control', 'capture_changed',
+  // Live voice call lines as chat rows (proxy liveRows.ts).
+  'live_rows',
   // Docs shelf sync (proxy docShelf.ts).
   'doc_shelf_changed',
   // Composer drafts sync (proxy drafts.ts).

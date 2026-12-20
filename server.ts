@@ -1044,6 +1044,11 @@ parley.init({
 // known early (the default provider), so it still wires at once; with any
 // other provider the catalogue is asked, at boot and again after the setup
 // wizard saves a speech choice — no restart of the proxy needed.
+// Live voice calls are captures too (kind 'live-call'): their own small
+// pipeline, always wired — it needs no speech-to-text provider (the call's
+// text comes from the call). See proxy/parley/captureLive.ts.
+parley.initLiveCallCaptures({ voiceLabel: 'Voice' });
+void parley.recoverLiveCalls().catch(() => { /* no captures yet */ });
 let captureTranscriptionWired = false;
 function wireCaptureTranscription(why: string): void {
   if (captureTranscriptionWired) return;
@@ -1286,6 +1291,33 @@ const requestHandler: http.RequestListener = async (req, res) => {
     // Client health ping (incident 2026-08-27): the client reports what
     // it believes about its own recorder, so "no audio arrived" can be
     // told apart from "the phone was asleep" without a forensic dig.
+    // Live voice calls (kind 'live-call', captureLive.ts): camera frames,
+    // the call's transcript lines, the recorder's notes.
+    const capFrame = req.method === 'POST'
+      && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/frames(?:\?.*)?$/);
+    if (capFrame) {
+      return parley.handleCaptureFrame(req, res, capFrame[1]);
+    }
+    const capFrameList = req.method === 'GET'
+      && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/frames(?:\?.*)?$/);
+    if (capFrameList) {
+      return parley.handleCaptureFrameList(req, res, capFrameList[1]);
+    }
+    const capFrameGet = req.method === 'GET'
+      && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/frames\/(\d+)\.jpg(?:\?.*)?$/);
+    if (capFrameGet) {
+      return parley.handleCaptureFrameGet(req, res, capFrameGet[1], capFrameGet[2]);
+    }
+    const capLines = req.method === 'POST'
+      && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/lines$/);
+    if (capLines) {
+      return parley.handleCaptureLines(req, res, capLines[1]);
+    }
+    const capLiveNotes = req.method === 'POST'
+      && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/live-notes$/);
+    if (capLiveNotes) {
+      return parley.handleCaptureLiveNotes(req, res, capLiveNotes[1]);
+    }
     const capHealth = req.method === 'POST'
       && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/health$/);
     if (capHealth) {
@@ -1421,6 +1453,13 @@ const requestHandler: http.RequestListener = async (req, res) => {
     }
     if (req.method === 'GET' && /^\/api\/parley\/sessions(?:\?.*)?$/.test(req.url)) {
       return parley.handleParleySessionsList(req, res);
+    }
+    // Live-call lines as chat rows (liveRows.ts): the proxy route in
+    // front of the agent's optional append route.
+    const parleyLiveRows = req.method === 'POST'
+      && req.url.match(/^\/api\/parley\/sessions\/([^/?]+)\/live-rows$/);
+    if (parleyLiveRows) {
+      return parley.handleLiveRowsPost(req, res, decodeURIComponent(parleyLiveRows[1]));
     }
     // Per-chat_id transcript history. Match BEFORE the generic
     // /sessions/<id> DELETE pattern so the more-specific subroute wins.

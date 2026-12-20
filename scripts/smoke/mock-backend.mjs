@@ -2322,6 +2322,18 @@ export async function installMockBackend(page) {
           // As the proxy's cache: the card of the showing it was written from.
           ...(env.artifact_id ? { artifact_id: env.artifact_id, artifact_chat_id: env.chat_id } : {}) });
       }
+      // Live-call lines: the real proxy fans `live_rows` out only after the
+      // agent's store appended them, so a later /messages page carries them.
+      if (env && env.type === 'live_rows' && Array.isArray(env.rows) && env._replay !== true) {
+        const chat = chats.get(env.chat_id);
+        if (chat) {
+          for (const r of env.rows) {
+            if (chat.messages.some((m) => m.parley_id === r.parley_id)) continue;
+            chat.messages.push({ role: r.role, kind: 'live', origin: 'live', content: r.content,
+              parley_id: r.parley_id, timestamp: r.created_at });
+          }
+        }
+      }
       // Artifact cards: the real proxy writes the card ROW before it fans
       // the envelope out, so a later /messages page carries it. Mirror
       // that for both envelopes that announce a card.

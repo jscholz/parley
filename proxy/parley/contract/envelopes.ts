@@ -101,6 +101,8 @@ export type ParleyEnvelope =
       displayed_at?: number; source?: string; capture_id?: string;
       artifact_id?: string; artifact_new?: boolean;
       live?: boolean; started_at?: number; duration_ms?: number;
+      /** Live voice calls: 'live-call' and the camera frames kept. */
+      capture_kind?: string; frame_count?: number;
     }
   // Cross-device SSOT sync: one device hit /seen, /mark, pin/unpin,
   // activity resolve/seen, or deleted a chat — other devices re-fetch
@@ -134,7 +136,15 @@ export type ParleyEnvelope =
       previous_chat_id?: string;
       [k: string]: unknown;
     }
-  | { type: 'capture_control'; chat_id: string; [k: string]: unknown };
+  | { type: 'capture_control'; chat_id: string; [k: string]: unknown }
+  /** Live voice call lines appended to the chat (proxy liveRows.ts;
+   *  docs/LIVE_VOICE.md §Recording): Parley-owned rows, origin 'live',
+   *  never agent turns. Only rows the store newly created are listed. */
+  | {
+      type: 'live_rows'; chat_id: string;
+      rows: { parley_id: string; item_id: string; role: 'user' | 'assistant'; content: string;
+        created_at: number; origin: 'live'; kind: 'live'; capture_id?: string; interrupted?: boolean }[];
+    };
 
 export type EnvelopeType = ParleyEnvelope['type'];
 
@@ -157,7 +167,7 @@ export const TRANSLATOR_ENVELOPE_TYPES = ['error'] as const satisfies readonly E
 
 /** Types the proxy itself originates. */
 export const PROXY_ENVELOPE_TYPES = [
-  'doc_shelf_changed', 'drafts_changed', 'capture_changed', 'capture_control',
+  'doc_shelf_changed', 'drafts_changed', 'capture_changed', 'capture_control', 'live_rows',
 ] as const satisfies readonly EnvelopeType[];
 
 /** Everything the proxy fans out to PWA tabs = everything the PWA must

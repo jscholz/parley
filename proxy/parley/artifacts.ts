@@ -65,6 +65,12 @@ export interface CaptureArtifactInput {
   path?: string;
   format?: string;
   started_at?: number;
+  /** Live calls only (docs/LIVE_VOICE.md §Recording): what the card
+   *  says under its title — a call, how long, and whether the camera
+   *  was recorded. Absent for meetings. */
+  capture_kind?: 'live-call';
+  duration_ms?: number;
+  video?: boolean;
 }
 
 type Caller = (path: string, body: unknown) => Promise<{ status: number; body: any } | null>;

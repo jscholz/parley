@@ -572,6 +572,12 @@ function artifactEnvelopeOf(chatId: string, card: LiveArtifactCard): ArtifactSho
     ...(a.source ? { source: a.source } : {}),
     ...(a.capture_id ? { capture_id: a.capture_id } : {}),
     ...(typeof a.live === 'boolean' ? { live: a.live } : {}),
+    // A live call's card facts ride as the doc_show fields that carry them.
+    ...(a.capture_kind === 'live-call' ? {
+      capture_kind: 'live-call',
+      ...(typeof a.duration_ms === 'number' ? { duration_ms: a.duration_ms } : {}),
+      ...(typeof a.video === 'boolean' ? { frame_count: a.video ? 1 : 0 } : {}),
+    } : {}),
   };
 }
 
@@ -602,6 +608,11 @@ export function upsertArtifactCard(
         ...(prev.source ? { source: prev.source } : {}),
         ...(prev.capture_id ? { capture_id: prev.capture_id } : {}),
         ...(typeof prev.live === 'boolean' ? { live: prev.live } : {}),
+        ...(prev.capture_kind === 'live-call' ? {
+          capture_kind: 'live-call' as const,
+          ...(typeof prev.duration_ms === 'number' ? { duration_ms: prev.duration_ms } : {}),
+          ...(typeof prev.frame_count === 'number' ? { video: prev.frame_count > 0 } : {}),
+        } : {}),
         ...card.artifact,
       },
     };
@@ -631,6 +642,32 @@ export function upsertArtifactCard(
   }
   notify(chatId);
   return 'inserted';
+}
+
+/** A live voice call's new lines (`live_rows` envelope, docs/LIVE_VOICE.md
+ *  §Recording): durable rows placed by time. Only into a chat that is loaded
+ *  and whose tail is on screen — otherwise the next page read brings them.
+ *  Rows already held (same parley_id) are left alone. Returns how many
+ *  were inserted. */
+export function insertLiveRows(chatId: string, rows: ConversationItem[]): number {
+  const s = peekState(chatId);
+  if (!s || !rows.length || s.pagination.hasMoreNewer) return 0;
+  const have = new Set(s.durable.map((d) => d.parley_id).filter(Boolean));
+  let durable = s.durable;
+  let added = 0;
+  for (const row of rows) {
+    if (!row.parley_id || have.has(row.parley_id)) continue;
+    have.add(row.parley_id);
+    const t = normTs(row);
+    let at = durable.length;
+    while (at > 0 && normTs(durable[at - 1]) > t) at -= 1;
+    durable = [...durable.slice(0, at), row, ...durable.slice(at)];
+    added += 1;
+  }
+  if (!added) return 0;
+  s.durable = durable;
+  notify(chatId);
+  return added;
 }
 
 /** Withdraw a card (meeting discarded, unlinked, or moved to another chat). */

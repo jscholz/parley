@@ -48,7 +48,17 @@ export {
   handleCaptureBackfill,
   listCaptures,
   sweepCaptures,
+  handleCaptureFrame,
+  handleCaptureFrameList,
+  handleCaptureFrameGet,
+  handleCaptureLiveNotes,
 } from './capture.ts';
+export {
+  initLiveCallCaptures,
+  recoverLiveCalls,
+  handleCaptureLines,
+} from './captureLive.ts';
+export { handleLiveRowsPost } from './liveRows.ts';
 export {
   initCaptureTranscription,
   recoverPendingTranscriptions,

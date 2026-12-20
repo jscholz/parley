@@ -47,6 +47,26 @@ export interface SegmentMeta {
 
 export interface CaptureManifest {
   id: string;
+  /** 'meeting' (absent on older manifests) or 'live-call': a live voice
+   *  call recorded by the audio bridge (docs/LIVE_VOICE.md §Recording).
+   *  A live call is stored, listed, played and purged like a meeting,
+   *  but the meeting pipeline (transcription, diarization, titling, the
+   *  ingest turn) never runs for it: the call's own transcript lines
+   *  arrive through POST …/lines. */
+  kind?: CaptureKind;
+  /** Live calls: camera frames kept in frames/<t_ms>.jpg (one per
+   *  second while the camera was on). Counters only — the directory is
+   *  the list (GET …/frames). */
+  frames?: { count: number; bytes: number; first_t_ms: number; last_t_ms: number };
+  /** Live calls: what the recorder said about the call — model-server
+   *  reconnects (one call = one capture across them), how it ended,
+   *  and its counters (frames dropped, …). */
+  live?: {
+    reconnects: { t_ms: number; connection: number }[];
+    counters: Record<string, number>;
+    ended?: { t_ms: number; reason: string };
+    lines?: number;
+  };
   title: string;
   /** Chat that owns the start-message + ingest turn. Null = none
    *  (bare API captures). See §3.6 — the PWA sends "new" at create
@@ -224,9 +244,31 @@ function withCaptureLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
 }
 
 let hooks: CaptureHooks | null = null;
+/** Live voice calls (kind 'live-call') have their own, much smaller
+ *  pipeline (captureLive.ts): the transcript comes from the call itself,
+ *  so the meeting pipeline's transcription, diarization, titling and
+ *  ingest turn must never see them. Routing is by the manifest's kind —
+ *  one place, so no hook site can forget. */
+let liveCallHooks: CaptureHooks | null = null;
 
 export function setCaptureHooks(h: CaptureHooks | null): void {
   hooks = h;
+}
+
+export function setLiveCallHooks(h: CaptureHooks | null): void {
+  liveCallHooks = h;
+}
+
+function hooksFor(m: Pick<CaptureManifest, 'kind'>): CaptureHooks | null {
+  return captureKind(m) === 'live-call' ? liveCallHooks : hooks;
+}
+
+/** What a capture is. Absent = 'meeting' (every capture made before
+ *  live calls were recorded). */
+export type CaptureKind = 'meeting' | 'live-call';
+export const CAPTURE_KINDS: readonly CaptureKind[] = ['meeting', 'live-call'];
+export function captureKind(m: Pick<CaptureManifest, 'kind'> | null | undefined): CaptureKind {
+  return m?.kind === 'live-call' ? 'live-call' : 'meeting';
 }
 
 // ── Storage root ───────────────────────────────────────────────────────
@@ -357,6 +399,10 @@ async function rebuildIndex(): Promise<void> {
 
 export interface CaptureSummary {
   id: string;
+  /** Always present ('meeting' for captures made before kinds). */
+  kind: CaptureKind;
+  /** Live calls: camera frames kept (0 = audio only). */
+  frame_count?: number;
   title: string;
   linked_chat: string | null;
   diarize: boolean;
@@ -395,6 +441,8 @@ export function captureDurationMs(m: Pick<CaptureManifest, 'started_at' | 'ended
 function summarize(m: CaptureManifest): CaptureSummary {
   return {
     id: m.id,
+    kind: captureKind(m),
+    ...(m.frames?.count ? { frame_count: m.frames.count } : {}),
     title: m.title,
     linked_chat: m.linked_chat,
     diarize: m.diarize,
@@ -602,7 +650,10 @@ async function sweepLocked(opts?: { supersedePending?: boolean }): Promise<void>
           // that the heal below will not touch yet (the whole point is
           // to speak up minutes earlier than the terminal verdict).
           const audioSilentFor = Date.now() - lastAudioMs(m);
-          if (audioSilentFor > STALL_WARN_MS && m.stalled_since == null) {
+          // A live call's recorder is the audio bridge, not a phone: a
+          // "your recording may have stopped" push is about a meeting.
+          // A call whose bridge died is still healed below.
+          if (captureKind(m) !== 'live-call' && audioSilentFor > STALL_WARN_MS && m.stalled_since == null) {
             m.stalled_since = Date.now();
             await saveManifest(m);
             const mins = Math.round(audioSilentFor / 60000);
@@ -683,7 +734,7 @@ async function sweepLocked(opts?: { supersedePending?: boolean }): Promise<void>
           m.healed_by_sweep = true;
           m.ended_at = endedAtFor(m);
           let claimed = false;
-          try { claimed = hooks?.onStopRequested?.(m) === true; } catch { /* hook errors never break the heal */ }
+          try { claimed = hooksFor(m)?.onStopRequested?.(m) === true; } catch { /* hook errors never break the heal */ }
           m.status = claimed ? 'transcribing' : 'complete';
           void audit(m, 'stale-heal', {
             actor: { source: 'sweep' }, priorStatus: 'recording', newStatus: m.status,
@@ -692,7 +743,7 @@ async function sweepLocked(opts?: { supersedePending?: boolean }): Promise<void>
           await saveManifest(m);
           notifyChanged(m, claimed ? 'stopped' : 'completed');
           if (claimed) {
-            try { hooks?.onStopCommitted?.(m); } catch { /* hook errors never break the heal */ }
+            try { hooksFor(m)?.onStopCommitted?.(m); } catch { /* hook errors never break the heal */ }
           }
         });
       } else if (row.status === 'pending') {
@@ -703,7 +754,11 @@ async function sweepLocked(opts?: { supersedePending?: boolean }): Promise<void>
           // A zero-segment pending is an inert placeholder; a NEW create
           // supersedes it immediately so a hung phone can't wedge the
           // one-active rule for the healthy device retrying.
-          const superseded = !!opts?.supersedePending && !m.segments.length;
+          // A live call's placeholder is never superseded: it activates
+          // within a second of being made, by a different client (the
+          // audio bridge) than the meeting recorder whose create runs
+          // this sweep.
+          const superseded = !!opts?.supersedePending && !m.segments.length && captureKind(m) !== 'live-call';
           if (!expired && !superseded) return;
           void audit(m, 'expire-pending', {
             actor: { source: 'sweep' }, priorStatus: 'pending', newStatus: 'failed',
@@ -734,6 +789,8 @@ async function sweepLocked(opts?: { supersedePending?: boolean }): Promise<void>
 }
 
 export interface CreateCaptureOpts {
+  /** Default 'meeting'. */
+  kind?: CaptureKind;
   title?: string;
   linkedChat?: string | null;
   diarize?: boolean;
@@ -779,19 +836,27 @@ async function createCaptureLocked(opts: CreateCaptureOpts): Promise<CaptureMani
   // Heal/expire first, then enforce one ACTIVE capture at a time
   // (plan §3.1, v1). Pending placeholders never block — they are
   // superseded (failed in place) by the sweep above.
-  await sweepLocked({ supersedePending: true });
-  for (const row of await listCaptures()) {
-    if (row.status === 'recording') {
-      throw new CaptureError(409, `capture ${row.id} is already recording`);
+  // The rule is about MEETINGS (one phone-mic recording at a time). A
+  // live call is recorded beside whatever else runs: a call during a
+  // meeting is recorded, and neither blocks the other.
+  const kind: CaptureKind = opts.kind === 'live-call' ? 'live-call' : 'meeting';
+  await sweepLocked({ supersedePending: kind === 'meeting' });
+  if (kind === 'meeting') {
+    for (const row of await listCaptures()) {
+      if (row.status === 'recording' && row.kind !== 'live-call') {
+        throw new CaptureError(409, `capture ${row.id} is already recording`);
+      }
     }
   }
   const id = opts.id || `cap_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   const manifest: CaptureManifest = {
     id,
-    title: opts.title?.trim() || `Meeting ${new Date().toISOString().slice(0, 10)}`,
+    ...(kind === 'live-call' ? { kind } : {}),
+    title: opts.title?.trim() || `${kind === 'live-call' ? 'Live call' : 'Meeting'} ${new Date().toISOString().slice(0, 10)}`,
     linked_chat: opts.linkedChat ?? null,
     ...(opts.mintedSession ? { minted_session: true } : {}),
-    diarize: opts.diarize !== false,   // default ON for meetings (plan §1.5)
+    // default ON for meetings (plan §1.5); a live call is never diarized
+    diarize: kind === 'live-call' ? false : opts.diarize !== false,
     ...(typeof opts.autoIngest === 'boolean' ? { auto_ingest: opts.autoIngest } : {}),
     // PENDING, not recording (postmortem P0 #1): nothing may claim
     // "recording started" until a device proves a running recorder
@@ -802,12 +867,13 @@ async function createCaptureLocked(opts: CreateCaptureOpts): Promise<CaptureMani
     marks: [],
     speakers: {},
     segments: [],
+    ...(kind === 'live-call' ? { live: { reconnects: [], counters: {} } } : {}),
   };
   await fs.mkdir(path.join(captureDir(id), 'seg'), { recursive: true });
   await saveManifest(manifest);
   void audit(manifest, 'create', { actor: opts.actor, newStatus: 'pending' });
   notifyChanged(manifest, 'created');
-  try { hooks?.onCreated?.(manifest); } catch { /* hook errors never break storage */ }
+  try { hooksFor(manifest)?.onCreated?.(manifest); } catch { /* hook errors never break storage */ }
   return manifest;
 }
 
@@ -831,7 +897,7 @@ async function activateCaptureLocked(id: string, actor?: CaptureActor): Promise<
   await saveManifest(m);
   void audit(m, 'activate', { actor, priorStatus: 'pending', newStatus: 'recording' });
   notifyChanged(m, 'activated');
-  try { hooks?.onActivated?.(m); } catch { /* hook errors never break storage */ }
+  try { hooksFor(m)?.onActivated?.(m); } catch { /* hook errors never break storage */ }
   return m;
 }
 
@@ -960,9 +1026,9 @@ async function putSegmentLocked(
       reason: 'implied by first segment (legacy client compat)',
     });
     notifyChanged(m, 'activated');
-    try { hooks?.onActivated?.(m); } catch { /* hook errors never break storage */ }
+    try { hooksFor(m)?.onActivated?.(m); } catch { /* hook errors never break storage */ }
   }
-  try { hooks?.onSegmentStored?.(m, seg); } catch { /* hook errors never break storage */ }
+  try { hooksFor(m)?.onSegmentStored?.(m, seg); } catch { /* hook errors never break storage */ }
   return { manifest: m, duplicate: false };
 }
 
@@ -976,6 +1042,135 @@ async function addMarkLocked(id: string, tMs: number): Promise<CaptureManifest> 
   m.marks.push({ t_ms: Math.max(0, Math.floor(tMs || 0)) });
   await saveManifest(m);
   return m;
+}
+
+// ── Live calls: camera frames + the recorder's notes ───────────────────
+
+/** A JPEG starts FF D8. Anything else is refused (400) — this route
+ *  stores what a browser camera produced, nothing else. */
+const MAX_FRAME_BYTES = 4 * 1024 * 1024;
+
+function framesDir(id: string): string { return path.join(captureDir(id), 'frames'); }
+const FRAME_FILE_RE = /^(\d+)\.jpg$/;
+
+function assertLiveCall(m: CaptureManifest, what: string): void {
+  if (captureKind(m) !== 'live-call') {
+    throw new CaptureError(409, `capture ${m.id} is a ${captureKind(m)}; ${what} belong to live calls`);
+  }
+}
+
+/** Keep one camera frame of a live call at `tMs` (ms since the call's
+ *  recording began) as frames/<t_ms>.jpg. Idempotent: the same bytes
+ *  at the same time ack as a duplicate; a different frame at a time
+ *  already taken moves to the next free millisecond. Frozen once the
+ *  capture is finished, like segments. */
+export function putFrame(id: string, tMs: number, body: Buffer): Promise<{ t_ms: number; duplicate: boolean }> {
+  return withCaptureLock(id, () => putFrameLocked(id, tMs, body));
+}
+
+async function putFrameLocked(id: string, tMs: number, body: Buffer): Promise<{ t_ms: number; duplicate: boolean }> {
+  const m = await readManifest(id);
+  assertLiveCall(m, 'frames');
+  if (m.status !== 'recording' && m.status !== 'transcribing' && m.status !== 'pending') {
+    throw new CaptureError(409, `capture ${id} is ${m.status}; frames are frozen`);
+  }
+  if (!Number.isFinite(tMs) || tMs < 0) throw new CaptureError(400, `invalid t_ms: ${tMs}`);
+  if (body.length < 4 || body[0] !== 0xff || body[1] !== 0xd8) throw new CaptureError(400, 'a frame must be a JPEG');
+  const dir = framesDir(id);
+  await fs.mkdir(dir, { recursive: true });
+  let t = Math.floor(tMs);
+  for (;;) {
+    const file = path.join(dir, `${t}.jpg`);
+    let existing: Buffer | null = null;
+    try { existing = await fs.readFile(file); } catch { /* free */ }
+    if (!existing) {
+      await fs.writeFile(file, body);
+      break;
+    }
+    if (existing.equals(body)) return { t_ms: t, duplicate: true };
+    t += 1;
+  }
+  const f = m.frames ?? { count: 0, bytes: 0, first_t_ms: t, last_t_ms: t };
+  f.count += 1;
+  f.bytes += body.length;
+  f.first_t_ms = Math.min(f.first_t_ms, t);
+  f.last_t_ms = Math.max(f.last_t_ms, t);
+  m.frames = f;
+  await saveManifest(m);
+  return { t_ms: t, duplicate: false };
+}
+
+/** The frames of a capture, oldest first: [{t_ms, bytes}]. The
+ *  directory is the truth (the manifest only counts). */
+export async function listFrames(id: string): Promise<{ t_ms: number; bytes: number }[]> {
+  assertValidId(id);
+  let names: string[] = [];
+  try { names = await fs.readdir(framesDir(id)); } catch { return []; }
+  const out: { t_ms: number; bytes: number }[] = [];
+  for (const n of names) {
+    const hit = FRAME_FILE_RE.exec(n);
+    if (!hit) continue;
+    try { out.push({ t_ms: Number(hit[1]), bytes: (await fs.stat(path.join(framesDir(id), n))).size }); } catch { /* raced a purge */ }
+  }
+  return out.sort((a, b) => a.t_ms - b.t_ms);
+}
+
+export function framePath(id: string, tMs: number): string {
+  assertValidId(id);
+  if (!Number.isInteger(tMs) || tMs < 0) throw new CaptureError(400, `invalid t_ms: ${tMs}`);
+  return path.join(framesDir(id), `${tMs}.jpg`);
+}
+
+export interface LiveNote {
+  reconnect?: { t_ms?: number; connection?: number };
+  counters?: Record<string, unknown>;
+  ended?: { t_ms?: number; reason?: string };
+}
+
+/** What the live-call recorder says about the call, merged into the
+ *  manifest's `live` block: a reconnect is appended, counters are
+ *  merged (numbers only), the end is recorded once. Allowed until the
+ *  capture is discarded — the closing notes arrive just before /stop. */
+export function recordLiveNote(id: string, note: LiveNote): Promise<CaptureManifest> {
+  return withCaptureLock(id, async () => {
+    const m = await readManifest(id);
+    assertLiveCall(m, 'live notes');
+    if (m.status === 'discarded') throw new CaptureError(409, `capture ${id} is discarded`);
+    const live = m.live ?? { reconnects: [], counters: {} };
+    if (note.reconnect && typeof note.reconnect === 'object') {
+      if (live.reconnects.length < 500) {
+        live.reconnects.push({
+          t_ms: Math.max(0, Math.floor(Number(note.reconnect.t_ms) || 0)),
+          connection: Math.max(0, Math.floor(Number(note.reconnect.connection) || 0)),
+        });
+      }
+    }
+    if (note.counters && typeof note.counters === 'object') {
+      for (const [k, v] of Object.entries(note.counters)) {
+        if (/^[a-z0-9_]{1,64}$/.test(k) && typeof v === 'number' && Number.isFinite(v)) live.counters[k] = v;
+      }
+    }
+    if (note.ended && typeof note.ended === 'object' && !live.ended) {
+      live.ended = {
+        t_ms: Math.max(0, Math.floor(Number(note.ended.t_ms) || 0)),
+        reason: String(note.ended.reason || '').slice(0, 300),
+      };
+    }
+    m.live = live;
+    await saveManifest(m);
+    return m;
+  });
+}
+
+/** Count of transcript lines a live call has (captureLive.ts keeps the
+ *  lines themselves in lines.jsonl). */
+export function setLiveLineCount(id: string, n: number): Promise<void> {
+  return withCaptureLock(id, async () => {
+    const m = await readManifest(id);
+    if (captureKind(m) !== 'live-call') return;
+    m.live = { ...(m.live ?? { reconnects: [], counters: {} }), lines: n };
+    await saveManifest(m);
+  });
 }
 
 /** Client health ping (incident 2026-08-27).
@@ -1187,7 +1382,7 @@ async function patchCaptureLocked(id: string, patch: {
   }
   await saveManifest(m);
   notifyChanged(m, 'patched', { linkChanged });
-  try { hooks?.onPatched?.(m); } catch { /* hook errors never break patch */ }
+  try { hooksFor(m)?.onPatched?.(m); } catch { /* hook errors never break patch */ }
   return m;
 }
 
@@ -1299,7 +1494,7 @@ export function markCapture(id: string, patch: CaptureMarks): Promise<CaptureMan
  *  start time appended. A topical or user title is shown as is. */
 export function displayTitle(m: Pick<CaptureManifest, 'title' | 'started_at'>): string {
   const t = (m.title || '').trim();
-  if (!/^Meeting \d{4}-\d{2}-\d{2}$/.test(t)) return t || 'Meeting';
+  if (!/^(?:Meeting|Live call) \d{4}-\d{2}-\d{2}$/.test(t)) return t || 'Meeting';
   const d = new Date(m.started_at);
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
@@ -1325,13 +1520,13 @@ async function stopCaptureLocked(id: string, actor?: CaptureActor): Promise<Capt
   // onStopCommitted below, AFTER the state is durably saved —
   // otherwise finalize raced this save (audit 2026-07-09).
   let claimed = false;
-  try { claimed = hooks?.onStopRequested?.(m) === true; } catch { /* hook errors never break stop */ }
+  try { claimed = hooksFor(m)?.onStopRequested?.(m) === true; } catch { /* hook errors never break stop */ }
   m.status = claimed ? 'transcribing' : 'complete';
   await saveManifest(m);
   void audit(m, 'stop', { actor, priorStatus: 'recording', newStatus: m.status });
   notifyChanged(m, 'stopped');
   if (claimed) {
-    try { hooks?.onStopCommitted?.(m); } catch { /* hook errors never break stop */ }
+    try { hooksFor(m)?.onStopCommitted?.(m); } catch { /* hook errors never break stop */ }
   }
   return m;
 }
@@ -1378,6 +1573,9 @@ async function purgeCaptureAudioLocked(id: string): Promise<CaptureManifest> {
   for (const f of await fs.readdir(dir).catch(() => [] as string[])) {
     if (/^audio\./.test(f)) await fs.unlink(path.join(dir, f)).catch(() => { /* best-effort */ });
   }
+  // A live call's camera frames are raw media like its audio: the same
+  // policy keeps or removes them (the transcript stays either way).
+  await fs.rm(framesDir(id), { recursive: true, force: true }).catch(() => { /* best-effort */ });
   m.audio_purged = true;
   await saveManifest(m);
   notifyChanged(m, 'patched');
@@ -1411,7 +1609,7 @@ async function discardCaptureLocked(id: string, actor?: CaptureActor): Promise<C
   m.discarded_at = Date.now();
   if (!m.ended_at) m.ended_at = Date.now();
   await saveManifest(m);
-  try { hooks?.onDiscarded?.(id); } catch { /* hook errors never break discard */ }
+  try { hooksFor(m)?.onDiscarded?.(id); } catch { /* hook errors never break discard */ }
   notifyChanged(m, 'discarded');
   return m;
 }
@@ -1463,7 +1661,7 @@ async function purgeCaptureLocked(id: string, actor?: CaptureActor): Promise<voi
   await audit(m, 'purge', { actor, priorStatus: 'discarded', newStatus: 'purged' });
   await fs.rm(captureDir(m.id), { recursive: true, force: true });
   await rebuildIndex();
-  try { hooks?.onDeleted?.(id); } catch { /* hook errors never break purge */ }
+  try { hooksFor(m)?.onDeleted?.(id); } catch { /* hook errors never break purge */ }
   notifyChanged(m, 'deleted');
 }
 
@@ -1520,7 +1718,7 @@ async function deleteCaptureLocked(id: string, actor?: CaptureActor): Promise<vo
   await audit(m, 'delete', { actor, priorStatus: m.status, newStatus: 'purged' });
   await fs.rm(captureDir(m.id), { recursive: true, force: true });
   await rebuildIndex();
-  try { hooks?.onDeleted?.(id); } catch { /* hook errors never break delete */ }
+  try { hooksFor(m)?.onDeleted?.(id); } catch { /* hook errors never break delete */ }
   notifyChanged(m, 'deleted');
 }
 
@@ -1615,6 +1813,11 @@ export function captureArtifactState(
     path: file,
     format: 'markdown',
     started_at: m.started_at,
+    ...(captureKind(m) === 'live-call' ? {
+      capture_kind: 'live-call' as const,
+      duration_ms: captureDurationMs(m),
+      video: (m.frames?.count ?? 0) > 0,
+    } : {}),
   };
 }
 
@@ -1820,7 +2023,11 @@ export async function handleCaptureCreate(req: IncomingMessage, res: ServerRespo
       // the session as this meeting's own.
       mintedSession = body.minted_session === true;
     }
+    if (body.kind !== undefined && !CAPTURE_KINDS.includes(body.kind)) {
+      throw new CaptureError(400, `kind must be one of ${CAPTURE_KINDS.join(', ')}`);
+    }
     const { manifest, created } = await createOrGetCapture({
+      kind: body.kind === 'live-call' ? 'live-call' : undefined,
       id: typeof body.id === 'string' && body.id ? body.id : undefined,
       title: typeof body.title === 'string' ? body.title : undefined,
       linkedChat,
@@ -2017,6 +2224,58 @@ export async function handleCaptureJournal(
     const body = await readJson(req);
     const n = await recordJournal(id, Array.isArray(body.lines) ? body.lines : []);
     sendJson(res, 200, { ok: true, lines: n });
+  } catch (err) { sendError(res, err); }
+}
+
+/** POST /api/parley/captures/{id}/frames?t_ms=<ms> — one JPEG (live
+ *  calls). 200 {ok, t_ms, duplicate}. */
+export async function handleCaptureFrame(
+  req: IncomingMessage, res: ServerResponse, id: string,
+): Promise<void> {
+  try {
+    const q = new URL(req.url || '', 'http://x').searchParams;
+    const body = await readBody(req, MAX_FRAME_BYTES);
+    const r = await putFrame(id, Number(q.get('t_ms')), body);
+    sendJson(res, 200, { ok: true, ...r });
+  } catch (err) { sendError(res, err); }
+}
+
+/** GET /api/parley/captures/{id}/frames — [{t_ms, bytes}] oldest first. */
+export async function handleCaptureFrameList(
+  _req: IncomingMessage, res: ServerResponse, id: string,
+): Promise<void> {
+  try {
+    const m = await readManifest(id);
+    sendJson(res, 200, { capture_id: id, frames: m.audio_purged ? [] : await listFrames(id) });
+  } catch (err) { sendError(res, err); }
+}
+
+/** GET /api/parley/captures/{id}/frames/{t_ms}.jpg */
+export async function handleCaptureFrameGet(
+  _req: IncomingMessage, res: ServerResponse, id: string, tRaw: string,
+): Promise<void> {
+  try {
+    const m = await readManifest(id);
+    if (m.status === 'discarded') throw new CaptureError(404, 'capture is discarded');
+    const data = await fs.readFile(framePath(id, Number(tRaw))).catch(() => {
+      throw new CaptureError(404, `no frame at ${tRaw}`);
+    });
+    res.writeHead(200, {
+      'content-type': 'image/jpeg', 'content-length': data.length,
+      // A frame at a time never changes (frames are write-once).
+      'cache-control': 'private, max-age=86400, immutable',
+    });
+    res.end(data);
+  } catch (err) { sendError(res, err); }
+}
+
+/** POST /api/parley/captures/{id}/live-notes — {reconnect?|counters?|ended?} */
+export async function handleCaptureLiveNotes(
+  req: IncomingMessage, res: ServerResponse, id: string,
+): Promise<void> {
+  try {
+    const m = await recordLiveNote(id, await readJson(req));
+    sendJson(res, 200, { ok: true, live: m.live });
   } catch (err) { sendError(res, err); }
 }
 

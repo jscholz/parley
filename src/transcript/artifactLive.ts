@@ -6,7 +6,7 @@
  * refetches to draw a card. Callers drop ring replays before they get
  * here: a replayed showing is history, and history comes from the page.
  */
-import { removeArtifactCard, upsertArtifactCard } from './store.ts';
+import { insertLiveRows, removeArtifactCard, upsertArtifactCard } from './store.ts';
 import type { ArtifactRef } from './types.ts';
 
 /** A live meeting transcript's document title ends "(live)"; the card
@@ -27,12 +27,36 @@ export function noteDocShown(chatId: string, env: any): 'updated' | 'inserted' |
     ...(typeof env.source === 'string' && env.source ? { source: env.source } : {}),
     ...(typeof env.capture_id === 'string' && env.capture_id ? { capture_id: env.capture_id } : {}),
     ...(typeof env.live === 'boolean' ? { live: env.live } : {}),
+    ...(env.capture_kind === 'live-call' ? {
+      capture_kind: 'live-call' as const,
+      ...(typeof env.duration_ms === 'number' ? { duration_ms: env.duration_ms } : {}),
+      ...(typeof env.frame_count === 'number' ? { video: env.frame_count > 0 } : {}),
+    } : {}),
   };
   // A meeting's card sits where the recording started; a document's where
   // it was shown.
   const timestampMs = meeting && typeof env.started_at === 'number' ? env.started_at
     : typeof env.displayed_at === 'number' ? env.displayed_at : Date.now();
   return upsertArtifactCard(chatId, { artifactId, timestampMs, artifact }, { insert: env.artifact_new === true });
+}
+
+/** `live_rows`: lines said during a live voice call, appended to the chat
+ *  as Parley's own rows (origin `live`). Returns how many were drawn. */
+export function noteLiveRows(chatId: string, env: any): number {
+  const rows = Array.isArray(env?.rows) ? env.rows : [];
+  const items = rows
+    .filter((r: any) => r && typeof r.parley_id === 'string' && (r.role === 'user' || r.role === 'assistant')
+      && typeof r.content === 'string')
+    .map((r: any) => ({
+      id: Math.round((Number(r.created_at) || Date.now() / 1000) * 1000),
+      role: r.role,
+      kind: 'live',
+      origin: 'live',
+      parley_id: r.parley_id,
+      content: r.content,
+      timestamp: Number(r.created_at) || Date.now() / 1000,
+    }));
+  return chatId && items.length ? insertLiveRows(chatId, items as any) : 0;
 }
 
 /** `capture_changed` with `kind: 'artifact'`: a meeting's card was
@@ -57,6 +81,11 @@ export function noteCaptureArtifact(chatId: string, env: any): void {
     source: 'capture',
     ...(typeof cap.id === 'string' && cap.id ? { capture_id: cap.id } : {}),
     live: status === 'recording' || status === 'transcribing',
+    ...(cap.kind === 'live-call' ? {
+      capture_kind: 'live-call',
+      ...(typeof cap.duration_ms === 'number' ? { duration_ms: cap.duration_ms } : {}),
+      video: (Number(cap.frame_count) || 0) > 0,
+    } : {}),
   } as ArtifactRef;
   const timestampMs = typeof cap.started_at === 'number' && cap.started_at > 0 ? cap.started_at : Date.now();
   upsertArtifactCard(chatId, { artifactId, timestampMs, artifact }, { insert: cause !== 'updated' });

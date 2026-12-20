@@ -171,6 +171,11 @@ def _handle_inbound(peer, raw) -> None:
                 "[dispatch-listener] peer %s barge-vad reply failed: %s",
                 peer.peer_id, e,
             )
+    elif msg_type == "live-frame":
+        # A piece of a camera frame in a live call (live_frames.py).
+        live = peer.extra.get("live_session")
+        if live is not None:
+            live.on_frame_message(payload)
     elif msg_type == "interrupt":
         # Reserved for future barge-in support.
         logger.info("[dispatch-listener] peer %s interrupt (ignored in V1)", peer.peer_id)
