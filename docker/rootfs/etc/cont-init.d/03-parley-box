@@ -38,3 +38,11 @@ grep -q '^VAPID_SUBJECT=' "$HOME_DIR/.env" \
 chown hermes:hermes "$HOME_DIR/.env"
 
 /command/s6-setuidgid hermes /opt/hermes/.venv/bin/python /opt/parley-box/configure.py "$HOME_DIR/config.yaml"
+
+# The plugins enabled above need their Python packages in Hermes' dependency
+# environment before the gateway starts (plugin-deps.py says why). Needs the
+# package index on a fresh volume; on failure the boot goes on as before.
+/command/s6-setuidgid hermes /usr/bin/env -u PYTHONPATH timeout 900 \
+    /opt/hermes/.venv/bin/python /opt/parley-box/plugin-deps.py 2>&1 \
+    || echo "[parley-box] plugin dependencies: not built; the gateway may start without some plugin packages"
+

@@ -17,10 +17,12 @@ FROM ${HERMES_IMAGE}
 USER root
 WORKDIR /opt/parley
 
-# The Parley plugin's extra Python packages (plugin.yaml pip_dependencies).
-# Hermes' own environment in this image is sealed against its lock file and
-# reports "install out of sync" if anything is added to it, so they live in a
-# side directory on PYTHONPATH instead. --no-deps: everything they need beyond
+# The Parley plugin's extra Python packages (plugin.yaml pip_dependencies), for
+# the box's own scripts that run Hermes' interpreter directly. NOT what the
+# gateway uses: the hermes launcher resets PYTHONPATH, and Hermes runs plugin
+# packages from its PM dependency environment, which first boot builds for the
+# enabled plugins (rootfs/opt/parley-box/plugin-deps.py). Never install into
+# Hermes' sealed environment itself. --no-deps: everything they need beyond
 # themselves (cryptography, aiohttp, requests, PyYAML) is already in Hermes'
 # environment, and a second copy here would shadow Hermes' pinned one.
 RUN uv="$(find /opt/hermes/tools -maxdepth 3 -type f -name uv | head -1)" && test -x "$uv" \
