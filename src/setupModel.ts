@@ -37,6 +37,45 @@ export interface SetupOption {
   key_saved?: boolean;
   /** Ready-made values for a form (e.g. a hosted server's address). */
   presets?: SetupPreset[];
+  /** Memory: the server's recommendation for this machine (a GPU it can use → the GPU option). */
+  recommended?: boolean;
+  /** Memory: the dimensions this option stores. */
+  dims?: number;
+}
+
+/** One way the Parley box can embed memories, the bank, and a change in
+ *  progress — the `memory` part of the status document (the box's embedding
+ *  tool declares it: docker/rootfs/opt/parley-box/memory/embeddings.py). */
+export interface MemorySpecView { option: string; label: string; model?: string; dims?: number; base_url?: string }
+export interface MemoryJob {
+  id?: string;
+  phase: 'queued' | 'download' | 'starting' | 'staging' | 'swapping' | 'done' | 'failed' | 'cancelled';
+  mode?: 'switch' | 'keep' | 'reindex';
+  target?: MemorySpecView | null;
+  previous?: MemorySpecView | null;
+  progress?: { done?: number; total?: number; rate?: number; bytes?: number; bytes_total?: number; bytes_rate?: number };
+  eta_s?: number;
+  error?: string | null;
+  message?: string | null;
+  finished_at?: number | null;
+}
+export interface MemoryStatus {
+  available?: boolean;
+  enabled?: boolean;
+  managed_by_env?: boolean;
+  active?: MemorySpecView | null;
+  bank?: { memories?: number | null; dims?: number | null; mismatch?: boolean; error?: string } | null;
+  job?: MemoryJob | null;
+  gpu?: { visible?: boolean; usable?: boolean; name?: string | null; detail?: string } | null;
+  warning?: string;
+  options: SetupOption[];
+}
+export interface MemoryConfirm {
+  kind: 'reindex' | 'adopt';
+  message: string;
+  count?: number;
+  eta_s?: number;
+  actions: Array<{ id: 'keep' | 'rebuild'; label: string; primary?: boolean }>;
 }
 
 export interface SetupPreset {
@@ -87,6 +126,7 @@ export interface SetupStatus {
   options?: SetupOption[];
   speech?: SpeechStatus | null;
   restart_required?: boolean;
+  memory?: MemoryStatus | null;
 }
 
 export interface SetupFlow {
@@ -99,6 +139,8 @@ export interface SetupFlow {
   verification_url?: string;
   user_code?: string;
   expires_at?: number;
+  /** The server needs a decision before it goes on (memory: re-index, or keep vectors). */
+  confirm?: MemoryConfirm;
 }
 
 export function statusNeedsSetup(s: SetupStatus | null | undefined): boolean {
@@ -234,4 +276,98 @@ export function requiredFields(option: SetupOption, preset: SetupPreset | null):
   const out = new Set(option.fields.filter((f) => f.required).map((f) => f.name));
   for (const name of preset?.requires || []) if (option.fields.some((f) => f.name === name)) out.add(name);
   return out;
+}
+
+// ── memory (the Parley box) ──────────────────────────────────────────
+
+const MEMORY_GROUPS: Array<[string, string]> = [
+  ['this-computer', 'On this computer'],
+  ['elsewhere', 'Your own server'],
+  ['cloud', 'A cloud key'],
+];
+
+/** The memory options as picker groups: this computer, your server, a cloud key. */
+export function memoryGroups(memory: MemoryStatus | null | undefined): OptionGroup[] {
+  const opts = Array.isArray(memory?.options) ? memory!.options.filter((o) => o && typeof o.id === 'string' && Array.isArray(o.fields)) : [];
+  const out: OptionGroup[] = [];
+  const known = new Set(MEMORY_GROUPS.map(([id]) => id));
+  for (const [id, title] of MEMORY_GROUPS) {
+    const options = opts.filter((o) => (o.group || 'other') === id);
+    if (options.length) out.push({ id, title, options });
+  }
+  const rest = opts.filter((o) => !known.has(o.group || 'other'));
+  if (rest.length) out.push({ id: 'other', title: 'Other', options: rest });
+  return out;
+}
+
+export function memoryJobActive(job: MemoryJob | null | undefined): boolean {
+  return !!job && ['queued', 'download', 'starting', 'staging', 'swapping'].includes(job.phase);
+}
+
+/** "On this computer (CPU) · BAAI/bge-small-en-v1.5 · 384 dims". '' when unknown. */
+export function memorySpecLine(spec: MemorySpecView | null | undefined): string {
+  if (!spec) return '';
+  return [spec.label, spec.model, spec.dims ? `${spec.dims} dims` : ''].filter(Boolean).join(' · ');
+}
+
+/** "about 3 minutes" — coarse on purpose. */
+export function aboutDuration(seconds: number | undefined | null): string {
+  if (seconds === undefined || seconds === null || !Number.isFinite(seconds)) return '';
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 50) return 'under a minute';
+  if (s < 90) return 'about a minute';
+  if (s < 3600) return `about ${Math.round(s / 60)} minutes`;
+  const h = s / 3600;
+  return h < 10 ? `about ${h.toFixed(1)} hours` : `about ${Math.round(h)} hours`;
+}
+
+function gb(n: number | undefined): string { return `${((n || 0) / 1e9).toFixed(1)} GB`; }
+
+/** One line for a change in progress or just finished; '' when there is none to show. */
+export function memoryJobLine(job: MemoryJob | null | undefined, nowS: number): string {
+  if (!job) return '';
+  const to = job.target?.label || 'the new model';
+  const p = job.progress || {};
+  const left = job.eta_s !== undefined ? aboutDuration(job.eta_s) : '';
+  const tail = left ? `, ${left} left` : '';
+  switch (job.phase) {
+    case 'queued': return `Starting the switch to ${to}…`;
+    case 'download': {
+      const pct = p.bytes_total ? Math.floor((100 * (p.bytes || 0)) / p.bytes_total) : 0;
+      return `Downloading the model for ${to}: ${gb(p.bytes)} of ${gb(p.bytes_total)} (${pct}%)${tail}`;
+    }
+    case 'starting': return `Starting ${to}…`;
+    case 'staging': {
+      const pct = p.total ? Math.floor((100 * (p.done || 0)) / p.total) : 0;
+      return `Re-indexing with ${to}: ${(p.done || 0).toLocaleString('en-US')} of ${(p.total || 0).toLocaleString('en-US')} memories (${pct}%)${tail}. Memory keeps working meanwhile.`;
+    }
+    case 'swapping': return `Switching memory over to ${to} (a short pause)…`;
+    case 'failed':
+      return job.finished_at && nowS - job.finished_at > 86_400 ? '' : `The switch to ${to} failed: ${job.error || 'unknown error'}. Memory still uses ${job.previous?.label || 'its previous model'}.`;
+    case 'done':
+      return job.finished_at && nowS - job.finished_at > 600 ? '' : (job.message || `Memory now uses ${to}.`);
+    case 'cancelled':
+      return job.finished_at && nowS - job.finished_at > 600 ? '' : `Cancelled; memory still uses ${job.previous?.label || 'its previous model'}.`;
+    default: return '';
+  }
+}
+
+/** 0..1 for a progress bar, or null when the phase has no measurable progress. */
+export function memoryJobFraction(job: MemoryJob | null | undefined): number | null {
+  if (!job) return null;
+  const p = job.progress || {};
+  if (job.phase === 'download' && p.bytes_total) return Math.min(1, (p.bytes || 0) / p.bytes_total);
+  if (job.phase === 'staging' && p.total) return Math.min(1, (p.done || 0) / p.total);
+  return null;
+}
+
+/** Settings › Agent › Memory's summary: the model in use, the bank, and any change in progress. */
+export function memorySummary(memory: MemoryStatus | null | undefined, nowS: number): string {
+  if (!memory) return '';
+  const parts = [memorySpecLine(memory.active)];
+  const n = memory.bank?.memories;
+  if (typeof n === 'number') parts.push(`${n.toLocaleString('en-US')} ${n === 1 ? 'memory' : 'memories'}`);
+  const line = parts.filter(Boolean).join(' · ');
+  const job = memoryJobLine(memory.job, nowS);
+  return job ? `${line}. ${job}` : line;
 }

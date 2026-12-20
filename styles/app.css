@@ -5874,6 +5874,33 @@
   flex: none; padding: 2px var(--space-2); border-radius: var(--radius-pill);
   background: var(--surface-subtle-2); color: var(--muted); font-size: 12px; white-space: nowrap;
 }
+/* Memory (the Parley box): the server's recommendation for this machine. */
+.setup-option-rec {
+  display: inline-block; vertical-align: 1px; margin-left: 2px; padding: 0 6px; border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent); color: var(--primary);
+  font-size: 11px; font-weight: 600; line-height: 16px;
+}
+.setup-memory-head { display: flex; flex-direction: column; gap: var(--space-2); }
+.setup-current-stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.setup-memory-job {
+  display: flex; flex-direction: column; gap: 6px; padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md); background: var(--surface-subtle-2, var(--surface-2)); font-size: 14px;
+}
+.setup-memory-job[hidden] { display: none; }
+.setup-memory-job.is-error { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
+.setup-memory-bar, .memory-row-bar { width: 100%; height: 4px; appearance: none; border: 0; border-radius: 2px; background: var(--border); overflow: hidden; }
+.setup-memory-bar::-webkit-progress-bar, .memory-row-bar::-webkit-progress-bar { background: var(--border); }
+.setup-memory-bar::-webkit-progress-value, .memory-row-bar::-webkit-progress-value { background: var(--primary); }
+.setup-memory-bar::-moz-progress-bar, .memory-row-bar::-moz-progress-bar { background: var(--primary); }
+.memory-row-bar { display: block; max-width: 280px; margin-top: 6px; }
+.memory-row-warning { display: block; color: var(--danger); }
+/* A decision the server asks for (re-index, or keep the vectors), in place. */
+.setup-confirm {
+  display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface);
+}
+.setup-confirm-text { margin: 0; font-size: 14px; }
+.setup-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 
 .setup-back {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 2px;

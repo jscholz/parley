@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { collectValues, countdown, flowSettled, groupOptions, isIos, notificationState, requiredFields, slotSummary, speechConnected, speechGroups, speechSummary, statusNeedsSetup } from './setupModel.ts';
-import type { NotificationEnv, SetupOption, SpeechStatus } from './setupModel.ts';
+import { aboutDuration, collectValues, countdown, flowSettled, groupOptions, isIos, memoryGroups, memoryJobActive, memoryJobFraction, memoryJobLine, memorySpecLine, memorySummary, notificationState, requiredFields, slotSummary, speechConnected, speechGroups, speechSummary, statusNeedsSetup } from './setupModel.ts';
+import type { MemoryJob, MemoryStatus, NotificationEnv, SetupOption, SpeechStatus } from './setupModel.ts';
 
 const opt = (id: string, group: string, extra: Partial<SetupOption> = {}): SetupOption =>
   ({ id, group, label: id, kind: 'api-key', fields: [], ...extra });
@@ -128,4 +128,57 @@ test('a preset can make an optional field required', () => {
   assert.deepEqual([...requiredFields(o, preset)], ['url', 'api_key']);
   assert.equal(collectValues(o, { url: 'wss://x/y' }, requiredFields(o, preset)).missing?.name, 'api_key');
   assert.equal(collectValues(o, { url: 'wss://x/y' }, requiredFields(o, null)).missing, null);
+});
+
+// ── memory (the Parley box) ──────────────────────────────────────────
+
+const memOpt = (id: string, group: string): SetupOption => ({ id, group, label: id, kind: 'endpoint', fields: [] });
+const MEM: MemoryStatus = {
+  available: true, enabled: true,
+  active: { option: 'cpu', label: 'On this computer (CPU)', model: 'BAAI/bge-small-en-v1.5', dims: 384 },
+  bank: { memories: 1234, dims: 384, mismatch: false },
+  options: [memOpt('openai', 'cloud'), memOpt('cpu', 'this-computer'), memOpt('server', 'elsewhere'), memOpt('gpu', 'this-computer'), memOpt('x', 'future')],
+};
+
+test('memoryGroups: this computer, your server, a cloud key — then anything new', () => {
+  const g = memoryGroups(MEM);
+  assert.deepEqual(g.map((x) => x.id), ['this-computer', 'elsewhere', 'cloud', 'other']);
+  assert.deepEqual(g[0].options.map((o) => o.id), ['cpu', 'gpu']);
+  assert.equal(g[1].title, 'Your own server');
+  assert.deepEqual(memoryGroups(null), []);
+  assert.deepEqual(memoryGroups({ options: [] }), []);
+});
+
+test('memorySpecLine / memorySummary: model, size, bank', () => {
+  assert.equal(memorySpecLine(MEM.active), 'On this computer (CPU) · BAAI/bge-small-en-v1.5 · 384 dims');
+  assert.equal(memorySummary(MEM, 0), 'On this computer (CPU) · BAAI/bge-small-en-v1.5 · 384 dims · 1,234 memories');
+  assert.equal(memorySummary({ ...MEM, bank: { memories: 1 } }, 0).endsWith('· 1 memory'), true);
+  assert.equal(memorySummary(null, 0), '');
+});
+
+test('memoryJobLine: each phase says what is happening, with progress and time left', () => {
+  const target = { option: 'gpu', label: 'On this computer (GPU)' };
+  const j = (over: Partial<MemoryJob>): MemoryJob => ({ phase: 'queued', target, previous: MEM.active, ...over });
+  assert.equal(memoryJobLine(j({ phase: 'download', progress: { bytes: 1.2e9, bytes_total: 3.3e9 }, eta_s: 240 }), 0),
+    'Downloading the model for On this computer (GPU): 1.2 GB of 3.3 GB (36%), about 4 minutes left');
+  assert.equal(memoryJobLine(j({ phase: 'staging', progress: { done: 500, total: 2000 }, eta_s: 30 }), 0),
+    'Re-indexing with On this computer (GPU): 500 of 2,000 memories (25%), under a minute left. Memory keeps working meanwhile.');
+  assert.match(memoryJobLine(j({ phase: 'failed', error: 'checksum', finished_at: 100 }), 200), /failed: checksum\. Memory still uses On this computer \(CPU\)/);
+  assert.equal(memoryJobLine(j({ phase: 'failed', error: 'x', finished_at: 100 }), 100 + 86_401), '', 'an old failure is no longer news');
+  assert.equal(memoryJobLine(j({ phase: 'done', message: 'Memory now uses X.', finished_at: 100 }), 200), 'Memory now uses X.');
+  assert.equal(memoryJobLine(j({ phase: 'done', finished_at: 100 }), 100 + 601), '');
+  assert.equal(memoryJobLine(null, 0), '');
+  assert.equal(memoryJobActive(j({ phase: 'swapping' })), true);
+  assert.equal(memoryJobActive(j({ phase: 'done' })), false);
+  assert.equal(memoryJobFraction(j({ phase: 'staging', progress: { done: 1, total: 4 } })), 0.25);
+  assert.equal(memoryJobFraction(j({ phase: 'swapping' })), null);
+  assert.match(memorySummary({ ...MEM, job: j({ phase: 'staging', progress: { done: 1, total: 2 } }) }, 0), /1,234 memories\. Re-indexing with/);
+});
+
+test('aboutDuration is coarse', () => {
+  assert.equal(aboutDuration(10), 'under a minute');
+  assert.equal(aboutDuration(70), 'about a minute');
+  assert.equal(aboutDuration(1200), 'about 20 minutes');
+  assert.equal(aboutDuration(5 * 3600), 'about 5.0 hours');
+  assert.equal(aboutDuration(undefined), '');
 });

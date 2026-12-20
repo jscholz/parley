@@ -1,5 +1,6 @@
 /**
- * Setup wizard — "connect a model", then voice, then notifications.
+ * Setup wizard — "connect a model", then voice, then (on the Parley box)
+ * memory, then notifications.
  *
  * Renders from ONE document, GET /api/parley/setup/status: the agent's chat
  * slot and its connection options (docs/ABSTRACT_AGENT_PROTOCOL.md "Optional
@@ -10,6 +11,12 @@
  * working chat model, or the in-tree stub still on its echo model). A working
  * install never sees it; Settings › Agent › "Model connection" opens the same
  * component to change or repair a connection.
+ *
+ * Memory (the Parley box only, when the status document has a `memory` part):
+ * how long-term memory embeds text. The box's embedding tool declares the
+ * options, as the audio bridge declares the voice ones; a change of model runs
+ * on the box as a job (download, re-index, swap), so the step shows its
+ * progress and Settings › Agent › Memory carries on showing it.
  *
  * Slots are data (SLOTS below): each names where its state and options live
  * in the document and how to connect. Adding one (live voice is planned) is
@@ -34,10 +41,11 @@ import { hasNativePush } from './notifications/nativeModel.ts';
 import { getPermission } from './notifications/permission.ts';
 import { getActiveSubscription, isPushSupported, subscribe as pushSubscribe } from './notifications/subscription.ts';
 import {
-  collectValues, countdown, flowSettled, groupOptions, isIos, notificationState, requiredFields, slotSummary,
+  collectValues, countdown, flowSettled, groupOptions, isIos, memoryGroups, memoryJobActive, memoryJobFraction, memoryJobLine,
+  memorySpecLine, memorySummary, notificationState, requiredFields, slotSummary,
   speechConnected, speechGroups, speechSummary, statusNeedsSetup,
 } from './setupModel.ts';
-import type { NotificationState, OptionGroup, SetupFlow, SetupOption, SetupPreset, SetupStatus, SlotState } from './setupModel.ts';
+import type { MemoryConfirm, MemoryStatus, NotificationState, OptionGroup, SetupFlow, SetupOption, SetupPreset, SetupStatus, SlotState } from './setupModel.ts';
 import * as backups from './backupSettings.ts';
 
 const POLL_MS = 1500;
@@ -45,8 +53,10 @@ const MAX_WAIT_MS = 20 * 60_000;
 
 // ── slots ────────────────────────────────────────────────────────────
 
+type SlotId = 'chat' | 'speech' | 'memory';
+
 interface SlotDef {
-  id: 'chat' | 'speech';
+  id: SlotId;
   title: string;
   lead: string;
   /** Title and lead when opened alone from Settings. */
@@ -64,8 +74,13 @@ interface SlotDef {
   /** True when the slot has something connected. */
   connected: (s: SetupStatus) => boolean;
   /** Start connecting; resolves with a Flow (possibly already settled).
-   *  `group` is the card's group — for speech, the slot being filled. */
-  connect: (option: SetupOption, values: Record<string, string>, model: string, group: OptionGroup | null) => Promise<SetupFlow>;
+   *  `group` is the card's group — for speech, the slot being filled.
+   *  `decision` answers a Flow's `confirm` (memory: keep or rebuild). */
+  connect: (option: SetupOption, values: Record<string, string>, model: string, group: OptionGroup | null, decision?: string) => Promise<SetupFlow>;
+  /** What a card says when the option runs now / is being switched to. */
+  stateLabels?: { current: string; pending: string };
+  /** The one-tap button on a card whose key is already saved. */
+  savedKeyLabel?: string;
 }
 
 const SLOTS: SlotDef[] = [
@@ -102,11 +117,27 @@ const SLOTS: SlotDef[] = [
       return { flow_id: null, status: 'done', message };
     },
   },
+  {
+    id: 'memory', title: 'Memory', optional: true, primary: 'Use this', stays: true,
+    lead: 'How long-term memory turns what it saves, and what you ask, into searchable vectors. The default works on any computer. You can change this later in Settings.',
+    manageTitle: 'Memory',
+    manageLead: 'How long-term memory embeds what it saves and what you ask. Changing it re-indexes the memories you already have.',
+    stateLabels: { current: 'In use', pending: 'Switching' },
+    savedKeyLabel: 'Use the saved key',
+    state: () => null,
+    groups: (s) => memoryGroups(s.memory),
+    connected: (s) => !!s.memory?.active,
+    connect: async (option, values, model, _group, decision) => {
+      const r = await post('/memory', { option_id: option.id, values, ...(model ? { model } : {}), ...(decision ? { reindex: decision } : {}) });
+      if (r.needs_confirm) return { flow_id: null, status: 'waiting', confirm: r.needs_confirm as MemoryConfirm };
+      return { flow_id: null, status: 'done', message: String(r.message || 'Saved.') };
+    },
+  },
 ];
 
 const RESTART_NOTE = 'Saved. The audio service has to restart before the new choice is used.';
 
-type StepId = 'chat' | 'speech' | 'notifications' | 'backup' | 'done';
+type StepId = SlotId | 'notifications' | 'backup' | 'done';
 type Mode = 'first-run' | 'manage';
 
 // ── state ────────────────────────────────────────────────────────────
@@ -121,6 +152,8 @@ let gateNote = '';
 let banner = '';
 let liveCancel: (() => void) | null = null;
 let ticker: number | null = null;
+/** Polls the memory status while a change of model runs and its step is on screen. */
+let memoryTimer: number | null = null;
 let notificationsOn = false;
 /** The box's backups (src/backupSettings.ts): their recovery key is shown once, here,
  *  until the person confirms they saved it. null = no backups on this server. */
@@ -164,8 +197,8 @@ export async function init(): Promise<void> {
   }
 }
 
-/** Settings › Agent › "Model connection" / "Voice services": the one step, alone. */
-export async function openFromSettings(which: 'chat' | 'speech' = 'chat'): Promise<void> {
+/** Settings › Agent › "Model connection" / "Voice services" / "Memory": the one step, alone. */
+export async function openFromSettings(which: SlotId = 'chat'): Promise<void> {
   const fresh = await fetchStatus(which === 'chat');
   if (fresh) status = fresh;
   if (!status) return;
@@ -254,16 +287,18 @@ function stopLive(): void {
   liveCancel?.();
   liveCancel = null;
   if (ticker !== null) { clearInterval(ticker); ticker = null; }
+  if (memoryTimer !== null) { clearTimeout(memoryTimer); memoryTimer = null; }
 }
 
 // ── shell ────────────────────────────────────────────────────────────
 
-function show(m: Mode, manageStep: 'chat' | 'speech' = 'chat'): void {
+function show(m: Mode, manageStep: SlotId = 'chat'): void {
   mode = m;
   banner = '';
-  if (m === 'manage') { steps = manageStep === 'chat' ? ['chat', 'done'] : ['speech']; step = manageStep; }
+  if (m === 'manage') { steps = manageStep === 'chat' ? ['chat', 'done'] : [manageStep]; step = manageStep; }
   else {
-    steps = ['chat', 'speech', 'notifications', ...(backupInfo && !backupInfo.keySaved ? ['backup' as StepId] : []), 'done'];
+    steps = ['chat', 'speech', ...(memoryGroups(status?.memory).length ? ['memory' as StepId] : []), 'notifications',
+      ...(backupInfo && !backupInfo.keySaved ? ['backup' as StepId] : []), 'done'];
     // Re-opened after the model was connected (hidden mid-way): carry on.
     step = needsSetup() ? 'chat' : (step === 'chat' ? 'speech' : step);
   }
@@ -386,6 +421,7 @@ function renderSlot(c: HTMLElement, slot: SlotDef): void {
     n.dataset.role = 'restart-note';
     c.appendChild(n);
   }
+  if (slot.id === 'memory') { c.appendChild(memoryHead()); watchMemoryJob(c); }
   const list = el('div', 'setup-groups');
   for (const group of groups) {
     const sec = el('section', 'setup-group');
@@ -409,7 +445,13 @@ function renderSlot(c: HTMLElement, slot: SlotDef): void {
  *  (the server's own sentences), and any note it carries. */
 function optionText(o: SetupOption, withNote: boolean): HTMLElement {
   const text = el('span', 'setup-option-text');
-  text.appendChild(el('span', 'setup-option-label', o.label));
+  const label = el('span', 'setup-option-label', o.label);
+  if (o.recommended) {
+    const rec = el('span', 'setup-option-rec', 'Recommended');
+    rec.dataset.role = 'recommended';
+    label.append(' ', rec);
+  }
+  text.appendChild(label);
   if (o.description) text.appendChild(el('span', 'setup-option-desc', o.description));
   for (const line of o.caveats || []) {
     const cv = el('span', 'setup-option-desc setup-option-note', line);
@@ -441,18 +483,26 @@ function optionRow(c: HTMLElement, slot: SlotDef, group: OptionGroup, o: SetupOp
     const text = optionText(o, true);
     const saved = el('span', 'setup-option-desc setup-option-saved', 'Key saved');
     text.appendChild(saved);
-    const use = button('setup-btn setup-option-use', 'Use for this too', async () => {
+    const go = async (decision?: string): Promise<void> => {
       use.disabled = true;
       gateNote = ''; banner = '';
       let flow: SetupFlow;
-      try { flow = await slot.connect(o, {}, '', group); }
+      try { flow = await slot.connect(o, {}, '', group, decision); }
       catch (e: any) { flow = { flow_id: null, status: 'error', error: e?.message || 'Could not save.' }; }
       if (!overlay || overlay.hidden || !row.isConnected) return;
+      if (flow.confirm) {
+        row.parentElement?.parentElement?.querySelector(`[data-confirm-for="${o.id}"]`)?.remove();
+        const box = confirmBox(flow.confirm, (d) => { box.remove(); void go(d); }, () => { box.remove(); use.disabled = false; });
+        box.dataset.confirmFor = o.id;
+        row.parentElement?.after(box);
+        return;
+      }
       if (flow.status === 'done') { await connected(slot, flow.message || 'Saved.'); return; }
       use.disabled = false;
       saved.textContent = flow.error || 'Could not save.';
       saved.classList.add('is-error');
-    });
+    };
+    const use = button('setup-btn setup-option-use', slot.savedKeyLabel || 'Use for this too', () => { void go(); });
     use.dataset.role = 'use-saved';
     row.append(text, use);
     return row;
@@ -467,8 +517,8 @@ function optionRow(c: HTMLElement, slot: SlotDef, group: OptionGroup, o: SetupOp
   if (o.state) {
     row.dataset.connected = o.state === 'current' ? '1' : 'pending';
     const on = el('span', 'setup-option-on');
-    if (o.state === 'current') on.append(glyph('done', 16), el('span', '', 'Connected'));
-    else on.append(el('span', '', 'Saved'));
+    if (o.state === 'current') on.append(glyph('done', 16), el('span', '', slot.stateLabels?.current || 'Connected'));
+    else on.append(el('span', '', slot.stateLabels?.pending || 'Saved'));
     row.appendChild(on);
   }
   row.appendChild(glyph('chevronRight', 18));
@@ -512,7 +562,7 @@ function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBac
   c.dataset.view = 'form';
   if (canGoBack) c.appendChild(backButton(c, slot));
   // A speech form says which slot it fills: the same service can sit under two.
-  const title = canGoBack ? (slot.stays && group ? `${option.label} for ${group.title.toLowerCase()}` : option.label) : slot.title;
+  const title = canGoBack ? (slot.id === 'speech' && group ? `${option.label} for ${group.title.toLowerCase()}` : option.label) : slot.title;
   c.appendChild(header(title, canGoBack ? (option.description || '') : slot.lead));
   if (banner) c.appendChild(noteBox(banner, 'ok'));
   for (const line of [...(option.caveats || []), ...(option.note ? [option.note] : [])]) {
@@ -520,7 +570,11 @@ function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBac
     p.dataset.role = 'form-note';
     c.appendChild(p);
   }
-  if (replacing) {
+  if (replacing && slot.id === 'memory') {
+    c.appendChild(el('p', 'setup-hint', option.state === 'pending' ? 'Memory is switching to this now.'
+      : option.fields.length ? 'Memory uses this now. Saving here replaces its settings; the same model and size keep your memories as they are.'
+      : 'Memory uses this now.'));
+  } else if (replacing) {
     c.appendChild(el('p', 'setup-hint', option.kind === 'endpoint'
       ? 'A server is already saved. Saving here replaces all of its settings.'
       : 'A key is already saved. Enter a new one to replace it.'));
@@ -654,12 +708,17 @@ function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBac
       inputs.get(missing.name)?.focus();
       return;
     }
+    await attempt(values);
+  });
+
+  const attempt = async (values: Record<string, string>, decision?: string): Promise<void> => {
     busy = true;
     submit.disabled = true;
-    setStatus(out, 'busy', 'Connecting…');
+    form.querySelector('[data-role="memory-confirm"]')?.remove();
+    setStatus(out, 'busy', slot.id === 'memory' ? 'Checking…' : 'Connecting…');
     let flow: SetupFlow;
     try {
-      flow = await slot.connect(option, values, modelSelect?.value || '', group);
+      flow = await slot.connect(option, values, modelSelect?.value || '', group, decision);
       if (flow.message && !flowSettled(flow)) setStatus(out, 'busy', flow.message);
       if (flow.flow_id && !flowSettled(flow)) {
         flow = await pollFlow(flow, (f) => { if (!flowSettled(f)) setStatus(out, 'busy', f.message || 'Connecting…'); });
@@ -670,11 +729,21 @@ function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBac
     busy = false;
     submit.disabled = false;
     if (!overlay || overlay.hidden || !form.isConnected) return;
+    if (flow.confirm) {
+      // The server needs a decision first (memory: re-index the bank, or keep its vectors).
+      setStatus(out, 'idle', '');
+      submit.disabled = true;
+      out.after(confirmBox(flow.confirm, (d) => { void attempt(values, d); }, () => {
+        form.querySelector('[data-role="memory-confirm"]')?.remove();
+        submit.disabled = false;
+      }));
+      return;
+    }
     if (flow.status === 'done') { await connected(slot, flow.message || 'Connected.'); return; }
     if (flow.status === 'cancelled') { setStatus(out, 'idle', ''); return; }
     // The provider's own words, verbatim; the form stays for another try.
     setStatus(out, 'error', flow.error || 'Could not connect.');
-  });
+  };
 
   const back = canGoBack ? null : skipButton(slot);
   form.appendChild(footer(back, findModels, submit));
@@ -801,6 +870,116 @@ function renderDevice(c: HTMLElement, slot: SlotDef, option: SetupOption): void 
   })();
 }
 
+// ── memory: what is in use, what extracts facts, a change in progress ──
+
+const nowS = (): number => Math.floor(Date.now() / 1000);
+
+async function fetchMemory(): Promise<MemoryStatus | null> {
+  try {
+    const r = await fetch(apiUrl('/api/parley/memory/embeddings'));
+    if (!r.ok) return null;
+    const doc = await r.json();
+    return doc && typeof doc === 'object' && Array.isArray(doc.options) ? doc : null;
+  } catch { return null; }
+}
+
+/** A decision the server asks for before it goes on, rendered in place (not a
+ *  modal: the wizard is one already). One button per action the server names. */
+function confirmBox(confirm: MemoryConfirm, onPick: (decision: string) => void, onCancel: () => void): HTMLElement {
+  const box = el('div', 'setup-confirm');
+  box.dataset.role = 'memory-confirm';
+  box.dataset.kind = confirm.kind;
+  box.setAttribute('role', 'alert');
+  box.appendChild(el('p', 'setup-confirm-text', confirm.message));
+  const row = el('div', 'setup-confirm-actions');
+  const cancel = button('setup-btn setup-btn-quiet', 'Cancel', onCancel);
+  cancel.dataset.role = 'confirm-cancel';
+  row.appendChild(cancel);
+  for (const a of confirm.actions || []) {
+    const b = button(`setup-btn${a.primary ? ' setup-btn-primary' : ''}`, a.label, () => {
+      row.querySelectorAll('button').forEach((x) => { (x as HTMLButtonElement).disabled = true; });
+      onPick(a.id);
+    });
+    b.dataset.decision = a.id;
+    row.appendChild(b);
+  }
+  box.appendChild(row);
+  return box;
+}
+
+/** The lines above the Memory step's options: the model in use and the bank,
+ *  which model extracts facts (the chat model — read-only here), and a change
+ *  in progress with its progress bar. */
+function memoryHead(): HTMLElement {
+  const mem = status?.memory;
+  const wrap = el('div', 'setup-memory-head');
+  const now = el('div', 'setup-current');
+  now.dataset.role = 'memory-now';
+  now.appendChild(el('span', 'setup-current-label', 'Embeds'));
+  const n = mem?.bank?.memories;
+  const bank = typeof n === 'number' ? ` · ${n.toLocaleString('en-US')} ${n === 1 ? 'memory' : 'memories'}` : '';
+  now.appendChild(el('span', 'setup-current-value', (memorySpecLine(mem?.active) || 'On this computer (CPU)') + bank));
+  wrap.appendChild(now);
+
+  const ex = el('div', 'setup-current');
+  ex.dataset.role = 'memory-extraction';
+  ex.appendChild(el('span', 'setup-current-label', 'Extracts facts'));
+  const right = el('span', 'setup-current-stack');
+  const chat = slotSummary(status?.chat);
+  right.appendChild(el('span', 'setup-current-value', chat ? `Your chat model: ${chat}` : 'Your chat model (none connected yet)'));
+  right.appendChild(el('span', 'setup-hint', 'It follows the model step: change the model there, and memory follows.'));
+  ex.appendChild(right);
+  wrap.appendChild(ex);
+
+  if (mem?.managed_by_env) wrap.appendChild(noteBox('This box sets its embedding model in box.env, so it cannot be chosen here.', 'info'));
+  if (mem?.warning) wrap.appendChild(noteBox(mem.warning, 'error'));
+  if (mem?.bank?.mismatch && !memoryJobActive(mem.job)) {
+    const w = noteBox(`Your memories were made by a different model (${mem.bank.dims}-dimension vectors), so recall cannot use them with ${mem.active?.label || 'this one'}. Choose the model that made them, or one to re-index them with.`, 'error');
+    w.dataset.role = 'memory-mismatch';
+    wrap.appendChild(w);
+  }
+  wrap.appendChild(memoryJobBox(mem));
+  return wrap;
+}
+
+function memoryJobBox(mem: MemoryStatus | null | undefined): HTMLElement {
+  const box = el('div', 'setup-memory-job');
+  box.dataset.role = 'memory-job';
+  const line = memoryJobLine(mem?.job, nowS());
+  box.hidden = !line;
+  box.dataset.phase = mem?.job?.phase || '';
+  if (!line) return box;
+  box.appendChild(el('span', 'setup-memory-job-text', line));
+  const frac = memoryJobFraction(mem?.job);
+  if (frac !== null) {
+    const bar = el('progress', 'setup-memory-bar') as HTMLProgressElement;
+    bar.max = 1;
+    bar.value = frac;
+    box.appendChild(bar);
+  }
+  if (mem?.job?.phase === 'failed') box.classList.add('is-error');
+  return box;
+}
+
+/** While a change runs: refresh its line in place every 2 s; when its phase
+ *  changes (it finished, or the cards' states move) re-render the step. */
+function watchMemoryJob(c: HTMLElement): void {
+  if (!memoryJobActive(status?.memory?.job)) return;
+  const tick = async (): Promise<void> => {
+    memoryTimer = null;
+    const mem = await fetchMemory();
+    if (!overlay || overlay.hidden || step !== 'memory' || !c.isConnected || c.dataset.view !== 'options') return;
+    if (mem && status) {
+      const before = status.memory?.job?.phase;
+      status.memory = mem;
+      if (mem.job?.phase !== before || !memoryJobActive(mem.job)) { render(); return; }
+      c.querySelector('[data-role="memory-job"]')?.replaceWith(memoryJobBox(mem));
+    }
+    memoryTimer = window.setTimeout(() => { void tick(); }, 2000);
+  };
+  memoryTimer = window.setTimeout(() => { void tick(); }, 2000);
+}
+
 // ── notifications ────────────────────────────────────────────────────
 
 async function currentNotificationState(): Promise<NotificationState> {
@@ -917,6 +1096,7 @@ function renderDone(c: HTMLElement): void {
   if (!manage) {
     const voice = speechSummary(status?.speech);
     line('Voice', voice || 'Not set up', !!voice);
+    if (memoryGroups(status?.memory).length) line('Memory', memorySpecLine(status?.memory?.active) || 'On this computer', true);
     line('Notifications', notificationsOn ? 'On' : 'Off', notificationsOn);
     if (backupInfo) line('Backups', backupInfo.keySaved ? 'Every night · recovery key saved' : 'Every night · save your recovery key in Settings › Storage', backupInfo.keySaved);
   }
@@ -933,7 +1113,7 @@ function renderDone(c: HTMLElement): void {
 
 // ── Settings › Agent: "Model connection" and "Voice services" ────────
 
-function settingsRow(key: 'chat' | 'speech', label: string, summary: string, state: 'ready' | 'missing' | 'error', action: string): HTMLElement {
+function settingsRow(key: SlotId, label: string, summary: string, state: 'ready' | 'missing' | 'error', action: string): HTMLElement {
   const row = el('div', 'row');
   row.dataset.setupRow = key;
   row.dataset.status = state;
@@ -970,9 +1150,61 @@ export async function mountSettingsRow(host: HTMLElement): Promise<void> {
     const voice = speechSummary(status.speech);
     rows.push(settingsRow('speech', 'Voice services', voice || 'Not set up', voice ? 'ready' : 'missing', voice ? 'Change' : 'Set up'));
   }
+  if (memoryGroups(status.memory).length) rows.push(memorySettingsRow(status.memory!));
   const after = host.querySelector('.group-label');
   let anchor: ChildNode | null = after ? after.nextSibling : host.firstChild;
   for (const row of rows) { host.insertBefore(row, anchor); anchor = row.nextSibling; }
+}
+
+let memoryRowTimer: number | null = null;
+
+/** Settings › Agent › Memory: the model in use, the bank's size, a change in
+ *  progress (with its bar), and ONE control — Change, or Cancel while a change
+ *  can still be cancelled. Refreshes itself while a change runs. */
+function memorySettingsRow(mem: MemoryStatus): HTMLElement {
+  const running = memoryJobActive(mem.job);
+  const failed = mem.job?.phase === 'failed' && !!memoryJobLine(mem.job, nowS());
+  const bad = !!mem.warning || (!!mem.bank?.mismatch && !running);
+  const cancellable = running && mem.job?.phase !== 'swapping';
+  const row = settingsRow('memory', 'Memory', memorySummary(mem, nowS()) || 'On this computer', bad || failed ? 'error' : 'ready', 'Change');
+  row.dataset.phase = mem.job?.phase || '';
+  const text = row.querySelector('.row-text')!;
+  if (mem.warning) text.appendChild(el('span', 'hint memory-row-warning', mem.warning));
+  const frac = memoryJobFraction(mem.job);
+  if (running && frac !== null) {
+    const bar = el('progress', 'memory-row-bar') as HTMLProgressElement;
+    bar.max = 1; bar.value = frac;
+    bar.dataset.role = 'memory-progress';
+    text.appendChild(bar);
+  }
+  const btn = row.querySelector('[data-role="setup-change"]') as HTMLButtonElement;
+  if (running) {
+    btn.textContent = cancellable ? 'Cancel' : 'Switching…';
+    btn.disabled = !cancellable;
+    btn.dataset.role = 'memory-cancel';
+    const fresh = btn.cloneNode(true) as HTMLButtonElement;   // drop the Change handler
+    fresh.addEventListener('click', async () => {
+      fresh.disabled = true;
+      try { await fetch(apiUrl('/api/parley/memory/embeddings/cancel'), { method: 'POST' }); } catch { /* the next refresh says */ }
+      refreshMemoryRow(row);
+    });
+    btn.replaceWith(fresh);
+  }
+  if (running) scheduleMemoryRow(row);
+  return row;
+}
+
+function scheduleMemoryRow(row: HTMLElement): void {
+  if (memoryRowTimer !== null) clearTimeout(memoryRowTimer);
+  memoryRowTimer = window.setTimeout(() => { memoryRowTimer = null; refreshMemoryRow(row); }, 3000);
+}
+
+function refreshMemoryRow(row: HTMLElement): void {
+  void fetchMemory().then((mem) => {
+    if (!row.isConnected || !mem) return;
+    if (status) status.memory = mem;
+    row.replaceWith(memorySettingsRow(mem));
+  });
 }
 
 let settingsHooked = false;
