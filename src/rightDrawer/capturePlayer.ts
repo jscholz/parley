@@ -174,6 +174,37 @@ function evictIdleEngines(keep: string): void {
   }
 }
 
+/** Move a capture's playhead to `seconds`, whether or not its audio has
+ *  loaded. With nothing loaded (preload none, never played) the element
+ *  takes the value as its start position, and on metadata the seek is set
+ *  again for engines that ignore it — so pressing Play afterwards starts
+ *  there, not at 0:00 (live #8). Never starts playback itself. */
+export function seekEngine(captureId: string, seconds: number): void {
+  const audio = acquireEngine(captureId).audio;
+  const target = Math.max(0, seconds);
+  if (audio.readyState < 1) {
+    pendingSeek.set(audio, target);
+    if (!seekListeners.has(audio)) {
+      seekListeners.add(audio);
+      audio.addEventListener('loadedmetadata', () => {
+        seekListeners.delete(audio);
+        const t = pendingSeek.get(audio);
+        pendingSeek.delete(audio);
+        if (t != null) { try { audio.currentTime = t; } catch { /* still not seekable */ } }
+      }, { once: true });
+    }
+  } else {
+    pendingSeek.delete(audio);
+  }
+  try { audio.currentTime = target; } catch { /* not seekable yet: the metadata hook lands it */ }
+}
+const pendingSeek = new WeakMap<HTMLAudioElement, number>();
+const seekListeners = new WeakSet<HTMLAudioElement>();
+
+/** Called with a capture's id when its audio (and frames) are deleted. */
+const purgeListeners: Array<(captureId: string) => void> = [];
+export function onAudioPurged(cb: (captureId: string) => void): void { purgeListeners.push(cb); }
+
 /** Test/diagnostic seam. */
 export function engineFor(captureId: string): HTMLAudioElement | null {
   return engines.get(captureId)?.audio ?? null;
@@ -210,6 +241,7 @@ export async function purgeCaptureAudio(captureId: string): Promise<boolean> {
     if (!res.ok) return false;
     purgedAudio.add(captureId);
     dropEngine(captureId);
+    for (const cb of purgeListeners) { try { cb(captureId); } catch { /* listener's problem */ } }
     return true;
   } catch {
     return false;
