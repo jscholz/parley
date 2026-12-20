@@ -35,6 +35,12 @@ REVIEW = [
     "💾 Self-improvement review: Skill 'notion' patched · Skill 'notion' patched (references/meeting-transcript-subdocs.md)",
     "💾 Skill 'redacted' patched.",
 ]
+HOUSEKEEPING = [
+    # The box's first real call (2026-12-20), verbatim.
+    "ℹ Codex gpt-6-astra caps context at 272K, so auto-compaction was raised to 85% (from 50%) to use more of the window before summarizing.\n"
+    "  Opt back out: hermes config set compression.codex_gpt55_autoraise false",
+    "ℹ Codex gpt-5.3-codex-spark caps context at 128K, so auto-compaction was raised to 80% (from 50%) to use more of the window before summarizing.",
+]
 PULSE = [
     "⏳ Working — 3 min — iteration 4/60, terminal",
     "⏳ Still working… (3 min elapsed — iteration 4/60, tool)",
@@ -47,6 +53,8 @@ CONVERSATION = [
     "⚡ Interrupting current task (14 min elapsed, iteration 0/60). I'll respond to your message shortly.",
     "⚠️ I seem to be stuck (no activity for 15 min).",
     "Here are 55 memories of the trip.",
+    "Codex caps context at 272K, so I summarised the thread for you.",
+    "ℹ The model caps context at 272K; I'll keep answers short.",
     "",
 ]
 
@@ -58,6 +66,9 @@ def test_builtin_hide_rules_match_the_field_lines_only():
     for t in REVIEW:
         assert mf.classify(t, "assistant") == "hide", t
         assert mf.match(t).id == "self-improvement-review", t
+    for t in HOUSEKEEPING:
+        assert mf.classify(t, "assistant") == "hide", t
+        assert mf.match(t).id == "compaction-autoraise", t
     for t in PULSE:
         assert mf.classify(t, "assistant") == "pulse", t
     for t in CONVERSATION:

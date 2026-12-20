@@ -89,6 +89,14 @@ BUILTIN_RULES: Tuple[Rule, ...] = (
     _rule("self-improvement-review",
           r"^\s*💾\s*(?:Self-improvement review:|Skill\s+['\"].+?['\"]\s+(?:created|updated|improved|patched)\b)",
           "hide", "assistant", "Self-improvement review notices", re.IGNORECASE),
+    # One-time Codex compaction notice (hermes agent/agent_init_compression_notice.py,
+    # replayed to gateway users as an assistant line on a fresh install's first
+    # turn — box round 1: "ℹ Codex gpt-6-astra caps context at 272K, so
+    # auto-compaction was raised to 85% (from 50%) …  Opt back out: hermes config
+    # set …"). Pure housekeeping: an operator setting, a CLI command to undo it.
+    _rule("compaction-autoraise",
+          r"^\s*ℹ\ufe0f?\s*Codex\s+\S+\s+caps context at\s+\d+K,\s+so auto-compaction was raised\b",
+          "hide", "assistant", "Context-window housekeeping (“caps context at …K, so auto-compaction was raised”)"),
     # The model-facing copy of a mid-turn /steer: Parley already shows the
     # user's own words (parley_state._is_steer_injection, field 2026-11-06).
     _rule("steer-injection",
