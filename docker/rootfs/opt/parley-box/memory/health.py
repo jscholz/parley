@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 import sys
 import time
 import urllib.error
@@ -44,7 +45,9 @@ MEM_URL = "http://127.0.0.1:%s" % (os.environ.get("PARLEY_MEMORY_PORT") or "8765
 PLATFORM_URL = (os.environ.get("PARLEY_PLATFORM_URL")
                 or "http://127.0.0.1:%s" % (os.environ.get("PARLEY_PLATFORM_PORT") or "8645")).rstrip("/")
 NAME = "memory"
-PROBE_BANK = "healthcheck"
+# Each probe saves into a bank of its own, made for it and deleted by it (review
+# finding 12: a fixed name deleted whatever bank happened to be called that).
+PROBE_BANK_PREFIX = "parley-health-probe-"
 STUCK_S = 30 * 60
 RECENT_S = 2 * 3600
 
@@ -264,19 +267,32 @@ def check_client(st: Optional[dict], server_version: str) -> Result:
 
 def probe() -> Result:
     """Save a code word into a scratch bank and recall it: extraction (model), embeddings,
-    database and search in one round trip. Costs one small extraction call."""
-    _http("DELETE", f"{MEM_URL}/v1/default/banks/{PROBE_BANK}", timeout=30)
+    database and search in one round trip. Costs one small extraction call. The bank is
+    new (a random name nobody else uses) and only a bank this call created is deleted."""
+    bank = PROBE_BANK_PREFIX + uuid.uuid4().hex[:12]
+    if bank == bank_id():      # 48 random bits: never, but a probe must not touch the agent's bank
+        return "WARN", "probe", "skipped: the probe's scratch bank name collided with the agent's bank"
+    try:
+        return _probe(bank)
+    finally:
+        try:
+            _http("DELETE", f"{MEM_URL}/v1/default/banks/{bank}", timeout=30)
+        except Exception:
+            pass
+
+
+def _probe(bank: str) -> Result:
     code_word = "amber-%s-%04d" % (time.strftime("%H%M%S"), os.getpid() % 10000)
     content = (f"User: Please remember this for the box's health log: today the memory probe code word is "
                f"{code_word}. It replaces any earlier code word.\nAssistant: Noted. The memory probe code word is now {code_word}.")
     t0 = time.monotonic()
-    code, out = _http("POST", f"{MEM_URL}/v1/default/banks/{PROBE_BANK}/memories",
+    code, out = _http("POST", f"{MEM_URL}/v1/default/banks/{bank}/memories",
                       {"items": [{"content": content, "context": "health-probe"}], "async": False}, timeout=300)
     retain_s = time.monotonic() - t0
     if code != 200 or not (isinstance(out, dict) and out.get("success")):
         return "FAIL", "probe", f"saving a test memory FAILED ({code}): {str(out)[:200]}"
     t1 = time.monotonic()
-    code, rec = _http("POST", f"{MEM_URL}/v1/default/banks/{PROBE_BANK}/memories/recall",
+    code, rec = _http("POST", f"{MEM_URL}/v1/default/banks/{bank}/memories/recall",
                       {"query": "What is the memory probe code word?", "budget": "low"}, timeout=120)
     recall_s = time.monotonic() - t1
     text = json.dumps(rec)
@@ -339,11 +355,15 @@ def alert_on_transition(worst: str, report: str) -> None:
         return
     first = next((ln for ln in report.splitlines() if ln.startswith("FAIL")), "memory check failed")
     try:
-        _http("POST", PLATFORM_URL + "/v1/push/system", {"title": "Memory is not saving", "body": first[5:][:240],
-                                                          "tag": "parley-memory"}, token=_token(), timeout=10)
-        marker.write_text(str(int(time.time())))
+        code, _ = _http("POST", PLATFORM_URL + "/v1/push/system", {"title": "Memory is not saving", "body": first[5:][:240],
+                                                                   "tag": "parley-memory"}, token=_token(), timeout=10)
     except Exception as e:
-        print(f"[memory-watch] push failed: {e}", file=sys.stderr)
+        print(f"[memory-watch] push failed: {e.__class__.__name__}", file=sys.stderr)
+        return
+    if 200 <= code < 300:
+        marker.write_text(str(int(time.time())))   # only a delivered alert counts (finding 14)
+    else:
+        print(f"[memory-watch] push failed: HTTP {code}; trying again at the next check", file=sys.stderr)
 
 
 def main(argv: List[str]) -> int:
