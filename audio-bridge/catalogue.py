@@ -66,7 +66,7 @@ _STT_CAVEATS = (
     (STT_DIARIZE, "No speaker labels in meeting transcripts."),
 )
 
-LIVE_USAGE = "To use it, turn on Live voice in the call menu."
+LIVE_USAGE = "To use it, pick Duplex in the call button’s options (the arrow beside it)."
 
 
 def stt_caveats(capabilities) -> List[str]:

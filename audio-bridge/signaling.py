@@ -714,6 +714,23 @@ async def handle_providers(request: "web.Request") -> "web.Response":
     return web.json_response(build_catalogue(_VOICE_CONFIG))
 
 
+async def handle_live_test(request: "web.Request") -> "web.Response":
+    """POST /v1/live/test — "Test connection" for the live-voice slot,
+    run from here because the bridge is what must reach the server
+    (live_test.py). Body: ``{values: {PARLEY_LIVE_URL, ...}}`` (env names,
+    from the proxy); no URL = test what the bridge was started with."""
+    try:
+        payload = await _read_json(request)
+    except ValueError as e:
+        return _err(str(e))
+    import live_test
+    import live_voice
+
+    config = live_test.config_from_request(payload)
+    result = await live_test.run_test(config, instructions=live_voice.INSTRUCTIONS, tools=[live_voice.TOOL])
+    return web.json_response(result)
+
+
 def register_routes(
     app: "web.Application",
     *,
@@ -772,6 +789,7 @@ def register_routes(
     app.router.add_post("/v1/transcribe", handle_transcribe)
     app.router.add_post("/v1/transcribe-diarized", handle_transcribe_diarized)
     app.router.add_get("/v1/providers", handle_providers)
+    app.router.add_post("/v1/live/test", handle_live_test)
 
     # Defer the registry sweep loop until the event loop is running.
     # When mounted in-process by an existing aiohttp app (the legacy

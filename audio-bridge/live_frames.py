@@ -52,6 +52,7 @@ class FrameAssembler:
     rejected: int = 0
     last_id: int = -1
     newest: int = -1                     # highest id seen
+    cutoff: int = -1                     # pieces of frames up to this id are ignored (camera turned off)
 
     def feed(self, msg: Dict[str, object]) -> Optional[Frame]:
         """One data-channel message; the finished frame when this piece
@@ -67,6 +68,8 @@ class FrameAssembler:
         if not isinstance(data, str) or not (0 < parts <= MAX_PARTS) or not (0 <= part < parts):
             self.rejected += 1
             return None
+        if fid <= self.cutoff:
+            return None                          # taken before the camera was turned off
         if fid < self.newest or (fid <= self.last_id and fid != self.current_id):
             return None                          # an old frame's straggler
         self.newest = fid
@@ -98,6 +101,15 @@ class FrameAssembler:
             return None
         self.completed += 1
         return Frame(fid, b64, jpeg)
+
+    def forget(self) -> None:
+        """The camera was turned off: drop the frame in progress, and every
+        piece of a frame the client took before now that is still on its
+        way (frame ids only grow, so the newest id seen is the line)."""
+        if self.current_id is not None and self.parts:
+            self.abandoned += 1
+        self.cutoff = max(self.cutoff, self.newest)
+        self.current_id, self.parts, self.expected, self.size = None, {}, 0, 0
 
     def _reset(self, fid: int) -> None:
         self.last_id = max(self.last_id, fid)

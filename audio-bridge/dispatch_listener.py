@@ -32,6 +32,12 @@ outbound transcripts.  Schema:
         When False (fresh install with no torch), the client falls back to
         client-side Silero so realtime barge still fires.
 
+    {type: 'live-frame', id, part, parts, data}
+    {type: 'live-camera-off'}
+
+        Live calls only (live_voice.py): a piece of a camera frame, and
+        "the camera was turned off" — forget the frames taken so far.
+
 Every well-formed message also counts as activity for the peer
 registry's idle sweep.
 
@@ -176,6 +182,12 @@ def _handle_inbound(peer, raw) -> None:
         live = peer.extra.get("live_session")
         if live is not None:
             live.on_frame_message(payload)
+    elif msg_type == "live-camera-off":
+        # The user turned the camera off in a live call: no earlier frame
+        # may reach the agent after this (live_voice.on_camera_off).
+        live = peer.extra.get("live_session")
+        if live is not None:
+            live.on_camera_off()
     elif msg_type == "interrupt":
         # Reserved for future barge-in support.
         logger.info("[dispatch-listener] peer %s interrupt (ignored in V1)", peer.peer_id)

@@ -221,7 +221,7 @@ def test_caveats_say_what_a_transcriber_cannot_do():
 
 def test_live_slot_says_how_to_use_it():
     slots = {s["id"]: s for s in build_catalogue(VoiceConfig.defaults(), {})["slots"]}
-    assert slots["live"]["usage"] == LIVE_USAGE == "To use it, turn on Live voice in the call menu."
+    assert slots["live"]["usage"] == LIVE_USAGE and "Duplex" in LIVE_USAGE
     assert "usage" not in slots["stt"] and "usage" not in slots["tts"]
 
 

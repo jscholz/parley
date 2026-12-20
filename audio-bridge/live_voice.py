@@ -50,6 +50,7 @@ Data-channel envelopes this mode sends to the client:
 And reads, besides the ones every call mode reads:
 
     {type:'live-frame', id, part, parts, data}   a camera frame in pieces (live_frames.py)
+    {type:'live-camera-off'}                     the camera was turned off: forget its frames
 
 Recording. Every live call is a capture (live_recording.py): both sides'
 audio, the transcript lines, and the camera frames go into the call's
@@ -86,6 +87,9 @@ FRAME_BYTES = proto.SAMPLE_RATE * FRAME_MS // 1000 * 2
 MAX_PLAYBACK_FRAMES = 5 * 60 * 1000 // FRAME_MS
 
 CONNECT_TIMEOUT_S = 10.0
+# A handshake refused with one of these means the server is up but full
+# (Sage answers 503 when every conversation slot is taken).
+BUSY_STATUSES = frozenset({503})
 RECONNECT_BASE_S = 0.5
 RECONNECT_MAX_S = 8.0
 # Consecutive failed connections before the call is told the server is gone.
@@ -97,6 +101,7 @@ RESULT_WAIT_FOR_IDLE_S = 30.0
 DEFAULT_TRANSCRIBE_MODEL = "gpt-transcribe"
 OPENAI_REALTIME_URL = "wss://api.openai.com/v1/realtime"
 OPENAI_REALTIME_MODEL = "gpt-realtime-2.1"
+SAGE_URL_PLACEHOLDER = "wss://your-gpu-host:10443/v1/realtime"
 
 TOOL_NAME = "ask_agent"
 
@@ -251,6 +256,7 @@ class LiveSession:
         self._frame_inflight = False
         self.frames_forwarded = 0
         self.frames_dropped = 0
+        self.frames_forgotten = 0
         self._dropped_reported = 0
         self._connections = 0
 
@@ -341,7 +347,12 @@ class LiveSession:
                         self._state("failed", f"the live voice server refused the connection (HTTP {e.status})")
                         return
                     failures += 1
-                    logger.warning("[live] peer %s connect refused: HTTP %s", self.peer.peer_id, e.status)
+                    busy = e.status in BUSY_STATUSES
+                    logger.warning("[live] peer %s connect refused: HTTP %s%s", self.peer.peer_id, e.status,
+                                   " (busy)" if busy else "")
+                    if busy and failures >= MAX_CONNECT_FAILURES:
+                        self._state("failed", "the live voice server is busy with other calls")
+                        return
                 except Exception as e:
                     failures += 1
                     logger.warning(
@@ -376,6 +387,7 @@ class LiveSession:
             return
         rec.note({"counters": {
             "frames_forwarded": self.frames_forwarded,
+            "frames_forgotten_camera_off": self.frames_forgotten,
             "frames_dropped_model": self.frames_dropped,
             "frames_abandoned_client": self._frames.abandoned,
             "frames_rejected": self._frames.rejected,
@@ -412,6 +424,26 @@ class LiveSession:
         task = asyncio.ensure_future(self._forward_frame(frame.b64))
         self._tool_tasks.add(task)
         task.add_done_callback(self._tool_tasks.discard)
+
+    def on_camera_off(self) -> None:
+        """The user turned the camera off (the call goes on). No frame taken
+        before now may reach the agent afterwards: the recent frames an
+        ask_agent request would carry are dropped, and so is any frame
+        still arriving in pieces. The recording keeps what it recorded
+        (that is the call's record, not the agent's context).
+
+        The model server keeps its own copies; the protocol has no way to
+        ask it to drop them yet (live_protocol.frames_forget)."""
+        dropped = len(self._recent_frames)
+        self._recent_frames.clear()
+        self._frames.forget()
+        self.frames_forgotten += dropped
+        forget = proto.frames_forget()
+        if forget is not None and self._ws is not None:
+            task = asyncio.ensure_future(self._send(forget))
+            self._tool_tasks.add(task)
+            task.add_done_callback(self._tool_tasks.discard)
+        logger.info("[live] peer %s camera off: %d recent frame(s) forgotten", self.peer.peer_id, dropped)
 
     def _clock_ms(self) -> int:
         """The call's clock: the recording's when there is one (so a frame's
@@ -958,6 +990,19 @@ REALTIME_INFO = ProviderInfo(
          "values": {"PARLEY_LIVE_URL": OPENAI_REALTIME_URL, "PARLEY_LIVE_MODEL": OPENAI_REALTIME_MODEL},
          "requires": ["PARLEY_LIVE_API_KEY"],
          "help_url": "https://developers.openai.com/api/docs/guides/realtime-websockets"},
+        # Sage (github.com/jredacted/sage-realtime): a full-duplex model the
+        # user runs on their own GPU. Its address is theirs, so the preset
+        # only shows the shape of one; no key, no model; its voices.
+        {"id": "sage", "label": "Sage",
+         "values": {"PARLEY_LIVE_URL": "", "PARLEY_LIVE_MODEL": "", "PARLEY_LIVE_VOICE": ""},
+         "placeholders": {"PARLEY_LIVE_URL": SAGE_URL_PLACEHOLDER},
+         "choices": {"PARLEY_LIVE_VOICE": [
+             {"id": "", "label": "Server default"},
+             {"id": "redacted", "label": "redacted"},
+             {"id": "thalia", "label": "Thalia"},
+         ]},
+         "requires": [],
+         "help_url": "https://github.com/jredacted/sage-realtime"},
     ),
 )
 

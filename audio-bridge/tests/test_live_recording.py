@@ -325,7 +325,8 @@ async def test_server_gone_for_good_closes_the_capture(monkeypatch):
             await asyncio.wait_for(task, 5)      # …until the bridge gives up
             await asyncio.wait_for(caps.stopped.wait(), 5)
     ended = [n["ended"] for n in caps.notes if "ended" in n][0]
-    assert "not reachable" in ended["reason"]
+    # 503 is the server saying it is full: the call says so, not "unreachable".
+    assert "busy" in ended["reason"]
     assert len(server.connections) == 2          # the drop, then a 503 retried before giving up
 
 
@@ -543,3 +544,48 @@ async def test_a_call_that_never_connects_makes_no_capture_and_begin_starts_the_
         await rec.close("hung up")
     assert [c["action"] for c in caps.calls].count("create") == 1
     assert {"ended": {"t_ms": 20, "reason": "hung up"}} in caps.notes
+
+
+# ── camera off: the agent sees no frame taken before it ───────────────
+
+def test_assembler_forget_drops_the_frame_in_progress_and_late_pieces():
+    asm = live_frames.FrameAssembler()
+    a = live_frames.split_frame(4, JPEG, piece=20000)
+    for m in a[:-1]:
+        assert asm.feed(m) is None
+    asm.forget()                                   # camera off while frame 4 was arriving
+    assert asm.feed(a[-1]) is None                 # its last piece completes nothing
+    assert all(asm.feed(m) is None for m in live_frames.split_frame(3, JPEG))   # nor an older one
+    assert asm.abandoned == 1
+    later = [f for f in (asm.feed(m) for m in live_frames.split_frame(5, JPEG)) if f]
+    assert len(later) == 1 and later[0].id == 5    # the camera back on: newer frames assemble
+
+
+@pytest.mark.asyncio
+async def test_camera_off_forgets_recent_frames_so_ask_agent_carries_none():
+    server, proxy = FakeRealtimeServer(), FakeProxy()
+    async with recorded_call(server, proxy=proxy) as (session, track, rec, caps, sent, peer):
+        for fid in range(3):
+            for m in live_frames.split_frame(fid, JPEG):
+                session.on_frame_message(m)
+            await until(lambda: not session._frame_inflight)  # noqa: SLF001
+        # Through the data channel, the way the client says it.
+        import dispatch_listener
+        peer.extra["live_session"] = session
+        dispatch_listener._handle_inbound(peer, json.dumps({"type": "live-camera-off"}))  # noqa: SLF001
+        assert session.frames_forgotten == 3
+        await server.call_function("ask_agent", {"request": "What do you see?"})
+        await asyncio.wait_for(proxy.posted.wait(), 3)
+        assert "attachments" not in proxy.posts[0]
+        await proxy.agent_replies("Nothing now.")
+        await until(lambda: server.sent("response.create"))
+    # The recording keeps what it recorded; only the agent's view is cleared.
+    assert len(caps.frames) == 3
+    counters = [n["counters"] for n in caps.notes if "counters" in n and "frames_forwarded" in n["counters"]][0]
+    assert counters["frames_forgotten_camera_off"] == 3
+
+
+def test_forgetting_the_servers_frames_is_one_hook_in_the_protocol_module():
+    # No such message in the protocol yet (asked of the server team);
+    # the session sends whatever this returns.
+    assert proto.frames_forget() is None

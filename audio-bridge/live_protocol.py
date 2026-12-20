@@ -221,6 +221,19 @@ def input_image_item(jpeg_b64: str, mime: str = FRAME_MIME) -> Dict[str, Any]:
     }
 
 
+def frames_forget() -> Optional[Dict[str, Any]]:
+    """The message that asks the server to forget the camera frames it has
+    kept (the user turned the camera off), or None while the protocol has
+    no such message — the case today: the OpenAI Realtime API has no event
+    for it, and conversation items cannot be deleted by type.
+
+    TODO(server): a compatible server (Sage, first) is adding a way to drop
+    retained frames. When its event is agreed, return it here; the bridge
+    sends whatever this returns (live_voice.LiveSession.on_camera_off) and
+    nothing else needs to change. Keep docs/LIVE_VOICE.md §9 in step."""
+    return None
+
+
 def response_create() -> Dict[str, Any]:
     return {"type": C_RESPONSE_CREATE}
 
