@@ -46,7 +46,7 @@ function prompt(body) {
 function stream(res) {
   res.writeHead(200, {
     'content-type': 'text/event-stream', 'cache-control': 'no-cache',
-    'x-accel-buffering': 'no', connection: 'keep-alive',
+    'x-accel-buffering': 'no',
   });
   res.flushHeaders();
 }

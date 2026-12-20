@@ -70,6 +70,7 @@ async function fixture(t, home = temporary(t)) {
     });
     req.end(JSON.stringify(body));
     const [res] = await once(req, 'response');
+    assert.equal(res.headers.connection, 'close');
     let raw = '';
     for await (const chunk of res) {
       raw += chunk;
