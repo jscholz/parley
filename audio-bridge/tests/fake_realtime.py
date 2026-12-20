@@ -10,16 +10,28 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import math
+import struct
 from typing import Any, Dict, List, Optional
 
 from aiohttp import web
 
 
 class FakeRealtimeServer:
-    def __init__(self, *, legacy: bool = False, refuse: Optional[int] = None, acknowledge: bool = True) -> None:
+    def __init__(self, *, legacy: bool = False, refuse: Optional[int] = None, acknowledge: bool = True,
+                 auto: bool = False, reject_images: bool = False, call_tools: bool = True) -> None:
         self.legacy = legacy
         self.refuse = refuse
         self.acknowledge = acknowledge
+        # auto=True: answer on its own like a minimal real server (see
+        # _auto_*); off, the test scripts every server event itself.
+        self.auto = auto
+        self.reject_images = reject_images   # auto: answer input_image items with an error
+        self.call_tools = call_tools         # auto: call ask_agent when a user item asks for it
+        self._speaking = False
+        self._silence_bytes = 0
+        self._turns = 0
+        self._last_item: Dict[str, Any] = {}
         self.connections: List[Dict[str, Any]] = []   # {headers, query}
         self.events: List[Dict[str, Any]] = []        # every client event, all connections
         self.audio = bytearray()                      # decoded input_audio_buffer.append payloads
@@ -52,9 +64,15 @@ class FakeRealtimeServer:
             event = json.loads(msg.data)
             kind = event.get("type")
             if kind == "input_audio_buffer.append":
-                self.audio.extend(base64.b64decode(event["audio"]))
+                pcm = base64.b64decode(event["audio"])
+                self.audio.extend(pcm)
+                if self.auto:
+                    await self._auto_vad(pcm)
                 continue
             self.events.append(event)
+            if self.auto and kind in ("conversation.item.create", "response.create"):
+                await self._auto_event(event)
+                continue
             if kind == "session.update" and self.acknowledge:
                 await self.send("session.updated", session=event["session"])
             elif kind == "response.cancel":
@@ -87,6 +105,65 @@ class FakeRealtimeServer:
                 if part.get("type") == "input_image":
                     out.append(part.get("image_url") or "")
         return out
+
+    # ── auto mode: a minimal server that answers on its own ───────────
+
+    _VOICED_RMS = 300.0
+    _SILENCE_TO_END = 24000 * 2 // 2   # 0.5 s of 24 kHz PCM16, in bytes
+
+    async def _auto_vad(self, pcm: bytes) -> None:
+        n = len(pcm) // 2
+        level = (sum(v * v for v in struct.unpack(f"<{n}h", pcm[:n * 2])) / n) ** 0.5 if n else 0.0
+        if level >= self._VOICED_RMS:
+            self._silence_bytes = 0
+            if not self._speaking:
+                self._speaking = True
+                self._turns += 1
+                await self.send("input_audio_buffer.speech_started", item_id=f"item_user_{self._turns}", audio_start_ms=0)
+            return
+        if not self._speaking:
+            return
+        self._silence_bytes += len(pcm)
+        if self._silence_bytes < self._SILENCE_TO_END:
+            return
+        self._speaking = False
+        item_id = f"item_user_{self._turns}"
+        await self.send("input_audio_buffer.speech_stopped", item_id=item_id, audio_end_ms=1000)
+        await self.send("input_audio_buffer.committed", item_id=item_id, previous_item_id=None)
+        await self.send("conversation.item.input_audio_transcription.completed", item_id=item_id,
+                        content_index=0, transcript="hello from the probe", usage={})
+        self._last_item = {"type": "message", "role": "user", "content": [{"type": "input_audio"}]}
+        await self._auto_reply(f"You said hello. Turn {self._turns}.")
+
+    async def _auto_reply(self, transcript: str) -> None:
+        self._n_resp = getattr(self, "_n_resp", 0) + 1
+        rid, iid = f"resp_auto_{self._n_resp}", f"item_asst_{self._n_resp}"
+        await self.start_reply(rid, iid)
+        await self.reply_audio(_beep(0.3), rid, iid)
+        await self.finish_reply(transcript, rid, iid)
+
+    async def _auto_event(self, event: Dict[str, Any]) -> None:
+        if event["type"] == "conversation.item.create":
+            item = event.get("item") or {}
+            parts = item.get("content") or []
+            if self.reject_images and any(p.get("type") == "input_image" for p in parts):
+                await self.send("error", error={"type": "invalid_request_error", "code": "unsupported_content",
+                                                "message": "input_image is not supported", "param": None,
+                                                "event_id": event.get("event_id")})
+                return
+            self._last_item = item
+            await self.send("conversation.item.added", item={"id": f"item_c_{len(self.events)}", **item})
+            return
+        last = self._last_item
+        text = " ".join(str(p.get("text") or "") for p in (last.get("content") or []))
+        if last.get("type") == "function_call_output":
+            await self._auto_reply("Your agent says: " + json.loads(last.get("output") or "{}").get("reply", ""))
+        elif self.call_tools and "ask_agent" in text:
+            self._n_resp = getattr(self, "_n_resp", 0) + 1
+            await self.call_function("ask_agent", {"request": text}, call_id=f"call_{self._n_resp}",
+                                     response_id=f"resp_auto_{self._n_resp}")
+        else:
+            await self._auto_reply("Sure.")
 
     # ── scripted server behaviour ─────────────────────────────────────
 
@@ -141,6 +218,11 @@ class FakeRealtimeServer:
         ws = self.ws
         if ws is not None:
             await ws.close(code=1011)
+
+
+def _beep(seconds: float, rate: int = 24000) -> bytes:
+    return b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 330 * i / rate)))
+                    for i in range(int(rate * seconds)))
 
 
 class FakeProxy:
