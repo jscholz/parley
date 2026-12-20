@@ -22,6 +22,20 @@ renders; it holds names of environment variables and never a value.
         "usage"?: "..."
     } ] }
 
+The document also carries ``effective``: what speech can do RIGHT NOW,
+for a client deciding which of its own settings apply::
+
+    "effective": {
+        "stt":  { "provider", "label", "capabilities": [...] } | null,
+        "tts":  { "provider", "label", "capabilities": [...],
+                  "voices": [ {id, label} ] | null } | null,
+        "live": { "configured": true|false }
+    }
+
+``stt`` / ``tts`` are null when the selected provider is not configured
+(no key): nothing a setting could act on. ``voices`` null means the
+provider has no fixed list of voices to pick from.
+
 ``caveats`` are plain sentences derived from the capabilities an option
 does NOT declare (a transcriber without ``diarize``: "No speaker labels in
 meeting transcripts."). They are written here, once, so every setup screen
@@ -105,7 +119,28 @@ def build_catalogue(
             out.append(row)
         return out
 
-    return {"slots": [
+    def _effective(spec: ProviderSpec, infos: List[ProviderInfo], with_voices: bool) -> Optional[Dict[str, Any]]:
+        if not _current(spec, infos, env)["configured"]:
+            return None
+        info = next((i for i in infos if i.id == spec.provider), None)
+        out: Dict[str, Any] = {
+            "provider": spec.provider,
+            "label": info.label if info is not None else spec.provider,
+            "capabilities": sorted(info.capabilities) if info is not None else [],
+        }
+        if with_voices:
+            voices = info.voices if info is not None else None
+            out["voices"] = None if voices is None else [{"id": vid, "label": label} for vid, label in voices]
+        return out
+
+    live_current = _LIVE_CURRENT(env) if _LIVE_CURRENT is not None else None
+    effective = {
+        "stt": _effective(voice_config.stt, stt, False),
+        "tts": _effective(voice_config.tts, tts, True),
+        "live": {"configured": bool(live_current and live_current.get("configured"))},
+    }
+
+    return {"effective": effective, "slots": [
         {
             "id": "stt", "label": "Speech to text",
             "select_env": "PARLEY_AUDIO_STT_PROVIDER",

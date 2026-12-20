@@ -38,7 +38,7 @@ import type http from 'node:http';
 import { execFile } from 'node:child_process';
 
 import { getUpstream } from './index.ts';
-import { buildSpeechStatus, fallbackCatalogue, fetchBridgeCatalogue, planSave, readEnvFile } from './speechCatalogue.ts';
+import { buildEffective, buildSpeechStatus, fallbackCatalogue, fetchBridgeCatalogue, planSave, readEnvFile } from './speechCatalogue.ts';
 import type { RawCatalogue, SpeechSource, SpeechStatus } from './speechCatalogue.ts';
 
 type SetupDeps = {
@@ -291,7 +291,18 @@ async function speechCatalogue(fresh = false): Promise<{ cat: RawCatalogue; sour
 
 async function speechStatus(fresh = false): Promise<SpeechStatus> {
   const { cat, source } = await speechCatalogue(fresh);
-  return buildSpeechStatus(cat, source, deps ? readEnvFile(deps.envFile) : {}, { fallbackRestartPending: speechRestartPending });
+  const status = buildSpeechStatus(cat, source, deps ? readEnvFile(deps.envFile) : {}, { fallbackRestartPending: speechRestartPending });
+  return { ...status, effective: buildEffective(cat, source, !!deps?.hasDeepgramKey()) };
+}
+
+/** GET /api/parley/speech/effective — what speech can do right now: the
+ *  provider the audio service runs per slot, its capabilities and voices.
+ *  The app decides from this alone which of its speech settings apply. */
+export async function handleSpeechEffective(_req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  if (!deps) return json(res, 503, { error: 'setup not initialized' });
+  const { cat, source } = await speechCatalogue();
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(buildEffective(cat, source, deps.hasDeepgramKey())));
 }
 
 /** Legacy `voice.configured` (the pre-slot bundle): speech to text is set up. */

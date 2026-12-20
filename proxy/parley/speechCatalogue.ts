@@ -34,18 +34,32 @@ export interface RawOption {
   id: string; label: string; description?: string; kind: 'api-key' | 'endpoint';
   fields: RawField[]; capabilities?: string[]; available: boolean; configured?: boolean;
   note?: string; caveats?: string[]; presets?: RawPreset[];
+  /** Text to speech: the voices to pick from; absent/null = no fixed list. */
+  voices?: Voice[] | null;
 }
+export interface Voice { id: string; label: string }
 export interface RawSlot {
   id: string; label: string; select_env: string | null;
   current: { provider: string; configured: boolean } | null;
   usage?: string;
   options: RawOption[];
 }
-export interface RawCatalogue { slots: RawSlot[] }
+export interface RawEffectiveSlot { provider: string; label: string; capabilities: string[]; voices?: Voice[] | null }
+export interface RawEffective { stt: RawEffectiveSlot | null; tts: RawEffectiveSlot | null; live: { configured: boolean } }
+export interface RawCatalogue { slots: RawSlot[]; effective?: RawEffective }
 
 export type SpeechSource = 'bridge' | 'fallback';
 
 const ENV_NAME_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+
+/** Deepgram Aura voices — the proxy's own read-aloud route speaks in these.
+ *  Mirrors audio-bridge/providers/deepgram_aura.py `voices` (the bridge's
+ *  list wins when it answers). */
+export const AURA_VOICES: Voice[] = [
+  ['aura-2-thalia-en', 'Thalia (F, warm)'], ['aura-2-luna-en', 'Luna (F, soft)'], ['aura-2-athena-en', 'Athena (F, mature)'],
+  ['aura-2-hera-en', 'Hera (F, confident)'], ['aura-2-stella-en', 'Stella (F, friendly)'], ['aura-2-zeus-en', 'Zeus (M, commanding)'],
+  ['aura-2-orion-en', 'Orion (M, deep)'], ['aura-2-arcas-en', 'Arcas (M, natural)'], ['aura-2-perseus-en', 'Perseus (M, youthful)'],
+].map(([id, label]) => ({ id, label }));
 
 /** What the wizard can offer with no bridge to ask: Deepgram, which the
  *  proxy's own read-aloud route uses too. Mirrors the Deepgram records in
@@ -61,7 +75,7 @@ export function fallbackCatalogue(hasDeepgramKey: boolean): RawCatalogue {
     { id: 'tts', label: 'Text to speech', select_env: 'PARLEY_AUDIO_TTS_PROVIDER',
       current: { provider: 'deepgram_aura', configured: hasDeepgramKey },
       options: [{ id: 'deepgram_aura', label: 'Deepgram Aura', kind: 'api-key', fields: [key], available: true, configured: hasDeepgramKey,
-        description: 'Streaming speech in Deepgram Aura voices.', capabilities: ['streaming'] }] },
+        description: 'Streaming speech in Deepgram Aura voices.', capabilities: ['streaming'], voices: AURA_VOICES }] },
   ] };
 }
 
@@ -83,7 +97,14 @@ function sane(cat: any): RawCatalogue | null {
       ...(typeof s.usage === 'string' && s.usage ? { usage: s.usage } : {}),
     });
   }
-  return slots.length ? { slots } : null;
+  if (!slots.length) return null;
+  const voices = (v: any): Voice[] | null => (Array.isArray(v) ? v.filter((x) => x && typeof x.id === 'string').map((x) => ({ id: x.id, label: String(x.label || x.id) })) : null);
+  const eff = (e: any, withVoices: boolean): RawEffectiveSlot | null => (e && typeof e.provider === 'string'
+    ? { provider: e.provider, label: String(e.label || e.provider), capabilities: Array.isArray(e.capabilities) ? e.capabilities.map(String) : [],
+        ...(withVoices ? { voices: voices(e.voices) } : {}) }
+    : null);
+  const e = cat.effective;
+  return { slots, ...(e && typeof e === 'object' ? { effective: { stt: eff(e.stt, false), tts: eff(e.tts, true), live: { configured: e.live?.configured === true } } } : {}) };
 }
 
 /** GET <bridge>/v1/providers. null = unreachable, an older bridge, or junk. */
@@ -178,7 +199,7 @@ export interface SpeechSlotView {
   usage?: string;
   options: SpeechOptionView[];
 }
-export interface SpeechStatus { source: SpeechSource; detail?: string; slots: SpeechSlotView[]; restart_required: boolean }
+export interface SpeechStatus { source: SpeechSource; detail?: string; slots: SpeechSlotView[]; restart_required: boolean; effective?: SpeechEffective }
 
 export function buildSpeechStatus(
   cat: RawCatalogue, source: SpeechSource, fileEnv: Record<string, string>,
@@ -294,4 +315,41 @@ export function planSave(cat: RawCatalogue, body: any, fileEnv: Record<string, s
   const secrets: Record<string, string> = {};
   for (const f of option.fields) if (f.type === 'secret' && given[f.name]) secrets[f.name] = given[f.name];
   return { slot, option, patch, secrets };
+}
+
+// ── what speech can do right now ─────────────────────────────────────
+
+/** The one document the app gates its own settings on (which rows of
+ *  Settings and of the call menu apply). `stt` / `tts` are null when the
+ *  selected provider is not configured. `read_aloud` is the proxy's own
+ *  route for reading a reply aloud OUTSIDE a call: Deepgram-only for now. */
+export interface SpeechEffective {
+  source: SpeechSource;
+  stt: { provider: string; label: string; capabilities: string[] } | null;
+  tts: { provider: string; label: string; capabilities: string[]; voices: Voice[] | null } | null;
+  live: { configured: boolean };
+  read_aloud: { available: boolean; voices: Voice[] };
+}
+
+export function buildEffective(cat: RawCatalogue, source: SpeechSource, hasDeepgramKey: boolean): SpeechEffective {
+  // An older bridge has no `effective`: derive it from the slots it does send.
+  const fromSlot = (id: string, withVoices: boolean) => {
+    const slot = cat.slots.find((s) => s.id === id);
+    if (!slot?.current?.configured) return null;
+    const o = slot.options.find((x) => x.id === slot.current!.provider);
+    return { provider: slot.current.provider, label: o?.label || slot.current.provider, capabilities: (o?.capabilities || []).map(String),
+      ...(withVoices ? { voices: Array.isArray(o?.voices) ? o!.voices! : null } : {}) };
+  };
+  const e = cat.effective;
+  const stt = e ? e.stt : fromSlot('stt', false);
+  const tts = (e ? e.tts : fromSlot('tts', true)) as SpeechEffective['tts'];
+  const live = e ? e.live.configured : !!cat.slots.find((s) => s.id === 'live')?.current?.configured;
+  const aura = cat.slots.flatMap((s) => s.options).find((o) => o.id === 'deepgram_aura')?.voices;
+  return {
+    source,
+    stt: stt ? { provider: stt.provider, label: stt.label, capabilities: stt.capabilities } : null,
+    tts: tts ? { provider: tts.provider, label: tts.label, capabilities: tts.capabilities, voices: tts.voices ?? null } : null,
+    live: { configured: live },
+    read_aloud: { available: hasDeepgramKey, voices: Array.isArray(aura) && aura.length ? aura : AURA_VOICES },
+  };
 }

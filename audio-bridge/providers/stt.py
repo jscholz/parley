@@ -16,11 +16,14 @@ with ``async for`` and abort by cancelling the consuming task.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import AsyncIterator, Awaitable, Callable, Dict, FrozenSet, List, Optional, Protocol
 
 from config import ProviderSpec
-from .base import CapabilityMissing, ProviderInfo
+from .base import STT_KEYTERMS, CapabilityMissing, ProviderInfo
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -126,6 +129,28 @@ def stt_capabilities(name: str) -> Optional[FrozenSet[str]]:
     return info.capabilities if info is not None else None
 
 
+_KEYTERMS_LOGGED: set = set()
+
+
+def supported_keyterms(name: str, terms: List[str], where: str = "") -> List[str]:
+    """``terms`` if provider ``name`` does vocabulary biasing, else [].
+
+    Key terms are a provider feature (the ``keyterms`` capability). A client
+    hides the setting for a provider without it, but its stored list can
+    still arrive (an older tab, the proxy's seed list). Dropped here, logged
+    once per provider, never an error. A provider registered without a
+    record declares nothing and is left alone.
+    """
+    caps = stt_capabilities(name)
+    if not terms or caps is None or STT_KEYTERMS in caps:
+        return list(terms or [])
+    if name not in _KEYTERMS_LOGGED:
+        _KEYTERMS_LOGGED.add(name)
+        logger.info("[stt] ignoring %d key term(s)%s: provider %r has no vocabulary biasing",
+                    len(terms), f" ({where})" if where else "", name)
+    return []
+
+
 def require_stt_capability(name: str, capability: str, detail: str = "") -> None:
     """Raise :class:`CapabilityMissing` when *name* declares its
     capabilities and *capability* is not among them."""
@@ -135,6 +160,7 @@ def require_stt_capability(name: str, capability: str, detail: str = "") -> None
 
 
 __all__ = [
+    "supported_keyterms",
     "STTProvider",
     "Transcript",
     "register_stt_provider",

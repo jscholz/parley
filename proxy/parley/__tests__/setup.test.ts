@@ -374,3 +374,30 @@ test('splitArgv — quotes group, nothing is interpreted', () => {
   assert.deepEqual(splitArgv(`sh -c "echo a b" 'c d' $HOME;x`), ['sh', '-c', 'echo a b', 'c d', '$HOME;x']);
   assert.deepEqual(splitArgv('   '), []);
 });
+
+test('speech/effective — provider, capabilities and voices per slot; nothing configured is null', async () => {
+  const rig = await startRig();
+  try {
+    const w = wire(rig.fakeAgent.url, { restarts: true });
+    const get = async () => (await fetch(`${rig.proxyUrl}/api/parley/speech/effective`)).json() as Promise<any>;
+    let eff = await get();
+    assert.deepEqual([eff.source, eff.stt, eff.tts, eff.live, eff.read_aloud.available], ['bridge', null, null, { configured: false }, false]);
+    assert.equal(eff.read_aloud.voices.length, 9);
+
+    await post(`${rig.proxyUrl}/api/parley/setup/speech`, { slot: 'stt', option_id: 'openai', values: { api_key: 'oa-key' } });
+    const saved: any = await (await post(`${rig.proxyUrl}/api/parley/setup/speech`, { slot: 'tts', option_id: 'elevenlabs', values: { api_key: 'el-key' } })).json();
+    eff = await get();
+    assert.deepEqual(eff.stt, { provider: 'openai', label: 'OpenAI', capabilities: ['batch', 'interim', 'keyterms', 'live'] });
+    assert.deepEqual(eff.tts, { provider: 'elevenlabs', label: 'ElevenLabs', capabilities: ['streaming'], voices: null });
+    assert.equal(eff.read_aloud.available, false, 'read-aloud outside calls still needs a Deepgram key');
+    assert.deepEqual(saved.speech.effective, eff, 'a save answers with the same document, so the app updates without another request');
+    assert.ok(!JSON.stringify(eff).includes('PARLEY_') && !JSON.stringify(eff).includes('_KEY'), 'no env names');
+
+    // Bridge down: what the proxy itself can do.
+    w.bridge.down = true;
+    __resetSetupForTest();
+    w.dg.key = 'dg';
+    eff = await get();
+    assert.deepEqual([eff.source, eff.stt.provider, eff.tts.provider, eff.tts.voices.length, eff.read_aloud.available], ['fallback', 'deepgram', 'deepgram_aura', 9, true]);
+  } finally { await rig.stop(); }
+});

@@ -637,6 +637,16 @@
   </div>
   <div class="settings-group" data-section="voice-input" data-nav-target="voice" hidden>
     <div class="group-label">Voice input</div>
+    <!-- Shown ALONE when no speech provider is set up on the server
+         (src/speechSettingsUi.ts): one way forward instead of a page of
+         controls that could do nothing. -->
+    <div class="row" id="speech-setup-row" hidden>
+      <div class="row-text">
+        <label>Voice services</label>
+        <span class="hint">no voice service is set up yet: dictation, calls and spoken replies need one</span>
+      </div>
+      <div class="row-control"><button type="button" id="speech-setup-open" class="settings-btn">Set up</button></div>
+    </div>
     <div class="row">
       <div class="row-text">
         <label for="set-mic">Microphone</label>
@@ -655,14 +665,14 @@
         <option value="local">Local (browser)</option>
       </select></div>
     </div>
-    <div class="row" data-advanced>
+    <div class="row" data-advanced data-speech-needs="two-pass">
       <div class="row-text">
         <label for="set-dictation-two-pass">Two-pass live dictation</label>
         <span class="hint">when live dictation stops, it is transcribed again in one pass and replaces the live words: punctuation follows the sentence, not your pauses. Off: the live words stay as they are</span>
       </div>
       <div class="row-control"><input type="checkbox" id="set-dictation-two-pass" checked></div>
     </div>
-    <div class="row row-wide">
+    <div class="row row-wide" data-speech-needs="keyterms">
       <div class="row-text">
         <label for="set-stt-keyterms">STT keyterms</label>
         <span class="hint">names and jargon the transcriber should get right. Enter or comma adds a term; × removes one. Takes effect the next time the mic starts.</span>
@@ -682,6 +692,9 @@
         <option value="silence-only">Off — silence only</option>
       </select></div>
     </div>
+    <!-- Shown when the current voice service hid one of the rows above or
+         in Voice output / Meetings (src/speechSettingsUi.ts). -->
+    <p class="hint speech-depends-hint" id="speech-depends-hint" hidden>Some options depend on your voice service. <button type="button" id="speech-depends-open" class="link-btn">Change it in Voice services.</button></p>
   </div>
 
   <div class="settings-group" data-section="voice-output" data-nav-target="voice" hidden>
@@ -704,9 +717,10 @@
         <option value="">System default</option>
       </select></div>
     </div>
-    <div class="row" id="row-tts-voice-server" data-advanced>
+    <div class="row" id="row-tts-voice-server" data-advanced data-speech-needs="server-voice">
       <div class="row-text">
         <label for="set-voice">TTS voice (server)</label>
+        <span class="hint" id="set-voice-hint"></span>
       </div>
       <div class="row-control"><select id="set-voice">
         <option value="aura-2-thalia-en">Thalia (F, warm)</option>
@@ -753,7 +767,7 @@
        its PATCH surface. -->
   <div class="settings-group" data-section="meetings" hidden>
     <div class="group-label">Meetings</div>
-    <div class="row" data-advanced>
+    <div class="row" data-advanced data-speech-needs="diarize">
       <div class="row-text">
         <label for="set-capture-diarize">Speaker labels</label>
         <span class="hint">identify speakers when the recording stops (adds a full-audio pass)</span>
@@ -1104,15 +1118,15 @@
               <span data-glyph="chevronDown" data-glyph-size="16"></span>
             </button>
             <div id="call-mode-menu" class="mic-mode-menu call-mode-menu" role="menu" aria-hidden="true" hidden>
-              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="realtime" aria-checked="false">
+              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="realtime" data-speech-needs="live-stt" aria-checked="false">
                 <span class="mic-toggle-text"><span class="mic-toggle-label">Live call</span><span class="mic-toggle-sub" data-sub-for="realtime"></span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
               </button>
-              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="liveVoice" aria-checked="false">
+              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="liveVoice" data-speech-needs="live-voice" aria-checked="false">
                 <span class="mic-toggle-text"><span class="mic-toggle-label">Live voice</span><span class="mic-toggle-sub" data-sub-for="liveVoice"></span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
               </button>
-              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="dictateRealtime" aria-checked="false">
+              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="dictateRealtime" data-speech-needs="live-stt" aria-checked="false">
                 <span class="mic-toggle-text"><span class="mic-toggle-label">Live dictation</span><span class="mic-toggle-sub" data-sub-for="dictateRealtime"></span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
               </button>

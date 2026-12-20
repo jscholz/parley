@@ -28,6 +28,10 @@ export const FRONTEND_SETTINGS = {
   streamingEngine:        { category: 'streaming',       default: 'server' },
   ttsEngine:              { category: 'streaming',       default: 'server' },
   voice:                  { category: 'streaming',       default: 'aura-2-thalia-en' },
+  // Voice chosen per text-to-speech provider OTHER than Deepgram Aura (which
+  // keeps `voice`): { <provider id>: <voice id> }. Switching provider and
+  // back brings each choice back instead of overwriting it.
+  ttsVoices:              { category: 'streaming',       default: {} },
   // tts + realtime default ON, as in src/settings.ts DEFAULTS. They were false
   // here until 2026-12-19: on a fresh server the client synced these values,
   // so a live call opened text-only (the bridge speaks only in 'talk' mode,

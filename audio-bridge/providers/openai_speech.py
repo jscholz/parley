@@ -497,6 +497,11 @@ TTS_INFO = ProviderInfo(
     fields=(_KEY_FIELD,),
     key_env=KEY_ENV,
     extra_env=("PARLEY_AUDIO_TTS_VOICE", "PARLEY_AUDIO_TTS_MODEL", BASE_URL_ENV),
+    # The speech guide's built-in voices; marin and cedar are its picks for quality.
+    voices=tuple((v, v.capitalize()) for v in (
+        "marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "fable",
+        "nova", "onyx", "sage", "shimmer", "verse",
+    )),
     note="OpenAI retires the models behind this route on 2027-01-06; after that it needs "
          "a compatible server (PARLEY_OPENAI_SPEECH_BASE_URL).",
 )

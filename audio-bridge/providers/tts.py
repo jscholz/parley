@@ -17,10 +17,14 @@ Contract:
 
 from __future__ import annotations
 
+import logging
+
 from typing import AsyncIterator, Callable, Dict, FrozenSet, List, Optional, Protocol
 
 from config import ProviderSpec
 from .base import CapabilityMissing, ProviderInfo
+
+logger = logging.getLogger(__name__)
 
 
 class TTSProvider(Protocol):
@@ -83,6 +87,35 @@ def tts_capabilities(name: str) -> Optional[FrozenSet[str]]:
     return info.capabilities if info is not None else None
 
 
+_FOREIGN_VOICE_LOGGED: set = set()
+
+
+def acceptable_voice(name: str, voice: Optional[str]) -> Optional[str]:
+    """``voice`` if provider ``name`` can be asked for it, else None (the
+    provider then speaks in its own default).
+
+    A client keeps one voice setting per provider, but an older client, a
+    per-chat voice assignment or a stale tab can still send another
+    provider's voice id. That is dropped here — logged once per pair, never
+    an error: a call must not fail over a picker value. A voice NO provider
+    declares is passed through (new voices appear before this list does,
+    and some providers have per-account voice ids).
+    """
+    v = (voice or "").strip()
+    if not v:
+        return None
+    mine = tts_provider_info(name)
+    if mine is not None and mine.voices is not None and any(v == vid for vid, _ in mine.voices):
+        return v
+    for other in list_tts_provider_info():
+        if other.id != name and other.voices and any(v == vid for vid, _ in other.voices):
+            if (name, v) not in _FOREIGN_VOICE_LOGGED:
+                _FOREIGN_VOICE_LOGGED.add((name, v))
+                logger.info("[tts] ignoring voice %r for provider %r: it is a %s voice", v, name, other.label)
+            return None
+    return v
+
+
 def require_tts_capability(name: str, capability: str, detail: str = "") -> None:
     """Raise :class:`CapabilityMissing` when *name* declares its
     capabilities and *capability* is not among them."""
@@ -92,6 +125,7 @@ def require_tts_capability(name: str, capability: str, detail: str = "") -> None
 
 
 __all__ = [
+    "acceptable_voice",
     "TTSProvider",
     "register_tts_provider",
     "get_tts_provider",

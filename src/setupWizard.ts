@@ -27,6 +27,7 @@
  */
 import { apiUrl } from './apiBase.ts';
 import { diag } from './util/log.ts';
+import * as speechCapabilities from './speechCapabilities.ts';
 import { icon } from './ui/icons.ts';
 import { isNativeShell, openExternal } from './native/externalLinks.ts';
 import { hasNativePush } from './notifications/nativeModel.ts';
@@ -87,6 +88,9 @@ const SLOTS: SlotDef[] = [
     connected: (s) => speechConnected(s.speech),
     connect: async (option, values, _model, group) => {
       const r = await post('/speech', { slot: group?.id, option_id: option.id, values });
+      // The save answers with what speech can do now: Settings and the call
+      // menu follow at once (speechSettingsUi.ts).
+      if (r.speech?.effective) speechCapabilities.set(r.speech.effective);
       const what = (group?.title || 'voice').toLowerCase();
       // connected: the audio service runs it now. saved: it starts at its next restart.
       let message = r.state === 'connected'

@@ -118,6 +118,10 @@ class ProviderInfo:
     # Test/smoke providers are registered but never offered to a user.
     hidden: bool = False
     presets: Tuple[Mapping[str, Any], ...] = field(default_factory=tuple)
+    # Text to speech: the voices a user can pick, as (id, label) pairs, in
+    # the order to offer them. None = the provider has no fixed list (voice
+    # ids are per-account, or free-form) and a setup screen shows no picker.
+    voices: Optional[Tuple[Tuple[str, str], ...]] = None
 
     def env_names(self) -> List[str]:
         seen: List[str] = []
@@ -148,6 +152,8 @@ class ProviderInfo:
             out["note"] = self.note
         if self.presets:
             out["presets"] = [dict(p) for p in self.presets]
+        if self.voices is not None:
+            out["voices"] = [{"id": vid, "label": label} for vid, label in self.voices]
         return out
 
 

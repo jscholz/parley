@@ -254,6 +254,9 @@ export async function flushOutbox() {
       try {
         const { readListFast } = await import('./keyterms.ts');
         kt = (await readListFast()) || [];
+        // Not sent to a speech-to-text service without vocabulary biasing.
+        const caps = await import('./speechCapabilities.ts');
+        if (!caps.supports(caps.get(), 'keyterms')) kt = [];
       } catch {}
       // apiUrl: in the CAP local-asset shell the page origin is
       // capacitor://localhost, where a relative fetch never reaches the

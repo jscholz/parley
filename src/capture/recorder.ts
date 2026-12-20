@@ -19,6 +19,7 @@ import {
   putLedger, getLedger, updateLedger, removeLedger,
 } from './segmentStore.ts';
 import { mintChatId } from '../conversations.ts';
+import * as speechCaps from '../speechCapabilities.ts';
 import { createUploader, type Uploader } from './uploader.ts';
 import * as syncStatus from './syncStatus.ts';
 import { apiUrl } from '../apiBase.ts';
@@ -473,7 +474,9 @@ export async function startMeetingCapture(
     await putLedger({
       id: capture.id, title: capture.title, linkedChat: capture.linked_chat,
       mintedSession: capture.minted_session,
-      diarize: settings.get().captureDiarize !== false,
+      // Speaker labels need a provider that can tell speakers apart; the
+      // stored default is kept for when one is selected again.
+      diarize: settings.get().captureDiarize !== false && speechCaps.supports(speechCaps.get(), 'diarize'),
       autoIngest: settings.get().captureAutoIngest,
       createdAt: Date.now(), registered: false, activated: false,
       stopRequested: false, marks: [],

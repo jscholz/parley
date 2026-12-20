@@ -214,6 +214,10 @@ async def handle_offer(request: "web.Request") -> "web.Response":
         ]
     else:
         peer.extra["keyterms"] = []
+    # Vocabulary biasing is a provider feature: a list sent for a provider
+    # without it is dropped (logged once), never a reason to fail the call.
+    from providers import acceptable_voice, supported_keyterms
+    peer.extra["keyterms"] = supported_keyterms(_VOICE_CONFIG.stt.provider, peer.extra["keyterms"], "call")
     # Log count unconditionally so an empty offer is visible too — the
     # only signal we have for "PWA didn't send anything." Without this,
     # an empty list silently slips through and STT runs un-biased.
@@ -230,7 +234,9 @@ async def handle_offer(request: "web.Request") -> "web.Response":
     # smuggle query params into the provider's TTS URL.
     peer_voice = payload.get("voice")
     if isinstance(peer_voice, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", peer_voice.strip()):
-        peer.extra["voice"] = peer_voice.strip()
+        # Another provider's voice id (a stale picker value) is ignored in
+        # favour of this provider's default.
+        peer.extra["voice"] = acceptable_voice(_VOICE_CONFIG.tts.provider, peer_voice.strip())
     else:
         peer.extra["voice"] = None
         if peer_voice:
@@ -538,9 +544,10 @@ async def handle_transcribe(request: "web.Request") -> "web.Response":
     # Lazy import so a config without webrtc deps still serves /v1/rtc/health.
     # Importing the package (not just the module) triggers self-registration
     # of the bundled deepgram adapter via providers/__init__.py.
-    from providers import get_stt_provider
+    from providers import get_stt_provider, supported_keyterms
 
     base_spec = _VOICE_CONFIG.stt
+    req_keyterms = supported_keyterms(base_spec.provider, req_keyterms, "transcribe")
     if req_keyterms:
         from dataclasses import replace
         merged_options = dict(base_spec.options)
@@ -621,6 +628,8 @@ async def handle_transcribe_diarized(request: "web.Request") -> "web.Response":
             seen_kt.add(s.lower())
             req_keyterms.append(s)
     spec = _VOICE_CONFIG.stt
+    from providers import supported_keyterms
+    req_keyterms = supported_keyterms(spec.provider, req_keyterms, "meeting")
     if req_keyterms:
         from dataclasses import replace
         merged_options = dict(spec.options)

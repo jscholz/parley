@@ -36,7 +36,7 @@ import { fetchBridgeCatalogue, canTranscribeRecordings } from './proxy/parley/sp
 import { installJsonCompression } from './proxy/compressJson.ts';
 import { resolveConfigPath } from './proxy/configPath.mjs';
 import * as parley from './proxy/parley/index.ts';
-import { initSetup, handleSetupStatus, handleSetupApply, handleSetupConnect, handleSetupProbe, handleSetupFlow, handleSetupSpeech } from './proxy/parley/setup.ts';
+import { initSetup, handleSetupStatus, handleSetupApply, handleSetupConnect, handleSetupProbe, handleSetupFlow, handleSetupSpeech, handleSpeechEffective } from './proxy/parley/setup.ts';
 import {
   FRONTEND_SETTINGS,
   readAllFrontend,
@@ -1715,6 +1715,10 @@ const requestHandler: http.RequestListener = async (req, res) => {
   }
   if (req.method === 'GET' && req.url === '/config') return handleConfig(req, res);
   if (req.method === 'GET' && req.url === '/api/keyterms') return handleKeytermsGet(req, res);
+  // What speech can do right now (provider + capabilities per slot): the app gates its speech settings on it.
+  if (req.method === 'GET' && (req.url === '/api/parley/speech/effective' || req.url?.startsWith('/api/parley/speech/effective?'))) {
+    return handleSpeechEffective(req, res);
+  }
   // The audio bridge's speech provider catalogue, for a setup screen — proxy/parley/speechProviders.ts.
   if (req.method === 'GET' && (req.url === '/api/parley/speech/providers' || req.url?.startsWith('/api/parley/speech/providers?'))) {
     return handleSpeechProviders(req, res, { bridgeUrl: AUDIO_BRIDGE_UPSTREAM });

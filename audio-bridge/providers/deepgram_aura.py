@@ -151,6 +151,13 @@ INFO = ProviderInfo(
     ),),
     key_env=("DEEPGRAM_API_KEY",),
     extra_env=("PARLEY_AUDIO_TTS_VOICE",),
+    voices=(
+        ("aura-2-thalia-en", "Thalia (F, warm)"), ("aura-2-luna-en", "Luna (F, soft)"),
+        ("aura-2-athena-en", "Athena (F, mature)"), ("aura-2-hera-en", "Hera (F, confident)"),
+        ("aura-2-stella-en", "Stella (F, friendly)"), ("aura-2-zeus-en", "Zeus (M, commanding)"),
+        ("aura-2-orion-en", "Orion (M, deep)"), ("aura-2-arcas-en", "Arcas (M, natural)"),
+        ("aura-2-perseus-en", "Perseus (M, youthful)"),
+    ),
 )
 
 # Self-register on import.

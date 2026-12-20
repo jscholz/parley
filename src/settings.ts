@@ -14,6 +14,7 @@ import * as statusSettings from './statusSettings.ts';
 import { supports } from './capabilities.ts';
 import { isDevMode, setDevMode } from './util/devMode.ts';
 import * as storageSettings from './storageSettings.ts';
+import * as speechSettingsUi from './speechSettingsUi.ts';
 import { log } from './util/log.ts';
 import {
   isPushSupported,
@@ -244,6 +245,9 @@ const DEFAULTS = {
   // stays false).
   tts: true,
   voice: 'aura-2-thalia-en',
+  // Per-provider voice for text-to-speech providers other than Deepgram
+  // Aura (which keeps `voice`): see proxy/parley/frontend-config.ts.
+  ttsVoices: {} as Record<string, string>,
   micDevice: '',
   streamingEngine: 'server',
   // Dictation mode (mic-button tap). ON (default) = live streaming
@@ -892,7 +896,7 @@ export function hydrate(handlers: {
     if (setTtsEngine) setTtsEngine.value = current.ttsEngine;
     if (setAudioFeedback) setAudioFeedback.value = String(Math.round(current.audioFeedbackVolume * 100));
     if (setAudioFeedbackVal) setAudioFeedbackVal.textContent = audioFeedbackLabel(current.audioFeedbackVolume);
-    if (setVoice) setVoice.value = current.voice;
+    if (setVoice) { setVoice.value = current.voice; speechSettingsUi.apply(); }
     if (setWake) setWake.checked = current.wakeLock;
     // Developer mode (util/devMode.ts): module-level flags, so a reload follows.
     const setDev = $any('set-devmode') as HTMLInputElement | null;
@@ -1099,9 +1103,17 @@ export function hydrate(handlers: {
     if (handlers.onMicChange) handlers.onMicChange();
   };
   if (setVoice) setVoice.onchange = () => {
-    set('voice', setVoice.value);
+    // Stored for the provider whose voices are listed (speechCapabilities.ts):
+    // Deepgram Aura keeps `voice`; any other provider gets its own entry.
+    speechSettingsUi.storePickedVoice(setVoice.value);
     if (handlers.onVoiceChange) handlers.onVoiceChange();
   };
+  // Which speech rows apply follows the voice service the server runs.
+  speechSettingsUi.init({
+    get: () => current,
+    set,
+    openVoiceServices: () => { void import('./setupWizard.ts').then((m) => m.openFromSettings('speech')); },
+  });
   if (setWake) setWake.onchange = () => {
     set('wakeLock', setWake.checked);
     if (handlers.onWakeLockChange) handlers.onWakeLockChange();
@@ -1446,6 +1458,7 @@ export function hydrate(handlers: {
     // Replaces the legacy refreshModelState path; the agent now declares
     // what's user-tunable via /v1/settings/schema.
     agentSettings.load().catch(() => {});
+    speechSettingsUi.onSettingsOpen();
     tasksSettings.load().catch(() => {});
     statusSettings.load().catch(() => {});
     storageSettings.load().catch(() => {});
@@ -1458,6 +1471,7 @@ export function hydrate(handlers: {
     // one HTTP roundtrip; runs after the close animation starts so it
     // doesn't block the dismiss.
     agentSettings.load().catch(() => {});
+    speechSettingsUi.onSettingsOpen();
     tasksSettings.load().catch(() => {});
     statusSettings.load().catch(() => {});
     storageSettings.load().catch(() => {});

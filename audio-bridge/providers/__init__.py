@@ -32,11 +32,11 @@ on demand inside peer.py at peer-connection setup time.
 from .base import CapabilityMissing, ProviderError, ProviderInfo, install_handshake_log_filter
 from .stt import (
     STTProvider, Transcript, get_stt_provider, register_stt_provider,
-    require_stt_capability, stt_capabilities,
+    require_stt_capability, stt_capabilities, supported_keyterms,
 )
 from .tts import (
     TTSProvider, get_tts_provider, register_tts_provider,
-    require_tts_capability, tts_capabilities,
+    acceptable_voice, require_tts_capability, tts_capabilities,
 )
 
 # Before any adapter opens a socket: keys must not reach a DEBUG log.
@@ -57,6 +57,8 @@ __all__ = [
     "ProviderError",
     "ProviderInfo",
     "require_stt_capability",
+    "supported_keyterms",
+    "acceptable_voice",
     "require_tts_capability",
     "stt_capabilities",
     "tts_capabilities",

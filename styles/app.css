@@ -5948,6 +5948,22 @@
 
 #settings .row[data-setup-row][data-status="error"] .hint { color: var(--danger); }
 
+/* Speech settings follow the voice service (src/speechSettingsUi.ts): a row
+   the current provider cannot honour is hidden, not greyed; with no provider
+   the Voice section is the one pointer row. */
+.speech-off { display: none !important; }
+#settings #speech-setup-row[hidden] { display: none; }
+#settings .settings-group.speech-none > .row:not(#speech-setup-row) { display: none !important; }
+/* …and no "N more in Advanced mode" under it: those rows are not on offer. */
+#settings .settings-group.speech-none > .settings-advanced-hint { display: none !important; }
+#settings .settings-group.speech-none:not([data-section="voice-input"]) { display: none !important; }
+#settings .speech-depends-hint { margin: var(--space-3) 0 0; }
+#settings .speech-depends-hint[hidden] { display: none; }
+#settings .link-btn {
+  appearance: none; -webkit-appearance: none; background: none; border: 0; padding: 0; margin: 0;
+  font: inherit; color: var(--primary); text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+
 @media (max-width: 560px) {
   .setup-overlay { align-items: flex-end; padding: 0; padding-top: max(var(--space-5), env(safe-area-inset-top)); }
   .setup-card {

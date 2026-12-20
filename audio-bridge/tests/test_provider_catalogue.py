@@ -18,6 +18,7 @@ from catalogue import LIVE_USAGE, build_catalogue, stt_caveats  # noqa: E402
 from config import ProviderSpec, VoiceConfig, voice_config_from_env  # noqa: E402
 from pcm import PcmResampler, resample_pcm  # noqa: E402
 from providers import (  # noqa: E402
+    acceptable_voice, supported_keyterms,
     CapabilityMissing, get_stt_provider, get_tts_provider, register_stt_provider,
     require_stt_capability, stt_capabilities, tts_capabilities,
 )
@@ -222,3 +223,63 @@ def test_live_slot_says_how_to_use_it():
     slots = {s["id"]: s for s in build_catalogue(VoiceConfig.defaults(), {})["slots"]}
     assert slots["live"]["usage"] == LIVE_USAGE == "To use it, turn on Live voice in the call menu."
     assert "usage" not in slots["stt"] and "usage" not in slots["tts"]
+
+
+def test_effective_says_what_speech_can_do_right_now():
+    """The one document a client gates its own settings on."""
+    none = build_catalogue(VoiceConfig.defaults(), {})["effective"]
+    assert none == {"stt": None, "tts": None, "live": {"configured": False}}, "no key: nothing a setting could act on"
+
+    dg = build_catalogue(VoiceConfig.defaults(), {"DEEPGRAM_API_KEY": "k"})["effective"]
+    assert dg["stt"] == {"provider": "deepgram", "label": "Deepgram",
+                         "capabilities": ["batch", "diarize", "interim", "keyterms", "live"]}
+    assert dg["tts"]["provider"] == "deepgram_aura" and dg["tts"]["capabilities"] == ["streaming"]
+    assert dg["tts"]["voices"][0] == {"id": "aura-2-thalia-en", "label": "Thalia (F, warm)"} and len(dg["tts"]["voices"]) == 9
+
+    env = {"PARLEY_AUDIO_STT_PROVIDER": "openai", "PARLEY_AUDIO_TTS_PROVIDER": "elevenlabs",
+           "PARLEY_OPENAI_SPEECH_KEY": "k", "ELEVENLABS_API_KEY": "k", "PARLEY_LIVE_URL": "ws://x/y"}
+    mixed = build_catalogue(voice_config_from_env(env), env)["effective"]
+    assert mixed["stt"]["provider"] == "openai" and "diarize" not in mixed["stt"]["capabilities"] and "keyterms" in mixed["stt"]["capabilities"]
+    assert mixed["tts"] == {"provider": "elevenlabs", "label": "ElevenLabs", "capabilities": ["streaming"], "voices": None}, \
+        "ElevenLabs voice ids are per account: no fixed list"
+    assert mixed["live"] == {"configured": True}
+
+    # Selected but without its key: not effective.
+    half = {"PARLEY_AUDIO_TTS_PROVIDER": "openai", "DEEPGRAM_API_KEY": "k"}
+    eff = build_catalogue(voice_config_from_env(half), half)["effective"]
+    assert eff["stt"]["provider"] == "deepgram" and eff["tts"] is None
+    # Voices ride the tts options too, for the setup screen.
+    tts = {o["id"]: o for o in build_catalogue(VoiceConfig.defaults(), {})["slots"][1]["options"]}
+    assert [v["id"] for v in tts["openai"]["voices"]][:2] == ["marin", "cedar"] and "voices" not in tts["elevenlabs"]
+
+
+def test_key_terms_are_dropped_for_a_provider_without_vocabulary_biasing(caplog):
+    caplog.set_level(logging.INFO)
+    assert supported_keyterms("deepgram", ["Parley", "Hermes"]) == ["Parley", "Hermes"]
+    assert supported_keyterms("openai", ["Parley"]) == ["Parley"]
+    assert supported_keyterms("deepgram", []) == []
+    # noop declares only `live`: no vocabulary biasing.
+    assert supported_keyterms("noop", ["Parley", "Hermes"], "call") == []
+    assert supported_keyterms("noop", ["Parley"], "transcribe") == []
+    said = [r.getMessage() for r in caplog.records if "key term" in r.getMessage()]
+    assert len(said) == 1 and "'noop'" in said[0], f"logged once per provider, never an error: {said}"
+    # A provider registered without a record declares nothing and is left alone.
+    register_stt_provider("undeclared-kt", lambda spec: None)
+    assert supported_keyterms("undeclared-kt", ["x"]) == ["x"]
+
+
+def test_another_providers_voice_is_ignored_not_an_error(caplog):
+    caplog.set_level(logging.INFO)
+    assert acceptable_voice("deepgram_aura", "aura-2-luna-en") == "aura-2-luna-en"
+    assert acceptable_voice("openai", "cedar") == "cedar"
+    # A Deepgram voice arriving for another provider: that provider's default speaks.
+    assert acceptable_voice("openai", "aura-2-luna-en") is None
+    assert acceptable_voice("elevenlabs", "aura-2-luna-en") is None
+    assert acceptable_voice("elevenlabs", "aura-2-luna-en") is None
+    assert acceptable_voice("deepgram_aura", "marin") is None
+    # A voice nobody declares passes: per-account ids, or a voice newer than the list.
+    assert acceptable_voice("elevenlabs", "JBFqnCBsd6RMkjVDRZzb") == "JBFqnCBsd6RMkjVDRZzb"
+    assert acceptable_voice("openai", "brand-new-voice") == "brand-new-voice"
+    assert acceptable_voice("openai", "") is None and acceptable_voice("openai", None) is None
+    said = [r.getMessage() for r in caplog.records if "ignoring voice" in r.getMessage()]
+    assert len(said) == 3, f"once per (provider, voice): {said}"

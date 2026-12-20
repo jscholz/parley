@@ -37,6 +37,7 @@
  */
 
 import { log, diag } from '../../util/log.ts';
+import * as speechCaps from '../../speechCapabilities.ts';
 import { apiUrl } from '../../apiBase.ts';
 import { logAudioState } from '../shared/headphones.ts';
 import { playFeedback, haptic } from '../shared/feedback.ts';
@@ -1287,6 +1288,9 @@ export async function open(
     const { readListFast } = await import('../../keyterms.ts');
     keyterms = (await readListFast()) || [];
   } catch {}
+  // Key terms are a provider feature: the stored list stays, but is not sent
+  // to a speech-to-text service that does no vocabulary biasing.
+  if (!speechCaps.supports(speechCaps.get(), 'keyterms')) keyterms = [];
   log('[webrtc] offer keyterms=', keyterms.length,
     keyterms.length ? `(first: ${keyterms[0]})` : '',
     `+${Math.round(performance.now() - tKt)}ms`);
@@ -1299,12 +1303,14 @@ export async function open(
   // static YAML default is only the last resort. Before this the offer
   // omitted voice entirely, so realtime calls IGNORED the picker
   // (decorative-settings audit 2026-08-04).
+  // The voice asked for is the CURRENT provider's (speechCapabilities.ts):
+  // each text-to-speech service has its own stored choice, and another
+  // service's voice id is never sent.
   let voice = '';
   try {
     const si = await import('../../sessionIdentity.ts');
-    voice = (opts?.sessionId ? si.voiceFor(opts.sessionId) : undefined)
-      ?? settings.get().voice ?? '';
-  } catch { voice = settings.get().voice ?? ''; }
+    voice = speechCaps.voiceForCall(speechCaps.get(), settings.get() as any, opts?.sessionId ? si.voiceFor(opts.sessionId) : undefined);
+  } catch { voice = speechCaps.voiceForCall(speechCaps.get(), settings.get() as any); }
   const offerPayload: Record<string, unknown> = {
     sdp: pc.localDescription?.sdp ?? '',
     type: pc.localDescription?.type ?? 'offer',
