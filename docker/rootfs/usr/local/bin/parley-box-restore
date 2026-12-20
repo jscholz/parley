@@ -1,0 +1,4 @@
+#!/bin/sh
+# Restore a backup into an empty data volume (docker/README.md, "Backups > Restore").
+#   parley-box-restore [--from DIR|s3:URL|FILE.tar] [--key-file F] [--list] [--in-place] [SNAPSHOT|latest]
+exec /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py restore "$@"

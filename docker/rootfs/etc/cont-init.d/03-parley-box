@@ -46,3 +46,8 @@ chown hermes:hermes "$HOME_DIR/.env"
     /opt/hermes/.venv/bin/python /opt/parley-box/plugin-deps.py 2>&1 \
     || echo "[parley-box] plugin dependencies: not built; the gateway may start without some plugin packages"
 
+# Backups (docker/README.md, "Backups"): the recovery key, made once. Shown in
+# the setup wizard and in Settings > Storage; the box-backup directory is the
+# owner's alone.
+install -d -m 700 -o hermes -g hermes "$HOME_DIR/box-backup"
+/command/s6-setuidgid hermes /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py key init >/dev/null

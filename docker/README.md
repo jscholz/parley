@@ -23,6 +23,7 @@ for moving ports.
 | `memory-db` | PostgreSQL 18 + pgvector for memory | `PARLEY_MEMORY_DB_PORT` 8766 |
 | `memory` (+ `memory-log`) | the memory server, Hindsight | `PARLEY_MEMORY_PORT` 8765 |
 | `memory-watch` | memory health check every 15 min | — |
+| `backup` | nightly encrypted backups, weekly thinning + check, backup health every 15 min | — |
 | `dashboard` (from the Hermes image) | off unless `HERMES_DASHBOARD=1` | `HERMES_DASHBOARD_PORT` 9119 |
 
 The base image is pinned: `nousresearch/hermes-agent:v1.0.7@sha256:23c880e7…`
@@ -78,8 +79,12 @@ Hermes (gateway)                       memory server (Hindsight 0.6.2)          
   refreshing it logs both out. Before a model is connected, memory is idle
   (there are no turns to save); the server starts without testing the model.
 * **Client**: Hermes' `hindsight` memory provider, plugin 2.0.0 at the commit
-  Hermes' own catalog pins, with `hindsight-client` 0.10.1 beside the Parley
-  plugin's packages in `/opt/parley-pydeps` (Hermes' own environment is sealed).
+  Hermes' own catalog pins. Its packages come from Hermes' dependency
+  environment, which first boot builds for the enabled plugins
+  (`rootfs/opt/parley-box/plugin-deps.py`): PM resolves the plugin's own
+  declaration, which gave `hindsight-client` 1.3.3 on 2026-12-20, not the
+  0.10.1 pinned in `/opt/parley-pydeps` (that copy only serves the box's own
+  scripts; the hermes launcher resets PYTHONPATH).
   First boot sets `memory.provider: hindsight` (once — a later choice sticks)
   and writes `/opt/data/hindsight/config.json` (bank `box`; a key you change
   stays changed; `observation_scopes: "combined"` is required with server 0.6.2,
@@ -146,19 +151,140 @@ new); the database service refuses to start on a mismatched directory instead
 of damaging it. A different embedding model means re-embedding: start over
 with an empty `memory/` directory or re-import.
 
-## Backup and wipe
+## Backups
 
-Everything is in the volume (`<project>_parley-box-data`, e.g.
-`parleybox_parley-box-data`).
+On by default, nothing to set up. Every night the box takes an encrypted
+[restic](https://restic.net) snapshot of everything that is yours — all of
+`/opt/data`: settings and keys (`.env`, `config.yaml`, `auth.json` sign-ins),
+chats, memory, skills, cron, Parley's data including meeting recordings and
+live-call frames. Settings › Storage › Backups shows when it last ran, how big
+the backups are, and has Back up now, Download backup, Show recovery key and
+the destinations. The tool is `/opt/parley-box/backup/backup.py`
+(`docker exec <box> parley-box-backup status|run|health|…`); the proxy only
+fronts it, and it never needs the agent.
 
-* Back up (box stopped, so the database is consistent):
-  `docker compose -f docker/compose.yaml stop` then
-  `docker run --rm -v parleybox_parley-box-data:/data -v "$PWD":/out debian:trixie-slim tar -czf /out/parley-box-backup.tgz -C /data .`
-* Restore: the same `tar -xzf` into an empty volume, then start the box.
-* Memory only, live: `docker exec <box> sh -c '/opt/hindsight/pgsql/bin/pg_dump -h 127.0.0.1 -p ${PARLEY_MEMORY_DB_PORT:-8766} -U hindsight hindsight' > memory.sql`
-  (password in `/opt/data/memory/db-password`, `PGPASSWORD=...`).
-* Wipe everything: `docker compose -f docker/compose.yaml down -v`.
-* Wipe memory only: stop the box, delete `memory/postgres` in the volume, start it.
+**Where they are.** First inside the box's own volume
+(`/opt/data/box-backup/repo`). That protects against mistakes and damaged
+files, **not against losing the machine** — the UI says so until a destination
+is added. Each destination gets a copy of every snapshot after each run
+(`restic copy`):
+
+* **A folder on this machine** (ideally another disk), bind-mounted at
+  `/backup-folder`. In compose.yaml, under `volumes:`
+  `- /srv/parley-backups:/backup-folder`, then `sudo chown 10000:10000 /srv/parley-backups`
+  (the box's user) and restart. Settings shows whether one is mounted.
+* **Any S3-compatible bucket** (AWS, Backblaze B2, Cloudflare R2, Wasabi,
+  MinIO …): endpoint, bucket, optional folder and region, access key, secret.
+  Checked when added with a cheap read (`restic cat config`; a wrong key, a
+  missing bucket or an unreachable endpoint is reported at once), then the
+  repository is created there. The keys are write-only: never shown again.
+* Google Drive comes with the Google sign-in work: a destination *kind* is data
+  in `backup.py` (`destination_kinds`, `dest_repo`, `dest_env`; the UI renders
+  its fields), so it is one more kind through restic's rclone backend.
+
+You can also ask your agent to copy backups somewhere; nothing depends on it.
+
+**Recovery key.** The restic password, made at first boot
+(`/opt/data/box-backup/recovery-key`, 30 characters in 6 groups). The setup
+wizard shows it once, with an "I saved it" confirmation; afterwards Settings ›
+Storage › Show recovery key (asks first; `POST /api/parley/backup/recovery-key`
+with the header `x-parley-intent: show-recovery-key` is the only route that
+returns it). **Without it no backup can be restored.** It and the S3
+credentials (`destinations.json`, mode 600) live in the volume, so a restore
+brings them back; they never appear in logs, status responses or file names.
+
+**What a snapshot holds.** All of `/opt/data` except things that rebuild
+themselves (constants `EXCLUDES` in backup.py):
+
+| Excluded | Why |
+|---|---|
+| `box-backup/repo`, `box-backup/state` | the backups themselves, run state |
+| `installs/` | Hermes' plugin dependency environments (~1.5 GB), rebuilt from the image's lock at first boot |
+| `cache/uv`, `cache/restic`, `cache/scratch`, `.cache/` | package / index / compile caches |
+| `parley/speech-cache/` | read-aloud audio, made again on demand |
+| `.disk_reserve` | Hermes' ballast file |
+| live database files | replaced by consistent copies, below |
+
+Models are baked into the image and never in the volume. Meeting audio and
+live-call frames are included.
+
+**Live databases** are never copied as files. Every SQLite database (found by
+its header: `state.db`, `.hermes/parley.db`, `kanban.db`, `response_store.db`,
+`cron/executions.db`, …) is copied with SQLite's online backup API through the
+image's fixed library (`/usr/local/lib/libsqlite3.so.3.53.4`, built by the
+Hermes base for the WAL-reset bug; the tool refuses anything older than
+3.51.3) and checked with `PRAGMA quick_check`. The memory database is dumped
+with `pg_dump --format=custom` from the box's own server. Both go to
+`box-backup/dumps/` (with `MANIFEST.json`) and into the snapshot; the live
+files (`*.db`, `-wal`, `-shm`, `memory/postgres`) are excluded. With memory
+off and its server stopped, `memory/postgres` is taken as files instead.
+
+**Schedule.** The `backup` s6 service: every night at `PARLEY_BACKUP_TIME`
+(default `03:30`) in `TZ` (an IANA name, default UTC; set both in box.env);
+a box that has never backed up makes its first backup 5 minutes after it
+starts; a night missed while the box was off runs on the next start. Weekly
+(first run 7 days after the last): `restic forget --prune` keeping
+**7 daily, 4 weekly, 6 monthly** (also on each destination), and
+`restic check --read-data-subset=2%`. Runs are nice 19 / idle I/O class,
+restic is held to 2 threads (`PARLEY_BACKUP_THREADS`), one at a time (a lock;
+Back up now while one runs says so), and nothing in a run blocks the agent: the
+SQLite copies read under WAL, pg_dump takes an MVCC snapshot.
+`PARLEY_BOX_BACKUPS=off` stops the schedule.
+
+**Health.** Settings › Health › backup (same files as memory, refreshed every
+15 min and after each run): FAIL when no backup succeeded in **26 h**, a
+destination's last copy failed, or the weekly check found damage; WARN for
+an unsaved recovery key or files restic could not read. Going to FAIL sends
+one push ("Backups are failing"), not one every 15 minutes.
+
+**Download backup** gives one file, `parley-backup-YYYY-MM-DD.tar`: a README
+plus `repo/`, the local encrypted restic repository with every snapshot (the
+tool holds its run lock while it streams, so the copy is consistent). Keep it
+and the recovery key in different places.
+
+### Restore
+
+Into an empty volume, from a box that is not running:
+
+```
+docker compose -p <project> -f docker/compose.yaml down -v      # or a new project
+docker compose -p <project> -f docker/compose.yaml create        # makes the empty volume
+tar -xf parley-backup-2026-12-20.tar
+docker run --rm -it -v <project>_parley-box-data:/opt/data \
+  -v "$PWD/parley-backup-2026-12-20:/restore:ro" \
+  --entrypoint /usr/local/bin/parley-box-restore <image> --from /restore/repo latest
+docker compose -p <project> -f docker/compose.yaml up -d
+```
+
+It asks for the recovery key (or `--key-file FILE` / `-e PARLEY_RECOVERY_KEY`;
+any case, spaces or dashes). `--from` also takes the `.tar` itself, a folder
+destination (`/backup-folder/parley-box-backup`), or an S3 repository
+(`s3:https://host/bucket/parley-box-backup` with `-e AWS_ACCESS_KEY_ID -e
+AWS_SECRET_ACCESS_KEY` and `--network host` for a local endpoint); without
+`--from` it uses the volume's own repository. `--list` shows the snapshots;
+name one instead of `latest`. `--in-place` restores over existing data after
+moving it to `box-backup/before-restore-<time>/` (for "undo a mistake";
+delete that folder once you are happy).
+
+What it does: `restic restore <snapshot>:/opt/data`, puts each SQLite copy back
+at its path, creates a fresh PostgreSQL cluster with the restored password and
+`pg_restore`s the memory dump into it, removes the dumps, makes everything
+owned by the box's user. At the next start the box rebuilds `installs/` (about
+30 s, needs the package index) and carries on with the same recovery key and
+destinations. Tested 2026-12-20 on redacted (chats, a memory recall and a
+meeting recording's bytes identical after restoring a downloaded backup, and
+from an S3 destination, into a wiped box).
+
+With plain restic on any computer: `restic -r parley-backup-…/repo restore
+latest --target out` — files in `out/opt/data`; databases in
+`out/opt/data/box-backup/dumps` (`sqlite/<path>` belongs at `<path>`;
+`postgres/hindsight.dump` is for `pg_restore -d hindsight`).
+
+### Wipe
+
+* Everything: `docker compose -f docker/compose.yaml down -v` (the in-volume
+  backups go too — download one first, or have a destination).
+* Memory only: stop the box, delete `memory/postgres` in the volume, start it.
 
 ## Two boxes on one host
 

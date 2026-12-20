@@ -111,6 +111,17 @@ RUN cd /opt/hindsight && HF_HOME=/tmp/hf HF_HUB_DISABLE_TELEMETRY=1 /opt/hindsig
  && HF_HOME=/tmp/hf HF_HUB_DISABLE_TELEMETRY=1 /opt/hindsight/venv/bin/python fetch-models.py rerank "$RERANK_MODEL" "$RERANK_REVISION" /opt/hindsight/models/rerank \
  && rm -rf /tmp/hf && printf '%s@%s\n%s@%s\n' "$EMBED_MODEL" "$EMBED_REVISION" "$RERANK_MODEL" "$RERANK_REVISION" > /opt/hindsight/models/VERSIONS
 
+# Backups (docker/README.md, "Backups"): restic, pinned and checksum-verified
+# (the sha256 is the release's SHA256SUMS line, whose signature by the restic
+# release key CF8F 18F2 8445 7597 3F79 D4E1 91A6 868B D3F7 A907 was checked).
+ARG RESTIC_VERSION=0.19.1
+ARG RESTIC_SHA256=f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c
+RUN curl -fsSL "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2" -o /tmp/restic.bz2 \
+ && echo "${RESTIC_SHA256}  /tmp/restic.bz2" | sha256sum -c - \
+ && /opt/hermes/.venv/bin/python -c "import bz2, shutil; shutil.copyfileobj(bz2.open('/tmp/restic.bz2'), open('/usr/local/bin/restic', 'wb'))" \
+ && rm /tmp/restic.bz2 && chmod 0755 /usr/local/bin/restic \
+ && /usr/local/bin/restic version | grep -q "^restic ${RESTIC_VERSION} "
+
 COPY . .
 RUN npm run build && chown -R hermes:hermes /opt/parley
 
@@ -118,10 +129,13 @@ COPY docker/rootfs/ /
 RUN chmod 0755 /etc/cont-init.d/03-parley-box \
       /etc/s6-overlay/s6-rc.d/*/run /etc/s6-overlay/s6-rc.d/*/finish \
       /opt/parley-box/*.sh /opt/parley-box/*.py /opt/parley-box/memory/*.sh /opt/parley-box/memory/*.py \
- && cd /opt/hindsight && /opt/hindsight/venv/bin/python /opt/parley-box/memory/serve.py --self-test
+      /opt/parley-box/backup/*.py /usr/local/bin/parley-box-backup /usr/local/bin/parley-box-restore \
+ && cd /opt/hindsight && /opt/hindsight/venv/bin/python /opt/parley-box/memory/serve.py --self-test \
+ && /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py selftest
 
 ENV PARLEY_HOME=/opt/data/parley \
     PARLEY_LLM_RELAY=1 \
-    PARLEY_HEALTH_RUNNERS="memory=/opt/hermes/.venv/bin/python /opt/parley-box/memory/health.py"
+    PARLEY_HEALTH_RUNNERS="memory=/opt/hermes/.venv/bin/python /opt/parley-box/memory/health.py;backup=/opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py health" \
+    PARLEY_BACKUP_CMD="/opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py"
 EXPOSE 3001
 CMD ["gateway", "run"]

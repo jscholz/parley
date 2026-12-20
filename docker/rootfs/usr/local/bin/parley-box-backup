@@ -1,0 +1,7 @@
+#!/bin/sh
+# The box's backup tool (status, run, health, export, key, dest-add, dest-remove, restore).
+# As root (docker exec), it drops to the hermes user so files stay hermes-owned.
+if [ "$(id -u)" = 0 ] && [ "${1:-}" != restore ]; then
+    exec /command/s6-setuidgid hermes /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py "$@"
+fi
+exec /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py "$@"

@@ -30,6 +30,11 @@ services:
         required: false
     volumes:
       - parley-box-data:/opt/data
+      # Optional backup destination: a folder on this machine (ideally another
+      # disk). Uncomment, create the folder, give the box's user write access
+      # (sudo chown 10000:10000 /srv/parley-backups), then add it in
+      # Settings > Storage > Backups. docker/README.md, "Backups".
+      # - /srv/parley-backups:/backup-folder
 
 volumes:
   parley-box-data:
