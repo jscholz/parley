@@ -38,6 +38,11 @@ process.stdin.on('end', () => {
     case 'dest-remove': out({ ok: true }); break;
     case 'export':
       if (mode === 'busy') { process.stderr.write('a backup is running\\n'); process.exit(75); }
+      if (mode === 'fail-midway') {
+        // Part of the archive, then an I/O error: the exit code says it failed.
+        process.stdout.write(Buffer.alloc(200000, 7), () => setTimeout(() => process.exit(1), 50));
+        break;
+      }
       process.stdout.write(Buffer.alloc(4096, 7)); break;
     default: process.exit(1);
   }
@@ -111,15 +116,22 @@ test('Back up now: 202, or 409 while a run holds the lock', async () => {
   await fs.writeFile(path.join(dir, 'mode'), 'busy');
   try {
     assert.equal((await req('POST', '/api/parley/backup/run', '{}')).status, 409);
-    const dl = await req('GET', '/api/parley/backup/download');
+    const dl = await req('GET', await ticketUrl());
     assert.equal(dl.status, 409, 'no download while a run changes the repository');
   } finally { await fs.rm(path.join(dir, 'mode')); }
   const run = (await calls()).filter((c) => c.args[0] === 'run').pop()!;
   assert.deepEqual(run.args, ['run', '--reason', 'manual', '--detach']);
 });
 
+async function ticketUrl(headers: Record<string, string> = {}): Promise<string> {
+  const t = await req('POST', '/api/parley/backup/download-ticket', undefined, { 'x-parley-intent': 'download-backup', ...headers });
+  assert.equal(t.status, 200, t.body.toString());
+  assert.equal(t.headers['cache-control'], 'no-store');
+  return JSON.parse(t.body.toString()).url;
+}
+
 test('Download backup streams the tool\'s tar under a plain dated name', async () => {
-  const r = await req('GET', '/api/parley/backup/download');
+  const r = await req('GET', await ticketUrl());
   assert.equal(r.status, 200);
   assert.equal(r.headers['content-type'], 'application/x-tar');
   assert.match(String(r.headers['content-disposition']), /^attachment; filename="parley-backup-\d{4}-\d{2}-\d{2}\.tar"$/);
@@ -137,4 +149,60 @@ test('no backup tool (not a Parley box): every route is a 404', async () => {
     if (prev !== undefined) process.env.PARLEY_BACKUP_CMD = prev;
     setBackupCommandForTests([process.execPath, path.join(dir, 'tool.cjs')]);
   }
+});
+
+test('the download needs a one-use ticket asked for with the intent header (review finding 2)', async () => {
+  assert.equal((await req('GET', '/api/parley/backup/download')).status, 403, 'no ticket');
+  assert.equal((await req('GET', '/api/parley/backup/download?ticket=guessed')).status, 403, 'a made-up ticket');
+  assert.equal((await req('POST', '/api/parley/backup/download-ticket')).status, 400, 'no intent header');
+  const url = await ticketUrl();
+  assert.equal((await req('GET', url)).status, 200);
+  assert.equal((await req('GET', url)).status, 403, 'a ticket works once');
+});
+
+test('recovery key and download refuse a request from another site, even with the header', async () => {
+  const evil = { origin: 'https://evil.example' };
+  const key = await req('POST', '/api/parley/backup/recovery-key', undefined, { 'x-parley-intent': 'show-recovery-key', ...evil });
+  assert.equal(key.status, 403);
+  assert.ok(!key.body.toString().includes('ABCDE'));
+  assert.equal((await req('POST', '/api/parley/backup/download-ticket', undefined, { 'x-parley-intent': 'download-backup', ...evil })).status, 403);
+  const cross = await req('POST', '/api/parley/backup/recovery-key', undefined, { 'x-parley-intent': 'show-recovery-key', 'sec-fetch-site': 'cross-site' });
+  assert.equal(cross.status, 403, 'Sec-Fetch-Site cross-site');
+  // The capacitor shell origins pass the general CSRF check, not this one.
+  assert.equal((await req('POST', '/api/parley/backup/recovery-key', undefined, { 'x-parley-intent': 'show-recovery-key', origin: 'capacitor://localhost' })).status, 403);
+  // The page itself: Origin = the host it was served from.
+  const host = new URL(base).host;
+  const own = await req('POST', '/api/parley/backup/recovery-key', undefined, { 'x-parley-intent': 'show-recovery-key', origin: `http://${host}`, 'sec-fetch-site': 'same-origin' });
+  assert.equal(own.status, 200);
+  assert.equal(own.headers['cache-control'], 'no-store');
+  const url = await ticketUrl({ origin: `http://${host}` });
+  const dl = await req('GET', url, undefined, { 'sec-fetch-site': 'same-origin' });
+  assert.equal(dl.status, 200);
+  assert.equal(dl.headers['cache-control'], 'no-store');
+});
+
+test('an export that fails part-way never ends as a complete download (review finding 8)', async () => {
+  await fs.writeFile(path.join(dir, 'mode'), 'fail-midway');
+  try {
+    const url = await ticketUrl();
+    // A raw HTTP read: the status line arrives, then the connection is cut
+    // without the terminating chunk — a client sees an error, not a finished file.
+    const outcome = await new Promise<{ status: number; bytes: number; complete: boolean; error: string }>((resolve) => {
+      const r = http.get(base + url, (res) => {
+        let bytes = 0;
+        res.on('data', (d) => { bytes += d.length; });
+        res.on('end', () => resolve({ status: res.statusCode || 0, bytes, complete: res.complete, error: '' }));
+        res.on('error', (e) => resolve({ status: res.statusCode || 0, bytes, complete: res.complete, error: e.message }));
+        res.on('aborted', () => resolve({ status: res.statusCode || 0, bytes, complete: false, error: 'aborted' }));
+      });
+      r.on('error', (e) => resolve({ status: 0, bytes: 0, complete: false, error: e.message }));
+    });
+    assert.equal(outcome.status, 200, 'the stream had started');
+    assert.ok(outcome.bytes > 0, 'part of the archive arrived');
+    assert.equal(outcome.complete, false, `the response must not complete normally: ${JSON.stringify(outcome)}`);
+    // fetch, like a browser, rejects the body.
+    const url2 = await ticketUrl();
+    const r = await fetch(base + url2);
+    await assert.rejects(r.arrayBuffer());
+  } finally { await fs.rm(path.join(dir, 'mode')); }
 });

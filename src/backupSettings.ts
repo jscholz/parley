@@ -434,8 +434,22 @@ async function download(): Promise<void> {
   const fresh = await fetchStatus();
   if (fresh) status = fresh;
   if (status?.running) { toast('A backup is running — download when it has finished'); render(); return; }
+  // A one-use ticket first (asked for with an intent header a foreign page cannot
+  // send), then the download itself as a plain navigation that streams to disk.
+  let url = '';
+  try {
+    const r = await fetch(apiUrl('/api/parley/backup/download-ticket'), {
+      method: 'POST', headers: { 'x-parley-intent': 'download-backup' },
+    });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j?.url) throw new Error(j?.message || `HTTP ${r.status}`);
+    url = String(j.url);
+  } catch (e: any) {
+    toast(`Could not start the download: ${e?.message ?? e}`);
+    return;
+  }
   const a = document.createElement('a');
-  a.href = apiUrl('/api/parley/backup/download');
+  a.href = apiUrl(url);
   a.download = '';
   a.rel = 'noopener';
   document.body.appendChild(a);

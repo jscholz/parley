@@ -59,7 +59,7 @@ const json = (route, status, body) => route.fulfill({ status, contentType: 'appl
 export default async function run({ page, log }) {
   const s = { st: backupState({ recovery_key: { exists: true, acknowledged: false }, last_success_at: null, last_run: null, repo: {},
     health: { worst: 'WARN', lines: [{ level: 'OK', id: 'last-backup', text: 'no backup yet' }, { level: 'WARN', id: 'recovery-key', text: 'not saved' }] } }),
-  reveals: [], saved: 0, runs: 0, adds: [], deletes: [], downloads: 0, pollsWhileRunning: 0 };
+  reveals: [], saved: 0, runs: 0, adds: [], deletes: [], downloads: 0, tickets: [], downloadUrls: [], pollsWhileRunning: 0 };
   await page.route('**/api/parley/backup', (route) => {
     if (s.st.running && ++s.pollsWhileRunning >= 2) {
       s.st = backupState({ recovery_key: { exists: true, acknowledged: true } });
@@ -93,8 +93,13 @@ export default async function run({ page, log }) {
     s.deletes.push(route.request().url().split('/').pop()); s.st.destinations = []; s.st.local_only = true;
     json(route, 200, { ok: true });
   });
-  await page.route('**/api/parley/backup/download', (route) => {
+  await page.route('**/api/parley/backup/download-ticket', (route) => {
+    s.tickets.push(route.request().headers()['x-parley-intent'] || '');
+    json(route, 200, { ticket: 'T1cket', url: '/api/parley/backup/download?ticket=T1cket', expires_in_s: 60 });
+  });
+  await page.route(/\/api\/parley\/backup\/download\?ticket=/, (route) => {
     s.downloads += 1;
+    s.downloadUrls.push(route.request().url());
     route.fulfill({ status: 200, headers: { 'content-type': 'application/x-tar', 'content-disposition': 'attachment; filename="parley-backup-2026-12-20.tar"' }, body: 'tar' });
   });
 
@@ -132,9 +137,10 @@ export default async function run({ page, log }) {
   await page.click(`${B} [data-role="download"]`);
   for (let t = Date.now(); s.downloads < 1 && Date.now() - t < 5_000;) await new Promise((r) => setTimeout(r, 100));
   const dl = await dlEvent;
-  assert(s.downloads === 1 || /\/api\/parley\/backup\/download$/.test(dl?.url() || ''), `Download backup asked the download route (${s.downloads}, ${dl?.url()})`);
+  assert(s.tickets.length === 1 && s.tickets[0] === 'download-backup', `a ticket was asked for with the intent header: ${JSON.stringify(s.tickets)}`);
+  assert(s.downloads === 1 || /\/api\/parley\/backup\/download\?ticket=T1cket$/.test(dl?.url() || ''), `Download backup used the ticket (${s.downloads}, ${dl?.url()}, ${s.downloadUrls})`);
   assert(!/K7Q2M|very-secret/.test(dl?.suggestedFilename() || ''), 'nothing secret in the file name');
-  log('Download backup → /api/parley/backup/download ✓');
+  log('Download backup → ticket (intent header) → /api/parley/backup/download?ticket= ✓');
 
   // ── 4 ────────────────────────────────────────────────────────────────
   const folder = await page.$eval(`${B} .backup-add[data-kind="folder"]`, (e) => ({ disabled: e.querySelector('button').disabled, text: e.textContent }));

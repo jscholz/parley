@@ -9,9 +9,12 @@
 //
 //   GET    /api/parley/backup                        status (never a secret)
 //   POST   /api/parley/backup/run                    start a backup now (202; busy → 409)
-//   GET    /api/parley/backup/download               a .tar of the encrypted repository
+//   POST   /api/parley/backup/download-ticket        a one-use, 60 s ticket for the download; needs
+//                                                    `x-parley-intent: download-backup`, same origin
+//   GET    /api/parley/backup/download?ticket=T      a .tar of the encrypted repository (same origin)
 //   POST   /api/parley/backup/recovery-key           the recovery key — the ONE route that returns a
 //                                                    secret; needs `x-parley-intent: show-recovery-key`
+//                                                    and a same-origin request
 //   POST   /api/parley/backup/recovery-key/saved     "I saved it"
 //   POST   /api/parley/backup/destinations           add one (credentials in the body → the tool's stdin)
 //   DELETE /api/parley/backup/destinations/{id}      forget one (its data stays where it is)
@@ -20,7 +23,10 @@
 // body is piped to the tool's stdin. Nothing here logs a body or a response.
 
 import { spawn } from 'node:child_process';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+
+import { sameOriginStrict } from '../http/csrf.ts';
 
 const EX_BUSY = 75;
 const MAX_BODY = 64 * 1024;
@@ -107,11 +113,64 @@ export async function handleBackupRun(_req: IncomingMessage, res: ServerResponse
   sendJson(res, 202, { ok: true, started: true });
 }
 
-/** GET /api/parley/backup/download — streams `backup.py export` (a tar of the encrypted
- *  restic repository + a README). Holds the tool's run lock while it streams, so no
- *  backup or prune changes the repository mid-download. */
+// ── the download ticket ───────────────────────────────────────────────
+// The download is a plain navigation (a multi-GB file must stream to disk, not
+// into page memory), and a navigation can carry no custom header. So the page
+// first asks for a ticket with one (which a foreign page cannot send without a
+// preflight this proxy refuses), then navigates with it. A link on another site
+// has no ticket; review finding 2.
+const TICKET_TTL_MS = 60_000;
+const tickets = new Map<string, number>();
+
+function issueTicket(): string {
+  const now = Date.now();
+  for (const [t, exp] of tickets) if (exp < now) tickets.delete(t);
+  const t = randomBytes(24).toString('base64url');
+  tickets.set(t, now + TICKET_TTL_MS);
+  return t;
+}
+
+function takeTicket(t: string | null): boolean {
+  if (!t) return false;
+  const now = Date.now();
+  for (const [known, exp] of tickets) {
+    if (known.length === t.length && timingSafeEqual(Buffer.from(known), Buffer.from(t))) {
+      tickets.delete(known);
+      return exp >= now;
+    }
+  }
+  return false;
+}
+
+function notSameOrigin(res: ServerResponse): void {
+  sendJson(res, 403, { error: 'same_origin_required', message: 'Only Parley itself can ask for this.' });
+}
+
+/** POST /api/parley/backup/download-ticket */
+export async function handleDownloadTicket(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!backupsAvailable()) return unavailable(res);
+  if (!sameOriginStrict(req)) return notSameOrigin(res);
+  if (req.headers['x-parley-intent'] !== 'download-backup') {
+    return sendJson(res, 400, { error: 'confirm_required', message: 'Downloading a backup needs an explicit request.' });
+  }
+  const ticket = issueTicket();
+  sendJson(res, 200, { ticket, url: `/api/parley/backup/download?ticket=${ticket}`, expires_in_s: TICKET_TTL_MS / 1000 });
+}
+
+/** GET /api/parley/backup/download?ticket=T — streams `backup.py export` (a tar of the
+ *  encrypted restic repository + a README). Holds the tool's run lock while it streams,
+ *  so no backup or prune changes the repository mid-download.
+ *
+ *  The response only ENDS when the exporter exits 0 (review finding 8): stdout is piped
+ *  with end:false, and a non-zero exit destroys the connection mid-body, so the browser
+ *  marks the download FAILED instead of saving a truncated archive as complete. */
 export async function handleBackupDownload(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!backupsAvailable()) return unavailable(res);
+  if (!sameOriginStrict(req)) return notSameOrigin(res);
+  const ticket = new URL(req.url || '/', 'http://x').searchParams.get('ticket');
+  if (!takeTicket(ticket)) {
+    return sendJson(res, 403, { error: 'ticket_required', message: 'Start the download from Settings › Storage › Backups.' });
+  }
   const cmd = command()!;
   const child = spawn(cmd[0], [...cmd.slice(1), 'export'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
@@ -128,14 +187,20 @@ export async function handleBackupDownload(req: IncomingMessage, res: ServerResp
       'x-content-type-options': 'nosniff',
     });
     res.write(first);
-    child.stdout.pipe(res);
+    child.stdout.pipe(res, { end: false });
   });
   req.on('close', () => { if (!res.writableEnded) child.kill('SIGTERM'); });
   child.on('error', (e) => { if (!started) sendJson(res, 500, { error: 'backup_error', message: String(e.message) }); });
-  child.on('close', (code) => {
+  child.on('close', (code, signal) => {
     if (started) {
-      if (code !== 0) { console.warn(`[backup] download ended early (exit ${code})`); res.destroy(); }
-      else console.log('[backup] backup downloaded');
+      if (code === 0) {
+        // 'close' follows the end of stdout, so every byte has been handed to res.
+        res.end();
+        console.log('[backup] backup downloaded');
+      } else {
+        console.warn(`[backup] download FAILED part-way (exit ${code ?? signal}); the connection is cut so the file is not complete`);
+        res.destroy(new Error('export failed'));
+      }
       return;
     }
     if (code === EX_BUSY) return sendJson(res, 409, { error: 'busy', message: 'A backup is running. Try again when it has finished.' });
@@ -148,6 +213,7 @@ export async function handleBackupDownload(req: IncomingMessage, res: ServerResp
  *  this proxy does not grant to other origins). Never cached, never logged. */
 export async function handleRecoveryKeyShow(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!backupsAvailable()) return unavailable(res);
+  if (!sameOriginStrict(req)) return notSameOrigin(res);
   if (req.headers['x-parley-intent'] !== 'show-recovery-key') {
     return sendJson(res, 400, { error: 'confirm_required', message: 'Showing the recovery key needs an explicit request.' });
   }
@@ -201,6 +267,7 @@ export function routeBackup(req: IncomingMessage, res: ServerResponse): boolean 
   const m = req.method;
   if (m === 'GET' && url === '/api/parley/backup') { void handleBackupStatus(req, res); return true; }
   if (m === 'POST' && url === '/api/parley/backup/run') { void handleBackupRun(req, res); return true; }
+  if (m === 'POST' && url === '/api/parley/backup/download-ticket') { void handleDownloadTicket(req, res); return true; }
   if (m === 'GET' && url === '/api/parley/backup/download') { void handleBackupDownload(req, res); return true; }
   if (m === 'POST' && url === '/api/parley/backup/recovery-key') { void handleRecoveryKeyShow(req, res); return true; }
   if (m === 'POST' && url === '/api/parley/backup/recovery-key/saved') { void handleRecoveryKeySaved(req, res); return true; }
