@@ -128,3 +128,47 @@ describe('a live call card', () => {
     assert.deepEqual([specs[1].captureKind, specs[1].durationMs, specs[1].video], [undefined, undefined, undefined]);
   });
 });
+
+describe('live #2: a call in progress, lines in arrival order around the card and agent turns', () => {
+  it('lines go after the call card and after an ask_agent reply, not above them', () => {
+    const chat = 'parley:live-order';
+    const st = store.getState(chat);
+    st.durable = [u('umsg_0', 'earlier', (T0 - 60_000) / 1000), a('msg_0', 'earlier reply', (T0 - 50_000) / 1000)];
+    // The call starts: its card arrives at the tail (inflight).
+    noteCaptureArtifact(chat, {
+      artifact_id: 'art_0000000000c1', artifact_cause: 'created',
+      capture: { id: 'cap_1_abcdef', title: 'Live call', status: 'recording', started_at: T0, kind: 'live-call' },
+    });
+    const row = (id: string, role: string, content: string, ms: number) =>
+      ({ parley_id: id, role, content, created_at: ms / 1000, origin: 'live', kind: 'live' });
+    noteLiveRows(chat, { rows: [row('live_1', 'user', 'What is on tomorrow?', T0 + 1000), row('live_2', 'assistant', 'Let me ask.', T0 + 2000)] });
+    // The model asks the agent: an ordinary turn, inflight.
+    store.appendInflight(chat, { type: 'user_message', chat_id: chat, message_id: 'umsg_9', text: 'What is on tomorrow?' } as any);
+    store.appendInflight(chat, { type: 'reply_delta', chat_id: chat, message_id: 'msg_9', text: 'Two meetings.' } as any);
+    store.appendInflight(chat, { type: 'reply_final', chat_id: chat, message_id: 'msg_9' } as any);
+    noteLiveRows(chat, { rows: [row('live_3', 'assistant', 'You have two meetings.', T0 + 9000)] });
+    const kinds = project(store.getState(chat)).map((b) => (b.kind === 'liveLine' ? `line:${(b as LiveLineSpec).text}` : b.kind));
+    assert.deepEqual(kinds, [
+      'user', 'assistant',                                   // history
+      'artifact',                                            // the call's card…
+      'line:What is on tomorrow?', 'line:Let me ask.',       // …then what was said…
+      'user', 'assistant',                                   // …the agent turn…
+      'line:You have two meetings.',                         // …and what followed it
+    ]);
+    // A line again (a retried envelope) is not drawn twice.
+    assert.equal(noteLiveRows(chat, { rows: [row('live_3', 'assistant', 'You have two meetings.', T0 + 9000)] }), 0);
+  });
+
+  it('a durable page that holds the lines takes them over from inflight', () => {
+    const chat = 'parley:live-confirm';
+    const st = store.getState(chat);
+    st.durable = [u('umsg_0', 'earlier', (T0 - 60_000) / 1000)];
+    store.appendInflight(chat, { type: 'user_message', chat_id: chat, message_id: 'umsg_9', text: 'q' } as any);
+    noteLiveRows(chat, { rows: [{ parley_id: 'live_9', role: 'user', content: 'tail line', created_at: (T0 + 1000) / 1000, origin: 'live', kind: 'live' }] });
+    assert.ok(store.getState(chat).inflight.some((e) => e.type === 'live_rows'));
+    store.setDurable(chat, [u('umsg_0', 'earlier', (T0 - 60_000) / 1000), line('live_9', 'user', 'tail line', (T0 + 1000) / 1000)],
+      { firstId: null, hasMore: false, lastId: null, hasMoreNewer: false } as any);
+    const lines = project(store.getState(chat)).filter((b) => b.kind === 'liveLine');
+    assert.equal(lines.length, 1);
+  });
+});
