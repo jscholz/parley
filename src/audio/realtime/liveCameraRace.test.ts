@@ -9,17 +9,17 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as camera from './liveCamera.ts';
 
-interface FakeTrack { stopped: boolean; kind: string; label: string; stop(): void; getSettings(): any; addEventListener(): void }
+interface FakeTrack extends EventTarget { muted: boolean; readyState: string; stopped: boolean; kind: string; label: string; stop(): void; getSettings(): any; }
 interface FakeStream { id: number; tracks: FakeTrack[]; getTracks(): FakeTrack[]; getVideoTracks(): FakeTrack[] }
 
 let nextStream = 1;
 function stream(deviceId = 'front'): FakeStream {
-  const t: FakeTrack = {
+  const t: FakeTrack = Object.assign(new EventTarget(), {
+    muted: false, readyState: 'live',
     stopped: false, kind: 'video', label: deviceId,
     stop() { this.stopped = true; },
     getSettings: () => ({ deviceId, facingMode: deviceId === 'back' ? 'environment' : 'user' }),
-    addEventListener() { /* 'ended' never fires here */ },
-  };
+  });
   const s: FakeStream = { id: nextStream++, tracks: [t], getTracks: () => s.tracks, getVideoTracks: () => s.tracks };
   return s;
 }
@@ -49,11 +49,12 @@ beforeEach(() => {
       },
     },
   });
-  (globalThis as any).document = {
+  (globalThis as any).document = Object.assign(new EventTarget(), {
+    hidden: false,
     createElement: (tag: string) => tag === 'video'
       ? { muted: false, playsInline: false, srcObject: null, videoWidth: 0, videoHeight: 0, play: async () => {} }
       : { width: 0, height: 0, getContext: () => null, toDataURL: () => '' },
-  };
+  });
   const realSet = globalThis.setInterval;
   (globalThis as any).setInterval = (fn: () => void, ms: number) => { intervals += 1; const h = realSet(fn, ms); (h as any).unref?.(); return h; };
   camera._setDepsForTest({ send: (m) => { sent.push(m); return true; }, mode: () => 'live' });
@@ -164,5 +165,52 @@ describe('camera lifecycle races', () => {
     camera.stop();
     camera.stop();
     assert.deepEqual(sent, []);
+  });
+});
+
+describe('camera interruptions', () => {
+  for (const event of ['mute', 'ended']) {
+    it('reopens the same camera on return after ' + event + ' and cancels a late result', async () => {
+      const started = camera.start();
+      await settle();
+      const original = await answerGum(0, 'back');
+      await started;
+      (document as any).hidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      const track = original.tracks[0];
+      if (event === 'mute') track.muted = true;
+      else track.readyState = 'ended';
+      track.dispatchEvent(new Event(event));
+      await settle();
+      assert.equal(pendingGum.length, 1);
+      assert.equal(camera.isActive(), true);
+      (document as any).hidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await settle();
+      assert.deepEqual(pendingGum[1].constraints.video.deviceId, { exact: 'back' });
+      assert.deepEqual(sent, []);
+      if (event === 'mute') camera.stop();
+      await answerGum(1, 'back');
+      assert.ok(track.stopped);
+      assert.equal(camera.isOn(), event === 'ended');
+      assert.equal(live(made).length, event === 'ended' ? 1 : 0);
+      camera.stop();
+    });
+  }
+
+  it('does not reopen after camera off while hidden', async () => {
+    const started = camera.start();
+    await settle();
+    const s = await answerGum();
+    await started;
+    (document as any).hidden = true;
+    s.tracks[0].readyState = 'ended';
+    s.tracks[0].dispatchEvent(new Event('ended'));
+    camera.stop();
+    (document as any).hidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    assert.equal(pendingGum.length, 1);
+    assert.deepEqual(live(made), []);
   });
 });

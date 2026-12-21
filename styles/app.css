@@ -8205,8 +8205,7 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .self-view[data-sending="off"] .self-view-seen { color: rgba(255,255,255,.75); }
 .self-view[data-sending="off"] .self-view-seen-dot { background: rgba(255,255,255,.55); }
 @media (prefers-reduced-motion: reduce) { .self-view[data-sending="on"] .self-view-seen-dot { animation: none; } }
-/* Controls: a 2×2 grid of 44 px targets over the picture (phone), one row
-   when the view is wide enough. Shown on hover / keyboard focus with a
+/* Controls: two 44 px targets over the picture. Shown on hover / keyboard focus with a
    mouse; a tap shows them on touch (data-controls="shown"). */
 .self-view-controls {
   position: absolute; inset: auto 0 0 0;

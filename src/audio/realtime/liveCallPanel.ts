@@ -138,7 +138,6 @@ function paintSending(): void {
 
 const selfViewActions: selfView.SelfViewActions = {
   switchCamera: () => { void camera.switchCamera().then(() => paint()); },
-  cameraOff: () => { void toggleCamera(); },
 };
 
 function setPreview(stream: MediaStream | null): void {
