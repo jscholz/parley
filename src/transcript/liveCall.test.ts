@@ -439,3 +439,31 @@ it('marks each PRIVATE line with a lock and escapes it in both reply views', asy
     assert.doesNotMatch(html, /<img>|private:/i);
   }
 });
+
+describe('sage.2 hand-overs', () => {
+  const scope = { version: 1, live_call: 'peer', generation: 2, utterance_id: 'u', reply_id: 'r' } as const;
+  const check = { ...scope, kind: 'check', call_id: 'c', request: 'Which city?', voicedAnswer: 'Paris',
+    user_message_id: 'umsg_1', verdict: { kind: 'confirmed' } } as const;
+  const ask = { ...u('umsg_1', 'opaque', T0), origin: 'live_ask', live_ask: check };
+  const target = { ...line('target', 'assistant', 'Paris', T0 + 2000), live_ask: { ...scope, kind: 'line' as const } };
+
+  it('joins the late line across identical words and reused ids, without parsing a verdict', () => {
+    const specs = project(state({ durable: [ask,
+      { ...target, parley_id: 'other', timestamp: T0 + 500, live_ask: { ...target.live_ask, generation: 1 } },
+      { ...a('msg_1', 'Actually, no', T0 + 1000), live_ask: check }, target] }));
+    assert.deepEqual(specs.map(s => s.kind), ['liveLine', 'liveLine', 'activityRow']);
+    assert.deepEqual(specs.map(s => s.kind === 'liveLine' && s.verdict), [undefined, check.verdict, false]);
+    const activity = specs[2];
+    assert.ok(activity.kind === 'activityRow');
+    assert.equal(activity.liveAsk?.answer, 'Actually, no');
+    assert.equal(activity.liveAsk?.request, check.request);
+  });
+
+  it('leaves missing targets unmarked and keeps a validated You', () => {
+    const specs = project(state({ durable: [ask,
+      { ...target, live_ask: { ...target.live_ask, utterance_id: 'wrong' } },
+      { ...line('user', 'user', 'You', T0 + 3000), live_ask: { ...scope, kind: 'line', validated: true } }] }));
+    assert.equal(specs.filter(s => s.kind === 'liveLine').length, 2);
+    assert.ok(!specs.some(s => s.kind === 'liveLine' && s.verdict));
+  });
+});

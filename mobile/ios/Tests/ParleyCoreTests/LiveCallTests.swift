@@ -568,6 +568,26 @@ final class CallHistoryTests: XCTestCase {
         return row
     }
 
+    func testScopedVerdictOnLateLine() {
+        var check = callRow(1, "user", "opaque", origin: "live_ask")
+        var meta = LiveMetadata(version: 1, live_call: "peer", generation: 2, kind: "check")
+        meta.call_id = "task"
+        meta.reply_id = "r"
+        meta.request = "Question"
+        meta.verdict = .init(kind: "confirmed", correction: nil)
+        check.liveMetadata = meta
+        var stale = callRow(2, "assistant", "Paris")
+        stale.liveMetadata = LiveMetadata(version: 1, live_call: "peer", generation: 1, kind: "line", reply_id: "r")
+        var target = callRow(3, "assistant", "Paris")
+        target.liveMetadata = LiveMetadata(version: 1, live_call: "peer", generation: 2, kind: "line", reply_id: "r")
+        let items = TranscriptItem.fold([check, stale, target])
+        guard case .spoken(let a, _) = items[0], case .spoken(let b, _) = items[1],
+              case .liveAsk(_, let ask) = items[2] else { return XCTFail() }
+        XCTAssertNil(a.verdict)
+        XCTAssertEqual(b.verdict, .confirmed)
+        XCTAssertEqual(ask.request, "Question")
+    }
+
     private var cameraCheck: MessageRow {
         callRow(4, "user", """
         [Live call, the last things said (most recent last)]

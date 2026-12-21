@@ -82,6 +82,7 @@ export function shapeHistoryItem(it: any): Record<string, unknown> {
     ...(Array.isArray(it.attachments) && it.attachments.length ? { attachments: it.attachments } : {}),
     ...(it.kind ? { kind: it.kind } : {}),
     ...(typeof it.origin === 'string' && it.origin ? { origin: it.origin } : {}),
+    ...(it.live_ask?.version === 1 ? { live_ask: it.live_ask } : {}),
     ...(typeof it.display_text === 'string' && it.display_text ? { display_text: it.display_text } : {}),
     ...(typeof it.display_kind === 'string' && it.display_kind ? { display_kind: it.display_kind } : {}),
     // Artifact card (docs/ARTIFACTS.md): the document or meeting this

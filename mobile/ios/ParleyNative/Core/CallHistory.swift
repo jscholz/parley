@@ -14,6 +14,32 @@ extension MessageRow {
     }
 }
 
+// VERIFY-COMPILE: Check synthesized Codable and memberwise initialization in ParleyCoreTests.
+struct LiveMetadata: Codable, Hashable {
+    struct Verdict: Codable, Hashable {
+        let kind: String
+        let correction: String?
+    }
+    let version: Int
+    let live_call: String
+    let generation: Int
+    let kind: String
+    var utterance_id, reply_id, call_id, user_message_id: String?
+    var request, voicedAnswer, answer: String?
+    var context: [String]?
+    var pictures: Int?
+    var validated: Bool?
+    var verdict: Verdict?
+
+    func sameCall(_ other: LiveMetadata?) -> Bool {
+        !live_call.isEmpty && other?.live_call == live_call && other?.generation == generation
+    }
+
+    func sameTurn(_ other: LiveMetadata?) -> Bool {
+        sameCall(other) && call_id != nil && other?.call_id == call_id
+    }
+}
+
 struct SpokenLine: Decodable {
     let row: MessageRow?
 
@@ -25,6 +51,9 @@ struct SpokenLine: Decodable {
         let time = fields?["created_at"]?.number ?? Date().timeIntervalSince1970
         guard let ms = Int(exactly: (time * 1000).rounded()) else { row = nil; return }
         var line = MessageRow(id: ms, role: role, content: text, timestamp: time, parleyID: key)
+        if let c = try? decoder.container(keyedBy: MessageRow.CodingKeys.self) {
+            line.liveMetadata = try? c.decode(LiveMetadata.self, forKey: .liveMetadata)
+        }
         line.kind = "live"
         line.origin = "live"
         line.itemID = fields?["item_id"]?.string
@@ -145,7 +174,23 @@ struct LiveAsk: Hashable {
     private(set) var reply: String?
     private(set) var verdict: LiveVerdict?
 
-    init(_ text: String, attachments: Int = 0) {
+    var metadata: LiveMetadata?
+
+    init(_ text: String, attachments: Int = 0, metadata: LiveMetadata? = nil) {
+        if let m = metadata {
+            self.metadata = m
+            request = m.request ?? ""
+            pictures = m.pictures ?? attachments
+            context = m.context ?? []
+            voicedAnswer = m.kind == "check" ? m.voicedAnswer : nil
+            reply = m.answer
+            if m.kind == "check" {
+                if m.verdict?.kind == "confirmed" { verdict = .confirmed }
+                if m.verdict?.kind == "corrected", let correction = m.verdict?.correction,
+                   !correction.isEmpty { verdict = .corrected(correction) }
+            }
+            return
+        }
         let body = text.replacingOccurrences(of: #"^\s*\[voice\]\s*"#, with: "", options: .regularExpression)
         let marker = body.range(of: "[Request from the live call]")
         let digest = marker.map { String(body[..<$0.lowerBound]) } ?? ""
@@ -257,6 +302,22 @@ extension TranscriptItem {
         for id in asks {
             guard let index = items.firstIndex(where: { $0.id == id }),
                   case .liveAsk(_, let ask) = items[index] else { continue }
+            if let meta = ask.metadata {
+                guard let at = items.firstIndex(where: { item in
+                    guard case .spoken(let message, let role) = item,
+                          let line = message.liveMetadata, meta.sameCall(line) else { return false }
+                    if let reply = meta.reply_id {
+                        return role == "assistant" && reply == line.reply_id &&
+                            (meta.utterance_id == nil || meta.utterance_id == line.utterance_id)
+                    }
+                    return role == "user" && meta.utterance_id != nil && meta.utterance_id == line.utterance_id
+                }), case .spoken(var message, let role) = items[at] else { continue }
+                if meta.reply_id != nil, let mark = ask.verdict { message.verdict = mark }
+                items[at] = .spoken(message, role: role)
+                let activity = items.remove(at: index)
+                items.insert(activity, at: at > index ? at : at + 1)
+                continue
+            }
             let digest = ask.context.last { $0.hasPrefix("Voice: ") }.map { String($0.dropFirst(7)) }
             let quote = LiveAsk.speechKey(ask.voicedAnswer ?? digest ?? "")
             var target: Int?

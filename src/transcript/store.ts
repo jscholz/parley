@@ -533,7 +533,7 @@ export function setInflight(chatId: string, envelopes: ParleyEnvelope[]): void {
     : -1;
   const previous = s.inflight[anchor];
   if (first.type === 'user_message' && !first.origin && previous?.type === 'user_message' && previous.origin) {
-    envelopes = [{ ...first, origin: previous.origin }, ...envelopes.slice(1)];
+    envelopes = [{ ...first, origin: previous.origin, live_ask: first.live_ask ?? previous.live_ask }, ...envelopes.slice(1)];
   }
   const before: ParleyEnvelope[] = [];
   const after: ParleyEnvelope[] = [];
@@ -690,6 +690,13 @@ export function upsertArtifactCard(
   return 'inserted';
 }
 
+export function completeLiveAsk(chat: string, meta: import('./liveCall.ts').LiveMeta): void {
+  if (!meta.user_message_id) return;
+  const s = getState(chat);
+  (s.liveCompletions ??= new Map()).set(meta.user_message_id, meta);
+  notify(chat);
+}
+
 /** A live voice call's new lines (`live_rows` envelope, docs/LIVE_VOICE.md
  *  §Recording). Only into a chat that is loaded and whose tail is on
  *  screen — otherwise the next page read brings them. Rows already held
@@ -716,7 +723,7 @@ export function insertLiveRows(chatId: string, rows: ConversationItem[]): number
   let inflight = s.inflight;
   let added = 0;
   for (const row of rows) {
-    if (!row.parley_id || !hasSpokenText(row.role, row.content)) continue;
+    if (!row.parley_id || (!row.live_ask?.validated && !hasSpokenText(row.role, row.content))) continue;
     const confirmed = confirmSpeech(s, row);
     if (have.has(row.parley_id)) {
       if (confirmed) notify(chatId);
@@ -747,7 +754,7 @@ function liveRowsEnvelopeOf(chatId: string, row: ConversationItem): LiveRowsEnve
   return {
     type: 'live_rows', chat_id: chatId,
     rows: [{
-      parley_id: String(row.parley_id), item_id: row.item_id || String(row.parley_id), interrupted: row.interrupted,
+      parley_id: String(row.parley_id), item_id: row.item_id || String(row.parley_id), interrupted: row.interrupted, live_ask: row.live_ask,
       role: row.role === 'user' ? 'user' : 'assistant', content: row.content || '',
       created_at: ts, origin: 'live', kind: 'live',
     }],
@@ -1079,6 +1086,7 @@ function confirmSpeech(state: ChatState, row: ConversationItem): boolean {
   const line = state.speech?.slice().reverse().find(l => !l.storedKey && l.role === row.role && l.item === row.item_id);
   if (!line) return false;
   line.storedKey = row.parley_id;
+  line.live_ask = row.live_ask ?? line.live_ask;
   line.final = true;
   line.text = row.content;
   if (line.role === 'user') line.visible = line.text;
@@ -1087,9 +1095,9 @@ function confirmSpeech(state: ChatState, row: ConversationItem): boolean {
 }
 
 export function receiveSpeech(chat: string, key: string, item: string,
-  event: { role: 'user' | 'assistant'; text: string; is_final: boolean; interrupted?: boolean },
+  event: { live_ask?: import('./liveCall.ts').LiveMeta; role: 'user' | 'assistant'; text: string; is_final: boolean; interrupted?: boolean },
   now: number, audible: boolean): void {
-  if (!item || !hasSpokenText(event.role, event.text)) return;
+  if (!item || (!event.live_ask?.validated && !hasSpokenText(event.role, event.text))) return;
   const state = getState(chat);
   const lines = state.speech ??= [];
   let line = lines.find(l => l.key === key);
@@ -1097,7 +1105,7 @@ export function receiveSpeech(chat: string, key: string, item: string,
     // The stored row can beat the first DC packet on independent transports.
     if (state.durable.some(r => r.item_id === item && r.role === event.role)
       || state.inflight.some(e => isLiveRowsEnvelope(e) && e.rows.some(r => r.item_id === item && r.role === event.role))) return;
-    line = { key, item, timestamp: now, role: event.role, text: '', visible: '', final: false };
+    line = { key, item, live_ask: event.live_ask, timestamp: now, role: event.role, text: '', visible: '', final: false };
     lines.push(line);
   }
   if (line.interrupted || (line.final && !event.interrupted)) return;

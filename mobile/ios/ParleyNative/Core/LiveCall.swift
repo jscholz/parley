@@ -202,6 +202,7 @@ struct CallSpeech {
     var visible = ""
     var final = false
     var interrupted = false
+    var liveMetadata: LiveMetadata?
     var provisional: Bool { !interrupted && (!final || visible != text) }
 
     mutating func advance(_ now: Date, audible: Bool) {
@@ -244,6 +245,7 @@ struct LiveCallState {
             }
             storedItems.insert(row.role + ":" + item)
             guard let index = lines.firstIndex(where: { $0.role == row.role && $0.item == item }) else { continue }
+            lines[index].liveMetadata = row.liveMetadata
             lines[index].key = row.parleyID
             lines[index].text = row.content
             lines[index].final = true
@@ -255,7 +257,7 @@ struct LiveCallState {
     func overlay(_ items: inout [TranscriptItem]) {
         for line in lines {
             var message = Message(id: line.id, key: line.key, text: line.visible, date: line.received,
-                                  pending: line.provisional, interrupted: line.interrupted)
+                                  pending: line.provisional, interrupted: line.interrupted, liveMetadata: line.liveMetadata)
             let index = items.firstIndex {
                 if case .spoken(let m, _) = $0 { return line.key != nil && m.key == line.key }
                 return false
@@ -345,15 +347,21 @@ struct LiveCallState {
             asking = step == .started
             if step == .failed { showNote(detail ?? "Your agent did not answer.", now: now) }
         case "live-transcript":
+            var meta: LiveMetadata?
+            if let object = event["live_ask"] as? [String: Any],
+               let bytes = try? JSONSerialization.data(withJSONObject: object) {
+                meta = try? JSONDecoder().decode(LiveMetadata.self, from: bytes)
+            }
             guard let role = Speaker(rawValue: event["role"] as? String ?? ""),
                   let text = event["text"] as? String, let final = event["is_final"] as? Bool else { return nil }
             guard let id = event["item_id"] as? String, !id.isEmpty, !text.isEmpty,
-                  !(role == .user && text == "You") else { return nil }
+                  !(role == .user && text == "You" && meta?.validated != true) else { return nil }
             let index = lines.firstIndex { $0.item == id && $0.role == role.rawValue } ?? lines.count
             if index == lines.count {
                 guard !storedItems.contains(role.rawValue + ":" + id) else { return nil }
                 lines.append(CallSpeech(id: Int.max - 1000 - index, item: id, role: role.rawValue, received: now))
             }
+            lines[index].liveMetadata = meta
             if event["interrupted"] as? Bool == true { lines[index].interrupted = true }
             guard !lines[index].final, !lines[index].interrupted else { return nil }
             lines[index].text = text

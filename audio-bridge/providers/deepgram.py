@@ -505,6 +505,7 @@ def _parse_results(payload: dict):
         is_final=is_final,
         confidence=float(confidence) if isinstance(confidence, (int, float)) else None,
         speaker=speaker,
+        start=payload.get("start"), duration=payload.get("duration"),
     )
 
 

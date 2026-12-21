@@ -1110,6 +1110,23 @@ POST /v1/live-rows
   call's own `transcript.md`, which marks a reply the user cut short
   `_(cut off)_` — that file is the call's record.
 
+**Sage 2.1 metadata.** A live line can include `live_ask` with
+`version: 1`, `kind: "line"`, `live_call`, `generation`, `utterance_id`,
+and optional `reply_id` or `validated`. A turn with origin `live_ask`
+carries the same scope, kind `delegate` or `check`, `call_id`,
+`user_message_id`, request, context, pictures and optional `command_id`,
+`origin` and `voicedAnswer`. The Responses request encodes this object as
+a JSON string in `metadata.live_ask`. Return the object on history rows
+and envelopes for the user turn and assistant answer. Check replies are
+silent for push and unread counts.
+
+A separate `rows: [{completion: <live_ask>}]` POST on this route updates
+that chat and user message's turn metadata with `answer` and an optional
+`verdict` object with kind `confirmed` or `corrected` and a correction
+for the latter. It returns empty rows. The proxy broadcasts `live_rows`
+with `rows: []` and the same top-level `completion`. Repeated completions
+create no rows. See [Live voice](LIVE_VOICE.md#7-transcripts).
+
 `404` → a live call keeps no rows in the chat; its transcript, audio and
 frames are still in the call's capture folder. The hermes plugin
 implements it in `backends/hermes/plugin/parley_live_rows.py`

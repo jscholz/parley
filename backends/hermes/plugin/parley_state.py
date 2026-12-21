@@ -2841,6 +2841,9 @@ def record_envelope(db, env: Dict[str, Any], *, user_message_id: str = "") -> Op
             content=env.get("text") or "", status="final",
             origin=origin if isinstance(origin, str) and origin else None,
         )
+        if origin == "live_ask" and env.get("live_ask"):
+            db.exec("UPDATE msg_links SET live_ask = COALESCE(live_ask, ?) WHERE chat_id = ? AND id = ?",
+                    (json.dumps(env["live_ask"]), chat_id, row_id))
         return row_id
 
     if etype == "reply_delta":
@@ -2873,19 +2876,20 @@ def record_envelope(db, env: Dict[str, Any], *, user_message_id: str = "") -> Op
         # skip tools and spoken lines, stop at the first completed reply.
         if user_message_id:
             previous = db.fetchone(
-                "SELECT id, role, origin, content FROM msg_links WHERE chat_id = ? AND id = ?",
+                "SELECT id, role, origin, content, live_ask FROM msg_links WHERE chat_id = ? AND id = ?",
                 (chat_id, user_message_id),
             )
         else:
             previous = db.fetchone(
-                "SELECT id, role, origin, content FROM msg_links WHERE chat_id = ? "
+                "SELECT id, role, origin, content, live_ask FROM msg_links WHERE chat_id = ? "
                 "AND role IN ('user', 'assistant') AND status = 'final' "
                 "AND COALESCE(kind, '') = '' AND COALESCE(tool_calls, '') IN ('', '[]') "
                 "ORDER BY created_at DESC, rowid DESC LIMIT 1", (chat_id,),
             )
+        meta = json.loads(previous["live_ask"]) if previous and previous["live_ask"] else None
         verification = previous and (
             (previous["role"] == "user" and previous["origin"] == "live_ask"
-             and is_live_verification(previous["content"] or ""))
+             and (meta.get("kind") == "check" if meta else is_live_verification(previous["content"] or "")))
             or (previous["id"] == row_id and previous["origin"] == "live_verification")
         )
         if verification:
@@ -2896,6 +2900,9 @@ def record_envelope(db, env: Dict[str, Any], *, user_message_id: str = "") -> Op
             # Keep kind empty: the transcript treats a kind as a notification.
             origin="live_verification" if verification else None,
         )
+        if meta and previous["origin"] == "live_ask":
+            env["live_ask"] = meta
+            db.exec("UPDATE msg_links SET live_ask = ? WHERE chat_id = ? AND id = ?", (json.dumps(meta), chat_id, row_id))
         return row_id
 
     if etype == "tool_call":
@@ -2962,20 +2969,23 @@ def attach_origins(db, items: List[Dict[str, Any]], *, chat_id: str) -> None:
     # User rows (Parley's own instructions to the agent, hermes' events) and
     # a live call's lines of either role (parley_live_rows.py).
     ids = [str(it["parley_id"]) for it in items
-           if it.get("parley_id") and (it.get("role") == "user" or it.get("kind") == "live")]
+           if it.get("parley_id")]
     if not ids:
         return
     try:
         rows = db.fetchall(
-            "SELECT id, origin FROM msg_links WHERE chat_id = ? AND origin IS NOT NULL AND id IN (%s)" % ",".join("?" * len(ids)),
+            "SELECT id, origin, live_ask FROM msg_links WHERE chat_id = ? AND id IN (%s)" % ",".join("?" * len(ids)),
             (chat_id, *ids),
         )
     except Exception:
         return
+    metadata = {r["id"]: json.loads(r["live_ask"]) for r in rows if r["live_ask"]}
     by = {r["id"]: r["origin"] for r in rows}
     for it in items:
         o = by.get(str(it.get("parley_id") or ""))
-        if o:
+        if str(it.get("parley_id")) in metadata:
+            it["live_ask"] = metadata[str(it["parley_id"])]
+        if o and (it.get("role") == "user" or it.get("kind") == "live"):
             it["origin"] = o
 
 

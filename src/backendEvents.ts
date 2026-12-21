@@ -157,7 +157,7 @@ export function handleNotification({ chatId, kind, content, parleyId, isReplay }
  *  conversation is explicitly different from the viewed one. When
  *  getViewed() is null (boot races), render — there's no on-screen
  *  session to protect. */
-export function handleUserMessage({ conversation, text, messageId, origin, isReplay, attachments }: any): void {
+export function handleUserMessage({ conversation, text, messageId, origin, isReplay, attachments, live_ask }: any): void {
   if (!messageId || !conversation) return;
   // Defensive: empty text must not wipe an existing bubble. Production
   // envelopes always carry text; future metadata-only pings shouldn't
@@ -174,6 +174,7 @@ export function handleUserMessage({ conversation, text, messageId, origin, isRep
     message_id: messageId,
     text,
     ...(origin ? { origin } : {}),
+    ...(live_ask ? { live_ask } : {}),
     ...(Array.isArray(attachments) && attachments.length ? { attachments } : {}),
   });
   // Unread badge: a CROSS-DEVICE user message is an unread; the

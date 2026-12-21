@@ -6,7 +6,7 @@
  * refetches to draw a card. Callers drop ring replays before they get
  * here: a replayed showing is history, and history comes from the page.
  */
-import { insertLiveRows, removeArtifactCard, upsertArtifactCard } from './store.ts';
+import { completeLiveAsk, insertLiveRows, removeArtifactCard, upsertArtifactCard } from './store.ts';
 import type { ArtifactRef } from './types.ts';
 
 /** A live meeting transcript's document title ends "(live)"; the card
@@ -43,6 +43,7 @@ export function noteDocShown(chatId: string, env: any): 'updated' | 'inserted' |
 /** `live_rows`: lines said during a live voice call, appended to the chat
  *  as Parley's own rows (origin `live`). Returns how many were drawn. */
 export function noteLiveRows(chatId: string, env: any): number {
+  if (env?.completion?.version === 1) completeLiveAsk(chatId, env.completion);
   const rows = Array.isArray(env?.rows) ? env.rows : [];
   const items = rows
     .filter((r: any) => r && typeof r.parley_id === 'string' && (r.role === 'user' || r.role === 'assistant')
@@ -52,7 +53,7 @@ export function noteLiveRows(chatId: string, env: any): number {
       role: r.role,
       kind: 'live',
       origin: 'live',
-      parley_id: r.parley_id, item_id: r.item_id, interrupted: r.interrupted,
+      parley_id: r.parley_id, item_id: r.item_id, interrupted: r.interrupted, live_ask: r.live_ask,
       content: r.content,
       timestamp: Number(r.created_at) || Date.now() / 1000,
     }));

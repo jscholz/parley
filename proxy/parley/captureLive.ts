@@ -38,6 +38,7 @@ export interface LiveLine {
   /** epoch ms. */
   at: number;
   interrupted?: boolean;
+  live_ask?: unknown;
 }
 
 interface Cfg {
@@ -80,7 +81,7 @@ function cleanLine(x: any, m: CaptureManifest): LiveLine | null {
   if (!role || !itemId || !text) return null;
   const tMs = Math.max(0, Math.floor(Number(x.t_ms) || 0));
   const at = Number(x.at) > 0 ? Math.floor(Number(x.at)) : m.started_at + tMs;
-  return { item_id: itemId, role, text, t_ms: tMs, at, ...(x.interrupted === true ? { interrupted: true } : {}) };
+  return { item_id: itemId, role, text, t_ms: tMs, at, ...(x.live_ask ? { live_ask: x.live_ask } : {}), ...(x.interrupted === true ? { interrupted: true } : {}) };
 }
 
 /** Time order, ties in arrival order. */
@@ -119,6 +120,7 @@ export function appendLines(id: string, raw: unknown): Promise<{ added: number; 
       if (m.linked_chat) {
         const rows: LiveRowInput[] = fresh.map((l) => ({
           item_id: l.item_id, role: l.role, text: l.text, at: l.at, capture_id: id,
+          ...(l.live_ask ? { live_ask: l.live_ask } : {}),
           ...(l.interrupted ? { interrupted: true } : {}),
         }));
         // Chat rows are a view of the capture's lines: a store that is

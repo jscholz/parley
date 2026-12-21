@@ -415,7 +415,7 @@ def _compute_unread_uncached(
                 silent = set()
                 pending = {}
                 for link in db.fetchall(
-                    "SELECT chat_id, agent_row_id, created_at, content FROM msg_links "
+                    "SELECT chat_id, agent_row_id, created_at, content, json_extract(live_ask, '$.user_message_id') AS ask_id FROM msg_links "
                     "WHERE origin = 'live_verification' AND role = 'assistant'"
                 ):
                     cid = link["chat_id"]
@@ -425,7 +425,8 @@ def _compute_unread_uncached(
                         user = db.fetchone(
                             "SELECT content FROM msg_links WHERE chat_id = ? "
                             "AND role = 'user' AND origin = 'live_ask' AND created_at <= ? "
-                            "ORDER BY created_at DESC LIMIT 1", (cid, link["created_at"]),
+                            "AND (? IS NULL OR id = ?) ORDER BY created_at DESC LIMIT 1",
+                            (cid, link["created_at"], link["ask_id"], link["ask_id"]),
                         )
                         if user:
                             pending.setdefault((cid, link["content"]), set()).add(user["content"])

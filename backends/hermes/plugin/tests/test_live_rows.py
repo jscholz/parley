@@ -290,3 +290,20 @@ def test_a_live_call_card_says_call_duration_and_video(db):
     items = [{"parley_id": m["artifact_id"], "kind": "artifact", "role": "notification"}]
     art.attach_artifacts(db, items, chat_id=CHAT)
     assert "capture_kind" not in items[0]["artifact"] and "video" not in items[0]["artifact"]
+
+
+def test_scoped_verification_completion(db):
+    meta = dict(version=1, kind="check", user_message_id="umsg_check", live_call="peer",
+                generation=1, reply_id="r", utterance_id="u", call_id="check:r")
+    row = live.append_rows(db, chat_id=CHAT, rows=[dict(item_id="r", text="Paris", at=BASE*1000,
+                                                       role="assistant", live_ask=dict(meta, kind="line"))])[0]
+    state.record_envelope(db, dict(type="user_message", chat_id=CHAT, message_id="umsg_check",
+                                   origin="live_ask", live_ask=meta, text="independent question"))
+    reply = dict(type="reply_final", chat_id=CHAT, message_id="answer", text="Paris")
+    state.record_envelope(db, reply, user_message_id="umsg_check")
+    assert reply["should_push"] is False
+    update = dict(meta, verdict={"kind": "confirmed"}, answer="Paris")
+    live.append_rows(db, chat_id=CHAT, rows=[dict(completion=update)]*2)
+    items = [dict(parley_id=mid) for mid in ("umsg_check", "answer", row["parley_id"])]
+    state.attach_origins(db, items, chat_id=CHAT)
+    assert [i["live_ask"] for i in items] == [update, update, dict(meta, kind="line")]

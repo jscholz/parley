@@ -846,7 +846,7 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
       // with recent activity (without isReplay, the 'send' chime fires
       // on every switch into a chat with in-flight activity because
       // handleReplyDelta sees replay envelopes as "first delta").
-      subs?.onDelta?.({ replyId, cumulativeText: text, conversation: chatId, messageId: msgId, isReplay, interim: env?.interim === true });
+      subs?.onDelta?.({ replyId, cumulativeText: text, conversation: chatId, messageId: msgId, live_ask: env.live_ask, isReplay, interim: env?.interim === true });
       return;
     }
 
@@ -869,7 +869,7 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
       // was what reset the bookkeeping). Interim finals are heartbeat
       // sends mid-turn and must NOT clear it.
       noteTurnEnded(chatId, { isReplay, interim: env?.interim === true });
-      subs?.onFinal?.({ replyId, text: finalText, conversation: chatId, messageId: msgId, isReplay, interim: env?.interim === true });
+      subs?.onFinal?.({ replyId, text: finalText, conversation: chatId, messageId: msgId, live_ask: env.live_ask, isReplay, interim: env?.interim === true });
       // Bump last_message_at so the drawer sort surfaces this row even
       // before /api/parley/sessions enrichment refreshes.
       // NOT on replay: server replays past envelopes on stream
@@ -1121,7 +1121,7 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
           .map((a: any) => ({ url: a.url, mimeType: String(a.mimeType || ''), fileName: a.fileName, size: a.size, ...(typeof a.thumbUrl === 'string' ? { thumbUrl: a.thumbUrl } : {}) }))
         : undefined;
       const origin = typeof env.origin === 'string' ? env.origin : undefined;
-      subs?.onUserMessage?.({ conversation: chatId, text, messageId, origin, isReplay, attachments });
+      subs?.onUserMessage?.({ conversation: chatId, text, messageId, origin, isReplay, attachments, live_ask: env.live_ask });
       // Drawer ordering — skip on replay (see reply_final's matching
       // guard). Server replays N user_message envelopes per chat on
       // every reconnect; without this gate that triggers N drawer

@@ -433,6 +433,7 @@ class ParleyDB:
             # an instruction Parley itself sent the agent (e.g. the meeting
             # hand-off), shown as Parley's, not as the user's own words.
             "ALTER TABLE msg_links ADD COLUMN origin TEXT",
+            "ALTER TABLE msg_links ADD COLUMN live_ask TEXT",
             # Unread checks need just the silent replies across all chats.
             "CREATE INDEX IF NOT EXISTS idx_live_verification ON msg_links(chat_id) "
             "WHERE origin = 'live_verification'",

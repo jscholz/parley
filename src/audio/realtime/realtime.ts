@@ -42,6 +42,7 @@ import { apiUrl } from '../../apiBase.ts';
 import { logAudioState } from '../shared/headphones.ts';
 import { playFeedback, haptic } from '../shared/feedback.ts';
 import * as audioPlatform from '../shared/platform.ts';
+import { getAgentLabel } from '../../config.ts';
 import { liveCallOptions, type LiveCallSave } from './callStyle.ts';
 import * as settings from '../../settings.ts';
 import type {
@@ -1356,7 +1357,7 @@ export async function open(
     sdp: pc.localDescription?.sdp ?? '',
     type: pc.localDescription?.type ?? 'offer',
     mode,
-    ...(mode === 'live' ? liveCallOptions(callSave) : {}),
+    ...(mode === 'live' ? { ...liveCallOptions(callSave), agentLabel: getAgentLabel() } : {}),
     conv_name: opts?.sessionId || null,
     keyterms,
   };

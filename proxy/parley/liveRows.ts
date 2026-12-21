@@ -41,6 +41,7 @@ export interface LiveRowInput {
   capture_id?: string;
   /** The user cut the model off: it did not say all of this. */
   interrupted?: boolean;
+  live_ask?: unknown;
 }
 
 export interface LiveRowStored {
@@ -81,7 +82,7 @@ export function cleanRows(raw: unknown): LiveRowInput[] {
     out.push({
       item_id: itemId, role, text, at: Math.floor(at),
       ...(typeof x.capture_id === 'string' && x.capture_id ? { capture_id: x.capture_id } : {}),
-      ...(x.interrupted === true ? { interrupted: true } : {}),
+      ...(x.live_ask ? { live_ask: x.live_ask } : {}), ...(x.interrupted === true ? { interrupted: true } : {}),
     });
   }
   // Time order: the store places each row at `at` anyway; sending them
@@ -137,6 +138,7 @@ export async function appendLiveRows(chatId: string, rows: LiveRowInput[]): Prom
             parley_id: s.parley_id, item_id: s.item_id, role: row.role, content: row.text,
             created_at: s.created_at || row.at / 1000, origin: 'live', kind: 'live',
             ...(row.capture_id ? { capture_id: row.capture_id } : {}),
+            ...(row.live_ask ? { live_ask: row.live_ask } : {}),
             ...(row.interrupted ? { interrupted: true } : {}),
           };
         }),
@@ -183,6 +185,13 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 export async function handleLiveRowsPost(req: IncomingMessage, res: ServerResponse, chatId: string): Promise<void> {
   const read = await readJsonBody(req);
   if ('status' in read) return sendJson(res, read.status, { error: read.error });
+  const completion = read.body?.rows?.[0]?.completion;
+  if (completion?.version === 1 && typeof completion.user_message_id === 'string') {
+    const result = await call({ chat_id: chatId, rows: [{ completion }] });
+    if (!result || result.status !== 200) return sendJson(res, 501, { error: 'completion unavailable' });
+    pushEnvelope({ type: 'live_rows', chat_id: clientChatId(chatId), rows: [], completion } as any);
+    return sendJson(res, 200, result.body);
+  }
   const rows = cleanRows(read.body?.rows);
   if (!rows.length) return sendJson(res, 400, { error: 'rows required: [{item_id, role: user|assistant, text, at (ms)}]' });
   const stored = await appendLiveRows(chatId, rows);

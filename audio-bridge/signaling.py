@@ -272,7 +272,9 @@ async def handle_offer(request: "web.Request") -> "web.Response":
 
     if mode == "live":
         import live_voice
-        live_voice.attach(peer, live_config, proxy_url=_PROXY_URL)
+        if isinstance(payload.get("agentLabel"), str):
+            peer.extra["agent_label"] = payload["agentLabel"].strip()[:80]
+        live_voice.attach(peer, live_config, proxy_url=_PROXY_URL, stt_spec=getattr(_VOICE_CONFIG, "stt", None))
     else:
         stt_bridge.attach(peer, voice_config=_VOICE_CONFIG, api_server=_API_SERVER_REF)
     if mode == "talk":

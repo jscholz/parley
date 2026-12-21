@@ -26,6 +26,7 @@ and announces new rows itself (``live_rows`` envelope).
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import time
 from typing import Any, Dict, List, Optional
@@ -64,6 +65,7 @@ def _clean(raw: Any) -> Optional[Dict[str, Any]]:
     cap = raw.get("capture_id")
     return {
         "role": role,
+        "live_ask": raw.get("live_ask") if isinstance(raw.get("live_ask"), dict) else None,
         "item_id": item_id.strip()[:200],
         "text": text.strip()[:MAX_TEXT],
         "at": float(at) / 1000.0,
@@ -79,6 +81,15 @@ def append_rows(db, *, chat_id: str, rows: List[Any], now: Optional[float] = Non
     False for a row that already existed — the earlier copy stands)."""
     now = time.time() if now is None else now
     out: List[Dict[str, Any]] = []
+    for row in (rows or [])[:MAX_ROWS]:
+        update = row.get("completion") if isinstance(row, dict) else None
+        if not isinstance(update, dict) or not isinstance(update.get("user_message_id"), str):
+            continue
+        uid = update["user_message_id"]
+        # Match both halves of this specific turn, including late completions.
+        db.exec("UPDATE msg_links SET live_ask = ? WHERE chat_id = ? AND kind IS NOT 'live' AND live_ask IS NOT NULL "
+                "AND json_extract(live_ask, '$.user_message_id') = ?",
+                (json.dumps(update), chat_id, uid))
     clean = [c for c in (_clean(r) for r in (rows or [])[:MAX_ROWS]) if c]
     clean.sort(key=lambda c: c["at"])
     for c in clean:
@@ -94,7 +105,8 @@ def append_rows(db, *, chat_id: str, rows: List[Any], now: Optional[float] = Non
             db, id=rid, chat_id=chat_id, role=c["role"], content=content,
             status="final", kind=LIVE_KIND, created_at=created_at,
         )
-        db.exec("UPDATE msg_links SET origin = ? WHERE id = ?", (LIVE_ORIGIN, rid))
+        db.exec("UPDATE msg_links SET origin = ?, live_ask = ? WHERE id = ?",
+                (LIVE_ORIGIN, json.dumps(c["live_ask"]) if c["live_ask"] else None, rid))
         out.append({"item_id": c["item_id"], "parley_id": rid, "created": True, "created_at": created_at})
     return out
 

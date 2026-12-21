@@ -36,6 +36,8 @@ class Transcript:
     # Optional speaker diarization label; Deepgram populates this when
     # ``diarize=true``.  Absent in providers that don't support it.
     speaker: Optional[str] = None
+    start: Optional[float] = None
+    duration: Optional[float] = None
 
 
 class STTProvider(Protocol):

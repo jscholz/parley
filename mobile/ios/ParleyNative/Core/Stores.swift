@@ -154,7 +154,7 @@ final class TranscriptStore {
     static let pageSize = 100
 
     // Live turn, not yet in the saved rows.
-    private var liveReplies: [(id: String, text: String)] = []
+    private var liveReplies: [(id: String, text: String, metadata: LiveMetadata?)] = []
     private var liveTools: [String] = []
     private var working = false
     /// The user message the running turn is answering, taken when the agent starts (turn_start, or its first tool
@@ -444,8 +444,9 @@ final class TranscriptStore {
             if let text = envelope.text, !text.isEmpty {
                 if let index = liveReplies.firstIndex(where: { $0.id == id }) {
                     liveReplies[index].text = text
+                    if let meta = envelope.liveMetadata { liveReplies[index].metadata = meta }
                 } else {
-                    liveReplies.append((id, text))
+                    liveReplies.append((id, text, envelope.liveMetadata))
                     liveTools = []
                 }
             }
@@ -497,6 +498,11 @@ final class TranscriptStore {
 
     private func applyCallEvent(_ envelope: Envelope) {
         if envelope.type == "live_rows" {
+            if let meta = envelope.completion {
+                for index in rows.indices where meta.sameTurn(rows[index].liveMetadata) {
+                    rows[index].liveMetadata = meta
+                }
+            }
             TranscriptMerge.insertSpoken(envelope.spoken, into: &rows)
         } else if envelope.string("kind") == "artifact", let capture = envelope.capture,
                   let key = envelope.string("artifact_id") {
@@ -539,8 +545,20 @@ final class TranscriptStore {
         var overlay: [TranscriptItem] = []
         for (index, reply) in liveReplies.enumerated() {
             let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if saved.contains(text) { continue }
-            if TranscriptItem.foldVerification(text, into: &all) { continue }
+            if let meta = reply.metadata {
+                if savedKeys.contains(reply.id) { continue }
+                if let at = all.firstIndex(where: { item in
+                    if case .liveAsk(_, let ask) = item { return meta.sameTurn(ask.metadata) }
+                    return false
+                }), case .liveAsk(let id, var ask) = all[at], ask.reply == nil {
+                    ask.readDelegation(text)
+                    all[at] = .liveAsk(id: id, ask: ask)
+                }
+                if meta.kind == "check" { continue }
+            } else {
+                if saved.contains(text) { continue }
+                if TranscriptItem.foldVerification(text, into: &all) { continue }
+            }
             overlay.append(.assistant(Message(id: Self.liveID(reply.id, index), key: nil, text: text, date: nil, pending: true)))
         }
         if !liveTools.isEmpty {

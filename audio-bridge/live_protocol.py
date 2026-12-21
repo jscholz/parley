@@ -48,14 +48,26 @@ C_ITEM_TRUNCATE = "conversation.item.truncate"
 C_RESPONSE_CREATE = "response.create"
 C_RESPONSE_CANCEL = "response.cancel"
 
+C_SAGE_HANDOVER = "sage.handover"
+C_SAGE_QUIET = "sage.quiet"
+C_SAGE_MUTE = "sage.mute"
+C_SAGE_CANCEL = "sage.cancel"
+C_SAGE_INJECT = "sage.inject"
+
 CLIENT_EVENTS = frozenset({
     C_SESSION_UPDATE, C_AUDIO_APPEND, C_ITEM_CREATE, C_ITEM_TRUNCATE,
     C_RESPONSE_CREATE, C_RESPONSE_CANCEL,
     # Sent only to a server that advertised the matching capability.
     "sage.frames.clear", "sage.keepalive",
+    C_SAGE_HANDOVER, C_SAGE_QUIET, C_SAGE_MUTE, C_SAGE_CANCEL, C_SAGE_INJECT,
 })
 
 # ── Server → client (what the bridge reads) ───────────────────────────
+S_SAGE_COMMAND = "sage.command"
+S_SAGE_UNIT = "sage.unit"
+S_SAGE_REPLY_DONE = "sage.reply.done"
+S_SAGE_UTTERANCE = "sage.utterance"
+S_PLAYBACK_CLEARED = "output_audio_buffer.cleared"
 S_SESSION_CREATED = "session.created"
 S_SESSION_UPDATED = "session.updated"
 S_ERROR = "error"
@@ -437,11 +449,41 @@ def error_summary(event: Dict[str, Any]) -> Dict[str, str]:
     }
 
 
+SAGE2_CAPS = {"commands", "handover", "quiet", "mute", "inject", "units", "replies", "utterances"}
+
+
+def sage_settings(hello, client, meeting):
+    sage = hello.get("session", {}).get("sage") or {}
+    if sage.get("protocol") != "sage.2":
+        if client:
+            raise ValueError("client assists require sage.2")
+        return None
+    owner = "client" if client else "server"
+    if owner not in sage.get("assists", []) or (client and not SAGE2_CAPS.issubset(sage.get("capabilities", []))):
+        raise ValueError("unsupported Sage assists")
+    settings = {"assists": owner, "units": True, "speak": "always"}
+    if meeting:
+        settings.update({"speak": "never"} if client else {**meeting, "speak": "when_addressed"})
+    return settings
+
+
+def sage_echo(event, client, meeting, initial):
+    echo = event.get("session", {}).get("sage", {})
+    expected = ("never" if client else "when_addressed") if meeting else "always"
+    if (echo.get("protocol") != "sage.2"
+            or echo.get("assists") != ("client" if client else "server")
+            or ((meeting or initial) and echo.get("speak") != expected)
+            or not all(isinstance(echo.get(k), bool) for k in ("mute", "quiet", "units"))
+            or (client and not echo["units"])):
+        raise ValueError("unexpected Sage settings")
+    return dict(echo)
+
+
 __all__ = [n for n in dir() if n.startswith(("C_", "S_", "STATUS_", "ITEM_", "CAP_"))] + [
     "ENDING_REASONS", "SEED_BUDGET_TOKENS", "ServerExtensions", "context_seed", "estimate_tokens",
     "frames_forget", "keepalive", "server_extensions", "safe_error_detail",
     "AUDIO_FORMAT", "CLIENT_EVENTS", "CONTENT_INPUT_IMAGE", "FRAME_MIME", "LEGACY_SERVER_ALIASES",
     "PROTOCOL_NAME", "SAMPLE_RATE", "audio_append", "input_image_item", "canonical", "decode_audio", "error_summary", "function_calls",
     "function_output", "function_tool", "item_truncate", "parse", "response_cancel",
-    "response_create", "session_update",
+    "response_create", "session_update", "sage_settings", "sage_echo",
 ]
