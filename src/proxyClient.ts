@@ -1120,7 +1120,8 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
         ? env.attachments.filter((a: any) => a && typeof a.url === 'string')
           .map((a: any) => ({ url: a.url, mimeType: String(a.mimeType || ''), fileName: a.fileName, size: a.size, ...(typeof a.thumbUrl === 'string' ? { thumbUrl: a.thumbUrl } : {}) }))
         : undefined;
-      subs?.onUserMessage?.({ conversation: chatId, text, messageId, isReplay, attachments });
+      const origin = typeof env.origin === 'string' ? env.origin : undefined;
+      subs?.onUserMessage?.({ conversation: chatId, text, messageId, origin, isReplay, attachments });
       // Drawer ordering — skip on replay (see reply_final's matching
       // guard). Server replays N user_message envelopes per chat on
       // every reconnect; without this gate that triggers N drawer

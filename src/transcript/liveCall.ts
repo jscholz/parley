@@ -37,6 +37,14 @@ export function liveLineLabel(role: 'user' | 'assistant', agent: string): string
 export const LIVE_ASK_ORIGIN = 'live_ask';
 const LIVE_ASK_REQUEST = '[Request from the live call]';
 
+// A bare speaker label is indistinguishable from a one-word transcription.
+// Scope this to call rows only. Never let a placeholder claim the line's id.
+export function hasSpokenText(role: string, content: unknown): boolean {
+  if (typeof content !== 'string') return false;
+  const text = content.trim();
+  return !!text && !(role === 'user' && text === 'You');
+}
+
 export interface LiveAsk {
   request: string;
   context: string[];

@@ -8,6 +8,7 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { project, isLiveLineItem } from './projection.ts';
+import { handleUserMessage } from '../backendEvents.ts';
 import * as store from './store.ts';
 import { noteCaptureArtifact, noteLiveRows } from './artifactLive.ts';
 import { callCardSubtitle, fmtCallDuration, liveLineLabel } from './liveCall.ts';
@@ -79,6 +80,19 @@ describe('live_rows envelope → the store', () => {
     assert.deepEqual(store.getState(chat).durable.map((d) => d.parley_id), ['umsg_1', 'live_a', 'msg_1', 'live_b']);
     assert.equal(noteLiveRows(chat, env), 0);
     assert.deepEqual(project(store.getState(chat)).map((b) => b.kind), ['user', 'liveLine', 'assistant', 'liveLine']);
+  });
+
+  it('does not reserve a spoken id for an empty line or bare user label', () => {
+    const st = store.getState(chat);
+    const row = { parley_id: 'live_1', role: 'user', created_at: T0 / 1000 };
+    for (const content of ['', '  ', 'You']) {
+      assert.equal(noteLiveRows(chat, { rows: [{ ...row, content }] }), 0);
+    }
+    assert.equal(noteLiveRows(chat, { rows: [{ ...row, content: 'You there?' }] }), 1);
+    assert.deepEqual(project(st).map(r => r.key), ['live_1']);
+    assert.deepEqual(project(state({ durable: [
+      line('bad', 'user', 'You', T0), line('silent', 'assistant', ' ', T0), u('typed', 'You', T0),
+    ] })).map(r => r.key), ['typed']);
   });
 
   it('leaves an unloaded chat, or one whose tail is not on screen, to the next page read', () => {
@@ -245,6 +259,36 @@ describe('live call verification', () => {
     assert.deepEqual(rows[1].liveAsk?.verdict, rows[0].verdict);
     assert.equal(rows[1].liveAsk?.answer, 'Grey slate.');
     assert.equal(liveReplyView('No.\nNot quite, slate.').verdict?.kind, 'corrected');
+  });
+
+  it('keeps the same spoken and ask keys through lifecycle, snapshot and history', () => {
+    const chat = 'parley:live-ask-stream';
+    const st = store.getState(chat);
+    const echo = { type: 'user_message' as const, chat_id: chat, message_id: 'umsg_check', text: prompt };
+    const spoken = line('live_a', 'assistant', 'They are white.', T0);
+    handleUserMessage({ conversation: chat, messageId: echo.message_id, text: echo.text, origin: 'live_ask' });
+    const keys = () => project(st).filter(r => r.kind === 'activityRow' || r.kind === 'user' || r.kind === 'liveLine')
+      .map(r => [r.kind, r.key]);
+    const handover = ['activityRow', 'ask:umsg_check'];
+    assert.deepEqual(keys(), [handover]);
+    store.noteTurnStart(chat, 'turn1', echo.message_id);
+    store.insertLiveRows(chat, [spoken]);
+    store.setInflight(chat, [echo]); // the turn buffer lacks origin
+    assert.deepEqual(keys(), [handover, ['liveLine', 'live_a']]);
+    store.appendInflight(chat, { type: 'reply_final', chat_id: chat, message_id: 'msg_check' });
+    const reply = a('msg_check', 'White.\nCONFIRMED', T0 + 3000);
+    store.setDurable(chat, [ask, reply], st.pagination);
+    assert.deepEqual(keys(), [handover, ['liveLine', 'live_a']]);
+    store.setDurable(chat, [spoken, ask, reply], st.pagination);
+    assert.deepEqual(keys(), [['liveLine', 'live_a'], handover]);
+  });
+
+  it('does not create a pending reply bubble for a delegation', () => {
+    const rows = project(state({
+      durable: [a('msg_seed', 'Ready', T0)],
+      inflight: [{ type: 'user_message', chat_id: 'call', message_id: 'umsg_job', origin: 'live_ask', text: 'book it' }],
+    }));
+    assert.deepEqual(rows.map(r => r.key), ['msg_seed', 'ask:umsg_job']);
   });
 
   it('waits for a final before marking an inflight verification', () => {

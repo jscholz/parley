@@ -1475,6 +1475,8 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   /** Insert at the top of the transcript instead of appending. Used by
    *  lazy-loaded history. */
   prepend?: boolean;
+  /** Let the reconciler insert the finished row directly at its cursor. */
+  detached?: boolean;
   /** Skip autoScroll + persist. Caller runs them once after the batch.
    *  Used by prependHistory to preserve scroll position and avoid N IDB writes. */
   batch?: boolean;
@@ -1879,6 +1881,8 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
     // last line, not a row of its own under it (field nit 2026-11-07).
     (div.querySelector(':scope > .bubble') || div).appendChild(foldBtn);
   }
+
+  if (opts.detached) return div;
 
   // Under virtualization, target the virtualizer's slot so the line
   // lands inside the scrollable content area rather than after the

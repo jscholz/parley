@@ -16,6 +16,7 @@
  * sees the up-to-date model.
  */
 
+import { hasSpokenText } from './liveCall.ts';
 import type {
   ArtifactRef,
   ChatState,
@@ -187,7 +188,9 @@ function dropCompletedTurnEnvelopes(
     }
   }
   if (lastSafeIdx < 0) return envs;
-  return envs.slice(lastSafeIdx + 1);
+  // Speech is independent of the agent turn. Its history write can lag
+  // behind the reply; only a matching durable line above retires it.
+  return envs.filter((e, i) => i > lastSafeIdx || isLiveRowsEnvelope(e));
 }
 
 /** Reconcile a freshly-fetched TAIL page into the buffer WITHOUT discarding
@@ -507,10 +510,26 @@ export function setInflight(chatId: string, envelopes: ParleyEnvelope[]): void {
   // proxy-made and never in it. Keep the ones no durable page carries yet.
   const durableIds = new Set(s.durable.map((d) => d.parley_id).filter(Boolean)) as Set<string>;
   const incomingIds = new Set(envelopes.filter(isArtifactShow).map((e) => e.artifact_id));
-  const keep = s.inflight.filter((e) =>
-    (isArtifactShow(e) && !durableIds.has(e.artifact_id) && !incomingIds.has(e.artifact_id))
-    || (isLiveRowsEnvelope(e) && !isConfirmedLiveEnvelope(e, durableIds)));
-  s.inflight = envelopes.concat(keep);
+
+  // TurnBuffer snapshots can omit origin. Preserve the SSE metadata and
+  // the position of call lines that preceded this turn.
+  const first = envelopes[0];
+  const anchor = first.type === 'user_message'
+    ? s.inflight.findIndex(e => e.type === 'user_message' && e.message_id === first.message_id)
+    : -1;
+  const previous = s.inflight[anchor];
+  if (first.type === 'user_message' && !first.origin && previous?.type === 'user_message' && previous.origin) {
+    envelopes = [{ ...first, origin: previous.origin }, ...envelopes.slice(1)];
+  }
+  const before: ParleyEnvelope[] = [];
+  const after: ParleyEnvelope[] = [];
+  s.inflight.forEach((e, index) => {
+    if ((isArtifactShow(e) && !durableIds.has(e.artifact_id) && !incomingIds.has(e.artifact_id))
+        || (isLiveRowsEnvelope(e) && !isConfirmedLiveEnvelope(e, durableIds))) {
+      (index < anchor ? before : after).push(e);
+    }
+  });
+  s.inflight = [...before, ...envelopes, ...after];
   notify(chatId);
 }
 
@@ -683,7 +702,7 @@ export function insertLiveRows(chatId: string, rows: ConversationItem[]): number
   let inflight = s.inflight;
   let added = 0;
   for (const row of rows) {
-    if (!row.parley_id || have.has(row.parley_id)) continue;
+    if (!row.parley_id || !hasSpokenText(row.role, row.content) || have.has(row.parley_id)) continue;
     have.add(row.parley_id);
     const t = normTs(row);
     if (inflight.length && !(t < newest)) {
