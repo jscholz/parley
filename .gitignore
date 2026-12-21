@@ -41,3 +41,7 @@ node_modules
 distributions/hermes-box/box.env
 *.env
 **/*.env
+
+# smoke:fast shard logs + per-scenario timings (local)
+.smoke-shards/
+scripts/.smoke-durations.json

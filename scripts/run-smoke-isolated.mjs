@@ -70,7 +70,9 @@ async function waitForIsolated(port, timeoutMs = 30_000) {
 // silently invalidated two debugging experiments on 2026-08-25 before the
 // staleness was noticed. The build is fast; running it unconditionally is
 // cheaper than one wrong conclusion.
-await new Promise((resolve, reject) => {
+// The sharded runner (run-smoke-sharded.mjs) builds ONCE before starting its shards and sets
+// PARLEY_SMOKE_PREBUILT=1: parallel builds into the same build/ race each other.
+if (process.env.PARLEY_SMOKE_PREBUILT !== '1') await new Promise((resolve, reject) => {
   const b = spawn(process.execPath, [path.join(__dirname, 'build.mjs')], {
     cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'],
   });

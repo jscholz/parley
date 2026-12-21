@@ -2,7 +2,7 @@
   "name": "parleyvoo",
   "version": "0.4.0",
   "type": "module",
-  "description": "Parley — a voice-first portal to your agent. Bring your own backend; speaks the OpenAI Responses API.",
+  "description": "Parley \u2014 a voice-first portal to your agent. Bring your own backend; speaks the OpenAI Responses API.",
   "license": "MIT",
   "homepage": "https://github.com/jredacted/parley",
   "repository": {
@@ -52,7 +52,8 @@
     "smoke:barge": "node scripts/run-smoke-barge.mjs",
     "smoke:live": "node scripts/smoke-live.mjs",
     "prepack": "node scripts/build.mjs",
-    "prepare": "node -e \"const fs=require('fs');if(!fs.existsSync('build/index.html')&&fs.existsSync('scripts/build.mjs')&&fs.existsSync('src'))require('child_process').execFileSync(process.execPath,['scripts/build.mjs'],{stdio:'inherit'})\""
+    "prepare": "node -e \"const fs=require('fs');if(!fs.existsSync('build/index.html')&&fs.existsSync('scripts/build.mjs')&&fs.existsSync('src'))require('child_process').execFileSync(process.execPath,['scripts/build.mjs'],{stdio:'inherit'})\"",
+    "smoke:fast": "node scripts/run-smoke-sharded.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.209",

@@ -55,8 +55,16 @@ function hideTip(): void {
 function placeTip(el: HTMLElement, target: HTMLElement): void {
   const r = target.getBoundingClientRect();
   const er = el.getBoundingClientRect();
+  el.classList.remove('below', 'side');
+  // The collapsed left rail: open to the RIGHT, so the bubble never covers the neighbouring
+  // rail button or its unread badge (owner, 2026-12-21).
+  if (target.closest('#sidebar:not(.expanded)')) {
+    el.classList.add('side');
+    el.style.top = `${Math.max(4, r.top + r.height / 2 - er.height / 2)}px`;
+    el.style.left = `${r.right + 8}px`;
+    return;
+  }
   let top = r.top - er.height - 6;
-  el.classList.remove('below');
   if (top < 4) {
     el.classList.add('below');
     top = r.bottom + 6;

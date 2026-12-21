@@ -1159,6 +1159,11 @@
     to   { opacity: 1; transform: translateY(0); }
   }
   .app-tooltip.below { animation-name: app-tip-fadein-below; }
+  .app-tooltip.side { animation-name: app-tip-fadein-side; }
+  @keyframes app-tip-fadein-side {
+    from { opacity: 0; transform: translateX(-2px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
   @keyframes app-tip-fadein-below {
     from { opacity: 0; transform: translateY(-2px); }
     to   { opacity: 1; transform: translateY(0); }
@@ -4333,12 +4338,12 @@
   .composer-quote-view .cq-corrected {
     background: color-mix(in srgb, var(--accent) 26%, transparent);
     border-radius: 3px;
-    animation: cq-corrected-fade 1.5s ease-out forwards;
+    animation: cq-corrected-fade 2.8s ease-out forwards;
   }
   .composer-quote-bars .cq-corrected { background: none; animation: none; }
   @keyframes cq-corrected-fade {
-    from { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
-    to   { background-color: color-mix(in srgb, var(--accent) 0%, transparent); }
+    0%, 35% { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
+    100%    { background-color: color-mix(in srgb, var(--accent) 0%, transparent); }
   }
   @media (prefers-reduced-motion: reduce) {
     .composer-quote-view .cq-corrected { animation: none; }
