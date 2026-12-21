@@ -212,7 +212,8 @@ interface LiveDelegationEvent {
   request?: string;
   detail?: string;
 }
-type DataChannelEvent =
+export type DataChannelEvent =
+  | { type: 'live-interrupted' }
   | TranscriptEvent
   | LiveStateEvent
   | LiveTranscriptEvent
@@ -457,12 +458,21 @@ export function currentMode(): CallMode | null {
  * WHEN to call this — silence-timer fire, commit-phrase match, or any
  * future trigger.
  */
-/** Read-only access to the live mic MediaStream. Currently unused by
- *  application code (preserved as a small public surface in case a
- *  future feature wants a tap on the local mic — e.g. mic-meter).
- *  Returns null when no call is open. */
+/** Observe the call's track without acquiring a second microphone. */
 export function getMicStream(): MediaStream | null {
   return active?.micStream ?? null;
+}
+
+export function callChat(): string {
+  return lastOpenArgs?.opts.chatId || lastOpenArgs?.opts.sessionId || '';
+}
+
+export function storedItem(id: string): string {
+  return lastOpenArgs?.opts.liveCallSave === 'off' && active?.peerId ? active.peerId + ':' + id : id;
+}
+
+export function remoteStream(): MediaStream | null {
+  return active?.remoteSourceNode?.mediaStream ?? (active?.remoteAudio?.srcObject as MediaStream | null) ?? null;
 }
 
 // ── Post-listening transport diagnostic (field bug 2026-08-26) ─────────

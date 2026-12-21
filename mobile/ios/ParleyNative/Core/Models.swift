@@ -75,6 +75,8 @@ struct MessageRow: Codable, Identifiable, Hashable {
     var origin: String? = nil
     /// hermes' own label for a timeline event it wrote (origin "hermes").
     var displayText: String? = nil
+    var itemID: String?
+    var interrupted: Bool?
 
     /// A document the agent showed, or a meeting recording: what the card in the chat opens.
     struct Artifact: Codable, Hashable {
@@ -140,6 +142,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, role, content, timestamp, toolName, attachments, truncated, artifact, kind, origin
         case displayText = "display_text"
+        case itemID = "item_id", interrupted
         case parleyID = "parley_id", toolCallID = "tool_call_id", toolCalls = "tool_calls"
     }
 
@@ -164,6 +167,8 @@ struct MessageRow: Codable, Identifiable, Hashable {
         artifact = try? c.decode(Artifact.self, forKey: .artifact)
         kind = try? c.decode(String.self, forKey: .kind)
         origin = try? c.decode(String.self, forKey: .origin)
+        itemID = try? c.decode(String.self, forKey: .itemID)
+        interrupted = try? c.decode(Bool.self, forKey: .interrupted)
         displayText = try? c.decode(String.self, forKey: .displayText)
         // From the server: [{id, function: {name, arguments}}]. From our own cache: [{id, name, arguments}].
         struct Wire: Decodable {
@@ -195,6 +200,7 @@ struct Message: Hashable {
     /// For the user's own messages: how far the message has got.
     var delivery: Delivery?
     var verdict: LiveVerdict?
+    var interrupted = false
 
     enum Delivery: Hashable {
         /// Leaving this device.
@@ -316,22 +322,15 @@ enum TranscriptItem: Identifiable, Hashable {
             switch items[index] {
             case .spoken, .tools, .note, .working: continue
             case .liveAsk(let id, var ask):
-                guard let answer = ask.voicedAnswer, ask.reply == nil else { return false }
+                guard ask.reply == nil else { return false }
+                guard ask.voicedAnswer != nil else {
+                    ask.readDelegation(text)
+                    items[index] = .liveAsk(id: id, ask: ask)
+                    return false
+                }
                 ask.readVerification(text)
                 items[index] = .liveAsk(id: id, ask: ask)
-                guard let verdict = ask.verdict else { return true }
-                let key = LiveAsk.speechKey(answer)
-                var target: Int?
-                for i in items.indices.prefix(index).reversed() {
-                    if case .artifact(_, _, let card, _) = items[i], card.isCall { break }
-                    guard case .spoken(let message, "assistant") = items[i] else { continue }
-                    if target == nil { target = i }
-                    if LiveAsk.speechKey(message.text) == key { target = i; break }
-                }
-                if let target, case .spoken(var message, let role) = items[target] {
-                    message.verdict = verdict
-                    items[target] = .spoken(message, role: role)
-                }
+                placeHandovers(&items)
                 return true
             default: return false
             }
@@ -356,7 +355,7 @@ enum TranscriptItem: Identifiable, Hashable {
             }
             if row.spoken {
                 flush()
-                out.append(.spoken(Message(id: row.displayID, key: row.parleyID, text: row.content, date: row.date), role: row.role))
+                out.append(.spoken(Message(id: row.displayID, key: row.parleyID, text: row.content, date: row.date, interrupted: row.interrupted == true), role: row.role))
                 continue
             }
             for call in row.toolCalls { arguments[call.id] = call.arguments }
@@ -396,6 +395,7 @@ enum TranscriptItem: Identifiable, Hashable {
             }
         }
         flush()
+        placeHandovers(&out)
         // A saved message with anything from the agent after it has been seen.
         var agentAfter = false
         for i in out.indices.reversed() {

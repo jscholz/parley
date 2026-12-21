@@ -43,6 +43,7 @@ export interface UnreadDividerSpec {
 }
 
 export interface ChatState {
+  speech?: import('./liveCall.ts').CallSpeech[];
   /** Durable rows from state.db. Time-ordered (oldest → newest). The
    *  shape comes straight from the plugin's items handler; consumers
    *  shouldn't assume any specific field set beyond what `BubbleSpec`
@@ -160,6 +161,8 @@ export interface PendingSend {
  * ad-hoc shape — see `proxy/parley/upstream.ts` ConversationItem.
  */
 export interface ConversationItem {
+  item_id?: string;
+  interrupted?: boolean;
   id: number | string;
   role: 'user' | 'assistant' | 'tool' | 'system' | 'notification' | 'gap';
   content: string;
@@ -404,6 +407,8 @@ export interface ArtifactCardSpec {
  *  model's — kept in the chat as a Parley row (origin `live`). Rendered like a
  * message without participating in turn tracking. */
 export interface LiveLineSpec {
+  provisional?: boolean;
+  interrupted?: boolean;
   kind: 'liveLine';
   verdict?: import('./liveCall.ts').LiveVerdict;
   key: string;

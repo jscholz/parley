@@ -45,8 +45,9 @@ struct ChatScreen: View {
         if recorder.isBusy, recorder.chatID == chatID {
             items += TranscriptItem.recordingOverlay(items: store.items, captureID: recorder.captureID, title: recorder.title, agent: agentLabel)
         }
-        // A hands-free call in this chat: what is being said, as a live draft at the end of the chat, where there
-        // is room for it (the call bar shows only its last words).
+        if !store.hasNewer, audio.call.speechChat == chatID {
+            audio.call.live.overlay(&items)
+        }
         if audio.call.isActive, audio.call.chatID == chatID, !audio.call.heard.isEmpty {
             items.append(.dictating(id: Int.max - 30, text: audio.call.heard))
         }
@@ -143,7 +144,7 @@ struct ChatScreen: View {
                     .padding(.bottom, composerHeight + Theme.Space.sm)
                 }
             }
-            ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError ?? store.notice, api: api, audio: audio,
+            ComposerBar(chatID: chatID, agent: agentLabel, placeholder: "Message \(agentLabel)", error: store.sendError ?? store.notice, api: api, audio: audio,
                         restoredText: $restoredText, quoteInsertion: $quoteInsertion, sharedDraft: chats.drafts[chatID],
                         onDraftChange: { text in Task { await chats.noteDraft(chatID, text: text, api: api) } },
                         onRecordMeeting: {
@@ -306,13 +307,40 @@ func messageTime(_ date: Date) -> String {
         : date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
 }
 
+private extension View {
+    func speechOutline(_ provisional: Bool) -> some View {
+        self.overlay {
+            if provisional {
+                RoundedRectangle(cornerRadius: Theme.Radius.bubble)
+                    .strokeBorder(Theme.Colors.accent.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            }
+        }
+    }
+}
+
 struct TranscriptItemView: View {
     let item: TranscriptItem
     @Environment(TranscriptActions.self) private var actions
 
     var body: some View {
         switch item {
-        case .user(let message), .spoken(let message, "user"):
+        case .spoken(let message, let role):
+            let user = role == "user"
+            VStack(alignment: user ? .trailing : .leading, spacing: Theme.Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+                    if !user { Image(systemName: "waveform").font(.caption).foregroundStyle(Theme.Colors.textSecondary) }
+                    MessageText(markdown: message.text, plain: true) { actions.quoteText($0) }
+                    if let verdict = message.verdict { VerdictMark(verdict: verdict) }
+                    if message.interrupted { Text("cut off").font(.caption2).foregroundStyle(Theme.Colors.textSecondary) }
+                }
+                .padding(.horizontal, Theme.Space.lg).padding(.vertical, 10)
+                .background(Theme.Colors.userBubble.opacity(user ? 1 : 0.55), in: RoundedRectangle(cornerRadius: Theme.Radius.bubble))
+                .speechOutline(message.pending)
+                if !message.pending { MessageActions(message: message, role: role) }
+            }
+            .frame(maxWidth: .infinity, alignment: user ? .trailing : .leading)
+            .padding(user ? .leading : .trailing, 56)
+        case .user(let message):
             VStack(alignment: .trailing, spacing: Theme.Space.xs) {
                 if !message.attachments.isEmpty {
                     AttachmentGrid(files: message.attachments, api: actions.api) { url, name in actions.showImage(url, name) }
@@ -327,7 +355,7 @@ struct TranscriptItemView: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 56)
-        case .assistant(let message), .spoken(let message, _):
+        case .assistant(let message):
             if let job = message.cronJob {
                 // A scheduled job's output: a card with an accent edge, so it reads as a report, not a reply.
                 VStack(alignment: .leading, spacing: Theme.Space.sm) {
@@ -363,7 +391,7 @@ struct TranscriptItemView: View {
                 Text(text).font(.system(size: TextSize.points)).foregroundStyle(Theme.Colors.text)
                     .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.md)
                     .background(Theme.Colors.userBubble.opacity(0.5), in: RoundedRectangle(cornerRadius: Theme.Radius.bubble))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.bubble).strokeBorder(Theme.Colors.accent.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                    .speechOutline(true)
                 Label("Dictating · not sent", systemImage: "waveform").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -452,7 +480,6 @@ private struct MessageActions: View {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 }
                 .accessibilityLabel("Copy")
-                if let verdict = message.verdict { VerdictMark(verdict: verdict) }
                 // Your own messages keep Pin in the ⋯ menu (web↔iPhone spec, 2026-12-16); replies show it inline.
                 if message.key != nil, role == "assistant" {
                     let pinned = actions.isPinned(message)
@@ -826,6 +853,7 @@ extension MarkdownUI.Theme {
 /// there, grey until there is something to send.
 private struct ComposerBar: View {
     let chatID: String
+    let agent: String
     let placeholder: String
     let error: String?
     let api: ParleyAPI
@@ -879,8 +907,9 @@ private struct ComposerBar: View {
                 Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
             }
             if audio.call.isActive && audio.call.chatID == chatID {
-                CallBar(call: audio.call).floatingGlass(cornerRadius: Theme.Radius.composer)
-            } else {
+                CallBar(call: audio.call, agent: agent).floatingGlass(cornerRadius: Theme.Radius.composer)
+            }
+            if !audio.call.isActive || audio.call.chatID != chatID || audio.call.transport == .duplex {
             VStack(alignment: .leading, spacing: 0) {
                 if !files.isEmpty {
                     AttachmentChips(files: files) { file in files.removeAll { $0.id == file.id } }

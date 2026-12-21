@@ -27,6 +27,8 @@ struct SpokenLine: Decodable {
         var line = MessageRow(id: ms, role: role, content: text, timestamp: time, parleyID: key)
         line.kind = "live"
         line.origin = "live"
+        line.itemID = fields?["item_id"]?.string
+        line.interrupted = fields?["interrupted"]?.bool
         row = line
     }
 }
@@ -178,6 +180,8 @@ struct LiveAsk: Hashable {
         voicedAnswer = nil
     }
 
+    mutating func readDelegation(_ text: String) { reply = text }
+
     mutating func readVerification(_ text: String) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         reply = body
@@ -237,6 +241,55 @@ struct CallRecording {
         self.lines = try decoder.decode(Response.self, from: lines).lines.map { line in
             Line(seconds: line.t_ms / 1000, speaker: line.role == .user ? "You" : agent,
                  text: line.text + (line.interrupted == true ? " (cut off)" : ""))
+        }
+    }
+}
+
+extension TranscriptItem {
+    /// A queued line upload can arrive after the turn it triggered.
+    /// Keep disclosure and verdict with that voice, even during reveal.
+    static func placeHandovers(_ items: inout [TranscriptItem], full: [Int: String] = [:]) {
+        let asks = items.compactMap { item -> Int? in
+            if case .liveAsk(let id, _) = item { return id }
+            return nil
+        }
+        for id in asks {
+            guard let index = items.firstIndex(where: { $0.id == id }),
+                  case .liveAsk(_, let ask) = items[index] else { continue }
+            let digest = ask.context.last { $0.hasPrefix("Voice: ") }.map { String($0.dropFirst(7)) }
+            let quote = LiveAsk.speechKey(ask.voicedAnswer ?? digest ?? "")
+            var target: Int?
+            var nearest: Int?
+            func boundary(_ item: TranscriptItem) -> Bool {
+                switch item {
+                case .user, .liveAsk: return true
+                case .artifact(_, _, let card, _): return card.isCall
+                default: return false
+                }
+            }
+            for i in items.indices.prefix(index).reversed() {
+                if boundary(items[i]) { break }
+                guard case .spoken(let voice, "assistant") = items[i] else { continue }
+                if nearest == nil { nearest = i }
+                if LiveAsk.speechKey(full[voice.id] ?? voice.text) == quote { target = i; break }
+            }
+            if target == nil && !quote.isEmpty {
+                for i in items.indices.dropFirst(index + 1) {
+                    if boundary(items[i]) { break }
+                    guard case .spoken(let voice, "assistant") = items[i] else { continue }
+                    if LiveAsk.speechKey(full[voice.id] ?? voice.text) == quote { target = i; break }
+                }
+            }
+            guard let at = target ?? nearest, case .spoken(var voice, let role) = items[at] else { continue }
+            if let verdict = ask.verdict { voice.verdict = verdict }
+            if at > index {
+                items.remove(at: at)
+                items.insert(.spoken(voice, role: role), at: index)
+            } else {
+                items[at] = .spoken(voice, role: role)
+                let row = items.remove(at: index)
+                items.insert(row, at: at + 1)
+            }
         }
     }
 }

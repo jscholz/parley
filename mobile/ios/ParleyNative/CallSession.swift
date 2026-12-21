@@ -82,6 +82,8 @@ final class CallSession {
     var voices: [String: String] = [:]
     private var useServerVoice = true
     private(set) var live = LiveCallState()
+    private(set) var speechChat: String?
+    private var speechPeer: String?
     private(set) var showNotice = false
     let camera = LiveCamera()
     private var recorder: Dictation?
@@ -146,6 +148,28 @@ final class CallSession {
     private var api: ParleyAPI?
     private var voice = ""
     private var keyterms: [String] = []
+    private(set) var micLevel = 0.0
+
+    // WebRTC owns the input audio unit. Read its local source and remote
+    // receiver levels without opening another recorder or changing routes.
+    private func sampleLevels() {
+        let run = generation
+        // VERIFY-COMPILE: check statistics(completionHandler:) on the pinned WebRTC framework.
+        peer?.statistics { [weak self] report in
+            func level(_ type: String) -> Double {
+                report.statistics.values.filter { $0.type == type }
+                    .compactMap { ($0.values["audioLevel"] as? NSNumber)?.doubleValue }.max() ?? 0
+            }
+            let input = level("media-source")
+            let audible = level("inbound-rtp") > 0.006
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == run else { return }
+                self.micLevel = self.muted ? 0 : min(1, input * 8)
+                self.live.audible = audible
+            }
+        }
+    }
+
     private var peer: RTCPeerConnection?
     private var channel: RTCDataChannel?
     private var mic: RTCAudioTrack?
@@ -189,6 +213,8 @@ final class CallSession {
         guard !styles.isEmpty else { return fail("No call styles are configured on this server.") }
         transport = selectedTransport
         live = LiveCallState(save: save)
+        speechChat = transport == .duplex ? chat : nil
+        speechPeer = nil
         useServerVoice = serverVoice
         self.voice = capabilities?.voice(defaultVoice: voice, choices: voices) ?? voice
         self.keyterms = capabilities == nil || capabilities?.stt?.capabilities.contains("keyterms") == true ? keyterms : []
@@ -224,7 +250,11 @@ final class CallSession {
         // WebRTC deactivates its own audio unit after peer.close(). A synchronous
         // category change here would race that teardown and reactivate the session.
         if audioConfigured { AudioSessionController.shared.noteCapture(active: false); audioConfigured = false }
-        live = LiveCallState()
+        micLevel = 0
+        // A queued final can still land after hang-up. Keep the same
+        // transcript identifiers and heard prefix until the next call.
+        speechPeer = old
+        live.interrupt()
         showNotice = false
         sendAt = nil
         turn.clear()
@@ -322,6 +352,11 @@ final class CallSession {
     /// Pause the batch recorder for playback to avoid sending the agent its own reply.
     /// If another turn has already started, keep recording the user instead.
     func chatEvent(_ event: LiveEvent, player: ReplyPlayer, voice: String) {
+        if let speechChat, case .envelope(let envelope) = event,
+           envelope.chatID == speechChat, envelope.type == "live_rows" {
+            live.confirm(envelope.spoken, peer: peerID ?? speechPeer)
+            return
+        }
         guard transport == .batch, let chatID, let api, case .envelope(let envelope) = event,
               let text = reply.receive(envelope, chatID: chatID),
               phase == .thinking || (phase == .listening && !recordedTurn.hasSpeech) else { return }
@@ -641,7 +676,10 @@ final class CallSession {
                     self.connectionLost("the voice server didn’t respond.")
                     continue
                 }
-                if self.transport == .duplex { self.live.tick(now) }
+                if self.transport == .duplex {
+                    self.sampleLevels()
+                    self.live.tick(now)
+                }
                 if self.ttsPlaying, now.timeIntervalSince(self.ttsSince) > 0.5,
                    now.timeIntervalSince(self.lastBarge) > 2, self.gate.shouldInterrupt(now: now, sensitivity: self.sensitivity) {
                     self.barge()
@@ -730,9 +768,10 @@ extension ParleyAPI {
     }
 }
 
-/// The bar that replaces the composer during a call.
+/// Call controls and connection status.
 struct CallBar: View {
     let call: CallSession
+    var agent = "your agent"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -760,10 +799,7 @@ struct CallBar: View {
             }
             if call.camera.paused { Text("Camera paused") }
             if let note = call.live.note { Text(note).foregroundStyle(Theme.Colors.danger) }
-            if !call.live.caption.isEmpty {
-                Text(call.live.caption).font(Theme.Fonts.small).lineLimit(2).truncationMode(.head)
-                    .foregroundStyle(Theme.Colors.text)
-            }
+
         }
         .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
         .padding(.horizontal, Theme.Space.sm)
@@ -778,6 +814,10 @@ struct CallBar: View {
             }
             .disabled(call.transport == .batch && call.phase != .listening)
             .accessibilityLabel(call.muted ? "Unmute" : "Mute")
+            if call.transport == .duplex {
+                ProgressView(value: call.micLevel).progressViewStyle(.linear).frame(width: 32)
+                    .accessibilityLabel("Microphone level")
+            }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: Theme.Space.xs) {
                     Circle().fill(dot).frame(width: 8, height: 8)
@@ -844,8 +884,10 @@ struct CallBar: View {
         switch call.phase {
         case .idle: return ""
         case .connecting: return "Connecting…"
-        case .listening: return call.muted ? "Muted" : "Listening"
-        case .thinking: return call.transport == .duplex ? "Asking your agent…" : "Working…"
+        case .listening:
+            if call.transport == .duplex && call.live.speaking { return "Voice speaking" }
+            return call.muted ? "Muted" : "Listening"
+        case .thinking: return call.transport == .duplex ? "Asking \(agent)" : "Working…"
         case .speaking: return "Speaking"
         case .reconnecting: return "Reconnecting…"
         }

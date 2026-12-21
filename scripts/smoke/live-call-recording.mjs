@@ -225,6 +225,10 @@ export default async function run({ page, log, mock }) {
   await page.evaluate(() => document.getElementById('btn-call-mode').click());
 
   // ── R4/R5 a live call ───────────────────────────────────────────────
+  await page.evaluate(async () => {
+    const platform = await import('/build/audio/shared/platform.mjs');
+    platform.primeAudio(document.createElement('audio'));
+  });
   await openConnectedCall(page, 'live');
   const panel = () => page.evaluate(() => {
     const p = document.getElementById('live-call-panel');
@@ -241,6 +245,43 @@ export default async function run({ page, log, mock }) {
   let p = await panel();
   assert(p.rec === 'Starting recording…' && /^Live calls are recorded/.test(p.notice) && p.cam === 'false' && !p.preview, `R4 before the bridge says: ${JSON.stringify(p)}`);
   await dcRecv(page, { type: 'live-state', state: 'ready' });
+  await pollUntil(page, () => document.querySelector('#call-pill #live-mic-level:not([hidden])')?.value > 0,
+    null, { timeout: 8000, label: 'No level from the fake microphone' });
+  const enableFakeMic = enabled => page.evaluate(async on => {
+    const rtc = await import('/build/audio/realtime/realtime.mjs');
+    rtc.getMicStream().getAudioTracks()[0].enabled = on;
+  }, enabled);
+  await enableFakeMic(false);
+  await pollUntil(page, () => document.querySelector('#live-mic-level').value === 0);
+  await enableFakeMic(true);
+  await pollUntil(page, () => document.querySelector('#live-mic-level').value > 0);
+  const speech = (role, text, is_final) => dcRecv(page, {
+    type: 'live-transcript', item_id: 'item_' + role, role, text, is_final,
+  });
+  await speech('user', 'Provisional marker', false);
+  await pollUntil(page, () => {
+    const row = document.querySelector('#transcript .line.s0.provisional');
+    if (!row?.textContent.includes('Provisional marker')) return false;
+    window.speechRow = row;
+    return getComputedStyle(row.querySelector('.bubble')).outlineStyle === 'dotted';
+  });
+  await speech('user', 'Provisional marker complete', true);
+  await pollUntil(page, () => window.speechRow.isConnected && !window.speechRow.matches('.provisional')
+    && window.speechRow.textContent.includes('marker complete'));
+  mock.pushEnvelope({ type: 'live_rows', chat_id: CHAT, rows: [
+    { parley_id: 'live_dc_saved', item_id: 'item_user', role: 'user', content: 'Provisional marker stored',
+      created_at: Date.now() / 1000, origin: 'live', kind: 'live' },
+  ] });
+  await pollUntil(page, () => window.speechRow.isConnected && window.speechRow.textContent.includes('marker stored'));
+  await speech('assistant', 'Paced response with a long unspoken remainder', true);
+  await pollUntil(page, () => document.querySelector('.voice-bubble.provisional .text')?.textContent.startsWith('Paced'));
+  assert(await page.evaluate(() => {
+    const bar = document.querySelector('#call-pill').textContent;
+    return /Voice speaking/.test(bar) && !/Voice:|Paced|Provisional marker/.test(bar)
+      && !document.querySelector('.voice-bubble.provisional .text').textContent.includes('remainder');
+  }), 'Status only while voice is playing');
+  await dcRecv(page, { type: 'live-interrupted' });
+  await pollUntil(page, () => !!document.querySelector('.voice-bubble:not(.provisional) .cut-off'));
   await dcRecv(page, { type: 'live-recording', state: 'on', capture_id: CAP });
   await pollUntil(page, () => document.querySelector('#live-call-panel .live-rec-text')?.textContent === 'Recording', null, { timeout: 4000, label: 'R4: Recording mark' });
   log('R4 the panel says Recording once the bridge opened the capture; the notice shows the first time');

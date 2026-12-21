@@ -1081,6 +1081,10 @@
          needs its own way out. main.ts (syncCallPill) owns it. -->
     <div id="call-pill" class="call-pill" role="status" hidden>
       <span class="call-pill-dot" aria-hidden="true"></span>
+      <svg class="call-mic-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <rect x="6" y="1" width="4" height="9" rx="2"/><path d="M3 7a5 5 0 0 0 10 0M8 12v3"/>
+      </svg>
+      <meter id="live-mic-level" aria-label="Microphone level" min="0" max="1" value="0" hidden></meter>
       <span class="call-pill-title" id="call-pill-title">Live call</span>
       <button id="call-pill-lock" class="call-pill-btn pocket-lock-btn" type="button" title="Pocket lock (swipe to unlock)" aria-label="Pocket lock">
         <span data-glyph="pocketLock" data-glyph-size="20"></span>

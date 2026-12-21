@@ -52,7 +52,7 @@ export function noteLiveRows(chatId: string, env: any): number {
       role: r.role,
       kind: 'live',
       origin: 'live',
-      parley_id: r.parley_id,
+      parley_id: r.parley_id, item_id: r.item_id, interrupted: r.interrupted,
       content: r.content,
       timestamp: Number(r.created_at) || Date.now() / 1000,
     }));

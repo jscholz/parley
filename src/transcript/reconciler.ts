@@ -299,6 +299,15 @@ function createLiveLine(spec: LiveLineSpec): HTMLElement | null {
     markdown: false, timestamp: spec.timestamp, detached: true,
   });
   if (!row) return null;
+  if (!user) {
+    row.classList.add('voice-bubble');
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.innerHTML = '<svg class="voice-waveform" viewBox="0 0 20 20" role="img" aria-label="Voice"><path d="M2 8v4m4-7v10m4-13v16m4-13v10m4-7v4"/></svg>';
+    const text = row.querySelector('.text')!;
+    text.before(bubble);
+    bubble.append(text);
+  }
   row.dataset.text = spec.text;
   applyLiveLine(row, spec);
   return row;
@@ -310,13 +319,20 @@ function applyLiveLine(row: HTMLElement, spec: LiveLineSpec): void {
     const text = row.querySelector('.text');
     if (text) text.innerHTML = renderUserText(spec.text);
   }
+  row.classList.toggle('provisional', !!spec.provisional);
+  if (spec.interrupted && !row.querySelector('.cut-off')) {
+    const tag = document.createElement('small');
+    tag.className = 'cut-off';
+    tag.textContent = 'cut off';
+    row.querySelector('.bubble')?.append(tag);
+  }
   const verdict = spec.verdict;
   let badge = row.querySelector<HTMLElement>('.live-verdict');
   if (!verdict) { badge?.remove(); return; }
   if (!badge) {
     badge = document.createElement('span');
     badge.className = 'live-verdict';
-    row.querySelector('.msg-foot')?.prepend(badge);
+    row.querySelector('.bubble')?.append(badge);
   }
   badge.dataset.verdict = verdict.kind;
   badge.textContent = verdict.kind === 'confirmed' ? '✓' : '✗';
@@ -416,6 +432,7 @@ function createUser(spec: UserBubbleSpec, batch: boolean): HTMLElement | null {
   if (spec.origin === 'parley' || spec.origin === 'hermes') return createParleyNote(spec, batch);
   const cls = ['line', 's0'];
   if (spec.pending) cls.push('pending');
+  if (spec.pending && spec.source === 'voice') cls.push('provisional');
   if (spec.failed) cls.push('failed');
   const el = chat.addLine('You', spec.text, cls.slice(1).join(' '), {
     markdown: false,
@@ -863,6 +880,7 @@ function applyGapBoundary(el: HTMLElement, spec: GapBubbleSpec): void {
 function updateUser(el: HTMLElement, spec: UserBubbleSpec): void {
   if (spec.origin === 'parley' || spec.origin === 'hermes') { updateTimestamp(el, spec.timestamp); return; }
   // Pending → finalized class flip.
+  el.classList.toggle('provisional', !!spec.pending && spec.source === 'voice');
   if (spec.pending) el.classList.add('pending');
   else el.classList.remove('pending');
   if (spec.failed) {

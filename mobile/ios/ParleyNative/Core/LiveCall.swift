@@ -190,7 +190,34 @@ extension ParleyAPI {
     }
 }
 
-/// The bridge sends cumulative captions. Only live_rows (on the chat stream) creates chat messages.
+/// The data channel leads stored rows. WebRTC audio has no item timestamps.
+struct CallSpeech {
+    let id: Int
+    let item: String
+    let role: String
+    let received: Date
+    var key: String?
+    var started: Date?
+    var text = ""
+    var visible = ""
+    var final = false
+    var interrupted = false
+    var provisional: Bool { !interrupted && (!final || visible != text) }
+
+    mutating func advance(_ now: Date, audible: Bool) {
+        guard !interrupted else { return }
+        guard role == "assistant" else { visible = text; return }
+        if started == nil {
+            if audible { started = now }
+            else if now.timeIntervalSince(received) >= 0.75 { started = received.addingTimeInterval(0.75) }
+        }
+        guard let started else { return }
+        let count = 1 + Int(max(0, now.timeIntervalSince(started)) / 0.375)
+        let words = text.split(whereSeparator: { $0.isWhitespace })
+        visible = count >= words.count ? text : String(text[..<words[count - 1].endIndex])
+    }
+}
+
 struct LiveCallState {
     enum Link: String { case connecting, ready, reconnecting, failed, ended, error }
     enum Delegation: String { case started, finished, failed }
@@ -203,9 +230,45 @@ struct LiveCallState {
     private(set) var captureID: String?
     private(set) var asking = false
     private(set) var poorLink = false
-    private(set) var caption = ""
-    private var item: String?
-    private var speaker: Speaker?
+    private(set) var lines: [CallSpeech] = []
+    private var storedItems = Set<String>()
+    var audible = false
+    var speaking: Bool { lines.contains { $0.started != nil && $0.provisional } }
+
+    mutating func confirm(_ rows: [MessageRow], peer: String?) {
+        for row in rows {
+            guard var item = row.itemID else { continue }
+            if save == .off {
+                guard let peer, item.hasPrefix(peer + ":") else { continue }
+                item = String(item.dropFirst(peer.count + 1))
+            }
+            storedItems.insert(row.role + ":" + item)
+            guard let index = lines.firstIndex(where: { $0.role == row.role && $0.item == item }) else { continue }
+            lines[index].key = row.parleyID
+            lines[index].text = row.content
+            lines[index].final = true
+            if row.role == "user" { lines[index].visible = row.content }
+            if row.interrupted == true { lines[index].interrupted = true }
+        }
+    }
+
+    func overlay(_ items: inout [TranscriptItem]) {
+        for line in lines {
+            var message = Message(id: line.id, key: line.key, text: line.visible, date: line.received,
+                                  pending: line.provisional, interrupted: line.interrupted)
+            let index = items.firstIndex {
+                if case .spoken(let m, _) = $0 { return line.key != nil && m.key == line.key }
+                return false
+            }
+            if let index, case .spoken(let stored, _) = items[index] {
+                message.verdict = stored.verdict
+                items.remove(at: index)
+            }
+            guard !message.text.isEmpty || message.interrupted else { continue }
+            items.insert(.spoken(message, role: line.role), at: index ?? items.endIndex)
+        }
+        TranscriptItem.placeHandovers(&items, full: Dictionary(uniqueKeysWithValues: lines.map { ($0.id, $0.text) }))
+    }
     private(set) var note: String?
 
     private var noteUntil: Date?
@@ -221,6 +284,9 @@ struct LiveCallState {
     }
 
     mutating func tick(_ now: Date) {
+        for i in lines.indices where lines[i].provisional && lines[i].role == "assistant" {
+            lines[i].advance(now, audible: audible)
+        }
         if let noteUntil, now >= noteUntil { note = nil; self.noteUntil = nil }
         if recording == .pending, let recordingDeadline, now >= recordingDeadline { recording = .unknown }
     }
@@ -268,7 +334,7 @@ struct LiveCallState {
                 default: return detail.map { "Call ended: " + $0 } ?? "Call ended."
                 }
             }
-            if next == .reconnecting { asking = false; note = nil; clearCaption(); clearIdleWarning() }
+            if next == .reconnecting { asking = false; note = nil; interrupt(); clearIdleWarning() }
         case "live-idle-warning":
             let left = (event["seconds_left"] as? Double) ?? 60
             idleDeadline = now.addingTimeInterval(left > 0 && left.isFinite ? left : 60)
@@ -280,17 +346,19 @@ struct LiveCallState {
         case "live-transcript":
             guard let role = Speaker(rawValue: event["role"] as? String ?? ""),
                   let text = event["text"] as? String, let final = event["is_final"] as? Bool else { return nil }
-            let id = event["item_id"] as? String
-            if final || event["interrupted"] as? Bool == true {
-                // A late final must not erase a newer line.
-                if item == id && speaker == role { clearCaption() }
-            } else {
-                speaker = role
-                item = id
-                caption = (role == .user ? "You: " : "Voice: ") + text
+            guard let id = event["item_id"] as? String, !id.isEmpty, !text.isEmpty,
+                  !(role == .user && text == "You") else { return nil }
+            let index = lines.firstIndex { $0.item == id && $0.role == role.rawValue } ?? lines.count
+            if index == lines.count {
+                guard !storedItems.contains(role.rawValue + ":" + id) else { return nil }
+                lines.append(CallSpeech(id: Int.max - 1000 - index, item: id, role: role.rawValue, received: now))
             }
-        case "live-interrupted":
-            if speaker == .assistant { clearCaption() }
+            if event["interrupted"] as? Bool == true { lines[index].interrupted = true }
+            guard !lines[index].final, !lines[index].interrupted else { return nil }
+            lines[index].text = text
+            lines[index].final = final
+            lines[index].advance(now, audible: audible)
+        case "live-interrupted": interrupt()
         case "live-recording":
             captureID = (event["capture_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             recording = state == "on" || (state != "off" && captureID != nil) ? .on : .off
@@ -303,7 +371,11 @@ struct LiveCallState {
         return nil
     }
 
-    private mutating func clearCaption() { item = nil; speaker = nil; caption = "" }
+    mutating func interrupt() {
+        for i in lines.indices where lines[i].role == "assistant" && lines[i].provisional {
+            lines[i].interrupted = true
+        }
+    }
 }
 
 /// Same clock as the recorder's RMS bars. Never submit an empty room on a timer.

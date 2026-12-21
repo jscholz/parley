@@ -53,6 +53,8 @@ export default async function run({ page, log }) {
       confirmedBubble: /CONFIRMED/.test(Array.from(tr.querySelectorAll('.line:not(.live-ask)')).map((l) => l.innerText).join('\n')),
       handovers: tr.querySelectorAll('.live-ask').length,
       user1: cls(bubbleOf('How do you describe those tiles?')),
+      wave: !!bubbleOf('They are light beige')?.querySelector('.bubble .voice-waveform'),
+      plain: !!tr.querySelector('.line.agent:not(.voice-bubble)[data-key="msg_d1"]'),
       voice1: cls(bubbleOf('They are light beige')),
       v1: bubbleOf('They are light beige')?.querySelector('.live-verdict')?.getAttribute('data-verdict') || null,
       v2: bubbleOf('The scale is blue.')?.querySelector('.live-verdict')?.getAttribute('data-verdict') || null,
@@ -62,6 +64,7 @@ export default async function run({ page, log }) {
   log(JSON.stringify(s));
   assert(!s.label, 'T1: "· live call" labels still shown');
   assert(/s0|user/.test(s.user1) && !/live-ask/.test(s.user1), `T1: user line not a user bubble (${s.user1})`);
+  assert(s.wave && /voice-bubble/.test(s.voice1) && s.plain, 'T1: voice alone has a tinted waveform bubble');
   assert(/agent|assistant|s1/.test(s.voice1), `T1: voice line not an agent bubble (${s.voice1})`);
   assert(s.handovers === 3, `T2: expected 3 hand-over rows, got ${s.handovers}`);
   assert(!s.prompt, 'T2: supervisor prompt / image paths visible while collapsed');
