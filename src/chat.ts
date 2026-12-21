@@ -7,7 +7,7 @@ import { openMessageMenu, type MessageMenuItem } from './messageMenu.ts';
 import { escapeHtml } from './util/dom.ts';
 import { apiUrl } from './apiBase.ts';
 import { isNativeShell, openExternal } from './native/externalLinks.ts';
-import { miniMarkdown, renderUserText, linkifyCaptureDocs } from './util/markdown.ts';
+import { renderAgentReply, renderUserText, linkifyCaptureDocs } from './util/markdown.ts';
 import { diag, log, isDebugEnabled } from './util/log.ts';
 import { reportIncident } from './perfWatch.ts';
 import {
@@ -1510,7 +1510,7 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   // kinds — the "Recording started" line is a user-side message, so
   // markdown-only linkification would miss it (field 2026-07-09 #6).
   const rendered = linkifyCaptureDocs(opts.markdown
-    ? miniMarkdown(text)
+    ? renderAgentReply(text)
     : renderUserText(text));
   div.innerHTML = speakerSpan + `<span class="text">${rendered}</span>`;
 

@@ -566,3 +566,72 @@ async def test_the_whole_test_has_a_deadline():
     async with serve(server.routes) as base:
         r = await live_test.run_test(LiveConfig(url=base + "/v1/realtime"), pace=0, timeout=0.3)
     assert r["state"] == "unreachable" and "did not finish" in r["detail"]
+
+
+def test_meeting_private_lines():
+    from agent_turn import AgentReply
+    output = live_voice.spoken_tool_output
+    reply = AgentReply(True, "Free after four.\n PRIVATE: clinic\nprivate: mobile\nSee you!")
+    assert output(reply, meeting=True) == {"reply": "Free after four. See you!"}
+    assert "clinic" in output(reply)["reply"]
+    partial = output(AgentReply(False, "PRIVATE: secret"), meeting=True)
+    assert partial["partial_reply"] == "I've sent that to the owner privately."
+    assert LiveConfig.from_env(meeting="redacted", save="full").save == "off"
+
+
+@pytest.mark.asyncio
+async def test_meeting_controls_and_rollover():
+    import dispatch_listener
+    server = FakeRealtimeServer(sage=True)
+    async with call(server, meeting="redacted", save="off") as c:
+        c.peer.extra["live_session"] = c.session
+        options = {"speak": "when_addressed", "names": ["redacted", "redacted"]}
+        assert server.sent("session.update")[0]["session"]["sage"] == options
+        await server.user_speaks("hello")
+        await server.hold_reply()
+        await until(lambda: c.of("live-reply-held"))
+        await server.send("sage.idle_warning")
+        await until(lambda: server.sent("sage.keepalive"))
+        assert not c.of("live-idle-warning")
+        await server.start_reply()
+        await server.reply_audio(tone(RATE, 0.2))
+        await until(lambda: c.track.queued_frames())
+        dispatch_listener._handle_inbound(c.peer, json.dumps({"type": "meeting-mute", "muted": True}))
+        await until(lambda: len(server.sent("session.update")) == 2)
+        assert server.sent("response.cancel") and not c.track.queued_frames()
+        assert server.sent("session.update")[-1]["session"]["sage"]["speak"] == "never"
+        async with mic(c.session):
+            await server.end_session("max_seconds")
+            await until(lambda: len(server.connections) == 2 and "audio" in server.on_connection(2))
+            events = server.on_connection(2)
+            assert server.text_items(events[:events.index("audio")])
+            assert server.sent("session.update")[-1]["session"]["sage"]["speak"] == "never"
+            await c.session.set_meeting_mute(False)
+            await until(lambda: len(server.sent("session.update")) == 4)
+            assert server.sent("session.update")[-1]["session"]["sage"] == options
+            assert not server.sent("response.create")
+            assert "ended" not in c.states() and "reconnecting" not in c.states()
+
+
+@pytest.mark.asyncio
+async def test_meeting_handover_only_returns_public_text():
+    server, proxy = FakeRealtimeServer(sage=True), FakeProxy()
+    async with call(server, proxy=proxy, meeting="redacted", save="off"):
+        await server.call_function("ask_agent", {"request": "Free tomorrow?"})
+        await until(lambda: proxy.posts)
+        assert proxy.posts[0]["text"].startswith("[Meeting with other people")
+        assert "PRIVATE:" in proxy.posts[0]["text"]
+        await proxy.agent_replies("Busy.\nPRIVATE: appointment")
+        await until(lambda: server.sent("conversation.item.create"))
+        item = server.sent("conversation.item.create")[0]["item"]
+        assert json.loads(item["output"]) == {"reply": "Busy."}
+        assert not server.sent("response.create")
+
+
+@pytest.mark.asyncio
+async def test_meeting_requires_speak_control_before_room_audio():
+    server = FakeRealtimeServer()
+    async with call(server, meeting="redacted", wait_ready=False) as c:
+        async with mic(c.session):
+            await until(lambda: "ended" in c.states())
+        assert "audio" not in server.on_connection(1)

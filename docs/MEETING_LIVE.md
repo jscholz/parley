@@ -25,3 +25,29 @@ Camera frames go directly to the capture over HTTP. Slow uploads drop
 frames above the call camera's 256 KiB backlog threshold or at two
 outstanding requests. There is no offline frame queue. Camera denial,
 missing frames and caption failures leave audio recording and sync alone.
+
+## Inviting the agent
+
+When Realtime is configured, **〈agent name〉 joins** appears beside the
+meeting choices. It starts off and remembers the choice on this device
+for starts from the empty chat. **Invite** and **Remove** in the meeting
+panel affect just this meeting. Anyone in the room can address the agent
+by name, for example “redacted, when are we free?” The floating waveform
+animates during replies and pulses quietly when Sage holds a reply.
+Tap **Mute** to silence playback immediately and cancel the response.
+While muted the agent still hears the room and captions continue. Tap
+**Unmute** to return to answering by name. Remove the agent to disconnect.
+
+Joining replaces the captions peer with one send/receive peer on a fresh
+clone. Its input transcription feeds the same preview when Live
+transcription is on. This avoids streaming the room twice. Removing the
+agent or losing the live peer restores the captions peer if enabled and
+available. Switching can briefly interrupt preview text. Saved audio and
+camera uploads continue independently. Camera frames stay with the
+meeting. The bridge never starts a second capture for the voice.
+
+The meeting chat shows spoken replies and collapsed requests to the
+agent. Recent room speech can accompany a request for context. The owner
+decides whether to share locked notes. They remain readable in chat,
+including on synced devices and shared screens. See the
+[meeting speech and privacy protocol](LIVE_VOICE.md#meetings).

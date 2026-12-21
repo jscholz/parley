@@ -5,7 +5,7 @@ import * as conn from './realtime.ts';
 
 // Observe the existing tracks without routing microphone audio to speakers
 // or changing WebRTC's playback / echo cancellation graph.
-function levelProbe() {
+export function levelProbe() {
   let source: MediaStreamAudioSourceNode | undefined;
   let analyser: AnalyserNode | undefined;
   const samples = new Float32Array(2048);

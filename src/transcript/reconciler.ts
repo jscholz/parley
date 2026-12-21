@@ -25,7 +25,7 @@
 
 import * as chat from '../chat.ts';
 import { formatRelative } from '../util/relativeTime.ts';
-import { miniMarkdown, renderUserText, linkifyCaptureDocs } from '../util/markdown.ts';
+import { miniMarkdown, renderAgentReply, renderUserText, linkifyCaptureDocs } from '../util/markdown.ts';
 import { escapeHtml } from '../util/dom.ts';
 import * as settings from '../settings.ts';
 import { getAgentLabel } from '../config.ts';
@@ -944,7 +944,7 @@ function updateAssistant(el: HTMLElement, spec: AssistantBubbleSpec): void {
   // spec.text, so the mirror mismatches until the next stamp.
   const span = el.querySelector('.text') as HTMLElement | null;
   if (span && (el.dataset.text ?? '') !== (spec.text || '')) {
-    const rendered = miniMarkdown(spec.text || '');
+    const rendered = renderAgentReply(spec.text || '');
     if (span.innerHTML !== rendered) {
       span.innerHTML = rendered;
       // Re-stamp anchor target/rel — miniMarkdown emits raw <a>.
@@ -1157,7 +1157,7 @@ function renderLiveAsk(summary: HTMLElement, full: HTMLElement, ask: LiveAsk): v
     full.prepend(content);
   }
   const text = lines.join('\n');
-  if (content.textContent !== text) content.textContent = text;
+  if (content.textContent !== text) content.innerHTML = renderAgentReply(text, escapeHtml);
   let details = full.querySelector('details');
   if (!ask.context.length) { details?.remove(); return; }
   if (!details) {

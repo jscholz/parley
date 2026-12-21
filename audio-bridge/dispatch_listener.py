@@ -190,6 +190,11 @@ def _handle_inbound(peer, raw) -> None:
         live = peer.extra.get("live_session")
         if live is not None:
             live.on_camera_off()
+    elif msg_type == "meeting-mute":
+        import asyncio
+        live = peer.extra.get("live_session")
+        if live is not None and isinstance(payload.get("muted"), bool):
+            asyncio.create_task(live.set_meeting_mute(payload["muted"]))
     elif msg_type == "live-keepalive":
         # "Keep going" on a live call's idle warning (live_voice.on_keepalive).
         live = peer.extra.get("live_session")

@@ -399,3 +399,14 @@ describe('data channel speech', () => {
     assert.equal(row.provisional, false);
   });
 });
+
+it('marks each PRIVATE line with a lock and escapes it in both reply views', async () => {
+  const { renderAgentReply } = await import('../util/markdown.ts');
+  const { escapeHtml } = await import('../util/dom.ts');
+  for (const render of [undefined, escapeHtml]) {
+    const html = renderAgentReply('Public\n PRIVATE: <img>\nprivate: phone\nMore', render);
+    assert.equal(html.match(/class="private-note"/g)?.length, 2);
+    assert.match(html, /Public[\s\S]*🔒[\s\S]*&lt;img&gt;[\s\S]*phone[\s\S]*More/);
+    assert.doesNotMatch(html, /<img>|private:/i);
+  }
+});

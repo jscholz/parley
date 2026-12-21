@@ -128,8 +128,7 @@ FRAME_MIME = "image/jpeg"
 #                  assistant text) BEFORE the first audio of a connection
 #                  = earlier turns.  S: sage.context_trimmed {dropped_items,
 #                  kept_items, kept_tokens} when it kept fewer.
-#   speak_control  (meetings, not used by calls yet): sage.reply_held,
-#                  sage.reply_dropped are read and logged only.
+#   speak_control  meeting session.update sets sage.speak and sage.names.
 CAP_SPEAK_CONTROL = "speak_control"
 CAP_CONTEXT_SEED = "context_seed"
 CAP_FRAMES_CLEAR = "frames_clear"

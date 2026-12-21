@@ -982,7 +982,12 @@
 
 <div class="main">
   <div class="chat-column">
+    <button type="button" id="meeting-voice" hidden aria-pressed="false">
+      <svg class="voice-waveform" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 8v4m4-7v10m4-13v16m4-13v10m4-7v4"/></svg>
+      <span></span>
+    </button>
     <section id="meeting-live" aria-label="Live meeting transcript" hidden>
+      <button id="meeting-invite" type="button" hidden></button>
       <div class="meeting-status"></div>
       <div class="meeting-camera-status"></div>
       <!-- The meeting's one camera control (the self-view has none: one clear way, 2026-12-21). -->
@@ -1002,6 +1007,7 @@
         <button type="button" aria-pressed="true" data-meeting-mode="audio">Audio</button>
         <button type="button" aria-pressed="false" data-meeting-mode="video" title="Save one camera snapshot per second with the meeting">Video</button>
       </div>
+      <label id="meeting-join" hidden><input type="checkbox" role="switch"> <span></span></label>
       <button id="empty-chat-record" class="empty-chat-record" type="button">
         <span data-glyph="recordMeeting" data-glyph-size="22"></span>
         <span>Record a meeting</span>

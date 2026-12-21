@@ -167,7 +167,7 @@ Immediately after the socket opens the bridge sends one `session.update`:
 - The server must honour `instructions`, `tools` and the audio formats.
   It may ignore `voice`, the transcription `model` name and
   `tool_choice`.
-- The bridge sends `session.update` once per connection and never
+- For ordinary calls the bridge sends `session.update` once per connection and never
   changes the session afterwards.
 
 ## 3. Audio
@@ -581,11 +581,48 @@ extensions"):
 | `frames_clear` | sends `{"type":"sage.frames.clear"}` when the camera goes off (§9) | drops the frames it holds; answers `{"type":"sage.frames.cleared","dropped":N}` |
 | `idle_warning` | passes `sage.idle_warning {seconds_left}` to the call ("Call ends in 60 s — Keep going"); Keep going sends `{"type":"sage.keepalive"}` | closes a call with no speech and no non-audio client event; warns first; ends with `sage.session_ending {reason: "idle"\|"max_seconds"}` and closes |
 | `context_seed` | on a NEW connection of the same call, sends the call's recent lines as `conversation.item.create` messages (user `input_text`, assistant `text`, oldest first, ≤ ~2,000 tokens) BEFORE any audio; mic audio waits (held, at most 2 s for the server to say what it can do) | reads them as earlier turns; `sage.context_trimmed {dropped_items, kept_items, kept_tokens}` when it kept fewer |
-| `speak_control` | (meetings, not calls yet) `sage.reply_held` / `sage.reply_dropped` are logged only | — |
+| `speak_control` | meetings set `session.sage.speak` and `names` | gates replies and hand-overs, emits `sage.reply_held` / `sage.reply_dropped` |
 
-`sage.session_ending` is not a dropped connection: the bridge does not
+For ordinary calls, `sage.session_ending` is not a dropped connection: the bridge does not
 reconnect; it reports `live-state` `ended` with the reason, and the client
 hangs up and says why.
+
+### Meetings
+
+A web meeting sends `mode: "live"`, `meeting: "redacted"` (the configured
+agent label), `chat_id` and `liveCallSave: "off"` in the RTC offer. The
+bridge forces saving off and appends only the voice's final lines to
+chat. Room transcripts feed the preview, the digest and reconnect context.
+The meeting capture owns recording. See [Meeting live](MEETING_LIVE.md).
+
+Unlike an ordinary call, the bridge waits for `session.created` with
+`speak_control` before sharing audio. Without it the agent cannot join.
+The initial update includes
+`"sage":{"speak":"when_addressed","names":["redacted","redacted"]}`
+under `session`. The ordered data channel carries `live-reply-held` for
+a silent pulse. Client `{"type":"meeting-mute","muted":true}` flushes
+playback, sends `response.cancel` and updates speech to `never`. False
+restores `when_addressed`. Sage consumes function results directly, so
+the bridge omits §6's `response.create` in meetings. That event would
+authorize a held reply. Idle warnings trigger automatic keepalive.
+At `max_seconds` the bridge silently opens a fresh socket, restores
+speech settings and seeds recent context when supported.
+
+**Owner disclosure.** Every meeting hand-over starts with a warning that
+anyone in the room may have asked. The agent must put each sensitive line
+on its own line starting with `PRIVATE:`, for example
+
+```text
+You're busy until four.
+PRIVATE: The appointment is with your doctor.
+```
+
+The bridge removes marked lines before formatting or shortening the tool
+result, including partial answers. If only private lines remain it sends
+“I've sent that to the owner privately.” The full written answer stays
+in chat with locked, highlighted notes. The owner can choose what to
+share. This relies on the agent marking every private line. It does not
+classify unmarked text or restrict who can read the chat.
 
 ## Older names
 

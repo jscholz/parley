@@ -3,7 +3,9 @@ import { getCaptureState, type CaptureUiState } from './recorder.ts';
 import { apiUrl } from '../apiBase.ts';
 import * as settings from '../settings.ts';
 import { viewedId } from '../switchController.ts';
-import { liveTranscription } from '../audio/realtime/callStyle.ts';
+import { getAgentLabel } from '../config.ts';
+import * as caps from '../speechCapabilities.ts';
+import { availableStyles, liveTranscription } from '../audio/realtime/callStyle.ts';
 import { streamCaptions } from '../audio/realtime/meetingCaptions.ts';
 import * as camera from '../audio/realtime/liveCamera.ts';
 import * as selfView from '../audio/realtime/selfView.ts';
@@ -32,16 +34,70 @@ export function initMeetingLive(start: () => void): void {
     try { localStorage.setItem(preference, video ? 'video' : 'audio'); } catch { /* session only */ }
   }));
 
-  // Only the landing button can opt into camera access. In particular,
-  // an agent-initiated start must never inherit a device's Video choice.
+  // Only starts from the landing button inherit this device’s choices.
+  const join = document.querySelector<HTMLElement>('#meeting-join')!;
+  const choice = join.querySelector('input')!;
+  const invite = document.querySelector<HTMLButtonElement>('#meeting-invite')!;
+  const voice = document.querySelector<HTMLButtonElement>('#meeting-voice')!;
+  const available = () => availableStyles(caps.get()).includes('realtime');
+  let joined = false;
+  let peer: AbortController | undefined;
+  const refresh = () => {
+    join.hidden = !available();
+    join.querySelector('span')!.textContent = getAgentLabel() + ' joins';
+    invite.hidden = !joined && !available();
+    invite.textContent = (joined ? 'Remove ' : 'Invite ') + getAgentLabel();
+    voice.hidden = !joined || !session || !chat;
+    voice.querySelector('span')!.textContent =
+      (voice.getAttribute('aria-pressed') === 'true' ? 'Unmute ' : 'Mute ') + getAgentLabel();
+  };
+  try { choice.checked = localStorage.getItem('parley.meetingJoin') === '1'; } catch { /* session only */ }
+  choice.onchange = () => {
+    try { localStorage.setItem('parley.meetingJoin', choice.checked ? '1' : '0'); } catch { /* session only */ }
+  };
+  function switchPeer(withAgent: boolean): void {
+    peer?.abort();
+    interim.textContent = '';
+    joined = withAgent;
+    if (!joined) voice.setAttribute('aria-pressed', 'false');
+    refresh();
+    if (!session) return;
+    peer = new AbortController();
+    const signal = peer.signal;
+    const captions = liveTranscription(settings.get());
+    const status = (message: string) => {
+      const text = captions ? message : 'Live transcription off';
+      if (!signal.aborted && label.textContent !== text) label.textContent = text;
+    };
+    status('Connecting live transcript…');
+    if (joined && chat) {
+      streamCaptions(signal, status, captions ? append : () => {}, {
+        chat, name: getAgentLabel(), button: voice,
+        unavailable: () => {
+          switchPeer(false);
+          agentStatus.textContent = getAgentLabel() + ' unavailable';
+        },
+      });
+    } else if (captions) streamCaptions(signal, status, append);
+  }
+  const agentStatus = document.createElement('div');
+  agentStatus.className = 'meeting-status-agent';
+  invite.after(agentStatus);
+  invite.onclick = () => {
+    agentStatus.textContent = '';
+    switchPeer(!joined);
+  };
+  window.addEventListener(caps.CHANGED_EVENT, refresh);
   let useCamera = false;
   document.getElementById('empty-chat-record')?.addEventListener('click', () => {
     useCamera = video;
+    joined = choice.checked && available();
     start();
   });
 
   let chat: string | null = null;
   let session: AbortController | undefined;
+  refresh();
   const visibility = () => {
     panel.hidden = !session || chat !== viewedId() || !chat;
     if (!panel.hidden) lines.scrollTop = lines.scrollHeight;
@@ -61,34 +117,35 @@ export function initMeetingLive(start: () => void): void {
   window.addEventListener('parley:capture-state', event => {
     const state = (event as CustomEvent<CaptureUiState>).detail;
     if (!state.active || state.engine !== 'web' || state.phase !== 'recording') {
+      peer?.abort();
       session?.abort();
+      voice.hidden = true;
+      agentStatus.textContent = '';
       session = undefined;
       panel.hidden = true;
       interim.textContent = '';
       if (!state.active) {
         lines.replaceChildren(interim);
-        if (state.phase !== 'starting') useCamera = false;
+        if (state.phase !== 'starting') {
+          useCamera = joined = false;
+          voice.setAttribute('aria-pressed', 'false');
+        }
       }
       return;
     }
     if (session) {
-      if (chat !== state.chatId) { chat = state.chatId; visibility(); }
+      if (chat !== state.chatId) { chat = state.chatId; visibility(); switchPeer(joined); }
       return;
     }
     chat = state.chatId;
     session = new AbortController();
     const signal = session.signal;
     visibility();
-    const status = (text: string) => {
-      if (!signal.aborted && label.textContent !== text) label.textContent = text;
-    };
     const cameraStatus = panel.querySelector<HTMLElement>('.meeting-camera-status')!;
     cameraStatus.textContent = '';
-    status('Connecting live transcript…');
     queueMicrotask(() => {
       if (signal.aborted) return;
-      if (liveTranscription(settings.get())) streamCaptions(signal, status, append);
-      else status('Live transcription off');
+      switchPeer(joined);
       if (useCamera) startVideo(state, signal, () => {
         useCamera = false;
         cameraStatus.textContent = 'Camera unavailable';

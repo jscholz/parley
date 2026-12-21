@@ -211,10 +211,11 @@ mic don't need this — call the endpoints above directly.
 Audio and Video both start one ordinary meeting. After the web recorder
 reports recording, a separate WebRTC stream transcribes a **clone** of
 its microphone track. Interim and final captions exist only in the
-meeting chat's display. They never enter chat history, agent dispatch,
+meeting chat's display in captions-only mode. They never enter chat history, agent dispatch,
 `/lines` or the transcript document. The usual 45-second segments,
 final transcription, speaker detection and ingest remain authoritative.
-See [Meeting live preview](MEETING_LIVE.md) for signaling and failure handling.
+An invited agent uses the same clone lane for duplex voice and can include
+recent speech in hand-overs. See [Meeting live preview](MEETING_LIVE.md) for signaling and failure handling.
 
 ## Camera frames for meetings and live calls
 
