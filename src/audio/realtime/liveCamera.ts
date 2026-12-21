@@ -2,7 +2,8 @@
  * @fileoverview The camera in a live voice call (docs/LIVE_VOICE.md
  * §Camera). Off by default; the last choice is remembered per device.
  * While on, one JPEG a second goes to the audio bridge, which shows it to
- * the speech model and keeps it only for Everything.
+ * the speech model and keeps it only for Everything. Meetings supply
+ * uploadFrame instead, sending the JPEG straight to capture storage.
  *
  * Transport: the call's existing WebRTC DATA CHANNEL, one frame in JSON
  * pieces (`{type:'live-frame', id, part, parts, data}`; the bridge half is
@@ -66,6 +67,8 @@ export function rememberCamera(on: boolean): void {
 }
 
 export interface CameraHooks {
+  /** Meetings send JPEGs directly to capture storage, never to the call. */
+  uploadFrame?: (jpeg: Blob, takenAt: number) => Promise<void>;
   /** Self-view: the live stream (or null when the camera stops). */
   onPreview?: (stream: MediaStream | null) => void;
   /** Something the user should read (permission denied, no camera). */
@@ -117,6 +120,8 @@ let video: HTMLVideoElement | null = null;
 let canvas: HTMLCanvasElement | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
 let busy = false;
+let uploadingBytes = 0;
+let inFlight = 0;
 let hooks: CameraHooks = {};
 export const stats = { sent: 0, dropped: 0, failed: 0 };
 
@@ -303,26 +308,46 @@ export function stop(opts: { force?: boolean } = {}): void {
 
 async function tick(): Promise<void> {
   if (!stream || !video || !canvas || busy) { if (stream && busy) stats.dropped += 1; return; }
-  if (conn.dataChannelBufferedAmount() > BACKLOG_LIMIT) { stats.dropped += 1; return; }
+  const backlog = hooks.uploadFrame ? uploadingBytes : conn.dataChannelBufferedAmount();
+  // Leave HTTP connections free for the recorder even for tiny JPEGs.
+  if (backlog > BACKLOG_LIMIT || (hooks.uploadFrame && inFlight >= 2)) { stats.dropped += 1; return; }
   const size = frameSize(video.videoWidth, video.videoHeight);
   if (!size.w) return;                     // no frame decoded yet
+  const source = stream;
   busy = true;
+  let encodingDone = false;
   try {
     canvas.width = size.w;
     canvas.height = size.h;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, size.w, size.h);
-    const b64 = canvas.toDataURL('image/jpeg', JPEG_QUALITY).split(',', 2)[1] || '';
-    if (!b64) return;
-    const id = nextId++;
-    for (const m of framePieces(id, b64)) {
-      if (!conn.sendDataChannel(m)) { stats.failed += 1; return; }
+    if (hooks.uploadFrame) {
+      // Count outstanding HTTP bytes like bufferedAmount. No retry queue.
+      const takenAt = Date.now();
+      const jpeg = await new Promise<Blob | null>(resolve => canvas!.toBlob(resolve, 'image/jpeg', JPEG_QUALITY));
+      if (!jpeg || stream !== source) return;
+      uploadingBytes += jpeg.size;
+      inFlight++;
+      encodingDone = true;
+      busy = false;
+      try { await hooks.uploadFrame(jpeg, takenAt); }
+      finally { uploadingBytes -= jpeg.size; inFlight--; }
+      if (stream !== source) return;
+    } else {
+      const b64 = canvas.toDataURL('image/jpeg', JPEG_QUALITY).split(',', 2)[1] || '';
+      if (!b64) return;
+      const id = nextId++;
+      for (const m of framePieces(id, b64)) {
+        if (!conn.sendDataChannel(m)) { stats.failed += 1; return; }
+      }
     }
     stats.sent += 1;
     lastSentAt = Date.now();
     hooks.onFrameSent?.(lastSentAt);
+  } catch {
+    stats.failed += 1;
   } finally {
-    busy = false;
+    if (stream === source && !encodingDone) busy = false;
   }
 }

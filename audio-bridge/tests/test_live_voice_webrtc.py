@@ -144,3 +144,49 @@ async def test_live_call_over_a_real_webrtc_peer(monkeypatch):
                 await pc.close()
         # Closing the peer ended the model session too.
         await _until(lambda: server.ws is None, timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_meeting_captions_are_stream_only(monkeypatch):
+    import stt_bridge
+    from providers import Transcript
+
+    class Captions:
+        async def stream(self, pcm):
+            async for chunk in pcm:
+                if chunk:
+                    yield Transcript(text="meeting words", is_final=True)
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(stt_bridge, "get_stt_provider", lambda spec: Captions())
+    for name in ("_VOICE_CONFIG", "_API_SERVER_REF", "_PROXY_URL", "_BACKEND"):
+        monkeypatch.setattr(signaling, name, getattr(signaling, name))
+
+    def routes(app):
+        signaling.register_routes(app, voice_config=VoiceConfig.defaults(), proxy_url="http://127.0.0.1:9")
+        app.on_startup.clear()
+
+    async with serve(routes) as bridge, aiohttp.ClientSession() as http:
+        pc = aiortc.RTCPeerConnection(aiortc.RTCConfiguration(iceServers=[]))
+        events = []
+        pc.createDataChannel("events").on("message", lambda raw: events.append(json.loads(raw)))
+        pc.addTransceiver(_ToneTrack(440.0), direction="sendonly")
+        peer_id = None
+        try:
+            await pc.setLocalDescription(await pc.createOffer())
+            offer = {"sdp": pc.localDescription.sdp, "type": "offer", "mode": "stream", "captions_only": True}
+            async with http.post(f"{bridge}/v1/rtc/offer", json=offer) as resp:
+                answer = await resp.json()
+                assert resp.status == 200, answer
+            peer_id = answer["peer_id"]
+            await pc.setRemoteDescription(aiortc.RTCSessionDescription(sdp=answer["sdp"], type=answer["type"]))
+            await _until(lambda: any(e.get("type") == "transcript" and e["text"] == "meeting words" for e in events))
+            peer = await signaling.REGISTRY.get(peer_id)
+            assert "dictation_pcm" not in peer.extra
+            assert not peer.extra.get("dispatch_listener_attached")
+        finally:
+            if peer_id:
+                await http.post(f"{bridge}/v1/rtc/close", json={"peer_id": peer_id})
+            await pc.close()

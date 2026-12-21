@@ -596,9 +596,9 @@ export function createDocModule(opts: {
     // cache) — switching docs and back keeps buffered audio and position.
     if (hasAudio) header.appendChild(buildPlayerStrip(doc));
     opts.body.appendChild(header);
-    // A live call's camera frames, synced to the audio (captureFrames.ts).
+    // Camera frames, synced to the audio (captureFrames.ts).
     // Below the sticky head, above the transcript; hidden when the capture
-    // kept no frames (every meeting, a call with the camera off).
+    // kept no frames.
     if (hasAudio) opts.body.appendChild(buildFrameStrip(doc.captureId!));
 
     if (docMeta && !recordedMeta) {

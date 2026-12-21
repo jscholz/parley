@@ -35,7 +35,7 @@ _KEY = "dictation_pcm"
 
 def append(peer, pcm: bytes) -> None:
     """Keep a frame of a stream peer's audio (no-op for calls)."""
-    if getattr(peer, "mode", None) != "stream" or not pcm:
+    if getattr(peer, "mode", None) != "stream" or not pcm or peer.extra.get("captions_only"):
         return
     buf = peer.extra.get(_KEY)
     if buf is None:

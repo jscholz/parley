@@ -1424,7 +1424,7 @@ export async function open(
   }
 }
 
-async function postIce(peerId: string, candidate: RTCIceCandidate) {
+export async function postIce(peerId: string, candidate: RTCIceCandidate) {
   try {
     const body = JSON.stringify({
       peer_id: peerId,

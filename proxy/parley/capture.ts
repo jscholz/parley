@@ -53,7 +53,7 @@ export interface CaptureManifest {
    *  arrive through POST …/lines. */
   kind?: CaptureKind;
   text_only?: boolean;
-  /** Live calls: camera frames kept in frames/<t_ms>.jpg (one per
+  /** Camera frames kept in frames/<t_ms>.jpg (one per
    *  second while the camera was on). Counters only — the directory is
    *  the list (GET …/frames). */
   frames?: { count: number; bytes: number; first_t_ms: number; last_t_ms: number };
@@ -400,7 +400,7 @@ export interface CaptureSummary {
   id: string;
   /** Always present ('meeting' for captures made before kinds). */
   kind: CaptureKind;
-  /** Live calls: camera frames kept (0 = audio only). */
+  /** Camera frames kept (0 = audio only). */
   frame_count?: number;
   text_only?: boolean;
   title: string;
@@ -1047,7 +1047,7 @@ async function addMarkLocked(id: string, tMs: number): Promise<CaptureManifest> 
   return m;
 }
 
-// ── Live calls: camera frames + the recorder's notes ───────────────────
+// ── Camera frames + the recorder's notes ───────────────────
 
 /** A JPEG starts FF D8. Anything else is refused (400) — this route
  *  stores what a browser camera produced, nothing else. */
@@ -1062,7 +1062,7 @@ function assertLiveCall(m: CaptureManifest, what: string): void {
   }
 }
 
-/** Keep one camera frame of a live call at `tMs` (ms since the call's
+/** Keep one camera frame at `tMs` (ms since the capture's
  *  recording began) as frames/<t_ms>.jpg. Idempotent: the same bytes
  *  at the same time ack as a duplicate; a different frame at a time
  *  already taken moves to the next free millisecond. Frozen once the
@@ -1090,7 +1090,7 @@ export function parseFrameTime(raw: string | null): number {
 async function putFrameLocked(id: string, tMs: number, body: Buffer): Promise<{ t_ms: number; duplicate: boolean }> {
   const m = await readManifest(id);
   if (m.text_only) throw new CaptureError(409, 'Text-only calls cannot store media');
-  assertLiveCall(m, 'frames');
+  if (m.audio_purged) throw new CaptureError(409, 'Capture media was purged');
   if (m.status !== 'recording' && m.status !== 'transcribing' && m.status !== 'pending') {
     throw new CaptureError(409, `capture ${id} is ${m.status}; frames are frozen`);
   }
@@ -1598,7 +1598,7 @@ async function purgeCaptureAudioLocked(id: string): Promise<CaptureManifest> {
   for (const f of await fs.readdir(dir).catch(() => [] as string[])) {
     if (/^audio\./.test(f)) await fs.unlink(path.join(dir, f)).catch(() => { /* best-effort */ });
   }
-  // A live call's camera frames are raw media like its audio: the same
+  // Camera frames are raw media like audio: the same
   // policy keeps or removes them (the transcript stays either way).
   await fs.rm(framesDir(id), { recursive: true, force: true }).catch(() => { /* best-effort */ });
   m.audio_purged = true;
@@ -2255,8 +2255,7 @@ export async function handleCaptureJournal(
   } catch (err) { sendError(res, err); }
 }
 
-/** POST /api/parley/captures/{id}/frames?t_ms=<ms> — one JPEG (live
- *  calls). 200 {ok, t_ms, duplicate}. */
+/** POST /api/parley/captures/{id}/frames?t_ms=<ms> — one JPEG. 200 {ok, t_ms, duplicate}. */
 export async function handleCaptureFrame(
   req: IncomingMessage, res: ServerResponse, id: string,
 ): Promise<void> {
@@ -2264,7 +2263,7 @@ export async function handleCaptureFrame(
     const q = new URL(req.url || '', 'http://x').searchParams;
     const body = await readBody(req, MAX_FRAME_BYTES);
     const tMs = parseFrameTime(q.get('t_ms'));
-    if (!validFrameTime(tMs)) throw new CaptureError(400, 't_ms is required: whole milliseconds since the call began');
+    if (!validFrameTime(tMs)) throw new CaptureError(400, 't_ms is required: whole milliseconds since the capture began');
     const r = await putFrame(id, tMs, body);
     sendJson(res, 200, { ok: true, ...r });
   } catch (err) { sendError(res, err); }

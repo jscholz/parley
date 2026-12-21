@@ -206,6 +206,37 @@ Shortcut triggers a *phone-mic* recording. Anything else (strictly
 validated; unknown actions → `400`). API clients that own their own
 mic don't need this — call the endpoints above directly.
 
+## Web meetings with live captions and optional camera
+
+Audio and Video both start one ordinary meeting. After the web recorder
+reports recording, a separate WebRTC stream transcribes a **clone** of
+its microphone track. Interim and final captions exist only in the
+meeting chat's display. They never enter chat history, agent dispatch,
+`/lines` or the transcript document. The usual 45-second segments,
+final transcription, speaker detection and ingest remain authoritative.
+See [Meeting live preview](MEETING_LIVE.md) for signaling and failure handling.
+
+## Camera frames for meetings and live calls
+
+Video meetings upload directly from the browser at 1 Hz after capture
+registration. Time is relative to the recorder start, like segment
+`t0_ms`. Frames neither activate a pending capture nor count as audio.
+Text-only calls reject frames. Both kinds count frames in `capture_audio`
+and remove them with audio on purge or expiry.
+
+### `POST /api/parley/captures/{id}/frames?t_ms=<ms>`
+One camera frame, raw JPEG body (must start `FF D8`; ≤ 4 MB), at `t_ms`
+on the capture clock. Stored as `frames/<t_ms>.jpg`; the manifest's
+`frames` counts them (`{count, bytes, first_t_ms, last_t_ms}`). Same bytes
+at the same time → `{duplicate: true}`; a different frame at a taken
+millisecond moves to the next free one. Frozen (`409`) once the capture
+is finished.
+
+### `GET /api/parley/captures/{id}/frames` · `GET …/frames/{t_ms}.jpg`
+The list `[{t_ms, bytes}]` oldest first (empty after an audio purge),
+and one frame (`image/jpeg`, immutable). The document player shows the same
+frame scrubber for meetings and live calls when frames exist.
+
 ## Live calls (`kind: "live-call"`, 2026-12-20)
 
 A live voice call (docs/LIVE_VOICE.md §10) is recorded as a capture of
@@ -228,20 +259,7 @@ client. What differs:
 - Summaries (`GET /captures`, `capture_changed`) carry `kind` (always —
   `meeting` for older captures) and `frame_count`.
 
-Live-call-only endpoints (`409` on a meeting):
-
-### `POST /api/parley/captures/{id}/frames?t_ms=<ms>`
-One camera frame, raw JPEG body (must start `FF D8`; ≤ 4 MB), at `t_ms`
-on the capture clock. Stored as `frames/<t_ms>.jpg`; the manifest's
-`frames` counts them (`{count, bytes, first_t_ms, last_t_ms}`). Same bytes
-at the same time → `{duplicate: true}`; a different frame at a taken
-millisecond moves to the next free one. Frozen (`409`) once the capture
-is finished.
-
-### `GET /api/parley/captures/{id}/frames` · `GET …/frames/{t_ms}.jpg`
-The list `[{t_ms, bytes}]` oldest first (empty after an audio purge),
-and one frame (`image/jpeg`, immutable). Available for any capture (a
-meeting has none).
+Live-call-only endpoints (`409` on a meeting)
 
 ### `POST /api/parley/captures/{id}/lines`
 `{lines: [{item_id, role: "user"|"assistant", text, t_ms, at?, interrupted?}]}`
@@ -276,7 +294,7 @@ audio TTL; the transcript and lines stay.
                          the diarize pass)
   transcript.plain.md    pre-diarize stitched version (when diarized)
   audio.play.<n>.m4a     stitched playback/diarize audio (n = segment count)
-  frames/<t_ms>.jpg      live calls: camera frames (1 per second while on)
+  frames/<t_ms>.jpg      camera frames (1 per second while on)
   lines.jsonl            live calls: the call's transcript lines (append-only)
 <capturesDir>/index.json rebuildable list cache
 <capturesDir>/audit.log  append-only lifecycle audit (JSONL) — OUTSIDE the

@@ -419,6 +419,17 @@ def attach(peer, *, voice_config: VoiceConfig, api_server: Any = None) -> None:
             _run_stt(peer, voice_config, pcm_q, pump_task),
             name=f"webrtc-stt-{peer.peer_id[:8]}",
         )
+        # Provider initialization can fail before the channel opens.
+        if peer.extra.get("captions_only"):
+            def captions_ended(task):
+                if not task.cancelled():
+                    pump_task.cancel()
+                    error = task.exception()
+                    if error:
+                        logger.warning("[stt-bridge] captions ended: %s", error)
+                    peer.extra["stt_down"] = True
+                    _send_data_channel(peer, {"type": "stt-down"})
+            stt_task.add_done_callback(captions_ended)
         peer.stt_task = stt_task
         peer.extra["pump_task"] = pump_task
 
@@ -1013,6 +1024,7 @@ async def _run_stt(
                 async for tx in stt.stream(_pcm_iter()):
                     if degraded:
                         degraded = False
+                        peer.extra["stt_down"] = False
                         _send_data_channel(peer, {"type": "stt-up"})
                         logger.info(
                             "[stt-bridge] peer %s STT recovered", peer.peer_id,
@@ -1029,6 +1041,7 @@ async def _run_stt(
                 )
                 if not degraded:
                     degraded = True
+                    peer.extra["stt_down"] = True
                     _send_data_channel(peer, {"type": "stt-down"})
             else:
                 # Clean completion — _pcm_iter returned on the pump's None

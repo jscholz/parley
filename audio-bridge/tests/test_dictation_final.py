@@ -14,6 +14,10 @@ def test_only_stream_peers_keep_audio_and_it_is_capped():
     call = _peer("talk")
     dictation_final.append(call, b"\x01\x00" * 10)
     assert "dictation_pcm" not in call.extra
+    meeting = _peer()
+    meeting.extra["captions_only"] = True
+    dictation_final.append(meeting, b"audio")
+    assert "dictation_pcm" not in meeting.extra
     peer = _peer()
     dictation_final.append(peer, b"\x01\x00" * 10)
     assert len(peer.extra["dictation_pcm"]) == 20

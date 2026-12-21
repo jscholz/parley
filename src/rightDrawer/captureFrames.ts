@@ -1,11 +1,10 @@
 /**
- * @fileoverview A live call's camera frames in the doc reader
+ * @fileoverview Meeting and live call camera frames in the doc reader
  * (docs/LIVE_VOICE.md §Recording): the frame at the audio's current time,
  * and a simple scrubber over the frames. Under the meeting player strip
- * of a call's transcript; absent when the call kept no frames (a call
- * with the camera off, every meeting).
+ * of a capture's transcript, hidden when no frames were saved.
  *
- * Frames are one JPEG a second named by their time on the call's clock —
+ * Frames are one JPEG a second named by their time on the capture clock —
  * the same clock the stitched audio starts at — so "the frame now" is the
  * newest frame at or before the audio's current time.
  */

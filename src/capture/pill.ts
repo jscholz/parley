@@ -21,6 +21,7 @@ import {
 import { openPillSheet } from './pillSheet.ts';
 import { getSyncState, type CaptureSyncState } from './syncStatus.ts';
 import { chunkProgress } from './chunkProgress.ts';
+import { initMeetingLive } from './meetingLive.ts';
 import * as switchCtl from '../switchController.ts';
 import { log } from '../util/log.ts';
 
@@ -318,9 +319,8 @@ export function initCapturePill(opts: { openChat?: (chatId: string) => void } = 
   // Composer placement → this chat ("Record a meeting" in the + menu, and
   // the empty-chat screen's big button — spec C1 / "Empty chat"). The +
   // menu closes itself on any item (composerPlusMenu.ts).
-  for (const id of ['plus-menu-record-meeting', 'empty-chat-record']) {
-    document.getElementById(id)?.addEventListener('click', () => { startMeetingHere(); });
-  }
+  document.getElementById('plus-menu-record-meeting')?.addEventListener('click', startMeetingHere);
+  initMeetingLive(startMeetingHere);
   // App-level header button: start ↔ STOP toggle (field 2026-07-09 #2
   // — while a meeting records, its semantics flip to "stop the
   // meeting" and the hover copy says so; render() keeps the title in

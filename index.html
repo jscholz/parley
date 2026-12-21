@@ -982,15 +982,24 @@
 
 <div class="main">
   <div class="chat-column">
+    <section id="meeting-live" aria-label="Live meeting transcript" hidden>
+      <div class="meeting-status"></div>
+      <div class="meeting-camera-status"></div>
+      <div class="meeting-lines" tabindex="0"><div class="meeting-interim"></div></div>
+    </section>
     <div class="transcript" id="transcript"></div>
     <!-- Empty chat (spec "Empty chat", 2026-12-16; the iPhone Greeting):
          shown by src/emptyChat.ts while the transcript has no rows but
          system lines. Record a meeting starts recording in THIS chat
          (src/capture/pill.ts). Overlaid on the transcript; only the
-         button takes pointer events. -->
+         meeting controls take pointer events. -->
     <div id="empty-chat" class="empty-chat" hidden>
       <span class="empty-chat-mark" aria-hidden="true"><span class="wm-bars"></span></span>
       <h2 class="empty-chat-title">What&rsquo;s on your mind?</h2>
+      <div class="meeting-mode" role="group" aria-label="Meeting type">
+        <button type="button" aria-pressed="true" data-meeting-mode="audio">Audio</button>
+        <button type="button" aria-pressed="false" data-meeting-mode="video" title="Save one camera snapshot per second with the meeting">Video</button>
+      </div>
       <button id="empty-chat-record" class="empty-chat-record" type="button">
         <span data-glyph="recordMeeting" data-glyph-size="22"></span>
         <span>Record a meeting</span>

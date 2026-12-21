@@ -110,6 +110,24 @@ test('the meeting pipeline never sees a live call; a meeting still gets every ho
   assert.equal((await getCapture(meeting.id)).status, 'complete');   // spy declined the claim
 });
 
+test('meeting frames share the audio lifecycle without activating or converting the meeting', async () => {
+  const { id } = await createCapture({});
+  await putFrame(id, 0, JPEG);
+  assert.equal((await getCapture(id)).status, 'pending');
+  await activateCapture(id);
+  await putSegment(id, 0, Buffer.from('aud'), { t0Ms: 0, mime: 'audio/webm' });
+  await putFrame(id, 1000, JPEG);
+  assert.equal((await putFrame(id, 1000, JPEG)).duplicate, true);
+  assert.deepEqual((await listFrames(id)).map(f => f.t_ms), [0, 1000]);
+  assert.equal((await getCapture(id)).frames?.bytes, JPEG.length * 2);
+  await stopCapture(id);
+  await until(async () => (await getCapture(id)).status === 'complete');
+  await assert.rejects(putFrame(id, 2000, JPEG), /frozen/);
+  await purgeCaptureAudio(id);
+  assert.deepEqual(await listFrames(id), []);
+  await assert.rejects(fs.access(framePath(id, 0)));
+});
+
 test('frames: stored as frames/<t_ms>.jpg, counted, listed, idempotent, JPEG only, frozen after the call', async () => {
   const call = await liveCall();
   assert.deepEqual(await putFrame(call.id, 1000, JPEG), { t_ms: 1000, duplicate: false });
@@ -125,8 +143,7 @@ test('frames: stored as frames/<t_ms>.jpg, counted, listed, idempotent, JPEG onl
   assert.deepEqual(m.frames, { count: 3, bytes: JPEG.length * 2 + other.length, first_t_ms: 1000, last_t_ms: 2000 });
   assert.equal((await listCaptures()).find((r) => r.id === call.id)!.frame_count, 3);
   await assert.rejects(putFrame(call.id, 3000, Buffer.from('not a jpeg')), (e: unknown) => (e as CaptureError).status === 400);
-  const meeting = await activateCapture((await createCapture({})).id);
-  await assert.rejects(putFrame(meeting.id, 0, JPEG), (e: unknown) => (e as CaptureError).status === 409);
+
   await stopCapture(call.id);
   await until(async () => (await getCapture(call.id)).status === 'complete');
   await assert.rejects(putFrame(call.id, 4000, JPEG), /frozen/);

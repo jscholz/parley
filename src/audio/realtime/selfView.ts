@@ -247,9 +247,13 @@ export function setMinimized(on: boolean): void {
 
 /** Show the self-view for `stream`. Idempotent; a new stream (camera
  *  switch) replaces the old one in place. */
-export function show(stream: MediaStream, a: SelfViewActions, opts: { mirrored: boolean; canSwitch: boolean }): void {
+export function show(stream: MediaStream, a: SelfViewActions, opts: { mirrored: boolean; canSwitch: boolean; meeting?: boolean }): void {
   actions = a;
   if (!root) root = build();
+  root.dataset.meeting = String(!!opts.meeting);
+  const off = root.querySelector('.self-view-off') as HTMLElement;
+  off.title = opts.meeting ? 'Turn the camera off (the meeting continues)' : 'Turn the camera off (the call goes on)';
+  off.setAttribute('aria-label', off.title);
   const v = videoEl!;
   if (v.srcObject !== stream) {
     v.srcObject = stream;
@@ -275,10 +279,12 @@ export function setSending(sending: boolean): void {
   if (!root) return;
   root.dataset.sending = sending ? 'on' : 'off';
   const t = root.querySelector('.self-view-seen-text') as HTMLElement;
-  const text = sending ? SEEN_LABEL : 'Not sending';
+  const meeting = root.dataset.meeting === 'true';
+  const text = sending ? (meeting ? 'Meeting · 1/s' : SEEN_LABEL) : 'Not sending';
   if (t.textContent !== text) t.textContent = text;
   const s = root.querySelector('.self-view-seen') as HTMLElement;
-  s.setAttribute('aria-label', sending ? SEEN_TITLE : 'The camera is on, but no snapshot is going out right now.');
+  s.title = meeting ? 'One camera snapshot per second is saved with this meeting.' : SEEN_TITLE;
+  s.setAttribute('aria-label', sending ? s.title : 'The camera is on, but no snapshot is going out right now.');
 }
 
 export function hide(): void {

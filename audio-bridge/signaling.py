@@ -193,6 +193,8 @@ async def handle_offer(request: "web.Request") -> "web.Response":
         print(f"[ice-trace {peer_id[:8]}] +{ms}ms {event}{' ' + extra if extra else ''}", flush=True, file=_ice_sys.stderr)
     _ice_trace("offer-received", f"mode={mode}")
     peer = PeerSession(peer_id=peer_id, mode=mode, pc=pc)
+    # Meeting captions use streaming STT only. Never accumulate a second recording.
+    peer.extra["captions_only"] = mode == "stream" and payload.get("captions_only") is True
     peer.extra["conv_name"] = conv_name
     peer.extra["chat_id"] = chat_id
     # Bridge dispatches to <proxy>/api/<be>/responses, NOT directly to the
@@ -277,7 +279,8 @@ async def handle_offer(request: "web.Request") -> "web.Response":
         # No-op when chat_id is missing (legacy /v1/responses route
         # owns its own per-POST SSE inside _dispatch_to_agent).
         stt_bridge.start_parley_stream(peer)
-    dispatch_listener.attach(peer)
+    if not peer.extra["captions_only"]:
+        dispatch_listener.attach(peer)
 
     # Lifecycle logging — useful for postmortems.
     @pc.on("connectionstatechange")
@@ -309,7 +312,11 @@ async def handle_offer(request: "web.Request") -> "web.Response":
             "[peer %s] data channel opened: label=%s id=%s",
             peer_id, channel.label, channel.id,
         )
-        dispatch_listener.bind_if_pending(peer, channel)
+        if peer.extra["captions_only"]:
+            if peer.extra.get("stt_down"):
+                stt_bridge._send_data_channel(peer, {"type": "stt-down"})
+        else:
+            dispatch_listener.bind_if_pending(peer, channel)
         live = peer.extra.get("live_session")
         if live is not None:
             live.on_data_channel_open()
