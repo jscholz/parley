@@ -24,7 +24,7 @@ def addressed(text, names):
     sentences = re.split(r"[.!?]+\s*", text.strip())
     for i, sentence in enumerate(sentences):
         if match.search(sentence.strip()) or direct.search(sentence.strip()):
-            if re.fullmatch(name, sentence.strip(), re.I) and i+1 < len(sentences):
+            if re.fullmatch(r"(?:(?:hey|hi|ok|okay),?\s+)?" + name, sentence.strip(), re.I) and i+1 < len(sentences):
                 return sentence + ", " + sentences[i+1]
             return sentence
     return ""

@@ -13,6 +13,7 @@ from providers import Transcript
 from agent_turn import AgentReply
 import live_assist
 import live_stt
+import live_voice
 
 ROOT = Path(__file__).parent / "sage2"
 TRACES = sorted((ROOT / "traces").glob("*.jsonl"))
@@ -278,6 +279,7 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
         await s._on_event(server.trace[14])
         await until(lambda: proxy.posts)
         assert proxy.posts[0]["live_ask"]["meeting"]
+        assert proxy.posts[0]["text"].startswith(live_voice.MEETING_PREAMBLE)
         await proxy.agent_replies("Paris. PRIVATE: hotel")
         await until(lambda: len(server.sent("conversation.item.create")) == 2)
         output = server.sent("conversation.item.create")[-1]["item"]
@@ -305,3 +307,63 @@ async def test_meeting_waits_for_measured_barge(monkeypatch):
             await s._on_event(dict(server.trace[4], n=i+1, seq=5+i, utterance_id=uid, voice_ms=ms))
         assert not call.track.queued_frames()
         assert len(call.of("live-interrupted")) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("meeting", [None, "redacted"])
+@pytest.mark.parametrize("spoken,action", [
+    ("I don't have access to your calendar, so I can't tell you what's scheduled for Friday afternoon.", "decline"),
+    ("I'm not sure", "decline"),
+    ("You have a review at three.", "check"),
+    ("Let me check.", "promise"),
+])
+async def test_reply_handover(monkeypatch, meeting, spoken, action):
+    question = "What's on the calendar for Friday afternoon?"
+    decisions = []
+
+    async def relay(request):
+        body = await request.json()
+        schema = body["response_format"]["json_schema"]
+        assert body["reasoning_effort"] == "none"
+        data = json.loads(body["messages"][-1]["content"])
+        result = "delegate"
+        if schema["name"] == "reply":
+            assert "decline" in schema["schema"]["properties"]["action"]["enum"]
+            assert question.rstrip("?") in data["question"]
+            decisions.append(data["spoken"])
+            result = action
+        content = json.dumps(dict(action=result, correction=""))
+        return web.json_response(dict(choices=[dict(message=dict(content=content))]))
+
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
+    server = server_for(ROOT / "traces/promise_retry.realtime.jsonl")
+    if meeting:
+        server.trace[1]["session"]["sage"]["speak"] = "never"
+    async with serve(lambda app: app.router.add_post("/v1/llm/chat/completions", relay)) as url:
+        monkeypatch.setenv("PARLEY_PLATFORM_URL", url)
+        monkeypatch.setenv("PARLEY_PLATFORM_TOKEN", "test")
+        async with live_call(server, meeting=meeting) as call:
+            s = call.session
+            for e in server.trace[2:6]:
+                await s._on_event(e)
+            s.assist.line("utt_1", "Hey, redacted. " + question if meeting else question, 0, True)
+            reply = dict(server.trace[16], text=spoken)
+            await s._on_event(reply)
+            await until(lambda: not s.assist.tasks)
+            assert decisions == [spoken]
+            if action == "check":
+                assert not server.sent("sage.handover")
+                return
+            await until(lambda: server.sent("sage.handover"))
+            cmd, = server.sent("sage.handover")
+            assert cmd["unless_replied_after"] == reply["reply_id"]
+            assert question.rstrip("?") in cmd["query"]
+            assert "unless_replied" not in cmd
+
+            # A native delegation wins the race. A repeated reply must not start more work.
+            covered = dict(server.trace[22], id=cmd["event_id"], status="covered", reason="model_delegated")
+            await s._on_event(covered)
+            await s.assist.event(reply)
+            await until(lambda: not s.assist.tasks)
+            assert decisions == [spoken]
+            assert server.sent("sage.handover") == [cmd]

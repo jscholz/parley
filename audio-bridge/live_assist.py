@@ -40,8 +40,17 @@ PROMPTS = {
     "request": ("Classify the user's current intent. Delegate concrete requests for information, tools or action. "
                 "Quiet means explicitly asking the voice to only listen. Resume means explicitly inviting speech again. "
                 "Ignore small talk.", ["delegate", "quiet", "resume", "ignore"]),
-    "reply": ("Classify the spoken reply. Promise means only filler or a promise to act without an answer. "
-              "Check a substantive verifiable factual claim. Ignore casual or subjective replies.", ["promise", "check", "ignore"]),
+    "reply": ("Classify the spoken reply against the user's question. "
+              "Decline when the agent could help but the voice says it can't, lacks access, doesn't know, "
+              "or gives no substantive answer. A statement about the voice's limitations is a decline. "
+              "Promise when the voice stalls for time or promises to act without answering. "
+              "Check substantive verifiable answers, even if hedged. Ignore casual or subjective replies.\n"
+              "Examples for 'What's on my calendar Friday afternoon?':\n"
+              "'I don't have access to your calendar.' -> decline\n"
+              "'I'm not sure.' -> decline\n"
+              "'Let me check.' -> promise\n"
+              "'I think you have a review at three.' -> check\n"
+              "For 'Thanks!', 'You're welcome.' -> ignore", ["decline", "promise", "check", "ignore"]),
     "compare": ("Compare the spoken claim against the independent answer. Confirm only if supported. "
                 "Correct only a clear contradiction with one short speakable sentence grounded in the independent answer. "
                 "Return unknown on missing or uncertain evidence.", ["confirmed", "corrected", "unknown"]),
@@ -219,7 +228,7 @@ class Assist:
         action, _ = await decide("reply", question=question, spoken=claim)
         if not self.allowed(uid) or uid in self.dispatched or self.latest.get(uid) != rid:
             return
-        if action == "promise":
+        if action in ("promise", "decline"):
             await self.handover(uid, rid)
         elif action == "check" and not s.config.meeting and s.agent:
             # A queued check must not delay a real request already waiting.

@@ -630,8 +630,10 @@ dependent decisions are skipped. Native Sage tool calls still work.
   voice. Require measured voice of 150 ms, or 250 ms for isolated stock
   phrases such as “You”. Validated “You” survives the legacy label filter.
 - A direct request can trigger `sage.handover` with `unless_replied`
-  within 12 seconds. A covered promise may retry once with
-  `unless_replied_after`. Quiet keeps recognition available for resume.
+  within 12 seconds. In calls and addressed meetings, a promise, refusal or
+  non-answer to a question the agent could answer allows one handover
+  with `unless_replied_after` set to that model reply ID. Quiet keeps
+  recognition available for resume.
   Decisions use structured JSON and `reasoning_effort: "none"`.
 - A check asks the agent for an independent answer and the relay compares
   it to the voice claim. Confirmation is silent. A current correction
