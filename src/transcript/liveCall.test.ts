@@ -241,12 +241,12 @@ describe('live call verification', () => {
       line('live_b', 'assistant', 'Anything else?', T0 + 1000),
       ask, a('msg_check', 'White tiles.\n confirmed!  \n', T0 + 3000),
     ] }));
-    assert.deepEqual(rows.map(r => r.kind), ['liveLine', 'liveLine', 'activityRow']);
-    assert.ok(rows[0].kind === 'liveLine' && rows[1].kind === 'liveLine' && rows[2].kind === 'activityRow');
+    assert.deepEqual(rows.map(r => r.kind), ['liveLine', 'activityRow', 'liveLine']);
+    assert.ok(rows[0].kind === 'liveLine' && rows[2].kind === 'liveLine' && rows[1].kind === 'activityRow');
     assert.equal(rows[0].verdict?.kind, 'confirmed');
-    assert.equal(rows[1].verdict, undefined);
-    assert.equal(rows[2].liveAsk?.answer, 'White tiles.');
-    assert.equal(rows[2].liveAsk?.verdict?.kind, 'confirmed');
+    assert.equal(rows[2].verdict, undefined);
+    assert.equal(rows[1].liveAsk?.answer, 'White tiles.');
+    assert.equal(rows[1].liveAsk?.verdict?.kind, 'confirmed');
   });
 
   it('falls back to the nearest voice for a correction', () => {
@@ -274,11 +274,11 @@ describe('live call verification', () => {
     store.noteTurnStart(chat, 'turn1', echo.message_id);
     store.insertLiveRows(chat, [spoken]);
     store.setInflight(chat, [echo]); // the turn buffer lacks origin
-    assert.deepEqual(keys(), [handover, ['liveLine', 'live_a']]);
+    assert.deepEqual(keys(), [['liveLine', 'live_a'], handover]);
     store.appendInflight(chat, { type: 'reply_final', chat_id: chat, message_id: 'msg_check' });
     const reply = a('msg_check', 'White.\nCONFIRMED', T0 + 3000);
     store.setDurable(chat, [ask, reply], st.pagination);
-    assert.deepEqual(keys(), [handover, ['liveLine', 'live_a']]);
+    assert.deepEqual(keys(), [['liveLine', 'live_a'], handover]);
     store.setDurable(chat, [spoken, ask, reply], st.pagination);
     assert.deepEqual(keys(), [['liveLine', 'live_a'], handover]);
   });
@@ -312,7 +312,67 @@ describe('live call verification', () => {
     assert.deepEqual(rows.map(r => r.kind), ['activityRow', 'assistant']);
     assert.ok(rows[0].kind === 'activityRow');
     assert.equal(rows[0].liveAsk?.request, garbage);
+    assert.equal(rows[0].liveAsk?.answer, 'Done.');
     assert.deepEqual(liveReplyView('CONFIRMED\n???'), { answer: 'CONFIRMED\n???' });
     assert.deepEqual(liveAskView(''), { request: '', context: [] });
+  });
+});
+
+describe('data channel speech', () => {
+  it('updates one provisional bubble through final, stored correction and history', () => {
+    const chat = 'speech-test-user';
+    const st = store.getState(chat);
+    const send = (text: string, is_final: boolean) =>
+      store.receiveSpeech(chat, 'live_local', 'item', { role: 'user', text, is_final }, T0, false);
+    const check = (text: string, provisional: boolean) => {
+      const rows = project(st) as LiveLineSpec[];
+      assert.deepEqual(rows.map(r => [r.key, r.text, r.provisional]), [['live_local', text, provisional]]);
+    };
+    send('Hi', false);
+    check('Hi', true);
+    send('Hi there', true);
+    send('late', false);
+    check('Hi there', false);
+    const row = line('live_saved', 'user', 'Hi there!', T0);
+    noteLiveRows(chat, { rows: [{ ...row, item_id: 'item', created_at: T0 / 1000 }] });
+    check('Hi there!', false);
+    store.setDurable(chat, [row], st.pagination);
+    check('Hi there!', false);
+  });
+
+  it('waits for audio, caps at received words and freezes on interruption even after SSE', () => {
+    const chat = 'speech-test-voice';
+    const st = store.getState(chat);
+    const read = () => project(st) as LiveLineSpec[];
+    store.receiveSpeech(chat, 'local', 'a', { role: 'assistant', text: 'one', is_final: false }, T0, false);
+    assert.equal(read().length, 0);
+    store.tickSpeech(chat, T0 + 400, true);
+    assert.equal(read()[0].text, 'one');
+    noteLiveRows(chat, { rows: [{ ...line('live_saved', 'assistant', 'one two three', T0), item_id: 'a', created_at: T0 / 1000 }] });
+    assert.equal(read()[0].text, 'one');
+    store.tickSpeech(chat, T0 + 775, false);
+    assert.equal(read()[0].text, 'one two');
+    assert.ok(read()[0].provisional);
+    store.tickSpeech(chat, T0 + 800, false, true);
+    store.tickSpeech(chat, T0 + 5000, true);
+    assert.deepEqual(read().map(l => [l.text, l.provisional, l.interrupted]), [['one two', false, true]]);
+  });
+
+  it('does not duplicate a stored item when the data channel is late', () => {
+    const chat = 'speech-first-stored';
+    const st = store.getState(chat);
+    noteLiveRows(chat, { rows: [{ ...line('live_saved', 'user', 'Hello!', T0), item_id: 'u', created_at: T0 / 1000 }] });
+    store.receiveSpeech(chat, 'local', 'u', { role: 'user', text: 'Hi', is_final: false }, T0, false);
+    assert.deepEqual(project(st).map(r => r.key), ['live_saved']);
+  });
+
+  it('finishes a final on the fallback clock', () => {
+    const chat = 'speech-test-fallback';
+    store.receiveSpeech(chat, 'local', 'a', { role: 'assistant', text: 'one two', is_final: true }, T0, false);
+    assert.equal(store.tickSpeech(chat, T0 + 750, false), true);
+    assert.equal(store.tickSpeech(chat, T0 + 1125, false), false);
+    const row = project(store.getState(chat))[0] as LiveLineSpec;
+    assert.equal(row.text, 'one two');
+    assert.equal(row.provisional, false);
   });
 });

@@ -99,3 +99,41 @@ export function liveAskSummary(ask: LiveAsk, agent: string): string {
   const name = agent || 'your agent';
   return ask.voicedAnswer ? `${name} checked: ${ask.request}` : `Asked ${name}: ${ask.request}`;
 }
+
+/** WebRTC supplies a continuous track with no item timestamps. Start at
+ * detected speech (or after a short grace on silent/unmetered peers). */
+export function heardPrefix(text: string, elapsedMs: number): string {
+  if (elapsedMs < 0) return '';
+  const count = 1 + Math.floor(elapsedMs / 375);
+  const next = Array.from(text.matchAll(/\S+/gu))[count];
+  return next ? text.slice(0, next.index).trimEnd() : text;
+}
+
+export interface CallSpeech {
+  key: string;
+  item: string;
+  role: 'assistant' | 'user';
+  timestamp: number;
+  text: string;
+  final: boolean;
+  visible: string;
+  started?: number;
+  interrupted?: boolean;
+  storedKey?: string;
+}
+
+export function advanceSpeech(line: CallSpeech, now: number, audible: boolean): boolean {
+  if (line.interrupted) return false;
+  if (line.role === 'assistant' && line.started == null) {
+    if (audible) line.started = now;
+    else if (now - line.timestamp >= 750) line.started = line.timestamp + 750;
+    else return false;
+  }
+  const before = line.visible;
+  line.visible = line.role === 'user' ? line.text : heardPrefix(line.text, now - line.started!);
+  return before !== line.visible;
+}
+
+export function provisional(line: CallSpeech): boolean {
+  return !line.interrupted && (!line.final || line.visible !== line.text);
+}

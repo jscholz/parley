@@ -52,7 +52,7 @@ import type {
   PendingSend,
   UserBubbleSpec,
 } from './types.ts';
-import { hasSpokenText, LIVE_ASK_ORIGIN, liveAskView, liveReplyView, spokenTextKey } from './liveCall.ts';
+import { provisional, hasSpokenText, LIVE_ASK_ORIGIN, liveAskView, liveReplyView, spokenTextKey } from './liveCall.ts';
 import { formatTurnStatus } from '../util/progressHeartbeat.ts';
 
 export function project(state: ChatState): BubbleSpec[] {
@@ -176,6 +176,7 @@ export function project(state: ChatState): BubbleSpec[] {
         kind: 'liveLine', key, timestamp: ts,
         role: item.role === 'user' ? 'user' : 'assistant',
         text: item.content || '',
+        ...(item.interrupted ? { interrupted: true } : {}),
       });
       continue;
     }
@@ -526,7 +527,7 @@ export function project(state: ChatState): BubbleSpec[] {
           specs.push({
             kind: 'liveLine', key, timestamp: inflightTs++,
             role: r.role === 'user' ? 'user' : 'assistant',
-            text: r.content || '',
+            text: r.content || '', ...(r.interrupted ? { interrupted: true } : {}),
           });
         }
         break;
@@ -853,47 +854,78 @@ export function project(state: ChatState): BubbleSpec[] {
       });
     }
   }
-  return projectLiveAsks(specs);
+  // Keep the original DOM key across the DC → SSE → history transition.
+  // A stored final can arrive well before its audio has played.
+  if (!state.pagination.hasMoreNewer) for (const line of state.speech ?? []) {
+    const i = specs.findIndex(s => s.key === line.storedKey);
+    if (i < 0 && line.storedKey) continue;
+    if (!line.visible && !line.interrupted) {
+      if (i >= 0) specs.splice(i, 1);
+      continue;
+    }
+    const spoken: LiveLineSpec = { kind: 'liveLine', role: line.role, key: line.key,
+      timestamp: line.timestamp, text: line.visible, provisional: provisional(line), interrupted: line.interrupted };
+    if (i >= 0) specs[i] = spoken;
+    else specs.push(spoken);
+  }
+  return projectLiveAsks(specs, new Map(state.speech?.map(line => [line.key, line.text])));
 }
 
 // Pair after sorting and deduplication so history and SSE share the same
 // rules. Only a verification consumes its turn's first assistant reply.
-function projectLiveAsks(specs: BubbleSpec[]): BubbleSpec[] {
+function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): BubbleSpec[] {
   if (!specs.some(s => s.kind === 'user' && s.origin === LIVE_ASK_ORIGIN)) return specs;
   const result: BubbleSpec[] = [];
-  const voices = new Map<string, LiveLineSpec>();
-  let nearest: LiveLineSpec | undefined;
+  // The recorder queues line uploads independently of ask_agent. Match a
+  // late voice by its quote, staying within this call and hand-over.
+  const voiceKey = (s: LiveLineSpec) => spokenTextKey(fullText.get(s.key) ?? s.text);
+  const boundary = (s: BubbleSpec) => s.kind === 'gap' || (s.kind === 'artifact' && s.captureKind === 'live-call')
+    || (s.kind === 'user' && s.origin === LIVE_ASK_ORIGIN);
   let pending: ActivityRowSpec['liveAsk'];
   let target: LiveLineSpec | undefined;
   for (const spec of specs) {
-    if (spec.kind === 'gap' || (spec.kind === 'artifact' && spec.captureKind === 'live-call')) {
-      voices.clear();
-      nearest = pending = undefined;
-    }
-    if (spec.kind === 'liveLine' && spec.role === 'assistant') {
-      voices.set(spokenTextKey(spec.text), spec);
-      nearest = spec;
-    }
+    if (boundary(spec)) pending = undefined;
     if (spec.kind === 'user') {
       pending = undefined;
       if (spec.origin === LIVE_ASK_ORIGIN) {
         const ask = liveAskView(spec.text);
         const images = spec.attachments?.filter(a => a.mimeType?.startsWith('image/')).length;
         if (images) ask.pictures = Math.max(images, ask.pictures ?? 0);
-        result.push({ kind: 'activityRow', key: 'ask:' + spec.key, timestamp: spec.timestamp,
-          tools: [], complete: true, liveAsk: ask });
-        if (ask.voicedAnswer) {
-          pending = ask;
-          target = voices.get(spokenTextKey(ask.voicedAnswer)) ?? nearest;
+        const quote = ask.voicedAnswer ?? ask.context.filter(l => /^Voice: /.test(l)).pop()?.slice(7);
+        const match = spokenTextKey(quote ?? '');
+        target = undefined;
+        for (let i = result.length - 1; i >= 0; i--) {
+          const prev = result[i];
+          if (boundary(prev) || prev.kind === 'user' || (prev.kind === 'activityRow' && prev.liveAsk)) break;
+          if (prev.kind !== 'liveLine' || prev.role !== 'assistant') continue;
+          target ??= prev;
+          if (voiceKey(prev) === match) { target = prev; break; }
         }
+        if (match && (!target || voiceKey(target) !== match)) {
+          for (let i = specs.indexOf(spec) + 1; i < specs.length; i++) {
+            const next = specs[i];
+            if (boundary(next) || next.kind === 'user') break;
+            if (next.kind === 'liveLine' && next.role === 'assistant' && voiceKey(next) === match) {
+              target = next;
+              specs.splice(i, 1);
+              result.push(next);
+              break;
+            }
+          }
+        }
+        result.splice(target ? result.indexOf(target) + 1 : result.length, 0, {
+          kind: 'activityRow', key: 'ask:' + spec.key, timestamp: spec.timestamp,
+          tools: [], complete: true, liveAsk: ask });
+        pending = ask;
         continue;
       }
     }
     if (pending && spec.kind === 'assistant') {
-      Object.assign(pending, spec.streaming ? { answer: spec.text } : liveReplyView(spec.text));
+      const verification = !!pending.voicedAnswer;
+      Object.assign(pending, spec.streaming || !verification ? { answer: spec.text } : liveReplyView(spec.text));
       if (target && pending.verdict) target.verdict = pending.verdict;
       pending = undefined;
-      continue;
+      if (verification) continue;
     }
     result.push(spec);
   }

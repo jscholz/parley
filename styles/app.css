@@ -8249,3 +8249,22 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; cursor: pointer; margin: 4px 0;
 }
 #meeting-live .meeting-camera-off[hidden] { display: none; }
+
+.line.voice-bubble .bubble .text { display: inline; }
+.call-pill:has(#live-mic-level[hidden]) .call-mic-icon { display: none; }
+.call-pill:has(#live-mic-level:not([hidden])) .call-pill-dot { display: none; }
+.call-mic-icon { color: var(--primary); flex: none; }
+#live-mic-level { width: 42px; height: 12px; flex: none; }
+.line.provisional > .bubble { outline: 1px dotted var(--primary); outline-offset: 1px; }
+.line.agent.voice-bubble > .bubble {
+  width: fit-content; max-width: 80%; border-radius: var(--radius-bubble);
+  padding: 10px var(--space-4);
+  background: color-mix(in srgb, var(--user-bubble) 60%, var(--surface));
+  overflow-wrap: anywhere;
+}
+.voice-waveform {
+  display: inline-block; width: 16px; height: 16px; margin-right: 7px;
+  vertical-align: text-bottom; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round;
+}
+.voice-bubble .live-verdict, .cut-off { margin-left: 6px; }
+.cut-off { color: var(--muted); font-size: 12px; }

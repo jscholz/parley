@@ -198,21 +198,49 @@ final class DuplexEnvelopeTests: XCTestCase {
     func testPartialReplacesAndLateFinalDoesNotClearNewerLine() {
         receive(#"{"type":"live-transcript","item_id":"u","role":"user","text":"Hi","is_final":false}"#)
         receive(#"{"type":"live-transcript","item_id":"u","role":"user","text":"Hi again","is_final":false}"#)
-        XCTAssertEqual(state.caption, "You: Hi again")
+        XCTAssertEqual(state.lines.first?.visible, "Hi again")
+        XCTAssertTrue(state.lines[0].provisional)
+        state.audible = true
         receive(#"{"type":"live-transcript","item_id":"a","role":"assistant","text":"Hello","is_final":false}"#)
         receive(#"{"type":"live-transcript","item_id":"u","role":"user","text":"Hi again","is_final":true}"#)
-        XCTAssertEqual(state.caption, "Voice: Hello")
+        XCTAssertFalse(state.lines[0].provisional)
+        XCTAssertEqual(state.lines[1].visible, "Hello")
         receive(#"{"type":"live-transcript","item_id":"a","role":"assistant","text":"Hello","is_final":true,"interrupted":true}"#)
-        XCTAssertEqual(state.caption, "")
+        XCTAssertTrue(state.lines[1].interrupted)
     }
 
-    func testInterruptionClearsVoiceOnly() {
-        receive(#"{"type":"live-transcript","role":"assistant","text":"Hi","is_final":false}"#)
+    func testSpokenRowTakesOverProvisionalInPlace() {
+        receive(#"{"type":"live-transcript","item_id":"u","role":"user","text":"Hello","is_final":false}"#)
+        var items: [TranscriptItem] = []
+        state.overlay(&items)
+        let id = items.first?.id
+        var stored = MessageRow(id: 1, role: "user", content: "Hello!", parleyID: "live_saved")
+        stored.kind = "live"
+        stored.itemID = "u"
+        state.confirm([stored], peer: nil)
+        items = TranscriptItem.fold([stored])
+        state.overlay(&items)
+        guard items.count == 1, case .spoken(let message, _) = items.first else { return XCTFail() }
+        XCTAssertEqual(message.id, id)
+        XCTAssertEqual(message.text, "Hello!")
+        XCTAssertFalse(message.pending)
+    }
+
+    func testAudioPacingAndCutOff() {
+        let now = Date()
+        let event = Data(#"{"type":"live-transcript","role":"assistant","item_id":"a","text":"one two three","is_final":true}"#.utf8)
+        _ = state.receive(event, now: now)
+        XCTAssertEqual(state.lines[0].visible, "")
+        state.audible = true
+        state.tick(now + 1)
+        XCTAssertEqual(state.lines[0].visible, "one")
+        state.tick(now + 1.4)
+        XCTAssertEqual(state.lines[0].visible, "one two")
         receive(#"{"type":"live-interrupted"}"#)
-        XCTAssertTrue(state.caption.isEmpty)
-        receive(#"{"type":"live-transcript","role":"user","text":"Stop","is_final":false}"#)
-        receive(#"{"type":"live-interrupted"}"#)
-        XCTAssertEqual(state.caption, "You: Stop")
+        state.tick(now + 5)
+        XCTAssertEqual(state.lines[0].visible, "one two")
+        XCTAssertFalse(state.lines[0].provisional)
+        XCTAssertTrue(state.lines[0].interrupted)
     }
 
     func testDelegationAndFailure() {
@@ -243,7 +271,7 @@ final class DuplexEnvelopeTests: XCTestCase {
         receive(#"{"type":"live-transcript","role":"tool","text":"stop","is_final":false}"#)
         receive(#"{"type":"transcript","role":"user","text":"stop","is_final":false}"#)
         receive(#"{"type":"live-state","state":"unknown"}"#)
-        XCTAssertTrue(state.caption.isEmpty)
+        XCTAssertTrue(state.lines.isEmpty)
         XCTAssertEqual(state.link, .connecting)
     }
 }
@@ -556,7 +584,7 @@ final class CallHistoryTests: XCTestCase {
             MessageRow(id: 6, role: "assistant", content: "Yes, you're visible.\n confirmed!  \n"),
         ])
         guard items.count == 5, case .spoken(let voice, "assistant") = items[1],
-              case .spoken(let other, _) = items[2], case .liveAsk(4, let ask) = items[3],
+              case .liveAsk(4, let ask) = items[2], case .spoken(let other, _) = items[3],
               case .spoken(let later, _) = items[4] else { return XCTFail() }
         XCTAssertEqual(ask.request, "Can you see me?")
         XCTAssertEqual(ask.summary(agent: "redacted"), "redacted checked: Can you see me?")
@@ -577,7 +605,7 @@ final class CallHistoryTests: XCTestCase {
                 MessageRow(id: 5, role: "assistant", content: "No.\n\(correction)"),
             ])
             guard items.count == 4, case .spoken(let first, _) = items[0],
-                  case .spoken(let voice, _) = items[1], case .liveAsk(_, let ask) = items[3] else { return XCTFail() }
+                  case .spoken(let voice, _) = items[1], case .liveAsk(_, let ask) = items[2] else { return XCTFail() }
             XCTAssertNil(first.verdict)
             XCTAssertEqual(voice.verdict, .corrected(correction))
             XCTAssertEqual(ask.verdict, voice.verdict)
@@ -593,7 +621,7 @@ final class CallHistoryTests: XCTestCase {
         guard items.count == 2, case .liveAsk(_, let ask) = items[0],
               case .assistant(let reply) = items[1] else { return XCTFail() }
         XCTAssertEqual(ask.summary(agent: "redacted"), "Asked redacted: What's on my calendar?")
-        XCTAssertNil(ask.reply)
+        XCTAssertEqual(ask.reply, reply.text)
         XCTAssertEqual(reply.text, "Lunch at noon.")
     }
 

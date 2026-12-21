@@ -127,6 +127,7 @@ import * as browserDictate from './audio/streaming/browserDictate.ts';
 import * as webrtcSuppress from './audio/realtime/suppress.ts';
 import * as callStyle from './audio/realtime/callStyle.ts';
 import { initCallSettings } from './settings/callSettings.ts';
+import { callStatus } from './audio/realtime/liveVoice.ts';
 import * as liveCamera from './audio/realtime/liveCamera.ts';
 import * as liveCallPanel from './audio/realtime/liveCallPanel.ts';
 import * as speechCaps from './speechCapabilities.ts';
@@ -2694,13 +2695,6 @@ async function boot() {
       else status.setStatus('On call · realtime', 'ok');
       return;
     }
-    if (ev.type === 'live-transcript') {
-      // The chat gets these lines from the call's recording (finals only,
-      // as `live_rows` rows — docs/LIVE_VOICE.md §Recording); here they are
-      // logged, so a debug dump shows what was said.
-      if (ev.is_final) log('[live]', ev.role, 'said:', ev.text);
-      return;
-    }
     if (ev.type !== 'transcript' || typeof ev.text !== 'string') return;
     if (ev.role === 'assistant') {
       // Talk-mode suppression arming rides the DATA CHANNEL, not the SSE
@@ -5251,7 +5245,7 @@ async function boot() {
     const title = document.getElementById('call-pill-title');
     const mode = webrtcControls.currentMode();
     const text = listenActive ? 'Live call · turn-based'
-      : mode === 'live' ? (liveCamera.isOn() ? 'Video call · realtime' : 'Live call · realtime')
+      : mode === 'live' ? callStatus()
       : 'Live call · turn-based';
     if (title && title.textContent !== text) title.textContent = text;
     for (const c of ['reconnecting', 'link-degraded']) callPill.classList.toggle(c, !!btnCall?.classList.contains(c));

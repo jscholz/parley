@@ -77,6 +77,11 @@ export default async function run({ page, mock, log }) {
   push('live_rows', { rows: [user, voice] });
   push('user_message', { message_id: turn.user_message_id, origin: 'live_ask', text: prompt });
   await check('Check my calendar.');
+  assert(await page.evaluate(() => {
+    const voice = document.querySelector('[data-key="live_voice"]');
+    return voice?.matches('.agent.voice-bubble') && !!voice.querySelector('.voice-waveform')
+      && voice.nextElementSibling?.matches('.live-ask');
+  }), 'The collapsed hand-over should immediately follow the waveform bubble');
   push('turn_start', turn);
   // A placeholder must not claim the id of the real line that follows.
   push('live_rows', { rows: [{ ...next, content: '' }, { ...next, content: 'You' }] });

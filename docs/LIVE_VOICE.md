@@ -377,11 +377,23 @@ Text only also keep them in the capture's `lines.jsonl` (§10).
 
 ### Transcript rendering of hand-overs
 
-The web client shows spoken lines in the usual user and assistant bubbles.
-An `origin: "live_ask"` turn appears as a collapsed activity row. Expand
-it to read the request and camera picture count. *Call context* reveals
-the digest before `[Request from the live call]`. For a delegation the
-agent's answer stays in its own bubble.
+On web and iPhone, user speech appears on the right and the voice model
+gets a lighter bubble with a waveform on the left. The outline marks
+provisional speech. Written replies remain plain. The call bar shows
+status and microphone level while typed text stays in the composer.
+
+The data channel sends cumulative text ahead of playback. WebRTC has
+no per-item playhead, so clients reveal one word per 375 ms from detected
+remote audio, falling back to a start 750 ms after the first transcript
+if audio levels are unavailable or silent. A stored final can arrive
+during playback. Interruption freezes the heard prefix and marks it
+“cut off”. A fresh history load can only show flags the backend retains.
+
+An `origin: "live_ask"` turn appears as a collapsed activity row under
+the matching voice line. Expand it to read the request, camera picture
+count and agent reply. *Call context* reveals the digest before
+`[Request from the live call]`. A delegation also keeps the agent's
+written answer in the thread.
 
 The duplex server signals verification by appending
 `The voice model has already answered the person: "<voiced answer>"`
