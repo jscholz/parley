@@ -295,6 +295,14 @@ def _strip_leading_metadata(s: str) -> str:
     return "\n".join(lines[i:])
 
 
+def _plain_push_body(text: str) -> str:
+    """Mirror plainPushBody in proxy/parley/notifications/dispatch.ts."""
+    text = re.sub(r"^[ \t]*(?:#{1,6}|[-+*]|\d+[.)])[ \t]+", "", text, flags=re.M)
+    text = re.sub(r"!?\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)", r"\1", text)
+    text = re.sub(r"(`+)([^`\n]+)\1", r"\2", text)
+    return re.sub(r"(?<!\w)(\*{1,3}|_{1,3})(?!\s)(.+?)(?<!\s)\1(?!\w)", r"\2", text).strip()
+
+
 def _build_payload(env: Dict, *, body_override: Optional[str] = None,
                    badge: Optional[int] = None) -> Dict:
     """Translate an envelope into the push payload shape sw.js
@@ -345,6 +353,8 @@ def _build_payload(env: Dict, *, body_override: Optional[str] = None,
         # Generic notification: strip leading metadata lines if present.
         body = _strip_leading_metadata(raw_body)
         title_label = speaker
+
+    body = _plain_push_body(body)
 
     # Demote remaining job_id/run_id metadata to a trailing suffix.
     # Only attach it if there's slack in the budget — body content
@@ -870,7 +880,7 @@ class PushDispatcher:
         """Server-originated safety alert — today the capture stall
         warning ("<meeting> may not be recording", proxy capture.ts).
 
-        Delivered VERBATIM (``title``/``body``/``tag``/``url`` as given) to
+        Delivered with a plain-text body to
         every web subscription and every APNs token, bypassing the
         per-chat gates (kind prefs, engagement, mute) that exist for
         agent chatter: the user is in a meeting believing it is being
@@ -880,7 +890,7 @@ class PushDispatcher:
         Returns ``{delivered, pruned, web, native}``.
         """
         title = str(payload.get("title") or "Parley")
-        body = str(payload.get("body") or "")
+        body = _plain_push_body(str(payload.get("body") or ""))
         chat_id = payload.get("chat_id") if isinstance(payload.get("chat_id"), str) else ""
         tag = payload.get("tag") if isinstance(payload.get("tag"), str) and payload.get("tag") else (chat_id or "parley")
         url = payload.get("url") if isinstance(payload.get("url"), str) and payload.get("url") else "/"

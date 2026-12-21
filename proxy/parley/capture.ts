@@ -553,8 +553,8 @@ async function defaultStallNotifier(payload: StallWarningPayload): Promise<Recor
     const r = await delegateSystemPush(payload);
     return { lane: 'plugin', status: r.status, ...(r.body && typeof r.body === 'object' ? r.body : {}) };
   }
-  const { dispatchPush } = await import('./notifications/dispatch.ts');
-  const r = await dispatchPush(payload);
+  const { dispatchPush, plainPushBody } = await import('./notifications/dispatch.ts');
+  const r = await dispatchPush({ ...payload, body: plainPushBody(payload.body) });
   return { lane: 'proxy', ...r };
 }
 

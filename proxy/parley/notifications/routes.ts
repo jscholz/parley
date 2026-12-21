@@ -26,7 +26,7 @@ import {
   removeSubscription,
   listSubscriptions,
 } from './storage.ts';
-import { dispatchPush } from './dispatch.ts';
+import { plainPushBody, dispatchPush } from './dispatch.ts';
 import { setMuted, listMutedChats } from './mutes.ts';
 import { recordVisibility } from './visibility.ts';
 import { getPrefs, updatePrefs, computeLocalPushHealth, type Prefs } from './prefs.ts';
@@ -309,6 +309,6 @@ export async function handleParleyTest(req: any, res: any): Promise<void> {
   const text = (body && typeof body.body === 'string' && body.body)
     || 'Web Push is wired end-to-end ✓';
   const eligible = listSubscriptions().length;
-  const result = await dispatchPush({ title, body: text });
+  const result = await dispatchPush({ title, body: plainPushBody(text) });
   sendJson(res, 200, { ok: true, eligible, ...result });
 }

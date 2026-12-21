@@ -433,6 +433,9 @@ class ParleyDB:
             # an instruction Parley itself sent the agent (e.g. the meeting
             # hand-off), shown as Parley's, not as the user's own words.
             "ALTER TABLE msg_links ADD COLUMN origin TEXT",
+            # Unread checks need just the silent replies across all chats.
+            "CREATE INDEX IF NOT EXISTS idx_live_verification ON msg_links(chat_id) "
+            "WHERE origin = 'live_verification'",
             # 2026-12-20: what a capture card says beyond its title — a
             # live call's {capture_kind, duration_ms, video} (JSON).
             "ALTER TABLE artifacts ADD COLUMN meta TEXT",

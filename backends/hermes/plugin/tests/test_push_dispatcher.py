@@ -640,3 +640,29 @@ def test_approval_push_carries_the_action_category_and_id():
     assert apns["parley_id"] == "notif_1797289713897_2f335e" and apns["chat_id"] == "c1"
     other = _build_payload({"type": "notification", "kind": "cron", "chat_id": "c1", "parley_id": "n2", "content": "x"})
     assert "category" not in other and "category" not in parley_apns.build_payload(other)["aps"]
+
+
+@pytest.mark.parametrize("origin, prompt, silent", [
+    ("live_ask", 'When? The voice model has already answered the person: "Today"', True),
+    ("live_ask", '[voice] Context\n[Request from the live call]\nWhen?\n'
+     'THE VOICE MODEL HAS ALREADY ANSWERED THE PERSON: “Today.”.\n'
+     'Write two lines in the content field now.\n[screenshot]', True),
+    ("live_ask", "Book a table", False),
+    ("live_ask", 'When? The voice model has already answered the person: "  "', False),
+    ("parley", 'When? The voice model has already answered the person: "Today"', False),
+])
+def test_live_reply_dispatch(db, dispatcher, origin, prompt, silent):
+    _add_sub(db)
+    state.record_envelope(db, dict(type="user_message", chat_id="c", message_id="u",
+                                   origin=origin, text=prompt))
+    env = dict(type="reply_final", chat_id="c", message_id="a", should_push=True,
+               text="Not quite. I checked.")
+    state.record_envelope(db, env)
+    assert dispatcher.dispatch_envelope(env)["delivered"] == int(not silent)
+    assert state.list_msg_links_for_chat(db, "c")[-1]["content"] == env["text"]
+
+
+def test_plain_push_body_before_clipping():
+    raw = "## **Report**\n- *Read* [here](https://example.org/" + "x" * 300 + ")\n1. `file_name` _today_"
+    assert _build_payload({"type": "reply_final"}, body_override=raw)["body"] == (
+        "Report\nRead here\nfile_name today")

@@ -47,7 +47,7 @@ export type ParleyEnvelope =
   /** Cumulative reply text so far. `interim` marks a holding/heartbeat
    *  send that keeps the turn open (not the final answer). */
   | { type: 'reply_delta'; chat_id: string; text: string; message_id: string; edit?: boolean; interim?: boolean }
-  | { type: 'reply_final'; chat_id: string; message_id: string; text?: string; interim?: boolean }
+  | { type: 'reply_final'; chat_id: string; message_id: string; text?: string; interim?: boolean; should_push?: boolean }
   | { type: 'tool_call'; chat_id: string; call_id: string; tool_name: string; args: unknown; started_at?: string }
   | { type: 'tool_result'; chat_id: string; call_id: string; tool_name: string; result: unknown; duration_ms?: number }
   | { type: 'typing'; chat_id: string }

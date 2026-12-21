@@ -593,3 +593,31 @@ def test_filtered_lines_never_count_as_unread(db, state_db):
         assert unread["total"] == 2, unread
     finally:
         mf._reset_for_tests()
+
+
+def test_live_verification_unread_before_and_after_link(db, state_db):
+    from ..parley_unread import _compute_unread_uncached
+
+    def total():
+        return _compute_unread_uncached(db=db, state_db_path=state_db)["total"]
+
+    _add_session(state_db, "s")
+    prompt = 'When? The voice model has already answered the person: "Today"'
+    state.record_envelope(db, dict(type="user_message", chat_id=CHAT_ID, message_id="u",
+                                   origin="live_ask", text=prompt))
+    adapter = _minimal_adapter(db)
+    reply = dict(type="reply_final", chat_id=CHAT_ID, message_id="a",
+                 text="Today.\nCONFIRMED", should_push=True)
+    adapter._record_envelope_writethrough(reply, "reply_final", user_message_id="u")
+    assert reply["should_push"] is False
+    assert total() == 0
+    _add_msg(state_db, "s", "user", prompt, time.time())
+    _add_msg(state_db, "s", "assistant", "Today.\nCONFIRMED", time.time())
+    assert total() == 0
+    db.exec("UPDATE msg_links SET agent_row_id = '2' WHERE id = 'a'")
+    assert total() == 0
+    state.record_envelope(db, dict(type="user_message", chat_id=CHAT_ID, message_id="u2",
+                                   origin="live_ask", text="Book it"))
+    state.record_envelope(db, dict(type="reply_final", chat_id=CHAT_ID, message_id="a2",
+                                   text="Booked"))
+    assert total() == 1

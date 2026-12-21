@@ -79,3 +79,9 @@ test('agent questions are push-eligible — the agent is blocked waiting', () =>
   assert.ok(!isPushEligible({ type: 'agent_question', should_push: false }));
   assert.ok(isPushEligible({ type: 'typing', should_push: true }));
 });
+
+test('push previews remove markdown before clipping', () => {
+  const raw = '## **Report**\n- *Read* [here](https://example.org/' + 'x'.repeat(300) + ')\n1. `file_name` _today_';
+  assert.equal(envelopeToPayload({ type: 'reply_final', chat_id: CID }, raw).body,
+    'Report\nRead here\nfile_name today');
+});

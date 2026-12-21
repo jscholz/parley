@@ -33,6 +33,7 @@
 // from connection lifecycle and matches how telegram/slack/signal
 // adapters work today.
 
+import { liveAskView, LIVE_ASK_ORIGIN } from '../../src/transcript/liveCall.ts';
 import { getUpstream } from './index.ts';
 import { pushEnvelope } from './stream.ts';
 import type { UpstreamAgent } from './upstream.ts';
@@ -178,6 +179,8 @@ async function dispatchTurnViaUpstream(
   origin?: string,
 ): Promise<void> {
   const t0 = Date.now();
+  // Responses SSE reconstructs reply_final without the plugin's push flag.
+  const verification = origin === LIVE_ASK_ORIGIN && !!liveAskView(text).voicedAnswer;
   let envelopeCount = 0;
   console.log(`[parley:dispatch] start chat=${chatId}`);
   try {
@@ -197,7 +200,8 @@ async function dispatchTurnViaUpstream(
       // inflight cache — see its docstring. The cache lets a mid-turn
       // switch-away client replay on switch-back; reply_final drops
       // the cache as state.db becomes canonical.
-      pushEnvelope(envelope);
+      pushEnvelope(verification && envelope.type === 'reply_final'
+        ? { ...envelope, should_push: false } : envelope);
     }
     console.log(
       `[parley:dispatch] end chat=${chatId} ` +

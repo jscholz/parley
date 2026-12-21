@@ -394,7 +394,7 @@ def _compute_unread_uncached(
                            = sr.prompt_head
                   ),
                   thresholds(chat_id, last_read_at) AS (VALUES {values_clause})
-                SELECT sr.root_user_id, m.content
+                SELECT sr.root_user_id, m.content, m.id, m.session_id
                 FROM messages m
                 JOIN session_root sr ON m.session_id = sr.id
                 JOIN thresholds t ON t.chat_id = sr.root_user_id
@@ -409,11 +409,42 @@ def _compute_unread_uncached(
                 rows = conn.execute(
                     batch_sql, [source, *values_params],
                 ).fetchall()
+                # The turn linker runs asynchronously. Until it stamps the
+                # reply id, match the pending turn by its user request in
+                # the same session, never by a verdict like "CONFIRMED".
+                silent = set()
+                pending = {}
+                for link in db.fetchall(
+                    "SELECT chat_id, agent_row_id, created_at, content FROM msg_links "
+                    "WHERE origin = 'live_verification' AND role = 'assistant'"
+                ):
+                    cid = link["chat_id"]
+                    if link["agent_row_id"] is not None:
+                        silent.add((cid, str(link["agent_row_id"])))
+                    elif link["created_at"] > chat_thresholds.get(cid, 0):
+                        user = db.fetchone(
+                            "SELECT content FROM msg_links WHERE chat_id = ? "
+                            "AND role = 'user' AND origin = 'live_ask' AND created_at <= ? "
+                            "ORDER BY created_at DESC LIMIT 1", (cid, link["created_at"]),
+                        )
+                        if user:
+                            pending.setdefault((cid, link["content"]), set()).add(user["content"])
+                for cid, content, mid, sid in rows:
+                    if (cid, content) not in pending:
+                        continue
+                    parent = conn.execute(
+                        "SELECT content FROM messages WHERE session_id = ? AND id < ? "
+                        "AND role = 'user' ORDER BY id DESC LIMIT 1", (sid, mid),
+                    ).fetchone()
+                    if parent and parent[0] in pending[cid, content]:
+                        silent.add((cid, str(mid)))
             # Rows, not COUNT(*): a line the message filters hide (memory
             # recall notices, the user's own patterns — parley_message_filters)
             # is not unread either; it is only ever the rows past the read
             # pointer, so the Python-side pass stays cheap.
-            for cid, content in rows:
+            for cid, content, mid, _ in rows:
+                if (cid, str(mid)) in silent:
+                    continue
                 if _mf.is_hidden(content, "assistant"):
                     continue
                 state_counts[cid] = state_counts.get(cid, 0) + 1
@@ -453,6 +484,7 @@ def _compute_unread_uncached(
                 # A live call's lines (parley_live_rows.py) were heard on
                 # the call itself: never unread.
                 "  AND COALESCE(msg_links.kind, '') != 'live' "
+                "  AND COALESCE(msg_links.origin, '') != 'live_verification' "
                 "  AND (msg_links.tool_calls IS NULL OR msg_links.tool_calls = '' "
                 "       OR msg_links.tool_calls = '[]') "
                 "  AND msg_links.created_at > t.last_read_at ",

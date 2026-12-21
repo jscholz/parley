@@ -1996,7 +1996,7 @@ class ParleyAdapter(BasePlatformAdapter):
             logger.warning("[parley] legacy push subs migration skipped: %s", exc)
 
     def _record_envelope_writethrough(
-        self, env: Dict[str, Any], env_type: Optional[str],
+        self, env: Dict[str, Any], env_type: Optional[str], user_message_id: str = "",
     ) -> None:
         """Parley.db write-through (Phase 1) + targeted cache flushes.
 
@@ -2028,7 +2028,9 @@ class ParleyAdapter(BasePlatformAdapter):
             return
         try:
             from . import parley_state as _sstate  # local import
-            persisted_row_id = _sstate.record_envelope(self._parley_db, env)
+            persisted_row_id = _sstate.record_envelope(
+                self._parley_db, env, user_message_id=user_message_id,
+            )
             from . import parley_unread as _sunread
             if (persisted_row_id is not None
                     and _sunread.envelope_affects_unread(env_type)):
@@ -2118,7 +2120,9 @@ class ParleyAdapter(BasePlatformAdapter):
         # (Phase 2 switches the read path) — rows accumulate alongside
         # the existing state.db path so a write-path bug here can't
         # break reads. See top-of-file design block in parley_db.py.
-        self._record_envelope_writethrough(env, env_type)
+        self._record_envelope_writethrough(
+            env, env_type, getattr(closed_turn_entry, "user_message_id", ""),
+        )
 
         # Transcript v3 Phase 1 (dark launch): schedule the turn
         # linker's turn-end capture off-loop. reply_final closes the

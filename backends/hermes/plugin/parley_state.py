@@ -735,6 +735,7 @@ def upsert_msg_link(db, *, id: str, chat_id: str, role: str, content: str,
                     agent_row_id: Optional[str] = None,
                     status: str = "final",
                     kind: Optional[str] = None,
+                    origin: Optional[str] = None,
                     tool_name: Optional[str] = None,
                     tool_call_id: Optional[str] = None,
                     tool_calls: Optional[str] = None,
@@ -748,11 +749,12 @@ def upsert_msg_link(db, *, id: str, chat_id: str, role: str, content: str,
     db.exec(
         "INSERT INTO msg_links (id, chat_id, role, content, kind, tool_name, "
         "                       tool_call_id, tool_calls, "
-        "                       created_at, updated_at, status, agent_row_id) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "                       created_at, updated_at, status, agent_row_id, origin) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(id) DO UPDATE SET "
         "  content = excluded.content, "
         "  kind = COALESCE(excluded.kind, msg_links.kind), "
+        "  origin = COALESCE(excluded.origin, msg_links.origin), "
         "  tool_name = COALESCE(excluded.tool_name, msg_links.tool_name), "
         "  tool_call_id = COALESCE(excluded.tool_call_id, msg_links.tool_call_id), "
         "  tool_calls = COALESCE(excluded.tool_calls, msg_links.tool_calls), "
@@ -760,7 +762,7 @@ def upsert_msg_link(db, *, id: str, chat_id: str, role: str, content: str,
         "  status = excluded.status, "
         "  agent_row_id = COALESCE(excluded.agent_row_id, msg_links.agent_row_id)",
         (id, chat_id, role, content, kind, tool_name, tool_call_id, tool_calls,
-         created, now, status, agent_row_id),
+         created, now, status, agent_row_id, origin),
     )
 
 
@@ -2790,7 +2792,22 @@ _PERSISTED_ENVELOPE_TYPES = frozenset({
 })
 
 
-def record_envelope(db, env: Dict[str, Any]) -> Optional[str]:
+def is_live_verification(text: str) -> bool:
+    """Match liveAskView in src/transcript/liveCall.ts, including camera turns."""
+    text = re.sub(r"^\s*\[voice\]\s*", "", text).strip()
+    _, sep, request = text.partition("[Request from the live call]")
+    request = "\n".join(
+        line for line in (request if sep else text).split("\n")
+        if not re.fullmatch(r"\[(?:Image attached at: .+|screenshot)\]", line.strip(), re.I)
+    ).strip()
+    marker = re.search(
+        r'The voice model has already answered the person:\s*["“](.+?)["”]\s*\.?\s*'
+        r'(?:Write two lines in the content field\b.*)?$', request, re.I | re.S,
+    )
+    return bool(marker and marker.start() > 0 and marker[1].strip())
+
+
+def record_envelope(db, env: Dict[str, Any], *, user_message_id: str = "") -> Optional[str]:
     """Upsert parley.db row for one outbound envelope.
 
     Returns the row id written (for tests/diagnostics), or None when
@@ -2818,13 +2835,12 @@ def record_envelope(db, env: Dict[str, Any]) -> Optional[str]:
         row_id = env.get("message_id")
         if not isinstance(row_id, str) or not row_id:
             return None
+        origin = env.get("origin")
         upsert_msg_link(
             db, id=row_id, chat_id=chat_id, role="user",
             content=env.get("text") or "", status="final",
+            origin=origin if isinstance(origin, str) and origin else None,
         )
-        origin = env.get("origin")
-        if isinstance(origin, str) and origin:
-            db.exec("UPDATE msg_links SET origin = ? WHERE id = ?", (origin, row_id))
         return row_id
 
     if etype == "reply_delta":
@@ -2852,9 +2868,33 @@ def record_envelope(db, env: Dict[str, Any]) -> Optional[str]:
             )
             if existing and existing["content"]:
                 text = existing["content"]
+        # Prefer the turn buffer's exact request, even if more messages
+        # arrived meanwhile. Without a buffer, pair like the transcript:
+        # skip tools and spoken lines, stop at the first completed reply.
+        if user_message_id:
+            previous = db.fetchone(
+                "SELECT id, role, origin, content FROM msg_links WHERE chat_id = ? AND id = ?",
+                (chat_id, user_message_id),
+            )
+        else:
+            previous = db.fetchone(
+                "SELECT id, role, origin, content FROM msg_links WHERE chat_id = ? "
+                "AND role IN ('user', 'assistant') AND status = 'final' "
+                "AND COALESCE(kind, '') = '' AND COALESCE(tool_calls, '') IN ('', '[]') "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1", (chat_id,),
+            )
+        verification = previous and (
+            (previous["role"] == "user" and previous["origin"] == "live_ask"
+             and is_live_verification(previous["content"] or ""))
+            or (previous["id"] == row_id and previous["origin"] == "live_verification")
+        )
+        if verification:
+            env["should_push"] = False
         upsert_msg_link(
             db, id=row_id, chat_id=chat_id, role="assistant",
             content=text or "", status="final",
+            # Keep kind empty: the transcript treats a kind as a notification.
+            origin="live_verification" if verification else None,
         )
         return row_id
 

@@ -52,6 +52,17 @@ const defaultSender: PushSender = async (target, body, opts) => {
 
 let sender: PushSender = defaultSender;
 
+// Keep in sync with parley_dispatcher._plain_push_body. Leave identifiers
+// and arithmetic alone, and remove link targets before budgeting the preview.
+export function plainPushBody(text: string): string {
+  return text
+    .replace(/^[ \t]*(?:#{1,6}|[-+*]|\d+[.)])[ \t]+/gm, '')
+    .replace(/!?\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, '$1')
+    .replace(/(`+)([^`\n]+)\1/g, '$2')
+    .replace(/(?<!\w)(\*{1,3}|_{1,3})(?!\s)(.+?)(?<!\s)\1(?!\w)/g, '$2')
+    .trim();
+}
+
 /** Cheap configured-vs-not check for the dispatch gate. The real
  *  VAPID-key-validation happens inside defaultSender on first use;
  *  a mocked sender bypasses it entirely. */
@@ -337,7 +348,7 @@ export function envelopeToPayload(env: Record<string, any>, bodyOverride?: strin
   const BODY_CAP = 140;
   const suffixBudget = suffix.length;
   const bodyBudget = Math.max(40, BODY_CAP - suffixBudget);
-  const trimmed = body.trim();
+  const trimmed = plainPushBody(body);
   const bodyClipped = trimmed.length > bodyBudget
     ? trimmed.slice(0, bodyBudget - 1) + '…'
     : trimmed;
