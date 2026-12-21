@@ -2,7 +2,7 @@
  * @fileoverview The camera in a live voice call (docs/LIVE_VOICE.md
  * §Camera). Off by default; the last choice is remembered per device.
  * While on, one JPEG a second goes to the audio bridge, which shows it to
- * the speech model and keeps it in the call's recording.
+ * the speech model and keeps it only for Everything.
  *
  * Transport: the call's existing WebRTC DATA CHANNEL, one frame in JSON
  * pieces (`{type:'live-frame', id, part, parts, data}`; the bridge half is

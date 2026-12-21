@@ -592,3 +592,49 @@ def test_forgetting_the_servers_frames_is_one_hook_in_the_protocol_module():
     # frames_clear (Sage) has one. The session sends whatever this returns.
     assert proto.frames_forget() is None
     assert proto.frames_forget(proto.ServerExtensions(["frames_clear"])) == {"type": "sage.frames.clear"}
+
+
+@pytest.mark.asyncio
+async def test_live_save_modes(monkeypatch):
+    monkeypatch.setattr(live_recording, "TEXT_HEARTBEAT_S", 0.05)
+    caps = FakeCaptures()
+    async with serve(caps.routes) as base:
+        assert live_voice.make_recorder(LiveConfig.from_env({}, save="off"), base, "chat") is None
+        assert not caps.created
+        default = live_voice.make_recorder(LiveConfig.from_env({}), base, "chat")
+        assert default is not None and not default.text_only
+        rec = live_voice.make_recorder(LiveConfig.from_env({}, save="text"), base, "chat")
+        rec.start()
+        rec.feed_user(tone(RATE, 0.1, 300))
+        rec.feed_model(tone(RATE, 0.1, 900))
+        assert not rec.add_frame(JPEG)
+        rec.add_line(role="user", item_id="u", text="Hello")
+        await until(lambda: bool(caps.notes))
+        assert "frames_lost_upload" in caps.notes[0]["counters"]
+        await rec.close()
+    assert caps.created[0]["text_only"]
+    assert [line["text"] for line in caps.lines] == ["Hello"]
+    assert not caps.segments and not caps.frames
+
+
+@pytest.mark.asyncio
+async def test_off_posts_only_final_chat_rows_without_capture(caplog):
+    caplog.set_level("INFO")
+    from aiohttp import web
+
+    rows = []
+
+    async def append(request):
+        rows.extend((await request.json())["rows"])
+        return web.json_response({})
+
+    async with serve(lambda app: app.router.add_post("/api/parley/sessions/chat/live-rows", append)) as base:
+        config = LiveConfig.from_env({}, save="off")
+        recorder = live_voice.make_recorder(config, base, "chat")
+        assert recorder is None
+        session = LiveSession(_Peer(), config, None, AgentTurns(base, "chat"), lambda *_: True, recorder)
+        session._on_transcript("user", {"item_id": "u", "delta": "Half"}, final=False)
+        session._on_transcript("user", {"item_id": "u", "transcript": "Final words"}, final=True)
+        await until(lambda: len(rows) == 1)
+        assert rows[0]["text"] == "Final words" and "capture_id" not in rows[0]
+        assert "Final words" not in caplog.text

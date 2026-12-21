@@ -37,7 +37,7 @@ Environment of the audio bridge, read once at boot:
 | `PARLEY_LIVE_VOICE` | no | Output voice (OpenAI: `marin`, `cedar`, …). |
 | `PARLEY_LIVE_TRANSCRIBE_MODEL` | no | Model that transcribes the user's speech. Default `gpt-transcribe`; `none` asks for no transcription. |
 | `PARLEY_LIVE_AGENT_TIMEOUT_S` | no | How long `ask_agent` waits for the agent. Default 300. |
-| `PARLEY_LIVE_RECORD` | no | `0` turns recording off (tests; a proxy without the capture API). Default on — every live call is recorded (§10). |
+| `PARLEY_LIVE_RECORD` | no | `0` turns recording off (tests; a proxy without the capture API). Default on. The client chooses what to save (§10). |
 
 In the app: the call button's options (the caret to its right, a
 right-click, a long press on touch, or a tap during a call) pick the
@@ -326,8 +326,7 @@ the agent receives:
   They are **ordinary image attachments** on the same
   `POST /api/parley/messages` a picked image from the web client uses
   (`{type:"image", mimeType:"image/jpeg", fileName:"camera-<t_ms>.jpg",
-  content:"data:image/jpeg;base64,…"}`), taken from the call's recorded
-  copies. These are the only frames that ever reach the agent's context. The
+  content:"data:image/jpeg;base64,…"}`), taken from recent frames in memory. These are the only frames that ever reach the agent's context. The
 connection stays open, audio keeps flowing, the user can keep talking
 and the model can keep answering. A server must not close a session
 because a function result is outstanding.
@@ -373,8 +372,8 @@ replies; they are matched by `item_id`.
 
 What Parley does with them: each is forwarded to the client on the
 call's data channel. The final ones (`…transcription.completed`, and
-`…output_audio_transcript.done`) are recorded (§10): into the call's
-`transcript.md`, and into the chat as rows marked as from a live call.
+`…output_audio_transcript.done`) become spoken chat rows. Everything and
+Text only also keep them in the capture's `lines.jsonl` (§10).
 
 ### Transcript rendering of hand-overs
 
@@ -442,8 +441,7 @@ A server may attach only the newest image to its next unit of
 conversation, and may answer with `conversation.item.added` or nothing.
 The bridge sends one frame at a time: a frame that arrives while the
 previous one is still being sent, or while the server is not connected,
-is **dropped** for the model (counted, never queued). Every frame is
-still recorded (§10).
+is **dropped** for the model (counted, never queued). Everything saves camera frames even when the model drops them (§10).
 
 From the browser to the bridge, frames travel on the call's existing
 data channel in JSON pieces — `{type:"live-frame", id, part, parts,
@@ -478,7 +476,25 @@ second, not video.
 
 ## 10. Recording
 
-Every live call is recorded, like a meeting:
+The **Save** choice in the Realtime call menu syncs across devices as
+`liveCallSave`. The client sends that field in the WebRTC signaling offer
+with `mode: "live"`. Changing it during a call affects the next call only.
+
+| Save | Offer value | What Parley keeps |
+| --- | --- | --- |
+| Everything | `full` (default, including older clients that omit the field) | A call card, final lines, stereo audio and camera snapshots |
+| Text only | `text` | A call card and final lines. The player shows the lines without media controls |
+| Nothing | `off` | No recorder, capture, capture lines or call card |
+
+**Spoken chat rows remain in the chat at all three levels** when the
+backend supports live rows. With Nothing, the bridge posts final lines
+directly to the chat's live-rows route. Save controls capture storage.
+It does not disable the microphone, camera input to the model, or
+the context sent with an explicit agent request (§6).
+
+For Everything and Text only, the bridge opens one capture. Text only
+sets `text_only: true` on creation and the proxy includes this flag on the
+capture and card. Audio and frames below apply only to Everything.
 
 - **The capture.** When a call connects, the bridge opens a capture with
   `kind: "live-call"` linked to the chat (docs/CAPTURE_API.md), and
@@ -497,7 +513,8 @@ Every live call is recorded, like a meeting:
   Playback stitches the segments like a meeting's.
 - **Frames**: every camera frame, at `frames/<ms since the start>.jpg`.
 - **Text**: the final transcript lines, both sides, into the capture's
-  `transcript.md` (time + speaker, interrupted replies marked).
+  `lines.jsonl` (time + speaker, interrupted replies marked). No
+  transcript document is written during the call or at stop.
 - **In the chat**: each line as a Parley row marked as from a live call
   (`kind`/`origin` `live`), plus one card for the call (duration, and
   whether video was recorded: "Live call · 1:05 · with video") that opens
@@ -524,8 +541,8 @@ Every live call is recorded, like a meeting:
   labelled as calls from the capture when the agent's store lacks the
   facts. The card in the chat is the way to replay a call.
 
-The call screen shows a **Recording** mark while the capture is open,
-and the first call on a device says once that live calls are recorded.
+The call bar shows **● Recording**, **Text only**, or **Not saved**.
+The one-time audio and camera recording notice appears only for Everything.
 
 Bridge side: `audio-bridge/live_recording.py` (the capture client — the
 only place that has both directions as audio), `live_frames.py`;

@@ -84,6 +84,7 @@ export function noteCaptureArtifact(chatId: string, env: any): void {
     ...(cap.kind === 'live-call' ? {
       capture_kind: 'live-call',
       ...(typeof cap.duration_ms === 'number' ? { duration_ms: cap.duration_ms } : {}),
+      ...(cap.text_only ? { text_only: true } : {}),
       video: (Number(cap.frame_count) || 0) > 0,
     } : {}),
   } as ArtifactRef;

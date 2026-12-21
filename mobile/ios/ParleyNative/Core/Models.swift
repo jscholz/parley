@@ -90,9 +90,11 @@ struct MessageRow: Codable, Identifiable, Hashable {
         var captureKind: String?
         var durationMS: Double?
         var video: Bool?
+        var textOnly: Bool?
 
         enum CodingKeys: String, CodingKey {
             case title, format, path, source, live, video
+            case textOnly = "text_only"
             case docID = "doc_id", captureID = "capture_id", captureKind = "capture_kind", durationMS = "duration_ms"
         }
 
@@ -110,6 +112,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
             captureID = try? c.decode(String.self, forKey: .captureID)
             captureKind = try? c.decode(String.self, forKey: .captureKind)
             durationMS = try? c.decode(Double.self, forKey: .durationMS)
+            textOnly = try? c.decode(Bool.self, forKey: .textOnly)
             video = try? c.decode(Bool.self, forKey: .video)
             live = (try? c.decode(Bool.self, forKey: .live)) ?? false
         }

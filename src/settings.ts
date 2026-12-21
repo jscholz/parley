@@ -349,6 +349,7 @@ const DEFAULTS = {
   // speech-to-speech call (`live` mode) instead of talk/stream. OFF by
   // default: calls stay what they were.
   liveVoice: false,
+  liveCallSave: 'full',
   // Sendword detector toggle for Listen mode. With design A
   // (`streamingEngine` is the canonical body-STT switch as of v0.403),
   // this setting now controls ONLY the sendword detector — body

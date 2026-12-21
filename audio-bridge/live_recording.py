@@ -61,6 +61,7 @@ logger = logging.getLogger(__name__)
 SAMPLE_RATE = 24000
 CHANNELS = 2
 SEGMENT_S = 30.0
+TEXT_HEARTBEAT_S = 120.0
 # A channel this far behind the wall clock is padded with silence.
 PAD_AFTER_S = 1.0
 # …up to this close to "now".
@@ -212,6 +213,7 @@ class LiveRecorder:
         wall: Callable[[], float] = time.time,
         encode: Callable[[bytes], Tuple[bytes, str]] = encode_segment,
         title: Optional[str] = None,
+        text_only: bool = False,
     ) -> None:
         self.proxy_url = (proxy_url or "http://127.0.0.1:3001").rstrip("/")
         self.chat_id = chat_id or None
@@ -219,6 +221,7 @@ class LiveRecorder:
         self.wall = wall
         self.encode = encode
         self.title = title
+        self.text_only = text_only
         self.capture_id: Optional[str] = None
         self.started_wall_ms = int(wall() * 1000)
         self.audio = StereoAligner(clock)
@@ -303,7 +306,15 @@ class LiveRecorder:
                     if self._drained:
                         break
                     self._wake.clear()
-                    await self._wake.wait()
+                    # A silent text call has no segment uploads to keep
+                    # the proxy's ten-minute stale-capture sweep at bay.
+                    if self.text_only and self.capture_id:
+                        try:
+                            await asyncio.wait_for(self._wake.wait(), timeout=TEXT_HEARTBEAT_S)
+                        except asyncio.TimeoutError:
+                            self.note(self._counters())
+                    else:
+                        await self._wake.wait()
                     continue
                 if self.capture_id is None:
                     continue           # no capture: nothing can be kept
@@ -353,6 +364,7 @@ class LiveRecorder:
         title = self.title or f"Live call {datetime.fromtimestamp(self.started_wall_ms / 1000).strftime('%Y-%m-%d %H:%M')}"
         body = {
             "kind": "live-call", "title": title, "diarize": False, "auto_ingest": False,
+            **({"text_only": True} if self.text_only else {}),
             **({"linked_chat": self.chat_id} if self.chat_id else {}),
         }
         for attempt in range(3):
@@ -389,8 +401,9 @@ class LiveRecorder:
             self._ready.set()
             self._closed.set()
             return
-        self.audio.flush_pending()
-        self._seal(final=True)
+        if not self.text_only:
+            self.audio.flush_pending()
+            self._seal(final=True)
         if self._seal_tasks:
             await asyncio.gather(*list(self._seal_tasks), return_exceptions=True)
         self.note({"ended": {"t_ms": self.t_ms(), "reason": reason}})
@@ -402,20 +415,20 @@ class LiveRecorder:
     # ── hot-path inputs (synchronous) ─────────────────────────────────
 
     def feed_user(self, pcm: bytes) -> None:
-        if self._closing or self._task is None:
+        if self.text_only or self._closing or self._task is None:
             return
         self.audio.feed(0, pcm)
         self._maybe_seal()
 
     def feed_model(self, pcm: bytes) -> None:
-        if self._closing or self._task is None:
+        if self.text_only or self._closing or self._task is None:
             return
         self.audio.feed(1, pcm)
         self._maybe_seal()
 
     def add_frame(self, jpeg: bytes, t_ms: Optional[int] = None) -> bool:
         """Keep one camera frame. False when it had to be dropped."""
-        if self._closing or not jpeg:
+        if self.text_only or self._closing or not jpeg:
             return False
         if self._task is None:
             self.before_start += 1

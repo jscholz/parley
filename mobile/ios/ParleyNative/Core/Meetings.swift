@@ -10,12 +10,14 @@ struct Capture: Decodable, Identifiable, Hashable {
     var startedAt: Double?
     var endedAt: Double?
     var durationMs: Double?
+    var textOnly: Bool?
     var segmentCount: Int?
     /// The meeting's card in its chat.
     var artifactID: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, status, kind
+        case textOnly = "text_only"
         case artifactID = "artifact_id"
         case linkedChat = "linked_chat", startedAt = "started_at", endedAt = "ended_at", durationMs = "duration_ms", segmentCount = "segment_count"
     }
@@ -29,6 +31,7 @@ struct Capture: Decodable, Identifiable, Hashable {
         status = (try? c.decode(String.self, forKey: .status)) ?? ""
         startedAt = try? c.decode(Double.self, forKey: .startedAt)
         endedAt = try? c.decode(Double.self, forKey: .endedAt)
+        textOnly = try? c.decode(Bool.self, forKey: .textOnly)
         durationMs = try? c.decode(Double.self, forKey: .durationMs)
         segmentCount = try? c.decode(Int.self, forKey: .segmentCount)
         artifactID = try? c.decode(String.self, forKey: .artifactID)

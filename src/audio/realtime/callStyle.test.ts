@@ -7,6 +7,7 @@
  */
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { liveCallOptions } from './callStyle.ts';
 import {
   availableStyles, legacyStyle, pickStyle, effectiveStyle, callModeFor, isVideoCall, rememberStyle, storedStyle,
   resolveStyle, resolveCall, callButtonLabel, CALL_STYLES, STYLE_TEXT, migrateLegacyPick, migrateStoredStyle, menuRows,
@@ -163,4 +164,9 @@ test('a live call ended by the server says why, plainly', () => {
   assert.match(liveEndMessage('ended', 'max_seconds'), /time limit/);
   assert.equal(liveEndMessage('failed', 'the live voice server is busy with other calls'), 'Live voice unavailable: the live voice server is busy with other calls');
   assert.equal(liveEndMessage('failed'), 'Live voice unavailable: server not reachable');
+});
+
+test('live offer carries the save choice with the legacy full default', () => {
+  for (const liveCallSave of ['text', 'off', 'full']) assert.deepEqual(liveCallOptions(liveCallSave), { liveCallSave });
+  assert.deepEqual(liveCallOptions(undefined), { liveCallSave: 'full' });
 });

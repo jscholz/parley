@@ -9,13 +9,9 @@
  *     posted as lines — nothing is sent to speech-to-text, nothing is
  *     diarized, the chat is not re-titled and no ingest turn is sent;
  *   - lines are kept in lines.jsonl (idempotent on the Realtime item id),
- *     rendered into transcript.md, and appended to the linked chat as
- *     Parley-owned rows (liveRows.ts);
- *   - the call is NOT a document (owner, box round 1: only meetings are
- *     user-facing records). transcript.md stays in the capture folder (and
- *     in backups), but nothing is pushed to the Docs shelf: no doc_show,
- *     no tab, no search hit. The chat keeps the lines and ONE call card,
- *     which opens the call player (src/audio/realtime/callPlayer.ts: audio,
+ *     and appended to the linked chat as Parley-owned rows (liveRows.ts).
+ *     No transcript document is written. The chat keeps one call card,
+ *     which opens the call player (src/transcript/callPlayer.ts: audio,
  *     frames, these lines from GET …/captures/{id}/lines).
  *
  * capture.ts routes a live call's lifecycle hooks here by its kind
@@ -27,11 +23,9 @@ import * as path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import {
-  type CaptureManifest, CaptureError, captureDirPath, captureDurationMs, captureKind, displayTitle,
+  type CaptureManifest, CaptureError, captureDirPath, captureKind,
   finalizeCapture, getCapture, listCaptures, sendError, sendJson, setLiveCallHooks, setLiveLineCount,
-  transcriptFilePath,
 } from './capture.ts';
-import { fmtLocalStamp, fmtOffset } from './captureTranscribe.ts';
 import { appendLiveRows, readJsonBody, type LiveRowInput } from './liveRows.ts';
 
 export interface LiveLine {
@@ -47,8 +41,6 @@ export interface LiveLine {
 
 interface Cfg {
   appendRowsFn?: (chatId: string, rows: LiveRowInput[]) => Promise<unknown>;
-  /** Speaker label for the model's lines in transcript.md. */
-  voiceLabel?: string;
 }
 let cfg: Cfg = {};
 
@@ -95,50 +87,7 @@ function ordered(lines: LiveLine[]): LiveLine[] {
   return lines.map((l, i) => ({ l, i })).sort((a, b) => a.l.t_ms - b.l.t_ms || a.i - b.i).map((x) => x.l);
 }
 
-/** transcript.md of a live call. Pure: manifest + lines → markdown. The
- *  `**[+m:ss]**` token is the one the reader seeks the audio from. */
-export function renderLiveTranscript(m: CaptureManifest, lines: LiveLine[], voiceLabel = 'Voice'): string {
-  const live = m.status === 'recording' || m.status === 'transcribing' || m.status === 'pending';
-  const frames = m.frames?.count ?? 0;
-  const out: string[] = [`# ${displayTitle(m)}`, ''];
-  if (live) {
-    out.push('_Live call — in progress; lines appear as they are said._');
-  } else {
-    const parts = [`Recorded ${fmtLocalStamp(m.started_at)}`, fmtOffset(captureDurationMs(m))];
-    parts.push(frames ? `camera on (${frames} frame${frames === 1 ? '' : 's'})` : 'audio only');
-    out.push(`_Live call · ${parts.join(' · ')}_`);
-  }
-  out.push('');
-  const reconnects = [...(m.live?.reconnects ?? [])].sort((a, b) => a.t_ms - b.t_ms);
-  let ri = 0;
-  for (const l of ordered(lines)) {
-    while (ri < reconnects.length && reconnects[ri].t_ms <= l.t_ms) {
-      out.push(`_[+${fmtOffset(reconnects[ri].t_ms)}] the voice service reconnected — the model started a fresh conversation_`, '');
-      ri += 1;
-    }
-    const who = l.role === 'user' ? 'You' : voiceLabel;
-    out.push(`**[+${fmtOffset(l.t_ms)}]** **${who}:** ${l.text}${l.interrupted ? ' _(cut off)_' : ''}`, '');
-  }
-  if (!lines.length) out.push(live ? '_Nothing said yet._' : '_Nothing was said._', '');
-  if (!live && m.live?.ended?.reason && m.live.ended.reason !== 'hung up') {
-    out.push(`_Ended: ${m.live.ended.reason}_`, '');
-  }
-  return out.join('\n');
-}
-
-let tmpCounter = 0;
-async function writeTranscript(m: CaptureManifest): Promise<string> {
-  const body = renderLiveTranscript(m, await readLines(m.id), cfg.voiceLabel);
-  const file = transcriptFilePath(m.id);
-  const tmp = `${file}.tmp-${process.pid}-${tmpCounter++}`;
-  await fs.writeFile(tmp, body);
-  await fs.rename(tmp, file);
-  return body;
-}
-
-/** Keep the call's lines: dedupe on item_id, append, re-render
- *  transcript.md, append the new ones to the chat as live rows. Returns
- *  how many were new. */
+/** Dedupe by item_id, persist lines and mirror new ones to chat. */
 export function appendLines(id: string, raw: unknown): Promise<{ added: number; total: number }> {
   return serial(id, async () => {
     const m = await getCapture(id);   // 404 on unknown ids
@@ -166,7 +115,6 @@ export function appendLines(id: string, raw: unknown): Promise<{ added: number; 
     if (fresh.length) {
       await fs.appendFile(linesPath(id), fresh.map((l) => JSON.stringify(l)).join('\n') + '\n');
       await setLiveLineCount(id, have.length + fresh.length).catch(() => { /* bookkeeping */ });
-      await writeTranscript(await getCapture(id));
       if (m.linked_chat) {
         const rows: LiveRowInput[] = fresh.map((l) => ({
           item_id: l.item_id, role: l.role, text: l.text, at: l.at, capture_id: id,
@@ -184,9 +132,7 @@ export function appendLines(id: string, raw: unknown): Promise<{ added: number; 
 
 async function finish(id: string): Promise<void> {
   try {
-    await serial(id, async () => { await writeTranscript(await getCapture(id)); });
-    await finalizeCapture(id);
-    await serial(id, async () => { await writeTranscript(await getCapture(id)); });
+    await serial(id, () => finalizeCapture(id));
   } catch (e) {
     console.warn(`[capture-live] ${id}: finish failed: ${String(e)}`);
     await finalizeCapture(id).catch(() => { /* already terminal */ });
@@ -198,16 +144,6 @@ async function finish(id: string): Promise<void> {
 export function initLiveCallCaptures(config?: Cfg): void {
   cfg = config ?? {};
   setLiveCallHooks({
-    onActivated(m) {
-      void serial(m.id, async () => { await writeTranscript(m); })
-        .catch((e) => console.warn(`[capture-live] ${m.id}: initial transcript failed: ${String(e)}`));
-    },
-    onPatched(m) {
-      void serial(m.id, async () => { await writeTranscript(await getCapture(m.id)); })
-        .catch(() => { /* no transcript yet */ });
-    },
-    // Claim the stop (the capture parks in 'transcribing' for the moment
-    // it takes to write the final transcript), then finish.
     onStopRequested() { return true; },
     onStopCommitted(m) { void finish(m.id); },
   });

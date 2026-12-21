@@ -625,3 +625,28 @@ final class CallHistoryTests: XCTestCase {
         XCTAssertNil(try decode(FrameTimeline.self, #"{"frames":null}"#).sliderIndex(1))
     }
 }
+
+final class LiveCallSaveTests: XCTestCase {
+    func testSyncedChoiceAndOffer() throws {
+        XCTAssertEqual(LiveCallSave(prefs: [:]), .full)
+        for value in LiveCallSave.allCases {
+            let save = LiveCallSave(prefs: ["liveCallSave": value.rawValue])
+            let offer = try XCTUnwrap(CallTransport.duplex.offer(sdp: "s", chatID: "chat", serverVoice: false,
+                                                                  voice: "", keyterms: [], save: save))
+            XCTAssertEqual(offer["liveCallSave"] as? String, value.rawValue)
+        }
+        XCTAssertEqual(LiveCallState(save: .off).recordingLabel, "Not saved")
+        XCTAssertEqual(LiveCallState(save: .text).recordingLabel, "Text only")
+    }
+
+    func testTextOnlyCardAndPlayer() throws {
+        let card = try JSONDecoder().decode(MessageRow.Artifact.self, from: Data(
+            #"{"capture_kind":"live-call","text_only":true,"duration_ms":65000,"video":false}"#.utf8))
+        XCTAssertEqual(card.callSubtitle, "Live call · 1:05 · text only")
+        let recording = try CallRecording(
+            metadata: Data(#"{"capture":{"id":"cap","status":"complete","text_only":true}}"#.utf8),
+            lines: Data(#"{"lines":[{"role":"user","text":"Hello","t_ms":1000}]}"#.utf8), agent: "Agent")
+        XCTAssertTrue(recording.textOnly)
+        XCTAssertEqual(recording.lines.first?.text, "Hello")
+    }
+}

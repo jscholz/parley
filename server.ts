@@ -1080,7 +1080,7 @@ parley.init({
 // Live voice calls are captures too (kind 'live-call'): their own small
 // pipeline, always wired — it needs no speech-to-text provider (the call's
 // text comes from the call). See proxy/parley/captureLive.ts.
-parley.initLiveCallCaptures({ voiceLabel: 'Voice' });
+parley.initLiveCallCaptures();
 void parley.recoverLiveCalls().catch(() => { /* no captures yet */ });
 let captureTranscriptionWired = false;
 function wireCaptureTranscription(why: string): void {

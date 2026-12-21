@@ -18,7 +18,7 @@ import {
   type CaptureManifest,
 } from '../capture.ts';
 import {
-  initLiveCallCaptures, appendLines, readLines, renderLiveTranscript, __resetLiveCallsForTests,
+  initLiveCallCaptures, appendLines, readLines, __resetLiveCallsForTests,
 } from '../captureLive.ts';
 import { appendLiveRows, cleanRows, __setLiveRowsCallerForTests } from '../liveRows.ts';
 
@@ -132,7 +132,7 @@ test('frames: stored as frames/<t_ms>.jpg, counted, listed, idempotent, JPEG onl
   await assert.rejects(putFrame(call.id, 4000, JPEG), /frozen/);
 });
 
-test('lines: idempotent on item id, time-ordered transcript.md with speakers, chat rows for the new ones only', async () => {
+test('lines: idempotent on item id, no transcript document, chat rows for the new ones only', async () => {
   const call = await liveCall('parley:chat-7');
   const at0 = call.started_at;
   assert.deepEqual(await appendLines(call.id, [
@@ -149,14 +149,7 @@ test('lines: idempotent on item id, time-ordered transcript.md with speakers, ch
     { item_id: 'y', role: 'user', text: '   ', t_ms: 1 },
   ]), { added: 1, total: 3 });
   assert.equal((await readLines(call.id)).length, 3);
-  const md = await fs.readFile(path.join(dir, call.id, 'transcript.md'), 'utf8');
-  const body = md.split('\n').filter((l) => l.startsWith('**[+'));
-  assert.deepEqual(body, [
-    '**[+0:00]** **You:** Um.',
-    '**[+0:01]** **You:** Hello there',
-    '**[+0:02]** **Voice:** Hi, how can I help? _(cut off)_',
-  ]);
-  assert.match(md, /_Live call — in progress/);
+  await assert.rejects(fs.access(path.join(dir, call.id, 'transcript.md')), { code: 'ENOENT' });
   // Chat rows: first post's two, then only the new one.
   assert.equal(rowCalls.length, 2);
   assert.equal(rowCalls[0].chat, 'parley:chat-7');
@@ -188,10 +181,10 @@ test('a call without a chat keeps its transcript and makes no chat rows', async 
   const call = await liveCall(null);
   await appendLines(call.id, [{ item_id: 'i1', role: 'user', text: 'Note to self', t_ms: 10 }]);
   assert.equal(rowCalls.length, 0);
-  assert.match(await fs.readFile(path.join(dir, call.id, 'transcript.md'), 'utf8'), /Note to self/);
+  assert.equal((await readLines(call.id))[0].text, 'Note to self');
 });
 
-test('stop: final transcript says how long, video or not, and how it ended; card state names the call', async () => {
+test('stop: no transcript document; card state names the call', async () => {
   const call = await liveCall();
   await putFrame(call.id, 500, JPEG);
   await recordLiveNote(call.id, { reconnect: { t_ms: 4000, connection: 2 } });
@@ -204,7 +197,6 @@ test('stop: final transcript says how long, video or not, and how it ended; card
   await recordLiveNote(call.id, { ended: { t_ms: 9999, reason: 'second end is ignored' } });
   await stopCapture(call.id);
   await until(async () => (await getCapture(call.id)).status === 'complete');
-  await until(async () => /_Live call · Recorded/.test(await fs.readFile(path.join(dir, call.id, 'transcript.md'), 'utf8').catch(() => '')));
   assert.ok(!pushed.some((e) => e.type === 'doc_show'), 'the finished call is not pushed as a document either');
   const m = await getCapture(call.id);
   assert.deepEqual(m.live, {
@@ -213,15 +205,13 @@ test('stop: final transcript says how long, video or not, and how it ended; card
     ended: { t_ms: 6000, reason: 'the live voice server is not reachable' },
     lines: 2,
   });
-  const md = await fs.readFile(path.join(dir, call.id, 'transcript.md'), 'utf8');
-  assert.match(md, /_Live call · Recorded .* · camera on \(1 frame\)_/);
-  assert.match(md, /Before[\s\S]*the voice service reconnected[\s\S]*After the reconnect/);
-  assert.match(md, /_Ended: the live voice server is not reachable_/);
+  await assert.rejects(fs.access(path.join(dir, call.id, 'transcript.md')), { code: 'ENOENT' });
   const card = captureArtifactState(m, 'completed')!;
   assert.equal(card.present, true);
   assert.equal(card.live, false);
   assert.equal(card.capture_kind, 'live-call');
   assert.equal(card.video, true);
+  assert.equal(card.path, undefined);
   assert.equal(typeof card.duration_ms, 'number');
   // A meeting's card carries none of it.
   const meeting = await activateCapture((await createCapture({ linkedChat: 'parley:m' })).id);
@@ -240,7 +230,7 @@ test('audio purge (storage policy) removes the frames with the audio; the transc
   await purgeCaptureAudio(call.id);
   assert.deepEqual(await listFrames(call.id), []);
   await assert.rejects(fs.access(path.join(dir, call.id, 'frames')));
-  assert.match(await fs.readFile(path.join(dir, call.id, 'transcript.md'), 'utf8'), /Keep me/);
+  assert.equal((await readLines(call.id))[0].text, 'Keep me');
 });
 
 test('a call whose bridge died is healed through the live pipeline, with no stall push', async () => {
@@ -263,13 +253,10 @@ test('a call whose bridge died is healed through the live pipeline, with no stal
   assert.deepEqual(meetingHookCalls, []);
 });
 
-test('discarded call refuses lines; renderLiveTranscript is pure', async () => {
+test('discarded call refuses lines', async () => {
   const call = await liveCall();
   await discardCapture(call.id);
   await assert.rejects(appendLines(call.id, [{ item_id: 'u', role: 'user', text: 'x', t_ms: 0 }]), /discarded/);
-  const md = renderLiveTranscript({ ...call, status: 'complete', ended_at: call.started_at + 65_000 } as CaptureManifest, []);
-  assert.match(md, /1:05 · audio only/);
-  assert.match(md, /_Nothing was said._/);
 });
 
 // ── liveRows.ts: the proxy's side of the agent's append route ─────────
@@ -590,4 +577,19 @@ test('box #4: a call card reads "live call" with its length and video; the store
   assert.equal(typeof (legacy.artifact as any).duration_ms, 'number');
   assert.equal((withFacts.artifact as any).duration_ms, 65000, 'the store\'s own facts win');
   assert.equal((meet.artifact as any).capture_kind, undefined, 'a meeting card is never relabelled');
+});
+
+test('text-only calls keep lines and card metadata but refuse media', async () => {
+  const c = await createCapture({ kind: 'live-call', linkedChat: 'parley:c', text_only: true });
+  await activateCapture(c.id);
+  await assert.rejects(putSegment(c.id, 0, Buffer.from('aud'), { t0Ms: 0, mime: 'audio/mp4' }), /Text-only/);
+  await assert.rejects(putFrame(c.id, 0, Buffer.from('jpg')), /Text-only/);
+  await appendLines(c.id, [{ item_id: 'a', role: 'user', text: 'Hello' }]);
+  await stopCapture(c.id);
+  await until(async () => (await getCapture(c.id)).status === 'complete');
+  assert.equal(captureArtifactState(await getCapture(c.id), 'completed')?.text_only, true);
+  assert.equal((await listCaptures())[0].text_only, true);
+  assert.equal((await readLines(c.id))[0].text, 'Hello');
+  assert.equal(rowCalls.length, 1);
+  assert.deepEqual(meetingHookCalls, []);
 });

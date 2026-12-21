@@ -73,7 +73,8 @@ struct CallPlayer: View {
         call.live.captureID == recording.id || (details?.live ?? recording.card.live)
     }
 
-    private var canPlay: Bool { !live && !call.isActive }
+    private var textOnly: Bool { details?.textOnly == true || recording.card.textOnly == true }
+    private var canPlay: Bool { loaded && !textOnly && !live && !call.isActive }
     private var position: Double { canPlay ? MeetingAudio.shared.position : previewTime }
 
     private func seek(_ time: Double) {
@@ -90,11 +91,11 @@ struct CallPlayer: View {
                             MeetingAudio.shared.load(capture: recording.id, title: recording.card.title, api: api,
                                                      durationHint: details?.duration ?? recording.card.durationMS.map { $0 / 1000 }, isCall: true)
                         }
-                } else {
+                } else if loaded && !textOnly {
                     Text(live ? "Recording · playback available after the call" : "Playback available after the call")
                         .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                 }
-                if let frames, !frames.times.isEmpty {
+                if !textOnly, let frames, !frames.times.isEmpty {
                     CallFramesView(capture: recording.id, api: api, frames: frames, position: position, seek: seek)
                 }
                 ScrollView {
@@ -112,6 +113,7 @@ struct CallPlayer: View {
                                     .font(Theme.Fonts.small)
                                 }
                                 .buttonStyle(.plain)
+                                .disabled(textOnly)
                             }
                         } else if loaded {
                             Text(live ? "Nothing said yet." : details == nil ? "Call lines unavailable." : "Nothing was said.")
@@ -133,12 +135,10 @@ struct CallPlayer: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .task(id: recording.id) {
                 repeat {
-                    async let lines = api.callRecording(recording.id, agent: agentLabel)
-                    async let timeline = api.callFrames(recording.id)
-                    let (next, photos) = await (lines, timeline)
+                    let next = await api.callRecording(recording.id, agent: agentLabel)
                     guard !Task.isCancelled else { return }
                     if let next { details = next }
-                    if let photos { frames = photos }
+                    if !textOnly { frames = await api.callFrames(recording.id) }
                     loaded = true
                     if !live { return }
                     try? await Task.sleep(for: .seconds(4))

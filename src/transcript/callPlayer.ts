@@ -28,16 +28,16 @@ import { callCardSubtitle, liveLineLabel } from './liveCall.ts';
 export interface CallLine { item_id: string; role: 'user' | 'assistant'; text: string; t_ms: number; interrupted?: boolean }
 
 /** What the sheet shows for a capture, from its summary. Pure; unit-tested. */
-export function callPlayerView(cap: { status?: string; duration_ms?: number; frame_count?: number; title?: string } | null, fallbackTitle: string): {
+export function callPlayerView(cap: { status?: string; duration_ms?: number; frame_count?: number; text_only?: boolean; title?: string } | null, fallbackTitle: string): {
   title: string; subtitle: string; playable: boolean; video: boolean;
 } {
   const live = cap?.status === 'recording' || cap?.status === 'transcribing' || cap?.status === 'pending';
-  const video = (cap?.frame_count ?? 0) > 0;
+  const video = !cap?.text_only && (cap?.frame_count ?? 0) > 0;
   return {
     title: cap?.title || fallbackTitle || 'Live call',
-    subtitle: callCardSubtitle({ live, durationMs: cap?.duration_ms, video }),
+    subtitle: callCardSubtitle({ live, text_only: cap?.text_only, durationMs: cap?.duration_ms, video }),
     // The stitched audio exists once the call has ended.
-    playable: !!cap && !live && cap.status !== 'discarded',
+    playable: !!cap && !cap.text_only && !live && cap.status !== 'discarded',
     video,
   };
 }

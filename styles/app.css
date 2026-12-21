@@ -4728,7 +4728,7 @@
      into the textarea. Same visual style as .mic-mode-menu otherwise. */
   /* The one options menu (spec C3) sits on the right with the call
      button, so it opens anchored right. */
-  .call-mode-menu { right: 0; left: auto; }
+  .call-mode-menu { right: 0; left: auto; max-height: 65dvh; overflow-y: auto; }
   /* Its opener: a small muted chevron beside the call button — muted, not
      accent, so the call circle stays the one coloured control. */
   .composer .composer-chevron {

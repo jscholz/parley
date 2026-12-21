@@ -520,7 +520,7 @@ export function setInflight(chatId: string, envelopes: ParleyEnvelope[]): void {
 // pages, from the envelopes alone:
 //   - a card a durable page already holds is patched in that row;
 //   - a NEW card at the end of the conversation rides `inflight` as a
-//     slim `doc_show` envelope, so it takes its place in arrival order
+//     slim `doc_show` or call `capture_changed` envelope, so it takes its place in arrival order
 //     (after the user message and tool call that showed it, before the
 //     reply) — inflight rows have no real timestamps to sort a durable
 //     row among. It is dropped the moment a durable page carries the row
@@ -532,8 +532,10 @@ export function setInflight(chatId: string, envelopes: ParleyEnvelope[]): void {
 
 type ArtifactShowEnvelope = Extract<ParleyEnvelope, { type: 'doc_show' }>;
 
-function isArtifactShow(e: ParleyEnvelope): e is ArtifactShowEnvelope {
-  return e.type === 'doc_show' && typeof e.artifact_id === 'string' && !!e.artifact_id;
+type CallCardEnvelope = Extract<ParleyEnvelope, { type: 'capture_changed' }> & { card: ConversationItem };
+
+function isArtifactShow(e: ParleyEnvelope): e is ArtifactShowEnvelope | CallCardEnvelope {
+  return (e.type === 'doc_show' || (e.type === 'capture_changed' && !!e.card)) && typeof e.artifact_id === 'string' && !!e.artifact_id;
 }
 
 type LiveRowsEnvelope = Extract<ParleyEnvelope, { type: 'live_rows' }>;
@@ -578,8 +580,14 @@ function artifactRowOf(card: LiveArtifactCard): ConversationItem {
   };
 }
 
-function artifactEnvelopeOf(chatId: string, card: LiveArtifactCard): ArtifactShowEnvelope {
+function artifactEnvelopeOf(chatId: string, card: LiveArtifactCard): ArtifactShowEnvelope | CallCardEnvelope {
   const a = card.artifact;
+  if (a.capture_kind === 'live-call') {
+    return {
+      type: 'capture_changed', kind: 'artifact', chat_id: chatId,
+      artifact_id: card.artifactId, card: artifactRowOf(card),
+    };
+  }
   return {
     type: 'doc_show', chat_id: chatId, title: a.title, content: '', format: a.format,
     doc_id: a.doc_id, displayed_at: card.timestampMs,
@@ -588,12 +596,6 @@ function artifactEnvelopeOf(chatId: string, card: LiveArtifactCard): ArtifactSho
     ...(a.source ? { source: a.source } : {}),
     ...(a.capture_id ? { capture_id: a.capture_id } : {}),
     ...(typeof a.live === 'boolean' ? { live: a.live } : {}),
-    // A live call's card facts ride as the doc_show fields that carry them.
-    ...(a.capture_kind === 'live-call' ? {
-      capture_kind: 'live-call',
-      ...(typeof a.duration_ms === 'number' ? { duration_ms: a.duration_ms } : {}),
-      ...(typeof a.video === 'boolean' ? { frame_count: a.video ? 1 : 0 } : {}),
-    } : {}),
   };
 }
 
@@ -614,21 +616,16 @@ export function upsertArtifactCard(
   }
   const ii = s.inflight.findIndex((e) => isArtifactShow(e) && e.artifact_id === card.artifactId);
   if (ii >= 0) {
-    const prev = s.inflight[ii] as ArtifactShowEnvelope;
+    const prev = s.inflight[ii] as ArtifactShowEnvelope | CallCardEnvelope;
     const merged: LiveArtifactCard = {
       ...card,
-      timestampMs: prev.displayed_at ?? card.timestampMs,
-      artifact: {
+      timestampMs: prev.type === 'capture_changed' ? normTs(prev.card) : prev.displayed_at ?? card.timestampMs,
+      artifact: prev.type === 'capture_changed' ? { ...prev.card.artifact, ...card.artifact } : {
         doc_id: prev.doc_id || '', title: prev.title, format: prev.format || 'text',
         ...(prev.path ? { path: prev.path } : {}),
         ...(prev.source ? { source: prev.source } : {}),
         ...(prev.capture_id ? { capture_id: prev.capture_id } : {}),
         ...(typeof prev.live === 'boolean' ? { live: prev.live } : {}),
-        ...(prev.capture_kind === 'live-call' ? {
-          capture_kind: 'live-call' as const,
-          ...(typeof prev.duration_ms === 'number' ? { duration_ms: prev.duration_ms } : {}),
-          ...(typeof prev.frame_count === 'number' ? { video: prev.frame_count > 0 } : {}),
-        } : {}),
         ...card.artifact,
       },
     };

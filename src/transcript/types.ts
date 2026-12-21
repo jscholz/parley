@@ -213,6 +213,7 @@ export interface ArtifactRef {
   capture_kind?: 'live-call';
   duration_ms?: number;
   video?: boolean;
+  text_only?: boolean;
 }
 
 /**
@@ -396,6 +397,7 @@ export interface ArtifactCardSpec {
   captureKind?: 'live-call';
   durationMs?: number;
   video?: boolean;
+  text_only?: boolean;
 }
 
 /** One line said during a live voice call — the user's or the speech

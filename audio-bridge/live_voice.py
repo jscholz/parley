@@ -57,7 +57,7 @@ And reads, besides the ones every call mode reads:
     {type:'live-camera-off'}                     the camera was turned off: forget its frames
     {type:'live-keepalive'}                      "Keep going" on the idle warning
 
-Recording. Every live call is a capture (live_recording.py): both sides'
+Recording. By default a live call is a capture (live_recording.py): both sides'
 audio, the transcript lines, and the camera frames go into the call's
 capture folder through the proxy; the transcript lines also become
 Parley-owned rows of the chat (proxy → the agent's live-rows route).
@@ -173,13 +173,13 @@ class LiveConfig:
     voice: Optional[str] = None
     transcribe_model: Optional[str] = DEFAULT_TRANSCRIBE_MODEL
     agent_timeout_s: float = DEFAULT_TIMEOUT_S
-    # Every live call is recorded (owner's decision, 2026-12-20).
     # PARLEY_LIVE_RECORD=0 exists for tests and for a deployment that
     # has no proxy capture API; the call UI says when a call is recorded.
     record: bool = True
+    save: str = "full"
 
     @classmethod
-    def from_env(cls, environ: Optional[Mapping[str, str]] = None) -> "LiveConfig":
+    def from_env(cls, environ: Optional[Mapping[str, str]] = None, *, save=None) -> "LiveConfig":
         env = os.environ if environ is None else environ
 
         def get(name: str) -> Optional[str]:
@@ -198,6 +198,7 @@ class LiveConfig:
             voice=get("PARLEY_LIVE_VOICE"),
             transcribe_model=None if transcribe.lower() == "none" else transcribe,
             agent_timeout_s=timeout,
+            save=save if save in ("text", "off") else "full",
             record=(get("PARLEY_LIVE_RECORD") or "1").lower() not in ("0", "false", "no", "off"),
         )
 
@@ -488,7 +489,7 @@ class LiveSession:
         if frame is None:
             return
         t_ms = self._clock_ms()
-        if self.recorder is not None:
+        if self.recorder is not None and self.config.save == "full":
             # Every frame is kept. What a request to the agent carries
             # comes from these recorded copies: a frame the recorder had
             # to drop is not offered either.
@@ -939,10 +940,20 @@ class LiveSession:
                     role=role, item_id=self._line_id(item_id), text=text, t_ms=self._item_t.get(item_id),
                     interrupted=bool(payload.get("interrupted")),
                 )
-            logger.info(
-                "[live] peer %s %s said: %s%s", self.peer.peer_id, role,
-                text[:120], "..." if len(text) > 120 else "",
-            )
+            elif self.config.save == "off" and self.agent is not None:
+                # No capture to mirror these lines to chat. Keep final rows
+                # independent of peer teardown, just like recorder.close().
+                task = asyncio.create_task(self.agent.append_spoken({
+                    "item_id": f"{self.peer.peer_id}:{payload['item_id']}",
+                    "role": role, "text": text, "at": int(time.time() * 1000),
+                    "interrupted": bool(payload.get("interrupted")),
+                }))
+                _CLOSING.add(task)
+                task.add_done_callback(_CLOSING.discard)
+
+            if self.config.save == "full":
+                logger.info("[live] peer %s %s said: %s%s", self.peer.peer_id, role,
+                            text[:120], "..." if len(text) > 120 else "")
 
     def _line_id(self, item_id: str) -> str:
         """A line's id within the CALL: the server's item id, prefixed with
@@ -1146,6 +1157,14 @@ async def _pump_mic(track, session: LiveSession, peer) -> None:
         logger.debug("[live] peer %s mic pump exit: %s", peer.peer_id, e)
 
 
+def make_recorder(config: LiveConfig, proxy_url: Optional[str], chat_id: Optional[str]):
+    if not config.record or config.save == "off":
+        return None
+    from live_recording import LiveRecorder
+
+    return LiveRecorder(proxy_url or "http://127.0.0.1:3001", chat_id, text_only=config.save == "text")
+
+
 def attach(peer, config: LiveConfig, *, proxy_url: Optional[str]) -> None:
     """Wire a ``live`` peer: outbound track, mic forwarder, session,
     and the agent watcher. Call before the offer is answered so the SDP
@@ -1165,11 +1184,8 @@ def attach(peer, config: LiveConfig, *, proxy_url: Optional[str]) -> None:
             agent.run(), name=f"live-agent-stream-{peer.peer_id[:8]}",
         )
 
-    recorder = None
-    if config.record:
-        from live_recording import LiveRecorder
-
-        recorder = LiveRecorder(proxy_url or "http://127.0.0.1:3001", str(chat_id) if chat_id else None)
+    recorder = make_recorder(config, proxy_url, chat_id)
+    if recorder is not None and config.save == "full":
         # What the user actually hears: the frames the outbound track puts
         # on the wire (an interrupted reply is cut here too).
         track.on_frame = recorder.feed_model

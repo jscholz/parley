@@ -33,6 +33,12 @@
 import * as speechCaps from '../../speechCapabilities.ts';
 import type { SpeechEffective } from '../../speechCapabilities.ts';
 
+export type LiveCallSave = 'full' | 'text' | 'off';
+
+export function liveCallOptions(value: unknown): { liveCallSave: LiveCallSave } {
+  return { liveCallSave: value === 'text' || value === 'off' ? value : 'full' };
+}
+
 export type CallStyle = 'turn-based' | 'realtime';
 export const CALL_STYLES: readonly CallStyle[] = ['turn-based', 'realtime'];
 

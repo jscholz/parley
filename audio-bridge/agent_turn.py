@@ -91,6 +91,19 @@ class AgentTurns:
 
     # ── the standing subscription ─────────────────────────────────────
 
+    async def append_spoken(self, row: Dict[str, Any]) -> None:
+        """Best-effort chat row for a live call without a capture."""
+        from urllib.parse import quote
+        import aiohttp
+
+        url = f"{self.proxy_url}/api/parley/sessions/{quote(self.chat_id, safe='')}/live-rows"
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as http:
+                async with http.post(url, json={"rows": [row]}) as response:
+                    response.raise_for_status()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            logger.warning("[live] chat row failed: %s", exc)
+
     async def run(self) -> None:
         """Stay subscribed until cancelled; reconnect with backoff."""
         import aiohttp  # type: ignore

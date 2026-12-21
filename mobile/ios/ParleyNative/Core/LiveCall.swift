@@ -1,5 +1,27 @@
 import Foundation
 
+enum LiveCallSave: String, CaseIterable, Sendable {
+    case full, text, off
+
+    init(prefs: [String: Any]) {
+        self = Self(rawValue: prefs["liveCallSave"] as? String ?? "") ?? .full
+    }
+
+    var label: String {
+        switch self {
+        case .full: "Everything"
+        case .text: "Text only"
+        case .off: "Nothing"
+        }
+    }
+}
+
+extension ParleyAPI {
+    func liveCallSave() async throws -> LiveCallSave {
+        LiveCallSave(prefs: try await prefs())
+    }
+}
+
 enum CallStyle: String, CaseIterable {
     case turnBased = "turn-based", realtime
 
@@ -47,10 +69,11 @@ enum CallTransport {
         }
     }
 
-    func offer(sdp: String, chatID: String, serverVoice: Bool, voice: String, keyterms: [String]) -> [String: Any]? {
+    func offer(sdp: String, chatID: String, serverVoice: Bool, voice: String, keyterms: [String], save: LiveCallSave = .full) -> [String: Any]? {
         guard let mode = mode(serverVoice: serverVoice) else { return nil }
         var body: [String: Any] = ["type": "offer", "mode": mode, "sdp": sdp, "chat_id": chatID,
                                    "conv_name": NSNull(), "keyterms": keyterms]
+        if mode == "live" { body["liveCallSave"] = save.rawValue }
         if mode == "talk", !voice.isEmpty { body["voice"] = voice }
         return body
     }
@@ -202,8 +225,14 @@ struct LiveCallState {
         if recording == .pending, let recordingDeadline, now >= recordingDeadline { recording = .unknown }
     }
 
+    let save: LiveCallSave
+
+    init(save: LiveCallSave = .full) { self.save = save }
+
     var recordingLabel: String {
-        switch recording {
+        if save == .off { return "Not saved" }
+        if save == .text && (recording == .pending || recording == .on) { return "Text only" }
+        return switch recording {
         case .pending: "Starting recording…"
         case .unknown: "Recording status unknown"
         case .on: "Recording"
@@ -268,7 +297,7 @@ struct LiveCallState {
             recordingDetail = detail
         case "link-quality": poorLink = state == "degraded"
         case "live-camera" where state == "dropped":
-            showNote("The voice skipped some snapshots. They are still recorded.", now: now)
+            showNote("The voice skipped some snapshots.", now: now)
         default: break
         }
         return nil

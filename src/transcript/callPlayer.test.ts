@@ -15,3 +15,9 @@ test('call player: a running call has no audio yet; an unknown one nothing to pl
   assert.equal(callPlayerView(null, 't').playable, false);
   assert.equal(callPlayerView({ status: 'discarded', duration_ms: 1 }, 't').playable, false);
 });
+
+test('text-only call subtitle and player have no media', () => {
+  assert.deepEqual(callPlayerView({ status: 'complete', duration_ms: 65000, text_only: true }, 'Call'), {
+    title: 'Call', subtitle: 'Live call · 1:05 · text only', playable: false, video: false,
+  });
+});

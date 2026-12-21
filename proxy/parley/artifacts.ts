@@ -71,6 +71,7 @@ export interface CaptureArtifactInput {
   capture_kind?: 'live-call';
   duration_ms?: number;
   video?: boolean;
+  text_only?: boolean;
 }
 
 type Caller = (path: string, body: unknown) => Promise<{ status: number; body: any } | null>;

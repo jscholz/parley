@@ -137,7 +137,7 @@ async def handle_offer(request: "web.Request") -> "web.Response":
         # before any chat exists) the call still works; ask_agent then
         # answers that there is no chat to ask in.
         import live_voice
-        live_config = live_voice.LiveConfig.from_env()
+        live_config = live_voice.LiveConfig.from_env(save=payload.get("liveCallSave"))
         if not live_config.configured:
             return _err(
                 "live voice is not configured on this server (set PARLEY_LIVE_URL)",

@@ -531,6 +531,15 @@ export function project(state: ChatState): BubbleSpec[] {
         }
         break;
       }
+      case 'capture_changed': {
+        // A call card queued by the store, without a document showing.
+        const key = env.artifact_id;
+        if (!key || !env.card || artifactByKey.has(key)) break;
+        const spec = artifactSpecFromItem(env.card as ConversationItem, key, inflightTs++);
+        artifactByKey.set(key, spec);
+        specs.push(spec);
+        break;
+      }
       case 'doc_show': {
         // A live showing whose card the durable page does not hold yet
         // (store.applyArtifactShow keeps at most one per card id, and
@@ -931,6 +940,7 @@ function artifactSpecFromItem(item: ConversationItem, key: string, ts: number): 
     live: a?.live === true,
     ...(a?.capture_kind === 'live-call' ? { captureKind: 'live-call' as const } : {}),
     ...(typeof a?.duration_ms === 'number' ? { durationMs: a.duration_ms } : {}),
+    ...(a?.text_only ? { text_only: true } : {}),
     ...(typeof a?.video === 'boolean' ? { video: a.video } : {}),
   };
 }

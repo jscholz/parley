@@ -98,7 +98,8 @@ export const FRONTEND_SETTINGS = {
   realtime:               { category: 'composer',        default: true },
   // Live voice: a speech-to-speech call when the audio bridge has a live
   // provider configured (docs/LIVE_VOICE.md). See src/settings.ts
-  // DEFAULTS.liveVoice and src/audio/realtime/liveVoice.ts.
+  // DEFAULTS.liveVoice and src/audio/realtime/callStyle.ts.
+  liveCallSave:           { category: 'composer',        default: 'full' },
   liveVoice:              { category: 'composer',        default: false },
   // Dictation mode: true = live streaming dictation into the composer;
   // false = batch the whole utterance through /transcribe on stop and
@@ -147,6 +148,9 @@ export function readAllFrontend(cfg: any): Record<string, FrontendSettingValue> 
  *  setting type (inferred from the default). Throws on type
  *  mismatch — propagates to a 400 to the PWA. */
 export function coerceValue(key: FrontendSettingKey, raw: unknown): FrontendSettingValue {
+  if (key === 'liveCallSave' && raw !== 'full' && raw !== 'text' && raw !== 'off') {
+    throw new Error('Expected full, text or off for liveCallSave');
+  }
   const meta = FRONTEND_SETTINGS[key];
   const def = meta.default;
   if (typeof def === 'boolean') {

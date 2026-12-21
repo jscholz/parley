@@ -90,7 +90,48 @@ final class CallSession {
     private weak var reading: ReplyPlayer?
     private var audioConfigured = false
 
+    private(set) var save = LiveCallSave.full
+    private var prefsAPI: ParleyAPI?
+    private var saveWrite: Task<Void, Never>?
+    private var saveRevision = 0
+    private var saveNeedsRetry = false
+
+    func chooseSave(_ value: LiveCallSave) {
+        guard let prefsAPI else { return }
+        save = value
+        saveNeedsRetry = false
+        saveRevision += 1
+        let revision = saveRevision
+        let previous = saveWrite
+        // VERIFY-COMPILE: check actor isolation for the chained preference writes in Xcode.
+        saveWrite = Task { @MainActor in
+            await previous?.value
+            do {
+                try await prefsAPI.setPref("liveCallSave", value.rawValue)
+                if revision == saveRevision { saveWrite = nil }
+            } catch {
+                if revision == saveRevision {
+                    saveWrite = nil
+                    saveNeedsRetry = true
+                    self.error = "Couldn’t sync the call save setting."
+                }
+            }
+        }
+    }
+
+    private func refreshSave(api: ParleyAPI) async {
+        prefsAPI = api
+        let revision = saveRevision
+        if saveNeedsRetry {
+            chooseSave(save)
+            return
+        }
+        guard saveWrite == nil, let choice = try? await api.liveCallSave(), revision == saveRevision else { return }
+        save = choice
+    }
+
     func refreshStyles(api: ParleyAPI) async {
+        await refreshSave(api: api)
         if let speech = await api.callCapabilities() {
             capabilities = speech
             checked = Date()
@@ -143,9 +184,11 @@ final class CallSession {
         chatID = chat
         attempt = 0
         if Date().timeIntervalSince(checked) > 60 { await refreshStyles(api: api) }
+        else if transport == .duplex { await refreshSave(api: api) }
         guard generation == run else { return }
         guard !styles.isEmpty else { return fail("No call styles are configured on this server.") }
         transport = selectedTransport
+        live = LiveCallState(save: save)
         useServerVoice = serverVoice
         self.voice = capabilities?.voice(defaultVoice: voice, choices: voices) ?? voice
         self.keyterms = capabilities == nil || capabilities?.stt?.capabilities.contains("keyterms") == true ? keyterms : []
@@ -343,7 +386,7 @@ final class CallSession {
             try await peer.setLocalDescription(offer)
             guard run == generation else { return }
             guard let body = transport.offer(sdp: offer.sdp, chatID: chatID, serverVoice: useServerVoice,
-                                         voice: voice, keyterms: keyterms) else { return }
+                                         voice: voice, keyterms: keyterms, save: live.save) else { return }
             let (answer, status) = await api.rtc("offer", body)
             guard run == generation else {
                 if let id = answer["peer_id"] as? String { await api.rtc("close", ["peer_id": id]) }
@@ -474,8 +517,8 @@ final class CallSession {
             return
         }
         let key = "parley.liveRecordingNoticeSeen"
-        showNotice = !UserDefaults.standard.bool(forKey: key)
-        UserDefaults.standard.set(true, forKey: key)
+        showNotice = live.save == .full && !UserDefaults.standard.bool(forKey: key)
+        if showNotice { UserDefaults.standard.set(true, forKey: key) }
         camera.report = { [weak self] message in self?.live.showNote(message) }
         camera.send = { [weak self] pieces in
             guard let channel = self?.channel, channel.readyState == .open else { return false }
@@ -745,8 +788,10 @@ struct CallBar: View {
                 }
                 if call.transport == .duplex {
                     HStack(spacing: 4) {
-                        Circle().fill(call.live.recording == .on ? Theme.Colors.danger : Theme.Colors.textSecondary)
-                            .frame(width: 7, height: 7)
+                        if call.live.save == .full {
+                            Circle().fill(call.live.recording == .on ? Theme.Colors.danger : Theme.Colors.textSecondary)
+                                .frame(width: 7, height: 7)
+                        }
                         Text(call.live.recordingLabel).font(Theme.Fonts.caption)
                     }.accessibilityElement(children: .combine)
                 } else {
@@ -883,6 +928,12 @@ struct CallButton: View {
             if call.selection == .realtime {
                 option("Camera", icon: "video", detail: "One snapshot a second, not video",
                        checked: call.camera.wanted) { call.camera.wanted.toggle() }
+                Text("Save · Next call").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                ForEach(LiveCallSave.allCases, id: \.self) { value in
+                    option(value.label, icon: value == .full ? "video" : value == .text ? "doc.text" : "xmark",
+                           checked: call.save == value, highlight: true) { call.chooseSave(value) }
+                }
             }
             if advanced {
                 if call.styles.count > 1 || call.selection == .realtime { Divider().padding(.vertical, 4) }

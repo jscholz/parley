@@ -15,7 +15,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { FRONTEND_SETTINGS } from '../frontend-config.ts';
+import { FRONTEND_SETTINGS, coerceValue, readAllFrontend } from '../frontend-config.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = fs.readFileSync(path.resolve(here, '../../../src/settings.ts'), 'utf8');
@@ -50,4 +50,12 @@ test('a fresh server speaks replies and opens live calls', () => {
   assert.equal(FRONTEND_SETTINGS.tts.default, true);
   assert.equal(FRONTEND_SETTINGS.realtime.default, true);
   assert.equal(FRONTEND_SETTINGS.ttsEngine.default, 'server');
+});
+
+test('liveCallSave syncs in composer settings and defaults to full', () => {
+  assert.equal(clientDefaults().liveCallSave, 'full');
+  assert.equal(readAllFrontend({}).liveCallSave, 'full');
+  assert.equal(FRONTEND_SETTINGS.liveCallSave.category, 'composer');
+  for (const save of ['full', 'text', 'off']) assert.equal(coerceValue('liveCallSave', save), save);
+  assert.throws(() => coerceValue('liveCallSave', 'audio'));
 });

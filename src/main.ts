@@ -5374,6 +5374,14 @@ async function boot() {
       b.setAttribute('aria-checked', st === style ? 'true' : 'false');
       b.classList.toggle('on', st === style);
     });
+    const saves = callModeMenu?.querySelector<HTMLElement>('[data-call-save-group]');
+    if (saves) {
+      saves.hidden = !rows.camera;
+      const { liveCallSave } = callStyle.liveCallOptions(s.liveCallSave);
+      saves.querySelectorAll<HTMLButtonElement>('[data-call-save]').forEach((button) => {
+        button.setAttribute('aria-checked', String(button.dataset.callSave === liveCallSave));
+      });
+    }
     const cam = callModeMenu?.querySelector<HTMLButtonElement>('[data-call-camera]');
     if (cam) {
       cam.hidden = !rows.camera;
@@ -5745,6 +5753,13 @@ async function boot() {
   callModeMenu?.querySelector<HTMLButtonElement>('[data-call-camera]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     flipCallCamera();
+  });
+  callModeMenu?.querySelectorAll<HTMLButtonElement>('[data-call-save]').forEach((button) => {
+    button.addEventListener('click', (e) => {
+      e.stopPropagation();
+      settings.set('liveCallSave', button.dataset.callSave);
+      applyMicModeUi();
+    });
   });
   // The camera turned on/off from inside a call (panel, self-view).
   window.addEventListener('parley:call-camera-changed', () => applyMicModeUi());

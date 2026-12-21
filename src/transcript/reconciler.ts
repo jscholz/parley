@@ -220,7 +220,7 @@ const ARTIFACT_CHEVRON = '<svg class="artifact-card-chevron" viewBox="0 0 24 24"
 
 /** What the card is and the line under its title. An unknown future
  *  `format` is a generic document. Exported for the unit test. */
-export function artifactCardLabel(spec: Pick<ArtifactCardSpec, 'source' | 'captureId' | 'format' | 'live' | 'captureKind' | 'durationMs' | 'video'>): { icon: 'meeting' | 'call' | 'html' | 'doc'; subtitle: string } {
+export function artifactCardLabel(spec: Pick<ArtifactCardSpec, 'source' | 'captureId' | 'format' | 'live' | 'captureKind' | 'durationMs' | 'video' | 'text_only'>): { icon: 'meeting' | 'call' | 'html' | 'doc'; subtitle: string } {
   if (spec.captureKind === 'live-call') return { icon: 'call', subtitle: callCardSubtitle(spec) };
   if (spec.source === 'capture' || spec.captureId) {
     return { icon: 'meeting', subtitle: spec.live ? 'Meeting · recording…' : 'Meeting transcript' };

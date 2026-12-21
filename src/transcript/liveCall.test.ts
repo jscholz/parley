@@ -115,6 +115,21 @@ describe('a live call card', () => {
     assert.equal(spec.live, false);
   });
 
+  it('a text call updates in place without synthesizing a document showing', () => {
+    const chat = 'parley:call-text';
+    const capture = { id: 'cap_1_abcdef', title: 'Call', started_at: T0, kind: 'live-call', text_only: true };
+    for (const status of ['recording', 'complete']) {
+      noteCaptureArtifact(chat, {
+        artifact_id: 'art_0000000000ac', artifact_cause: status === 'recording' ? 'created' : 'updated',
+        capture: { ...capture, status, duration_ms: 65000 },
+      });
+    }
+    const st = store.getState(chat);
+    assert.ok(!st.inflight.some((e) => e.type === 'doc_show'));
+    const cards = project(st).filter((b) => b.kind === 'artifact') as ArtifactCardSpec[];
+    assert.deepEqual(cards.map(callCardSubtitle), ['Live call · 1:05 · text only']);
+  });
+
   it('a card row from history carries them too; a meeting card does not', () => {
     const mk = (id: string, artifact: Record<string, unknown>): ConversationItem => ({
       id: T0, role: 'notification', kind: 'artifact', parley_id: id, content: 'x', timestamp: T0,

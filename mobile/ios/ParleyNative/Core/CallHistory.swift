@@ -47,7 +47,7 @@ extension MessageRow.Artifact {
     var isCall: Bool { captureKind == "live-call" }
 
     var callSubtitle: String {
-        if live { return "Live call · recording…" }
+        if live { return textOnly == true ? "Live call · text only" : "Live call · recording…" }
         var parts = ["Live call"]
         if let durationMS, durationMS > 0, let seconds = Int(exactly: (durationMS / 1000).rounded()) {
             let minutes = seconds / 60
@@ -55,7 +55,8 @@ extension MessageRow.Artifact {
                 ? String(format: "%d:%02d:%02d", minutes / 60, minutes % 60, seconds % 60)
                 : String(format: "%d:%02d", minutes, seconds % 60))
         }
-        if let video { parts.append(video ? "with video" : "audio only") }
+        if textOnly == true { parts.append("text only") }
+        else if let video { parts.append(video ? "with video" : "audio only") }
         return parts.joined(separator: " · ")
     }
 }
@@ -109,6 +110,7 @@ extension TranscriptMerge {
         card.live = ["pending", "recording", "transcribing"].contains(capture["status"]?.string ?? "")
         card.captureKind = "live-call"
         card.durationMS = capture["duration_ms"]?.number
+        card.textOnly = capture["text_only"]?.bool ?? card.textOnly
         card.video = (capture["frame_count"]?.number ?? 0) > 0
         if let index {
             rows[index].artifact = card
@@ -213,6 +215,7 @@ struct CallRecording {
     }
     let lines: [Line]
     let live: Bool
+    let textOnly: Bool
     let duration: Double?
 
     init(metadata: Data, lines: Data, agent: String) throws {
@@ -229,6 +232,7 @@ struct CallRecording {
         let decoder = JSONDecoder()
         let capture = try decoder.decode(Metadata.self, from: metadata).capture
         live = capture.isLive || capture.status == "transcribing"
+        textOnly = capture.textOnly == true
         duration = capture.durationMs.map { $0 / 1000 }
         self.lines = try decoder.decode(Response.self, from: lines).lines.map { line in
             Line(seconds: line.t_ms / 1000, speaker: line.role == .user ? "You" : agent,

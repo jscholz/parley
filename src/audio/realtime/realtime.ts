@@ -42,6 +42,7 @@ import { apiUrl } from '../../apiBase.ts';
 import { logAudioState } from '../shared/headphones.ts';
 import { playFeedback, haptic } from '../shared/feedback.ts';
 import * as audioPlatform from '../shared/platform.ts';
+import { liveCallOptions, type LiveCallSave } from './callStyle.ts';
 import * as settings from '../../settings.ts';
 import type {
   STTProvider,
@@ -297,7 +298,10 @@ let RECONNECT_MAX_ATTEMPTS = 8;       // bound retries within the window
 let reconnecting = false;
 let reconnectAttempts = 0;
 let reconnectStartedAt = 0;
-let lastOpenArgs: { mode: CallMode; opts: { sessionId?: string | null; chatId?: string | null } } | null = null;
+let callSave: LiveCallSave = 'full';
+export function activeCallSave(): LiveCallSave { return callSave; }
+
+let lastOpenArgs: { mode: CallMode; opts: { sessionId?: string | null; chatId?: string | null; liveCallSave?: LiveCallSave } } | null = null;
 let reconnectGiveUpTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectRetryTimer: ReturnType<typeof setTimeout> | null = null;
 // Settled-tracking for the in-flight mic acquire (parallelized with
@@ -858,7 +862,7 @@ function warmAecReferencePathIOS(): void {
 
 export async function open(
   mode: CallMode,
-  opts?: { sessionId?: string | null; chatId?: string | null },
+  opts?: { sessionId?: string | null; chatId?: string | null; liveCallSave?: LiveCallSave },
 ): Promise<void> {
   if (active) {
     log('[webrtc] open() called but session already active; closing first');
@@ -867,7 +871,8 @@ export async function open(
 
   // Remember the call args so a reconnect can re-open the same chat with
   // the same mode (reused by attemptReopen).
-  lastOpenArgs = { mode, opts: { sessionId: opts?.sessionId ?? null, chatId: opts?.chatId ?? null } };
+  if (mode === 'live') callSave = liveCallOptions(opts?.liveCallSave ?? settings.get().liveCallSave).liveCallSave;
+  lastOpenArgs = { mode, opts: { liveCallSave: callSave, sessionId: opts?.sessionId ?? null, chatId: opts?.chatId ?? null } };
 
   // Phase timing — emitted on every state transition so a "5s+ to
   // connect" complaint is debuggable from the chat log alone. Phases:
@@ -1341,6 +1346,7 @@ export async function open(
     sdp: pc.localDescription?.sdp ?? '',
     type: pc.localDescription?.type ?? 'offer',
     mode,
+    ...(mode === 'live' ? liveCallOptions(callSave) : {}),
     conv_name: opts?.sessionId || null,
     keyterms,
   };

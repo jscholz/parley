@@ -107,8 +107,9 @@ export default async function run({ page, log, mock }) {
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ slots: [{ id: 'live', label: 'Live voice', current: { provider: 'realtime', configured: true }, options: [] }] }),
   }));
+  mock.setSetup({ needs_setup: false, speech: { connected: { stt: 'deepgram', tts: 'deepgram_aura', live: true } } });
   await installFakePeer(page);
-  await resetServerSettings(page, { realtime: true, tts: true, liveVoice: true });
+  await resetServerSettings(page, { realtime: true, tts: true, liveVoice: true, liveCallSave: 'full' });
   await waitForReady(page);
   await page.evaluate(() => { try { localStorage.removeItem('parley.liveCamera'); localStorage.removeItem('parley.liveRecordingNoticeSeen'); } catch {} });
 
@@ -182,6 +183,8 @@ export default async function run({ page, log, mock }) {
   assert(fetches.length === before, `R2: the line must come from the envelope, not a refetch: ${fetches.slice(before)}`);
   log('R2 a live_rows line lands in place without a refetch');
 
+  assert(await page.locator('.call-player, #doc-drawer-body .doc-drawer-header').count() === 0,
+    'R3: a call opened a viewer without a tap');
   // ── R3 the card opens transcript + frames ───────────────────────────
   await page.click('#transcript .artifact-row[data-key="art_00000000000000c1"] .artifact-card');
   await pollUntil(page, () => document.querySelectorAll('.call-player .call-player-line').length === 2, null, { timeout: 8000, label: 'R3: the call player did not open with its lines' });
@@ -209,6 +212,18 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, () => !document.querySelector('.call-player-overlay'), null, { timeout: 3000, label: 'R3: the player did not close' });
   log('R3 the call card opens the call player (lines, audio, frame scrubber), no document');
 
+  await page.evaluate(() => {
+    document.getElementById('btn-call-mode').click();
+    document.querySelector('[data-call-style="realtime"]').click();
+  });
+  await pollUntil(page, () => !!document.querySelector('[data-call-save-group]:not([hidden])'),
+    null, { timeout: 5000, label: 'R4: missing Save choices' });
+  const saves = await page.evaluate(() => [...document.querySelectorAll('[data-call-save]')].map((b) =>
+    [b.querySelector('.mic-toggle-label').textContent, b.getAttribute('aria-checked')]));
+  assert(JSON.stringify(saves) === JSON.stringify([['Everything', 'true'], ['Text only', 'false'], ['Nothing', 'false']]),
+    'R4: Save choices and default');
+  await page.evaluate(() => document.getElementById('btn-call-mode').click());
+
   // ── R4/R5 a live call ───────────────────────────────────────────────
   await openConnectedCall(page, 'live');
   const panel = () => page.evaluate(() => {
@@ -230,7 +245,11 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, () => document.querySelector('#live-call-panel .live-rec-text')?.textContent === 'Recording', null, { timeout: 4000, label: 'R4: Recording mark' });
   log('R4 the panel says Recording once the bridge opened the capture; the notice shows the first time');
 
-  await page.evaluate(() => { (window).__TEST_DC_SENDS__.length = 0; });
+  await page.evaluate(() => {
+    document.querySelector('[data-call-save="text"]').click();
+    window.__TEST_DC_SENDS__.length = 0;
+  });
+  assert((await panel()).rec === 'Recording', 'R4: Save must not switch the running call');
   await page.click('#live-call-panel .live-cam-btn');
   await pollUntil(page, () => document.querySelector('#live-call-panel .live-cam-btn')?.getAttribute('aria-pressed') === 'true', null, { timeout: 8000, label: 'R5: camera did not turn on (fake device)' });
   await pollUntil(page, () => {
@@ -263,6 +282,7 @@ export default async function run({ page, log, mock }) {
   await openConnectedCall(page, 'live');
   await pollUntil(page, () => document.querySelector('#live-call-panel .live-cam-btn')?.getAttribute('aria-pressed') === 'true', null, { timeout: 8000, label: 'R5: the remembered camera did not come back on the next call' });
   p = await panel();
+  assert(p.rec === 'Text only', 'R5: next call uses Text only');
   assert(!p.notice, `R5: the notice must not repeat: ${JSON.stringify(p)}`);
   await hangUp(page);
   await pollUntil(page, () => document.getElementById('live-call-panel')?.hidden === true, null, { timeout: 5000, label: 'R5: panel after the second hang-up' });

@@ -1199,6 +1199,24 @@
                 <span class="mic-toggle-text"><span class="mic-toggle-label">Camera</span><span class="mic-toggle-sub">One snapshot a second, not video</span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
               </button>
+              <div data-call-save-group role="group" aria-label="Save" hidden>
+                <div class="call-menu-heading">Save · Next call</div>
+                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-save="full" aria-checked="false">
+                  <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="videoCall" data-glyph-size="18"></span></span>
+                  <span class="mic-toggle-text"><span class="mic-toggle-label">Everything</span></span>
+                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
+                </button>
+                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-save="text" aria-checked="false">
+                  <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="document" data-glyph-size="18"></span></span>
+                  <span class="mic-toggle-text"><span class="mic-toggle-label">Text only</span></span>
+                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
+                </button>
+                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-save="off" aria-checked="false">
+                  <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="close" data-glyph-size="18"></span></span>
+                  <span class="mic-toggle-text"><span class="mic-toggle-label">Nothing</span></span>
+                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
+                </button>
+              </div>
               <div class="call-menu-sep" role="separator" data-call-adv-sep hidden></div>
               <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="dictateRealtime" data-call-adv="live" aria-checked="false" hidden>
                 <span class="mic-toggle-text"><span class="mic-toggle-label">Live transcription</span><span class="mic-toggle-sub" data-sub-for="dictateRealtime"></span></span>

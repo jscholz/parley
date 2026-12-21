@@ -33,6 +33,7 @@ function shapeArtifact(it: any): Record<string, unknown> | null {
     // m:ss · with video", never "Meeting transcript".
     ...(a.capture_kind === 'live-call' ? { capture_kind: 'live-call' } : {}),
     ...(typeof a.duration_ms === 'number' && a.duration_ms >= 0 ? { duration_ms: a.duration_ms } : {}),
+    ...(a.text_only === true ? { text_only: true } : {}),
     ...(typeof a.video === 'boolean' ? { video: a.video } : {}),
   };
 }
@@ -42,11 +43,11 @@ function shapeArtifact(it: any): Record<string, unknown> | null {
  *  at read time. Never touches a meeting's card. */
 export async function labelLiveCallCards(
   rows: Record<string, unknown>[],
-  facts: () => Promise<Map<string, { duration_ms: number; video: boolean }>>,
+  facts: () => Promise<Map<string, { duration_ms: number; video: boolean; text_only?: boolean }>>,
 ): Promise<void> {
   const cards = rows.filter((r) => {
     const a = r.artifact as Record<string, unknown> | undefined;
-    return a && typeof a.capture_id === 'string' && a.capture_kind !== 'live-call';
+    return a && typeof a.capture_id === 'string';
   });
   if (!cards.length) return;
   const known = await facts().catch(() => new Map());
@@ -55,12 +56,13 @@ export async function labelLiveCallCards(
     const f = known.get(a.capture_id as string);
     if (!f) continue;
     a.capture_kind = 'live-call';
+    if (f.text_only) a.text_only = true;
     if (typeof a.duration_ms !== 'number') a.duration_ms = f.duration_ms;
     if (typeof a.video !== 'boolean') a.video = f.video;
   }
 }
 
-async function captureFacts(): Promise<Map<string, { duration_ms: number; video: boolean }>> {
+async function captureFacts(): Promise<Map<string, { duration_ms: number; video: boolean; text_only?: boolean }>> {
   const { liveCallFacts } = await import('./capture.ts');   // lazy: capture.ts pulls in the stream
   return liveCallFacts();
 }

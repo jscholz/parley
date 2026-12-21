@@ -86,7 +86,10 @@ function paint(): void {
   panel.hidden = !shown;
   panel.dataset.recording = recording;
   const text = panel.querySelector('.live-rec-text') as HTMLElement;
-  const label = recordingLabel(recording, recordingDetail);
+  const save = conn.activeCallSave();
+  const label = save === 'off' ? 'Not saved'
+    : save === 'text' && recording !== 'off' ? 'Text only' : recordingLabel(recording, recordingDetail);
+  panel.querySelector<HTMLElement>('.live-rec-dot')!.hidden = save !== 'full';
   if (text.textContent !== label) text.textContent = label;
   const btn = panel.querySelector('.live-cam-btn') as HTMLButtonElement;
   const on = camera.isOn();
@@ -196,7 +199,7 @@ export function show(): void {
   // NOT a reset of the recording mark: the bridge's `live-recording` can
   // arrive before the peer reports connected (live #4); hide() resets it.
   const notice = panel.querySelector('.live-call-notice') as HTMLElement;
-  if (noticeDue()) {
+  if (conn.activeCallSave() === 'full' && noticeDue()) {
     notice.textContent = RECORDING_NOTICE;
     notice.hidden = false;
     markNoticeSeen();
@@ -236,7 +239,7 @@ export function onEnvelope(ev: any): void {
   } else if (ev.type === 'live-idle-cleared') {
     setIdleWarning(null);
   } else if (ev.type === 'live-camera' && ev.state === 'dropped') {
-    showNote('The voice is not keeping up with the camera; some pictures were skipped (all are still recorded).');
+    showNote('The voice is not keeping up with the camera; some pictures were skipped.');
   }
 }
 

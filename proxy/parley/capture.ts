@@ -52,6 +52,7 @@ export interface CaptureManifest {
    *  ingest turn) never runs for it: the call's own transcript lines
    *  arrive through POST …/lines. */
   kind?: CaptureKind;
+  text_only?: boolean;
   /** Live calls: camera frames kept in frames/<t_ms>.jpg (one per
    *  second while the camera was on). Counters only — the directory is
    *  the list (GET …/frames). */
@@ -401,6 +402,7 @@ export interface CaptureSummary {
   kind: CaptureKind;
   /** Live calls: camera frames kept (0 = audio only). */
   frame_count?: number;
+  text_only?: boolean;
   title: string;
   linked_chat: string | null;
   diarize: boolean;
@@ -440,6 +442,7 @@ function summarize(m: CaptureManifest): CaptureSummary {
   return {
     id: m.id,
     kind: captureKind(m),
+    ...(m.text_only ? { text_only: true } : {}),
     ...(m.frames?.count ? { frame_count: m.frames.count } : {}),
     title: m.title,
     linked_chat: m.linked_chat,
@@ -789,6 +792,7 @@ async function sweepLocked(opts?: { supersedePending?: boolean }): Promise<void>
 export interface CreateCaptureOpts {
   /** Default 'meeting'. */
   kind?: CaptureKind;
+  text_only?: boolean;
   title?: string;
   linkedChat?: string | null;
   diarize?: boolean;
@@ -849,7 +853,7 @@ async function createCaptureLocked(opts: CreateCaptureOpts): Promise<CaptureMani
   const id = opts.id || `cap_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   const manifest: CaptureManifest = {
     id,
-    ...(kind === 'live-call' ? { kind } : {}),
+    ...(kind === 'live-call' ? { kind, ...(opts.text_only ? { text_only: true } : {}) } : {}),
     title: opts.title?.trim() || `${kind === 'live-call' ? 'Live call' : 'Meeting'} ${new Date().toISOString().slice(0, 10)}`,
     linked_chat: opts.linkedChat ?? null,
     ...(opts.mintedSession ? { minted_session: true } : {}),
@@ -944,6 +948,7 @@ async function putSegmentLocked(
   actor?: CaptureActor,
 ): Promise<{ manifest: CaptureManifest; duplicate: boolean }> {
   const m = await readManifest(id);
+  if (m.text_only) throw new CaptureError(409, 'Text-only calls cannot store media');
   // Segments are accepted while recording AND after stop (the client
   // uploader is resumable by design — an outage during the meeting
   // means the tail segments arrive after /stop). Only terminal states
@@ -1084,6 +1089,7 @@ export function parseFrameTime(raw: string | null): number {
 
 async function putFrameLocked(id: string, tMs: number, body: Buffer): Promise<{ t_ms: number; duplicate: boolean }> {
   const m = await readManifest(id);
+  if (m.text_only) throw new CaptureError(409, 'Text-only calls cannot store media');
   assertLiveCall(m, 'frames');
   if (m.status !== 'recording' && m.status !== 'transcribing' && m.status !== 'pending') {
     throw new CaptureError(409, `capture ${id} is ${m.status}; frames are frozen`);
@@ -1820,7 +1826,8 @@ export function captureArtifactState(
     && !(m.status === 'failed' && m.segments.length === 0);
   if (!present) return { capture_id: m.id, chat_id: m.linked_chat, present: false };
   const live = m.status === 'recording' || m.status === 'transcribing';
-  const file = transcriptFilePath(m.id);
+  // The artifact store needs a stable card identity. Calls have no document path.
+  const file = captureKind(m) === 'live-call' ? null : transcriptFilePath(m.id);
   return {
     capture_id: m.id,
     chat_id: m.linked_chat,
@@ -1828,13 +1835,14 @@ export function captureArtifactState(
     create: kind === 'activated' || !!opts?.linkChanged || !!opts?.force || live,
     title: displayTitle(m),
     live,
-    doc_id: docIdFor(file, displayTitle(m)),
-    path: file,
+    doc_id: docIdFor(file ?? `call:${m.id}`, displayTitle(m)),
+    ...(file ? { path: file } : {}),
     format: 'markdown',
     started_at: m.started_at,
     ...(captureKind(m) === 'live-call' ? {
       capture_kind: 'live-call' as const,
       duration_ms: captureDurationMs(m),
+      ...(m.text_only ? { text_only: true } : {}),
       video: (m.frames?.count ?? 0) > 0,
     } : {}),
   };
@@ -2046,6 +2054,7 @@ export async function handleCaptureCreate(req: IncomingMessage, res: ServerRespo
       throw new CaptureError(400, `kind must be one of ${CAPTURE_KINDS.join(', ')}`);
     }
     const { manifest, created } = await createOrGetCapture({
+      text_only: body.text_only === true,
       kind: body.kind === 'live-call' ? 'live-call' : undefined,
       id: typeof body.id === 'string' && body.id ? body.id : undefined,
       title: typeof body.title === 'string' ? body.title : undefined,
@@ -2333,7 +2342,7 @@ export function filterCapturesByKind<T extends { kind?: string }>(rows: T[], kin
 /** Ids of every live-call capture (discarded ones included), for the
  *  lists that only know a capture by id (the docs shelf's Recently closed,
  *  artifact search). Cached briefly: search asks on every keystroke. */
-export interface LiveCallFacts { duration_ms: number; video: boolean }
+export interface LiveCallFacts { duration_ms: number; video: boolean; text_only?: boolean }
 let liveCallIdsCache: { at: number; facts: Promise<Map<string, LiveCallFacts>> } | null = null;
 const LIVE_CALL_IDS_TTL_MS = 5_000;
 /** Every live call by id, with what its card says (length, video) —
@@ -2343,7 +2352,7 @@ export function liveCallFacts(): Promise<Map<string, LiveCallFacts>> {
   if (liveCallIdsCache && Date.now() - liveCallIdsCache.at < LIVE_CALL_IDS_TTL_MS) return liveCallIdsCache.facts;
   const facts = listCaptures({ includeDiscarded: true })
     .then((rows) => new Map(rows.filter((r) => r.kind === 'live-call')
-      .map((r) => [r.id, { duration_ms: r.duration_ms, video: (r.frame_count ?? 0) > 0 }] as [string, LiveCallFacts])))
+      .map((r) => [r.id, { ...(r.text_only ? { text_only: true } : {}), duration_ms: r.duration_ms, video: (r.frame_count ?? 0) > 0 }] as [string, LiveCallFacts])))
     .catch(() => new Map<string, LiveCallFacts>());
   liveCallIdsCache = { at: Date.now(), facts };
   return facts;
@@ -2369,7 +2378,11 @@ export async function handleCaptureList(req: IncomingMessage, res: ServerRespons
 export async function handleCaptureGet(
   _req: IncomingMessage, res: ServerResponse, id: string,
 ): Promise<void> {
-  try { sendJson(res, 200, { capture: (await withArtifactIds([await getCapture(id)]))[0] }); }
+  try {
+    const m = await getCapture(id);
+    const capture = captureKind(m) === 'live-call' ? { ...m, ...summarize(m) } : m;
+    sendJson(res, 200, { capture: (await withArtifactIds([capture]))[0] });
+  }
   catch (err) { sendError(res, err); }
 }
 
@@ -2392,6 +2405,7 @@ export async function handleCaptureTranscript(
 ): Promise<void> {
   try {
     const m = await readManifest(id);   // CaptureError(404) on unknown ids
+    if (captureKind(m) === 'live-call') throw new CaptureError(404, 'Live calls have no transcript document');
     if (m.status === 'discarded') {
       sendJson(res, 200, { capture_id: m.id, status: m.status, title: m.title });
       return;
