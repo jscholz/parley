@@ -251,6 +251,20 @@ describe('live call verification', () => {
     + '\n[Image attached at: /path/frame.jpg]\n[screenshot]\n[Image attached at: /path/frame2.jpg]\n[screenshot]';
   const ask = { ...u('umsg_check', prompt, T0 + 2000), origin: 'live_ask' };
 
+  it('keeps both vision steps and the answer inside one check', () => {
+    const steps = [1, 2].flatMap(i => [
+      a('msg_empty' + i, '', T0 + 2100 + i * 10),
+      { id: i, role: 'tool' as const, content: 'frame ' + i, tool_name: 'vision_analyze',
+        tool_call_id: 'tool' + i, timestamp: T0 + 2101 + i * 10 },
+    ]);
+    const rows = project(state({ durable: [ask, ...steps,
+      a('msg_done', 'White tiles.\nConfirmed', T0 + 3000), u('umsg_next', 'Next', T0 + 4000)] }));
+    assert.deepEqual(rows.map(r => r.kind), ['activityRow', 'user']);
+    assert.ok(rows[0].kind === 'activityRow');
+    assert.deepEqual(rows[0].tools.map(t => t.result), ['frame 1', 'frame 2']);
+    assert.equal(rows[0].liveAsk?.answer, 'White tiles.');
+  });
+
   it('keeps only the question, digest, voiced answer and picture count', () => {
     const view = liveAskView(prompt);
     assert.deepEqual(view, { request: question, context: ['User: Can you see me?', 'Voice: Yes, I can see you.'],
@@ -318,11 +332,14 @@ describe('live call verification', () => {
     const s = state({ durable: [line('live_a', 'assistant', 'They are white.', T0)],
       inflight: [
         { type: 'user_message', chat_id: 'call', message_id: 'umsg_check', origin: 'live_ask', text: prompt },
+        { type: 'tool_call', chat_id: 'call', call_id: 'vision', tool_name: 'vision_analyze', args: {} },
         { type: 'reply_delta', chat_id: 'call', message_id: 'msg_check', text: 'White.\nCONFIRMED' },
       ] as ChatState['inflight'] });
     const partial = project(s);
     assert.ok(partial[0].kind === 'liveLine' && !partial[0].verdict);
     assert.ok(partial[1].kind === 'activityRow' && partial[1].liveAsk?.answer === 'White.\nCONFIRMED');
+    assert.equal(partial[1].tools[0].name, 'vision_analyze');
+    assert.equal(partial.filter(row => row.kind === 'activityRow').length, 1);
     assert.ok(!partial.some(row => row.kind === 'assistant'));
     s.inflight.push({ type: 'reply_final', chat_id: 'call', message_id: 'msg_check' });
     const final = project(s);
@@ -342,6 +359,18 @@ describe('live call verification', () => {
 });
 
 describe('data channel speech', () => {
+  it('hides unheard interruptions, orders local speech by time and drops it at hang-up', () => {
+    const chat = 'speech-drop';
+    const st = store.getState(chat);
+    store.setDurable(chat, [u('umsg_next', 'Later', T0 + 60000)], st.pagination);
+    store.receiveSpeech(chat, 'silent', 'a', { role: 'assistant', text: 'queued', is_final: false }, T0, false);
+    store.tickSpeech(chat, T0 + 100, false, true);
+    store.receiveSpeech(chat, 'local', 'b', { role: 'user', text: 'Earlier', is_final: true }, T0, false);
+    assert.deepEqual(project(st).map(r => r.key), ['local', 'umsg_next']);
+    store.endSpeech(chat);
+    assert.deepEqual(project(st).map(r => r.key), ['umsg_next']);
+  });
+
   it('updates one provisional bubble through final, stored correction and history', () => {
     const chat = 'speech-test-user';
     const st = store.getState(chat);
@@ -398,4 +427,15 @@ describe('data channel speech', () => {
     assert.equal(row.text, 'one two');
     assert.equal(row.provisional, false);
   });
+});
+
+it('marks each PRIVATE line with a lock and escapes it in both reply views', async () => {
+  const { renderAgentReply } = await import('../util/markdown.ts');
+  const { escapeHtml } = await import('../util/dom.ts');
+  for (const render of [undefined, escapeHtml]) {
+    const html = renderAgentReply('Public\n PRIVATE: <img>\nprivate: phone\nMore', render);
+    assert.equal(html.match(/class="private-note"/g)?.length, 2);
+    assert.match(html, /Public[\s\S]*🔒[\s\S]*&lt;img&gt;[\s\S]*phone[\s\S]*More/);
+    assert.doesNotMatch(html, /<img>|private:/i);
+  }
 });

@@ -251,10 +251,9 @@ final class CallSession {
         // category change here would race that teardown and reactivate the session.
         if audioConfigured { AudioSessionController.shared.noteCapture(active: false); audioConfigured = false }
         micLevel = 0
-        // A queued final can still land after hang-up. Keep the same
-        // transcript identifiers and heard prefix until the next call.
+        // Keep the heard prefix only for lines confirmed by the server.
         speechPeer = old
-        live.interrupt()
+        live.endSpeech()
         showNotice = false
         sendAt = nil
         turn.clear()
@@ -889,7 +888,7 @@ struct CallBar: View {
             return call.muted ? "Muted" : "Listening"
         case .thinking: return call.transport == .duplex ? "Asking \(agent)" : "Working…"
         case .speaking: return "Speaking"
-        case .reconnecting: return "Reconnecting…"
+        case .reconnecting: return call.transport == .duplex ? "Reconnecting to the voice…" : "Reconnecting…"
         }
     }
 

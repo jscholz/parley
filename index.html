@@ -982,7 +982,12 @@
 
 <div class="main">
   <div class="chat-column">
+    <button type="button" id="meeting-voice" hidden aria-pressed="false">
+      <svg class="voice-waveform" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 8v4m4-7v10m4-13v16m4-13v10m4-7v4"/></svg>
+      <span></span>
+    </button>
     <section id="meeting-live" aria-label="Live meeting transcript" hidden>
+      <button id="meeting-invite" type="button" hidden></button>
       <div class="meeting-status"></div>
       <div class="meeting-camera-status"></div>
       <!-- The meeting's one camera control (the self-view has none: one clear way, 2026-12-21). -->
@@ -998,14 +1003,30 @@
     <div id="empty-chat" class="empty-chat" hidden>
       <span class="empty-chat-mark" aria-hidden="true"><span class="wm-bars"></span></span>
       <h2 class="empty-chat-title">What&rsquo;s on your mind?</h2>
-      <div class="meeting-mode" role="group" aria-label="Meeting type">
-        <button type="button" aria-pressed="true" data-meeting-mode="audio">Audio</button>
-        <button type="button" aria-pressed="false" data-meeting-mode="video" title="Save one camera snapshot per second with the meeting">Video</button>
+      <div class="meeting-start">
+        <button id="empty-chat-record" class="empty-chat-record" type="button">
+          <span id="meeting-audio-icon"><span data-glyph="recordMeeting" data-glyph-size="22"></span></span>
+          <span id="meeting-video-icon" hidden><span data-glyph="videoCall" data-glyph-size="22"></span></span>
+          <span id="meeting-start-label">Record a meeting</span>
+        </button>
+        <button id="meeting-options" type="button" aria-label="Meeting options" aria-expanded="false" aria-controls="meeting-menu">
+          <span data-glyph="chevronDown" data-glyph-size="16"></span>
+        </button>
+        <div id="meeting-menu" class="mic-mode-menu call-mode-menu" hidden>
+          <div class="call-style-group" role="radiogroup" aria-label="Meeting type">
+            <button type="button" class="mic-toggle-row call-style-row" role="radio" aria-checked="true" data-meeting-mode="audio">
+              <span class="mic-toggle-label">Audio</span><span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
+            </button>
+            <button type="button" class="mic-toggle-row call-style-row" role="radio" aria-checked="false" data-meeting-mode="video" title="Save one camera snapshot per second with the meeting">
+              <span class="mic-toggle-label">Video</span><span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
+            </button>
+          </div>
+          <button type="button" id="meeting-join" class="mic-toggle-row" role="switch" aria-checked="false" hidden>
+            <span class="mic-toggle-label"></span>
+            <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
+          </button>
+        </div>
       </div>
-      <button id="empty-chat-record" class="empty-chat-record" type="button">
-        <span data-glyph="recordMeeting" data-glyph-size="22"></span>
-        <span>Record a meeting</span>
-      </button>
     </div>
     <button id="scroll-to-bottom" class="scroll-to-bottom" title="Jump to latest" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

@@ -167,7 +167,7 @@ Immediately after the socket opens the bridge sends one `session.update`:
 - The server must honour `instructions`, `tools` and the audio formats.
   It may ignore `voice`, the transcription `model` name and
   `tool_choice`.
-- The bridge sends `session.update` once per connection and never
+- For ordinary calls the bridge sends `session.update` once per connection and never
   changes the session afterwards.
 
 ## 3. Audio
@@ -387,11 +387,12 @@ no per-item playhead, so clients reveal one word per 375 ms from detected
 remote audio, falling back to a start 750 ms after the first transcript
 if audio levels are unavailable or silent. A stored final can arrive
 during playback. Interruption freezes the heard prefix and marks it
-“cut off”. A fresh history load can only show flags the backend retains.
+“cut off” only if words were revealed. Unconfirmed lines disappear at hang-up.
+A fresh history load can only show flags the backend retains.
 
 An `origin: "live_ask"` turn appears as a collapsed activity row under
 the matching voice line. Expand it to read the request, camera picture
-count and agent reply. *Call context* reveals the digest before
+count, tool steps and agent reply. *Call context* reveals the digest before
 `[Request from the live call]`. A delegation also keeps the agent's
 written answer in the thread.
 
@@ -417,7 +418,7 @@ the full reply without a mark. Unrecognised requests remain delegations.
 - A `response.done` with `status: "failed"` is shown the same way
   (`status_details.error.message`).
 - When the socket closes for any reason while the call is up, the bridge
-  stops playback, reconnects with backoff (0.5 s doubling to 8 s),
+  stops playback, reconnects with backoff (0.5 s doubling to 5 s),
   configures the new session as in §2, and carries on. **A new
   connection is a new conversation**: the bridge does not replay
   history — unless the server advertises `context_seed` (§11), when
@@ -426,14 +427,13 @@ the full reply without a mark. Unrecognised requests remain delegations.
   prefixed with the connection after a reconnect (`c2:item_1`), and
   everything the bridge keyed by item or call id (interrupted replies,
   answered calls, partial transcripts) starts empty on the new
-  connection. After six consecutive failed connections it gives up and
+  connection. After about a minute of retries it gives up and
   tells the user; the client then hangs up (mic and camera stop), and if
   it does not within 5 s the bridge ends the peer itself.
 - OpenAI ends a session after 60 minutes; that is handled as any other
   close.
-- A function result that becomes ready after a reconnect is not sent
-  (the new session never made the call). The agent's reply is in the
-  chat.
+- The bridge holds pending function results until the next session is
+  ready and sends them there. If the call ends, the reply remains in chat.
 - When the call ends the bridge closes the socket.
 
 ## 9. Images (the camera)
@@ -581,11 +581,48 @@ extensions"):
 | `frames_clear` | sends `{"type":"sage.frames.clear"}` when the camera goes off (§9) | drops the frames it holds; answers `{"type":"sage.frames.cleared","dropped":N}` |
 | `idle_warning` | passes `sage.idle_warning {seconds_left}` to the call ("Call ends in 60 s — Keep going"); Keep going sends `{"type":"sage.keepalive"}` | closes a call with no speech and no non-audio client event; warns first; ends with `sage.session_ending {reason: "idle"\|"max_seconds"}` and closes |
 | `context_seed` | on a NEW connection of the same call, sends the call's recent lines as `conversation.item.create` messages (user `input_text`, assistant `text`, oldest first, ≤ ~2,000 tokens) BEFORE any audio; mic audio waits (held, at most 2 s for the server to say what it can do) | reads them as earlier turns; `sage.context_trimmed {dropped_items, kept_items, kept_tokens}` when it kept fewer |
-| `speak_control` | (meetings, not calls yet) `sage.reply_held` / `sage.reply_dropped` are logged only | — |
+| `speak_control` | meetings set `session.sage.speak` and `names` | gates replies and hand-overs, emits `sage.reply_held` / `sage.reply_dropped` |
 
-`sage.session_ending` is not a dropped connection: the bridge does not
+For ordinary calls, `sage.session_ending` is not a dropped connection: the bridge does not
 reconnect; it reports `live-state` `ended` with the reason, and the client
 hangs up and says why.
+
+### Meetings
+
+A web meeting sends `mode: "live"`, `meeting: "redacted"` (the configured
+agent label), `chat_id` and `liveCallSave: "off"` in the RTC offer. The
+bridge forces saving off and appends only the voice's final lines to
+chat. Room transcripts feed the preview, the digest and reconnect context.
+The meeting capture owns recording. See [Meeting live](MEETING_LIVE.md).
+
+Unlike an ordinary call, the bridge waits for `session.created` with
+`speak_control` before sharing audio. Without it the agent cannot join.
+The initial update includes
+`"sage":{"speak":"when_addressed","names":["redacted","redacted"]}`
+under `session`. The ordered data channel carries `live-reply-held` for
+a silent pulse. Client `{"type":"meeting-mute","muted":true}` flushes
+playback, sends `response.cancel` and updates speech to `never`. False
+restores `when_addressed`. Sage consumes function results directly, so
+the bridge omits §6's `response.create` in meetings. That event would
+authorize a held reply. Idle warnings trigger automatic keepalive.
+At `max_seconds` the bridge silently opens a fresh socket, restores
+speech settings and seeds recent context when supported.
+
+**Owner disclosure.** Every meeting hand-over starts with a warning that
+anyone in the room may have asked. The agent must put each sensitive line
+on its own line starting with `PRIVATE:`, for example
+
+```text
+You're busy until four.
+PRIVATE: The appointment is with your doctor.
+```
+
+The bridge removes marked lines before formatting or shortening the tool
+result, including partial answers. If only private lines remain it sends
+“I've sent that to the owner privately.” The full written answer stays
+in chat with locked, highlighted notes. The owner can choose what to
+share. This relies on the agent marking every private line. It does not
+classify unmarked text or restrict who can read the chat.
 
 ## Older names
 

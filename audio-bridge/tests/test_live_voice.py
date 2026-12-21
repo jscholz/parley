@@ -547,3 +547,39 @@ async def test_live_offers_are_refused_until_configured(monkeypatch):
             async with http.post(f"{base}/v1/rtc/offer", json=offer) as resp:
                 body = await resp.json()
                 assert resp.status == 501 and body["error"]["type"] == "live_not_configured"
+
+
+@pytest.mark.asyncio
+async def test_restart_holds_agent_answer_through_twenty_seconds_of_502(monkeypatch):
+    # Scale wall time by 20 while retaining the production backoff shape.
+    monkeypatch.setattr(live_voice, "RECONNECT_BASE_S", 0.5 / 20)
+    monkeypatch.setattr(live_voice, "RECONNECT_MAX_S", 5 / 20)
+    monkeypatch.setattr(live_voice, "RECONNECT_WINDOW_S", 60 / 20)
+    server, proxy = FakeRealtimeServer(), FakeProxy()
+    async with live_call(server, proxy) as call:
+        await server.call_function("ask_agent", {"request": "Ping"})
+        await asyncio.wait_for(proxy.posted.wait(), 3)
+        server.refuse = 502
+        await server.drop()
+        await until(lambda: "reconnecting" in call.states())
+        await proxy.agent_replies("Pong.")
+        await asyncio.sleep(20 / 20)
+        assert call.states()[-1] == "reconnecting"
+        assert not server.sent("response.create")
+        server.refuse = None
+        await until(lambda: server.sent("response.create"))
+        assert call.states()[-1] == "ready"
+        [result] = server.sent("conversation.item.create")
+        assert result["item"]["type"] == "function_call_output"
+        assert json.loads(result["item"]["output"]) == {"reply": "Pong."}
+
+
+@pytest.mark.asyncio
+async def test_reconnect_window_limits_a_persistent_502(monkeypatch):
+    monkeypatch.setattr(live_voice, "RECONNECT_WINDOW_S", 0.15)
+    server = FakeRealtimeServer()
+    async with live_call(server) as call:
+        server.refuse = 502
+        await server.drop()
+        await until(lambda: "failed" in call.states())
+        assert 1 <= call.states().count("reconnecting") < live_voice.MAX_CONNECT_FAILURES - 1

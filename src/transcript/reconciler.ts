@@ -25,7 +25,7 @@
 
 import * as chat from '../chat.ts';
 import { formatRelative } from '../util/relativeTime.ts';
-import { miniMarkdown, renderUserText, linkifyCaptureDocs } from '../util/markdown.ts';
+import { miniMarkdown, renderAgentReply, renderUserText, linkifyCaptureDocs } from '../util/markdown.ts';
 import { escapeHtml } from '../util/dom.ts';
 import * as settings from '../settings.ts';
 import { getAgentLabel } from '../config.ts';
@@ -294,6 +294,7 @@ function applyArtifactCard(row: HTMLElement, spec: ArtifactCardSpec): void {
 const LIVE_LINE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>';
 
 function createLiveLine(spec: LiveLineSpec): HTMLElement | null {
+  if (!spec.text.trim()) return null;
   const user = spec.role === 'user';
   const row = chat.addLine(user ? 'You' : getAgentSpeaker(), spec.text, user ? 's0' : 'agent', {
     markdown: false, timestamp: spec.timestamp, detached: true,
@@ -944,7 +945,7 @@ function updateAssistant(el: HTMLElement, spec: AssistantBubbleSpec): void {
   // spec.text, so the mirror mismatches until the next stamp.
   const span = el.querySelector('.text') as HTMLElement | null;
   if (span && (el.dataset.text ?? '') !== (spec.text || '')) {
-    const rendered = miniMarkdown(spec.text || '');
+    const rendered = renderAgentReply(spec.text || '');
     if (span.innerHTML !== rendered) {
       span.innerHTML = rendered;
       // Re-stamp anchor target/rel — miniMarkdown emits raw <a>.
@@ -1138,7 +1139,7 @@ const ICON_SPINNER = `<svg class="ar-icon ar-icon-spin" viewBox="0 0 24 24" fill
 const ICON_CHECK = `<svg class="ar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 12 10 18 20 6"/></svg>`;
 const ICON_TOOL = `<svg class="ar-icon ar-icon-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>`;
 
-function renderLiveAsk(summary: HTMLElement, full: HTMLElement, ask: LiveAsk): void {
+function renderLiveAsk(summary: HTMLElement, full: HTMLElement, ask: LiveAsk, steps: ActivityTool[]): void {
   const verdict = ask.verdict;
   const mark = verdict
     ? `<span class="live-verdict" data-verdict="${verdict.kind}" aria-label="${verdict.kind}">${verdict.kind === 'confirmed' ? '✓' : '✗'}</span>`
@@ -1146,19 +1147,20 @@ function renderLiveAsk(summary: HTMLElement, full: HTMLElement, ask: LiveAsk): v
   summary.innerHTML = mark + `<span class="ar-summary-label">${escapeHtml(liveAskSummary(ask, getAgentLabel()))}</span>`;
   const lines = [ask.request];
   if (ask.pictures) lines.push(`${ask.pictures} camera picture${ask.pictures === 1 ? '' : 's'}`);
-  if (ask.answer) lines.push(ask.answer);
-  if (verdict) lines.push(verdict.kind === 'confirmed' ? 'Confirmed' : verdict.correction);
-  // Keep the nested disclosure mounted (including focus and open state)
-  // while the independent answer streams in.
-  let content = full.querySelector('.live-ask-content');
-  if (!content) {
-    content = document.createElement('div');
-    content.className = 'live-ask-content';
-    full.prepend(content);
+  // Keep tool and context disclosures mounted while the answer streams.
+  if (!full.firstElementChild) {
+    full.innerHTML = '<div class="live-ask-request"></div><div class="live-ask-tools"></div><div class="live-ask-content"></div>';
   }
-  const text = lines.join('\n');
-  if (content.textContent !== text) content.textContent = text;
-  let details = full.querySelector('details');
+  const request = full.querySelector('.live-ask-request')!;
+  const question = lines.join('\n');
+  if (request.textContent !== question) request.textContent = question;
+  const tools = full.querySelector<HTMLElement>('.live-ask-tools')!;
+  reconcileTools(tools, steps);
+  tools.hidden = !steps.length;
+  const content = full.querySelector('.live-ask-content')!;
+  const answer = [ask.answer, verdict?.kind === 'confirmed' ? 'Confirmed' : verdict?.correction].filter(Boolean).join('\n');
+  if (content.textContent !== answer) content.innerHTML = renderAgentReply(answer, escapeHtml);
+  let details = full.querySelector(':scope > details');
   if (!ask.context.length) { details?.remove(); return; }
   if (!details) {
     details = document.createElement('details');
@@ -1177,7 +1179,7 @@ function renderActivityRowBody(row: HTMLElement, spec: ActivityRowSpec): void {
 
   if (spec.liveAsk) {
     row.classList.add('live-ask');
-    renderLiveAsk(summary, full, spec.liveAsk);
+    renderLiveAsk(summary, full, spec.liveAsk, spec.tools);
     applyActivityRowView(row, spec);
     return;
   }
@@ -1188,15 +1190,19 @@ function renderActivityRowBody(row: HTMLElement, spec: ActivityRowSpec): void {
   const tail = inProgress ? 'running…' : fmtDurationMs(totalMs) || 'done';
   summary.innerHTML = `${icon}<span class="ar-summary-label">${escapeHtml(`${n} tool${n === 1 ? '' : 's'}`)} · ${escapeHtml(tail)}</span>`;
 
-  // Reconcile tool entries by callId.
+  reconcileTools(full, spec.tools);
+  applyActivityRowView(row, spec);
+}
+
+function reconcileTools(full: HTMLElement, tools: ActivityTool[]): void {
   const existing = new Map<string, HTMLElement>();
   for (const c of Array.from(full.children) as HTMLElement[]) {
     const id = c.dataset.callId;
     if (id) existing.set(id, c);
   }
   const visited = new Set<string>();
-  for (let i = 0; i < spec.tools.length; i++) {
-    const t = spec.tools[i];
+  for (let i = 0; i < tools.length; i++) {
+    const t = tools[i];
     visited.add(t.callId);
     let entry = existing.get(t.callId);
     if (!entry) {
@@ -1208,8 +1214,6 @@ function renderActivityRowBody(row: HTMLElement, spec: ActivityRowSpec): void {
     if (full.children[i] !== entry) full.insertBefore(entry, full.children[i] || null);
   }
   for (const [id, el] of existing) if (!visited.has(id)) el.remove();
-
-  applyActivityRowView(row, spec);
 }
 
 function applyActivityRowView(row: HTMLElement, spec: ActivityRowSpec): void {

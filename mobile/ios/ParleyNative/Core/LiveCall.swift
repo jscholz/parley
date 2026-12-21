@@ -264,8 +264,9 @@ struct LiveCallState {
                 message.verdict = stored.verdict
                 items.remove(at: index)
             }
-            guard !message.text.isEmpty || message.interrupted else { continue }
-            items.insert(.spoken(message, role: line.role), at: index ?? items.endIndex)
+            guard !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let position = index ?? items.firstIndex { ($0.displayDate ?? .distantPast) > line.received } ?? items.endIndex
+            items.insert(.spoken(message, role: line.role), at: position)
         }
         TranscriptItem.placeHandovers(&items, full: Dictionary(uniqueKeysWithValues: lines.map { ($0.id, $0.text) }))
     }
@@ -369,6 +370,11 @@ struct LiveCallState {
         default: break
         }
         return nil
+    }
+
+    mutating func endSpeech() {
+        interrupt()
+        lines.removeAll { $0.key == nil }
     }
 
     mutating func interrupt() {

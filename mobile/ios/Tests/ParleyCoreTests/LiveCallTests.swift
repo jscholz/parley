@@ -226,6 +226,19 @@ final class DuplexEnvelopeTests: XCTestCase {
         XCTAssertFalse(message.pending)
     }
 
+    func testUnheardCutOffAndLocalLinesAtHangup() {
+        receive(#"{"type":"live-transcript","item_id":"a","role":"assistant","text":"queued","is_final":false}"#)
+        state.interrupt()
+        receive(#"{"type":"live-transcript","item_id":"u","role":"user","text":"Earlier","is_final":true}"#)
+        let later = TranscriptItem.user(Message(id: 1, key: nil, text: "Later", date: Date() + 60))
+        var items = [later]
+        state.overlay(&items)
+        guard items.count == 2, case .spoken(let line, _) = items.first else { return XCTFail() }
+        XCTAssertEqual(line.text, "Earlier")
+        state.endSpeech()
+        XCTAssertTrue(state.lines.isEmpty)
+    }
+
     func testAudioPacingAndCutOff() {
         let now = Date()
         let event = Data(#"{"type":"live-transcript","role":"assistant","item_id":"a","text":"one two three","is_final":true}"#.utf8)
@@ -572,6 +585,22 @@ final class CallHistoryTests: XCTestCase {
         [Image attached at: /path/b.jpg]
         [screenshot]
         """, origin: "live_ask")
+    }
+
+    func testVisionStepsBelongToCameraCheck() {
+        let items = TranscriptItem.fold([
+            cameraCheck,
+            MessageRow(id: 5, role: "assistant", content: ""),
+            MessageRow(id: 6, role: "tool", content: "first", toolName: "vision_analyze"),
+            MessageRow(id: 7, role: "assistant", content: ""),
+            MessageRow(id: 8, role: "tool", content: "second", toolName: "vision_analyze"),
+            MessageRow(id: 9, role: "assistant", content: "Visible.\nConfirmed"),
+            callRow(10, "assistant", "  "),
+            callRow(11, "user", "Next"),
+        ])
+        guard items.count == 2, case .liveAsk(_, let ask) = items.first else { return XCTFail() }
+        XCTAssertEqual(ask.tools.compactMap { $0.result }, ["first", "second"])
+        XCTAssertEqual(ask.reply, "Visible.")
     }
 
     func testCameraCheckMarksMatchingSpeechBeforeInterleavedLines() {

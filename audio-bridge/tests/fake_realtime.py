@@ -125,6 +125,9 @@ class FakeRealtimeServer:
                 out.append(item)
         return out
 
+    async def hold_reply(self):
+        await self.send("sage.reply_held", item_id="held", text="", in_reply_to="room")
+
     async def end_session(self, reason: str = "idle") -> None:
         """Sage closing a call on purpose: sage.session_ending, then close."""
         await self.send("sage.session_ending", reason=reason)

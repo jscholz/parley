@@ -26,6 +26,10 @@ export function MOCK_SETUP(mock) {
       live('user', 'How do you describe those tiles?', 'live_u1', 1),
       live('assistant', 'They are light beige with subtle natural variations.', 'live_a1', 2),
       { role: 'user', origin: 'live_ask', content: VERIFY('Describe the tiles visible in the camera pictures.', 'They are light beige with subtle natural variations.'), parley_id: 'umsg_v1', timestamp: t + 3 },
+      ...[1, 2].flatMap(i => [
+        { role: 'assistant', content: '', timestamp: t + 3 + i / 10 },
+        { role: 'tool', tool_name: 'vision_analyze', tool_call_id: 'vision-' + i, content: 'frame ' + i, timestamp: t + 3.05 + i / 10 },
+      ]),
       { role: 'assistant', content: 'Light beige, stone-look tiles.\nCONFIRMED', parley_id: 'msg_v1', timestamp: t + 4 },
       live('user', 'And the scale?', 'live_u2', 5),
       live('assistant', 'The scale is blue.', 'live_a2', 6),
@@ -72,5 +76,9 @@ export default async function run({ page, log }) {
   assert(s.v1 === 'confirmed', `T3: first voice line verdict ${s.v1}`);
   assert(s.v2 === 'corrected', `T3: second voice line verdict ${s.v2}`);
   assert(s.delegationBubble, 'T4: delegation answer is not a normal bubble');
+  const check = page.locator('#transcript .live-ask').first();
+  await check.locator('.activity-row-summary').click();
+  assert(await check.locator('.tool-row:visible').count() === 2, 'both vision steps appear inside the check');
+  assert(await check.locator('.live-ask-content').innerText().then(t => t.includes('Light beige')), 'answer below tools');
   await page.screenshot({ path: process.env.SMOKE_SHOT || '/tmp/live-call-transcript.png' });
 }

@@ -96,9 +96,10 @@ CONNECT_TIMEOUT_S = 10.0
 # (Sage answers 503 when every conversation slot is taken).
 BUSY_STATUSES = frozenset({503})
 RECONNECT_BASE_S = 0.5
-RECONNECT_MAX_S = 8.0
+RECONNECT_MAX_S = 5.0
+RECONNECT_WINDOW_S = 60.0
 # Consecutive failed connections before the call is told the server is gone.
-MAX_CONNECT_FAILURES = 6
+MAX_CONNECT_FAILURES = 16
 # How long a finished function waits for the model to stop talking before
 # its result is handed over anyway.
 RESULT_WAIT_FOR_IDLE_S = 30.0
@@ -177,9 +178,10 @@ class LiveConfig:
     # has no proxy capture API; the call UI says when a call is recorded.
     record: bool = True
     save: str = "full"
+    meeting: Optional[str] = None  # agent label
 
     @classmethod
-    def from_env(cls, environ: Optional[Mapping[str, str]] = None, *, save=None) -> "LiveConfig":
+    def from_env(cls, environ: Optional[Mapping[str, str]] = None, *, save=None, meeting=None) -> "LiveConfig":
         env = os.environ if environ is None else environ
 
         def get(name: str) -> Optional[str]:
@@ -198,7 +200,8 @@ class LiveConfig:
             voice=get("PARLEY_LIVE_VOICE"),
             transcribe_model=None if transcribe.lower() == "none" else transcribe,
             agent_timeout_s=timeout,
-            save=save if save in ("text", "off") else "full",
+            meeting=meeting,
+            save="off" if meeting else (save if save in ("text", "off") else "full"),
             record=(get("PARLEY_LIVE_RECORD") or "1").lower() not in ("0", "false", "no", "off"),
         )
 
@@ -238,11 +241,14 @@ class LiveSession:
         self.peer = peer
         self.recorder = recorder          # live_recording.LiveRecorder, or None
         self.config = config
+        self.meeting_muted = False
+        self._mute_lock = asyncio.Lock()
         self.track = track
         self.agent = agent
         self._send_dc = send
         self._ws = None
         self._generation = 0            # bumps on every (re)connection
+        self._session_ready = asyncio.Event()
         self._ready = False
         self._active_response: Optional[str] = None
         self._idle = asyncio.Event()
@@ -379,13 +385,21 @@ class LiveSession:
 
     async def run(self) -> None:
         failures = 0
+        deadline = None
+        busy = False
         self._state("connecting")
         try:
             while not self.peer.closed:
+                remaining = deadline - time.monotonic() if deadline else CONNECT_TIMEOUT_S
+                if remaining <= 0:
+                    self._state("failed", "the live voice server is busy with other calls" if busy
+                                else "the live voice server is not reachable")
+                    return
+                busy = False
                 try:
                     ws = await asyncio.wait_for(
                         ws_connect(self.config.ws_url(), self.config.headers(), max_size=2**24),
-                        CONNECT_TIMEOUT_S,
+                        min(CONNECT_TIMEOUT_S, remaining),
                     )
                 except asyncio.CancelledError:
                     raise
@@ -411,17 +425,30 @@ class LiveSession:
                     await self._serve(ws)
                     if self.peer.closed:
                         return
+                    if self.config.meeting and self._ending == "max_seconds":
+                        deadline = None
+                        failures = 0
+                        continue
                     if self._ending:
                         # The server closed the call on purpose (idle, its
                         # time limit): the call is over, not dropped.
                         self._state("ended", self._ending)
                         return
                     # A session that lasted is not part of a failing streak.
-                    failures = 0 if time.monotonic() - connected_at > 5.0 else failures + 1
+                    if time.monotonic() - connected_at > 5.0:
+                        failures = 0
+                        deadline = None
+                    failures += 1
+                if deadline is None:
+                    deadline = time.monotonic() + RECONNECT_WINDOW_S
                 if failures >= MAX_CONNECT_FAILURES:
                     self._state("failed", "the live voice server is not reachable")
                     return
                 delay = min(RECONNECT_MAX_S, RECONNECT_BASE_S * (2 ** max(0, failures - 1)))
+                remaining = deadline - time.monotonic()
+                if delay >= remaining:
+                    await asyncio.sleep(max(0, remaining))
+                    continue
                 self._state("reconnecting", f"retrying in {delay:.1f}s")
                 await asyncio.sleep(delay)
         finally:
@@ -530,6 +557,27 @@ class LiveSession:
             task.add_done_callback(self._tool_tasks.discard)
         logger.info("[live] peer %s camera off: %d recent frame(s) forgotten", self.peer.peer_id, dropped)
 
+    def _meeting_options(self):
+        label = self.config.meeting.strip()
+        split = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", label)
+        split = re.sub(r"(?i)(?<=\w)bot$", " bot", split)
+        names = list(dict.fromkeys([label, split, "".join(label.split())]))
+        return {"speak": "never" if self.meeting_muted else "when_addressed", "names": names}
+
+    async def set_meeting_mute(self, muted: bool) -> None:
+        if not self.config.meeting:
+            return
+        async with self._mute_lock:
+            self.meeting_muted = muted
+            if not self._caps.has(proto.CAP_SPEAK_CONTROL):
+                return  # next handshake uses the current setting
+            if muted:
+                active = self._active_response
+                await self.interrupt("meeting mute")
+                if not active:
+                    await self._send(proto.response_cancel(None))
+            await self._send({"type": proto.C_SESSION_UPDATE, "session": {"sage": self._meeting_options()}})
+
     def on_keepalive(self) -> None:
         """"Keep going" on the idle warning: tell the server someone is
         still here (only one that has an idle close takes the message)."""
@@ -617,8 +665,8 @@ class LiveSession:
         self._held_audio.clear()
         # A reconnect with something to re-read holds the mic until the
         # server has said whether it takes earlier turns (context_seed).
-        self._audio_open = not (self._connections > 1 and self._seed_lines)
-        if not self._audio_open:
+        self._audio_open = not self.config.meeting and not (self._connections > 1 and self._seed_lines)
+        if not self._audio_open and not self.config.meeting:
             self._seed_timer = asyncio.ensure_future(self._open_audio_after(SEED_WAIT_S, self._generation))
         logger.info(
             "[live] peer %s connected to %s model=%s voice=%s",
@@ -626,10 +674,19 @@ class LiveSession:
             self.config.voice or "<server default>",
         )
         try:
-            await ws.send(json.dumps(proto.session_update(
+            update = proto.session_update(
                 instructions=INSTRUCTIONS, tools=[TOOL], voice=self.config.voice,
                 transcription_model=self.config.transcribe_model,
-            )))
+            )
+            if self.config.meeting:
+                # Fail closed before sending room audio or context.
+                hello = proto.parse(await asyncio.wait_for(ws.recv(), SEED_WAIT_S))
+                self._on_extensions(hello or {})
+                if not self._caps.has(proto.CAP_SPEAK_CONTROL):
+                    self._ending = "Meeting speak control unavailable"
+                    return
+                update["session"]["sage"] = self._meeting_options()
+            await ws.send(json.dumps(update))
             async for raw in ws:
                 event = proto.parse(raw)
                 if event is not None:
@@ -646,6 +703,7 @@ class LiveSession:
             self._audio_open = True
             self._ws = None
             self._ready = False
+            self._session_ready.clear()
             self._active_response = None
             self._idle.set()
             # Whatever was queued belongs to a conversation that is gone.
@@ -705,6 +763,9 @@ class LiveSession:
                 self.frames_cleared_server += dropped
             logger.info("[live] peer %s server forgot %s camera frame(s)", self.peer.peer_id, dropped)
         elif kind == proto.S_SAGE_IDLE_WARNING:
+            if self.config.meeting:
+                self.on_keepalive()
+                return
             left = event.get("seconds_left")
             left = int(left) if isinstance(left, (int, float)) and not isinstance(left, bool) and left > 0 else 60
             self._idle_warned = True
@@ -727,7 +788,8 @@ class LiveSession:
             logger.info("[live] peer %s server kept %s of the re-read lines (%s tokens), dropped %s",
                         self.peer.peer_id, event.get("kept_items"), event.get("kept_tokens"), dropped)
         elif kind in (proto.S_SAGE_REPLY_HELD, proto.S_SAGE_REPLY_DROPPED):
-            # Speak control (meetings): not used by calls; noted only.
+            if self.config.meeting and kind == proto.S_SAGE_REPLY_HELD:
+                self._dc({"type": "live-reply-held"})
             logger.info("[live] peer %s %s item=%s", self.peer.peer_id, kind, event.get("item_id"))
         else:
             logger.debug("[live] peer %s unhandled server extension %s", self.peer.peer_id, kind)
@@ -746,7 +808,8 @@ class LiveSession:
             if not self._audio_open:
                 await self._seed_then_open_audio()
         if kind == proto.S_AUDIO_DELTA:
-            self._on_audio(event)
+            if not self.meeting_muted:
+                self._on_audio(event)
         elif kind == proto.S_SESSION_UPDATED:
             self._mark_ready()
         elif kind == proto.S_SESSION_CREATED:
@@ -779,6 +842,7 @@ class LiveSession:
         if self._ready:
             return
         self._ready = True
+        self._session_ready.set()
         self._state("ready")
         # The client's "your turn" cue, as in the other call modes.
         if not self._dc({"type": "listening"}):
@@ -940,7 +1004,7 @@ class LiveSession:
                     role=role, item_id=self._line_id(item_id), text=text, t_ms=self._item_t.get(item_id),
                     interrupted=bool(payload.get("interrupted")),
                 )
-            elif self.config.save == "off" and self.agent is not None:
+            elif self.config.save == "off" and self.agent is not None and (not self.config.meeting or role == "assistant"):
                 # No capture to mirror these lines to chat. Keep final rows
                 # independent of peer teardown, just like recorder.close().
                 task = asyncio.create_task(self.agent.append_spoken({
@@ -970,29 +1034,37 @@ class LiveSession:
             return
         self._seen_calls.add(call["call_id"])
         task = asyncio.create_task(
-            self._run_tool(call, self._generation),
+            self._run_tool(call),
             name=f"live-tool-{self.peer.peer_id[:8]}",
         )
         self._tool_tasks.add(task)
         task.add_done_callback(self._tool_tasks.discard)
 
-    async def _run_tool(self, call: Dict[str, str], generation: int) -> None:
+    async def _run_tool(self, call: Dict[str, str]) -> None:
         reply = await self._call_agent(call)
-        if generation != self._generation or self._ws is None:
-            # The connection that asked is gone, and the new one never
-            # heard of this call. The answer is in the chat regardless.
-            logger.info("[live] peer %s tool result arrived after a reconnect; not spoken", self.peer.peer_id)
-            self._dc({"type": "live-delegation", "state": "failed", "detail": "the call reconnected before the agent answered; its reply is in the chat"})
-            return
-        await self._send(proto.function_output(call["call_id"], spoken_tool_output(reply)))
-        # Asking for a response while one is in progress is an error, so
-        # let the model finish whatever it is saying first.
-        try:
-            await asyncio.wait_for(self._idle.wait(), RESULT_WAIT_FOR_IDLE_S)
-        except asyncio.TimeoutError:
-            pass
-        if generation == self._generation:
-            await self._send(proto.response_create())
+        # The task belongs to the call, even if its socket goes away.
+        # run() cancels waiting tasks at hang-up.
+        output = proto.function_output(call["call_id"], spoken_tool_output(reply, meeting=bool(self.config.meeting)))
+        while not self.peer.closed:
+            await self._session_ready.wait()
+            if not self._ready:
+                continue
+            generation = self._generation
+            if not await self._send(output):
+                if generation == self._generation:
+                    self._session_ready.clear()
+                continue
+            if self.config.meeting:
+                # response.create would grant a held reply even under never.
+                return
+            try:
+                await asyncio.wait_for(self._idle.wait(), RESULT_WAIT_FOR_IDLE_S)
+            except asyncio.TimeoutError:
+                pass
+            if generation == self._generation and await self._send(proto.response_create()):
+                return
+            if generation == self._generation:
+                self._session_ready.clear()
 
     async def _call_agent(self, call: Dict[str, str]) -> AgentReply:
         if call["name"] != TOOL_NAME:
@@ -1027,8 +1099,11 @@ class LiveSession:
             return frames
 
         try:
+            prompt = with_digest(request, list(self._lines))
+            if self.config.meeting:
+                prompt = MEETING_PREAMBLE + prompt
             reply = await self.agent.ask(
-                with_digest(request, list(self._lines)), self.config.agent_timeout_s,
+                prompt, self.config.agent_timeout_s,
                 attachments=attachments,
             )
         except asyncio.CancelledError:
@@ -1088,10 +1163,28 @@ def spoken(text: str, limit: int = MAX_SPOKEN_RESULT_CHARS) -> str:
     return cut.rstrip() + "…"
 
 
-def spoken_tool_output(reply: AgentReply) -> Dict[str, Any]:
+MEETING_PREAMBLE = (
+    "[Meeting with other people present. Anyone in the room may have asked this. "
+    "Do not say the owner's private information aloud (contacts, health, finances, private messages, "
+    "calendar details beyond free/busy, credentials). Prefix EACH sensitive line with PRIVATE: "
+    "for the owner's screen only. Leave disclosure to the owner.]\n\n"
+)
+
+
+def meeting_public(text: str) -> str:
+    lines = text.splitlines()
+    public = [line for line in lines if not line.lstrip().lower().startswith("private:")]
+    if len(public) == len(lines):
+        return text
+    return "\n".join(public).strip() or "I've sent that to the owner privately."
+
+
+def spoken_tool_output(reply: AgentReply, *, meeting=False) -> Dict[str, Any]:
     """The tool result the speech model gets: the agent's reply as plain,
     capped text. The chat keeps the agent's reply as it was written."""
     out = reply.as_tool_output()
+    if meeting:
+        out = {key: meeting_public(value) for key, value in out.items()}
     if "reply" in out:
         out["reply"] = spoken(out["reply"])
     if "partial_reply" in out:

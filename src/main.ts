@@ -2676,7 +2676,7 @@ async function boot() {
       // Live voice: where the session with the model server stands.
       // `ready` needs no words (the listening cue plays); the rest do.
       log('[live] state', ev.state, ev.detail || '');
-      if (ev.state === 'reconnecting') status.setStatus('Live voice reconnecting…', 'live');
+      if (ev.state === 'reconnecting') status.setStatus('Reconnecting to the voice…', 'live');
       else if (ev.state === 'failed' || ev.state === 'ended') {
         // Terminal: the bridge will not reconnect (server gone or busy
         // for good, or it closed the session — idle, time limit). Hang
