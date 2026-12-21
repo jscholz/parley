@@ -117,6 +117,7 @@ let video: HTMLVideoElement | null = null;
 let canvas: HTMLCanvasElement | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
 let busy = false;
+let unwatch: (() => void) | null = null;
 let hooks: CameraHooks = {};
 export const stats = { sent: 0, dropped: 0, failed: 0 };
 
@@ -235,18 +236,40 @@ async function acquire(my: number, opts: { deviceId?: string }, report = true): 
   v.muted = true;
   v.playsInline = true;
   v.srcObject = s;
-  try { await v.play(); } catch { /* a hidden helper; frames still decode */ }
-  if (my !== gen || stream !== s) return false;   // stop() already released it
+  // Playback can stay pending while hidden. Don't block the acquisition
+  // queue (including recovery) on the first decoded frame.
+  void v.play().catch(() => {});
+  watchTrack(s, track, my);
   canvas = document.createElement('canvas');
   hooks.onPreview?.(s);
   hooks.onState?.(true);
-  // A track that ends on its own (permission revoked, device unplugged).
-  for (const t of s.getVideoTracks()) t.addEventListener('ended', () => { if (stream === s) stop(); });
   if (timer) clearInterval(timer);
   timer = setInterval(() => { void tick(); }, FRAME_INTERVAL_MS);
   void tick();
   log('[live-camera] on');
   return true;
+}
+
+/** A muted track can unmute itself. If it is still muted on return,
+ *  or ended altogether, reopen the same camera once visible. */
+function watchTrack(s: MediaStream, track: MediaStreamTrack, my: number): void {
+  function recover(): void {
+    if (document.hidden || stream !== s) return;
+    void serial(async () => {
+      if (my !== gen || !wanted || stream !== s || document.hidden || deps.mode() !== 'live') return;
+      if (track.readyState !== 'ended' && !track.muted) return;
+      release();
+      if (!await acquire(my, { deviceId: deviceId ?? undefined }) && my === gen) {
+        stop({ force: true });
+      }
+    });
+  }
+  track.addEventListener('ended', recover);
+  document.addEventListener('visibilitychange', recover);
+  unwatch = () => {
+    track.removeEventListener('ended', recover);
+    document.removeEventListener('visibilitychange', recover);
+  };
 }
 
 /** Switch to the next camera (front ↔ back on a phone). Keeps the call and
@@ -276,6 +299,8 @@ export function switchCamera(): Promise<boolean> {
 /** Drop the current stream and its helpers, nothing else. */
 function release(): MediaStream | null {
   if (timer) { clearInterval(timer); timer = null; }
+  unwatch?.();
+  unwatch = null;
   const s = stream;
   stream = null;
   lastSentAt = 0;
@@ -303,6 +328,8 @@ export function stop(opts: { force?: boolean } = {}): void {
 
 async function tick(): Promise<void> {
   if (!stream || !video || !canvas || busy) { if (stream && busy) stats.dropped += 1; return; }
+  const track = stream.getVideoTracks()[0];
+  if (track.muted || track.readyState === 'ended') return;
   if (conn.dataChannelBufferedAmount() > BACKLOG_LIMIT) { stats.dropped += 1; return; }
   const size = frameSize(video.videoWidth, video.videoHeight);
   if (!size.w) return;                     // no frame decoded yet

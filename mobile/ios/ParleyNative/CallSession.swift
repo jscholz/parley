@@ -525,7 +525,7 @@ final class CallSession {
             if pieces.first != CameraFrames.off && channel.bufferedAmount > CameraFrames.backlogLimit { return false }
             return pieces.allSatisfy { channel.sendData(RTCDataBuffer(data: $0, isBinary: false)) }
         }
-        if camera.wanted, UIApplication.shared.applicationState != .background { camera.start() }
+        if camera.wanted { camera.start() }
     }
 
     fileprivate func channelClosed(generation run: Int) {
@@ -758,6 +758,7 @@ struct CallBar: View {
                     }
                 }
             }
+            if call.camera.paused { Text("Camera paused") }
             if let note = call.live.note { Text(note).foregroundStyle(Theme.Colors.danger) }
             if !call.live.caption.isEmpty {
                 Text(call.live.caption).font(Theme.Fonts.small).lineLimit(2).truncationMode(.head)
@@ -803,8 +804,8 @@ struct CallBar: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if call.transport == .duplex {
                 Button(action: call.camera.toggle) {
-                    Image(systemName: call.camera.active ? "video.fill" : "video.slash.fill")
-                        .foregroundStyle(call.camera.active ? Theme.Colors.accent : Theme.Colors.text)
+                    Image(systemName: call.camera.busy ? "video.fill" : "video.slash.fill")
+                        .foregroundStyle(call.camera.busy ? Theme.Colors.accent : Theme.Colors.text)
                         .frame(width: 40, height: 40).background(Theme.Colors.surfaceRaised, in: Circle())
                 }
                 .disabled(call.camera.send == nil)

@@ -179,7 +179,11 @@ struct AppShell: View {
             if id == nil { audio.call.playbackEnded() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { audio.call.camera.stop() }
+            switch phase {
+            case .background: audio.call.camera.handle(.background)
+            case .active: audio.call.camera.handle(.active)
+            default: break
+            }
             if phase == .active {
                 Task { await chats.refresh(api: api) }
                 // Vocabulary and reading voice can change on another device.

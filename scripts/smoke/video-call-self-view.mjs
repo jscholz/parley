@@ -174,7 +174,7 @@ export default async function run({ page, log }) {
 
   // ── 4 ────────────────────────────────────────────────────────────────
   await page.evaluate(() => { (window).__TEST_DC_SENDS__.length = 0; });
-  await page.evaluate(() => { const v = document.getElementById('self-view'); v.dataset.controls = 'shown'; v.querySelector('.self-view-off').click(); });
+  await page.evaluate(() => document.querySelector('#live-call-panel .live-cam-btn').click());
   await until(page, () => document.getElementById('self-view').hidden === true, undefined, '4: the view stayed after camera off');
   const off = await upstream(page, 'live-camera-off');
   const state = await page.evaluate(async () => {
@@ -198,7 +198,7 @@ export default async function run({ page, log }) {
   // ONE way to end a call (owner, box round 1): the view has no hang-up;
   // the call bar's End ends the call and the view goes with it.
   const ctl = await page.evaluate(() => [...document.querySelectorAll('#self-view .self-view-controls button')].map((b) => b.className));
-  assert(!ctl.some((c) => /self-view-end/.test(c)) && ctl.length === 3, `5: switch, off, minimize only: ${JSON.stringify(ctl)}`);
+  assert(ctl.length === 2 && ctl[0].includes('self-view-switch') && ctl[1].includes('self-view-min'), `5: switch and minimize only: ${JSON.stringify(ctl)}`);
   await page.click('#call-pill-end');
   await until(page, async () => { const c = await import('/build/audio/realtime/controls.mjs'); return !c.isOpen() && !c.isReconnecting(); }, undefined, '5: the call bar End did not hang up');
   await until(page, () => document.getElementById('self-view').hidden === true, undefined, '5: the view stayed after the call');

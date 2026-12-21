@@ -7,7 +7,9 @@ final class LiveCamera {
         didSet { UserDefaults.standard.set(wanted, forKey: "parley.liveCamera") }
     }
     var active: Bool { preview != nil }
-    var busy: Bool { starting || active }
+    var busy: Bool { starting || active || paused }
+    var paused: Bool { pauseReason != nil }
+    private var pauseReason: CameraPause?
     private var starting = false
     private var feedStarted = false
     private(set) var preview: AVCaptureVideoPreviewLayer?
@@ -25,8 +27,31 @@ final class LiveCamera {
         if busy { stop() } else { start() }
     }
 
+    func handle(_ event: CameraPause.Event, token: Int? = nil) {
+        let action = CameraPause.action(event, paused: pauseReason, wanted: wanted && busy,
+                                        live: send != nil, current: token.map { generation.accepts($0) } ?? true)
+        switch action {
+        case .none: break
+        case .pause:
+            // Keep the session and its end observer until recovery or teardown.
+            pauseReason = .interruption
+            lastSent = .distantPast
+        case .suspend:
+            stop()
+            pauseReason = .background
+        case .resume:
+            // Invalidate the old feed before awaiting permission again.
+            release()
+            start(front: front)
+        }
+    }
+
     func start(front: Bool = true) {
-        guard !starting else { return }
+        guard wanted, send != nil, !starting, !paused else { return }
+        if UIApplication.shared.applicationState == .background {
+            pauseReason = .background
+            return
+        }
         let previous = active ? self.front : nil
         starting = true
         let token = generation.begin()
@@ -41,17 +66,17 @@ final class LiveCamera {
             let target = cameras.first { $0.position == (front ? .front : .back) }
             let fallback = previous.flatMap { facing in cameras.first { $0.position == (facing ? .front : .back) } }
             guard let camera = target ?? fallback ?? cameras.first else { return failed("No camera was found.") }
-            open(camera, fallback: target == nil ? nil : fallback)
+            open(camera, fallback: target == nil ? nil : fallback, switching: previous != nil)
         }
     }
 
-    private func open(_ device: AVCaptureDevice, fallback: AVCaptureDevice?) {
+    private func open(_ device: AVCaptureDevice, fallback: AVCaptureDevice?, switching: Bool) {
         let token = generation.begin()
         self.feed?.stop()
         preview = nil
         lastSent = .distantPast
         let feed = CameraFeed { [weak self] jpeg in
-            guard let self, self.generation.accepts(token), self.active else { return }
+            guard let self, self.generation.accepts(token), self.active, !self.paused else { return }
             self.nextID += 1
             if self.send?(CameraFrames.pieces(jpeg, id: self.nextID)) == true { self.lastSent = Date() }
         }
@@ -59,17 +84,20 @@ final class LiveCamera {
         // Attach before startRunning. The same layer follows the view through size changes.
         let layer = AVCaptureVideoPreviewLayer(session: feed.session)
         layer.videoGravity = .resizeAspectFill
-        feed.start(device, interrupted: { [weak self] in
-            guard let self, self.generation.accepts(token) else { return }
-            if self.starting, let fallback { self.open(fallback, fallback: nil); return }
-            self.failed("Camera interrupted.")
+        feed.start(device, event: { [weak self] event in
+            self?.handle(event, token: token)
+        }, error: { [weak self] in
+            guard let self, self.generation.accepts(token), !self.paused else { return }
+            if self.starting, let fallback { self.open(fallback, fallback: nil, switching: true); return }
+            self.failed("The camera stopped unexpectedly.")
         }) { [weak self] started in
             guard let self, self.generation.accepts(token) else { return }
             guard started else {
-                if let fallback { self.open(fallback, fallback: nil); return }
+                if self.paused { return }
+                if let fallback { self.open(fallback, fallback: nil, switching: true); return }
                 return self.failed("The camera could not be started.")
             }
-            let restored = self.feedStarted && self.front == (device.position == .front)
+            let restored = switching && self.front == (device.position == .front)
             self.front = device.position == .front
             self.starting = false
             self.feedStarted = true
@@ -86,9 +114,14 @@ final class LiveCamera {
     }
 
     func stop() {
-        generation.stop()
         if feedStarted { _ = send?([CameraFrames.off]) }
         feedStarted = false
+        release()
+    }
+
+    private func release() {
+        generation.stop()
+        pauseReason = nil
         starting = false
         feed?.stop()
         feed = nil
@@ -109,14 +142,18 @@ private final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
     init(deliver: @escaping @MainActor (Data) -> Void) { self.deliver = deliver }
 
-    func start(_ device: AVCaptureDevice, interrupted: @escaping @MainActor () -> Void,
+    func start(_ device: AVCaptureDevice, event: @escaping @MainActor (CameraPause.Event) -> Void,
+               error: @escaping @MainActor () -> Void,
                completion: @escaping @MainActor (Bool) -> Void) {
-        // An interruption ends this feed. Resuming requires an explicit tap on Camera.
-        for name in [AVCaptureSession.wasInterruptedNotification, AVCaptureSession.runtimeErrorNotification] {
+        // VERIFY-COMPILE: Check notification callback isolation with the iOS SDK.
+        func observe(_ name: Notification.Name, _ action: @escaping @MainActor () -> Void) {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: session, queue: nil) { _ in
-                DispatchQueue.main.async { interrupted() }
+                DispatchQueue.main.async { action() }
             })
         }
+        observe(AVCaptureSession.wasInterruptedNotification) { event(.interrupted) }
+        observe(AVCaptureSession.interruptionEndedNotification) { event(.interruptionEnded) }
+        observe(AVCaptureSession.runtimeErrorNotification, error)
         Self.queue.async { [self] in
             session.automaticallyConfiguresApplicationAudioSession = false
             if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
@@ -135,8 +172,12 @@ private final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             }
             rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
             session.startRunning()
-            let started = session.isRunning && !session.isInterrupted
-            DispatchQueue.main.async { completion(started) }
+            let interrupted = session.isInterrupted
+            let started = session.isRunning
+            DispatchQueue.main.async {
+                if interrupted { event(.interrupted) }
+                completion(started)
+            }
         }
     }
 
@@ -245,7 +286,7 @@ struct CallSelfView: View {
     private var controls: some View {
         VStack(spacing: 0) {
             HStack {
-                if camera.canSwitch {
+                if camera.canSwitch && !camera.paused {
                     control("camera.rotate.fill", "Switch camera") { camera.start(front: !camera.front) }
                 }
                 Spacer()
@@ -257,10 +298,6 @@ struct CallSelfView: View {
                     Text("Voice sees · 1/s").font(.caption2.bold()).foregroundStyle(.white)
                         .padding(4).background(.black.opacity(0.65), in: Capsule())
                 }
-            }
-            HStack {
-                control("video.slash.fill", "Camera off", action: camera.toggle)
-                Spacer()
             }
         }
         .padding(2)

@@ -296,6 +296,28 @@ final class CameraLogicTests: XCTestCase {
         XCTAssertTrue(generation.accepts(next))
     }
 
+    func testCameraPauseAndRecovery() {
+        var generation = CameraGeneration()
+        let token = generation.begin()
+        func action(_ event: CameraPause.Event, _ paused: CameraPause? = nil,
+                    wanted: Bool = true, live: Bool = true) -> CameraPause.Action {
+            CameraPause.action(event, paused: paused, wanted: wanted, live: live, current: generation.accepts(token))
+        }
+        XCTAssertEqual(action(.inactive), .none)
+        XCTAssertEqual(action(.active), .none)
+        XCTAssertEqual(action(.interrupted), .pause)
+        XCTAssertEqual(action(.interruptionEnded, .interruption), .resume)
+        XCTAssertEqual(action(.active, .interruption), .resume)
+        XCTAssertEqual(action(.background, .interruption), .suspend)
+        XCTAssertEqual(action(.interruptionEnded, .background), .none)
+        XCTAssertEqual(action(.active, .background), .resume)
+        XCTAssertEqual(action(.active, .background, wanted: false), .none)
+        XCTAssertEqual(action(.active, .background, live: false), .none)
+        generation.stop()
+        XCTAssertEqual(action(.interruptionEnded, .interruption), .none)
+        XCTAssertEqual(action(.interrupted), .none)
+    }
+
     func testSnapAndClampInAllCorners() {
         let area = SelfViewArea(viewport: .init(width: 390, height: 580), minimized: false)
         for corner in SelfViewArea.Corner.allCases {

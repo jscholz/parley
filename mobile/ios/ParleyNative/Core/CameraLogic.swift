@@ -9,6 +9,23 @@ struct CameraGeneration {
     func accepts(_ token: Int) -> Bool { token == current }
 }
 
+enum CameraPause {
+    case interruption, background
+    enum Event { case inactive, background, active, interrupted, interruptionEnded }
+    enum Action { case none, pause, suspend, resume }
+
+    static func action(_ event: Event, paused: CameraPause?, wanted: Bool, live: Bool, current: Bool) -> Action {
+        guard wanted, live, current else { return .none }
+        switch event {
+        case .inactive: return .none
+        case .background: return paused == .background ? .none : .suspend
+        case .interrupted: return paused == nil ? .pause : .none
+        case .interruptionEnded: return paused == .interruption ? .resume : .none
+        case .active: return paused == nil ? .none : .resume
+        }
+    }
+}
+
 enum CameraFrames {
     static let backlogLimit = 256 * 1024
     static let off = Data(#"{"type":"live-camera-off"}"#.utf8)
