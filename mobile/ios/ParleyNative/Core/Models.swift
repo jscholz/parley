@@ -315,6 +315,29 @@ enum TranscriptItem: Identifiable, Hashable {
         ]
     }
 
+    var displayDate: Date? {
+        switch self {
+        case .user(let message), .assistant(let message), .spoken(let message, _): return message.date
+        case .artifact(_, _, _, let date), .approval(_, _, _, let date), .parleyNote(_, _, _, let date): return date
+        default: return nil
+        }
+    }
+
+    static func foldTools(_ steps: [ToolStep], into items: inout [TranscriptItem], streaming: Bool = false) -> Bool {
+        for index in items.indices.reversed() {
+            switch items[index] {
+            case .spoken, .note, .working: continue
+            case .liveAsk(let id, var ask) where ask.reply == nil:
+                // The live list starts at step one. History may already own its prefix.
+                ask.tools.append(contentsOf: steps.dropFirst(streaming ? ask.tools.count : 0))
+                items[index] = .liveAsk(id: id, ask: ask)
+                return true
+            default: return false
+            }
+        }
+        return false
+    }
+
     /// Speech and tool steps can arrive while the verifier is working.
     /// Only the first ordinary answer in this turn belongs to the check.
     static func foldVerification(_ text: String, into items: inout [TranscriptItem]) -> Bool {
@@ -345,7 +368,9 @@ enum TranscriptItem: Identifiable, Hashable {
         var runID = 0
         var arguments: [String: String] = [:]      // call id -> arguments, from the assistant rows that asked
         func flush() {
-            if !run.isEmpty { out.append(.tools(id: runID, steps: run)); run = [] }
+            guard !run.isEmpty else { return }
+            if !foldTools(run, into: &out) { out.append(.tools(id: runID, steps: run)) }
+            run = []
         }
         for row in rows {
             if row.role == "user", row.origin == "live_ask" {
@@ -354,6 +379,8 @@ enum TranscriptItem: Identifiable, Hashable {
                 continue
             }
             if row.spoken {
+                let words = row.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !words.isEmpty, !(row.role == "user" && words == "You") else { continue }
                 flush()
                 out.append(.spoken(Message(id: row.displayID, key: row.parleyID, text: row.content, date: row.date, interrupted: row.interrupted == true), role: row.role))
                 continue

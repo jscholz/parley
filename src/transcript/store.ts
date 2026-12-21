@@ -1108,6 +1108,16 @@ export function receiveSpeech(chat: string, key: string, item: string,
   notify(chat);
 }
 
+export function endSpeech(chat: string): void {
+  const state = peekState(chat);
+  if (!state?.speech?.length) return;
+  state.speech = state.speech.filter(line => line.storedKey);
+  for (const line of state.speech) {
+    if (line.role === 'assistant' && provisional(line)) line.interrupted = true;
+  }
+  notify(chat);
+}
+
 export function tickSpeech(chat: string, now: number, audible: boolean, interrupt = false): boolean {
   let changed = false;
   let speaking = false;

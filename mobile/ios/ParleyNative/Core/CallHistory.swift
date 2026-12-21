@@ -137,6 +137,7 @@ enum LiveVerdict: Hashable {
 /// The duplex supervisor appends its instructions after the question. Keep unknown
 /// formats intact as delegations, including the agent's separate reply.
 struct LiveAsk: Hashable {
+    var tools: [ToolStep] = []
     let request: String
     let context: [String]
     let pictures: Int

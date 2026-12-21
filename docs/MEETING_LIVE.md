@@ -1,7 +1,7 @@
 # Meeting live preview on the web
 
-On the empty chat screen, choose Audio or Video and press **Record a
-meeting**. The browser remembers the choice on this device. Other start
+On the empty chat screen, open the caret beside **Record a meeting**
+to choose Audio or Video. Press the main button to start. The browser remembers the choice on this device. Other start
 paths stay audio-only. Video saves a JPEG per second with the same
 meeting. Drag the preview, switch cameras where available, or turn off
 the camera while audio continues.
@@ -28,8 +28,8 @@ missing frames and caption failures leave audio recording and sync alone.
 
 ## Inviting the agent
 
-When Realtime is configured, **〈agent name〉 joins** appears beside the
-meeting choices. It starts off and remembers the choice on this device
+When Realtime is configured, **〈agent name〉 joins** appears in the
+same menu. It starts off and remembers the choice on this device
 for starts from the empty chat. **Invite** and **Remove** in the meeting
 panel affect just this meeting. Anyone in the room can address the agent
 by name, for example “redacted, when are we free?” The floating waveform

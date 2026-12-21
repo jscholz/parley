@@ -1,6 +1,6 @@
 // One peer per meeting, independent of the call bar and composer.
 import { levelProbe } from './liveVoice.ts';
-import { receiveSpeech, tickSpeech } from '../../transcript/store.ts';
+import { endSpeech, receiveSpeech, tickSpeech } from '../../transcript/store.ts';
 import { apiUrl } from '../../apiBase.ts';
 import * as mic from '../shared/capture.ts';
 import * as capabilities from '../../speechCapabilities.ts';
@@ -47,7 +47,7 @@ export function streamCaptions(
     if (agent) {
       agent.button.onclick = null;
       agent.button.classList.remove('speaking', 'held');
-      tickSpeech(agent.chat, Date.now(), false, true);
+      endSpeech(agent.chat);
       probe(null);
     }
     if (audio) { audio.pause(); audio.srcObject = null; }
@@ -110,6 +110,11 @@ export function streamCaptions(
       try { ev = JSON.parse(data); } catch { return; }
       if (agent) {
         if (ev?.type === 'live-state' && ['failed', 'ended'].includes(ev.state)) return fail();
+        if (ev?.type === 'live-state' && ev.state === 'ready') status('Live transcript');
+        if (ev?.type === 'live-state' && ev.state === 'reconnecting') {
+          status('Reconnecting to the voice…');
+          tickSpeech(agent.chat, Date.now(), false, true);
+        }
         if (ev?.type === 'live-interrupted') tickSpeech(agent.chat, Date.now(), false, true);
         if (ev?.type === 'live-reply-held') {
           agent.button.classList.add('held');

@@ -96,9 +96,10 @@ CONNECT_TIMEOUT_S = 10.0
 # (Sage answers 503 when every conversation slot is taken).
 BUSY_STATUSES = frozenset({503})
 RECONNECT_BASE_S = 0.5
-RECONNECT_MAX_S = 8.0
+RECONNECT_MAX_S = 5.0
+RECONNECT_WINDOW_S = 60.0
 # Consecutive failed connections before the call is told the server is gone.
-MAX_CONNECT_FAILURES = 6
+MAX_CONNECT_FAILURES = 16
 # How long a finished function waits for the model to stop talking before
 # its result is handed over anyway.
 RESULT_WAIT_FOR_IDLE_S = 30.0
@@ -247,6 +248,7 @@ class LiveSession:
         self._send_dc = send
         self._ws = None
         self._generation = 0            # bumps on every (re)connection
+        self._session_ready = asyncio.Event()
         self._ready = False
         self._active_response: Optional[str] = None
         self._idle = asyncio.Event()
@@ -383,13 +385,21 @@ class LiveSession:
 
     async def run(self) -> None:
         failures = 0
+        deadline = None
+        busy = False
         self._state("connecting")
         try:
             while not self.peer.closed:
+                remaining = deadline - time.monotonic() if deadline else CONNECT_TIMEOUT_S
+                if remaining <= 0:
+                    self._state("failed", "the live voice server is busy with other calls" if busy
+                                else "the live voice server is not reachable")
+                    return
+                busy = False
                 try:
                     ws = await asyncio.wait_for(
                         ws_connect(self.config.ws_url(), self.config.headers(), max_size=2**24),
-                        CONNECT_TIMEOUT_S,
+                        min(CONNECT_TIMEOUT_S, remaining),
                     )
                 except asyncio.CancelledError:
                     raise
@@ -416,6 +426,7 @@ class LiveSession:
                     if self.peer.closed:
                         return
                     if self.config.meeting and self._ending == "max_seconds":
+                        deadline = None
                         failures = 0
                         continue
                     if self._ending:
@@ -424,11 +435,20 @@ class LiveSession:
                         self._state("ended", self._ending)
                         return
                     # A session that lasted is not part of a failing streak.
-                    failures = 0 if time.monotonic() - connected_at > 5.0 else failures + 1
+                    if time.monotonic() - connected_at > 5.0:
+                        failures = 0
+                        deadline = None
+                    failures += 1
+                if deadline is None:
+                    deadline = time.monotonic() + RECONNECT_WINDOW_S
                 if failures >= MAX_CONNECT_FAILURES:
                     self._state("failed", "the live voice server is not reachable")
                     return
                 delay = min(RECONNECT_MAX_S, RECONNECT_BASE_S * (2 ** max(0, failures - 1)))
+                remaining = deadline - time.monotonic()
+                if delay >= remaining:
+                    await asyncio.sleep(max(0, remaining))
+                    continue
                 self._state("reconnecting", f"retrying in {delay:.1f}s")
                 await asyncio.sleep(delay)
         finally:
@@ -683,6 +703,7 @@ class LiveSession:
             self._audio_open = True
             self._ws = None
             self._ready = False
+            self._session_ready.clear()
             self._active_response = None
             self._idle.set()
             # Whatever was queued belongs to a conversation that is gone.
@@ -821,6 +842,7 @@ class LiveSession:
         if self._ready:
             return
         self._ready = True
+        self._session_ready.set()
         self._state("ready")
         # The client's "your turn" cue, as in the other call modes.
         if not self._dc({"type": "listening"}):
@@ -1012,34 +1034,37 @@ class LiveSession:
             return
         self._seen_calls.add(call["call_id"])
         task = asyncio.create_task(
-            self._run_tool(call, self._generation),
+            self._run_tool(call),
             name=f"live-tool-{self.peer.peer_id[:8]}",
         )
         self._tool_tasks.add(task)
         task.add_done_callback(self._tool_tasks.discard)
 
-    async def _run_tool(self, call: Dict[str, str], generation: int) -> None:
+    async def _run_tool(self, call: Dict[str, str]) -> None:
         reply = await self._call_agent(call)
-        if generation != self._generation or self._ws is None:
-            # The connection that asked is gone, and the new one never
-            # heard of this call. The answer is in the chat regardless.
-            logger.info("[live] peer %s tool result arrived after a reconnect; not spoken", self.peer.peer_id)
-            self._dc({"type": "live-delegation", "state": "failed", "detail": "the call reconnected before the agent answered; its reply is in the chat"})
-            return
-        output = spoken_tool_output(reply, meeting=bool(self.config.meeting))
-        await self._send(proto.function_output(call["call_id"], output))
-        if self.config.meeting:
-            # Sage consumes the result directly. response.create would
-            # grant one held reply, even under never.
-            return
-        # Asking for a response while one is in progress is an error, so
-        # let the model finish whatever it is saying first.
-        try:
-            await asyncio.wait_for(self._idle.wait(), RESULT_WAIT_FOR_IDLE_S)
-        except asyncio.TimeoutError:
-            pass
-        if generation == self._generation:
-            await self._send(proto.response_create())
+        # The task belongs to the call, even if its socket goes away.
+        # run() cancels waiting tasks at hang-up.
+        output = proto.function_output(call["call_id"], spoken_tool_output(reply, meeting=bool(self.config.meeting)))
+        while not self.peer.closed:
+            await self._session_ready.wait()
+            if not self._ready:
+                continue
+            generation = self._generation
+            if not await self._send(output):
+                if generation == self._generation:
+                    self._session_ready.clear()
+                continue
+            if self.config.meeting:
+                # response.create would grant a held reply even under never.
+                return
+            try:
+                await asyncio.wait_for(self._idle.wait(), RESULT_WAIT_FOR_IDLE_S)
+            except asyncio.TimeoutError:
+                pass
+            if generation == self._generation and await self._send(proto.response_create()):
+                return
+            if generation == self._generation:
+                self._session_ready.clear()
 
     async def _call_agent(self, call: Dict[str, str]) -> AgentReply:
         if call["name"] != TOOL_NAME:

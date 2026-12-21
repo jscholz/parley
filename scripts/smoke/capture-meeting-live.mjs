@@ -15,10 +15,12 @@ export default async function run({ page, mock }) {
   await page.click('#btn-new-chat-header');
   await page.waitForSelector('#empty-chat-record');
   const mode = value => page.locator(`[data-meeting-mode="${value}"]`);
+  assert.equal(await mode('audio').isVisible(), false);
+  await page.click('#meeting-options');
   await mode('audio').click();
-  assert.equal(await mode('audio').getAttribute('aria-pressed'), 'true');
+  assert.equal(await mode('audio').getAttribute('aria-checked'), 'true');
   await mode('video').click();
-  assert.equal(await mode('video').getAttribute('aria-pressed'), 'true');
+  assert.equal(await mode('video').getAttribute('aria-checked'), 'true');
   assert.equal(await page.evaluate(() => localStorage.getItem('parley.meetingMode')), 'video');
 
   // Keep the browser's real MediaRecorder, fake camera device and JPEG encoder.
@@ -48,9 +50,13 @@ export default async function run({ page, mock }) {
     frames.push([req.url(), req.postDataBuffer()?.subarray(0, 2).toString('hex')]);
     return route.fulfill({ status: frames.length === 1 ? 503 : 200, json: {} });
   });
-  const join = page.locator('#meeting-join input');
+  assert.equal(await page.textContent('#meeting-start-label'), 'Record a video meeting');
+  assert.ok(await page.isVisible('#meeting-video-icon'));
+  const join = page.locator('#meeting-join');
   assert.equal(await join.isChecked(), false);
-  await join.check();
+  await join.click();
+  await page.keyboard.press('Escape');
+  assert.equal(await join.isVisible(), false);
   assert.equal(await page.evaluate(() => localStorage.getItem('parley.meetingJoin')), '1');
   await page.click('#empty-chat-record');
   await page.waitForSelector('#self-view:visible');

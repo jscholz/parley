@@ -387,11 +387,12 @@ no per-item playhead, so clients reveal one word per 375 ms from detected
 remote audio, falling back to a start 750 ms after the first transcript
 if audio levels are unavailable or silent. A stored final can arrive
 during playback. Interruption freezes the heard prefix and marks it
-“cut off”. A fresh history load can only show flags the backend retains.
+“cut off” only if words were revealed. Unconfirmed lines disappear at hang-up.
+A fresh history load can only show flags the backend retains.
 
 An `origin: "live_ask"` turn appears as a collapsed activity row under
 the matching voice line. Expand it to read the request, camera picture
-count and agent reply. *Call context* reveals the digest before
+count, tool steps and agent reply. *Call context* reveals the digest before
 `[Request from the live call]`. A delegation also keeps the agent's
 written answer in the thread.
 
@@ -417,7 +418,7 @@ the full reply without a mark. Unrecognised requests remain delegations.
 - A `response.done` with `status: "failed"` is shown the same way
   (`status_details.error.message`).
 - When the socket closes for any reason while the call is up, the bridge
-  stops playback, reconnects with backoff (0.5 s doubling to 8 s),
+  stops playback, reconnects with backoff (0.5 s doubling to 5 s),
   configures the new session as in §2, and carries on. **A new
   connection is a new conversation**: the bridge does not replay
   history — unless the server advertises `context_seed` (§11), when
@@ -426,14 +427,13 @@ the full reply without a mark. Unrecognised requests remain delegations.
   prefixed with the connection after a reconnect (`c2:item_1`), and
   everything the bridge keyed by item or call id (interrupted replies,
   answered calls, partial transcripts) starts empty on the new
-  connection. After six consecutive failed connections it gives up and
+  connection. After about a minute of retries it gives up and
   tells the user; the client then hangs up (mic and camera stop), and if
   it does not within 5 s the bridge ends the peer itself.
 - OpenAI ends a session after 60 minutes; that is handled as any other
   close.
-- A function result that becomes ready after a reconnect is not sent
-  (the new session never made the call). The agent's reply is in the
-  chat.
+- The bridge holds pending function results until the next session is
+  ready and sends them there. If the call ends, the reply remains in chat.
 - When the call ends the bridge closes the socket.
 
 ## 9. Images (the camera)

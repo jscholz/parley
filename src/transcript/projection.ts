@@ -859,14 +859,17 @@ export function project(state: ChatState): BubbleSpec[] {
   if (!state.pagination.hasMoreNewer) for (const line of state.speech ?? []) {
     const i = specs.findIndex(s => s.key === line.storedKey);
     if (i < 0 && line.storedKey) continue;
-    if (!line.visible && !line.interrupted) {
+    if (!hasSpokenText(line.role, line.visible)) {
       if (i >= 0) specs.splice(i, 1);
       continue;
     }
     const spoken: LiveLineSpec = { kind: 'liveLine', role: line.role, key: line.key,
       timestamp: line.timestamp, text: line.visible, provisional: provisional(line), interrupted: line.interrupted };
     if (i >= 0) specs[i] = spoken;
-    else specs.push(spoken);
+    else {
+      const later = specs.findIndex(s => s.timestamp > line.timestamp);
+      specs.splice(later < 0 ? specs.length : later, 0, spoken);
+    }
   }
   return projectLiveAsks(specs, new Map(state.speech?.map(line => [line.key, line.text])));
 }
@@ -874,7 +877,15 @@ export function project(state: ChatState): BubbleSpec[] {
 // Pair after sorting and deduplication so history and SSE share the same
 // rules. Only a verification consumes its turn's first assistant reply.
 function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): BubbleSpec[] {
-  if (!specs.some(s => s.kind === 'user' && s.origin === LIVE_ASK_ORIGIN)) return specs;
+  // An active tool row is pinned below streaming replies. Match by its
+  // turn key so the row stays inside the right hand-over throughout.
+  const turns = new Set(specs.flatMap(s =>
+    s.kind === 'user' && s.origin === LIVE_ASK_ORIGIN ? ['turn:' + s.key] : []));
+  if (!turns.size) return specs;
+  const work = new Map<string, ActivityRowSpec>();
+  for (const spec of specs) {
+    if (spec.kind === 'activityRow' && turns.has(spec.key)) work.set(spec.key, spec);
+  }
   const result: BubbleSpec[] = [];
   // The recorder queues line uploads independently of ask_agent. Match a
   // late voice by its quote, staying within this call and hand-over.
@@ -913,17 +924,21 @@ function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): Bu
             }
           }
         }
+        const activity = work.get('turn:' + spec.key);
         result.splice(target ? result.indexOf(target) + 1 : result.length, 0, {
           kind: 'activityRow', key: 'ask:' + spec.key, timestamp: spec.timestamp,
-          tools: [], complete: true, liveAsk: ask });
+          tools: activity?.tools ?? [], complete: activity?.complete ?? true, liveAsk: ask });
         pending = ask;
         continue;
       }
     }
+    if (spec.kind === 'activityRow' && work.has(spec.key)) continue;
     if (pending && spec.kind === 'assistant') {
-      const verification = !!pending.voicedAnswer;
-      Object.assign(pending, spec.streaming || !verification ? { answer: spec.text } : liveReplyView(spec.text));
-      if (target && pending.verdict) target.verdict = pending.verdict;
+      if (!spec.text.trim()) continue;
+      const ask = pending;
+      const verification = !!ask.voicedAnswer;
+      Object.assign(ask, spec.streaming || !verification ? { answer: spec.text } : liveReplyView(spec.text));
+      if (target && ask.verdict) target.verdict = ask.verdict;
       pending = undefined;
       if (verification) continue;
     }

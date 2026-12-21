@@ -705,6 +705,9 @@ private struct LiveAskView: View {
                         Label(ask.pictures == 1 ? "1 camera picture" : "\(ask.pictures) camera pictures", systemImage: "camera")
                             .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                     }
+                    ForEach(Array(ask.tools.enumerated()), id: \.element.id) { index, step in
+                        ToolStepDetail(index: index, step: step)
+                    }
                     if let reply = ask.reply, !reply.isEmpty {
                         Text(reply).textSelection(.enabled)
                     }
@@ -752,6 +755,32 @@ private struct ToolActivityRow: View {
     }
 }
 
+// VERIFY-COMPILE: Shared by the sheet and the expanded hand-over.
+private struct ToolStepDetail: View {
+    let index: Int
+    let step: ToolStep
+
+    var body: some View {
+        DisclosureGroup {
+            if let result = step.result {
+                Text(result + (step.truncated ? "\n…" : ""))
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(Theme.Colors.textSecondary)
+                    .textSelection(.enabled)
+            } else {
+                Text("No output yet.").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(index + 1). \(step.name)").font(Theme.Fonts.small.weight(.semibold))
+                if !step.argumentSummary.isEmpty {
+                    Text(step.argumentSummary).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(3)
+                }
+            }
+        }
+    }
+}
+
 /// What the agent did between two messages: each tool, what it was asked, and the start of what came back.
 private struct ToolStepsSheet: View {
     let steps: [ToolStep]
@@ -760,23 +789,7 @@ private struct ToolStepsSheet: View {
     var body: some View {
         NavigationStack {
             List(Array(steps.enumerated()), id: \.element.id) { index, step in
-                DisclosureGroup {
-                    if let result = step.result {
-                        Text(result + (step.truncated ? "\n…" : ""))
-                            .font(.system(.footnote, design: .monospaced))
-                            .foregroundStyle(Theme.Colors.textSecondary)
-                            .textSelection(.enabled)
-                    } else {
-                        Text("No output yet.").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("\(index + 1). \(step.name)").font(Theme.Fonts.small.weight(.semibold))
-                        if !step.argumentSummary.isEmpty {
-                            Text(step.argumentSummary).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary).lineLimit(3)
-                        }
-                    }
-                }
+                ToolStepDetail(index: index, step: step)
             }
             .navigationTitle(steps.count == 1 ? "1 step" : "\(steps.count) steps")
             .navigationBarTitleDisplayMode(.inline)

@@ -1,6 +1,6 @@
 import { getSharedAudioCtx } from '../shared/platform.ts';
 import { getAgentLabel } from '../../config.ts';
-import { receiveSpeech, tickSpeech } from '../../transcript/store.ts';
+import { endSpeech, receiveSpeech, tickSpeech } from '../../transcript/store.ts';
 import * as conn from './realtime.ts';
 
 // Observe the existing tracks without routing microphone audio to speakers
@@ -35,6 +35,7 @@ export function levelProbe() {
 const mic = levelProbe();
 const remote = levelProbe();
 let timer: ReturnType<typeof setInterval> | undefined;
+let reconnecting = false;
 let asking = false;
 let speaking = false;
 let audible = false;
@@ -42,6 +43,7 @@ let chat = '';
 let session = 0;
 
 export function callStatus(): string {
+  if (reconnecting) return 'Reconnecting to the voice…';
   return asking ? 'Asking ' + (getAgentLabel() || 'your agent') : speaking ? 'Voice speaking' : 'Listening';
 }
 
@@ -70,7 +72,8 @@ export function end(): void {
   mic(null);
   remote(null);
   document.querySelector('#live-mic-level')?.setAttribute('hidden', '');
-  tickSpeech(chat, Date.now(), false, true);
+  endSpeech(chat);
+  reconnecting = false;
   asking = speaking = audible = false;
   chat = '';
 }
@@ -79,6 +82,9 @@ export function onEvent(ev: conn.DataChannelEvent): void {
   if (conn.currentMode() !== 'live') return;
   // The ordered channel can open before the connected state callback.
   if (timer == null && ev.type.startsWith('live-')) begin();
+  if (ev.type === 'live-state' && (ev.state === 'ready' || ev.state === 'reconnecting')) {
+    reconnecting = ev.state === 'reconnecting';
+  }
   if (ev.type === 'live-transcript' && ev.item_id && typeof ev.text === 'string'
       && (ev.role === 'assistant' || ev.role === 'user')) {
     const id = ev.item_id;

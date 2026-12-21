@@ -544,7 +544,10 @@ final class TranscriptStore {
             overlay.append(.assistant(Message(id: Self.liveID(reply.id, index), key: nil, text: text, date: nil, pending: true)))
         }
         if !liveTools.isEmpty {
-            overlay.append(.tools(id: -2, steps: liveTools.enumerated().map { ToolStep(id: -1000 - $0.offset, name: $0.element) }))
+            let steps = liveTools.enumerated().map { ToolStep(id: -1000 - $0.offset, name: $0.element) }
+            if !TranscriptItem.foldTools(steps, into: &all, streaming: true) {
+                overlay.append(.tools(id: -2, steps: steps))
+            }
         }
         if working { overlay.append(.working(id: -1)) }
         // Speech continues while ask_agent runs. Keep that turn together at

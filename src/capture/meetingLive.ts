@@ -14,7 +14,7 @@ const preference = 'parley.meetingMode';
 
 export function initMeetingLive(start: () => void): void {
   const panel = document.getElementById('meeting-live');
-  if (!panel) {
+  if (!panel || !document.getElementById('meeting-menu')) {
     // An older cached shell must still be able to start a recording.
     document.getElementById('empty-chat-record')?.addEventListener('click', start);
     return;
@@ -23,12 +23,47 @@ export function initMeetingLive(start: () => void): void {
   const lines = panel.querySelector<HTMLElement>('.meeting-lines')!;
   const interim = lines.querySelector<HTMLElement>('.meeting-interim')!;
   const choices = document.querySelectorAll<HTMLButtonElement>('[data-meeting-mode]');
+  const menu = document.getElementById('meeting-menu')!;
+  const caret = document.getElementById('meeting-options')!;
+  function showMenu(open: boolean): void {
+    menu.hidden = !open;
+    caret.setAttribute('aria-expanded', String(open));
+    if (open) menu.querySelector<HTMLButtonElement>('[role=radio][aria-checked=true]')?.focus();
+  }
+  caret.onclick = () => showMenu(!!menu.hidden);
+  document.addEventListener('pointerdown', e => {
+    if (!menu.hidden && !caret.parentElement!.contains(e.target as Node)) showMenu(false);
+  });
+  caret.parentElement!.addEventListener('focusout', e => {
+    if (e.relatedTarget && !caret.parentElement!.contains(e.relatedTarget as Node)) showMenu(false);
+  });
+  caret.parentElement!.addEventListener('keydown', e => {
+    if (!menu.hidden && e.key === 'Escape') {
+      showMenu(false);
+      caret.focus();
+    }
+  });
   let video = false;
   function select(on: boolean): void {
     video = on;
-    choices.forEach(b => b.setAttribute('aria-pressed', String((b.dataset.meetingMode === 'video') === video)));
+    document.getElementById('meeting-start-label')!.textContent = video ? 'Record a video meeting' : 'Record a meeting';
+    document.getElementById('meeting-video-icon')!.hidden = !video;
+    document.getElementById('meeting-audio-icon')!.hidden = video;
+    choices.forEach(b => {
+      const checked = (b.dataset.meetingMode === 'video') === video;
+      b.setAttribute('aria-checked', String(checked));
+      b.tabIndex = checked ? 0 : -1;
+    });
   }
-  try { select(localStorage.getItem(preference) === 'video'); } catch { /* device storage disabled */ }
+  try { video = localStorage.getItem(preference) === 'video'; } catch { /* device storage disabled */ }
+  select(video);
+  choices.forEach(b => b.addEventListener('keydown', e => {
+    if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    const other = choices[video ? 0 : 1];
+    other.click();
+    other.focus();
+  }));
   choices.forEach(b => b.addEventListener('click', () => {
     select(b.dataset.meetingMode === 'video');
     try { localStorage.setItem(preference, video ? 'video' : 'audio'); } catch { /* session only */ }
@@ -36,7 +71,7 @@ export function initMeetingLive(start: () => void): void {
 
   // Only starts from the landing button inherit this device’s choices.
   const join = document.querySelector<HTMLElement>('#meeting-join')!;
-  const choice = join.querySelector('input')!;
+  let inviteAgent = false;
   const invite = document.querySelector<HTMLButtonElement>('#meeting-invite')!;
   const voice = document.querySelector<HTMLButtonElement>('#meeting-voice')!;
   const available = () => availableStyles(caps.get()).includes('realtime');
@@ -51,9 +86,12 @@ export function initMeetingLive(start: () => void): void {
     voice.querySelector('span')!.textContent =
       (voice.getAttribute('aria-pressed') === 'true' ? 'Unmute ' : 'Mute ') + getAgentLabel();
   };
-  try { choice.checked = localStorage.getItem('parley.meetingJoin') === '1'; } catch { /* session only */ }
-  choice.onchange = () => {
-    try { localStorage.setItem('parley.meetingJoin', choice.checked ? '1' : '0'); } catch { /* session only */ }
+  try { inviteAgent = localStorage.getItem('parley.meetingJoin') === '1'; } catch { /* session only */ }
+  join.setAttribute('aria-checked', String(inviteAgent));
+  join.onclick = () => {
+    inviteAgent = !inviteAgent;
+    join.setAttribute('aria-checked', String(inviteAgent));
+    try { localStorage.setItem('parley.meetingJoin', inviteAgent ? '1' : '0'); } catch { /* session only */ }
   };
   function switchPeer(withAgent: boolean): void {
     peer?.abort();
@@ -90,8 +128,9 @@ export function initMeetingLive(start: () => void): void {
   window.addEventListener(caps.CHANGED_EVENT, refresh);
   let useCamera = false;
   document.getElementById('empty-chat-record')?.addEventListener('click', () => {
+    showMenu(false);
     useCamera = video;
-    joined = choice.checked && available();
+    joined = inviteAgent && available();
     start();
   });
 
