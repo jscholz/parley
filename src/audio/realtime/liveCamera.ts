@@ -365,7 +365,7 @@ async function tick(): Promise<void> {
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, size.w, size.h);
     if (hooks.uploadFrame) {
-      // Count outstanding HTTP bytes like bufferedAmount. No retry queue.
+      // Count outstanding HTTP bytes like bufferedAmount. The meeting sink owns any queued retries.
       const takenAt = Date.now();
       const jpeg = await new Promise<Blob | null>(resolve => canvas!.toBlob(resolve, 'image/jpeg', JPEG_QUALITY));
       if (!jpeg || stream !== source) return;

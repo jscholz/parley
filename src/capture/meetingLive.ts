@@ -1,13 +1,13 @@
 // Observe the recorder. Nothing in the recording path awaits these extras.
+import { frameBuffer } from './frameBuffer.ts';
 import { getCaptureState, type CaptureUiState } from './recorder.ts';
 import { toast } from '../toast.ts';
 import { icon } from '../ui/icons.ts';
 import { apiUrl } from '../apiBase.ts';
-import * as settings from '../settings.ts';
 import { getAgentLabel } from '../config.ts';
 import * as caps from '../speechCapabilities.ts';
-import { availableStyles, liveTranscription } from '../audio/realtime/callStyle.ts';
-import { streamCaptions } from '../audio/realtime/meetingCaptions.ts';
+import { availableStyles } from '../audio/realtime/callStyle.ts';
+import { joinMeeting } from '../audio/realtime/meetingAgent.ts';
 import * as camera from '../audio/realtime/liveCamera.ts';
 import * as selfView from '../audio/realtime/selfView.ts';
 
@@ -110,19 +110,9 @@ export function initMeetingLive(start: () => void): void {
     if (!session) return;
     peer = new AbortController();
     const signal = peer.signal;
-    const captions = liveTranscription(settings.get());
-    const meeting = captions && captureId ? { captureId, startedAt: getCaptureState().startedAt } : undefined;
-    let lastStatus: string | undefined;
-    const status = (message: string) => {
-      const text = captions ? message : 'Live transcription off';
-      if (signal.aborted) return;
-      if (text === lastStatus) return;
-      lastStatus = text;
-      window.dispatchEvent(new CustomEvent(MEETING_STATUS, { detail: { captureId, text } }));
-    };
-    status('Connecting live transcript…');
-    if (joined && chat) {
-      streamCaptions(signal, status, meeting, {
+    window.dispatchEvent(new CustomEvent(MEETING_STATUS, { detail: { captureId, text: 'Live transcript' } }));
+    if (joined && chat && captureId) {
+      joinMeeting(signal, captureId, {
         chat, name: getAgentLabel(), button: voice, refresh,
         onChannel: current => { channel = current; },
         unavailable: () => {
@@ -130,7 +120,7 @@ export function initMeetingLive(start: () => void): void {
           toast(getAgentLabel() + ' unavailable', 'err');
         },
       });
-    } else if (captions) streamCaptions(signal, status, meeting);
+    }
   }
   invite.onclick = () => switchPeer(!joined);
   window.addEventListener(caps.CHANGED_EVENT, refresh);
@@ -226,14 +216,14 @@ function startVideo(state: CaptureUiState, signal: AbortSignal,
       });
     },
     onFrameSent: () => selfView.setSending(true),
-    uploadFrame: async (body, takenAt) => {
+    uploadFrame: frameBuffer(async (body, takenAt) => {
       if (!getCaptureState().registered) throw new Error('Waiting for capture registration');
       // Same wall-relative clock as segment t0 and marks.
       const t = Math.max(0, takenAt - state.startedAt);
       const res = await fetch(url + '?t_ms=' + t, {
         method: 'POST', body, signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
       });
-      if (!res.ok) throw new Error('Frame upload failed');
-    },
+      if (!res.ok && ![400, 409, 413, 415].includes(res.status)) throw new Error('Frame upload failed');
+    }),
   }).catch(cameraOff);
 }

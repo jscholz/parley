@@ -1,7 +1,7 @@
-// Partial persistence (2026-10-21): a segment is 45 s long and used to
+// Partial persistence (2026-10-21): a segment is 5 s long and used to
 // exist only in memory until its seal, so a page the OS killed or froze
 // mid-segment lost all of it. The recorder now rewrites the running
-// segment's chunks-so-far to IndexedDB every ~5 s as a `partial` row
+// segment's chunks-so-far to IndexedDB every ~2 s as a `partial` row
 // (same key the seal overwrites). The uploader must ignore partial rows;
 // the seal replaces the row and the upload proceeds exactly once.
 
@@ -30,7 +30,7 @@ export default async function run({ page, log, mock }) {
   }, null, { timeout: 8000, polling: 50 });
   log('capture started');
 
-  // A partial row for seq 0 must appear well before the 45 s seal.
+  // A partial row for seq 0 must appear well before the 5 s seal.
   const t0 = Date.now();
   let rows = [];
   while (Date.now() - t0 < 15_000) {

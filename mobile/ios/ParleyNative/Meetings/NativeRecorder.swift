@@ -8,7 +8,7 @@ import UserNotifications
 /// The native meeting recorder (2026-11-16, after the LocalGlobe loss).
 ///
 /// Records the microphone with AVAudioEngine and writes the audio to
-/// self-contained ~45 s AAC segment FILES under the app sandbox as it is
+/// self-contained ~5 s AAC segment FILES under the app sandbox as it is
 /// captured. Nothing here depends on the WKWebView page being alive: with
 /// `UIBackgroundModes = [audio]` iOS keeps a running input engine alive with
 /// the screen locked, and the files are the recording whether or not
@@ -129,7 +129,7 @@ final class NativeRecorder {
     private var reason: String?
     private var captureId: String?
     private var startedAtMs: Int64 = 0
-    private var segmentMs: Int = 45_000
+    private var segmentMs: Int = 5_000 // VERIFY-COMPILE: overwritten by start.
     private var uploadBase = ""
     private var client = "cap-recorder"
     private var seq = 0

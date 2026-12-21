@@ -17,7 +17,7 @@ import {
   addMark, getCapture, setCaptureHooks, listCaptures, sweepCaptures,
 } from '../capture.ts';
 import {
-  initCaptureTranscription, recoverPendingTranscriptions, rebuildTranscript, postMeetingSpan,
+  initCaptureTranscription, recoverPendingTranscriptions, rebuildTranscript,
 } from '../captureTranscribe.ts';
 
 let dir = '';
@@ -297,7 +297,6 @@ test('diarize=true: stitched audio → speaker-turn transcript REPLACES transcri
   assert.match(t, /\*\*Speaker 1\*\* \[0:06\]: I have the numbers\./);
   assert.ok(t.indexOf('[MARK 0:05]') < t.indexOf('Speaker 1'), 'mark interleaved by time');
   const plain = await fs.readFile(path.join(dir, m.id, 'transcript.plain.md'), 'utf8');
-  await assert.rejects(postMeetingSpan(m.id, { peer: 'late' }), /recording meeting/);
   assert.equal(await rebuildTranscript(m.id), t, 'late rebuild preserves diarized transcript');
   assert.match(plain, /plain 0\./);            // stitched version preserved
   assert.ok(calls.some((u) => u.includes('/v1/transcribe-diarized')));
@@ -593,13 +592,13 @@ test('activation pushes the live transcript doc at once — empty, honest, then 
   assert.equal(first.source, 'capture');
   assert.equal(first.capture_id, m.id);
   assert.match(String(first.content), /recording in progress/);
-  assert.match(String(first.content), /first words land in about a minute/);
+  assert.match(String(first.content), /first words land after audio uploads/);
   assert.doesNotMatch(String(first.content), /words of segment/);
 
   await seg(m.id, 0, 0);
   await waitFor(async () => pushed.some((p) => /words of segment 0/.test(String(p.content))));
   const filled = pushed[pushed.length - 1];
-  assert.match(String(filled.content), /new lines arrive about a minute after they are spoken/);
+  assert.match(String(filled.content), /recording in progress/);
   assert.doesNotMatch(String(filled.content), /first words land/);
 });
 
@@ -629,28 +628,129 @@ test('boot recovery and retro-diarize leave live calls alone (their text comes f
   await assert.rejects(retroDiarize(call.id), /live call/);
 });
 
-test('meeting spans survive retries, fill uncovered segments and yield to final STT', async () => {
+
+test('offline burst drains once, corrects settled spans by overlap and preserves final', async () => {
+  const { meetingLines } = await import('../meetingLines.ts');
+  const calls: number[] = [];
+  const batches: number[] = [];
   const docs: any[] = [];
-  wire(fakeBridge(n => 'segment-' + n).fn, { pushFn: (d: any) => docs.push(d) });
-  const { id } = await activateCapture((await createCapture({ diarize: false })).id);
-  const span = { peer: 'mic', first: 0, stop: 1,
-    lines: [{ t_ms: 1000, end_ms: 2000, text: 'raw', speaker: 1 }] };
-  await postMeetingSpan(id, span);
-  assert.match(docs.at(-1).content, /Speaker 1.*raw/);
-  assert.equal(docs.at(-1).live, true);
-  const fix = { ...span, replace: true, lines: [{ ...span.lines[0], text: 'fixed' }] };
-  await postMeetingSpan(id, fix);
-  await postMeetingSpan(id, fix);
-  assert.equal(await postMeetingSpan(id, span), 1);
-  await seg(id, 0, 0);
-  await seg(id, 1, 45000);
-  await waitFor(async () => docs.some(d => d.content.includes('segment-1')));
-  const live = await rebuildTranscript(id);
-  assert.match(live, /fixed[\s\S]*segment-1/);
-  assert.doesNotMatch(live, /raw|segment-0/);
+  wire(async (url, init) => {
+    const body = String(init?.body);
+    if (String(url).includes('transcribe-diarized')) {
+      batches.push(Number(body));
+      const utterances = body === '15' ? [{ speaker: 0, start: 0, text: 'Full recording' }]
+        : batches.length === 1 ? [
+          { speaker: 8, start: 0, text: 'First' }, { speaker: 1, start: 20, text: 'Second' },
+        ] : [
+          { speaker: 9, start: 0, text: 'Context only' }, { speaker: 9, start: 6, text: 'Same voice' },
+          { speaker: 1, start: 11, text: 'New voice' },
+        ];
+      return Response.json({ utterances });
+    }
+    calls.push(Number(body.slice(6)));
+    return Response.json({ transcript: body });
+  }, {
+    pushFn: (doc: any) => docs.push(doc),
+    stitchFn: async (files: string[], out: string, _format: string, context?: string) => {
+      if (batches.length === 1) assert.match(context!, /5\.m4a$/);
+      await fs.writeFile(out, String(files.length));
+      return out;
+    },
+  });
+  const { id } = await createCapture({ diarize: true, autoIngest: false });
+  for (let n = 0; n < 8; n++) await seg(id, n, 123 + n * 5000);
+  await waitFor(async () => (await meetingLines(id)).length === 8);
+  assert.deepEqual(batches, []);
+  assert.deepEqual((await meetingLines(id)).map(l => l.t_ms), calls.map(n => 123 + n * 5000));
+  for (let n = 8; n < 15; n++) await seg(id, n, 123 + n * 5000);
+  await seg(id, 14, 70123);
+  await waitFor(async () => (await meetingLines(id)).some(l => l.text === 'Same voice'));
+  assert.deepEqual(calls, Array.from({ length: 15 }, (_, n) => n));
+  assert.deepEqual((await meetingLines(id)).map(l => [l.text, l.speaker]), [
+    ['First', 1], ['Second', 2], ['Same voice', 2], ['New voice', 3],
+    ['audio-12', undefined], ['audio-13', undefined], ['audio-14', undefined],
+  ]);
   await stopCapture(id);
   await waitFor(async () => docs.at(-1)?.live === false);
-  await assert.rejects(postMeetingSpan(id, span), /recording meeting/);
-  assert.match(docs.at(-1).content, /segment-0/);
-  assert.doesNotMatch(docs.at(-1).content, /fixed/);
+  assert.deepEqual(batches, [6, 6, 15]);
+  assert.match(await rebuildTranscript(id), /Full recording/);
+});
+
+test('legacy 45 second uploads use recorder spans and cached text survives restart', async () => {
+  const { meetingLines } = await import('../meetingLines.ts');
+  const { calls, fn } = fakeBridge(n => 'legacy ' + n);
+  wire(fn);
+  const { id } = await createCapture({ diarize: false });
+  await seg(id, 0, 91);
+  await seg(id, 1, 45098);
+  await waitFor(async () => (await meetingLines(id)).length === 2);
+  await fs.unlink(path.join(dir, id, 'meeting-lines.json'));
+  await recoverPendingTranscriptions(listCaptures);
+  await waitFor(async () => (await meetingLines(id)).length === 2);
+  assert.deepEqual(calls, [0, 1]);
+  assert.deepEqual((await meetingLines(id)).map(l => l.t_ms), [91, 45098]);
+  await stopCapture(id);
+  await waitFor(async () => (await getCapture(id)).status === 'complete');
+});
+
+test('an out-of-order upload waits for its predecessor and duplicate acks do not run STT', async () => {
+  const { fn, calls } = fakeBridge(n => 'words ' + n);
+  wire(fn);
+  const { id } = await createCapture({ diarize: false });
+  for (const n of [2, 0, 2, 1]) await seg(id, n, n * 5000);
+  await waitFor(async () => calls.length === 3);
+  assert.deepEqual(calls, [0, 1, 2]);
+  await stopCapture(id);
+  await waitFor(async () => (await getCapture(id)).status === 'complete');
+});
+
+test('late correction cannot replace the full recording, even when the provider ignores stop', async () => {
+  const { meetingLines } = await import('../meetingLines.ts');
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  let started = false;
+  let returned = false;
+  wire(async (url, init) => {
+    if (!String(url).includes('transcribe-diarized')) return Response.json({ transcript: 'raw' });
+    const live = String(init?.body) === '6';
+    if (live) {
+      started = true;
+      await blocked;
+      returned = true;
+    }
+    return Response.json({ utterances: [{ speaker: 0, start: 0, text: live ? 'Too late' : 'Canonical' }] });
+  }, {
+    stitchFn: async (files: string[], out: string) => {
+      await fs.writeFile(out, String(files.length));
+      return out;
+    },
+  });
+  const { id } = await createCapture({ diarize: true, autoIngest: false });
+  for (let n = 0; n < 9; n++) await seg(id, n, n * 5000);
+  await waitFor(async () => started);
+  await stopCapture(id);
+  await waitFor(async () => (await getCapture(id)).status === 'complete');
+  release();
+  await waitFor(async () => returned && !(await fs.readdir(path.join(dir, id))).some(f => f.startsWith('window-')));
+  assert.ok((await meetingLines(id)).every(l => !l.settled));
+  const doc = await fs.readFile(path.join(dir, id, 'transcript.md'), 'utf8');
+  assert.match(doc, /Canonical/);
+  assert.doesNotMatch(doc, /Too late/);
+});
+
+test('web seam metadata survives replay and trims only with a matching successor', async () => {
+  const { seamLimits } = await import('../captureStitch.ts');
+  const { id } = await createCapture({});
+  const bytes = Buffer.from('audio-0');
+  const meta = { mime: 'audio/webm', t0Ms: 95, nextT0Ms: 5101 };
+  await putSegment(id, 0, bytes, meta);
+  assert.equal((await putSegment(id, 0, bytes, meta)).duplicate, true);
+  const [first] = (await getCapture(id)).segments;
+  assert.equal(first.next_t0_ms, 5101);
+  assert.deepEqual(seamLimits([first]), [undefined]);
+  await seg(id, 1, 5101);
+  await seg(id, 2, 10101);
+  const units = (await getCapture(id)).segments;
+  assert.deepEqual(seamLimits(units), [5006, undefined, undefined]);
+  assert.deepEqual(seamLimits([first, units[2]]), [undefined, undefined]);
 });

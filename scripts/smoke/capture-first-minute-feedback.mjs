@@ -89,7 +89,7 @@ export default async function run({ page, log, mock }) {
   log(`P1 pie: shown=${b.shown} ${a.pct}% → ${b.pct}% label=${JSON.stringify(b.label)}`);
   if (!b.shown) failures.push('P1: no pie on the pill while recording');
   if (!(b.pct > a.pct)) failures.push(`P1: the pie is not filling (${a.pct}% → ${b.pct}%)`);
-  if (!/^Chunk 1: \d+ s of 45 s · first chunk$/.test(b.label)) failures.push(`P1: pie label ${JSON.stringify(b.label)}`);
+  if (!/^Chunk 1: \d+ s of 5 s · first chunk$/.test(b.label)) failures.push(`P1: pie label ${JSON.stringify(b.label)}`);
 
   // ── P2 — pause seals the chunk; the ring reports its fate ──────────
   await page.click('#capture-pill-pause');
@@ -107,7 +107,7 @@ export default async function run({ page, log, mock }) {
   mock.pushEnvelope({
     type: 'doc_show', chat_id: CHAT_ID, title: 'Meeting (live)', format: 'markdown',
     path: `/captures/${st0.captureId}/transcript.md`, source: 'capture', capture_id: st0.captureId,
-    content: '# Meeting\n\n_Live transcript — recording in progress; updates roughly every minute._\n\n**[+0:00]** the first words.\n',
+    content: '# Meeting\n\n_Live transcript — recording in progress._\n\n**[+0:00]** the first words.\n',
     displayed_at: Date.now(),
   });
   await pollUntil(
@@ -127,7 +127,7 @@ export default async function run({ page, log, mock }) {
   await page.waitForTimeout(1_200);
   const c = await pie(page);
   log(`P4 after resume: ${c.pct}% label=${JSON.stringify(c.label)} ring=${c.chunk}`);
-  if (!c.shown || c.pct > 10) failures.push(`P4: chunk 2 did not restart the pie (${c.pct}%)`);
+  if (!c.shown || c.pct > 25) failures.push(`P4: chunk 2 did not restart the pie (${c.pct}%)`);
   if (!/^Chunk 2: /.test(c.label)) failures.push(`P4: label should count chunk 2: ${JSON.stringify(c.label)}`);
 
   await page.click('#capture-pill-stop');

@@ -16,7 +16,7 @@ import { createReadStream } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { getCapture, segmentPath, captureDirPath, CaptureError } from './capture.ts';
-import { ffmpegStitch, type StitchFormat } from './captureStitch.ts';
+import { ffmpegStitch, seamLimits, type StitchFormat } from './captureStitch.ts';
 
 let stitchOverride: ((files: string[], out: string, format: StitchFormat) => Promise<string>) | null = null;
 
@@ -108,7 +108,7 @@ async function ensurePlaybackFile(id: string): Promise<string> {
   let p = inflight.get(id);
   if (!p) {
     const stitch = stitchOverride ?? ffmpegStitch;
-    p = stitch(m.segments.map((s) => segmentPath(id, s)), out, 'm4a')
+    p = stitch(m.segments.map((s) => segmentPath(id, s)), out, 'm4a', undefined, seamLimits(m.segments))
       .then((file) => { layoutChecked.add(file); return file; })
       .finally(() => inflight.delete(id));
     inflight.set(id, p);

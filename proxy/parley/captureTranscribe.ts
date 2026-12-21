@@ -1,26 +1,7 @@
-/**
- * Rolling transcription pipeline — capture plan §3.3 Phase 2.
- *
- * Hooks into capture.ts (setCaptureHooks at server boot) and turns
- * sealed segments into a LIVE transcript:
- *
- *   segment stored ─→ audio-bridge /v1/transcribe ─→ seg/<seq>.txt
- *        └→ rebuild transcript.md (all .txt in seq order + [MARK]s)
- *        └→ debounced doc_show push → Docs shelf refreshes in place
- *
- * Durability model: the per-segment TEXT files are the source of
- * truth; transcript.md is always REBUILT from them (same philosophy as
- * capture.ts's index.json — derived artifacts can't disagree with what
- * they derive from, and a proxy restart mid-meeting loses nothing:
- * boot recovery re-enqueues any segment audio lacking its .txt twin).
- *
- * The stitched rolling transcript IS the canonical transcript when
- * diarize=false (plan §1.5 — segments are sealed at clean recorder
- * boundaries with no overlap, so ordered append needs no seam dedup;
- * the memo path's dedup exists because its chunks overlap by 2.5s).
- * diarize=true parks the capture for the Phase-3 pass.
- */
-
+// Recorder uploads → cached batch text → durable lines → shared document.
+// Settled windows replace whole sequence spans. Final STT owns the document
+// after diarized_at. The cache also imports pre-upgrade recordings on boot.
+import { correctedLines, type Turn } from './meetingWindow.ts';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 
@@ -34,7 +15,7 @@ import {
 } from './capture.ts';
 import { meetingLines, serializeTranscript, storeMeetingSpan } from './meetingLines.ts';
 import { pushEnvelope } from './stream.ts';
-import { ffmpegStitch } from './captureStitch.ts';
+import { ffmpegStitch, passOneAudio, seamLimits } from './captureStitch.ts';
 import { playbackFileFor } from './captureAudio.ts';
 import { dispatchInternalMessage } from './messages.ts';
 import { topicalTitleFromTranscript } from './meetingTitles.ts';
@@ -45,7 +26,7 @@ export interface TranscribeConfig {
   /** audio-bridge base URL (server.ts's AUDIO_BRIDGE_UPSTREAM). */
   bridgeUrl: string;
   fetchFn?: typeof fetch;
-  /** doc_show push debounce. Segments arrive ~45s apart, so the
+  /** doc_show push debounce. Segments arrive ~5s apart, so the
    *  default pushes essentially per-segment while coalescing the
    *  catch-up burst after an outage. Tests shrink it. */
   pushDebounceMs?: number;
@@ -93,6 +74,11 @@ function keytermsQuery(): string {
 
 interface CaptureJob {
   queue: SegmentMeta[];
+  windowStart: number; // next sequence eligible for correction
+  gapTimer?: ReturnType<typeof setTimeout>;
+  ready: number; // highest sequence drained, including silence
+  recovered?: Set<number>;
+  correcting?: boolean;
   running: boolean;
   stopped: boolean;          // user stopped; finalize when queue drains
   /** finalize() single-run latch — a tail segment arriving during the
@@ -111,7 +97,7 @@ const jobs = new Map<string, CaptureJob>();
 function job(id: string): CaptureJob {
   let j = jobs.get(id);
   if (!j) {
-    j = { queue: [], running: false, stopped: false, finalizing: false, pushTimer: null, lastPushAt: 0 };
+    j = { queue: [], windowStart: 0, ready: -1, running: false, stopped: false, finalizing: false, pushTimer: null, lastPushAt: 0 };
     jobs.set(id, j);
   }
   return j;
@@ -211,7 +197,7 @@ async function retitleFromTranscript(m: CaptureManifest): Promise<void> {
   }
 }
 
-// ── Transcript assembly (pure w.r.t. the .txt files + manifest) ────────
+// ── Transcript assembly (stored lines and manifest) ────────
 
 /** One line saying where the recording has no audio, or null when it is
  *  whole (2026-12-09: a 39-minute meeting with 19 minutes of audio read as
@@ -234,9 +220,6 @@ export async function coverageCause(m: CaptureManifest): Promise<string | null> 
   return [...new Set(hit)].slice(0, 3).join('; ');
 }
 
-/** Rebuild transcript.md from every seg/<seq>.txt present, in seq
- *  order, interleaving [MARK]s by timestamp. Untranscribed tail
- *  segments simply aren't in it yet. */
 /** "2026-10-23 18:53" in the server's LOCAL time zone. The header used
  *  toISOString() and printed UTC — a meeting recorded at 18:53 BST read
  *  "Recorded 17:53" in the doc (field 2026-10-23). */
@@ -268,43 +251,19 @@ export function rebuildTranscript(id: string): Promise<string> {
   return serializeTranscript(id, () => renderTranscript(id));
 }
 
-export function postMeetingSpan(id: string, body: unknown): Promise<number> {
-  return serializeTranscript(id, async () => {
-    const total = await storeMeetingSpan(id, body);
-    await renderTranscript(id);
-    await pushDoc(id, { immediate: true });
-    return total;
-  });
-}
-
 async function renderTranscript(id: string): Promise<string> {
   const m = await getCapture(id);
   if (m.diarized_at) return fs.readFile(transcriptPath(m), 'utf8');
-  // Keep the live lines between stop and the final pass (status 'transcribing'), so the document does not
-  // fall back to 45 s segment text for the minute before the diarized transcript lands.
-  const captions = m.status === 'recording' || m.status === 'transcribing' ? await meetingLines(id) : [];
+  const captions = (await meetingLines(id)).filter(l => l.peer === 'recorder');
   const live = m.status === 'recording' || m.status === 'transcribing';
   const lines: string[] = [`# ${m.title}`, '', '', ''];
   const marks = [...m.marks].sort((a, b) => a.t_ms - b.t_ms);
   let markIdx = 0;
-  let transcribed = 0;
   const entries = captions.map(l => ({
     time: l.t_ms,
     body: l.speaker ? `**Speaker ${l.speaker}** [${fmtOffset(l.t_ms)}]: ${l.text}`
-      : `**[+${fmtOffset(l.t_ms)}]** ${l.text}`,
+      : `**[+${fmtOffset(l.t_ms)}]** ${liveParagraphs(l.text).join('\n\n')}`,
   }));
-  for (const [index, seg] of m.segments.entries()) {
-    // Segment STT has no word times. Admit only entirely uncovered chunks.
-    const end = Math.min(seg.t0_ms + 45_000, m.segments[index + 1]?.t0_ms ?? Infinity);
-    if (captions.some(l => l.t_ms < end && l.end_ms > seg.t0_ms)) continue;
-    let text: string;
-    try {
-      text = (await fs.readFile(segTextPath(m, seg.seq), 'utf8')).trim();
-    } catch { continue; }
-    transcribed++;
-    if (text) entries.push({ time: seg.t0_ms,
-      body: `**[+${fmtOffset(seg.t0_ms)}]** ${liveParagraphs(text).join('\n\n')}` });
-  }
   for (const entry of entries.sort((a, b) => a.time - b.time)) {
     while (markIdx < marks.length && marks[markIdx].t_ms <= entry.time) {
       lines.push(`**[MARK ${fmtOffset(marks[markIdx++].t_ms)}]**`, '');
@@ -319,10 +278,8 @@ async function renderTranscript(id: string): Promise<string> {
   // live (field 2026-11-02: "when I start recording I should get a
   // transcript immediately"), so before the first chunk lands it says
   // honestly what it is waiting for instead of showing a bare title.
-  lines[2] = captions.length ? '_Live transcript — recording in progress._' : live
-    ? (transcribed === 0
-      ? '_Live transcript — recording in progress; the first words land in about a minute._'
-      : '_Live transcript — recording in progress; new lines arrive about a minute after they are spoken, and speakers are added when it ends._')
+  lines[2] = live
+    ? (captions.length ? '_Live transcript — recording in progress._' : '_Live transcript — recording in progress — the first words land after audio uploads._')
     : `_Recorded ${fmtLocalStamp(m.started_at)} · ${fmtOffset((m.ended_at ?? m.started_at) - m.started_at)}_`;
   const note = live ? null : coverageNote(m);
   if (note) lines.splice(4, 0, note, '');
@@ -341,9 +298,9 @@ async function renderTranscript(id: string): Promise<string> {
 async function pushDoc(id: string, opts?: { immediate?: boolean }): Promise<void> {
   if (!cfg) return;
   const j = job(id);
-  // Segments land every ~45 s, so this only coalesces bursts (a backlog
+  // Segments land every ~5 s, so this only coalesces bursts (a backlog
   // flushing after a dropout); a single new segment shows within seconds.
-  const debounce = cfg.pushDebounceMs ?? 5_000;
+  const debounce = cfg.pushDebounceMs ?? 500;
   const due = Date.now() - j.lastPushAt >= debounce;
   if (!opts?.immediate && !due) {
     if (j.pushTimer == null) {
@@ -391,14 +348,15 @@ async function pushDoc(id: string, opts?: { immediate?: boolean }): Promise<void
 async function transcribeSegment(m: CaptureManifest, seg: SegmentMeta): Promise<void> {
   if (!cfg) return;
   const fetchFn = cfg.fetchFn ?? fetch;
-  const audio = await fs.readFile(segmentPath(m.id, seg));
+  let input: Awaited<ReturnType<typeof passOneAudio>> | undefined;
   const maxAttempts = cfg.maxAttempts ?? 4;
   for (let attempt = 1; ; attempt++) {
     try {
+      input ??= await passOneAudio(segmentPath(m.id, seg), seg);
       const res = await fetchFn(new URL('/v1/transcribe' + keytermsQuery(), cfg.bridgeUrl).toString(), {
         method: 'POST',
-        headers: { 'content-type': seg.mime },
-        body: audio,
+        headers: { 'content-type': input.mime },
+        body: input.audio,
         signal: AbortSignal.timeout(120_000),
       });
       const data: any = await res.json().catch(() => ({}));
@@ -409,7 +367,7 @@ async function transcribeSegment(m: CaptureManifest, seg: SegmentMeta): Promise<
     } catch (e) {
       if (attempt >= maxAttempts) {
         // Render an explicit failure marker rather than silently
-        // dropping a minute of meeting — the raw audio persists, so a
+        // dropping part of a meeting — the raw audio persists, so a
         // retro re-transcription can always fill the hole.
         await fs.writeFile(
           segTextPath(m, seg.seq),
@@ -423,34 +381,120 @@ async function transcribeSegment(m: CaptureManifest, seg: SegmentMeta): Promise<
   }
 }
 
-/** Serial per-capture drain. Segments arrive pre-ordered (the client
- *  uploader is serial), but the queue tolerates out-of-order arrivals:
- *  rebuildTranscript orders by seq regardless of completion order. */
-async function drain(id: string): Promise<void> {
+// A separate serial worker so slow diarization never holds up pass one
+// or stop. Only commit while this very recording is still active.
+async function correctWindows(id: string, j: CaptureJob): Promise<void> {
+  j.correcting = true;
+  try {
+    while (cfg && !j.stopped && jobs.get(id) === j) {
+      const m = await getCapture(id);
+      if (m.status !== 'recording' || m.diarized_at) return;
+      const units = m.segments;
+      const newest = units.find(s => s.seq === j.ready);
+      const first = units.findIndex(s => s.seq >= j.windowStart);
+      if (!newest || !units[first]) return;
+      const start = units[first].t0_ms;
+      let stop = first + 1;
+      while (units[stop] && units[stop].t0_ms - start < 29_000) stop++;
+      if (!units[stop] || units[stop].t0_ms + 10_000 > newest.t0_ms) return;
+      const end = units[stop].t0_ms;
+      j.windowStart = units[stop].seq;
+      // Long legacy files and clock discontinuities stay on pass one.
+      if (end - start > 36_000 || units[stop].seq - units[first].seq !== stop - first ||
+          units.slice(first, stop).some((s, i) => units[first + i + 1].t0_ms - s.t0_ms > 7500)) continue;
+      const rows = await meetingLines(id);
+      if (rows.some(l => l.peer === 'recorder' && l.settled && l.first === units[first].seq)) continue;
+      const prev = units[first - 1];
+      const context = prev && start - prev.t0_ms <= 6500 && rows.some(l => l.settled && l.stop === units[first].seq)
+        ? prev : undefined;
+      const tmp = path.join(captureDirPath(id), `window-${tmpCounter++}.m4a`);
+      try {
+        const out = await (cfg.stitchFn ?? ffmpegStitch)(
+          units.slice(first, stop).map(s => segmentPath(id, s)), tmp, 'm4a',
+          context && segmentPath(id, context), seamLimits(units.slice(first, stop + 1)).slice(0, -1));
+        const res = await (cfg.fetchFn ?? fetch)(new URL('/v1/transcribe-diarized' + keytermsQuery(), cfg.bridgeUrl).toString(), {
+          method: 'POST', headers: { 'content-type': 'audio/mp4' },
+          body: await fs.readFile(out), signal: AbortSignal.timeout(30_000),
+        });
+        if (!res.ok) throw new Error(`diarization HTTP ${res.status}`);
+        const { utterances } = await res.json() as { utterances: Turn[] };
+        if (!Array.isArray(utterances) || utterances.some(t => !Number.isFinite(t.start) || !Number.isInteger(t.speaker))) continue;
+        const lines = correctedLines(utterances, rows, start, end, context?.t0_ms);
+        if (!lines.length) continue;
+        await serializeTranscript(id, async () => {
+          if (j.stopped || jobs.get(id) !== j) return;
+          await storeMeetingSpan(id, { peer: 'recorder', replace: true,
+            first: units[first].seq, stop: units[stop].seq, lines });
+          await renderTranscript(id);
+          void pushDoc(id);
+        });
+      } catch (e) {
+        console.warn(`[capture-transcribe] retaining first pass for ${id} at ${start}: ${e}`);
+      } finally {
+        await fs.rm(tmp, { force: true });
+      }
+    }
+  } catch (e) {
+    console.warn(`[capture-transcribe] window drain ${id}: ${e}`);
+  } finally {
+    j.correcting = false;
+  }
+}
+
+// The uploaders are serial, but retries and background transfers can race.
+// Give a missing predecessor a chance to arrive. Never block later audio
+// indefinitely on a lost file, and flush every available unit on stop.
+async function drain(id: string, skipGap = false): Promise<void> {
   const j = job(id);
   if (j.running) return;
+  if (j.gapTimer && !skipGap && !j.stopped && j.queue[0]?.seq > j.ready + 1) return;
+  if (j.gapTimer) clearTimeout(j.gapTimer);
+  j.gapTimer = undefined;
   j.running = true;
   try {
     while (j.queue.length) {
+      if (!skipGap && !j.stopped && j.queue[0].seq > j.ready + 1) {
+        j.gapTimer = setTimeout(() => {
+          if (jobs.get(id) === j) void drain(id, true);
+        }, 5000);
+        return;
+      }
+      skipGap = false;
       const seg = j.queue.shift()!;
-      const m = await getCapture(id);
-      await transcribeSegment(m, seg);
-      if (m.diarized_at) {
-        // Reopened after a speaker pass (late segments from an offline
-        // phone): keep the diarized transcript on the shelf; the text is
-        // in seg/<n>.txt and the next finalize re-runs the full pass.
+      if (j.recovered?.delete(seg.seq)) {
+        j.ready = Math.max(j.ready, seg.seq);
         continue;
       }
-      await rebuildTranscript(id);
+      const m = await getCapture(id);
+      const cache = segTextPath(m, seg.seq);
+      try { await fs.access(cache); }
+      catch { await transcribeSegment(m, seg); }
+      j.ready = Math.max(j.ready, seg.seq);
+      if (jobs.get(id) !== j) return;
+      if (m.diarized_at) continue;
+      const text = (await fs.readFile(cache, 'utf8')).trim();
+      await serializeTranscript(id, async () => {
+        if (text) await storeMeetingSpan(id, {
+          peer: 'recorder', first: seg.seq, stop: seg.seq + 1,
+          lines: [{ t_ms: seg.t0_ms, end_ms: seg.next_t0_ms ?? seg.t0_ms + 5000, text }],
+        });
+        await renderTranscript(id);
+      });
       void pushDoc(id);
+      if (m.diarize && !j.correcting && !j.stopped) void correctWindows(id, j);
     }
-    if (j.stopped && !j.finalizing) await finalize(id);
+    if (j.recovered) {
+      j.recovered = undefined;
+      const m = await getCapture(id);
+      if (m.diarize && !j.correcting && !j.stopped) void correctWindows(id, j);
+    }
   } catch (e) {
     console.error(`[capture-transcribe] drain error for ${id}: ${String(e)}`);
   } finally {
     j.running = false;
     // Segments enqueued while finalizing/looping — re-enter.
-    if (j.queue.length) void drain(id);
+    if (j.queue.length && !j.gapTimer && jobs.get(id) === j) void drain(id);
+    else if (j.stopped && !j.finalizing && jobs.get(id) === j) void finalize(id);
   }
 }
 
@@ -538,7 +582,7 @@ async function runDiarizePass(id: string): Promise<boolean> {
     const out = await stitch(
       m.segments.map((s) => segmentPath(m.id, s)),
       playbackFileFor(m.id, m.segments.length),
-      'm4a',
+      'm4a', undefined, seamLimits(m.segments),
     );
     const audio = await fs.readFile(out);
     const fetchFn = cfg.fetchFn ?? fetch;
@@ -696,13 +740,19 @@ export function initCaptureTranscription(config: TranscribeConfig): void {
       if (m.minted_session) void renameWithRetry(m.id, m.linked_chat, m.title);
       // The live transcript doc opens NOW, empty but honest, so the
       // Docs shelf shows the meeting from the first second rather than
-      // after the first chunk transcribes (~a minute of nothing).
+      // after the first chunk transcribes.
       void rebuildTranscript(m.id)
         .then(() => pushDoc(m.id, { immediate: true }))
         .catch((e) => console.warn(`[capture-transcribe] ${m.id}: initial doc push failed: ${String(e)}`));
     },
     onSegmentStored(m, seg) {
-      job(m.id).queue.push(seg);
+      const j = job(m.id);
+      // A stale-healed recording reopens with a fresh job and a durable prefix.
+      if (j.ready < 0 && !j.running && !j.queue.length && m.segments[seg.seq - 1]?.seq === seg.seq - 1) {
+        j.ready = seg.seq - 1;
+      }
+      j.queue.push(seg);
+      j.queue.sort((a, b) => a.seq - b.seq);
       void drain(m.id);
     },
     onPatched(m) {
@@ -711,18 +761,16 @@ export function initCaptureTranscription(config: TranscribeConfig): void {
       // exists yet (a rename during the first minute has nothing to push).
       void fs.access(transcriptPath(m)).then(() => pushDoc(m.id, { immediate: true })).catch(() => {});
     },
-    onStopRequested(m) {
+    onStopRequested() {
       // Pure claim — no work here; the stop state isn't saved yet
       // (audit 2026-07-09: finalizing from the claim raced
       // stopCapture's own save and could wedge 'transcribing').
-      job(m.id).stopped = true;
       return true;
     },
     onStopCommitted(m) {
       const j = job(m.id);
-      // Finalize now if transcription already caught up; otherwise
-      // drain() finalizes when the queue empties.
-      if (!j.running && !j.queue.length && !j.finalizing) void finalize(m.id);
+      j.stopped = true;
+      if (!j.running && !j.finalizing) void drain(m.id);
     },
     onDiscarded(id) {
       // Soft-discard (Recently Deleted): drop queued work — the files
@@ -781,12 +829,19 @@ export async function recoverPendingTranscriptions(
     if ((row as { kind?: string }).kind === 'live-call') continue;
     try {
       const m = await getCapture(row.id);
-      for (const seg of m.segments) {
-        try { await fs.access(segTextPath(m, seg.seq)); }
-        catch { job(m.id).queue.push(seg); }
+      const j = job(m.id);
+      const rows = (await meetingLines(m.id)).filter(l => l.peer === 'recorder');
+      const covered = new Set<number>();
+      for (const row of rows) {
+        for (let n = row.first; n < row.stop; n++) covered.add(n);
       }
-      if (row.status === 'transcribing') job(m.id).stopped = true;
-      if (job(m.id).queue.length || row.status === 'transcribing') void drain(m.id);
+      // Reuse settled spans and previously committed first-pass lines.
+      // Import old caches and repair crashes between cache and line commit.
+      j.recovered = covered;
+      j.queue.push(...m.segments);
+      j.stopped = row.status === 'transcribing';
+      if (rows.length) await rebuildTranscript(m.id);
+      if (j.queue.length || j.stopped) void drain(m.id, true);
     } catch { /* torn capture — the stale heal covers it */ }
   }
 }

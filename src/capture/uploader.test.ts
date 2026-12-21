@@ -316,3 +316,18 @@ test('onAcked fires per acknowledged segment with its identity', async () => {
   await up.drained();
   assert.deepEqual(acked, [0, 1]);
 });
+
+test('a thirty second backlog retains each five-second file and recorder clock across retries', async () => {
+  const captureId = 'cap_9_aaaaaa';
+  for (let seq = 5; seq >= 0; seq--) {
+    await putSegment({ captureId, seq, t0Ms: 83 + seq * 5000, mime: 'audio/mp4', blob: blobOf('unit' + seq) });
+  }
+  const requests: any[] = [];
+  const up = createUploader({ baseDelayMs: 1, fetchFn: async (_, opts) => {
+    const headers = new Headers(opts?.headers);
+    requests.push([await (opts!.body as Blob).text(), Number(headers.get('x-parley-t0-ms'))]);
+    return new Response('{}', { status: requests.length === 1 ? 503 : 200 });
+  } });
+  await up.drained();
+  assert.deepEqual(requests, [0, 0, 1, 2, 3, 4, 5].map(i => ['unit' + i, 83 + i * 5000]));
+});

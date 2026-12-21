@@ -7,6 +7,9 @@
  * player strip needed the same primitive (capture plan §3.6).
  */
 
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import type { SegmentMeta } from './capture.ts';
 import { promises as fs } from 'node:fs';
 
 export type StitchFormat = 'wav16k' | 'm4a';
@@ -15,14 +18,68 @@ export type StitchFormat = 'wav16k' | 'm4a';
  *  linked) — see the note at the call site. Exported for the tests. */
 export const SPEECH_NORMALISE = 'speechnorm=e=12.5:r=0.0001:l=1';
 
+const run = promisify(execFile);
+
+// Only trim when the successor really exists. A crash during handoff
+// may leave the outgoing file as the only durable copy of its tail.
+export function seamLimits(units: SegmentMeta[]): (number | undefined)[] {
+  return units.map((s, i) => {
+    const next = units[i + 1];
+    return next && next.seq === s.seq + 1 && s.next_t0_ms === next.t0_ms
+      ? next.t0_ms - s.t0_ms : undefined;
+  });
+}
+
+// Pass one runs before the successor uploads. Its start event was
+// recorded with this seal. Leave the original bytes and SHA untouched.
+export async function passOneAudio(file: string, seg: SegmentMeta) {
+  if (seg.next_t0_ms == null) return { audio: await fs.readFile(file), mime: seg.mime };
+  const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', file,
+    '-af', trimFilter(seg.next_t0_ms - seg.t0_ms), '-ac', '1', '-ar', '16000',
+    '-f', 'wav', 'pipe:1'], { encoding: 'buffer', maxBuffer: 16_000_000, timeout: 30_000 });
+  return { audio: stdout, mime: 'audio/wav' };
+}
+
+function trimFilter(ms?: number) {
+  // Count decoded samples, independent of container start PTS/encoder delay.
+  return 'asetpts=N/SR/TB' + (ms == null ? '' : `,atrim=duration=${ms / 1000}`);
+}
+
+// Bound open inputs even for hours of five-second files. Decode each
+// independently for codec priming, then concat lossless batches.
+async function trimmedBatches(files: string[], limits: (number | undefined)[], dir: string) {
+  const parts: string[] = [];
+  for (let i = 0; i < files.length; i += 32) {
+    const batch = files.slice(i, i + 32);
+    const filters = batch.map((_, j) => `[${j}:a]${trimFilter(limits[i + j])}[a${j}]`);
+    const inputs = batch.map((_, j) => `[a${j}]`).join('');
+    filters.push(`${inputs}concat=n=${batch.length}:v=0:a=1`);
+    const part = `${dir}/${i}.flac`;
+    await run('ffmpeg', ['-v', 'error', ...batch.flatMap(f => ['-i', f]),
+      '-filter_complex', filters.join(';'), '-ac', '1', '-ar', '48000', part], { timeout: 600_000 });
+    parts.push(part);
+  }
+  return parts;
+}
+
 /** Concat + transcode `segmentFiles` (in order) into `outFile`.
  *  Returns outFile. Throws with ffmpeg's stderr tail on failure. */
 export async function ffmpegStitch(
   segmentFiles: string[],
   outFile: string,
   format: StitchFormat = 'wav16k',
+  contextFile?: string,
+  limits: (number | undefined)[] = [],
 ): Promise<string> {
-  const { execFile } = await import('node:child_process');
+  if (limits.some(ms => ms != null)) {
+    const dir = await fs.mkdtemp(outFile + '.parts-');
+    try {
+      const parts = await trimmedBatches(segmentFiles, limits, dir);
+      return await ffmpegStitch(parts, outFile, format, contextFile);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
   const listFile = `${outFile}.list.txt`;
   await fs.writeFile(
     listFile,
@@ -37,7 +94,10 @@ export async function ffmpegStitch(
   // same audio normalised). speechnorm is the purpose-built speech
   // filter: ~1 s/hour of CPU, no look-ahead pass. Applied to BOTH
   // outputs so playback of a quiet meeting is audible too.
-  args.push('-af', SPEECH_NORMALISE);
+  if (contextFile) {
+    args.push('-i', contextFile, '-filter_complex',
+      `[1:a]apad,atrim=duration=5,apad=pad_dur=1,asetpts=PTS-STARTPTS[p];[p][0:a]concat=n=2:v=0:a=1,${SPEECH_NORMALISE}`);
+  } else args.push('-af', SPEECH_NORMALISE);
   if (format === 'wav16k') args.push('-ac', '1', '-ar', '16000');
   // +faststart moves the moov index to the FRONT of the file. ffmpeg's
   // default writes it last; Chrome copes by range-reading the tail

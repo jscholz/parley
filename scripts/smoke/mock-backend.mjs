@@ -1147,7 +1147,7 @@ export async function installMockBackend(page) {
       const docPath = `/captures/${cap.id}/transcript.md`;
       const env = {
         type: 'doc_show', chat_id: cap.linked_chat || '', title: `${cap.title} (live)`,
-        content: `# ${cap.title}\n\n_Live transcript — recording in progress; the first words land in about a minute._\n`,
+        content: `# ${cap.title}\n\n_Live transcript — recording in progress; the first words land after audio uploads._\n`,
         format: 'markdown', path: docPath, displayed_at: Date.now(), source: 'capture', capture_id: cap.id, duration_ms: 0,
       };
       const docId = docIdFor(docPath, env.title);
@@ -1474,7 +1474,7 @@ export async function installMockBackend(page) {
   // long-lived SSE channel: `pushReply` / `pushSessionChanged` write
   // straight to `streamSubs` and the PWA sees them immediately, no
   // EventSource-reconnect hop required.
-  await page.route('**/api/parley/stream', async (route) => {
+  await page.route(/\/api\/parley\/stream(?:\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     if (streamOutage || streamOnlyOutage) {
       // Non-200 makes the EventSource fail HARD (readyState CLOSED, no
@@ -1486,7 +1486,7 @@ export async function installMockBackend(page) {
     if (streamConnectDelayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, streamConnectDelayMs));
     }
-    const lastEventId = route.request().headers()['last-event-id'];
+    const lastEventId = route.request().headers()['last-event-id'] ?? new URL(route.request().url()).searchParams.get('last_event_id');
     // Forward Last-Event-Id as a query param too — some Playwright
     // versions strip the header when overriding `url`.
     const target = lastEventId

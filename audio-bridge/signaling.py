@@ -58,7 +58,6 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 import re
 from typing import Any, Dict, Optional
 
@@ -120,7 +119,6 @@ async def handle_offer(request: "web.Request") -> "web.Response":
         )
 
     try:
-        offered = time.monotonic()
         payload = await _read_json(request)
     except ValueError as e:
         return _err(str(e))
@@ -128,6 +126,8 @@ async def handle_offer(request: "web.Request") -> "web.Response":
     sdp = payload.get("sdp") or ""
     sdp_type = payload.get("type") or "offer"
     mode = (payload.get("mode") or "stream").lower()
+    if payload.get("captions_only"):
+        return _err("Meeting transcription uses recorder uploads")
     if not sdp or sdp_type != "offer":
         return _err("missing or non-offer sdp")
     if mode not in {"stream", "talk", "live"}:
@@ -198,8 +198,6 @@ async def handle_offer(request: "web.Request") -> "web.Response":
         print(f"[ice-trace {peer_id[:8]}] +{ms}ms {event}{' ' + extra if extra else ''}", flush=True, file=_ice_sys.stderr)
     _ice_trace("offer-received", f"mode={mode}")
     peer = PeerSession(peer_id=peer_id, mode=mode, pc=pc)
-    # Meeting captions skip dictation storage and dispatch.
-    peer.extra["captions_only"] = mode == "stream" and payload.get("captions_only") is True
     peer.extra["conv_name"] = conv_name
     peer.extra["chat_id"] = chat_id
     # Bridge dispatches to <proxy>/api/<be>/responses, NOT directly to the
@@ -267,41 +265,10 @@ async def handle_offer(request: "web.Request") -> "web.Response":
     import dispatch_listener
     import barge_policy
 
-    if payload.get("meeting_pass") is True and (peer.extra["captions_only"] or (live_config and live_config.meeting)):
-        from meeting_pass import MeetingPass
-        from meeting_lines import MeetingLines
+    if live_config and live_config.meeting and _PROXY_URL:
         capture = payload.get("capture_id")
-        offset = payload.get("capture_offset_ms")
-        sink = None
-        if (isinstance(capture, str) and re.fullmatch(r"cap_[0-9]+_[0-9a-f]{6}", capture)
-                and type(offset) is int and 0 <= offset < 2**53 and _PROXY_URL):
-            sink = MeetingLines(_PROXY_URL, capture, peer_id, offset, offered)
-
-        from providers import stt_capabilities
-        from providers.base import STT_DIARIZE
-        declared = stt_capabilities(_VOICE_CONFIG.stt.provider)
-
-        async def transcribe(provider, audio, mime):
-            diarize = getattr(provider, "transcribe_diarized", None)
-            if sink and diarize and (declared is None or STT_DIARIZE in declared):
-                return await diarize(audio, mime)
-            return await provider.transcribe(audio, mime)
-
-        if live_config:
-            import live_voice
-            rate = live_voice.proto.SAMPLE_RATE
-
-            async def batch(audio, mime):
-                from contextlib import aclosing
-                async with aclosing(stt_bridge.get_stt_provider(_VOICE_CONFIG.stt)) as provider:
-                    return await transcribe(provider, audio, mime)
-        else:
-            rate = stt_bridge.TARGET_SAMPLE_RATE
-
-            async def batch(audio, mime):
-                return await transcribe(peer.extra["stt_provider"], audio, mime)
-
-        peer.extra["meeting_pass"] = MeetingPass(peer, rate, batch, stt_bridge._send_data_channel, sink)
+        if isinstance(capture, str) and re.fullmatch(r"cap_[0-9]+_[0-9a-f]{6}", capture):
+            peer.extra["meeting_url"] = f"{_PROXY_URL.rstrip('/')}/api/parley/captures/{capture}/transcript"
 
     if mode == "live":
         import live_voice
@@ -320,8 +287,7 @@ async def handle_offer(request: "web.Request") -> "web.Response":
         # No-op when chat_id is missing (legacy /v1/responses route
         # owns its own per-POST SSE inside _dispatch_to_agent).
         stt_bridge.start_parley_stream(peer)
-    if not peer.extra["captions_only"]:
-        dispatch_listener.attach(peer)
+    dispatch_listener.attach(peer)
 
     # Lifecycle logging — useful for postmortems.
     @pc.on("connectionstatechange")
@@ -353,11 +319,7 @@ async def handle_offer(request: "web.Request") -> "web.Response":
             "[peer %s] data channel opened: label=%s id=%s",
             peer_id, channel.label, channel.id,
         )
-        if peer.extra["captions_only"]:
-            if peer.extra.get("stt_down"):
-                stt_bridge._send_data_channel(peer, {"type": "stt-down"})
-        else:
-            dispatch_listener.bind_if_pending(peer, channel)
+        dispatch_listener.bind_if_pending(peer, channel)
         live = peer.extra.get("live_session")
         if live is not None:
             live.on_data_channel_open()

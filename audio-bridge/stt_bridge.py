@@ -419,17 +419,6 @@ def attach(peer, *, voice_config: VoiceConfig, api_server: Any = None) -> None:
             _run_stt(peer, voice_config, pcm_q, pump_task),
             name=f"webrtc-stt-{peer.peer_id[:8]}",
         )
-        # Provider initialization can fail before the channel opens.
-        if peer.extra.get("captions_only"):
-            def captions_ended(task):
-                if not task.cancelled():
-                    pump_task.cancel()
-                    error = task.exception()
-                    if error:
-                        logger.warning("[stt-bridge] captions ended: %s", error)
-                    peer.extra["stt_down"] = True
-                    _send_data_channel(peer, {"type": "stt-down"})
-            stt_task.add_done_callback(captions_ended)
         peer.stt_task = stt_task
         peer.extra["pump_task"] = pump_task
 
@@ -615,8 +604,6 @@ async def _pump_audio(track, pcm_q: "asyncio.Queue[Optional[bytes]]", peer) -> N
                 bytes_pushed += len(pcm)
                 # Two-pass dictation keeps the audio for a one-pass transcript on finish.
                 dictation_final.append(peer, pcm)
-                if rolling := peer.extra.get("meeting_pass"):
-                    rolling.append(pcm)
                 # If the queue is full, drop frames rather than blocking
                 # the audio pump (which would also block aiortc).  In
                 # practice the consumer should keep up; this guard is
@@ -729,9 +716,6 @@ async def _run_stt(
     else:
         spec = base_spec
     spec = dictation_spec(spec, getattr(peer, "mode", None))
-    if peer.extra.get("captions_only") and spec.provider == "deepgram":
-        from dataclasses import replace
-        spec = replace(spec, options={**spec.options, "diarize": True})
     stt = get_stt_provider(spec)
     # Two-pass dictation's batch transcript uses this peer's provider (its keyterms).
     peer.extra["stt_provider"] = stt
@@ -1182,12 +1166,6 @@ def _send_data_channel(peer, payload: dict) -> bool:
     only flips True after a successful send so a too-early send doesn't
     consume the once-per-turn flag).
     """
-    # Capture publication is independent of browser channel readiness.
-    if (payload.get("type") in ("transcript", "live-transcript")
-            and payload.get("role") == "user" and payload.get("is_final")
-            and (payload.get("text") or "").strip()
-            and (rolling := getattr(peer, "extra", {}).get("meeting_pass"))):
-        rolling.final(payload["text"], payload.get("speaker"))
     dc = peer.data_channel
     if dc is None:
         return False
@@ -1349,7 +1327,6 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
     _send_data_channel(peer, {
         "type": "transcript",
         "text": tx.text,
-        **({"speaker": tx.speaker} if getattr(peer, "extra", {}).get("captions_only") and getattr(tx, "speaker", None) is not None else {}),
         "is_final": tx.is_final,
         "role": "user",
     })
