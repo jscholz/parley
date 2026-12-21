@@ -125,26 +125,82 @@ extension TranscriptMerge {
     }
 }
 
-/// A live call hands the agent a digest followed by the actual request.
+enum LiveVerdict: Hashable {
+    case confirmed
+    case corrected(String)
+}
+
+/// The duplex supervisor appends its instructions after the question. Keep unknown
+/// formats intact as delegations, including the agent's separate reply.
 struct LiveAsk: Hashable {
     let request: String
     let context: [String]
+    let pictures: Int
+    let voicedAnswer: String?
+    private(set) var reply: String?
+    private(set) var verdict: LiveVerdict?
 
-    init(_ text: String) {
+    init(_ text: String, attachments: Int = 0) {
         let body = text.replacingOccurrences(of: #"^\s*\[voice\]\s*"#, with: "", options: .regularExpression)
-        guard let marker = body.range(of: "[Request from the live call]") else {
-            request = body.trimmingCharacters(in: .whitespacesAndNewlines)
-            context = []
-            return
-        }
-        request = body[marker.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-        context = body[..<marker.lowerBound].components(separatedBy: .newlines)
+        let marker = body.range(of: "[Request from the live call]")
+        let digest = marker.map { String(body[..<$0.lowerBound]) } ?? ""
+        context = digest.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && $0.range(of: #"^\[Live call\b"#, options: .regularExpression) == nil }
+
+        let prompt = marker.map { String(body[$0.upperBound...]) } ?? body
+        var images = 0
+        var screenshots = 0
+        let cleaned = prompt.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }).filter { line in
+            let tag = line.trimmingCharacters(in: .whitespaces)
+            if tag.hasPrefix("[Image attached at:"), tag.hasSuffix("]") { images += 1; return false }
+            if tag == "[screenshot]" { screenshots += 1; return false }
+            return true
+        }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        pictures = max(attachments, images, screenshots)
+
+        if let phrase = cleaned.range(of: "The voice model has already answered the person:", options: .caseInsensitive) {
+            let question = cleaned[..<phrase.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            let tail = cleaned[phrase.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            let instructions = tail.range(of: "Write two lines", options: [.backwards, .caseInsensitive])
+            let quoted = tail[..<(instructions?.lowerBound ?? tail.endIndex)]
+                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+            if !question.isEmpty, quoted.count > 2, quoted.hasPrefix("\"") || quoted.hasPrefix("“"),
+               quoted.hasSuffix("\"") || quoted.hasSuffix("”") {
+                request = question
+                voicedAnswer = String(quoted.dropFirst().dropLast())
+                return
+            }
+        }
+        request = cleaned
+        voicedAnswer = nil
+    }
+
+    mutating func readVerification(_ text: String) {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        reply = body
+        verdict = nil
+        guard let last = body.split(whereSeparator: { $0.isNewline }).last else { return }
+        let line = last.trimmingCharacters(in: .whitespaces)
+        if line.range(of: #"(?i)^confirmed[\p{P}]*$"#, options: .regularExpression) != nil {
+            verdict = .confirmed
+        } else if line.lowercased().hasPrefix("actually,") || line.lowercased().hasPrefix("not quite,") {
+            verdict = .corrected(line)
+        } else {
+            return
+        }
+        reply = body[..<last.startIndex].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func speechKey(_ text: String) -> String {
+        text.replacingOccurrences(of: #"[“”"]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "’", with: "'")
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
     func summary(agent: String) -> String {
-        "Asked \(agent.isEmpty ? "your agent" : agent) during the call: \(request)"
+        let name = agent.isEmpty ? "your agent" : agent
+        return voicedAnswer == nil ? "Asked \(name): \(request)" : "\(name) checked: \(request)"
     }
 }
 

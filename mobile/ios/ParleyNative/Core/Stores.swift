@@ -540,6 +540,7 @@ final class TranscriptStore {
         for (index, reply) in liveReplies.enumerated() {
             let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if saved.contains(text) { continue }
+            if TranscriptItem.foldVerification(text, into: &all) { continue }
             overlay.append(.assistant(Message(id: Self.liveID(reply.id, index), key: nil, text: text, date: nil, pending: true)))
         }
         if !liveTools.isEmpty {

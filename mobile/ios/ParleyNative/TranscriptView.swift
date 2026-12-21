@@ -312,15 +312,7 @@ struct TranscriptItemView: View {
 
     var body: some View {
         switch item {
-        case .spoken(let message, let role):
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Label((role == "user" ? "You" : actions.agentLabel) + " · live call", systemImage: "phone.fill")
-                    .font(Theme.Fonts.caption.weight(.semibold)).foregroundStyle(Theme.Colors.textSecondary)
-                Text(message.text).font(.system(size: TextSize.points)).foregroundStyle(Theme.Colors.text)
-                    .textSelection(.enabled)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        case .user(let message):
+        case .user(let message), .spoken(let message, "user"):
             VStack(alignment: .trailing, spacing: Theme.Space.xs) {
                 if !message.attachments.isEmpty {
                     AttachmentGrid(files: message.attachments, api: actions.api) { url, name in actions.showImage(url, name) }
@@ -335,7 +327,7 @@ struct TranscriptItemView: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 56)
-        case .assistant(let message):
+        case .assistant(let message), .spoken(let message, _):
             if let job = message.cronJob {
                 // A scheduled job's output: a card with an accent edge, so it reads as a report, not a reply.
                 VStack(alignment: .leading, spacing: Theme.Space.sm) {
@@ -378,15 +370,7 @@ struct TranscriptItemView: View {
             .padding(.leading, 48)
             .padding(.vertical, Theme.Space.xs)
         case .liveAsk(_, let ask):
-            VStack(alignment: .leading, spacing: 0) {
-                Text(ask.summary(agent: actions.agentLabel))
-                    .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
-                if !ask.context.isEmpty {
-                    ParleyNote(text: ask.context.joined(separator: "\n"), agent: actions.agentLabel, label: "Call context")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, Theme.Space.xs)
+            LiveAskView(ask: ask, agent: actions.agentLabel)
         case .parleyNote(_, let text, let label, _):
             ParleyNote(text: text, agent: actions.agentLabel, label: label)
         case .note(_, let text):
@@ -468,6 +452,7 @@ private struct MessageActions: View {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 }
                 .accessibilityLabel("Copy")
+                if let verdict = message.verdict { VerdictMark(verdict: verdict) }
                 // Your own messages keep Pin in the ⋯ menu (web↔iPhone spec, 2026-12-16); replies show it inline.
                 if message.key != nil, role == "assistant" {
                     let pinned = actions.isPinned(message)
@@ -657,11 +642,79 @@ private struct ToolRunView: View {
     }
 
     var body: some View {
+        ToolActivityRow(summary: summary, open: open)
+    }
+}
+
+private struct VerdictMark: View {
+    let verdict: LiveVerdict
+
+    var body: some View {
+        switch verdict {
+        case .confirmed:
+            Image(systemName: "checkmark").foregroundStyle(Theme.Colors.textSecondary)
+                .accessibilityLabel("Confirmed")
+        case .corrected(let correction):
+            Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.Colors.danger)
+                .accessibilityLabel("Corrected. " + correction)
+        }
+    }
+}
+
+private struct LiveAskView: View {
+    let ask: LiveAsk
+    let agent: String
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            ToolActivityRow(summary: ask.summary(agent: agent), verdict: ask.verdict, expanded: expanded) {
+                withAnimation(.snappy) { expanded.toggle() }
+            }
+            if expanded {
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Text(ask.request).textSelection(.enabled)
+                    if ask.pictures > 0 {
+                        Label(ask.pictures == 1 ? "1 camera picture" : "\(ask.pictures) camera pictures", systemImage: "camera")
+                            .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                    if let reply = ask.reply, !reply.isEmpty {
+                        Text(reply).textSelection(.enabled)
+                    }
+                    if let verdict = ask.verdict {
+                        HStack(alignment: .firstTextBaseline) {
+                            VerdictMark(verdict: verdict)
+                            switch verdict {
+                            case .confirmed: Text("Confirmed")
+                            case .corrected(let correction): Text(correction).textSelection(.enabled)
+                            }
+                        }
+                    }
+                    if !ask.context.isEmpty {
+                        ParleyNote(text: ask.context.joined(separator: "\n"), agent: agent, label: "Call context")
+                    }
+                }
+                .font(Theme.Fonts.small)
+                .padding(.leading, Theme.Space.lg)
+            }
+        }
+    }
+}
+
+private struct ToolActivityRow: View {
+    let summary: String
+    var verdict: LiveVerdict? = nil
+    var expanded = false
+    let open: () -> Void
+
+    var body: some View {
         Button(action: open) {
             HStack(spacing: Theme.Space.sm) {
                 Image(systemName: "wrench.and.screwdriver")
                 Text(summary).lineLimit(1)
+                if let verdict { VerdictMark(verdict: verdict) }
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
             }
             .font(Theme.Fonts.caption)
             .foregroundStyle(Theme.Colors.textSecondary)
