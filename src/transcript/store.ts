@@ -28,6 +28,10 @@ import type {
 } from './types.ts';
 
 const states = new Map<string, ChatState>();
+// SSE lines placed directly in durable still need to survive a stale
+// cache/server tail until history supplies its own row with that parley_id.
+// Track only the local objects so a confirmed row can later be deleted.
+const unconfirmedLines = new WeakSet<ConversationItem>();
 const subscribers = new Set<(chatId: string) => void>();
 
 function emptyChatState(): ChatState {
@@ -209,18 +213,26 @@ export function mergeTailRefresh(
   tailPagination: PaginationInput,
 ): void {
   const s = getState(chatId);
-  const hasGap = s.durable.some((it) => it.role === 'gap');
-  if (s.durable.length === 0 || hasGap || tailItems.length === 0) {
-    setDurable(chatId, tailItems, tailPagination);
-    return;
-  }
-  // The tail page is authoritative for everything from its oldest row
-  // onward; keep only the strictly-older head and dedup the overlap away.
+  // Compute the older head from the page boundaries before restoring
+  // any SSE lines. A local timestamp must not change the paging cursor.
+  const replace = !tailItems.length || s.durable.some(it => it.role === 'gap');
   const tailMinTs = minNormTs(tailItems);
   const tailIds = itemIdSet(tailItems);
-  const head = s.durable.filter(
-    (it) => it.role !== 'gap' && normTs(it) < tailMinTs && !isDup(it, tailIds),
-  );
+  const head: ConversationItem[] = [];
+  const missing: ConversationItem[] = [];
+  for (const it of s.durable) {
+    if (!replace && normTs(it) < tailMinTs && !isDup(it, tailIds)) {
+      head.push(it);
+    } else if (unconfirmedLines.has(it) && it.parley_id && !tailIds.has(it.parley_id)) {
+      // A cache paint or an earlier request can predate live_rows.
+      // Keep the line in this render so keyed reconciliation never
+      // removes it or moves the following hand-over into its place.
+      missing.push(it);
+    }
+  }
+  if (missing.length) {
+    tailItems = [...tailItems, ...missing].sort((a, b) => normTs(a) - normTs(b));
+  }
   if (head.length === 0) {
     // No loaded-earlier history to protect — identical to a plain replace.
     setDurable(chatId, tailItems, tailPagination);
@@ -710,6 +722,7 @@ export function insertLiveRows(chatId: string, rows: ConversationItem[]): number
       added += 1;
       continue;
     }
+    unconfirmedLines.add(row);
     let at = durable.length;
     while (at > 0 && normTs(durable[at - 1]) > t) at -= 1;
     durable = [...durable.slice(0, at), row, ...durable.slice(at)];

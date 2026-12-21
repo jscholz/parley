@@ -82,6 +82,29 @@ describe('live_rows envelope → the store', () => {
     assert.deepEqual(project(store.getState(chat)).map((b) => b.kind), ['user', 'liveLine', 'assistant', 'liveLine']);
   });
 
+  it('keeps spoken lines before a hand-over through a stale cache paint and history confirmation', () => {
+    const seed = a('msg_seed', 'ready', T0);
+    const page = { firstId: 1, hasMore: false };
+    store.setDurable(chat, [seed], page);
+    noteLiveRows(chat, { rows: [
+      { parley_id: 'live_a', item_id: 'item_a', role: 'user', content: 'Tomorrow?', created_at: T0 / 1000 + 1 },
+    ] });
+    const echo = { type: 'user_message', chat_id: chat, message_id: 'umsg_call', origin: 'live_ask', text: 'Check' } as const;
+    store.appendInflight(chat, echo);
+    const keys = () => project(store.getState(chat)).map(b => b.key);
+    const expected = ['msg_seed', 'live_a', 'ask:umsg_call'];
+    assert.deepEqual(keys(), expected);
+    store.mergeTailRefresh(chat, [seed], page);
+    assert.deepEqual(keys(), expected);
+    const confirmed = line('live_a', 'user', 'Tomorrow?', T0 + 1000);
+    const ask = { ...u('umsg_call', 'Check', T0 + 2000), origin: 'live_ask' };
+    store.mergeTailRefresh(chat, [seed, confirmed, ask], page);
+    assert.deepEqual(keys(), expected);
+    assert.equal(store.getState(chat).durable[1], confirmed);
+    store.mergeTailRefresh(chat, [seed, ask], page);
+    assert.deepEqual(keys(), ['msg_seed', 'ask:umsg_call']);
+  });
+
   it('does not reserve a spoken id for an empty line or bare user label', () => {
     const st = store.getState(chat);
     const row = { parley_id: 'live_1', role: 'user', created_at: T0 / 1000 };
