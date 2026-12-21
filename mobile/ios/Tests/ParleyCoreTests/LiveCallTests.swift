@@ -495,8 +495,96 @@ final class CallHistoryTests: XCTestCase {
         let plain = LiveAsk("book it")
         XCTAssertEqual(plain.request, "book it")
         XCTAssertTrue(plain.context.isEmpty)
-        XCTAssertEqual(plain.summary(agent: "redacted"), "Asked redacted during the call: book it")
-        XCTAssertEqual(plain.summary(agent: ""), "Asked your agent during the call: book it")
+        XCTAssertEqual(plain.summary(agent: "redacted"), "Asked redacted: book it")
+        XCTAssertEqual(plain.summary(agent: ""), "Asked your agent: book it")
+    }
+
+    private func callRow(_ id: Int, _ role: String, _ text: String, origin: String = "live") -> MessageRow {
+        var row = MessageRow(id: id, role: role, content: text)
+        row.origin = origin
+        return row
+    }
+
+    private var cameraCheck: MessageRow {
+        callRow(4, "user", """
+        [Live call, the last things said (most recent last)]
+        User: Can you see me?
+        Voice: Yes, I can see you.
+
+        [Request from the live call]
+        Can you see me?
+
+        The voice model has already answered the person: "Yes, I can see you."
+
+        Write two lines in the content field. Give a correction starting with "Actually," or "Not quite,".
+        [Image attached at: /path/a.jpg]
+        [screenshot]
+        [Image attached at: /path/b.jpg]
+        [screenshot]
+        """, origin: "live_ask")
+    }
+
+    func testCameraCheckMarksMatchingSpeechBeforeInterleavedLines() {
+        let items = TranscriptItem.fold([
+            callRow(1, "user", "Can you see me?"),
+            callRow(2, "assistant", "“Yes,  I can\nsee you.”"),
+            callRow(3, "assistant", "Still there?"),
+            cameraCheck,
+            callRow(5, "assistant", "One moment."),
+            MessageRow(id: 6, role: "assistant", content: "Yes, you're visible.\n confirmed!  \n"),
+        ])
+        guard items.count == 5, case .spoken(let voice, "assistant") = items[1],
+              case .spoken(let other, _) = items[2], case .liveAsk(4, let ask) = items[3],
+              case .spoken(let later, _) = items[4] else { return XCTFail() }
+        XCTAssertEqual(ask.request, "Can you see me?")
+        XCTAssertEqual(ask.summary(agent: "redacted"), "redacted checked: Can you see me?")
+        XCTAssertEqual(ask.context, ["User: Can you see me?", "Voice: Yes, I can see you."])
+        XCTAssertEqual(ask.pictures, 2)
+        XCTAssertEqual(ask.reply, "Yes, you're visible.")
+        XCTAssertEqual(ask.verdict, .confirmed)
+        XCTAssertEqual(voice.verdict, .confirmed)
+        XCTAssertNil(other.verdict)
+        XCTAssertNil(later.verdict)
+    }
+
+    func testCorrectionFallsBackToNearestEarlierVoice() {
+        for correction in ["Actually, I only see tiles.", "Not quite, I see tiles."] {
+            let items = TranscriptItem.fold([
+                callRow(1, "assistant", "Hello"), callRow(2, "assistant", "Yes, I can…"),
+                callRow(3, "user", "Really?"), cameraCheck,
+                MessageRow(id: 5, role: "assistant", content: "No.\n\(correction)"),
+            ])
+            guard items.count == 4, case .spoken(let first, _) = items[0],
+                  case .spoken(let voice, _) = items[1], case .liveAsk(_, let ask) = items[3] else { return XCTFail() }
+            XCTAssertNil(first.verdict)
+            XCTAssertEqual(voice.verdict, .corrected(correction))
+            XCTAssertEqual(ask.verdict, voice.verdict)
+            XCTAssertEqual(ask.reply, "No.")
+        }
+    }
+
+    func testDelegationKeepsAnswerBubble() {
+        let items = TranscriptItem.fold([
+            callRow(1, "user", "[Request from the live call]\nWhat's on my calendar?", origin: "live_ask"),
+            MessageRow(id: 2, role: "assistant", content: "Lunch at noon."),
+        ])
+        guard items.count == 2, case .liveAsk(_, let ask) = items[0],
+              case .assistant(let reply) = items[1] else { return XCTFail() }
+        XCTAssertEqual(ask.summary(agent: "redacted"), "Asked redacted: What's on my calendar?")
+        XCTAssertNil(ask.reply)
+        XCTAssertEqual(reply.text, "Lunch at noon.")
+    }
+
+    func testUnknownCallFormatsPreserveText() {
+        let raw = "??? The voice model has already answered the person: \"unfinished"
+        let ask = LiveAsk(raw)
+        XCTAssertEqual(ask.request, raw)
+        XCTAssertNil(ask.voicedAnswer)
+        let unknown = "CONFIRMED\nI can't tell."
+        let items = TranscriptItem.fold([cameraCheck, MessageRow(id: 5, role: "assistant", content: unknown)])
+        guard items.count == 1, case .liveAsk(_, let check) = items.first else { return XCTFail() }
+        XCTAssertEqual(check.reply, unknown)
+        XCTAssertNil(check.verdict)
     }
 
     func testPlayerCombinesCaptureMetadataAndLines() throws {

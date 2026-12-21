@@ -191,6 +191,7 @@ struct Message: Hashable {
     var cronJob: String?
     /// For the user's own messages: how far the message has got.
     var delivery: Delivery?
+    var verdict: LiveVerdict?
 
     enum Delivery: Hashable {
         /// Leaving this device.
@@ -305,6 +306,36 @@ enum TranscriptItem: Identifiable, Hashable {
         ]
     }
 
+    /// Speech and tool steps can arrive while the verifier is working.
+    /// Only the first ordinary answer in this turn belongs to the check.
+    static func foldVerification(_ text: String, into items: inout [TranscriptItem]) -> Bool {
+        for index in items.indices.reversed() {
+            switch items[index] {
+            case .spoken, .tools, .note, .working: continue
+            case .liveAsk(let id, var ask):
+                guard let answer = ask.voicedAnswer, ask.reply == nil else { return false }
+                ask.readVerification(text)
+                items[index] = .liveAsk(id: id, ask: ask)
+                guard let verdict = ask.verdict else { return true }
+                let key = LiveAsk.speechKey(answer)
+                var target: Int?
+                for i in items.indices.prefix(index).reversed() {
+                    if case .artifact(_, _, let card, _) = items[i], card.isCall { break }
+                    guard case .spoken(let message, "assistant") = items[i] else { continue }
+                    if target == nil { target = i }
+                    if LiveAsk.speechKey(message.text) == key { target = i; break }
+                }
+                if let target, case .spoken(var message, let role) = items[target] {
+                    message.verdict = verdict
+                    items[target] = .spoken(message, role: role)
+                }
+                return true
+            default: return false
+            }
+        }
+        return false
+    }
+
     /// Rows must be in display order. Empty assistant rows (pure tool-call carriers) and bookkeeping roles are dropped.
     static func fold(_ rows: [MessageRow]) -> [TranscriptItem] {
         var out: [TranscriptItem] = []
@@ -317,7 +348,7 @@ enum TranscriptItem: Identifiable, Hashable {
         for row in rows {
             if row.role == "user", row.origin == "live_ask" {
                 flush()
-                out.append(.liveAsk(id: row.id, ask: LiveAsk(row.content)))
+                out.append(.liveAsk(id: row.id, ask: LiveAsk(row.content, attachments: row.attachments.count)))
                 continue
             }
             if row.spoken {
@@ -351,7 +382,7 @@ enum TranscriptItem: Identifiable, Hashable {
                     out.append(.approval(id: row.id, key: row.parleyID, text: text, date: row.date))
                 } else if let cron = Message.splitCron(text) {
                     out.append(.assistant(Message(id: row.id, key: row.parleyID, text: cron.body, date: row.date, cronJob: cron.job)))
-                } else {
+                } else if !foldVerification(text, into: &out) {
                     out.append(.assistant(Message(id: row.id, key: row.parleyID, text: text, date: row.date)))
                 }
             case "notification" where row.artifact != nil:

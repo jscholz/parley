@@ -835,39 +835,10 @@ struct CallButton: View {
     @AppStorage(AdvancedSettings.key) private var advanced = false
     private var video: Bool { call.selection == .realtime && call.camera.wanted }
 
+    @State private var showingOptions = false
+
     var body: some View {
         HStack(spacing: 0) {
-            if advanced || call.styles.count > 1 || call.selection == .realtime {
-                Menu {
-                    if call.styles.count > 1 {
-                        Picker("Call style", selection: Binding(get: { call.selection }, set: { call.selection = $0 })) {
-                            ForEach(call.styles, id: \.self) { style in Text(style.label).tag(style) }
-                        }
-                        .pickerStyle(.inline)
-                    }
-                    if call.selection == .realtime {
-                        Toggle("Camera", systemImage: "video", isOn: Binding(get: { call.camera.wanted }, set: { call.camera.wanted = $0 }))
-                    }
-                    if advanced {
-                        Toggle("Live transcription", isOn: Binding(get: { call.liveTranscription }, set: { call.liveTranscription = $0 }))
-                            .disabled(!call.canChooseTranscription)
-                        if call.selection == .turnBased {
-                            Toggle("Speak replies", isOn: Binding(get: { call.serverVoice }, set: { call.serverVoice = $0 }))
-                            Picker("Barge sensitivity", selection: Binding(get: { call.sensitivity }, set: { call.sensitivity = $0 })) {
-                                ForEach(Array(stride(from: 0, through: 100, by: 5)), id: \.self) { value in
-                                    Text(value == 0 ? "Off" : "\(value)%").tag(value)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .disabled(!call.liveTranscription || !call.serverVoice)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
-                        .frame(width: 30, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("Call options, " + call.selection.label)
-            }
             Button(action: start) {
                 if video {
                     Image(systemName: "video.fill").font(.system(size: 15)).foregroundStyle(Theme.Colors.onAccent)
@@ -879,6 +850,89 @@ struct CallButton: View {
                 }
             }
             .accessibilityLabel(video ? "Start a Realtime video call" : "Start a call, " + call.selection.label)
+            if advanced || call.styles.count > 1 || call.selection == .realtime {
+                Button { showingOptions = true } label: {
+                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
+                        .frame(width: 30, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Call options, " + call.selection.label)
+                .popover(isPresented: $showingOptions) {
+                    ViewThatFits(in: .vertical) {
+                        options.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { options }
+                    }
+                    .frame(idealWidth: 320, maxWidth: 320)
+                    .presentationCompactAdaptation(.popover)
+                }
+            }
         }
+    }
+
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if call.styles.count > 1 {
+                Text("Call style").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                ForEach(call.styles, id: \.self) { style in
+                    option(style.label, icon: style == .realtime ? "waveform" : "bubble.left.and.bubble.right",
+                           detail: style == .realtime ? "A voice model talks with you and asks your agent"
+                                                     : "Your agent answers after you finish speaking, read aloud",
+                           checked: call.selection == style, highlight: true) { call.selection = style }
+                }
+            }
+            if call.selection == .realtime {
+                option("Camera", icon: "video", detail: "One snapshot a second, not video",
+                       checked: call.camera.wanted) { call.camera.wanted.toggle() }
+            }
+            if advanced {
+                if call.styles.count > 1 || call.selection == .realtime { Divider().padding(.vertical, 4) }
+                option("Live transcription", icon: "captions.bubble",
+                       detail: call.liveTranscription ? "As you speak (mic and calls)" : "When you stop (mic and calls)",
+                       checked: call.liveTranscription) { call.liveTranscription.toggle() }
+                    .disabled(!call.canChooseTranscription)
+                    .opacity(call.canChooseTranscription ? 1 : 0.5)
+                if call.selection == .turnBased {
+                    option("Speak replies", icon: "speaker.wave.2", checked: call.serverVoice) { call.serverVoice.toggle() }
+                    VStack(spacing: 0) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "slider.horizontal.3").frame(width: 22).foregroundStyle(.secondary)
+                            Text("Barge sensitivity")
+                            Spacer()
+                            Text(call.sensitivity == 0 ? "Off" : "\(call.sensitivity)%").monospacedDigit()
+                        }
+                        Slider(value: Binding(get: { Double(call.sensitivity) }, set: { call.sensitivity = Int($0) }),
+                               in: 0...100, step: 5)
+                            .accessibilityLabel("Barge sensitivity")
+                    }
+                    .padding(10)
+                    .disabled(!call.liveTranscription || !call.serverVoice)
+                }
+            }
+        }
+        .font(.subheadline)
+        .padding(10)
+    }
+
+    private func option(_ title: String, icon: String, detail: String? = nil, checked: Bool,
+                        highlight: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon).frame(width: 22).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).fontWeight(highlight && checked ? .semibold : .regular)
+                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.Colors.accent)
+                    .frame(width: 22).opacity(checked ? 1 : 0).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .frame(minHeight: 44)
+            .background(Theme.Colors.accent.opacity(highlight && checked ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(checked ? .isSelected : [])
     }
 }
