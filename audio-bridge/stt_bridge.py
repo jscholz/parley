@@ -615,6 +615,8 @@ async def _pump_audio(track, pcm_q: "asyncio.Queue[Optional[bytes]]", peer) -> N
                 bytes_pushed += len(pcm)
                 # Two-pass dictation keeps the audio for a one-pass transcript on finish.
                 dictation_final.append(peer, pcm)
+                if rolling := peer.extra.get("meeting_pass"):
+                    rolling.append(pcm)
                 # If the queue is full, drop frames rather than blocking
                 # the audio pump (which would also block aiortc).  In
                 # practice the consumer should keep up; this guard is
@@ -1186,6 +1188,10 @@ def _send_data_channel(peer, payload: dict) -> bool:
             return False
         import json as _json
         dc.send(_json.dumps(payload, ensure_ascii=False))
+        if (payload.get("type") in ("transcript", "live-transcript")
+                and payload.get("role") == "user" and payload.get("is_final") and payload.get("text")
+                and (rolling := peer.extra.get("meeting_pass"))):
+            rolling.final()
         return True
     except Exception as e:  # pragma: no cover
         logger.debug(

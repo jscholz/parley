@@ -6504,8 +6504,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 #meeting-options:hover, #meeting-options[aria-expanded="true"] { background: var(--primary-soft); }
 #meeting-menu { min-width: 100%; width: max-content; max-width: 85vw; font-size: 14px; max-height: 40dvh; }
 #meeting-join { border-top: 1px solid var(--border); min-height: 44px; }
-#meeting-live { padding: 12px 18px; border-bottom: 1px solid var(--border); min-height: 0; overflow: auto; }
-.meeting-lines { max-height: 32dvh; overflow-y: auto; overflow-wrap: anywhere; line-height: 1.55; }
+.meeting-lines { overflow-wrap: anywhere; line-height: 1.55; }
 .meeting-lines > div:not(:empty) { margin-top: 6px; }
 
 .meeting-interim { opacity: .58; }

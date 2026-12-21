@@ -1243,6 +1243,8 @@ async def _pump_mic(track, session: LiveSession, peer) -> None:
                     # when the recording (and its capture) begins.
                     session.recorder.begin()
                     session.recorder.feed_user(pcm)
+                if rolling := peer.extra.get("meeting_pass"):
+                    rolling.append(pcm)
                 await session.send_audio(pcm)
     except asyncio.CancelledError:
         raise

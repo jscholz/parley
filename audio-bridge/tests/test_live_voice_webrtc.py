@@ -147,7 +147,7 @@ async def test_live_call_over_a_real_webrtc_peer(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_meeting_captions_are_stream_only(monkeypatch):
+async def test_meeting_captions_skip_dispatch_and_dictation(monkeypatch):
     import stt_bridge
     from providers import Transcript
 
@@ -176,7 +176,7 @@ async def test_meeting_captions_are_stream_only(monkeypatch):
         peer_id = None
         try:
             await pc.setLocalDescription(await pc.createOffer())
-            offer = {"sdp": pc.localDescription.sdp, "type": "offer", "mode": "stream", "captions_only": True}
+            offer = {"sdp": pc.localDescription.sdp, "type": "offer", "mode": "stream", "captions_only": True, "meeting_pass": True}
             async with http.post(f"{bridge}/v1/rtc/offer", json=offer) as resp:
                 answer = await resp.json()
                 assert resp.status == 200, answer
@@ -184,6 +184,7 @@ async def test_meeting_captions_are_stream_only(monkeypatch):
             await pc.setRemoteDescription(aiortc.RTCSessionDescription(sdp=answer["sdp"], type=answer["type"]))
             await _until(lambda: any(e.get("type") == "transcript" and e["text"] == "meeting words" for e in events))
             peer = await signaling.REGISTRY.get(peer_id)
+            assert peer.extra["meeting_pass"].count > 0
             assert "dictation_pcm" not in peer.extra
             assert not peer.extra.get("dispatch_listener_attached")
         finally:

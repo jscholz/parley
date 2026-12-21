@@ -21,7 +21,7 @@ import {
 import { openPillSheet } from './pillSheet.ts';
 import { getSyncState, type CaptureSyncState } from './syncStatus.ts';
 import { chunkProgress } from './chunkProgress.ts';
-import { initMeetingLive } from './meetingLive.ts';
+import { initMeetingLive, MEETING_STATUS } from './meetingLive.ts';
 import * as switchCtl from '../switchController.ts';
 import { log } from '../util/log.ts';
 
@@ -323,6 +323,13 @@ export function initCapturePill(opts: { openChat?: (chatId: string) => void } = 
   // the empty-chat screen's big button — spec C1 / "Empty chat"). The +
   // menu closes itself on any item (composerPlusMenu.ts).
   document.getElementById('plus-menu-record-meeting')?.addEventListener('click', startMeetingHere);
+  const status = document.querySelector<HTMLElement>('#meeting-controls .meeting-status');
+  window.addEventListener(MEETING_STATUS, event => {
+    const { captureId, text } = (event as CustomEvent<{ captureId: string | null; text: string }>).detail;
+    if (!status || captureId !== getCaptureState().captureId || status.textContent === text) return;
+    status.textContent = status.title = text;
+    status.dataset.live = String(text === 'Live transcript');
+  });
   initMeetingLive(startMeetingHere);
   // App-level header button: start ↔ STOP toggle (field 2026-07-09 #2
   // — while a meeting records, its semantics flip to "stop the

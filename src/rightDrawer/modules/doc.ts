@@ -41,6 +41,7 @@ import { buildFrameStrip } from '../captureFrames.ts';
 import { icon, docKindIcon, docKindLabel, type GlyphName } from '../../ui/icons.ts';
 import { miniMarkdown } from '../../util/markdown.ts';
 import { stripLeadingTitleHeading } from '../docTitleDedupe.ts';
+import { meetingTranscript, TRANSCRIPT_CHANGED } from '../../capture/meetingTranscript.ts';
 import { currentDoc, tabOrderDocs, selectDoc, removeDoc, clearDocs, setTabOrder, snapshotDocs, restoreDocs, type DocState, setDoc, listDocs, listGroup, setListGroup, docCount } from '../docStore.ts';
 import { toggleDocFullscreen, syncExpandButtons } from '../docFullscreen.ts';
 import { loadSortable } from '../sortableLoader.ts';
@@ -217,6 +218,12 @@ export function createDocModule(opts: {
     // otherwise open wherever the previous one was.
     restoreScroll(doc.id);
   };
+
+  window.addEventListener(TRANSCRIPT_CHANGED, event => {
+    const doc = currentDoc();
+    if (!lastCtx || view !== 'reader' || !doc || !isLiveCaptureDoc(doc)) return;
+    if (doc.captureId === (event as CustomEvent<string>).detail) render(lastCtx);
+  });
 
   const rerender = (ctx: RightDrawerModuleContext) => render(ctx);
 
@@ -601,7 +608,8 @@ export function createDocModule(opts: {
     // kept no frames.
     if (hasAudio) opts.body.appendChild(buildFrameStrip(doc.captureId!));
 
-    if (docMeta && !recordedMeta) {
+    const preview = live && isMeeting ? meetingTranscript(doc.captureId!) : undefined;
+    if (!preview && docMeta && !recordedMeta) {
       const sub = document.createElement('div');
       sub.className = 'doc-drawer-subtitle';
       sub.textContent = docMeta;
@@ -610,7 +618,9 @@ export function createDocModule(opts: {
 
     syncExpandButtons();
 
-    if (doc.format === 'html') {
+    if (preview) {
+      opts.body.appendChild(preview);
+    } else if (doc.format === 'html') {
       const frame = document.createElement('iframe');
       frame.className = 'doc-drawer-frame';
       // No scripts, no forms, no popups — but DO allow same-origin, or

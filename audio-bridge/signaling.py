@@ -196,7 +196,7 @@ async def handle_offer(request: "web.Request") -> "web.Response":
         print(f"[ice-trace {peer_id[:8]}] +{ms}ms {event}{' ' + extra if extra else ''}", flush=True, file=_ice_sys.stderr)
     _ice_trace("offer-received", f"mode={mode}")
     peer = PeerSession(peer_id=peer_id, mode=mode, pc=pc)
-    # Meeting captions use streaming STT only. Never accumulate a second recording.
+    # Meeting captions skip dictation storage and dispatch.
     peer.extra["captions_only"] = mode == "stream" and payload.get("captions_only") is True
     peer.extra["conv_name"] = conv_name
     peer.extra["chat_id"] = chat_id
@@ -264,6 +264,24 @@ async def handle_offer(request: "web.Request") -> "web.Response":
     import tts_bridge
     import dispatch_listener
     import barge_policy
+
+    if payload.get("meeting_pass") is True and (peer.extra["captions_only"] or (live_config and live_config.meeting)):
+        from meeting_pass import MeetingPass
+        if live_config:
+            import live_voice
+            rate = live_voice.proto.SAMPLE_RATE
+
+            async def batch(audio, mime):
+                from contextlib import aclosing
+                async with aclosing(stt_bridge.get_stt_provider(_VOICE_CONFIG.stt)) as provider:
+                    return await provider.transcribe(audio, mime)
+        else:
+            rate = stt_bridge.TARGET_SAMPLE_RATE
+
+            async def batch(audio, mime):
+                return await peer.extra["stt_provider"].transcribe(audio, mime)
+
+        peer.extra["meeting_pass"] = MeetingPass(peer, rate, batch, stt_bridge._send_data_channel)
 
     if mode == "live":
         import live_voice

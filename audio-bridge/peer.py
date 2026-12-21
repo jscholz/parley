@@ -102,6 +102,8 @@ class PeerSession:
     # (live_voice.py). In that mode stt_task is the mic forwarder and
     # parley_stream_task the watcher for delegated agent turns.
     live_task: Optional[asyncio.Task] = None
+    # Both meeting peer modes can run one background batch request.
+    meeting_task: Optional[asyncio.Task] = None
     # Registry hooks for the bridges to push events through.
     on_transcript: Optional[Callable[[str, bool], Awaitable[None]]] = None
     # Client-initiated data channel ('events') for transcript + reply
@@ -122,7 +124,8 @@ class PeerSession:
         if self.closed:
             return
         self.closed = True
-        for task_attr in ("stt_task", "tts_task", "parley_stream_task", "live_task"):
+        self.extra.pop("meeting_pass", None)  # release pending mic PCM
+        for task_attr in ("meeting_task", "stt_task", "tts_task", "parley_stream_task", "live_task"):
             t: Optional[asyncio.Task] = getattr(self, task_attr)
             if t and not t.done():
                 t.cancel()

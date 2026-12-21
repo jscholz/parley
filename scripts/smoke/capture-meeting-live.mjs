@@ -27,6 +27,7 @@ export default async function run({ page, mock }) {
   await page.evaluate(async () => {
     const caps = await import('/build/speechCapabilities.mjs');
     caps.set({ stt: { provider: 'mock', capabilities: ['live'] }, live: { configured: true }, read_aloud: {} });
+    window.addEventListener('parley:meeting-status', ev => { window.meetingStatus = ev.detail; });
     window.RTCPeerConnection = class {
       addTransceiver(track) { window.captionTrack = track; }
       createDataChannel() { return window.captionChannel = {
@@ -69,6 +70,9 @@ export default async function run({ page, mock }) {
   assert.equal(offer.mode, 'live');
   assert.ok(offer.meeting && offer.chat_id);
   assert.equal(offer.liveCallSave, 'off');
+  assert.equal(offer.meeting_pass, true);
+  assert.equal(await page.locator('#capture-pill #meeting-controls button').count(), 3);
+  assert.equal(await page.locator('#meeting-live').count(), 0);
   const waitFrame = () => page.waitForFunction(() =>
     window.captionChannel.pieces.some(m => m.part + 1 === m.parts));
   await waitFrame();
@@ -100,17 +104,22 @@ export default async function run({ page, mock }) {
     const tile = document.querySelector('#self-view').getBoundingClientRect();
     return Math.round(tile.left) === 12 && tile.bottom < document.querySelector('#capture-pill').getBoundingClientRect().top;
   });
+  const reader = page.locator('#doc-drawer-body .meeting-lines');
   const event = ev => page.evaluate(ev => window.captionChannel.onmessage({ data: JSON.stringify(ev) }), ev);
   await event({ type: 'live-transcript', role: 'user', text: 'Hello', is_final: true });
   await event({ type: 'live-reply-held' });
   await page.waitForSelector('#meeting-voice.held');
   await event({ type: 'live-transcript', role: 'assistant', item_id: 'a', text: 'Let me check that for you.', is_final: true });
   await page.waitForSelector('#meeting-voice.speaking');
+  assert.equal(await reader.textContent(), 'Hello');
+  assert.equal(await page.locator('.chat-column .meeting-lines').count(), 0);
+  await event({ type: 'meeting-correction', first: 0, stop: 1, text: 'Hello!' });
   await page.click('#meeting-voice');
   assert.deepEqual(await page.evaluate(() => window.meetingControl), { type: 'meeting-mute', muted: true });
   await page.click('#meeting-voice');
   assert.deepEqual(await page.evaluate(() => window.meetingControl), { type: 'meeting-mute', muted: false });
-  const push = (type, data) => mock.pushEnvelope({ type, chat_id: offer.chat_id, ...data });
+  const chat_id = offer.chat_id;
+  const push = (type, data) => mock.pushEnvelope({ type, chat_id, ...data });
   const turn = { turn_id: 'turn_room', user_message_id: 'umsg_room' };
   push('user_message', { message_id: turn.user_message_id, origin: 'live_ask', text: 'Check calendar' });
   push('turn_start', turn);
@@ -138,7 +147,17 @@ export default async function run({ page, mock }) {
   assert.equal(await page.textContent('.meeting-interim'), 'Before');
   await say('After correction', true);
   assert.equal(await page.textContent('.meeting-interim'), '');
-  assert.equal(await page.textContent('.meeting-lines'), 'HelloAfter correction');
+  assert.equal(await reader.textContent(), 'Hello!After correction');
+  await say('Next', true);
+  await say('Still talking', false);
+  await event({ type: 'meeting-correction', first: 0, stop: 1, text: 'Corrected.' });
+  assert.equal(await reader.textContent(), 'Hello!Corrected.NextStill talking');
+  const captureId = await page.evaluate(async () => (await import('/build/capture/recorder.mjs')).getCaptureState().captureId);
+  assert.deepEqual(await page.evaluate(() => window.meetingStatus), { captureId, text: 'Live transcript' });
+  const doc = { source: 'capture', capture_id: captureId, path: '/captures/' + captureId + '/transcript.md', format: 'markdown' };
+  push('doc_show', { ...doc, title: 'Rolling (live)', content: '**[+0:00]** Recorder fallback', displayed_at: Date.now() });
+  await page.waitForSelector('.doc-drawer-title-text:text("Rolling")', { state: 'attached', timeout: 5000 });
+  assert.equal(await reader.textContent(), 'Hello!Corrected.NextStill talking');
   await page.evaluate(() => window.captionChannel.onclose());
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript unavailable")');
   await page.waitForResponse(r => r.url().includes('/frames?t_ms=') && r.ok(), { timeout: 8000 });
@@ -152,6 +171,7 @@ export default async function run({ page, mock }) {
     return recorder.getCaptureState().captureId;
   });
   assert.ok(frames.length >= 2);
+  await page.waitForSelector('.doc-drawer-content:has-text("Recorder fallback")', { state: 'attached', timeout: 5000 });
   for (const [url, magic] of frames) {
     assert.ok(url.includes('/captures/' + id + '/frames?t_ms='));
     assert.equal(magic, 'ffd8');
@@ -163,6 +183,8 @@ export default async function run({ page, mock }) {
   await page.waitForSelector('#self-view', { state: 'hidden' });
   assert.equal(await page.evaluate(async () => (await import('/build/capture/recorder.mjs')).getEngineHealth().recorder_state), 'recording');
   await page.click('#capture-pill-stop');
+  push('doc_show', { ...doc, title: 'Finished', content: '**Speaker 1:** Finished transcript', displayed_at: Date.now() });
+  await page.waitForSelector('.doc-drawer-content:has-text("Finished transcript")', { state: 'attached', timeout: 5000 });
   await page.waitForSelector('#self-view', { state: 'hidden' });
-  await page.waitForSelector('#meeting-live', { state: 'hidden' });
+  await page.waitForSelector('#meeting-controls', { state: 'hidden' });
 }
