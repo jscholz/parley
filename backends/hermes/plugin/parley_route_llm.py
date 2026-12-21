@@ -14,9 +14,15 @@ request there is a full agent turn — the core system prompt and tools around
 the caller's prompt, ``response_format`` dropped, the turn persisted as an
 ``api_server`` session, and the memory provider recalling into and retaining
 from it. A memory server extracting through it would write its own extraction
-prompts back into memory (recursion). This relay makes one bounded completion
+prompts back into memory (recursion). This relay makes bounded calls
 through Hermes' auxiliary client — the host-owned path plugins use for their
 own LLM calls (``ctx.llm``): no agent loop, no session, no memory hooks.
+
+Some Hermes transports silently drop response_format. For json_schema and
+json_object we also prompt for JSON and validate every choice locally (type,
+required, properties, items, enum and additionalProperties false). Status
+counts structured requests (json_enforced), successful retries (json_repaired)
+and replies still invalid after one retry (json_failed, HTTP 502).
 
 Off unless ``PARLEY_LLM_RELAY`` is truthy (the box sets it). Every route
 needs the platform bearer token; the adapter binds loopback.
@@ -72,7 +78,8 @@ _stats: Dict[str, Any] = {}
 def _reset_stats() -> None:
     with _stats_lock:
         _stats.clear()
-        _stats.update(calls_ok=0, calls_failed=0, calls_idle=0, last_ok_at=None, last_error=None,
+        _stats.update(json_enforced=0, json_repaired=0, json_failed=0,
+                      calls_ok=0, calls_failed=0, calls_idle=0, last_ok_at=None, last_error=None,
                       last_error_at=None, last_model=None, last_ms=None, started_at=time.time())
 
 
@@ -189,6 +196,104 @@ def completion_to_dict(response: Any, fallback_model: str) -> Dict[str, Any]:
             **({"usage": u} if u else {})}
 
 
+def _json_schema(kwargs: Dict[str, Any]) -> Optional[dict]:
+    """Add a fallback instruction without removing the native response format."""
+    fmt = (kwargs["extra_body"] or {}).get("response_format", {})
+    if fmt.get("type") == "json_object":
+        schema = {"type": "object"}
+        instruction = "Reply with ONLY a single JSON object (no prose, no code fences)."
+    elif fmt.get("type") == "json_schema":
+        schema = _get(fmt.get("json_schema"), "schema")
+        if not isinstance(schema, dict):
+            raise RelayError(400, "invalid_request_error", "response_format.json_schema.schema must be an object")
+        instruction = ("Reply with ONLY a JSON value (no prose, no code fences) that conforms to "
+                       "this JSON Schema: " + json.dumps(schema, separators=(",", ":")))
+    else:
+        return None
+    messages = kwargs["messages"]
+    first = messages[0]
+    if first.get("role") == "system" and isinstance(first.get("content"), str):
+        first["content"] += "\n\n" + instruction
+    else:
+        messages.insert(0, {"role": "system", "content": instruction})
+    return schema
+
+
+def _validate_json(value: Any, schema: dict, path: str = "$") -> None:
+    """Check the subset of JSON Schema used by the relay's callers."""
+    expected = schema.get("type")
+    if expected is not None:
+        matches = {
+            "object": isinstance(value, dict), "array": isinstance(value, list),
+            "string": isinstance(value, str), "boolean": isinstance(value, bool),
+            "null": value is None, "number": type(value) in (int, float),
+            "integer": type(value) is int or (isinstance(value, float) and value.is_integer()),
+        }
+        types = expected if isinstance(expected, list) else [expected]
+        if not any(matches.get(t) for t in types):
+            raise ValueError(f"{path}: expected {expected}")
+    if "enum" in schema and not any(
+        value == option and isinstance(value, bool) == isinstance(option, bool)
+        for option in schema["enum"]
+    ):
+        raise ValueError(f"{path}: value outside enum")
+    if isinstance(value, dict):
+        props = schema.get("properties", {})
+        for key in schema.get("required", []):
+            if key not in value:
+                raise ValueError(f"{path}: missing required property {key}")
+        for key, child in value.items():
+            if key in props:
+                _validate_json(child, props[key], f"{path}.{key}")
+            elif schema.get("additionalProperties") is False:
+                raise ValueError(f"{path}: unexpected property")
+    elif isinstance(value, list) and isinstance(schema.get("items"), dict):
+        for index, child in enumerate(value):
+            _validate_json(child, schema["items"], f"{path}[{index}]")
+
+
+def _normalized_json(content: Optional[str], schema: dict) -> str:
+    text = (content or "").strip()
+    if text.startswith("```"):
+        text = text[3:].removeprefix("json").removesuffix("```").strip()
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        # Decode from the outer opener only. Never salvage a nested object
+        # from a truncated reply. raw_decode respects brackets inside strings.
+        start = next((i for i, ch in enumerate(text) if ch in "[{"), None)
+        if start is None:
+            raise ValueError("no JSON value found")
+        value, _ = json.JSONDecoder().raw_decode(text, start)
+    _validate_json(value, schema)
+    return json.dumps(value, allow_nan=False)
+
+
+async def _structured_completion(kwargs: Dict[str, Any], model: str, schema: dict) -> Dict[str, Any]:
+    with _stats_lock:
+        _stats["json_enforced"] += 1
+    for attempt in range(2):
+        response = await _call(kwargs)
+        try:
+            out = completion_to_dict(response, model)
+            for choice in out["choices"]:
+                msg = choice["message"]
+                msg["content"] = _normalized_json(msg["content"], schema)
+        except (ValueError, RecursionError, RelayError) as exc:
+            reason = str(exc)[:_ERROR_MAX]
+            if attempt:
+                with _stats_lock:
+                    _stats["json_failed"] += 1
+                raise RelayError(502, "invalid_response_error", f"Invalid JSON response: {reason}") from exc
+            correction = f"Your previous reply was not valid: {reason}. Reply again with only the JSON."
+            kwargs["messages"] = [*kwargs["messages"], {"role": "user", "content": correction}]
+            continue
+        if attempt:
+            with _stats_lock:
+                _stats["json_repaired"] += 1
+        return out
+
+
 # ── the connected model ──────────────────────────────────────────────────
 
 def connected_model() -> Dict[str, str]:
@@ -253,6 +358,7 @@ def _gate() -> asyncio.Semaphore:
 async def complete(body: Any) -> Dict[str, Any]:
     """One relayed completion. Raises RelayError; records the outcome either way."""
     kwargs = plan_call(body)
+    schema = _json_schema(kwargs)
     model = connected_model()
     ready = await asyncio.get_running_loop().run_in_executor(None, _ready_probe)
     if ready is False:
@@ -264,8 +370,11 @@ async def complete(body: Any) -> Dict[str, Any]:
     started = time.monotonic()
     try:
         async with _gate():
-            response = await _call(kwargs)
-        out = completion_to_dict(response, model["model"] or "hermes")
+            fallback = model["model"] or "hermes"
+            if schema is None:
+                out = completion_to_dict(await _call(kwargs), fallback)
+            else:
+                out = await _structured_completion(kwargs, fallback, schema)
     except RelayError as e:
         _record(False, e.message, model)
         raise

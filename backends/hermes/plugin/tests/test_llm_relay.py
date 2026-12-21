@@ -194,3 +194,78 @@ def test_status_reports_the_memory_client_this_process_imports(monkeypatch):
     assert mc["python"] == sys.executable
     monkeypatch.delitem(sys.modules, "hindsight_client")
     assert rl.status()["memory_client"]["loaded_from"] is None
+
+
+_FACTS = {
+    "type": "object", "required": ["facts"], "additionalProperties": False,
+    "properties": {"facts": {"type": "array", "items": {
+        "type": "object", "required": ["kind"],
+        "properties": {"kind": {"enum": ["name", "location"]}},
+    }}},
+}
+_FORMAT = {"type": "json_schema", "json_schema": {"name": "facts", "schema": _FACTS}}
+
+
+def _relay_replies(monkeypatch, fmt, *replies):
+    calls = []
+
+    async def fake(**kw):
+        calls.append(kw)
+        return {"choices": [{"message": {"content": replies[len(calls) - 1]}}]}
+
+    monkeypatch.setattr(rl, "_caller", fake)
+    body = {"messages": [{"role": "user", "content": "Extract facts"}]}
+    if fmt:
+        body["response_format"] = fmt
+    ctx = SimpleNamespace(check_http_auth=lambda r: True)
+    return _run(rl.handle_chat_completions(ctx, _Req(body))), calls
+
+
+@pytest.mark.parametrize("bad,reason", [
+    ("- The test parrot is named Biscuit.", "no JSON"),
+    ('{"facts":[{}]}', "$.facts[0]: missing required property kind"),
+    ('{"facts":[{"kind":"age"}]}', "$.facts[0].kind: value outside enum"),
+    ('{"facts":false}', "expected array"),
+    ('{"facts":[],"extra":0}', "unexpected property"),
+])
+def test_schema_retries_once_with_reason(monkeypatch, bad, reason):
+    valid = {"facts": [{"kind": "name"}]}
+    resp, calls = _relay_replies(monkeypatch, _FORMAT, bad, json.dumps(valid))
+    assert resp.status == 200 and len(calls) == 2
+    assert json.loads(_body(resp)["choices"][0]["message"]["content"]) == valid
+    assert all(c["extra_body"]["response_format"] == _FORMAT for c in calls)
+    system = calls[0]["messages"][0]
+    assert system["role"] == "system" and json.dumps(_FACTS, separators=(",", ":")) in system["content"]
+    assert calls[1]["messages"][:-1] == calls[0]["messages"]
+    assert reason in calls[1]["messages"][-1]["content"]
+    st = rl.status()
+    assert st["json_enforced"] == st["json_repaired"] == st["calls_ok"] == 1
+    assert st["json_failed"] == st["calls_failed"] == 0
+
+
+def test_fenced_array_normalized(monkeypatch):
+    fmt = {"type": "json_schema", "json_schema": {"schema": {"type": "array"}}}
+    resp, calls = _relay_replies(monkeypatch, fmt, 'Here you go:\n```json\n[{"x":"]"}]\n```')
+    assert resp.status == 200 and len(calls) == 1
+    assert _body(resp)["choices"][0]["message"]["content"] == '[{"x": "]"}]'
+    assert rl.status()["json_repaired"] == 0
+
+
+@pytest.mark.parametrize("bad", ["[]", '{"x":NaN}', '{"x":{}', None])
+def test_json_object_invalid_twice(monkeypatch, bad):
+    resp, calls = _relay_replies(monkeypatch, {"type": "json_object"}, bad, "plain text")
+    assert resp.status == 502 and len(calls) == 2
+    assert "single JSON object" in calls[0]["messages"][0]["content"]
+    assert _body(resp)["error"]["type"] == "invalid_response_error"
+    st = _body(_run(rl.handle_status(SimpleNamespace(check_http_auth=lambda r: True), _Req())))
+    assert st["json_enforced"] == st["json_failed"] == st["calls_failed"] == 1
+    assert st["json_repaired"] == st["calls_ok"] == 0
+
+
+def test_unstructured_reply_untouched(monkeypatch):
+    reply = "Some prose\n```json\n{}\n```"
+    resp, calls = _relay_replies(monkeypatch, None, reply)
+    assert resp.status == 200 and len(calls) == 1
+    assert calls[0]["messages"] == [{"role": "user", "content": "Extract facts"}]
+    assert _body(resp)["choices"][0]["message"]["content"] == reply
+    assert rl.status()["json_enforced"] == 0
