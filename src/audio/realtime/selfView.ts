@@ -246,9 +246,6 @@ export function show(stream: MediaStream, a: SelfViewActions, opts: { mirrored: 
   actions = a;
   if (!root) root = build();
   root.dataset.meeting = String(!!opts.meeting);
-  const off = root.querySelector('.self-view-off') as HTMLElement;
-  off.title = opts.meeting ? 'Turn the camera off (the meeting continues)' : 'Turn the camera off (the call goes on)';
-  off.setAttribute('aria-label', off.title);
   const v = videoEl!;
   if (v.srcObject !== stream) {
     v.srcObject = stream;

@@ -76,6 +76,12 @@ export default async function run({ page }) {
     assert.ok(url.includes('/captures/' + id + '/frames?t_ms='));
     assert.equal(magic, 'ffd8');
   }
+  // The meeting's one camera control: off hides the self-view, the recording goes on.
+  await page.waitForSelector('#meeting-live .meeting-camera-off:visible');
+  assert.equal(await page.locator('#self-view .self-view-off').count(), 0);
+  await page.click('#meeting-live .meeting-camera-off');
+  await page.waitForSelector('#self-view', { state: 'hidden' });
+  assert.equal(await page.evaluate(async () => (await import('/build/capture/recorder.mjs')).getEngineHealth().recorder_state), 'recording');
   await page.click('#capture-pill-stop');
   await page.waitForSelector('#self-view', { state: 'hidden' });
   await page.waitForSelector('#meeting-live', { state: 'hidden' });

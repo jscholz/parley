@@ -103,10 +103,16 @@ function startVideo(state: CaptureUiState, signal: AbortSignal, unavailable: () 
     switchCamera: () => { void camera.switchCamera().catch(cameraOff); },
     cameraOff,
   };
+  const offBtn = document.querySelector<HTMLButtonElement>('#meeting-live .meeting-camera-off');
   function cameraOff(): void {
+    if (offBtn) offBtn.hidden = true;
     if (signal.aborted) return;
     disable();
     camera.stop();
+  }
+  if (offBtn) {
+    offBtn.onclick = () => cameraOff();
+    signal.addEventListener('abort', () => { offBtn.hidden = true; }, { once: true });
   }
   const timer = setInterval(() => selfView.setSending(camera.isSending(camera.lastFrameSentAt(), Date.now())), 1000);
   signal.addEventListener('abort', () => {
@@ -122,7 +128,8 @@ function startVideo(state: CaptureUiState, signal: AbortSignal, unavailable: () 
       }
     },
     onPreview: stream => {
-      if (!stream) return selfView.hide();
+      if (!stream) { if (offBtn) offBtn.hidden = true; return selfView.hide(); }
+      if (offBtn) offBtn.hidden = false;
       const mirrored = camera.mirroredFor(camera.currentFacing());
       selfView.show(stream, actions, { mirrored, canSwitch: false, meeting: true });
       selfView.setSending(false);
