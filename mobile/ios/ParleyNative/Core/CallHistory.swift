@@ -125,36 +125,58 @@ extension TranscriptMerge {
     }
 }
 
-/// The capture transcript endpoint is the read API for a call's lines. Only the
-/// time-stamped speech goes into the player, never the document header or notes.
-struct CallRecording: Decodable {
+/// A live call hands the agent a digest followed by the actual request.
+struct LiveAsk: Hashable {
+    let request: String
+    let context: [String]
+
+    init(_ text: String) {
+        let body = text.replacingOccurrences(of: #"^\s*\[voice\]\s*"#, with: "", options: .regularExpression)
+        guard let marker = body.range(of: "[Request from the live call]") else {
+            request = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            context = []
+            return
+        }
+        request = body[marker.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        context = body[..<marker.lowerBound].components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0.range(of: #"^\[Live call\b"#, options: .regularExpression) == nil }
+    }
+
+    func summary(agent: String) -> String {
+        "Asked \(agent.isEmpty ? "your agent" : agent) during the call: \(request)"
+    }
+}
+
+/// The capture supplies playback state and /lines supplies speech in seek order.
+struct CallRecording {
     struct Line: Equatable {
         let seconds: Int
         let speaker: String
-        var text: String
+        let text: String
     }
     let lines: [Line]
     let live: Bool
     let duration: Double?
 
-    enum CodingKeys: String, CodingKey { case content, status, duration = "duration_ms" }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let text = try c.decode(String.self, forKey: .content)
-        live = ["pending", "recording", "transcribing"].contains(try c.decode(String.self, forKey: .status))
-        duration = (try? c.decode(Double.self, forKey: .duration)).map { $0 / 1000 }
-        var spoken: [Line] = []
-        for paragraph in text.components(separatedBy: "\n\n") {
-            let block = paragraph.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let match = block.prefixMatch(of: #/\*\*\[\+((?:\d{1,4}:)?\d{1,2}:\d{2})\]\*\* \*\*(.+?):\*\* /#),
-               let seconds = TranscriptSeek.seconds(String(match.1)) {
-                let words = String(block[match.range.upperBound...]).replacingOccurrences(of: " _(cut off)_", with: " (cut off)")
-                spoken.append(Line(seconds: seconds, speaker: String(match.2), text: words))
-            } else if !spoken.isEmpty, !block.isEmpty, !block.hasPrefix("_[+"), !block.hasPrefix("_Ended:") {
-                spoken[spoken.count - 1].text += "\n\n" + block
-            }
+    init(metadata: Data, lines: Data, agent: String) throws {
+        struct Metadata: Decodable { let capture: Capture }
+        struct Speech: Decodable {
+            enum Role: String, Decodable { case user, assistant }
+            let role: Role
+            let text: String
+            let t_ms: Int
+            let interrupted: Bool?
         }
-        lines = spoken
+        struct Response: Decodable { let lines: [Speech] }
+
+        let decoder = JSONDecoder()
+        let capture = try decoder.decode(Metadata.self, from: metadata).capture
+        live = capture.isLive || capture.status == "transcribing"
+        duration = capture.durationMs.map { $0 / 1000 }
+        self.lines = try decoder.decode(Response.self, from: lines).lines.map { line in
+            Line(seconds: line.t_ms / 1000, speaker: line.role == .user ? "You" : agent,
+                 text: line.text + (line.interrupted == true ? " (cut off)" : ""))
+        }
     }
 }

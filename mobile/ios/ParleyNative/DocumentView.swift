@@ -63,6 +63,7 @@ struct CallPlayer: View {
     let api: ParleyAPI
     let call: CallSession
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("agentLabel") private var agentLabel = "Parley"
     @State private var details: CallRecording?
     @State private var frames: FrameTimeline?
     @State private var loaded = false
@@ -132,7 +133,7 @@ struct CallPlayer: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .task(id: recording.id) {
                 repeat {
-                    async let lines = api.callRecording(recording.id)
+                    async let lines = api.callRecording(recording.id, agent: agentLabel)
                     async let timeline = api.callFrames(recording.id)
                     let (next, photos) = await (lines, timeline)
                     guard !Task.isCancelled else { return }

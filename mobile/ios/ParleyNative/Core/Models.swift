@@ -280,12 +280,14 @@ enum TranscriptItem: Identifiable, Hashable {
     case approval(id: Int, key: String?, text: String, date: Date?)
     /// What the user is saying in a hands-free call, not sent yet: a live draft bubble at the end of the chat.
     case dictating(id: Int, text: String)
+    case liveAsk(id: Int, ask: LiveAsk)
     /// A turn Parley itself sent the agent (the meeting hand-off): a collapsed line, not the user's bubble.
     case parleyNote(id: Int, text: String, label: String?, date: Date?)
 
     var id: Int {
         switch self {
         case .user(let m), .assistant(let m), .spoken(let m, _): return m.id
+        case .liveAsk(let id, _): return id
         case .tools(let id, _), .working(let id), .artifact(let id, _, _, _), .note(let id, _), .approval(let id, _, _, _), .parleyNote(let id, _, _, _), .dictating(let id, _): return id
         }
     }
@@ -313,6 +315,11 @@ enum TranscriptItem: Identifiable, Hashable {
             if !run.isEmpty { out.append(.tools(id: runID, steps: run)); run = [] }
         }
         for row in rows {
+            if row.role == "user", row.origin == "live_ask" {
+                flush()
+                out.append(.liveAsk(id: row.id, ask: LiveAsk(row.content)))
+                continue
+            }
             if row.spoken {
                 flush()
                 out.append(.spoken(Message(id: row.displayID, key: row.parleyID, text: row.content, date: row.date), role: row.role))
@@ -363,7 +370,7 @@ enum TranscriptItem: Identifiable, Hashable {
                 if agentAfter { message.delivery = .seen; out[i] = .user(message) }
             case .assistant, .tools, .working, .approval:
                 agentAfter = true
-            case .artifact, .note, .parleyNote, .dictating, .spoken:
+            case .artifact, .note, .liveAsk, .parleyNote, .dictating, .spoken:
                 break
             }
         }

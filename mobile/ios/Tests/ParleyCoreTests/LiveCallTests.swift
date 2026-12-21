@@ -479,14 +479,52 @@ final class CallHistoryTests: XCTestCase {
         XCTAssertEqual(results.messages.map(\.chatID), ["b"])
     }
 
-    func testPlayerExtractsOnlySeekableCallLines() throws {
-        let recording = try decode(CallRecording.self, ##"{"status":"recording","duration_ms":84000,"content":"# Title\n\n_Live call_\n\n**[+1:02]** **You:** Hello\n\nAnother paragraph.\n\n_[+1:03] reconnected_\n\n**[+1:04]** **Voice:** Hi _(cut off)_\n"}"##)
+    func testLiveAskFoldsIntoOneNoteWithCallContext() throws {
+        let json = #"{"id":7,"role":"user","origin":"live_ask","content":"[Live call, the last things said (most recent last)]\nVoice: hear you.\nUser: Hey I'm gonna do a quick audio test\n\n[Request from the live call]\nWhat is on my calendar tomorrow?"}"#
+        let items = TranscriptItem.fold([try decode(MessageRow.self, json)])
+        XCTAssertEqual(items.count, 1)
+        guard case .liveAsk(7, let ask) = items.first else { return XCTFail("Expected a live call note") }
+        XCTAssertEqual(ask.request, "What is on my calendar tomorrow?")
+        XCTAssertEqual(ask.context, ["Voice: hear you.", "User: Hey I'm gonna do a quick audio test"])
+    }
+
+    func testLiveAskWithVoicePrefixOrNoDigest() {
+        let tagged = LiveAsk("[voice] [Live call, the last things said]\nUser: x\n\n[Request from the live call]\nbook it")
+        XCTAssertEqual(tagged.request, "book it")
+        XCTAssertEqual(tagged.context, ["User: x"])
+        let plain = LiveAsk("book it")
+        XCTAssertEqual(plain.request, "book it")
+        XCTAssertTrue(plain.context.isEmpty)
+        XCTAssertEqual(plain.summary(agent: "redacted"), "Asked redacted during the call: book it")
+        XCTAssertEqual(plain.summary(agent: ""), "Asked your agent during the call: book it")
+    }
+
+    func testPlayerCombinesCaptureMetadataAndLines() throws {
+        let metadata = #"{"capture":{"id":"cap","status":"recording","duration_ms":84500}}"#
+        let lines = #"""
+        {"capture_id":"cap","lines":[
+            {"item_id":"a","role":"user","text":"Hello\n\nAnother paragraph.","t_ms":62900},
+            {"item_id":"b","role":"assistant","text":"Hi","t_ms":64000,"interrupted":true}
+        ]}
+        """#
+        let recording = try CallRecording(metadata: Data(metadata.utf8), lines: Data(lines.utf8), agent: "redacted")
         XCTAssertTrue(recording.live)
-        XCTAssertEqual(recording.duration, 84)
-        XCTAssertEqual(recording.lines.map(\.seconds), [62, 64])
-        XCTAssertEqual(recording.lines.map(\.speaker), ["You", "Voice"])
-        XCTAssertEqual(recording.lines.first?.text, "Hello\n\nAnother paragraph.")
-        XCTAssertTrue(recording.lines.last?.text.contains("(cut off)") == true)
+        XCTAssertEqual(recording.duration, 84.5)
+        XCTAssertEqual(recording.lines, [
+            .init(seconds: 62, speaker: "You", text: "Hello\n\nAnother paragraph."),
+            .init(seconds: 64, speaker: "redacted", text: "Hi (cut off)"),
+        ])
+    }
+
+    func testPlayerStatusWithNoSpeechOrDuration() throws {
+        let lines = Data(#"{"capture_id":"cap","lines":[]}"#.utf8)
+        for status in ["pending", "transcribing", "complete"] {
+            let metadata = #"{"capture":{"id":"cap","status":"\#(status)"}}"#
+            let recording = try CallRecording(metadata: Data(metadata.utf8), lines: lines, agent: "redacted")
+            XCTAssertEqual(recording.live, status != "complete")
+            XCTAssertNil(recording.duration)
+            XCTAssertTrue(recording.lines.isEmpty)
+        }
     }
 
     func testPartialFrameListAndSliderBounds() throws {

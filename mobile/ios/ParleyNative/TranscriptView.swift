@@ -320,7 +320,6 @@ struct TranscriptItemView: View {
                     .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        // TODO: Match the compact “Asked your agent” hand-over when src/transcript/projection.ts renders it.
         case .user(let message):
             VStack(alignment: .trailing, spacing: Theme.Space.xs) {
                 if !message.attachments.isEmpty {
@@ -377,6 +376,16 @@ struct TranscriptItemView: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 48)
+            .padding(.vertical, Theme.Space.xs)
+        case .liveAsk(_, let ask):
+            VStack(alignment: .leading, spacing: 0) {
+                Text(ask.summary(agent: actions.agentLabel))
+                    .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                if !ask.context.isEmpty {
+                    ParleyNote(text: ask.context.joined(separator: "\n"), agent: actions.agentLabel, label: "Call context")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, Theme.Space.xs)
         case .parleyNote(_, let text, let label, _):
             ParleyNote(text: text, agent: actions.agentLabel, label: label)

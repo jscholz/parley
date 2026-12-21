@@ -344,10 +344,11 @@ struct ParleyAPI {
         _ = await raw("POST", "health/flows/\(pathPart(flowID))/cancel")
     }
 
-    func callRecording(_ id: String) async -> CallRecording? {
-        let (data, status) = await raw("GET", "captures/\(pathPart(id))/transcript")
-        guard status == 200 else { return nil }
-        return try? JSONDecoder().decode(CallRecording.self, from: data)
+    func callRecording(_ id: String, agent: String) async -> CallRecording? {
+        let path = "captures/\(pathPart(id))"
+        async let metadata = call("GET", path)
+        async let lines = call("GET", "\(path)/lines")
+        return try? await CallRecording(metadata: metadata, lines: lines, agent: agent)
     }
 
     func callFrames(_ id: String) async -> FrameTimeline? {

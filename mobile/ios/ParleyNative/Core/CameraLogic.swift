@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// One sequence for permission, first start, switches, camera off and call teardown.
