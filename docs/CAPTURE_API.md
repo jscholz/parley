@@ -210,10 +210,17 @@ mic don't need this — call the endpoints above directly.
 
 Audio and Video both start one ordinary meeting. After the web recorder
 reports recording, a separate WebRTC stream transcribes a **clone** of
-its microphone track. Interim and final captions exist only in the
-meeting chat's display in captions-only mode. They never enter chat history, agent dispatch,
-`/lines` or the transcript document. The usual 45-second segments,
-final transcription, speaker detection and ingest remain authoritative.
+its microphone track. The recording browser shows interim words, finals
+and rolling batch corrections in the live transcript document for that
+capture. This view is local and temporary. It never writes to `/lines`,
+chat history, the shelf cache or `transcript.md`.
+
+The usual 45-second rolling transcription continues for other readers,
+downloads, agent context and fallback if the peer fails. Stop uses the
+same saved segments for final transcription, optional speaker detection
+and ingest. The finished document replaces the preview. A rolling rebuild
+must never overwrite a diarized `transcript.md` (see `diarized_at`).
+
 An invited agent uses the same clone lane for duplex voice and can include
 recent speech in hand-overs. See [Meeting live preview](MEETING_LIVE.md) for signaling and failure handling.
 

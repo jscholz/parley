@@ -9,7 +9,9 @@ import { availableStyles, liveTranscription } from '../audio/realtime/callStyle.
 import { streamCaptions } from '../audio/realtime/meetingCaptions.ts';
 import * as camera from '../audio/realtime/liveCamera.ts';
 import * as selfView from '../audio/realtime/selfView.ts';
+import { clearMeetingTranscript, meetingWriter } from './meetingTranscript.ts';
 
+export const MEETING_STATUS = 'parley:meeting-status';
 const preference = 'parley.meetingMode';
 
 export function initMeetingLive(start: () => void): void {
@@ -20,8 +22,6 @@ export function initMeetingLive(start: () => void): void {
     return;
   }
   const label = panel.querySelector<HTMLElement>('.meeting-status')!;
-  const lines = panel.querySelector<HTMLElement>('.meeting-lines')!;
-  const interim = lines.querySelector<HTMLElement>('.meeting-interim')!;
   const choices = document.querySelectorAll<HTMLButtonElement>('[data-meeting-mode]');
   const menu = document.getElementById('meeting-menu')!;
   const caret = document.getElementById('meeting-options')!;
@@ -95,7 +95,6 @@ export function initMeetingLive(start: () => void): void {
   };
   function switchPeer(withAgent: boolean): void {
     peer?.abort();
-    interim.textContent = '';
     joined = withAgent;
     if (!joined) voice.setAttribute('aria-pressed', 'false');
     refresh();
@@ -103,20 +102,27 @@ export function initMeetingLive(start: () => void): void {
     peer = new AbortController();
     const signal = peer.signal;
     const captions = liveTranscription(settings.get());
+    if (!captions) clearMeetingTranscript();
+    const writer = captions && captureId ? meetingWriter(captureId, signal) : undefined;
     const status = (message: string) => {
       const text = captions ? message : 'Live transcription off';
-      if (!signal.aborted && label.textContent !== text) label.textContent = text;
+      if (signal.aborted) return;
+      if (message === 'Live transcript unavailable') writer?.unavailable();
+      if (label.textContent !== text) {
+        label.textContent = text;
+        window.dispatchEvent(new CustomEvent(MEETING_STATUS, { detail: { captureId, text } }));
+      }
     };
     status('Connecting live transcript…');
     if (joined && chat) {
-      streamCaptions(signal, status, captions ? append : () => {}, {
+      streamCaptions(signal, status, writer, {
         chat, name: getAgentLabel(), button: voice,
         unavailable: () => {
           switchPeer(false);
           agentStatus.textContent = getAgentLabel() + ' unavailable';
         },
       });
-    } else if (captions) streamCaptions(signal, status, append);
+    } else if (captions) streamCaptions(signal, status, writer);
   }
   const agentStatus = document.createElement('div');
   agentStatus.className = 'meeting-status-agent';
@@ -134,25 +140,14 @@ export function initMeetingLive(start: () => void): void {
     start();
   });
 
+  let captureId: string | null = null;
   let chat: string | null = null;
   let session: AbortController | undefined;
   refresh();
   const visibility = () => {
     panel.hidden = !session || chat !== viewedId() || !chat;
-    if (!panel.hidden) lines.scrollTop = lines.scrollHeight;
   };
   window.addEventListener('parley:view-committed', visibility);
-  function append(text: string, final: boolean): void {
-    const follow = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 32;
-    interim.textContent = final ? '' : text;
-    if (final && text) {
-      const row = document.createElement('div');
-      row.textContent = text;
-      lines.insertBefore(row, interim);
-    }
-    if (follow) lines.scrollTop = lines.scrollHeight;
-  }
-
   window.addEventListener('parley:capture-state', event => {
     const state = (event as CustomEvent<CaptureUiState>).detail;
     if (!state.active || state.engine !== 'web' || state.phase !== 'recording') {
@@ -162,9 +157,8 @@ export function initMeetingLive(start: () => void): void {
       agentStatus.textContent = '';
       session = undefined;
       panel.hidden = true;
-      interim.textContent = '';
       if (!state.active) {
-        lines.replaceChildren(interim);
+        clearMeetingTranscript();
         if (state.phase !== 'starting') {
           useCamera = joined = false;
           voice.setAttribute('aria-pressed', 'false');
@@ -176,6 +170,7 @@ export function initMeetingLive(start: () => void): void {
       if (chat !== state.chatId) { chat = state.chatId; visibility(); switchPeer(joined); }
       return;
     }
+    captureId = state.captureId;
     chat = state.chatId;
     session = new AbortController();
     const signal = session.signal;

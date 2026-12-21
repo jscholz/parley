@@ -1,4 +1,5 @@
 // One peer per meeting, independent of the call bar and composer.
+import type { MeetingWriter } from '../../capture/meetingTranscript.ts';
 import { levelProbe } from './liveVoice.ts';
 import { endSpeech, receiveSpeech, tickSpeech } from '../../transcript/store.ts';
 import { apiUrl } from '../../apiBase.ts';
@@ -17,7 +18,7 @@ export interface MeetingAgent {
 export function streamCaptions(
   lifetime: AbortSignal,
   status: (message: string) => void,
-  line: (text: string, final: boolean) => void,
+  writer: MeetingWriter | undefined,
   agent?: MeetingAgent,
 ): void {
   let pc: RTCPeerConnection | undefined;
@@ -108,6 +109,7 @@ export function streamCaptions(
       if (closed) return;
       let ev;
       try { ev = JSON.parse(data); } catch { return; }
+      if (ev?.type === 'meeting-correction') return writer?.correct(ev.first, ev.stop, ev.text);
       if (agent) {
         if (ev?.type === 'live-state' && ['failed', 'ended'].includes(ev.state)) return fail();
         if (ev?.type === 'live-state' && ev.state === 'ready') status('Live transcript');
@@ -122,7 +124,7 @@ export function streamCaptions(
           held = setTimeout(() => agent.button.classList.remove('held'), 1100);
         }
         if (ev?.type !== 'live-transcript' || typeof ev.text !== 'string') return;
-        if (ev.role === 'user') line(ev.text, !!ev.is_final);
+        if (ev.role === 'user') writer?.line(ev.text, !!ev.is_final);
         if (ev.role === 'assistant' && ev.item_id && peerId) {
           const item = peerId + ':' + ev.item_id;
           receiveSpeech(agent.chat, 'live_dc_' + item, item, ev, Date.now(), audible);
@@ -133,7 +135,7 @@ export function streamCaptions(
       if (ev?.type === 'stt-up') status('Live transcript');
       if (ev?.type !== 'transcript' || ev.role !== 'user' || typeof ev.text !== 'string') return;
       status('Live transcript');
-      line(ev.text && ev.speaker != null ? ev.speaker + ': ' + ev.text : ev.text, !!ev.is_final);
+      writer?.line(ev.text && ev.speaker != null ? ev.speaker + ': ' + ev.text : ev.text, !!ev.is_final);
     };
     pc.onconnectionstatechange = () => {
       if (['failed', 'closed', 'disconnected'].includes(pc!.connectionState)) fail();
@@ -148,7 +150,7 @@ export function streamCaptions(
     if (closed) return;
     const res = await fetch(apiUrl('/api/rtc/offer'), {
       method: 'POST', headers, signal: AbortSignal.timeout(15_000),
-      body: JSON.stringify({ type: 'offer', sdp: pc.localDescription?.sdp, ...(agent
+      body: JSON.stringify({ type: 'offer', meeting_pass: !!writer, sdp: pc.localDescription?.sdp, ...(agent
         ? { mode: 'live', meeting: agent.name, chat_id: agent.chat, liveCallSave: 'off' }
         : { mode: 'stream', captions_only: true, keyterms }) }),
     });
