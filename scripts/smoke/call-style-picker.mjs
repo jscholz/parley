@@ -58,6 +58,7 @@ const menu = () => {
     styles: ['turn-based', 'realtime'].filter((st) => shown(row(st))),
     checked: ['turn-based', 'realtime'].filter((st) => row(st).getAttribute('aria-checked') === 'true'),
     camera: shown(cam) ? cam.getAttribute('aria-checked') : null,
+    styleSep: shown(m.querySelector('.call-style-sep')),
     adv: [...m.querySelectorAll('[data-call-adv]')].filter((r) => !r.hidden).map((r) => r.dataset.callAdv),
     labels: [...m.querySelectorAll('.mic-toggle-label')].filter((l) => !l.closest('[hidden]')).map((l) => l.textContent.trim()),
     video: btn.classList.contains('video'),
@@ -118,12 +119,12 @@ export default async function run({ page, log, mock }) {
   await openMenu(page);
   await until(page, () => !document.querySelector('#call-mode-menu [data-call-style="realtime"]').hidden, undefined, '2: Realtime never appeared');
   m = await page.evaluate(menu);
-  assert(m.picker && m.styles.join() === 'turn-based,realtime' && m.checked.join() === 'turn-based' && m.adv.length === 0 && m.camera === null,
+  assert(m.picker && m.styles.join() === 'turn-based,realtime' && m.checked.join() === 'turn-based' && m.adv.length === 0 && m.camera === null && !m.styleSep,
     `2: both offered, Turn-based picked, nothing advanced: ${JSON.stringify(m)}`);
   await click(page, '#call-mode-menu [data-call-style="realtime"]');
   await until(page, () => document.querySelector('#call-mode-menu [data-call-style="realtime"]').getAttribute('aria-checked') === 'true', undefined, '2: Realtime was not picked');
   m = await page.evaluate(menu);
-  assert(m.open && m.stored === 'realtime' && m.camera === 'false' && !m.video, `2: Realtime picked and stored; Camera offered, off: ${JSON.stringify(m)}`);
+  assert(m.open && m.stored === 'realtime' && m.camera === 'false' && !m.video && m.styleSep, `2: Realtime picked and stored; Camera offered, off: ${JSON.stringify(m)}`);
   await click(page, '#call-mode-menu [data-call-camera]');
   await until(page, () => document.getElementById('btn-call').classList.contains('video'), undefined, '2: Camera on did not make a video call button');
   m = await page.evaluate(menu);
@@ -153,7 +154,7 @@ export default async function run({ page, log, mock }) {
   await until(page, () => !document.getElementById('call-mode-menu').hidden && !document.querySelector('#call-mode-menu [data-call-camera]').hidden,
     undefined, '3: a duplex-only box must offer the Camera');
   m = await page.evaluate(menu);
-  assert(!m.picker && m.checked.join() === 'realtime' && m.camera === 'false', `3: no picker; Realtime is what a tap starts; Camera is the menu: ${JSON.stringify(m)}`);
+  assert(!m.picker && m.checked.join() === 'realtime' && m.camera === 'false' && !m.styleSep, `3: no picker; Realtime is what a tap starts; Camera is the menu: ${JSON.stringify(m)}`);
   await closeMenu(page);
   const before = offers.length;
   await page.evaluate(() => document.getElementById('btn-call').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1 })));

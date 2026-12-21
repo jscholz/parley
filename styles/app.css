@@ -4905,6 +4905,9 @@
   .call-mode-menu .call-camera-row { min-height: 44px; }
   .call-mode-menu .call-camera-row .mic-menu-icon svg { width: 18px; height: 18px; }
   .call-mode-menu .call-menu-sep { height: 1px; margin: 4px 8px; background: var(--border); }
+  /* The style/settings line exists only when both the picker and the Camera row show (Realtime). */
+  .call-mode-menu .call-style-sep { display: none; }
+  .call-mode-menu .call-style-group:not([hidden]) + .call-style-sep:has(+ .call-camera-row:not([hidden])) { display: block; }
   /* Rows that do not apply (callStyle.ts menuRows) are absent, whatever
      their own display rule says. */
   .call-mode-menu [hidden] { display: none !important; }
