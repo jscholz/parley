@@ -5,8 +5,10 @@
 //       labelled "· live call"), in time order between the turns; the
 //       call's card says "Live call · 1:35 · with video"
 //   R2  a `live_rows` envelope adds the new line in place, no refetch
-//   R3  opening the call card shows the transcript and a frame scrubber:
-//       the frame image follows the scrubber (frames/<t_ms>.jpg)
+//   R3  opening the call card shows the CALL PLAYER (a sheet over the
+//       chat, not the documents drawer): its lines, a frame scrubber the
+//       frame image follows (frames/<t_ms>.jpg), the audio strip; nothing
+//       lands on the docs shelf (a call is not a document, box round 1)
 //   R4  in a LIVE call: the panel shows "Starting recording…" then
 //       "Recording" on the bridge's live-recording envelope; the
 //       first-time sentence shows once per device
@@ -24,7 +26,7 @@ import { waitForReady, resetServerSettings, pollUntil, assert, openSidebar, clic
 import { installFakePeer, dcRecv, openConnectedCall, hangUp } from './lib-callround.mjs';
 
 export const NAME = 'live-call-recording';
-export const DESCRIPTION = 'Live call lines render as live rows + a call card with duration/video; live_rows adds in place; the card opens transcript + frame scrubber; in a live call the Recording mark, one-time notice and camera (fake device) work, frames go over the data channel';
+export const DESCRIPTION = 'Live call lines render as live rows + a call card with duration/video; live_rows adds in place; the card opens the call player (lines, audio, frame scrubber), never a document; in a live call the Recording mark, one-time notice and camera (fake device) work, frames go over the data channel';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -44,6 +46,8 @@ export function MOCK_SETUP(mock) {
           source: 'capture', capture_id: CAP, live: false, capture_kind: 'live-call', duration_ms: 95_000, video: true } },
       { role: 'user', kind: 'live', origin: 'live', content: 'What am I holding?', parley_id: 'live_lc_u1', timestamp: T0 + 10 },
       { role: 'assistant', kind: 'live', origin: 'live', content: 'Let me ask your agent.', parley_id: 'live_lc_a1', timestamp: T0 + 12 },
+      // The call asking the agent (origin live_ask): digest + request.
+      { role: 'user', origin: 'live_ask', content: '[Live call, the last things said (most recent last)]\nUser: What am I holding?\nVoice: Let me ask your agent.\n\n[Request from the live call]\nLC-ASK-MARK What is the user holding?', parley_id: 'umsg_lc_ask', timestamp: T0 + 13 },
       { role: 'assistant', content: 'LC-REPLY-MARK A red mug.', parley_id: 'msg_lc_1', timestamp: T0 + 20 },
     ],
   });
@@ -51,6 +55,11 @@ export function MOCK_SETUP(mock) {
     id: CAP, kind: 'live-call', title: 'Live call 2026-12-20 13:05',
     transcript: '# Live call 2026-12-20 13:05\n\n_Live call · Recorded 2026-12-20 13:05 · 1:35 · camera on (5 frames)_\n\n**[+0:01]** **You:** LC-TRANSCRIPT-MARK What am I holding?\n\n**[+0:03]** **Voice:** Let me ask your agent.\n',
     transcript_path: `/c/${CAP}/transcript.md`,
+    durationMs: 95_000, frameCount: FRAMES.length,
+    lines: [
+      { item_id: 'u1', role: 'user', text: 'LC-PLAYER-MARK What am I holding?', t_ms: 1000 },
+      { item_id: 'a1', role: 'assistant', text: 'Let me ask your agent.', t_ms: 3000 },
+    ],
   });
 }
 
@@ -113,7 +122,20 @@ export default async function run({ page, log, mock }) {
   assert(idx('umsg_lc_1') < idx('art_00000000000000c1') && idx('art_00000000000000c1') < idx('live_lc_u1')
     && idx('live_lc_u1') < idx('live_lc_a1') && idx('live_lc_a1') < idx('msg_lc_1'), `R1 order: ${st.order}`);
   assert(st.card && st.card.icon === 'call' && st.card.sub === 'Live call · 1:35 · with video', `R1 card: ${JSON.stringify(st.card)}`);
-  log('R1 live lines render as call rows in order; the card says Live call · 1:35 · with video');
+  const ask = await page.evaluate(() => {
+    const t = document.getElementById('transcript');
+    const note = t.querySelector('.line.live-ask-note');
+    const userBubbles = [...t.querySelectorAll('.line.s0')].map((b) => b.textContent);
+    return {
+      line: note?.querySelector('.live-ask-line')?.textContent || null,
+      contextShown: !!note?.querySelector('details[open]'),
+      context: note?.querySelector('.parley-note-body')?.textContent || null,
+      leaked: userBubbles.some((b) => /\[Live call|\[voice\]|LC-ASK-MARK/.test(b)),
+    };
+  });
+  assert(/^Asked .+ during the call: LC-ASK-MARK What is the user holding\?$/.test(ask.line || '') && !ask.contextShown
+    && /User: What am I holding\?/.test(ask.context || '') && !ask.leaked, `R1 the hand-over is one compact line, the digest behind a disclosure: ${JSON.stringify(ask)}`);
+  log('R1 live lines render as call rows in order; the card says Live call · 1:35 · with video; the hand-over is one line');
 
   // ── R2 live_rows envelope ───────────────────────────────────────────
   // Opening the chat runs a cache resume + a delta fetch; let it settle
@@ -160,9 +182,20 @@ export default async function run({ page, log, mock }) {
 
   // ── R3 the card opens transcript + frames ───────────────────────────
   await page.click('#transcript .artifact-row[data-key="art_00000000000000c1"] .artifact-card');
-  await pollUntil(page, () => /LC-TRANSCRIPT-MARK/.test(document.body.textContent || ''), null, { timeout: 8000, label: 'R3: the call transcript did not open' });
+  await pollUntil(page, () => document.querySelectorAll('.call-player .call-player-line').length === 2, null, { timeout: 8000, label: 'R3: the call player did not open with its lines' });
+  const pl = await page.evaluate(() => ({
+    sub: document.querySelector('.call-player-sub')?.textContent,
+    lines: [...document.querySelectorAll('.call-player-line')].map((l) => `${l.querySelector('.call-player-time').textContent}|${l.querySelector('.call-player-who').textContent}|${l.querySelector('.call-player-said').textContent}`),
+    strip: !!document.querySelector('.call-player .doc-player-strip'),
+    transcriptDoc: /LC-TRANSCRIPT-MARK/.test(document.body.textContent || ''),
+    drawerDoc: !!document.querySelector('#doc-drawer-body .doc-drawer-header'),
+    shelf: JSON.parse(localStorage.getItem('parley.docs.v2') || '{"docs":[]}').docs?.length ?? 0,
+  }));
+  assert(pl.sub === 'Live call · 1:35 · with video' && pl.strip, `R3 player head + audio strip: ${JSON.stringify(pl)}`);
+  assert(pl.lines[0] === '+0:01|You · live call|LC-PLAYER-MARK What am I holding?' && / · live call\|Let me ask your agent\.$/.test(pl.lines[1]), `R3 lines: ${JSON.stringify(pl.lines)}`);
+  assert(!pl.transcriptDoc && !pl.drawerDoc && pl.shelf === 0, `R3: no document opened for the call: ${JSON.stringify(pl)}`);
   await pollUntil(page, () => {
-    const s = document.querySelector('.doc-frames');
+    const s = document.querySelector('.call-player .doc-frames');
     return !!s && !s.hidden && !!s.querySelector('img')?.getAttribute('src');
   }, null, { timeout: 6000, label: 'R3: no frame strip' });
   const f0 = await page.evaluate(() => ({ src: document.querySelector('.doc-frames-img').getAttribute('src'), max: document.querySelector('.doc-frames-range').max, clock: document.querySelector('.doc-frames-clock').textContent }));
@@ -170,7 +203,9 @@ export default async function run({ page, log, mock }) {
   await page.evaluate(() => { const r = document.querySelector('.doc-frames-range'); r.value = '3'; r.dispatchEvent(new Event('input', { bubbles: true })); });
   const f3 = await page.evaluate(() => document.querySelector('.doc-frames-img').getAttribute('src'));
   assert(/\/frames\/4000\.jpg$/.test(f3), `R3 scrub to frame 4: ${f3}`);
-  log('R3 the call card opens transcript + a frame scrubber that follows the slider');
+  await page.click('.call-player-close');
+  await pollUntil(page, () => !document.querySelector('.call-player-overlay'), null, { timeout: 3000, label: 'R3: the player did not close' });
+  log('R3 the call card opens the call player (lines, audio, frame scrubber), no document');
 
   // ── R4/R5 a live call ───────────────────────────────────────────────
   await openConnectedCall(page, 'live');

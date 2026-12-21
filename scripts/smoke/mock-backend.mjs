@@ -1257,6 +1257,17 @@ export async function installMockBackend(page) {
     }
     return reply(404, { error: 'mock has no stitched audio for this capture' });
   });
+  // GET /captures/{id}/lines — a live call's lines for the call player
+  // (captureLive.ts handleCaptureLinesGet): 409 for a meeting, like the server.
+  await page.route(/.*\/api\/parley\/captures\/[^/]+\/lines(?:\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const m = new URL(route.request().url()).pathname.match(/\/captures\/([^/]+)\/lines$/);
+    const cap = captures.get(m ? m[1] : '');
+    const reply = (status, payload) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload) });
+    if (!cap) return reply(404, { error: 'unknown capture' });
+    if (cap.kind !== 'live-call') return reply(409, { error: 'lines belong to live calls' });
+    return reply(200, { capture_id: cap.id, lines: cap.lines || [] });
+  });
   // GET /captures/{id}/transcript — the reconcile heal path (stale
   // "(live)" shelf docs, field report 2026-08-26). Mirrors the real
   // server: 404 for unknown captures or no transcript content;
@@ -2529,6 +2540,10 @@ export async function installMockBackend(page) {
         // reconcile). Omit for "no transcript ever landed" → 404 there.
         ...(typeof opts.transcript === 'string' ? { transcript: opts.transcript } : {}),
         ...(typeof opts.transcript_path === 'string' ? { transcript_path: opts.transcript_path } : {}),
+        // A live call's player (callPlayer.ts): length, frames and its lines.
+        ...(typeof opts.durationMs === 'number' ? { duration_ms: opts.durationMs } : {}),
+        ...(typeof opts.frameCount === 'number' ? { frame_count: opts.frameCount } : {}),
+        ...(Array.isArray(opts.lines) ? { lines: opts.lines } : {}),
         // Seeding a TOMBSTONE (status:'discarded') carries the discard
         // bookkeeping a real /discard writes: discarded_at drives the
         // Recently-Deleted UI's "Deleted 2h ago", pre_discard_status is

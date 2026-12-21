@@ -2333,15 +2333,23 @@ export function filterCapturesByKind<T extends { kind?: string }>(rows: T[], kin
 /** Ids of every live-call capture (discarded ones included), for the
  *  lists that only know a capture by id (the docs shelf's Recently closed,
  *  artifact search). Cached briefly: search asks on every keystroke. */
-let liveCallIdsCache: { at: number; ids: Promise<Set<string>> } | null = null;
+export interface LiveCallFacts { duration_ms: number; video: boolean }
+let liveCallIdsCache: { at: number; facts: Promise<Map<string, LiveCallFacts>> } | null = null;
 const LIVE_CALL_IDS_TTL_MS = 5_000;
+/** Every live call by id, with what its card says (length, video) —
+ *  the transcript page uses it to label call cards the agent's store
+ *  holds without those facts (cards made before it kept them). */
+export function liveCallFacts(): Promise<Map<string, LiveCallFacts>> {
+  if (liveCallIdsCache && Date.now() - liveCallIdsCache.at < LIVE_CALL_IDS_TTL_MS) return liveCallIdsCache.facts;
+  const facts = listCaptures({ includeDiscarded: true })
+    .then((rows) => new Map(rows.filter((r) => r.kind === 'live-call')
+      .map((r) => [r.id, { duration_ms: r.duration_ms, video: (r.frame_count ?? 0) > 0 }] as [string, LiveCallFacts])))
+    .catch(() => new Map<string, LiveCallFacts>());
+  liveCallIdsCache = { at: Date.now(), facts };
+  return facts;
+}
 export function liveCallCaptureIds(): Promise<Set<string>> {
-  if (liveCallIdsCache && Date.now() - liveCallIdsCache.at < LIVE_CALL_IDS_TTL_MS) return liveCallIdsCache.ids;
-  const ids = listCaptures({ includeDiscarded: true })
-    .then((rows) => new Set(rows.filter((r) => r.kind === 'live-call').map((r) => r.id)))
-    .catch(() => new Set<string>());
-  liveCallIdsCache = { at: Date.now(), ids };
-  return ids;
+  return liveCallFacts().then((f) => new Set(f.keys()));
 }
 /** Test seam. */
 export function __resetLiveCallIdsCacheForTests(): void { liveCallIdsCache = null; }

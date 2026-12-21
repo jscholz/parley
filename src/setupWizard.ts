@@ -96,9 +96,9 @@ const SLOTS: SlotDef[] = [
   },
   {
     id: 'speech', title: 'Voice', optional: true, primary: 'Save', stays: true,
-    lead: 'Optional. Pick a service for each kind of voice: turning your speech into text, and reading replies aloud. You can change this later in Settings.',
+    lead: 'Optional. Add as many as you like: speech to text, reading replies aloud, live voice. Switch between them later from the call button or in Settings.',
     manageTitle: 'Voice services',
-    manageLead: 'The services Parley uses to turn your speech into text and to read replies aloud.',
+    manageLead: 'Add as many as you like: speech to text, reading replies aloud, live voice. Switch between them from the call button or in Settings.',
     state: () => null,
     groups: (s) => speechGroups(s.speech),
     connected: (s) => speechConnected(s.speech),
@@ -119,11 +119,10 @@ const SLOTS: SlotDef[] = [
   },
   {
     id: 'memory', title: 'Memory', optional: true, primary: 'Use this', stays: true,
-    lead: 'How long-term memory turns what it saves, and what you ask, into searchable vectors. The default works on any computer. You can change this later in Settings.',
+    lead: 'Memory uses exactly one embedding source. Pick one; the default works on any computer, and you can change it later in Settings.',
     manageTitle: 'Memory',
-    manageLead: 'How long-term memory embeds what it saves and what you ask. Changing it re-indexes the memories you already have.',
+    manageLead: 'Memory uses exactly one embedding source. Picking another replaces it and re-indexes the memories you already have.',
     stateLabels: { current: 'In use', pending: 'Switching' },
-    savedKeyLabel: 'Use the saved key',
     state: () => null,
     groups: (s) => memoryGroups(s.memory),
     connected: (s) => !!s.memory?.active,
@@ -440,6 +439,12 @@ function renderSlot(c: HTMLElement, slot: SlotDef): void {
   }
   if (slot.id === 'memory') { c.appendChild(memoryHead()); watchMemoryJob(c); }
   const list = el('div', 'setup-groups');
+  if (slot.id === 'memory') {
+    // One embedding source at a time: a choose-one list, not add-a-service cards.
+    list.setAttribute('role', 'radiogroup');
+    list.setAttribute('aria-label', 'Embedding source');
+    list.classList.add('is-choose-one');
+  }
   for (const group of groups) {
     const sec = el('section', 'setup-group');
     sec.dataset.group = group.id;
@@ -487,6 +492,7 @@ function optionText(o: SetupOption, withNote: boolean): HTMLElement {
  *  - Declared but not available: a plain, visibly disabled row with the
  *    server's note — not a button, so it cannot be opened. */
 function optionRow(c: HTMLElement, slot: SlotDef, group: OptionGroup, o: SetupOption): HTMLElement {
+  if (slot.id === 'memory') return choiceRow(c, slot, group, o);
   if (o.available === false) {
     const row = el('div', 'setup-option is-unavailable');
     row.dataset.option = o.id;
@@ -542,6 +548,72 @@ function optionRow(c: HTMLElement, slot: SlotDef, group: OptionGroup, o: SetupOp
   return row;
 }
 
+/** The empty / filled circle at the start of a choose-one row. */
+function radioMark(): HTMLElement {
+  const m = el('span', 'setup-radio');
+  m.setAttribute('aria-hidden', 'true');
+  return m;
+}
+
+/** One row of a choose-one list (memory: exactly one embedding source).
+ *  The source in use (or being switched to) is the checked one. Tapping
+ *  another opens its form, whose "Use this" replaces the current source
+ *  (same confirm / re-index as before); a row whose key is already saved
+ *  switches at once, through the same confirm. */
+function choiceRow(c: HTMLElement, slot: SlotDef, group: OptionGroup, o: SetupOption): HTMLElement {
+  const checked = !!o.state;
+  const row = el('button', 'setup-option setup-choice') as HTMLButtonElement;
+  row.type = 'button';
+  row.dataset.option = o.id;
+  row.setAttribute('role', 'radio');
+  row.setAttribute('aria-checked', String(checked));
+  row.appendChild(radioMark());
+  if (o.available === false) {
+    row.classList.add('is-unavailable');
+    row.setAttribute('aria-disabled', 'true');
+    row.append(optionText(o, false), el('span', 'setup-option-tag', o.note || 'Not available yet'));
+    return row;
+  }
+  const text = optionText(o, true);
+  row.appendChild(text);
+  if (o.state) {
+    row.dataset.connected = o.state === 'current' ? '1' : 'pending';
+    row.appendChild(el('span', 'setup-option-on', o.state === 'current' ? (slot.stateLabels?.current || 'In use') : (slot.stateLabels?.pending || 'Switching')));
+  }
+  if (o.key_saved && !o.state) {
+    row.classList.add('has-saved-key');
+    row.dataset.role = 'use-saved';
+    const saved = el('span', 'setup-option-desc setup-option-saved', 'Key saved · tap to use it');
+    text.appendChild(saved);
+    const go = async (decision?: string): Promise<void> => {
+      row.disabled = true;
+      gateNote = ''; banner = '';
+      let flow: SetupFlow;
+      try { flow = await slot.connect(o, {}, '', group, decision); }
+      catch (e: any) { flow = { flow_id: null, status: 'error', error: e?.message || 'Could not save.' }; }
+      if (!overlay || overlay.hidden || !row.isConnected) return;
+      if (flow.confirm) {
+        row.parentElement?.parentElement?.querySelector(`[data-confirm-for="${o.id}"]`)?.remove();
+        const box = confirmBox(flow.confirm, (d) => { box.remove(); void go(d); }, () => { box.remove(); row.disabled = false; });
+        box.dataset.confirmFor = o.id;
+        row.parentElement?.after(box);
+        return;
+      }
+      if (flow.status === 'done') { await connected(slot, flow.message || 'Saved.'); return; }
+      row.disabled = false;
+      saved.textContent = flow.error || 'Could not save.';
+      saved.classList.add('is-error');
+    };
+    row.addEventListener('click', () => { void go(); });
+    return row;
+  }
+  row.addEventListener('click', () => {
+    gateNote = ''; banner = '';
+    renderForm(c, slot, o, true, group, checked);
+  });
+  return row;
+}
+
 /** Footer of an option list. A slot that keeps its list after connecting
  *  (speech) offers the way on once something is connected. */
 function listFooter(slot: SlotDef): HTMLElement[] {
@@ -591,6 +663,12 @@ function renderForm(c: HTMLElement, slot: SlotDef, option: SetupOption, canGoBac
     c.appendChild(el('p', 'setup-hint', option.state === 'pending' ? 'Memory is switching to this now.'
       : option.fields.length ? 'Memory uses this now. Saving here replaces its settings; the same model and size keep your memories as they are.'
       : 'Memory uses this now.'));
+  } else if (slot.id === 'memory') {
+    const now = memorySpecLine(status?.memory?.active);
+    const p = el('p', 'setup-hint', now ? `Memory uses ${now} now. Using this replaces it: memory has one embedding source at a time.`
+      : 'Using this replaces the current embedding source: memory has one at a time.');
+    p.dataset.role = 'memory-replaces';
+    c.appendChild(p);
   } else if (replacing) {
     c.appendChild(el('p', 'setup-hint', option.kind === 'endpoint'
       ? 'A server is already saved. Saving here replaces all of its settings.'

@@ -9,8 +9,9 @@
 //      visible banner while the connection is lost.
 //   C  Composer: + opens a menu (Photos & files, Record a meeting); no
 //      shortcuts hint; the primary slot is the live-call button until
-//      there is text, then Send; ONE options menu holding "Live call" and
-//      "Live dictation".
+//      there is text, then Send; ONE options menu, its caret right of the
+//      call button: the call style (Turn-based / Realtime when the box can
+//      do both) and, in Advanced mode, Live transcription / Speak replies.
 //   E  A new chat shows the empty screen (prompt + Record a meeting); a
 //      message hides it.
 //   K  Hotkey notation is the platform's (Ctrl off Apple, never "Win").
@@ -149,7 +150,7 @@ export default async function run({ page, log, mock }) {
     .filter((b) => b.getBoundingClientRect().height > 0).map((b) => b.textContent.trim()));
   log(`+ menu: ${JSON.stringify(plus)}`);
   assert(plus.includes('Photos & files') && plus.includes('Record a meeting'), `C: + menu items (got ${JSON.stringify(plus)})`);
-  assert(plus.includes('Camera') === mobile, `C: Camera is offered on touch only (mobile=${mobile}, items=${JSON.stringify(plus)})`);
+  assert(plus.includes('Camera'), `C: Camera is offered on desktop (photo dialog) and touch (OS camera) (mobile=${mobile}, items=${JSON.stringify(plus)})`);
   await page.keyboard.press('Escape');
   await pollUntil(page, () => document.getElementById('plus-menu')?.hidden, undefined, { timeout: 3_000, label: 'C: Esc should close the + menu' });
 
@@ -164,16 +165,28 @@ export default async function run({ page, log, mock }) {
     { timeout: 3_000, label: 'C: clearing should bring the call button back' });
   log('C: + menu, call ↔ send ✓');
 
+  // Advanced mode, so the menu has rows on a box with one call style.
+  await page.evaluate(() => {
+    localStorage.setItem('parley.settings.advanced', '1');
+    const t = document.getElementById('settings-advanced-toggle');
+    if (t) { t.checked = true; t.dispatchEvent(new Event('change', { bubbles: true })); }
+  });
+  await pollUntil(page, () => document.querySelector('.call-mode-wrap')?.dataset.empty === '0', undefined, { timeout: 3_000, label: 'C: Advanced mode should give the options menu rows' });
   await page.click('#btn-call-mode');
   await pollUntil(page, () => !document.getElementById('call-mode-menu')?.hidden, undefined, { timeout: 3_000, label: 'C: the chevron should open the options menu' });
-  const labels = await page.evaluate(() => Array.from(document.querySelectorAll('#call-mode-menu .mic-toggle-label')).map((e) => e.textContent.trim()));
-  // Since 2026-12-20 the call is a style picker (Turn-based / Streaming /
-  // Duplex, src/audio/realtime/callStyle.ts) at the top of the same menu.
-  assert(labels.includes('Turn-based') && labels.includes('Streaming') && labels.includes('Live dictation') && labels.includes('Speak replies'),
-    `C: one options menu with the call styles / Live dictation / Speak replies (got ${JSON.stringify(labels)})`);
-  assert(!labels.includes('Realtime'), 'C: the ambiguous "Realtime" label is gone');
+  const labels = await page.evaluate(() => Array.from(document.querySelectorAll('#call-mode-menu .mic-toggle-label')).filter((e) => !e.closest('[hidden]')).map((e) => e.textContent.trim()));
+  // Box round 1: Turn-based / Realtime (callStyle.ts); Live transcription
+  // and Speak replies are Advanced. No Streaming / Duplex / Live dictation.
+  assert(labels.includes('Live transcription') && labels.includes('Speak replies'),
+    `C: one options menu with Live transcription / Speak replies (got ${JSON.stringify(labels)})`);
+  assert(!labels.includes('Streaming') && !labels.includes('Duplex') && !labels.includes('Live dictation'), `C: the old names are gone (got ${JSON.stringify(labels)})`);
   await page.keyboard.press('Escape');
   await pollUntil(page, () => document.getElementById('call-mode-menu')?.hidden, undefined, { timeout: 3_000, label: 'C: Esc should close the options menu' });
+  await page.evaluate(() => {
+    localStorage.setItem('parley.settings.advanced', '0');
+    const t = document.getElementById('settings-advanced-toggle');
+    if (t) { t.checked = false; t.dispatchEvent(new Event('change', { bubbles: true })); }
+  });
   log('C: one options menu with distinct names ✓');
 
   // ── K: notation ── (headless Linux: Ctrl, never Win/⌘)

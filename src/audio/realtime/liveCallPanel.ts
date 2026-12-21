@@ -128,10 +128,6 @@ export function keepGoing(): void {
   log('[live-panel] keep going');
 }
 
-let endCall: () => void = () => {};
-/** controls.ts hands in how to hang up (it imports this module, not the reverse). */
-export function setEndCall(fn: () => void): void { endCall = fn; }
-
 let sendingTimer: ReturnType<typeof setInterval> | null = null;
 function paintSending(): void {
   selfView.setSending(camera.isOn() && camera.isSending(camera.lastFrameSentAt(), Date.now()));
@@ -140,7 +136,6 @@ function paintSending(): void {
 const selfViewActions: selfView.SelfViewActions = {
   switchCamera: () => { void camera.switchCamera().then(() => paint()); },
   cameraOff: () => { void toggleCamera(); },
-  endCall: () => { endCall(); },
 };
 
 function setPreview(stream: MediaStream | null): void {

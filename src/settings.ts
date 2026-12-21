@@ -580,10 +580,16 @@ function persistSyncedCache(): void {
  *  revalidated in the background; when fresh values land, a
  *  `parley:settings-changed` event re-syncs the UI. Use reload() when you
  *  need to AWAIT fresh server values (the Refresh button). */
+let firstSync: Promise<void> = Promise.resolve();
+/** Resolves once the boot's pull of synced settings has landed (or
+ *  failed). A one-time write of a synced key at boot (a migration) waits
+ *  for it, or the server's older value would overwrite it on arrival. */
+export function whenSynced(): Promise<void> { return firstSync; }
+
 export async function load() {
   applyPerDevice();
   applyCachedSynced();
-  void revalidate();
+  firstSync = revalidate().catch(() => undefined);
   return current;
 }
 
@@ -722,6 +728,14 @@ export function overrideForSession(key: string, value: any): void {
 }
 
 /** @returns {Readonly<typeof DEFAULTS>} */
+/** Settings' Advanced mode, per device (the toggle at the foot of the
+ *  Settings nav). Read outside the panel too: the call options menu shows
+ *  Live transcription, Speak replies and Barge only with it on. */
+export const ADVANCED_CHANGED_EVENT = 'parley:settings-advanced-changed';
+export function isAdvancedMode(): boolean {
+  try { return localStorage.getItem('parley.settings.advanced') === '1'; } catch { return false; }
+}
+
 export function get() {
   for (const k in sessionOverrides) (current as any)[k] = sessionOverrides[k];
   return current;
@@ -1592,7 +1606,10 @@ export function hydrate(handlers: {
   };
   const applyAdvanced = () => {
     const on = readAdvanced();
+    const was = document.body.classList.contains('settings-advanced');
     document.body.classList.toggle('settings-advanced', on);
+    // The call options menu shows its advanced rows by this too (main.ts).
+    if (was !== on) { try { window.dispatchEvent(new CustomEvent(ADVANCED_CHANGED_EVENT)); } catch { /* non-browser */ } }
     if (advToggle) advToggle.checked = on;
     const phone = isPhone();
     for (const group of groups) {

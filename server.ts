@@ -1353,6 +1353,12 @@ const requestHandler: http.RequestListener = async (req, res) => {
     if (capLines) {
       return parley.handleCaptureLines(req, res, capLines[1]);
     }
+    // A live call's lines for its call player (captureLive.ts).
+    const capLinesGet = req.method === 'GET'
+      && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/lines(?:\?.*)?$/);
+    if (capLinesGet) {
+      return parley.handleCaptureLinesGet(req, res, capLinesGet[1]);
+    }
     const capLiveNotes = req.method === 'POST'
       && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/live-notes$/);
     if (capLiveNotes) {

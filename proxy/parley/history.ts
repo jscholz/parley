@@ -29,7 +29,40 @@ function shapeArtifact(it: any): Record<string, unknown> | null {
     ...(typeof a.source === 'string' && a.source ? { source: a.source } : {}),
     ...(typeof a.capture_id === 'string' && a.capture_id ? { capture_id: a.capture_id } : {}),
     ...(typeof a.live === 'boolean' ? { live: a.live } : {}),
+    // A live call's card (docs/LIVE_VOICE.md §Recording): "Live call ·
+    // m:ss · with video", never "Meeting transcript".
+    ...(a.capture_kind === 'live-call' ? { capture_kind: 'live-call' } : {}),
+    ...(typeof a.duration_ms === 'number' && a.duration_ms >= 0 ? { duration_ms: a.duration_ms } : {}),
+    ...(typeof a.video === 'boolean' ? { video: a.video } : {}),
   };
+}
+
+/** Call cards the store keeps without their facts (made before it kept
+ *  them, or by a store that drops them): named from the capture itself,
+ *  at read time. Never touches a meeting's card. */
+export async function labelLiveCallCards(
+  rows: Record<string, unknown>[],
+  facts: () => Promise<Map<string, { duration_ms: number; video: boolean }>>,
+): Promise<void> {
+  const cards = rows.filter((r) => {
+    const a = r.artifact as Record<string, unknown> | undefined;
+    return a && typeof a.capture_id === 'string' && a.capture_kind !== 'live-call';
+  });
+  if (!cards.length) return;
+  const known = await facts().catch(() => new Map());
+  for (const r of cards) {
+    const a = r.artifact as Record<string, unknown>;
+    const f = known.get(a.capture_id as string);
+    if (!f) continue;
+    a.capture_kind = 'live-call';
+    if (typeof a.duration_ms !== 'number') a.duration_ms = f.duration_ms;
+    if (typeof a.video !== 'boolean') a.video = f.video;
+  }
+}
+
+async function captureFacts(): Promise<Map<string, { duration_ms: number; video: boolean }>> {
+  const { liveCallFacts } = await import('./capture.ts');   // lazy: capture.ts pulls in the stream
+  return liveCallFacts();
 }
 
 /** One upstream item → the wire row the PWA consumes. Pure; exported for
@@ -83,6 +116,7 @@ export async function handleParleySessionMessage(req: any, res: any, chatId: str
       return;
     }
     const row = shapeHistoryItem(it);
+    await labelLiveCallCards([row], captureFacts);
     row.content = it.content;          // full content, by definition of this endpoint
     delete row.truncated;
     delete row.contentBytes;
@@ -167,6 +201,7 @@ async function handleSessionMessagesViaUpstream(
     });
     trace('upstream-call-end', `n=${r.items?.length ?? 0}`);
     const messages = r.items.map(shapeHistoryItem);
+    await labelLiveCallCards(messages, captureFacts);
     // In-flight envelopes carried from the upstream's
     // /v1/conversations/{id}/items response. The plugin
     // owns the TurnBuffer and now emits live-SSE-shape envelopes under

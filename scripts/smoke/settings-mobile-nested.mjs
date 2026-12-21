@@ -62,7 +62,7 @@ export default async function run({ page, log }) {
   // ── A long nested screen: the × stays on screen and on top ────────────
   await page.locator('#settings .settings-nav-btn[data-target="voice"]').click();
   const voice = await state(page);
-  assert(voice.title === 'Voice' && voice.groups.join() === 'voice-input,voice-output,voice-phrases',
+  assert(voice.title === 'Voice' && voice.groups.join() === 'voice-input,voice-calls,voice-output,voice-phrases',
     `Voice holds its sub-sections: ${JSON.stringify(voice.groups)}`);
   await page.evaluate(() => { const s = document.querySelector('#settings .settings-inner'); s.scrollTop = s.scrollHeight; });
   await page.waitForTimeout(150);

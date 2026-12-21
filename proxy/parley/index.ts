@@ -57,6 +57,7 @@ export {
   initLiveCallCaptures,
   recoverLiveCalls,
   handleCaptureLines,
+  handleCaptureLinesGet,
 } from './captureLive.ts';
 export { handleLiveRowsPost } from './liveRows.ts';
 export {

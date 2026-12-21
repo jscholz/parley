@@ -103,6 +103,10 @@ export async function handleParleyMessage(req, res) {
   const voice = body?.voice === true;
   const userMessageId = typeof body?.user_message_id === 'string' && body.user_message_id
     ? body.user_message_id : undefined;
+  // Who put the turn when it was not the user typing or dictating it. Only
+  // the origins a client may claim over HTTP (HTTP_ORIGINS); Parley's own
+  // instructions ("parley") are sent from inside the proxy only.
+  const origin = typeof body?.origin === 'string' && HTTP_ORIGINS.has(body.origin) ? body.origin : undefined;
   if (!chatId) {
     res.writeHead(400, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: 'chat_id required' }));
@@ -133,10 +137,18 @@ export async function handleParleyMessage(req, res) {
     `userMsgId=${userMessageId || '(none)'} ` +
     `attachCount=${attachments?.length || 0}`,
   );
-  void dispatchTurnViaUpstream(upstream, chatId, text, attachments, voice, userMessageId);
+  void dispatchTurnViaUpstream(upstream, chatId, text, attachments, voice, userMessageId, origin);
   res.writeHead(202, { 'content-type': 'application/json' });
   res.end(JSON.stringify({ ok: true, message_id: messageId }));
 }
+
+/** Origins a client may set on POST /api/parley/messages (forwarded as
+ *  `metadata.origin`, ABSTRACT_AGENT_PROTOCOL §Request body):
+ *    live_ask — a live voice call asking the agent (audio-bridge
+ *               agent_turn.py). The text is the call's digest + the
+ *               request; clients show one compact "asked during the call"
+ *               line with the digest behind a disclosure. */
+export const HTTP_ORIGINS: ReadonlySet<string> = new Set(['live_ask']);
 
 /** Internal (non-HTTP) message dispatch — the same upstream send path
  *  a user's composer message rides, callable by other proxy modules.

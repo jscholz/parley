@@ -110,7 +110,7 @@ Speech providers include Deepgram, ElevenLabs and OpenAI Whisper. The app
 supports voice memos, a streaming voice keyboard and hands-free WebRTC calls.
 It can run on a Raspberry Pi or a cloud server.
 
-- **Three call styles** — turn-based (record-then-send), streaming (WebRTC with live speech-to-text and spoken replies) and duplex (a speech-to-speech model holds the call and hands real work to your agent; optional camera, every call recorded). Picked per device from the call button's options (long-press or right-click); see [docs/LIVE_VOICE.md](docs/LIVE_VOICE.md) for duplex.
+- **Two call styles** — turn-based (your agent answers after you finish speaking, read aloud; transcribed live or when you stop, one switch shared with the mic) and realtime (a speech-to-speech model holds the call and hands real work to your agent; optional camera, every call recorded). Picked per device from the caret beside the call button (or a long-press / right-click); see [docs/LIVE_VOICE.md](docs/LIVE_VOICE.md) for realtime.
 - **Background-audio survival** — PWA stays alive on iOS lockscreen so you can talk to the agent while your phone is in your pocket. Pocket-lock overlay absorbs touches; mic + TTS + barge-in keep working.
 - **Barge-in** — interrupt the agent mid-sentence by speaking. Client-side Silero VAD + per-device tuning.
 - **Per-bubble TTS replay** — every agent reply has a play button. BT headset skip-fwd/back navigates between replies.

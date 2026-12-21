@@ -277,7 +277,9 @@ async def test_ask_agent_round_trip_through_the_proxy(caplog):
         await server.call_function("ask_agent", {"request": "What is on my calendar tomorrow?"})
         await asyncio.wait_for(proxy.posted.wait(), 3)
         post = proxy.posts[0]
-        assert post["chat_id"] == "chat-1" and post["voice"] is True
+        # Marked as the call asking (box round 1): clients show one compact
+        # line; not a dictation, so no [voice] tag on the agent's side.
+        assert post["chat_id"] == "chat-1" and post["origin"] == "live_ask" and "voice" not in post
         assert post["text"] == "What is on my calendar tomorrow?"
         assert post["user_message_id"].startswith("umsg_")
         # The model keeps talking while the agent works; the call stays up.

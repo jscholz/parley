@@ -11,9 +11,12 @@
  *   - lines are kept in lines.jsonl (idempotent on the Realtime item id),
  *     rendered into transcript.md, and appended to the linked chat as
  *     Parley-owned rows (liveRows.ts);
- *   - the transcript doc is pushed to the Docs shelf like a meeting's
- *     (`doc_show`, source 'capture'), so the call's card opens it with
- *     the meeting player (audio + frames).
+ *   - the call is NOT a document (owner, box round 1: only meetings are
+ *     user-facing records). transcript.md stays in the capture folder (and
+ *     in backups), but nothing is pushed to the Docs shelf: no doc_show,
+ *     no tab, no search hit. The chat keeps the lines and ONE call card,
+ *     which opens the call player (src/audio/realtime/callPlayer.ts: audio,
+ *     frames, these lines from GET …/captures/{id}/lines).
  *
  * capture.ts routes a live call's lifecycle hooks here by its kind
  * (setLiveCallHooks), never to captureTranscribe.ts.
@@ -30,7 +33,6 @@ import {
 } from './capture.ts';
 import { fmtLocalStamp, fmtOffset } from './captureTranscribe.ts';
 import { appendLiveRows, readJsonBody, type LiveRowInput } from './liveRows.ts';
-import { pushEnvelope } from './stream.ts';
 
 export interface LiveLine {
   item_id: string;
@@ -44,9 +46,7 @@ export interface LiveLine {
 }
 
 interface Cfg {
-  pushFn?: (env: any) => void;
   appendRowsFn?: (chatId: string, rows: LiveRowInput[]) => Promise<unknown>;
-  pushDebounceMs?: number;
   /** Speaker label for the model's lines in transcript.md. */
   voiceLabel?: string;
 }
@@ -136,51 +136,6 @@ async function writeTranscript(m: CaptureManifest): Promise<string> {
   return body;
 }
 
-// ── doc push (debounced like the meeting pipeline's) ───────────────────
-const lastPushAt = new Map<string, number>();
-const pushTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-async function pushDoc(id: string, opts?: { immediate?: boolean }): Promise<void> {
-  const debounce = cfg.pushDebounceMs ?? 1500;
-  const last = lastPushAt.get(id) ?? 0;
-  if (!opts?.immediate && Date.now() - last < debounce) {
-    if (!pushTimers.has(id)) {
-      pushTimers.set(id, setTimeout(() => {
-        pushTimers.delete(id);
-        void pushDoc(id, { immediate: true });
-      }, debounce - (Date.now() - last)));
-    }
-    return;
-  }
-  const t = pushTimers.get(id);
-  if (t) { clearTimeout(t); pushTimers.delete(id); }
-  lastPushAt.set(id, Date.now());
-  try {
-    const m = await getCapture(id);
-    if (m.status === 'discarded') return;
-    const content = await fs.readFile(transcriptFilePath(id), 'utf8');
-    const live = m.status === 'recording' || m.status === 'transcribing';
-    (cfg.pushFn ?? pushEnvelope)({
-      type: 'doc_show',
-      chat_id: m.linked_chat || '',
-      title: live ? `${displayTitle(m)} (live)` : displayTitle(m),
-      content,
-      format: 'markdown',
-      path: transcriptFilePath(id),
-      displayed_at: Date.now(),
-      source: 'capture',
-      capture_id: m.id,
-      capture_kind: 'live-call',
-      duration_ms: captureDurationMs(m),
-      ...(m.frames?.count ? { frame_count: m.frames.count } : {}),
-      live,
-      started_at: m.started_at,
-    });
-  } catch (e) {
-    console.warn(`[capture-live] doc push failed for ${id}: ${String(e)}`);
-  }
-}
-
 /** Keep the call's lines: dedupe on item_id, append, re-render
  *  transcript.md, append the new ones to the chat as live rows. Returns
  *  how many were new. */
@@ -212,7 +167,6 @@ export function appendLines(id: string, raw: unknown): Promise<{ added: number; 
       await fs.appendFile(linesPath(id), fresh.map((l) => JSON.stringify(l)).join('\n') + '\n');
       await setLiveLineCount(id, have.length + fresh.length).catch(() => { /* bookkeeping */ });
       await writeTranscript(await getCapture(id));
-      void pushDoc(id);
       if (m.linked_chat) {
         const rows: LiveRowInput[] = fresh.map((l) => ({
           item_id: l.item_id, role: l.role, text: l.text, at: l.at, capture_id: id,
@@ -233,7 +187,6 @@ async function finish(id: string): Promise<void> {
     await serial(id, async () => { await writeTranscript(await getCapture(id)); });
     await finalizeCapture(id);
     await serial(id, async () => { await writeTranscript(await getCapture(id)); });
-    await pushDoc(id, { immediate: true });
   } catch (e) {
     console.warn(`[capture-live] ${id}: finish failed: ${String(e)}`);
     await finalizeCapture(id).catch(() => { /* already terminal */ });
@@ -247,12 +200,11 @@ export function initLiveCallCaptures(config?: Cfg): void {
   setLiveCallHooks({
     onActivated(m) {
       void serial(m.id, async () => { await writeTranscript(m); })
-        .then(() => pushDoc(m.id, { immediate: true }))
-        .catch((e) => console.warn(`[capture-live] ${m.id}: initial doc failed: ${String(e)}`));
+        .catch((e) => console.warn(`[capture-live] ${m.id}: initial transcript failed: ${String(e)}`));
     },
     onPatched(m) {
       void serial(m.id, async () => { await writeTranscript(await getCapture(m.id)); })
-        .then(() => pushDoc(m.id, { immediate: true })).catch(() => { /* no transcript yet */ });
+        .catch(() => { /* no transcript yet */ });
     },
     // Claim the stop (the capture parks in 'transcribing' for the moment
     // it takes to write the final transcript), then finish.
@@ -277,9 +229,16 @@ export async function handleCaptureLines(req: IncomingMessage, res: ServerRespon
   } catch (err) { sendError(res, err); }
 }
 
-/** Test seam. */
-export function __resetLiveCallsForTests(): void {
-  for (const t of pushTimers.values()) clearTimeout(t);
-  pushTimers.clear();
-  lastPushAt.clear();
+/** GET /api/parley/captures/{id}/lines — the call's lines, time-ordered,
+ *  for the call player. Live calls only (a meeting's transcript is a
+ *  document; GET …/transcript). */
+export async function handleCaptureLinesGet(_req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
+  try {
+    const m = await getCapture(id);
+    if (captureKind(m) !== 'live-call') throw new CaptureError(409, `capture ${id} is a ${captureKind(m)}; lines belong to live calls`);
+    sendJson(res, 200, { capture_id: id, lines: ordered(await readLines(id)) });
+  } catch (err) { sendError(res, err); }
 }
+
+/** Test seam. */
+export function __resetLiveCallsForTests(): void { tails.clear(); }

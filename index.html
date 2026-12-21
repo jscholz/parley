@@ -285,7 +285,7 @@
       </li>
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11v-1a8 8 0 0 1 16 0v1"/><rect x="2" y="11" width="5" height="8" rx="1.5"/><rect x="17" y="11" width="5" height="8" rx="1.5"/></svg>
-        <span><strong>Live call</strong> — tap the green waveform button (right of the composer) to start a hands-free call with the agent. The chevron beside it (or a long press on it) picks the call style — <em>Turn-based</em>, <em>Streaming</em> or, with a duplex voice server, <em>Duplex</em> (with an optional <em>Camera</em> for a video call) — and holds <em>Live dictation</em> (streaming vs. batch) and <em>Speak replies</em>.</span>
+        <span><strong>Live call</strong> — tap the green waveform button (right of the composer) to start a hands-free call with the agent; <em>End</em> in the call bar ends it. The caret to its right (or a long press on it) picks the call style — <em>Turn-based</em> or, with a duplex voice server, <em>Realtime</em> (with an optional <em>Camera</em> for a video call). In Advanced mode it also holds <em>Live transcription</em>, <em>Speak replies</em> and <em>Barge sensitivity</em>.</span>
       </li>
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
@@ -697,6 +697,45 @@
     <p class="hint speech-depends-hint" id="speech-depends-hint" hidden>Some options depend on your voice service. <button type="button" id="speech-depends-open" class="link-btn">Change it in Voice services.</button></p>
   </div>
 
+  <!-- Calls (box round 1): the call style, per device, and — Advanced —
+       Live transcription (one switch for the mic and turn-based calls),
+       Speak replies and Barge sensitivity, the same knobs as the call
+       options menu. src/settings/callSettings.ts wires them. -->
+  <div class="settings-group" data-section="voice-calls" data-nav-target="voice" hidden>
+    <div class="group-label">Calls</div>
+    <div class="row" id="row-call-style">
+      <div class="row-text">
+        <label for="set-call-style">Call style</label>
+        <span class="hint">what the call button starts on this device. Turn-based: your agent answers after you finish speaking, read aloud. Realtime: a voice model talks with you and asks your agent</span>
+      </div>
+      <div class="row-control"><select id="set-call-style">
+        <option value="turn-based">Turn-based</option>
+        <option value="realtime">Realtime</option>
+      </select></div>
+    </div>
+    <div class="row" data-advanced>
+      <div class="row-text">
+        <label for="set-live-transcription">Live transcription</label>
+        <span class="hint">for the mic and turn-based calls: words appear as you speak, then a second pass tidies them. Off: the whole utterance is transcribed when you stop</span>
+      </div>
+      <div class="row-control"><input type="checkbox" id="set-live-transcription" checked></div>
+    </div>
+    <div class="row" data-advanced>
+      <div class="row-text">
+        <label for="set-speak-replies">Speak replies</label>
+        <span class="hint">read replies aloud in a turn-based call (a realtime call has its own voice)</span>
+      </div>
+      <div class="row-control"><input type="checkbox" id="set-speak-replies" checked></div>
+    </div>
+    <div class="row" data-advanced>
+      <div class="row-text">
+        <label for="set-barge-sensitivity">Barge sensitivity</label>
+        <span class="hint">how easily talking interrupts a reply in a turn-based call. 0 = off</span>
+      </div>
+      <div class="row-control"><input type="range" id="set-barge-sensitivity" min="0" max="100" step="5" value="60"><span class="val" id="set-barge-sensitivity-val">60%</span></div>
+    </div>
+  </div>
+
   <div class="settings-group" data-section="voice-output" data-nav-target="voice" hidden>
     <div class="group-label">Voice output</div>
     <div class="row" data-advanced>
@@ -1087,7 +1126,7 @@
               <button id="btn-attach" type="button" class="composer-menu-item" role="menuitem" title="Attach image" disabled>
                 <span data-glyph="photosAndFiles" data-glyph-size="20"></span><span class="composer-menu-label">Photos &amp; files</span>
               </button>
-              <button id="btn-camera" type="button" class="composer-menu-item touch-only" role="menuitem" title="Camera" disabled>
+              <button id="btn-camera" type="button" class="composer-menu-item" role="menuitem" title="Camera" disabled>
                 <span data-glyph="camera" data-glyph-size="20"></span><span class="composer-menu-label">Camera</span>
               </button>
               <div class="composer-menu-sep" role="separator"></div>
@@ -1101,79 +1140,13 @@
           <!-- Mic button: tap = live dictation to composer cursor;
                press-and-hold = PTT memo (drag-right to send, drag-left
                to discard). Gesture IS the affordance. Its one preference
-               (Live dictation: streaming vs batch) is in the call
-               button's options menu — one menu for both voice paths. -->
+               (Live transcription, Advanced) is in the call options menu —
+               one switch for the mic and turn-based calls. -->
           <div class="mic-mode-wrap">
             <button id="btn-mic" class="icon-btn-plain" aria-label="Tap to dictate, hold to record" title="Tap = dictate, hold = memo">
               <span data-glyph="dictate" data-glyph-icon="mic"></span>
               <span data-glyph="stop" data-glyph-icon="stop"></span>
             </button>
-          </div>
-          <!-- Call + dictation options: ONE small menu (spec C3). Opened by
-               this chevron, a right-click on the call button, or a long
-               press on it (touch). Top: the call STYLE, per device
-               (src/audio/realtime/callStyle.ts) — only the styles this box
-               can do are shown — and, for Duplex, the Camera switch (a
-               video call). Then Live dictation (streaming vs batch), Speak
-               replies, barge sensitivity, VAD source. -->
-          <div class="call-mode-wrap">
-            <button id="btn-call-mode" class="composer-chevron" type="button" aria-label="Call and dictation options" aria-haspopup="true" aria-expanded="false">
-              <span data-glyph="chevronDown" data-glyph-size="16"></span>
-            </button>
-            <div id="call-mode-menu" class="mic-mode-menu call-mode-menu" role="menu" aria-label="Call options" aria-hidden="true" hidden>
-              <div class="call-menu-heading" id="call-style-heading">Call style</div>
-              <div class="call-style-group" role="group" aria-labelledby="call-style-heading">
-                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="turn-based" aria-checked="false">
-                  <span class="mic-toggle-text"><span class="mic-toggle-label">Turn-based</span><span class="mic-toggle-sub">Each turn is sent when you stop talking</span></span>
-                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
-                </button>
-                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="streaming" aria-checked="false">
-                  <span class="mic-toggle-text"><span class="mic-toggle-label">Streaming</span><span class="mic-toggle-sub">Live transcript; replies read aloud</span></span>
-                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
-                </button>
-                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="duplex" aria-checked="false" hidden>
-                  <span class="mic-toggle-text"><span class="mic-toggle-label">Duplex</span><span class="mic-toggle-sub">A voice model talks with you and asks your agent</span></span>
-                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
-                </button>
-              </div>
-              <button type="button" class="mic-toggle-row call-camera-row" role="menuitemcheckbox" data-call-camera aria-checked="false" hidden>
-                <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="videoCall" data-glyph-size="18"></span></span>
-                <span class="mic-toggle-text"><span class="mic-toggle-label">Camera</span><span class="mic-toggle-sub">One snapshot a second, not video</span></span>
-                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
-              </button>
-              <div class="call-menu-sep" role="separator"></div>
-              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="dictateRealtime" data-speech-needs="live-stt" aria-checked="false">
-                <span class="mic-toggle-text"><span class="mic-toggle-label">Live dictation</span><span class="mic-toggle-sub" data-sub-for="dictateRealtime"></span></span>
-                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
-              </button>
-              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="tts" aria-checked="false">
-                <span class="mic-toggle-text"><span class="mic-toggle-label">Speak replies</span></span>
-                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
-              </button>
-              <!-- Barge: combined ON/OFF + sensitivity. Slider value 0
-                   = OFF (folds the old settings-panel toggle); 5–100 =
-                   ON with that sensitivity. Hidden entirely when iOS
-                   reports speaker output in turnbased mode (barge is
-                   acoustically impossible on Mac/iPhone built-in
-                   speakers without WebRTC AEC; see audio/shared/headphones.ts). -->
-              <div id="call-mode-barge-row" class="mic-barge-row" role="group" aria-label="Barge sensitivity" title="How easily talking interrupts the reply. 0% = off; higher = more sensitive (more interruptions, more false fires).">
-                <span class="mic-barge-label">Barge sensitivity</span>
-                <input type="range" id="call-mode-barge-slider" min="0" max="100" step="5" value="60" aria-label="Barge sensitivity (0 = off, higher = more sensitive)" title="0% = off · higher = more sensitive">
-                <span class="mic-barge-val" id="call-mode-barge-val">60%</span>
-              </div>
-              <!-- VAD source override — testing scaffolding for the
-                   bridge-VAD migration. Auto defers to the per-route
-                   default (iOS=client, others=bridge). KILL: 2026-06-03
-                   when route policy locks in. See src/audio/shared/vadRouting.ts. -->
-              <div id="call-mode-vad-row" class="mic-vad-row" role="group" aria-label="VAD source" title="Where speech detection runs. Auto picks per device (iOS=client, others=bridge). Pin one to A/B test.">
-                <span class="mic-vad-label">VAD source</span>
-                <div class="mic-vad-options" role="radiogroup">
-                  <button type="button" class="mic-vad-option" data-vad-option="auto" role="radio" aria-checked="true">Auto</button>
-                  <button type="button" class="mic-vad-option" data-vad-option="client" role="radio" aria-checked="false">Client</button>
-                  <button type="button" class="mic-vad-option" data-vad-option="bridge" role="radio" aria-checked="false">Bridge</button>
-                </div>
-              </div>
-            </div>
           </div>
           <!-- The primary slot (spec C2): the green waveform call button
                while there is nothing to send, the send arrow once there is
@@ -1194,6 +1167,68 @@
                    composer WITHOUT sending — a checkmark, not the send arrow. -->
               <span data-glyph="accept" data-glyph-icon="accept" data-glyph-size="20"></span>
             </button>
+          </div>
+          <!-- Call options: ONE small menu (spec C3), its caret to the RIGHT of
+               the call button inside the composer bubble (box round 1, "like
+               Claude"). Opened by the caret, a right-click on the call button,
+               a long press on it (touch) or a tap on it during a call.
+               Top: the call STYLE, per device (src/audio/realtime/callStyle.ts),
+               shown only when the box can do both; the Camera switch for a
+               Realtime call. Advanced mode adds Live transcription (one switch
+               for the mic and turn-based calls), and for turn-based calls
+               Speak replies, barge sensitivity and VAD source. With nothing to
+               show, the caret is hidden. -->
+          <div class="call-mode-wrap">
+            <button id="btn-call-mode" class="composer-chevron" type="button" aria-label="Call options" aria-haspopup="true" aria-expanded="false">
+              <span data-glyph="chevronDown" data-glyph-size="16"></span>
+            </button>
+            <div id="call-mode-menu" class="mic-mode-menu call-mode-menu" role="menu" aria-label="Call options" aria-hidden="true" hidden>
+              <div class="call-menu-heading" id="call-style-heading" data-call-picker>Call style</div>
+              <div class="call-style-group" role="group" aria-labelledby="call-style-heading" data-call-picker>
+                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="turn-based" aria-checked="false">
+                  <span class="mic-toggle-text"><span class="mic-toggle-label">Turn-based</span><span class="mic-toggle-sub">Your agent answers after you finish speaking, read aloud</span></span>
+                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
+                </button>
+                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="realtime" aria-checked="false">
+                  <span class="mic-toggle-text"><span class="mic-toggle-label">Realtime</span><span class="mic-toggle-sub">A voice model talks with you and asks your agent</span></span>
+                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
+                </button>
+              </div>
+              <button type="button" class="mic-toggle-row call-camera-row" role="menuitemcheckbox" data-call-camera aria-checked="false" hidden>
+                <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="videoCall" data-glyph-size="18"></span></span>
+                <span class="mic-toggle-text"><span class="mic-toggle-label">Camera</span><span class="mic-toggle-sub">One snapshot a second, not video</span></span>
+                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
+              </button>
+              <div class="call-menu-sep" role="separator" data-call-adv-sep hidden></div>
+              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="dictateRealtime" data-call-adv="live" aria-checked="false" hidden>
+                <span class="mic-toggle-text"><span class="mic-toggle-label">Live transcription</span><span class="mic-toggle-sub" data-sub-for="dictateRealtime"></span></span>
+                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
+              </button>
+              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="tts" data-call-adv="speak" aria-checked="false" hidden>
+                <span class="mic-toggle-text"><span class="mic-toggle-label">Speak replies</span></span>
+                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
+              </button>
+              <!-- Barge: combined ON/OFF + sensitivity. Slider value 0
+                   = OFF; 5–100 = ON with that sensitivity. Turn-based
+                   calls only, and not where barge is acoustically
+                   impossible (audio/shared/headphones.ts). -->
+              <div id="call-mode-barge-row" class="mic-barge-row" role="group" data-call-adv="barge" aria-label="Barge sensitivity" title="How easily talking interrupts the reply. 0% = off; higher = more sensitive (more interruptions, more false fires)." hidden>
+                <span class="mic-barge-label">Barge sensitivity</span>
+                <input type="range" id="call-mode-barge-slider" min="0" max="100" step="5" value="60" aria-label="Barge sensitivity (0 = off, higher = more sensitive)" title="0% = off · higher = more sensitive">
+                <span class="mic-barge-val" id="call-mode-barge-val">60%</span>
+              </div>
+              <!-- VAD source override — testing scaffolding for the
+                   bridge-VAD migration (src/audio/shared/vadRouting.ts).
+                   Advanced, turn-based calls only, like Barge. -->
+              <div id="call-mode-vad-row" class="mic-vad-row" role="group" data-call-adv="vad" aria-label="VAD source" title="Where speech detection runs. Auto picks per device (iOS=client, others=bridge). Pin one to A/B test." hidden>
+                <span class="mic-vad-label">VAD source</span>
+                <div class="mic-vad-options" role="radiogroup">
+                  <button type="button" class="mic-vad-option" data-vad-option="auto" role="radio" aria-checked="true">Auto</button>
+                  <button type="button" class="mic-vad-option" data-vad-option="client" role="radio" aria-checked="false">Client</button>
+                  <button type="button" class="mic-vad-option" data-vad-option="bridge" role="radio" aria-checked="false">Bridge</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>

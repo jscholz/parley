@@ -3,6 +3,7 @@
 // clear pattern: create a module, register it below, and listen for its
 // store-change event here.
 
+import { openCallPlayer } from '../transcript/callPlayer.ts';
 import { progressLabel } from '../capture/meetingsIndex.ts';
 import { hydrate as hydratePins } from './store.ts';
 import { log } from '../util/log.ts';
@@ -553,6 +554,12 @@ export function initPinDrawer(opts: {
     if (!row) return;
     ev.preventDefault();
     const d = row.dataset;
+    // A live call is not a document: its card opens the call player
+    // (audio, frames, its lines) over the chat, never this drawer.
+    if (d.captureKind === 'live-call' && d.captureId) {
+      void openCallPlayer(d.captureId, d.title || 'Live call');
+      return;
+    }
     void openArtifact({
       docId: d.docId || undefined, title: d.title || 'Document', format: d.format || undefined,
       path: d.path || undefined, source: d.source || undefined, captureId: d.captureId || undefined,

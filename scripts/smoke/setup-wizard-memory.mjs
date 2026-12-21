@@ -142,12 +142,17 @@ export default async function run({ page, log, mock }) {
   const groups = await page.$$eval(`${CARD} .setup-group`, (els) => els.map((g) => ({ id: g.dataset.group, title: g.querySelector('.setup-group-title')?.textContent,
     rows: [...g.querySelectorAll('.setup-option')].map((o) => ({ id: o.dataset.option, disabled: o.getAttribute('aria-disabled') === 'true',
       rec: !!o.querySelector('[data-role="recommended"]'), on: o.dataset.connected || null, tag: o.querySelector('.setup-option-tag')?.textContent || null,
-      saved: !!o.querySelector('[data-role="use-saved"]'), text: o.textContent })) })));
+      saved: o.dataset.role === 'use-saved', role: o.getAttribute('role'), checked: o.getAttribute('aria-checked'), text: o.textContent })) })));
   assert(groups.map((g) => `${g.id}:${g.title}`).join('|') === 'this-computer:On this computer|elsewhere:Your own server|cloud:A cloud key', `groups: ${JSON.stringify(groups.map((g) => g.title))}`);
   const [cpu, gpu] = groups[0].rows;
   assert(cpu.id === 'cpu' && cpu.rec && cpu.on === '1' && /In use/.test(cpu.text), `CPU is in use and recommended: ${JSON.stringify(cpu)}`);
+  // Exactly one embedding source: a radio group, one row checked (box feedback round 1).
+  assert(await page.$eval(`${CARD} .setup-groups`, (g) => g.getAttribute('role')) === 'radiogroup', 'the options are one radio group');
+  const all = groups.flatMap((g) => g.rows);
+  assert(all.every((r) => r.role === 'radio') && all.filter((r) => r.checked === 'true').map((r) => r.id).join() === 'cpu', `one checked radio, the CPU: ${JSON.stringify(all.map((r) => [r.id, r.role, r.checked]))}`);
+  assert(/exactly one embedding source/.test(head), `the intro says one source: ${head.slice(0, 300)}`);
   assert(gpu.id === 'gpu' && gpu.disabled && gpu.tag === 'No usable GPU' && /No NVIDIA GPU is visible to the box/.test(gpu.text) && !gpu.rec, `GPU not offered without one: ${JSON.stringify(gpu)}`);
-  await page.click(`${CARD} .setup-option[data-option="gpu"]`);
+  await page.click(`${CARD} .setup-option[data-option="gpu"]`, { force: true });   // a disabled radio: a forced tap must do nothing
   await page.waitForTimeout(200);
   assert(await page.$eval(CARD, (c) => c.dataset.view) === 'options' && !s.posts.length, 'the GPU row is inert');
   assert(await page.$$eval(`${CARD} input`, (i) => i.length) === 0, 'no fields on the list');
@@ -188,8 +193,10 @@ export default async function run({ page, log, mock }) {
   log('re-index asked first, decision posted, progress polled to done, card in use ✓');
 
   // ── 4 ────────────────────────────────────────────────────────────────
-  const use = await page.$(`${CARD} .setup-option[data-option="openrouter"] [data-role="use-saved"]`);
-  assert(use && await use.textContent() === 'Use the saved key', 'a saved OpenRouter key is one tap');
+  assert(await page.$eval(`${CARD} .setup-groups`, (g) => [...g.querySelectorAll('[role="radio"][aria-checked="true"]')].map((r) => r.dataset.option).join()) === 'server',
+    'switching moved the one checked radio to the server');
+  const use = await page.$(`${CARD} .setup-option[data-option="openrouter"][data-role="use-saved"]`);
+  assert(use && /Key saved/.test(await use.textContent()), 'a saved OpenRouter key is one tap');
   await use.click();
   await page.waitForFunction((sel) => /Re-indexing 1,234 memories to OpenRouter/.test(document.querySelector(sel)?.textContent || ''), CARD, { timeout: 8_000, polling: 100 });
   const last = s.posts[s.posts.length - 1];

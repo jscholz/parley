@@ -28,6 +28,11 @@ import { isLiveCaptureDoc } from './modules/doc.ts';
  *  same reason: the capture may still become one. */
 const LIVE_STATUSES = new Set(['pending', 'recording', 'transcribing']);
 
+/** Captures whose KIND this page has already checked (box round 1: a
+ *  live call is never a document). One manifest read per capture doc per
+ *  page load, then the sweep is back to zero requests when healthy. */
+const kindChecked = new Set<string>();
+
 /** In-flight sweep — concurrent triggers (boot + a fast panel open)
  *  coalesce into one instead of racing duplicate fetches. */
 let sweeping: Promise<void> | null = null;
@@ -64,7 +69,7 @@ export function installStaleLiveReconcileTriggers(): void {
 export function reconcileStaleCaptureDocs(): Promise<void> {
   if (sweeping) return sweeping;
   const candidates = listDocs().filter(
-    (d) => d.source === 'capture' && !!d.captureId && isLiveCaptureDoc(d),
+    (d) => d.source === 'capture' && !!d.captureId && (isLiveCaptureDoc(d) || !kindChecked.has(d.captureId)),
   );
   if (!candidates.length) return Promise.resolve();
   sweeping = (async () => {
@@ -77,6 +82,9 @@ async function reconcileOne(doc: DocState): Promise<void> {
   const capId = encodeURIComponent(doc.captureId!);
   try {
     const res = await fetch(apiUrl(`/api/parley/captures/${capId}`));
+    // A finished meeting doc is only asked its KIND: whatever else the
+    // answer says leaves it exactly as before (meetings do not change).
+    if (!isLiveCaptureDoc(doc) && !res.ok) { if (res.status === 404) kindChecked.add(doc.captureId!); return; }
     if (res.status === 404) {
       // The capture is GONE (purged/hard-deleted) — a shelf entry
       // pointing at nothing is litter.
@@ -84,7 +92,13 @@ async function reconcileOne(doc: DocState): Promise<void> {
       return;
     }
     if (!res.ok) return;   // server oddity — keep the doc, retry next open
-    const status = (await res.json())?.capture?.status;
+    const cap = (await res.json())?.capture;
+    kindChecked.add(doc.captureId!);
+    // A live call kept as a tab by an older build: calls are not documents
+    // (owner, box round 1) — they open from their chat card in the call player.
+    if (cap?.kind === 'live-call') { removeDoc(doc.id); return; }
+    if (!isLiveCaptureDoc(doc)) return;   // only the kind needed checking
+    const status = cap?.status;
     if (LIVE_STATUSES.has(status)) return;   // genuinely live — leave it
     if (status === 'discarded') { removeDoc(doc.id); return; }
 

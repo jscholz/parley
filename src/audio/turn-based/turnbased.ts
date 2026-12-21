@@ -97,6 +97,9 @@ export type ListenOpts = {
    *  semantics as memo.start (drops the bar in front of the composer
    *  actions row). */
   barInsertBefore?: HTMLElement | null;
+  /** A call's bar: waveform and timer, no trash (the call bar's End is
+   *  the one way to end a call). */
+  barNoCancel?: boolean;
   /** Optional element to relocate INTO the bar's right-end slot.
    *  Memo uses this to embed the send button; Listen uses it to embed
    *  the mic button (so the user has a visible "end call" affordance
@@ -313,6 +316,7 @@ export async function start(o: ListenOpts): Promise<boolean> {
       // the user has a visible "end call" affordance at the bar's
       // right end. Memo passes its send button; same DOM slot.
       sendBtn: o.barRightBtn || null,
+      noCancel: !!o.barNoCancel,
       onCancel: () => {
         // Trash button = disarm. cancel() runs teardown which destroys
         // the bar, so the click handler doesn't need to do that itself.

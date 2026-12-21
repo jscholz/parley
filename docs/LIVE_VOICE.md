@@ -39,15 +39,23 @@ Environment of the audio bridge, read once at boot:
 | `PARLEY_LIVE_AGENT_TIMEOUT_S` | no | How long `ask_agent` waits for the agent. Default 300. |
 | `PARLEY_LIVE_RECORD` | no | `0` turns recording off (tests; a proxy without the capture API). Default on — every live call is recorded (§10). |
 
-In the app: the call button's options (the arrow beside it, a right-click,
-or a long press on touch) pick the **call style**, per device: *Turn-based*,
-*Streaming* (WebRTC with speech-to-text and text-to-speech) or *Duplex* —
-this mode. Only the styles the box can do are offered: Duplex appears once
-a live server is configured, and a box with a live server but no
-speech-to-text offers Duplex alone (and can call with it). With Duplex
-picked, a *Camera* switch makes it a video call (the call button shows a
-camera). A device that never picked keeps what the old synced switches
-meant (`liveVoice` → Duplex, `realtime` → Streaming, else Turn-based).
+In the app: the call button's options (the caret to its right, a
+right-click, a long press on touch, or a tap during a call) pick the
+**call style**, per device: *Turn-based* (your agent answers after you
+finish speaking, read aloud) or *Realtime* — this mode. The picker shows
+only when the box can do both: Realtime appears once a live server is
+configured, and a box with a live server but no speech-to-text offers
+Realtime alone (and can call with it). With Realtime picked, a *Camera*
+switch makes it a video call (the call button shows a camera). How a
+turn-based call is transcribed — while you speak (WebRTC, two-pass) or
+when you stop (Listen) — is the one *Live transcription* switch it shares
+with the mic button (the synced `dictateRealtime`, default on); it,
+*Speak replies* and *Barge sensitivity* are Advanced (Settings' Advanced
+mode; the last two for turn-based calls only). Settings › Voice › Calls
+holds the same. A device that picked under the old three-style picker
+is migrated once (streaming → Turn-based + live on, turn-based →
+Turn-based + live off, duplex → Realtime); one that never picked follows
+`liveVoice` (on → Realtime). One way ends a call: the call bar's *End*.
 `src/audio/realtime/callStyle.ts` holds the rules.
 
 Setting it up from the app: Settings › Voice services › Live voice. The
@@ -305,6 +313,15 @@ the agent receives:
 
   The agent needs this because the call's own lines are not in its
   history (§10): without it "book that" has no "that".
+
+  The turn is posted with `origin: "live_ask"` (proxy `HTTP_ORIGINS`,
+  forwarded as `metadata.origin`) and without the `voice` flag — the
+  request is the speech model's wording, not a dictation, so no
+  `[voice]` tag. The chat shows it as ONE compact line, "Asked <agent>
+  during the call: <request>", with the digest behind a *Call context*
+  disclosure (src/transcript/liveCall.ts liveAskView); the agent still
+  gets the whole text. An agent that does not keep `origin` shows it as
+  an ordinary user turn, as before.
 - **up to 3 camera frames**, when the camera is on: the newest frame and
   the most recent earlier ones taken within the 10 s before the request
   (`live_frames.select_request_frames`, the one place the rule lives).
@@ -468,8 +485,10 @@ Every live call is recorded, like a meeting:
   `transcript.md` (time + speaker, interrupted replies marked).
 - **In the chat**: each line as a Parley row marked as from a live call
   (`kind`/`origin` `live`), plus one card for the call (duration, and
-  whether video was recorded) that opens the transcript with audio
-  playback and a frame scrubber synced to it. These rows are **not**
+  whether video was recorded: "Live call · 1:05 · with video") that opens
+  the **call player** — a sheet over the chat with audio playback, the
+  frame scrubber synced to it and the call's lines (`GET
+  /api/parley/captures/{id}/lines`), not the documents drawer. These rows are **not**
   agent turns and the agent does **not** see them in its own history —
   it gets the digest with each `ask_agent` request instead (§6). The
   chat rows need the agent's optional append route
@@ -481,9 +500,14 @@ Every live call is recorded, like a meeting:
   capture, but it is not a record the user manages: `GET
   /api/parley/captures` leaves `kind: live-call` out unless asked
   (`?kind=live-call` or `?kind=all`), so it is not in the Meetings
-  lists (web and iPhone), the meeting badges, Recently Deleted, the docs
-  shelf's Recently closed or document search. The card in the chat is the
-  way to replay a call.
+  lists (web and iPhone), the meeting badges or Recently Deleted. **Nor is
+  it a document** (owner, box round 1): no `doc_show` is sent for a call,
+  so it is never auto-opened in the drawer, never a tab on the docs shelf,
+  never in Recently closed or document search. Calls recorded before this
+  rule are filtered at read time (shelf GET/PUT, cached-doc GET, and the
+  client drops a call tab it still holds), and their chat cards are
+  labelled as calls from the capture when the agent's store lacks the
+  facts. The card in the chat is the way to replay a call.
 
 The call screen shows a **Recording** mark while the capture is open,
 and the first call on a device says once that live calls are recorded.

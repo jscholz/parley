@@ -50,7 +50,7 @@ export default async function run({ page, log }) {
   await resetServerSettings(page, { realtime: true, tts: true, liveVoice: false });
   await waitForReady(page);
   await page.evaluate(() => {
-    localStorage.setItem('parley.callStyle', 'duplex');
+    localStorage.setItem('parley.callStyle.v2', 'realtime');
     localStorage.setItem('parley.liveCamera', '0');
     localStorage.setItem('parley.liveRecordingNoticeSeen', '1');
     window.dispatchEvent(new CustomEvent('parley:settings-changed'));
@@ -94,6 +94,19 @@ export default async function run({ page, log }) {
   assert(await page.evaluate(callOpen), '1: Esc on the call options hung up the call');
   assert(await page.evaluate(panel), '1: the call panel went away');
   log('1 right-click (in a call): options open, the call stays up; Esc closes only the options');
+  // One way to end a call (box round 1): a bare Esc does not hang up, a
+  // tap on the call button opens the options, the mic does nothing.
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  assert(await page.evaluate(callOpen), '1b: a bare Esc hung up the call');
+  await page.evaluate(() => document.getElementById('btn-call').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, button: 0 })));
+  await until(page, () => !document.getElementById('call-mode-menu').hasAttribute('hidden'), undefined, '1b: a tap on the call button in a call did not open the options');
+  assert(await page.evaluate(() => document.getElementById('btn-call').classList.contains('in-call')), '1b: the call button does not say a call is on');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => document.getElementById('btn-mic').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, button: 0 })));
+  await page.waitForTimeout(400);
+  assert(await page.evaluate(callOpen) && offers.length === 1, '1b: the call button or the mic hung up the call');
+  log('1b in a call: Esc, the call button and the mic leave the call up (End is in the call bar)');
 
   // ── 3 ────────────────────────────────────────────────────────────────
   await dcRecv(page, { type: 'live-idle-warning', seconds_left: 60 });

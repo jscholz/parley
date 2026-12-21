@@ -140,8 +140,6 @@ function paintLinkDegraded(on: boolean): void {
 
 export function init(o: ControlsOpts) {
   opts = o;
-  // The self-view's End button hangs up like every other end of a call.
-  liveCallPanel.setEndCall(() => { void closeIfOpen('self-view-end'); });
 
   // Uplink health → amber indicator + the edge chimes. Registered as a
   // tap for the same reason the playback heartbeat below is: the
@@ -379,7 +377,7 @@ export function init(o: ControlsOpts) {
       // 'stream' = the call carries your voice only: replies come back as
       // text because spoken replies are off (or set to this device's voice).
       mode === 'talk' ? 'On call'
-        : mode === 'live' ? 'On call · duplex (live voice)'
+        : mode === 'live' ? 'On call · realtime'
         : 'On call · replies as text (spoken replies are off — Settings › Voice)', 'ok');
     else if (state === 'reconnecting') opts.onStatus('Reconnecting…', 'live');
     else if (state === 'closing') opts.onStatus('Closing…');
@@ -403,9 +401,10 @@ export async function toggleCall(): Promise<void> {
     return;
   }
   // The call style picked on this device (callStyle.ts) decides the mode;
-  // turn-based has no WebRTC call, so this path opens it as streaming.
+  // a turn-based call transcribed when you stop has no WebRTC call, so
+  // this path opens it transcribed live.
   const s = settings.get() as any;
-  const mode: conn.CallMode = callStyle.callModeFor(await callStyle.resolveStyle(s), s) ?? callStyle.callModeFor('streaming', s)!;
+  const mode: conn.CallMode = (await callStyle.resolveCall(s)).mode ?? callStyle.liveTurnMode(s);
   log('[webrtc-controls] toggleCall open mode=', mode);
   try {
     await conn.open(mode, resolveCallSession());
