@@ -32,7 +32,7 @@ export interface PendingSegment {
   createdAt: number;
   /** A segment still being recorded (2026-10-21): the recorder rewrites
    *  this row every few seconds with the chunks so far, so a page the OS
-   *  kills mid-segment loses seconds, not the whole 45 s. The uploader
+   *  kills mid-segment loses seconds, not the whole unit. The uploader
    *  skips partial rows; the seal replaces the row with the final blob
    *  (same key, flag cleared), and boot-time `finalizePartials` promotes
    *  whatever a dead page left behind — it is the only copy. */

@@ -25,7 +25,7 @@ import * as syncStatus from './syncStatus.ts';
 import { apiUrl } from '../apiBase.ts';
 import { log } from '../util/log.ts';
 import * as settings from '../settings.ts';
-import { selectEngineKind, type CaptureEngine, type EngineState, type EngineStateDetail } from './engine.ts';
+import { SEGMENT_MS, selectEngineKind, type CaptureEngine, type EngineState, type EngineStateDetail } from './engine.ts';
 import { createWebEngine, type WebSegmentSink } from './engines/web.ts';
 import { createNativeEngine, resolveNativePlugin } from './engines/native.ts';
 import { setFeedbackMuted } from '../audio/shared/feedback.ts';
@@ -80,7 +80,7 @@ export interface CaptureUiState {
   engine: 'web' | 'native' | null;
 }
 
-export const SEGMENT_MS = 45_000;
+export { SEGMENT_MS };
 
 /** Local IDB retention for parked/orphaned segments — mirrors the
  *  server's Recently Deleted window, so a discarded capture's

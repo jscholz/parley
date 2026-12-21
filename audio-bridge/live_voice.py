@@ -1101,9 +1101,8 @@ class LiveSession:
         try:
             prompt = with_digest(request, list(self._lines))
             if self.config.meeting:
-                rolling = self.peer.extra.get("meeting_pass")
-                if rolling and rolling.sink:
-                    stored = await rolling.sink.context(self.peer.extra.get("chat_id"))
+                if url := self.peer.extra.get("meeting_url"):
+                    stored = await meeting_context(url, self.peer.extra.get("chat_id"))
                     if stored:
                         prompt = ("[Recent meeting transcript]\n" + stored[-DIGEST_MAX_CHARS:]
                                   + "\n\n[Request from the meeting]\n" + request)
@@ -1249,13 +1248,23 @@ async def _pump_mic(track, session: LiveSession, peer) -> None:
                     # when the recording (and its capture) begins.
                     session.recorder.begin()
                     session.recorder.feed_user(pcm)
-                if rolling := peer.extra.get("meeting_pass"):
-                    rolling.append(pcm)
                 await session.send_audio(pcm)
     except asyncio.CancelledError:
         raise
     except Exception as e:  # MediaStreamError when the remote half-closes
         logger.debug("[live] peer %s mic pump exit: %s", peer.peer_id, e)
+
+
+async def meeting_context(url, chat):
+    import aiohttp
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=1)) as http:
+            async with http.get(url) as response:
+                response.raise_for_status()
+                doc = await response.json()
+                return doc["content"] if chat and doc.get("chat_id") == chat else ""
+    except Exception:
+        return ""
 
 
 def make_recorder(config: LiveConfig, proxy_url: Optional[str], chat_id: Optional[str]):

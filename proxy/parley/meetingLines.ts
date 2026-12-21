@@ -36,11 +36,12 @@ function natural(n: unknown): n is number {
   return Number.isSafeInteger(n) && Number(n) >= 0;
 }
 
-// Called inside serializeTranscript. Peer-local final ordinals survive
-// retries, unlike timestamps which can tie or shift during batch STT.
+// Called inside serializeTranscript. Recorder sequence numbers survive retries.
+// Drop obsolete peer captions when migrating a recording to recorder lines.
 export async function storeMeetingSpan(id: string, body: any): Promise<number> {
   const m = await getCapture(id);
-  if (captureKind(m) !== 'meeting' || m.status !== 'recording' || m.diarized_at) {
+  const writable = m.status === 'recording' || (m.status === 'transcribing' && !body.replace);
+  if (captureKind(m) !== 'meeting' || !writable || m.diarized_at) {
     throw new CaptureError(409, 'expected a recording meeting');
   }
   const { peer, first, stop, lines } = body;
@@ -59,7 +60,7 @@ export async function storeMeetingSpan(id: string, body: any): Promise<number> {
     return { peer, first, stop, settled, t_ms: l.t_ms, end_ms: l.end_ms,
       text: l.text.trim(), ...(l.speaker ? { speaker: l.speaker } : {}) };
   });
-  const rows = await meetingLines(id);
+  const rows = (await meetingLines(id)).filter(l => l.peer === peer);
   const keep = rows.filter(l => {
     if (l.peer !== peer || l.stop <= first || stop <= l.first) return true;
     if (l.settled && settled && (first !== l.first || stop !== l.stop)) {

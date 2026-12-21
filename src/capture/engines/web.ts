@@ -3,7 +3,7 @@
 // The browser half of the seam: used by the PWA and desktop, and by the
 // Capacitor shell only when the native recorder plugin is not registered.
 //
-// Records the mic as a chain of ~45 s SELF-CONTAINED segments: a fresh
+// Records the mic as a chain of ~5 s SELF-CONTAINED segments: a fresh
 // MediaRecorder per segment (stop → new recorder on the same stream) so
 // every file carries its own container header — byte-slicing one long
 // recording loses the header for all but the first slice, the exact
@@ -45,7 +45,7 @@ export interface WebSegmentSink {
 /** How often the running segment's chunks-so-far are rewritten to the
  *  durable buffer (partial row). A page the OS kills mid-segment loses
  *  at most this much audio instead of the whole segment. */
-const PARTIAL_FLUSH_MS = 5_000;
+const PARTIAL_FLUSH_MS = 2_000;
 
 /** Holder key for the background keepalive (audio/shared/ios-specific).
  *  Held `always` for the life of a capture: the 2026-10-21 meeting was
@@ -85,7 +85,7 @@ function pickMime(): string {
 export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
   let captureId: string | null = null;
   let handlers: EngineHandlers | null = null;
-  let segmentMs = 45_000;
+  let segmentMs: number;
   let startedAt = 0;
   let engineState: EngineState = 'stopped';
   let active = false;                 // start() succeeded, stop/cancel not yet called
@@ -162,7 +162,8 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
       handleInterruption('recorder error');
     };
     rec.onstop = () => {
-      if (recorder === rec) recorder = null;
+      const current = recorder === rec;
+      if (current) recorder = null;
       const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
       const stillOurs = captureId === myCapture;
       if (blob.size > 0 && stillOurs) {
@@ -181,7 +182,7 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
       // Chain the next segment while recording. A stop()/pause()/
       // interruption flips engineState first, so this is the ONLY place a
       // healthy chain continues — and the only state it continues in.
-      if (active && engineState === 'recording' && stillOurs) {
+      if (current && active && engineState === 'recording' && stillOurs) {
         if (!startSegment()) handleInterruption('chain restart failed');
       }
     };
@@ -189,6 +190,7 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
       rec.start(1000);   // 1 s timeslice: steady cadence, size-agnostic
     } catch (e) {
       log(`[capture:web] recorder start failed (${String(e)})`);
+      seq = mySeq;
       if (recorder === rec) recorder = null;
       return false;
     }
@@ -360,7 +362,8 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
       clearReacquire();
       const sealed = new Promise<void>((resolve) => {
         const rec = recorder;
-        if (!rec || rec.state === 'inactive') { resolve(); return; }
+        // stop() sets inactive before the final data and stop events.
+        if (!rec) { resolve(); return; }
         const prior = rec.onstop;
         rec.onstop = (ev) => { try { (prior as any)?.call(rec, ev); } finally { resolve(); } };
       });

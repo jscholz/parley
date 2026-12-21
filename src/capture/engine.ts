@@ -6,7 +6,7 @@
 //     server conversation (register / activate / marks / stop), the UI
 //     state the pill renders, health pings. Platform-neutral.
 //   * the ENGINE (this contract): owns the microphone, cuts the audio into
-//     self-contained ~45 s segments, keeps every sealed segment DURABLE on
+//     self-contained ~5 s segments, keeps every sealed segment DURABLE on
 //     the device until the server has acknowledged it, and reports what it
 //     is doing. Platform-specific — and the only part that knows how.
 //
@@ -27,6 +27,8 @@
 // because a false "stalled" verdict from the server flipped the client into
 // a state nothing could leave. An engine leaves 'interrupted' on its own
 // (OS resume signal, mic re-acquired) or not at all, and says so.
+
+export const SEGMENT_MS = 5_000;
 
 /** A sealed segment: one self-contained audio file, capture-relative t0. */
 export interface SealedSegment {

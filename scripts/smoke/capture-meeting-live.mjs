@@ -3,7 +3,7 @@ import { installMockBackend } from './mock-backend.mjs';
 import { waitForReady } from './lib.mjs';
 
 export const NAME = 'capture-meeting-live';
-export const DESCRIPTION = 'Video meeting uses one capture, renders captions and keeps recording through WebRTC and frame upload failures';
+export const DESCRIPTION = 'Video meeting uses one capture, renders shared transcript updates and keeps recording through WebRTC and frame upload failures';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -46,8 +46,10 @@ export default async function run({ page, mock }) {
     };
   });
   let offer;
+  const modes = [];
   await page.route('**/api/rtc/offer', route => {
     offer = route.request().postDataJSON();
+    modes.push(offer.mode);
     return route.fulfill({ json: { type: 'answer', sdp: 'mock', peer_id: 'captions' } });
   });
   await page.route('**/api/rtc/close', route => route.fulfill({ json: {} }));
@@ -71,7 +73,7 @@ export default async function run({ page, mock }) {
   assert.equal(offer.mode, 'live');
   assert.ok(offer.meeting && offer.chat_id);
   assert.equal(offer.liveCallSave, 'off');
-  assert.equal(offer.meeting_pass, true);
+  assert.equal(offer.meeting_pass, undefined);
   assert.equal(await page.locator('#capture-pill #meeting-controls button').count(), 3);
   assert.equal(await page.locator('#meeting-live').count(), 0);
   const waitFrame = () => page.waitForFunction(() =>
@@ -106,7 +108,7 @@ export default async function run({ page, mock }) {
     return Math.round(tile.left) === 12 && tile.bottom < document.querySelector('#capture-pill').getBoundingClientRect().top;
   });
   const captureId = offer.capture_id;
-  assert.ok(captureId && offer.capture_offset_ms >= 0);
+  assert.ok(captureId);
   const doc = { source: 'capture', capture_id: captureId, path: '/captures/' + captureId + '/transcript.md', format: 'markdown' };
   const reader = page.locator('#doc-drawer-body .doc-drawer-content');
   const event = ev => page.evaluate(ev => window.captionChannel.onmessage({ data: JSON.stringify(ev) }), ev);
@@ -147,30 +149,19 @@ export default async function run({ page, mock }) {
   await page.waitForSelector('#transcript .agent .private-note:text("Clinic")');
   await page.click('#meeting-invite');
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
-  assert.equal(offer.mode, 'stream');
-  assert.equal(offer.captions_only, true);
-  assert.ok(!offer.chat_id);
-  // Invite mid-meeting. A failed duplex peer should fall back to captions.
+  assert.equal(offer.mode, 'live');
   await page.click('#meeting-invite');
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   assert.equal(offer.mode, 'live');
   await waitFrame();
   await event({ type: 'live-state', state: 'ended', detail: 'Meeting speak control unavailable' });
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
-  assert.equal(offer.mode, 'stream');
   assert.equal(await page.isVisible('#meeting-voice'), false);
-  const say = (text, is_final) => page.evaluate(ev => {
-    window.captionChannel.onmessage({ data: JSON.stringify(ev) });
-  }, { type: 'transcript', role: 'user', text, is_final });
-  await say('Before', false);
-  await say('After correction', true);
+  assert.deepEqual(modes, ['live', 'live']);
   assert.match(await reader.textContent(), /Corrected greeting/);
   assert.deepEqual(await page.evaluate(() => window.meetingStatus), { captureId, text: 'Live transcript' });
-  push('doc_show', { ...doc, title: 'Rolling (live)', content: '**[+0:00]** Recorder fallback', displayed_at: Date.now() });
-  await page.evaluate(() => window.captionChannel.onclose());
-  await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript unavailable")');
+  push('doc_show', { ...doc, title: 'Rolling (live)', content: '**[+0:00]** Recorder update', displayed_at: Date.now() });
   await page.waitForResponse(r => r.url().includes('/frames?t_ms=') && r.ok(), { timeout: 8000 });
-  assert.equal(await page.evaluate(() => window.captionChannel.pieces.length), 0);
   const id = await page.evaluate(async () => {
     const recorder = await import('/build/capture/recorder.mjs');
     const mic = await import('/build/audio/shared/capture.mjs');
@@ -180,7 +171,7 @@ export default async function run({ page, mock }) {
     return recorder.getCaptureState().captureId;
   });
   assert.ok(frames.length >= 2);
-  await page.waitForSelector('.doc-drawer-content:has-text("Recorder fallback")', { state: 'attached', timeout: 5000 });
+  await page.waitForSelector('.doc-drawer-content:has-text("Recorder update")', { state: 'attached', timeout: 5000 });
   for (const [url, magic] of frames) {
     assert.ok(url.includes('/captures/' + id + '/frames?t_ms='));
     assert.equal(magic, 'ffd8');

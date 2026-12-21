@@ -124,7 +124,6 @@ class PeerSession:
         if self.closed:
             return
         self.closed = True
-        self.extra.pop("meeting_pass", None)  # release pending mic PCM
         for task_attr in ("meeting_task", "stt_task", "tts_task", "parley_stream_task", "live_task"):
             t: Optional[asyncio.Task] = getattr(self, task_attr)
             if t and not t.done():

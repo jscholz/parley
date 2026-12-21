@@ -93,7 +93,8 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         do {
             // Off the main thread: starting the audio engine can take a moment.
             try await Task.detached(priority: .userInitiated) {
-                try NativeRecorder.shared.start(captureId: entry.id, segmentMs: 45_000, startedAtMs: Int64(entry.createdAt),
+                // VERIFY-COMPILE: retain the existing file rotation and uploader, now every five seconds.
+                try NativeRecorder.shared.start(captureId: entry.id, segmentMs: 5_000, startedAtMs: Int64(entry.createdAt),
                                                 uploadBase: base, client: "native-recorder")
             }.value
         } catch {
@@ -220,7 +221,8 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         backlogNoticeShown = true
         let content = UNMutableNotificationContent()
         content.title = "Recording is safe on your phone"
-        let minutes = max(1, waiting * 45 / 60)
+        // VERIFY-COMPILE: estimate backlog at the current recorder cadence.
+        let minutes = max(1, waiting * 5 / 60)
         content.body = "Parley's server can't be reached. About \(minutes) min of audio is waiting and will upload when the connection is back. Keep recording."
         content.threadIdentifier = "parley.meeting"
         center.add(UNNotificationRequest(identifier: Self.backlogNoticeID, content: content, trigger: nil))

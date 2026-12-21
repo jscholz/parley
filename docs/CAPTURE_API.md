@@ -1,7 +1,7 @@
 # Meeting Capture API
 
 Parley's meeting capture is **proxy-owned and backend-neutral**: the
-pipeline (storage → rolling transcription → optional diarization →
+pipeline (storage → two-pass transcription → optional diarization →
 ingest turn) runs entirely in the proxy + audio-bridge, and everything
 agent-facing is plain files + ordinary chat messages. The PWA's
 recorder is just the **first client** of this HTTP API — a Shortcut, a
@@ -57,7 +57,7 @@ pre-action segment/byte counts.
 
 The PWA recorder no longer needs the server to **start**: it mints the
 capture id itself (same `cap_<epoch ms>_<6 hex>` shape the server uses),
-buffers 45 s segments in IndexedDB, and registers the capture upstream
+buffers five-second segments in IndexedDB, and registers the capture upstream
 when a connection exists — `POST /captures` with `{id, …}`, `/activate`,
 the segments, then the deferred `/stop`. Every step is replayed from a
 durable per-capture ledger on the next launch, so a meeting recorded in a
@@ -89,7 +89,7 @@ Body (all optional):
   the PWA's app-level button sends), a chat id links an existing
   session, omitted/null = no chat (bare API capture: no start message,
   no ingest turn).
-- `diarize` (default `true`): run the full-audio speaker pass at stop.
+- `diarize` (default `true`): enable settled-window speaker corrections and the full-audio speaker pass at stop.
 
 Returns `201 {capture: <manifest>}` with `status: "pending"` — a
 placeholder. Nothing is announced and no session is titled until the
@@ -136,7 +136,7 @@ copy only on a 2xx). Segments are accepted while `recording`/
 
 ### `POST /api/parley/captures/{id}/stop`
 Idempotent. Upload everything **before** stopping — stop hands the
-capture to the pipeline (rolling transcript finalization → optional
+capture to the pipeline (drain remaining units → optional
 diarize pass → ingest turn into `linked_chat`).
 
 ### `PATCH /api/parley/captures/{id}`
@@ -206,48 +206,44 @@ Shortcut triggers a *phone-mic* recording. Anything else (strictly
 validated; unknown actions → `400`). API clients that own their own
 mic don't need this — call the endpoints above directly.
 
-## Web meetings with live captions and optional camera
+## Meeting transcription from recorder uploads
 
-Audio and Video both start one ordinary meeting. After the web recorder
-reports recording, a separate WebRTC stream transcribes a **clone** of
-its microphone track. The bridge posts finals and batch corrections to the
-same capture. The proxy writes the shared `transcript.md` and broadcasts
-`doc_show` on the existing document path. Downloads, the Docs shelf and
-agents reading the file see the same live text. Meeting speech creates
-no live-call chat rows.
+Web and iPhone seal self-contained files about every five seconds.
+Web restarts MediaRecorder on the same stream after each stop event.
+The one-second slices inside the file depend on its container header.
+A busy event loop can delay restart and leave a gap. There is no
+deliberate overlap. Native rotates AAC files between complete tap
+buffers without restarting the engine. Always use actual recorder
+offsets, including after pauses. Never compute offsets from sequence
+numbers or arrival time.
 
-### `POST /api/parley/captures/{id}/lines` for a recording meeting
+Each accepted file drives one serial batch STT job. The proxy caches
+text in `seg/<seq>.txt` for crash recovery and imports existing caches
+on restart. A recording from an older 45-second client follows the
+same path. A retry with identical bytes does not enqueue another job.
+Silent units advance the drain without adding a line.
 
-```json
-{"peer":"rtc123","first":0,"stop":1,"replace":false,
- "lines":[{"t_ms":850,"end_ms":2400,"speaker":1,"text":"Welcome."}]}
-```
+### `GET /api/parley/captures/{id}/lines`
 
-Each peer numbers its nonempty user finals from zero. An append covers
-one ordinal. A correction sets `replace: true` and supplies all turns for
-the half-open ordinal interval `[first, stop)` on that peer. Turn count
-can change. The proxy atomically replaces that span, preserving other
-peers and newer finals. Repeating a request is safe, including a delayed
-append inside a settled span. Partially overlapping settled spans and
-writes outside recording return 409. Times are capture-relative milliseconds
-with an exclusive end. Speaker numbers are optional and start at one.
-`GET /api/parley/captures/{id}/lines` returns `{capture_id, lines}` in
-time order with peer, ordinal range and `settled` on each line. This
-snapshot stays separate from the canonical final transcript.
+For meetings this returns the current live rows in recorder time order.
+The proxy alone writes them. POST to this route is reserved for live
+calls. Each row carries `peer: "recorder"`, a half-open sequence range
+`[first, stop)`, `settled`, `t_ms`, estimated `end_ms`, `text` and optional
+positive `speaker`. The first pass uses the uploaded start offset exactly.
+With diarization enabled the proxy replaces settled ranges of about
+30 seconds, leaving at least ten seconds behind the latest unit start.
+It skips long legacy files. Replacement and append are idempotent.
+The proxy renders the live document solely from these rows and marks.
+Clients receive coalesced `doc_show` updates. After stop, use the
+transcript document for the canonical full-recording result.
 
-During recording the proxy interleaves marks, live lines and uncovered
-segment text. Each segment covers its start through the earlier of the
-next start or 45 seconds. Segment text has no word timings, so even
-partial overlap suppresses the whole segment until stop. With no lines,
-all transcribed segments appear as usual. Stop rebuilds from all saved
-segments, runs the existing optional full speaker pass and ingests as
-before. Rolling renders cannot overwrite a diarized file (`diarized_at`).
 See [Live meetings](MEETING_LIVE.md) for timing, speakers and recovery.
 
 ## Camera frames for meetings and live calls
 
 Video meetings upload directly from the browser at 1 Hz after capture
-registration. Time is relative to the recorder start, like segment
+registration. While the camera runs, up to 8 MiB of pending JPEGs can
+wait locally in memory for retry. Time is relative to the recorder start, like segment
 `t0_ms`. Frames neither activate a pending capture nor count as audio.
 Text-only calls reject frames. Both kinds count frames in `capture_audio`
 and remove them with audio on purge or expiry.
@@ -317,13 +313,13 @@ audio TTL; the transcript and lines stay.
   manifest.json          source of truth (id, title, linked_chat, diarize,
                          status, marks[], segments[] w/ per-segment sha)
   seg/<seq>.<ext>        raw audio segments (never deleted by the pipeline)
-  seg/<seq>.txt          per-segment transcript (rolling pass)
+  seg/<seq>.txt          batch text cache for restart recovery
   transcript.md          THE transcript (stitched; replaced in place by
                          the diarize pass)
   transcript.plain.md    pre-diarize stitched version (when diarized)
   audio.play.<n>.m4a     stitched playback/diarize audio (n = segment count)
   frames/<t_ms>.jpg      camera frames (1 per second while on)
-  meeting-lines.json     meetings: current streaming and corrected spans
+  meeting-lines.json     meetings: recorder lines and corrected spans
   lines.jsonl            live calls: the call's transcript lines (append-only)
 <capturesDir>/index.json rebuildable list cache
 <capturesDir>/audit.log  append-only lifecycle audit (JSONL) — OUTSIDE the
@@ -362,7 +358,7 @@ The bundled client splits capture into two halves with one seam,
   discarded elsewhere, so a recorder describing it must stand down. A stall
   flag or a stale-heal is information for the user, never an order to the
   engine.
-* **Engine** (`CaptureEngine`): owns the microphone, cuts ~45 s
+* **Engine** (`CaptureEngine`): owns the microphone, cuts ~5 s
   self-contained segments, keeps every sealed segment durable on the device
   until the server acknowledges it, and reports state (`recording`,
   `interrupted`, `paused`, `stopped`) upward. Every entry into
@@ -392,7 +388,7 @@ Native segment uploads identify as `x-parley-client: cap-recorder`.
    (skip it and your first segment activates implicitly — but then the
    start message waits for that segment). If startup fails, `POST
    /abort-start {reason}` — never DELETE.
-3. Every ~45s seal a self-contained file and `POST` it with `t0_ms` +
+3. Every ~5s seal a self-contained file and `POST` it with `t0_ms` +
    sha. Buffer durably; delete your copy only on a 2xx; treat
    `409 …frozen` as keep-and-stop.
 4. `POST /stop` **after** your queue drains.
@@ -410,7 +406,7 @@ and nothing downstream noticed: durations were wall clock and the transcript
 was whatever arrived.
 
 - **Coverage.** `captureCoverage(manifest)` (proxy/parley/capture.ts) walks
-  the segment ledger: every stretch longer than one segment (45 s) plus 10 s
+  the segment ledger: every stretch longer than the conservative legacy segment allowance (45 s) plus 10 s
   slack with no segment in it is a gap. It is a floor — a segment sealed
   early by an interruption counts as full.
 - **The transcript says so.** When a minute or more is missing, both

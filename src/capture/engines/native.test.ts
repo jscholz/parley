@@ -48,10 +48,10 @@ test('start maps the contract onto the plugin and reports recording', async () =
   const plugin = fakePlugin();
   const eng = createNativeEngine(plugin, { uploadBase: () => 'https://redacted:3001' });
   const { events, handlers } = handlersRecorder();
-  await eng.start({ captureId: 'cap_1', segmentMs: 45_000, startedAt: 1_000, handlers });
+  await eng.start({ captureId: 'cap_1', segmentMs: 5_000, startedAt: 1_000, handlers });
   const [name, o] = plugin.calls[0];
   assert.equal(name, 'start');
-  assert.deepEqual(o, { captureId: 'cap_1', segmentMs: 45_000, startedAtMs: 1_000, uploadBase: 'https://redacted:3001', client: 'cap-recorder' });
+  assert.deepEqual(o, { captureId: 'cap_1', segmentMs: 5_000, startedAtMs: 1_000, uploadBase: 'https://redacted:3001', client: 'cap-recorder' });
   assert.deepEqual(events, [['state', 'recording', null]]);
   assert.equal(eng.kind, 'native');
   assert.equal(eng.health().engine, 'native');
@@ -63,7 +63,7 @@ test('plugin events become handler calls, only for the running capture', async (
   const plugin = fakePlugin();
   const eng = createNativeEngine(plugin);
   const { events, handlers } = handlersRecorder();
-  await eng.start({ captureId: 'cap_1', segmentMs: 45_000, startedAt: 0, handlers });
+  await eng.start({ captureId: 'cap_1', segmentMs: 5_000, startedAt: 0, handlers });
   events.length = 0;
   plugin.emit('segment', { captureId: 'cap_1', seq: 0, t0Ms: 0, bytes: 800, mime: 'audio/mp4' });
   plugin.emit('segment', { captureId: 'cap_OTHER', seq: 0, t0Ms: 0, bytes: 800, mime: 'audio/mp4' });
@@ -89,7 +89,7 @@ test('drained() resolves only when the plugin reports nothing pending', async ()
   const plugin = fakePlugin();
   const eng = createNativeEngine(plugin);
   const { handlers } = handlersRecorder();
-  await eng.start({ captureId: 'cap_1', segmentMs: 45_000, startedAt: 0, handlers });
+  await eng.start({ captureId: 'cap_1', segmentMs: 5_000, startedAt: 0, handlers });
   plugin.setPending(1);
   let done = false;
   const p = eng.drained('cap_1').then(() => { done = true; });
@@ -106,7 +106,7 @@ test('stop / pause / resume / cancel reach the plugin and report state', async (
   const plugin = fakePlugin();
   const eng = createNativeEngine(plugin);
   const { events, handlers } = handlersRecorder();
-  await eng.start({ captureId: 'cap_1', segmentMs: 45_000, startedAt: 0, handlers });
+  await eng.start({ captureId: 'cap_1', segmentMs: 5_000, startedAt: 0, handlers });
   await eng.pause();
   await eng.resume();
   await eng.stop();
@@ -120,7 +120,7 @@ test('a plugin that refuses to start rejects without claiming recording', async 
   plugin.start = async () => ({ ok: false });
   const eng = createNativeEngine(plugin);
   const { events, handlers } = handlersRecorder();
-  await assert.rejects(eng.start({ captureId: 'cap_1', segmentMs: 45_000, startedAt: 0, handlers }));
+  await assert.rejects(eng.start({ captureId: 'cap_1', segmentMs: 5_000, startedAt: 0, handlers }));
   assert.deepEqual(events, []);
 });
 
@@ -139,7 +139,7 @@ test('health() carries the recorder\'s own account of an interruption as one `na
   } as any);
   const eng = createNativeEngine(plugin);
   const { handlers } = handlersRecorder();
-  await eng.start({ captureId: 'cap_1', segmentMs: 45_000, startedAt: 0, handlers });
+  await eng.start({ captureId: 'cap_1', segmentMs: 5_000, startedAt: 0, handlers });
   plugin.emit('state', { state: 'interrupted', reason: 'iOS audio interruption reason=1' });
   await eng.refresh!();
   const h: any = eng.health();

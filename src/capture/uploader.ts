@@ -33,9 +33,9 @@
 // is dropped. The server's own stale-heal would complete it eventually,
 // but an explicit stop runs the transcription pipeline NOW.
 //
-// Serial on purpose: segments are ~45s apart, so the queue depth is
+// Serial on purpose: segments are ~5s apart, so the queue depth is
 // normally 0-1; ordering keeps the server manifest append-mostly and
-// makes the rolling transcriber's in-order life easy.
+// lets the proxy process the backlog in sequence.
 
 import { apiUrl } from '../apiBase.ts';
 import {

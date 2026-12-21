@@ -27,7 +27,6 @@ import {
   finalizeCapture, getCapture, listCaptures, sendError, sendJson, setLiveCallHooks, setLiveLineCount,
 } from './capture.ts';
 import { meetingLines } from './meetingLines.ts';
-import { postMeetingSpan } from './captureTranscribe.ts';
 import { appendLiveRows, readJsonBody, type LiveRowInput } from './liveRows.ts';
 
 export interface LiveLine {
@@ -163,10 +162,6 @@ export async function handleCaptureLines(req: IncomingMessage, res: ServerRespon
   try {
     const read = await readJsonBody(req);
     if ('status' in read) throw new CaptureError(read.status, read.status === 400 ? 'invalid json body' : read.error);
-    if (read.body?.peer != null) {
-      sendJson(res, 200, { ok: true, total: await postMeetingSpan(id, read.body) });
-      return;
-    }
     sendJson(res, 200, { ok: true, ...(await appendLines(id, read.body?.lines)) });
   } catch (err) { sendError(res, err); }
 }

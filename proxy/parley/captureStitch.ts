@@ -21,6 +21,7 @@ export async function ffmpegStitch(
   segmentFiles: string[],
   outFile: string,
   format: StitchFormat = 'wav16k',
+  contextFile?: string,
 ): Promise<string> {
   const { execFile } = await import('node:child_process');
   const listFile = `${outFile}.list.txt`;
@@ -37,7 +38,10 @@ export async function ffmpegStitch(
   // same audio normalised). speechnorm is the purpose-built speech
   // filter: ~1 s/hour of CPU, no look-ahead pass. Applied to BOTH
   // outputs so playback of a quiet meeting is audible too.
-  args.push('-af', SPEECH_NORMALISE);
+  if (contextFile) {
+    args.push('-i', contextFile, '-filter_complex',
+      `[1:a]apad,atrim=duration=5,apad=pad_dur=1,asetpts=PTS-STARTPTS[p];[p][0:a]concat=n=2:v=0:a=1,${SPEECH_NORMALISE}`);
+  } else args.push('-af', SPEECH_NORMALISE);
   if (format === 'wav16k') args.push('-ac', '1', '-ar', '16000');
   // +faststart moves the moov index to the FRONT of the file. ffmpeg's
   // default writes it last; Chrome copes by range-reading the tail
