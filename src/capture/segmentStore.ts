@@ -27,6 +27,7 @@ export interface PendingSegment {
   seq: number;
   /** Capture-relative start of this segment (ms). */
   t0Ms: number;
+  nextT0Ms?: number; // successor already started before this seal
   mime: string;
   blob: Blob;
   createdAt: number;

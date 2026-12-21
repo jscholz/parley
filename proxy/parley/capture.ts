@@ -38,6 +38,7 @@ import { setAuditFileResolver, recordCaptureEvent } from './captureAudit.ts';
 export interface SegmentMeta {
   seq: number;
   t0_ms: number;       // capture-relative start of this segment
+  next_t0_ms?: number; // overlapping web successor, known even before its upload
   bytes: number;
   mime: string;
   sha256: string;
@@ -934,7 +935,7 @@ export function putSegment(
   id: string,
   seq: number,
   body: Buffer,
-  meta: { t0Ms: number; mime: string; sha256?: string },
+  meta: { t0Ms: number; nextT0Ms?: number; mime: string; sha256?: string },
   actor?: CaptureActor,
 ): Promise<{ manifest: CaptureManifest; duplicate: boolean }> {
   return withCaptureLock(id, () => putSegmentLocked(id, seq, body, meta, actor));
@@ -944,7 +945,7 @@ async function putSegmentLocked(
   id: string,
   seq: number,
   body: Buffer,
-  meta: { t0Ms: number; mime: string; sha256?: string },
+  meta: { t0Ms: number; nextT0Ms?: number; mime: string; sha256?: string },
   actor?: CaptureActor,
 ): Promise<{ manifest: CaptureManifest; duplicate: boolean }> {
   const m = await readManifest(id);
@@ -987,6 +988,8 @@ async function putSegmentLocked(
   const seg: SegmentMeta = {
     seq,
     t0_ms: Math.max(0, Math.floor(meta.t0Ms || 0)),
+    ...(meta.nextT0Ms != null && Number.isSafeInteger(meta.nextT0Ms) && meta.nextT0Ms > meta.t0Ms
+      ? { next_t0_ms: meta.nextT0Ms } : {}),
     bytes: body.length,
     mime: meta.mime || 'application/octet-stream',
     sha256: sha,
@@ -2129,6 +2132,7 @@ export async function handleCapturePurge(
 
 /** POST /api/parley/captures/{id}/segments/{seq} — raw bytes.
  *  Headers: content-type (segment mime), x-parley-t0-ms,
+ *  x-parley-next-t0-ms (overlapping web rotation only),
  *  x-parley-sha256 (optional integrity check). */
 export async function handleCaptureSegment(
   req: IncomingMessage, res: ServerResponse, id: string, seqRaw: string,
@@ -2137,6 +2141,7 @@ export async function handleCaptureSegment(
     const seq = Number(seqRaw);
     const body = await readBody(req, MAX_SEGMENT_BYTES);
     const { duplicate } = await putSegment(id, seq, body, {
+      nextT0Ms: Number(req.headers['x-parley-next-t0-ms']),
       t0Ms: Number(req.headers['x-parley-t0-ms'] ?? 0),
       mime: String(req.headers['content-type'] || 'application/octet-stream'),
       sha256: typeof req.headers['x-parley-sha256'] === 'string'

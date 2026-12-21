@@ -4,7 +4,7 @@
 // Capacitor shell only when the native recorder plugin is not registered.
 //
 // Records the mic as a chain of ~5 s SELF-CONTAINED segments: a fresh
-// MediaRecorder per segment (stop → new recorder on the same stream) so
+// MediaRecorder per segment (overlapping recorders on the same stream) so
 // every file carries its own container header — byte-slicing one long
 // recording loses the header for all but the first slice, the exact
 // lesson chunkedTranscribe.ts learned the hard way. Every sealed segment
@@ -30,7 +30,7 @@ import type {
 /** The durable store + delivery the orchestrator lends this engine. The
  *  engine never talks to the server itself; it persists and kicks. */
 export interface WebSegmentSink {
-  persist(seg: { captureId: string; seq: number; t0Ms: number; mime: string; blob: Blob }): Promise<unknown>;
+  persist(seg: { captureId: string; seq: number; t0Ms: number; nextT0Ms?: number; mime: string; blob: Blob }): Promise<unknown>;
   persistPartial(seg: { captureId: string; seq: number; t0Ms: number; mime: string; blob: Blob }): Promise<unknown>;
   /** Drop a segment row (empty seal, cancelled segment). */
   remove(captureId: string, seq: number): Promise<void>;
@@ -46,6 +46,14 @@ export interface WebSegmentSink {
  *  durable buffer (partial row). A page the OS kills mid-segment loses
  *  at most this much audio instead of the whole segment. */
 const PARTIAL_FLUSH_MS = 2_000;
+// Leave room for encoder startup and the outgoing codec's last frame.
+const OVERLAP_MS = 250;
+
+interface Recording {
+  done: Promise<void>;
+  retireTimer?: number;
+  nextT0Ms?: number;
+}
 
 /** Holder key for the background keepalive (audio/shared/ios-specific).
  *  Held `always` for the life of a capture: the 2026-10-21 meeting was
@@ -101,13 +109,12 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
   let chunkCount = 0;
   let sealedSegments = 0;
   let interruptedSince = 0;
-  /** The persist of the most recent seal — stop() awaits it so "final
-   *  segment durable" is true, not approximate. */
-  let lastSeal: Promise<unknown> = Promise.resolve();
+  // Keep inactive recorders until their final data event and durable write.
+  const live = new Map<MediaRecorder, Recording>();
 
   sink.onUploaded((id, n) => { if (id === captureId) handlers?.onSegmentUploaded(n); });
 
-  function nowMs(): number { return Date.now() - startedAt; }
+  function nowMs(): number { return Math.max(0, Math.round(performance.now() - startedAt)); }
 
   function setState(next: EngineState, reason?: string): void {
     engineState = next;
@@ -119,15 +126,16 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
     if (reacquireTimer != null) { window.clearTimeout(reacquireTimer); reacquireTimer = null; }
   }
 
-  /** One segment = one MediaRecorder lifetime. onstop seals + persists
-   *  the blob and (while still recording) starts the next segment.
-   *  Returns whether MediaRecorder.start() actually succeeded. */
-  function startSegment(): boolean {
+  function stopRecorder(rec: MediaRecorder): void {
+    try { if (rec.state !== 'inactive') rec.stop(); } catch { /* already stopped */ }
+  }
+
+  function startSegment(previous?: MediaRecorder): boolean {
     if (!stream || !active || !captureId) return false;
     const chunks: Blob[] = [];
     const myCapture = captureId;
     const mySeq = seq++;
-    const t0Ms = nowMs();
+    let t0Ms = nowMs();
     let rec: MediaRecorder;
     try {
       rec = new MediaRecorder(
@@ -139,17 +147,33 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
       seq = mySeq;
       return false;
     }
+    let finishSeal!: () => void;
+    const entry: Recording = { done: new Promise<void>(r => { finishSeal = r; }) };
+    let started = false;
+    live.set(rec, entry);
     recorder = rec;
+    rec.onstart = () => {
+      started = true;
+      t0Ms = nowMs();
+      // Break the reference chain to earlier recorders and their blobs.
+      const outgoing = previous;
+      previous = undefined;
+      if (recorder !== rec || rec.state === 'inactive' || !outgoing) return;
+      const old = live.get(outgoing);
+      if (!old) return;
+      old.nextT0Ms = t0Ms;
+      old.retireTimer = window.setTimeout(() => stopRecorder(outgoing), OVERLAP_MS);
+    };
     let lastFlushAt = Date.now();
-    let flushing = false;
+    let flushing: Promise<unknown> | undefined;
     let dirty = false;
     const flushPartial = () => {
       if (flushing || !dirty || captureId !== myCapture) return;
-      flushing = true; dirty = false; lastFlushAt = Date.now();
+      dirty = false; lastFlushAt = Date.now();
       const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
-      void sink.persistPartial({ captureId: myCapture, seq: mySeq, t0Ms, mime: blob.type, blob })
+      flushing = sink.persistPartial({ captureId: myCapture, seq: mySeq, t0Ms, mime: blob.type, blob })
         .catch(() => { /* durability is best-effort; the seal still persists */ })
-        .finally(() => { flushing = false; });
+        .finally(() => { flushing = undefined; });
     };
     rec.ondataavailable = (ev: BlobEvent) => {
       lastChunkAt = Date.now();
@@ -161,13 +185,14 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
       log('[capture:web] recorder error — treating as interruption');
       handleInterruption('recorder error');
     };
-    rec.onstop = () => {
+    rec.onstop = async () => {
       const current = recorder === rec;
       if (current) recorder = null;
       const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+      if (flushing) await flushing;
       const stillOurs = captureId === myCapture;
       if (blob.size > 0 && stillOurs) {
-        lastSeal = sink.persist({ captureId: myCapture, seq: mySeq, t0Ms, mime: blob.type, blob }).then(() => {
+        await sink.persist({ nextT0Ms: entry.nextT0Ms, captureId: myCapture, seq: mySeq, t0Ms, mime: blob.type, blob }).then(() => {
           sealedSegments += 1;
           handlers?.onSegmentSealed({ seq: mySeq, t0Ms, mime: blob.type, bytes: blob.size });
           sink.kick();
@@ -176,13 +201,14 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
         // Nothing to keep (empty segment) or the capture was cancelled
         // mid-segment: remove any partial copy, and hand an unused seq
         // back when no later segment has claimed one.
-        void sink.remove(myCapture, mySeq).catch(() => { /* nothing there */ });
+        await sink.remove(myCapture, mySeq).catch(() => { /* nothing there */ });
         if (blob.size === 0 && seq === mySeq + 1) seq = mySeq;
       }
-      // Chain the next segment while recording. A stop()/pause()/
-      // interruption flips engineState first, so this is the ONLY place a
-      // healthy chain continues — and the only state it continues in.
-      if (current && active && engineState === 'recording' && stillOurs) {
+      live.delete(rec);
+      finishSeal();
+      // Unexpected end of the newest recorder (normal rotation has
+      // already handed off to its successor).
+      if (current && !recorder && active && engineState === 'recording' && stillOurs) {
         if (!startSegment()) handleInterruption('chain restart failed');
       }
     };
@@ -191,13 +217,18 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
     } catch (e) {
       log(`[capture:web] recorder start failed (${String(e)})`);
       seq = mySeq;
-      if (recorder === rec) recorder = null;
+      live.delete(rec);
+      recorder = previous ?? null;
       return false;
     }
     lastChunkAt = Date.now();
     if (segTimer != null) window.clearTimeout(segTimer);
     segTimer = window.setTimeout(() => {
-      try { if (rec.state !== 'inactive') rec.stop(); } catch { /* sealed */ }
+      if (recorder !== rec || !active || engineState !== 'recording') return;
+      // A stalled start must not leave the outgoing mic running across
+      // further rotations. Seal both and use the usual recovery path.
+      if (!started) return handleInterruption('recorder did not start');
+      if (!startSegment(rec)) handleInterruption('rotation failed');
     }, segmentMs);
     return true;
   }
@@ -205,7 +236,11 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
   /** Seal the running segment immediately (interruption, pause, stop). */
   function sealCurrent(): void {
     if (segTimer != null) { window.clearTimeout(segTimer); segTimer = null; }
-    try { if (recorder && recorder.state !== 'inactive') recorder.stop(); } catch { /* already */ }
+    recorder = null;
+    for (const [rec, entry] of live) {
+      window.clearTimeout(entry.retireTimer);
+      stopRecorder(rec);
+    }
   }
 
   /** Mic vanished mid-meeting (phone call, Siri, route change, dead
@@ -339,7 +374,7 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
       captureId = opts.captureId;
       handlers = opts.handlers;
       segmentMs = opts.segmentMs;
-      startedAt = opts.startedAt;
+      startedAt = performance.now() - (Date.now() - opts.startedAt);
       seq = 0; chunkCount = 0; sealedSegments = 0; lastChunkAt = 0; interruptedSince = 0;
       stream = await acquireMicBounded();
       mimeType = pickMime();
@@ -360,32 +395,23 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
       active = false;
       stopWatchdog();
       clearReacquire();
-      const sealed = new Promise<void>((resolve) => {
-        const rec = recorder;
-        // stop() sets inactive before the final data and stop events.
-        if (!rec) { resolve(); return; }
-        const prior = rec.onstop;
-        rec.onstop = (ev) => { try { (prior as any)?.call(rec, ev); } finally { resolve(); } };
-      });
+      const sealed = Promise.all(Array.from(live.values(), entry => entry.done));
       sealCurrent();
       try { mic.release('meeting'); } catch { /* fine */ }
       stream = null;
       // Final segment DURABLE before stop() resolves (the contract): wait
-      // for the recorder's stop event, then for that seal's persist.
+      // for every outstanding stop event and its persist.
       // Bounded, so a recorder that never fires onstop cannot hang the
       // stop flow — the partial row then holds the audio.
-      await Promise.race([sealed, new Promise((r) => setTimeout(r, 1500))]);
-      await Promise.race([lastSeal, new Promise((r) => setTimeout(r, 1500))]);
+      await Promise.race([sealed, new Promise(r => setTimeout(r, 3000))]);
       setState('stopped', 'stopped');
     },
 
     async cancel() {
       if (!active) return;
-      const id = captureId;
       captureId = null;          // the running segment's onstop sees !stillOurs → dropped
       teardown();
       sealCurrent();
-      captureId = id;
       setState('stopped', 'cancelled');
     },
 

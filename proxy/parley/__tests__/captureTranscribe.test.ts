@@ -737,3 +737,20 @@ test('late correction cannot replace the full recording, even when the provider 
   assert.match(doc, /Canonical/);
   assert.doesNotMatch(doc, /Too late/);
 });
+
+test('web seam metadata survives replay and trims only with a matching successor', async () => {
+  const { seamLimits } = await import('../captureStitch.ts');
+  const { id } = await createCapture({});
+  const bytes = Buffer.from('audio-0');
+  const meta = { mime: 'audio/webm', t0Ms: 95, nextT0Ms: 5101 };
+  await putSegment(id, 0, bytes, meta);
+  assert.equal((await putSegment(id, 0, bytes, meta)).duplicate, true);
+  const [first] = (await getCapture(id)).segments;
+  assert.equal(first.next_t0_ms, 5101);
+  assert.deepEqual(seamLimits([first]), [undefined]);
+  await seg(id, 1, 5101);
+  await seg(id, 2, 10101);
+  const units = (await getCapture(id)).segments;
+  assert.deepEqual(seamLimits(units), [5006, undefined, undefined]);
+  assert.deepEqual(seamLimits([first, units[2]]), [undefined, undefined]);
+});

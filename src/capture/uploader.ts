@@ -243,6 +243,7 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
       'content-type': seg.mime || 'application/octet-stream',
       'x-parley-t0-ms': String(seg.t0Ms),
     };
+    if (seg.nextT0Ms != null) headers['x-parley-next-t0-ms'] = String(seg.nextT0Ms);
     if (sha) headers['x-parley-sha256'] = sha;
     let res: Response;
     try {

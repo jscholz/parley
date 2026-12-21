@@ -15,7 +15,7 @@ import {
 } from './capture.ts';
 import { meetingLines, serializeTranscript, storeMeetingSpan } from './meetingLines.ts';
 import { pushEnvelope } from './stream.ts';
-import { ffmpegStitch } from './captureStitch.ts';
+import { ffmpegStitch, passOneAudio, seamLimits } from './captureStitch.ts';
 import { playbackFileFor } from './captureAudio.ts';
 import { dispatchInternalMessage } from './messages.ts';
 import { topicalTitleFromTranscript } from './meetingTitles.ts';
@@ -348,14 +348,15 @@ async function pushDoc(id: string, opts?: { immediate?: boolean }): Promise<void
 async function transcribeSegment(m: CaptureManifest, seg: SegmentMeta): Promise<void> {
   if (!cfg) return;
   const fetchFn = cfg.fetchFn ?? fetch;
-  const audio = await fs.readFile(segmentPath(m.id, seg));
+  let input: Awaited<ReturnType<typeof passOneAudio>> | undefined;
   const maxAttempts = cfg.maxAttempts ?? 4;
   for (let attempt = 1; ; attempt++) {
     try {
+      input ??= await passOneAudio(segmentPath(m.id, seg), seg);
       const res = await fetchFn(new URL('/v1/transcribe' + keytermsQuery(), cfg.bridgeUrl).toString(), {
         method: 'POST',
-        headers: { 'content-type': seg.mime },
-        body: audio,
+        headers: { 'content-type': input.mime },
+        body: input.audio,
         signal: AbortSignal.timeout(120_000),
       });
       const data: any = await res.json().catch(() => ({}));
@@ -410,7 +411,7 @@ async function correctWindows(id: string, j: CaptureJob): Promise<void> {
       try {
         const out = await (cfg.stitchFn ?? ffmpegStitch)(
           units.slice(first, stop).map(s => segmentPath(id, s)), tmp, 'm4a',
-          context && segmentPath(id, context));
+          context && segmentPath(id, context), seamLimits(units.slice(first, stop + 1)).slice(0, -1));
         const res = await (cfg.fetchFn ?? fetch)(new URL('/v1/transcribe-diarized' + keytermsQuery(), cfg.bridgeUrl).toString(), {
           method: 'POST', headers: { 'content-type': 'audio/mp4' },
           body: await fs.readFile(out), signal: AbortSignal.timeout(30_000),
@@ -475,7 +476,7 @@ async function drain(id: string, skipGap = false): Promise<void> {
       await serializeTranscript(id, async () => {
         if (text) await storeMeetingSpan(id, {
           peer: 'recorder', first: seg.seq, stop: seg.seq + 1,
-          lines: [{ t_ms: seg.t0_ms, end_ms: seg.t0_ms + 5000, text }],
+          lines: [{ t_ms: seg.t0_ms, end_ms: seg.next_t0_ms ?? seg.t0_ms + 5000, text }],
         });
         await renderTranscript(id);
       });
@@ -581,7 +582,7 @@ async function runDiarizePass(id: string): Promise<boolean> {
     const out = await stitch(
       m.segments.map((s) => segmentPath(m.id, s)),
       playbackFileFor(m.id, m.segments.length),
-      'm4a',
+      'm4a', undefined, seamLimits(m.segments),
     );
     const audio = await fs.readFile(out);
     const fetchFn = cfg.fetchFn ?? fetch;
