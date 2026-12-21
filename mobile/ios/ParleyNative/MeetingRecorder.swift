@@ -14,7 +14,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     enum Phase: Equatable {
         case idle
         case starting
-        case recording
+        case recording, paused
         /// The microphone was taken away (a call, another app); the recorder is trying to get it back.
         case interrupted
         /// Stopped; audio is still being sent.
@@ -26,10 +26,32 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     private(set) var title = ""
     private(set) var chatID: String?
     private(set) var startedAt: Date?
+    // Only the displayed timer freezes. Segment, mark and image offsets keep
+    // using startedAt, including time the microphone was unavailable.
+    private var frozenAt: Date?
+    private var gaps: TimeInterval = 0
+
+    func elapsed(at now: Date) -> TimeInterval {
+        guard let startedAt else { return 0 }
+        return max(0, (frozenAt ?? now).timeIntervalSince(startedAt) - gaps)
+    }
+
     /// Audio files of any meeting still on this phone.
     private(set) var pendingUploads = 0
     private(set) var offline = false
     private(set) var error: String?
+
+    // TODO(meeting agent): CallSession installs a second mic and configures WebRTC
+    // for voiceChat + Bluetooth HFP. Joining safely needs an audio device fed by
+    // NativeRecorder's tap, with playback and teardown that never reconfigure,
+    // deactivate or restart its default-mode, A2DP-only Bluetooth session.
+    let camera = LiveCamera(meeting: true)
+    private var frames = MeetingFrames()
+    private var drain: Task<Void, Never>?
+    private(set) var changingPause = false
+    private(set) var flagStatus: String?
+    private var latestFlag: Int64?
+    var locked = false
 
     private var api: ParleyAPI?
     private var ledger: [LedgerEntry]
@@ -44,7 +66,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     private static let ledgerURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("parley-meetings/ledger.json")
 
-    var isRecording: Bool { phase == .recording || phase == .interrupted || phase == .starting }
+    var isRecording: Bool { phase == .recording || phase == .paused || phase == .interrupted || phase == .starting }
     /// A meeting is being recorded or its audio is still leaving the phone.
     var isBusy: Bool { phase != .idle }
 
@@ -75,7 +97,9 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     func start(title: String? = nil, linkedChat: String? = nil, newChat: Bool = false) async {
         guard phase == .idle, let api else { return }
         error = nil
+        let video = UserDefaults.standard.bool(forKey: "parley.videoMeeting")
         guard !CallSession.inProgress else { error = "End the call before recording a meeting."; return }
+        MeetingAudio.shared.stop()
         phase = .starting
         guard await AVAudioApplication.requestRecordPermission() else {
             phase = .idle
@@ -108,11 +132,100 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         self.title = entry.title
         chatID = entry.linkedChat
         startedAt = now
+        frozenAt = nil
+        gaps = 0
         lastUploadAt = now
         phase = .recording
+        camera.snapshot = { [weak self] jpeg, date in self?.enqueue(jpeg, taken: date) }
+        camera.report = { [weak self] message in
+            guard let self else { return }
+            if !self.camera.busy {
+                self.camera.wanted = false
+                self.suspendCamera()
+            }
+            self.error = message
+        }
+        camera.wanted = video
+        if video { camera.start() }
         UIApplication.shared.isIdleTimerDisabled = true
         Haptics.success()
         startLoop()
+    }
+
+    func toggleCamera() {
+        guard phase == .recording else { return }
+        if camera.busy {
+            camera.wanted = false
+            suspendCamera()
+        } else {
+            error = nil
+            camera.toggle()
+        }
+    }
+
+    private func suspendCamera() {
+        camera.stop()
+        drain?.cancel()
+        drain = nil
+        frames = MeetingFrames()
+    }
+
+    private func endVideo() {
+        suspendCamera()
+        camera.snapshot = nil
+        camera.wanted = false
+        locked = false
+        flagStatus = nil
+        latestFlag = nil
+    }
+
+    private func enqueue(_ jpeg: Data, taken: Date) {
+        guard phase == .recording, let api, let id = captureID, let startedAt else { return }
+        frames.append(jpeg, milliseconds: MeetingClock.milliseconds(since: startedAt, at: taken))
+        guard drain == nil, ledger.contains(where: { $0.id == id && $0.registered }) else { return }
+        drain = Task {
+            while !Task.isCancelled, let frame = frames.first {
+                let status = await api.uploadMeetingFrame(frame, capture: id)
+                guard !Task.isCancelled else { return }
+                if !frames.complete(status: status) { break }
+            }
+            if !Task.isCancelled { drain = nil }
+        }
+    }
+
+    func togglePause() async {
+        guard !changingPause, phase == .recording || phase == .paused else { return }
+        changingPause = true
+        defer { changingPause = false }
+        let resume = phase == .paused
+        if !resume { suspendCamera() } else { error = nil }
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                if resume { try NativeRecorder.shared.resume() }
+                else { NativeRecorder.shared.pause() }
+            }.value
+        } catch {
+            self.error = "Couldn’t resume recording: " + NativeRecorder.describe(error)
+        }
+    }
+
+    func flag() async {
+        guard phase == .recording, let api, let id = captureID, let startedAt else { return }
+        let time = MeetingClock.milliseconds(since: startedAt, at: Date())
+        latestFlag = time
+        flagStatus = "Saving flag…"
+        // Marks require activation. A tap during startup keeps its original time.
+        while captureID == id, isRecording, ledger.contains(where: { $0.id == id && !$0.activated }) {
+            try? await Task.sleep(for: .seconds(1))
+            if Task.isCancelled { return }
+        }
+        guard captureID == id, isRecording else { return }
+        let result = await api.raw("POST", "captures/\(id)/marks", json: ["t_ms": time])
+        guard captureID == id, isRecording else { return }
+        guard latestFlag == time else { return }
+        flagStatus = (200..<300).contains(result.status) ? "Flag saved" : "Couldn’t save flag"
+        try? await Task.sleep(for: .seconds(3))
+        if captureID == id && latestFlag == time { flagStatus = nil }
     }
 
     /// Stop recording. The last audio file is sealed here; the server is told the meeting is over once all of the
@@ -120,6 +233,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     func stop() async {
         guard isRecording, let id = captureID else { return }
         phase = .finishing
+        endVideo()
         UIApplication.shared.isIdleTimerDisabled = false
         await pingHealth(force: true)
         _ = await Task.detached(priority: .userInitiated) { NativeRecorder.shared.stop() }.value
@@ -129,9 +243,11 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         startLoop()
     }
 
-    /// Throw the recording away: nothing is transcribed and the server moves what it has to Recently deleted.
+    /// Throw the recording away: the server moves what it has to Recently deleted.
     func discard() async {
         guard isRecording, let id = captureID, let api else { return }
+        phase = .finishing
+        endVideo()
         await Task.detached { NativeRecorder.shared.cancel() }.value
         UIApplication.shared.isIdleTimerDisabled = false
         let wasRegistered = ledger.first { $0.id == id }?.registered ?? false
@@ -185,6 +301,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
                 // The server will not take this meeting at all. Stop recording into the void and say so.
                 ledger.remove(at: i)
                 if entry.id == captureID {
+                    endVideo()
                     await Task.detached { NativeRecorder.shared.cancel() }.value
                     UIApplication.shared.isIdleTimerDisabled = false
                     clearCurrent()
@@ -269,10 +386,17 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
 
     nonisolated func recorder(_ r: NativeRecorder, didChange state: NativeRecorder.State, reason: String?) {
         Task { @MainActor in
-            guard self.captureID != nil, self.phase == .recording || self.phase == .interrupted else { return }
+            guard self.captureID != nil, self.isRecording else { return }
             switch state {
-            case .recording: self.phase = .recording
-            case .interrupted, .paused: self.phase = .interrupted
+            case .recording:
+                if let frozen = self.frozenAt { self.gaps += Date().timeIntervalSince(frozen) }
+                self.frozenAt = nil
+                self.phase = .recording
+                if self.camera.wanted && !self.camera.busy { self.camera.start(front: self.camera.front) }
+            case .interrupted, .paused:
+                if self.frozenAt == nil { self.frozenAt = Date() }
+                self.phase = state == .paused ? .paused : .interrupted
+                self.suspendCamera()
             case .stopped: break
             }
         }

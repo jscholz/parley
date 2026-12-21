@@ -106,7 +106,7 @@ struct AppShell: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 // While a meeting is being recorded this shows on every screen; it opens the Meetings screen.
-                RecordingPill(recorder: MeetingRecorder.shared) { showRecording = true }
+                RecordingPill(recorder: MeetingRecorder.shared, open: { showRecording = true }, read: { readingDoc = $0 })
                 AttentionBar(center: attention, api: api, chatTitle: chatTitle) { showAttention = true }
                 FreshDocumentBar(store: docs) { doc in docs.dismissFresh(); readingDoc = doc }
             }
@@ -116,7 +116,9 @@ struct AppShell: View {
         }
         // Keep the microphone and camera controls reachable away from the original chat.
         .overlay {
-            if path.isEmpty && audio.call.camera.active {
+            if path.isEmpty && MeetingRecorder.shared.camera.active {
+                CallSelfView(camera: MeetingRecorder.shared.camera).padding(.top, 84)
+            } else if path.isEmpty && audio.call.camera.active {
                 CallSelfView(camera: audio.call.camera)
             }
         }
@@ -180,8 +182,12 @@ struct AppShell: View {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .background: audio.call.camera.handle(.background)
-            case .active: audio.call.camera.handle(.active)
+            case .background:
+                MeetingRecorder.shared.camera.handle(.background)
+                audio.call.camera.handle(.background)
+            case .active:
+                MeetingRecorder.shared.camera.handle(.active)
+                audio.call.camera.handle(.active)
             default: break
             }
             if phase == .active {
@@ -240,6 +246,12 @@ struct AppShell: View {
                 path = [.saved(chats.chats[n])]
             }
         }
+        .fullScreenCover(isPresented: Binding(get: { MeetingRecorder.shared.locked },
+                                              set: { MeetingRecorder.shared.locked = $0 })) {
+            MeetingLock(recorder: MeetingRecorder.shared)
+        }
+        .environment(docs)
+        .environment(audio.call)
     }
 
     /// Documents, pinned messages and activity, behind the tray icon.

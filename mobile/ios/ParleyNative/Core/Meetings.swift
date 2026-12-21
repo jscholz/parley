@@ -176,3 +176,51 @@ enum MeetingDefaults {
     static var diarize: Bool { UserDefaults.standard.object(forKey: diarizeKey) as? Bool ?? true }
     static var autoIngest: Bool { UserDefaults.standard.object(forKey: autoIngestKey) as? Bool ?? true }
 }
+
+/// NativeRecorder dates each segment from its original start, including gaps.
+enum MeetingClock {
+    static func milliseconds(since start: Date, at date: Date) -> Int64 {
+        max(0, Int64(date.timeIntervalSince1970 * 1000) - Int64(start.timeIntervalSince1970 * 1000))
+    }
+}
+
+/// One in-flight head counts against the budget. Retry on the next tick, even
+/// when there's no room for that tick's image. Audio never waits for this FIFO.
+struct MeetingFrames {
+    struct Frame {
+        let jpeg: Data
+        let milliseconds: Int64
+    }
+
+    private let limit: Int
+    private var queue: [Frame] = []
+    private(set) var bytes = 0
+    var first: Frame? { queue.first }
+
+    init(limit: Int = 8 * 1024 * 1024) { self.limit = limit }
+
+    mutating func append(_ jpeg: Data, milliseconds: Int64) {
+        guard !jpeg.isEmpty, jpeg.count <= limit - bytes else { return }
+        queue.append(Frame(jpeg: jpeg, milliseconds: milliseconds))
+        bytes += jpeg.count
+    }
+
+    mutating func complete(status: Int) -> Bool {
+        guard !queue.isEmpty, (200..<300).contains(status) || [400, 409, 413, 415].contains(status) else { return false }
+        bytes -= queue.removeFirst().jpeg.count
+        return true
+    }
+}
+
+extension ParleyAPI {
+    func uploadMeetingFrame(_ frame: MeetingFrames.Frame, capture: String) async -> Int {
+        let query = [URLQueryItem(name: "t_ms", value: String(frame.milliseconds))]
+        var request = URLRequest(url: endpoint("captures/\(capture)/frames", query: query))
+        request.httpMethod = "POST"
+        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 10
+        request.httpBody = frame.jpeg
+        let result = try? await session.data(for: request)
+        return (result?.1 as? HTTPURLResponse)?.statusCode ?? 0
+    }
+}

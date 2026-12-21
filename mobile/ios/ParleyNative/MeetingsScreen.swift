@@ -17,12 +17,7 @@ struct MeetingsScreen: View {
                 if recorder.isBusy {
                     RecordingCard(recorder: recorder, confirmDiscard: $confirmDiscard)
                 } else {
-                    Button {
-                        Task { await recorder.start() }
-                    } label: {
-                        Label("Record a meeting", systemImage: "record.circle").font(Theme.Fonts.body.weight(.semibold))
-                            .foregroundStyle(Theme.Colors.danger).frame(maxWidth: .infinity)
-                    }
+                    MeetingStart { Task { await recorder.start() } }
                 }
                 if let error = recorder.error { Text(error).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger) }
                 if !recorder.isBusy, recorder.pendingUploads > 0 {
@@ -30,7 +25,7 @@ struct MeetingsScreen: View {
                         .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                 }
             } footer: {
-                Text("Recording carries on with the phone locked. Audio is sent as it is recorded and transcribed when you stop.")
+                Text("Audio continues with the phone locked. The transcript updates as audio arrives. Video saves one photo per second while the app is in front.")
             }
             if let failure, captures.isEmpty {
                 ContentUnavailableView("Couldn't load meetings", systemImage: "exclamationmark.triangle", description: Text(failure)).listRowBackground(Color.clear)
@@ -54,7 +49,7 @@ struct MeetingsScreen: View {
         .onChange(of: recorder.phase) { _, phase in if phase == .idle { Task { await load() } } }
         .confirmationDialog("Discard this recording?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard recording", role: .destructive) { Task { await recorder.discard() } }
-        } message: { Text("Nothing will be transcribed.") }
+        } message: { Text("This moves the recording to Recently Deleted.") }
     }
 
     private func load() async {
@@ -90,13 +85,13 @@ struct RecordingCard: View {
                 Circle().fill(recorder.phase == .recording ? Theme.Colors.danger : Color.orange).frame(width: 10, height: 10)
                 Text(headline).font(Theme.Fonts.body.weight(.semibold))
                 Spacer()
-                if let since = recorder.startedAt, recorder.isRecording {
-                    Text(since, style: .timer).font(Theme.Fonts.body.monospacedDigit()).foregroundStyle(Theme.Colors.textSecondary)
+                if recorder.startedAt != nil, recorder.isRecording {
+                    RecordingTime(recorder: recorder).font(Theme.Fonts.body.monospacedDigit()).foregroundStyle(Theme.Colors.textSecondary)
                 }
             }
             if !recorder.title.isEmpty { Text(recorder.title).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.textSecondary) }
             if let detail { Text(detail).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary) }
-            if recorder.isRecording {
+            if recorder.isRecording && recorder.captureID != nil {
                 HStack {
                     Button(role: .destructive) { confirmDiscard = true } label: { Text("Discard").frame(maxWidth: .infinity) }
                     Button { Task { await recorder.stop() } } label: { Label("Stop", systemImage: "stop.fill").frame(maxWidth: .infinity) }
@@ -112,7 +107,8 @@ struct RecordingCard: View {
         switch recorder.phase {
         case .starting: return "Starting the microphone…"
         case .recording: return "Recording"
-        case .interrupted: return "Recording paused"
+        case .paused: return "Paused"
+        case .interrupted: return "Recording interrupted"
         case .finishing: return "Sending the last of the audio…"
         case .idle: return ""
         }
@@ -128,27 +124,144 @@ struct RecordingCard: View {
     }
 }
 
-/// A small bar shown over the chat list while a meeting is being recorded, so it is never forgotten.
+private struct RecordingTime: View {
+    let recorder: MeetingRecorder
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { tick in
+            Text(MeetingAudioBar.clock(recorder.elapsed(at: tick.date)))
+        }
+    }
+}
+
+struct MeetingStart: View {
+    let start: () -> Void
+    @AppStorage("parley.videoMeeting") private var video = false
+    @AppStorage("agentLabel") private var agentLabel = "Parley"
+    @Environment(CallSession.self) private var call
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: start) {
+                Label(video ? "Record a video meeting" : "Record a meeting",
+                      systemImage: video ? "video.fill" : "record.circle")
+                    .padding(.horizontal, Theme.Space.md).frame(minHeight: 52)
+            }
+            Divider().frame(height: 24)
+            Menu {
+                Picker("Meeting type", selection: $video) {
+                    Label("Audio", systemImage: "mic").tag(false)
+                    Label("Video · 1 photo/sec", systemImage: "video").tag(true)
+                }
+                .pickerStyle(.inline)
+                if call.styles.contains(.realtime) {
+                    // See MeetingRecorder's meeting agent TODO. Never start a call from here.
+                    Section("Unavailable while the recorder owns the microphone") {
+                        Toggle("\(agentLabel) joins", isOn: .constant(false)).disabled(true)
+                    }
+                }
+            } label: {
+                Image(systemName: "chevron.down").frame(width: 48, height: 52)
+            }
+            .accessibilityLabel("Meeting options")
+        }
+        .buttonStyle(.plain)
+        .font(Theme.Fonts.body.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
+        .background(Theme.Colors.accentSoft, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.Colors.accent, lineWidth: 1.5).allowsHitTesting(false))
+    }
+}
+
 struct RecordingPill: View {
     let recorder: MeetingRecorder
     let open: () -> Void
+    let read: (ShelfDoc) -> Void
+    @Environment(DocShelfStore.self) private var docs
+
+    private var status: String {
+        switch recorder.phase {
+        case .idle: return ""
+        case .starting: return "Starting…"
+        case .finishing: return "Sending audio…"
+        case .paused: return "Paused"
+        case .interrupted: return "Mic interrupted"
+        case .recording: return "Recording"
+        }
+    }
 
     var body: some View {
         if recorder.isBusy {
-            Button(action: open) {
-                HStack(spacing: Theme.Space.sm) {
-                    Circle().fill(recorder.phase == .recording ? Theme.Colors.danger : Color.orange).frame(width: 8, height: 8)
-                    Text(recorder.phase == .finishing ? "Sending meeting audio…" : recorder.phase == .interrupted ? "Recording paused" : "Recording")
-                        .font(Theme.Fonts.caption.weight(.semibold))
-                    if let since = recorder.startedAt, recorder.isRecording { Text(since, style: .timer).font(Theme.Fonts.caption.monospacedDigit()) }
+            VStack(spacing: 0) {
+                HStack {
+                    Button(action: open) {
+                        HStack(spacing: 5) {
+                            Circle().fill(recorder.phase == .recording ? Theme.Colors.danger : Color.orange)
+                                .frame(width: 8, height: 8)
+                            Text(status)
+                            if recorder.startedAt != nil, recorder.isRecording {
+                                RecordingTime(recorder: recorder).monospacedDigit().fixedSize()
+                            }
+                            Image(systemName: "chevron.down")
+                        }
+                        .frame(minHeight: 32)
+                    }
+                    if let id = recorder.captureID, recorder.isRecording {
+                        Spacer()
+                        let doc = docs.meetingDocs[id]
+                        Button {
+                            read(doc ?? ShelfDoc(id: "meeting-" + id, title: recorder.title, format: "markdown",
+                                                 source: "capture", captureId: id, chatId: recorder.chatID, updatedAt: 0))
+                        } label: {
+                            Text(recorder.offline ? "Transcript offline" : doc == nil ? "Awaiting transcript" : "Live transcript")
+                                .foregroundStyle(Theme.Colors.accent).frame(minHeight: 32)
+                        }
+                    }
                 }
-                .foregroundStyle(Theme.Colors.text)
-                .padding(.horizontal, Theme.Space.md).padding(.vertical, 7)
-                .background(Theme.Colors.surfaceRaised, in: Capsule())
+                .font(Theme.Fonts.caption.weight(.semibold))
+                if recorder.captureID != nil && recorder.isRecording {
+                    HStack(spacing: 0) {
+                        control("Flag", "flag.fill") { Task { await recorder.flag() } }
+                            .disabled(recorder.phase != .recording)
+                        let paused = recorder.phase == .paused
+                        control(paused ? "Resume" : "Pause", paused ? "play.fill" : "pause.fill") {
+                            Task { await recorder.togglePause() }
+                        }
+                        .disabled(recorder.changingPause || recorder.phase == .interrupted)
+                        control(recorder.camera.busy ? "Turn camera off" : "Turn camera on",
+                                recorder.camera.busy ? "video.slash.fill" : "video.fill") { recorder.toggleCamera() }
+                            .disabled(recorder.phase != .recording || recorder.changingPause)
+                        control("Pocket lock", "lock.fill") { recorder.locked = true }
+                        control("Stop recording", "stop.fill") { Task { await recorder.stop() } }
+                            .foregroundStyle(Theme.Colors.danger)
+                    }
+                    if let flag = recorder.flagStatus { Text(flag).font(.caption) }
+                }
             }
             .buttonStyle(.plain)
-            .padding(.vertical, Theme.Space.xs)
+            .padding(.horizontal, Theme.Space.md)
+            .background(Theme.Colors.surfaceRaised)
         }
+    }
+
+    private func control(_ label: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+    }
+}
+
+struct MeetingLock: View {
+    let recorder: MeetingRecorder
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            Label("Swipe up to unlock", systemImage: "lock.fill").foregroundStyle(.white)
+        }
+        .interactiveDismissDisabled()
+        .gesture(DragGesture().onEnded { if $0.translation.height < -90 { recorder.locked = false } })
+        .accessibilityAction(named: "Unlock") { recorder.locked = false }
     }
 }
 
@@ -156,6 +269,7 @@ struct MeetingDetail: View {
     let api: ParleyAPI
     let capture: Capture
     let openChat: (String, String) -> Void
+    @Environment(DocShelfStore.self) private var docs
     @State private var transcript: String?
     @State private var loaded = false
 
@@ -171,10 +285,10 @@ struct MeetingDetail: View {
         Group {
             if let transcript {
                 DocumentView(title: capture.title, text: transcript,
-                             meeting: (capture.id, api, capture.durationMs.map { $0 / 1000 }), meta: meta)
+                             meeting: (capture.id, api, capture.durationMs.map { $0 / 1000 }), meta: meta, liveMeeting: capture.isLive)
             } else if loaded {
                 ContentUnavailableView(capture.isLive ? "Still recording" : "No transcript yet", systemImage: "waveform",
-                                       description: Text(capture.isLive ? "The transcript appears once the meeting is stopped." : "It may still be transcribing. Pull down on the list to check again."))
+                                       description: Text(capture.isLive ? "Waiting for the first transcribed audio." : "It may still be transcribing. Pull down on the list to check again."))
             } else {
                 ProgressView()
             }
@@ -184,8 +298,8 @@ struct MeetingDetail: View {
         .documentChrome(title: capture.title, kind: .meeting, shareText: transcript,
                         openChat: capture.linkedChat.map { chat in { DocOpener.shared.showInChat(chat, key: capture.artifactID, title: capture.title) } },
                         meeting: (capture.id, api))
-        .task {
-            transcript = try? await api.captureTranscript(capture.id)
+        .meetingUpdates(capture.id, title: capture.title, api: api, store: docs) { update in
+            if let update { transcript = update.content }
             loaded = true
         }
     }
@@ -201,17 +315,17 @@ struct RecordingSheet: View {
         VStack(alignment: .leading, spacing: Theme.Space.md) {
             RecordingCard(recorder: recorder, confirmDiscard: $confirmDiscard)
             if let error = recorder.error { Text(error).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger) }
-            Text("Recording carries on with the phone locked. Audio is sent as it is recorded and transcribed when you stop.")
+            Text("Audio continues with the phone locked. The transcript updates as audio arrives. Video saves one photo per second while the app is in front.")
                 .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
         }
         .padding(Theme.Space.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.Colors.bg)
-        .presentationDetents([.height(260)])
+        .presentationDetents([.medium, .large])
         .onChange(of: recorder.phase) { _, phase in if phase == .idle { dismiss() } }
         .confirmationDialog("Discard this recording?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard recording", role: .destructive) { Task { await recorder.discard() } }
-        } message: { Text("Nothing will be transcribed.") }
+        } message: { Text("This moves the recording to Recently Deleted.") }
     }
 }
 

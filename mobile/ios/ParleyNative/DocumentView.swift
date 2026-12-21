@@ -11,6 +11,8 @@ struct DocumentView: View {
     var meeting: (capture: String, api: ParleyAPI, duration: Double?)? = nil
     /// The line under the title: kind and when ("Meeting · 15 Dec 11:54 · 20:00").
     var meta: String? = nil
+    var liveMeeting = false
+    @State private var following = true
     @State private var chunks: [String] = []
 
     var body: some View {
@@ -20,7 +22,7 @@ struct DocumentView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.xs)
             }
-            if let meeting {
+            if let meeting, !MeetingRecorder.shared.isRecording {
                 MeetingAudioBar(audio: MeetingAudio.shared)
                     .onAppear { MeetingAudio.shared.load(capture: meeting.capture, title: title, api: meeting.api, durationHint: meeting.duration) }
             }
@@ -28,27 +30,39 @@ struct DocumentView: View {
         }
         .environment(\.openURL, OpenURLAction { url in
             guard url.scheme == TranscriptSeek.scheme, let s = Double(url.host() ?? "") else { return .systemAction }
+            guard !MeetingRecorder.shared.isRecording else { return .handled }
             MeetingAudio.shared.seek(to: s, play: true)
             return .handled
         })
     }
 
     private var scroll: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: Theme.Space.md) {
-                if markdown {
-                    ForEach(Array(chunks.enumerated()), id: \.offset) { _, chunk in
-                        Markdown(chunk).markdownTheme(.parley).textSelection(.enabled)
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: Theme.Space.md) {
+                    if markdown {
+                        ForEach(Array(chunks.enumerated()), id: \.offset) { _, chunk in
+                            Markdown(chunk).markdownTheme(.parley).textSelection(.enabled)
+                        }
+                    } else {
+                        Text(text).font(.system(size: TextSize.points - 2, design: .monospaced)).textSelection(.enabled)
                     }
-                } else {
-                    Text(text).font(.system(size: TextSize.points - 2, design: .monospaced)).textSelection(.enabled)
+                    if meeting != nil {
+                        // VERIFY-COMPILE: Check iOS 18 scroll visibility for the lazy end marker.
+                        Color.clear.frame(height: 1).id("end")
+                            .onScrollVisibilityChange { following = $0 }
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Theme.Space.lg)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Theme.Space.lg)
+            .background(Theme.Colors.bg)
+            .onChange(of: text, initial: true) { _, value in
+                let follow = meeting != nil && following && (liveMeeting || MeetingRecorder.shared.captureID == meeting?.capture)
+                chunks = MarkdownChunks.split(meeting == nil ? value : TranscriptSeek.linkify(value))
+                if follow { Task { @MainActor in reader.scrollTo("end", anchor: .bottom) } }
+            }
         }
-        .background(Theme.Colors.bg)
-        .task(id: text) { chunks = MarkdownChunks.split(meeting == nil ? text : TranscriptSeek.linkify(text)) }
     }
 }
 
@@ -201,6 +215,51 @@ private struct CallFramesView: View {
                 }
             }
             .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.xs)
+        }
+    }
+}
+
+
+extension View {
+    /// Fetch on open and replay gaps. A newer stream update wins over a slow GET.
+    @MainActor func meetingUpdates(_ id: String?, title: String, api: ParleyAPI, store: DocShelfStore,
+                        receive: @escaping @MainActor (DocContent?) -> Void) -> some View {
+        modifier(MeetingUpdates(id: id, title: title, api: api, store: store, receive: receive))
+    }
+}
+
+// VERIFY-COMPILE: Check main-actor isolation of the SwiftUI modifier and its update callback.
+@MainActor private struct MeetingUpdates: ViewModifier {
+    let id: String?
+    let title: String
+    let api: ParleyAPI
+    let store: DocShelfStore
+    let receive: @MainActor (DocContent?) -> Void
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        let pushed = id.flatMap { store.transcript($0) }
+        content
+            .onChange(of: pushed, initial: true) { _, update in
+                if let update { receive(update) }
+            }
+            .task(id: store.streamGap) {
+                await refresh()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await refresh() } }
+            }
+    }
+
+    @MainActor private func refresh() async {
+        guard let id else { return }
+        let before = store.meetingDocs[id]
+        let result = try? await api.captureTranscript(id)
+        guard !Task.isCancelled, before == store.meetingDocs[id] else { return }
+        if let result {
+            receive(DocContent(title: before?.title ?? title, content: result, format: "markdown"))
+        } else if before == nil {
+            receive(nil)
         }
     }
 }

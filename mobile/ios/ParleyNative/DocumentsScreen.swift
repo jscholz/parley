@@ -88,12 +88,13 @@ struct DocumentReader: View {
                     HTMLDocument(html: content.content, base: api.base)
                 } else {
                     DocumentView(title: content.title, text: content.content, markdown: content.format == "markdown",
-                                 meeting: doc.captureId.map { ($0, api, doc.durationMS.map { $0 / 1000 }) }, meta: meta)
+                                 meeting: doc.captureId.map { ($0, api, doc.durationMS.map { $0 / 1000 }) }, meta: meta,
+                                 liveMeeting: content.title.hasSuffix("(live)"))
                 }
             } else if loaded {
                 if doc.captureId != nil {
                     ContentUnavailableView("Nothing transcribed yet", systemImage: "waveform",
-                                           description: Text("The first lines appear about half a minute into a recording."))
+                                           description: Text("Waiting for the first transcribed audio."))
                 } else {
                     ContentUnavailableView("Couldn't open this document", systemImage: "doc.questionmark",
                                            description: Text("The server no longer has its text. Ask the agent to show it again."))
@@ -109,15 +110,14 @@ struct DocumentReader: View {
                         shareText: content?.content,
                         openChat: (doc.artifactChatId ?? doc.chatId).map { chat in { DocOpener.shared.showInChat(chat, key: doc.artifactId, title: doc.title) } },
                         meeting: doc.captureId.map { ($0, api) })
-        // The store's copy changes when the agent shows the document again (a live transcript does, repeatedly).
         .task(id: store.contents[doc.id]) {
+            guard doc.captureId == nil else { return }
             content = await store.content(for: doc, api: api)
             loaded = true
-            // The meeting being recorded right now: its transcript grows, so read it again every few seconds.
-            while let capture = doc.captureId, MeetingRecorder.shared.captureID == capture, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(8))
-                if let fresh = try? await api.captureTranscript(capture) { content = DocContent(title: doc.title, content: fresh, format: "markdown") }
-            }
+        }
+        .meetingUpdates(doc.captureId, title: doc.title, api: api, store: store) { next in
+            if let next { content = next }
+            loaded = true
         }
     }
 }

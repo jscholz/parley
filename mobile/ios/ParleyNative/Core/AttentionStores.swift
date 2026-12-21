@@ -113,6 +113,15 @@ final class AttentionCenter {
 @MainActor @Observable
 final class DocShelfStore {
     private(set) var shelf = Shelf()
+    // A chat card may have a synthetic document ID. Follow its capture across
+    // the first push, speaker corrections, shelf closure and final rename.
+    private(set) var meetingDocs: [String: ShelfDoc] = [:]
+    private(set) var streamGap = 0
+
+    func transcript(_ id: String) -> DocContent? {
+        meetingDocs[id].flatMap { contents[$0.id] }
+    }
+
     private(set) var contents: [String: DocContent] = [:]
     /// A document the agent has just shown, offered as a banner until opened or dismissed.
     private(set) var fresh: ShelfDoc?
@@ -128,6 +137,7 @@ final class DocShelfStore {
 
     func receive(_ event: LiveEvent, api: ParleyAPI) {
         guard case .envelope(let envelope) = event else {
+            streamGap += 1
             Task { await refresh(api: api) }
             return
         }
@@ -135,6 +145,10 @@ final class DocShelfStore {
             if envelope.string("by") != device { Task { await refresh(api: api) } }
         } else if let shown = DocID.doc(from: envelope) {
             guard !shown.doc.isCall else { return }
+            if let id = shown.doc.captureId {
+                if let current = meetingDocs[id], current.updatedAt > shown.doc.updatedAt { return }
+                meetingDocs[id] = shown.doc
+            }
             contents[shown.doc.id] = shown.content
             // A replay only brings the text up to date; a document shown just now goes on the shelf and is offered.
             guard !envelope.isReplay else { return }
@@ -153,6 +167,7 @@ final class DocShelfStore {
         guard !doc.isCall else { return nil }
         if let known = contents[doc.id] { return known }
         let fetched = await api.docContent(doc)
+        if let newer = contents[doc.id] { return newer }
         if let fetched { contents[doc.id] = fetched }
         return fetched
     }

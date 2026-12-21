@@ -91,19 +91,11 @@ struct ChatScreen: View {
                         VStack(spacing: Theme.Space.xl) {
                             Greeting()
                             // One press from a cold launch: record a meeting into this new chat.
-                            if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
-                                Button {
+                            if !MeetingRecorder.shared.isBusy && !audio.call.isActive && !audio.live.isActive && audio.dictation.state == .idle {
+                                MeetingStart {
                                     audio.player.stop()
                                     Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: true) }
-                                } label: {
-                                    // Big and obvious (2026-12-16): the fastest way to start a meeting.
-                                    Label("Record a meeting", systemImage: "record.circle")
-                                        .font(Theme.Fonts.body.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
-                                        .padding(.horizontal, Theme.Space.xl).frame(height: 52)
-                                        .background(Theme.Colors.accentSoft, in: Capsule())
-                                        .overlay(Capsule().strokeBorder(Theme.Colors.accent, lineWidth: 1.5))
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.bottom, 80)
@@ -156,7 +148,10 @@ struct ChatScreen: View {
                 return await store.send(text, attachments: files, voice: voice, api: api)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
-            if audio.call.camera.active {
+            if MeetingRecorder.shared.camera.active {
+                CallSelfView(camera: MeetingRecorder.shared.camera)
+                    .padding(.bottom, composerHeight)
+            } else if audio.call.camera.active {
                 CallSelfView(camera: audio.call.camera)
                     .padding(.bottom, composerHeight)
             }
@@ -1078,17 +1073,24 @@ private extension ComposerBar {
         }
     }
 
-    /// Stop recording and put the words in the composer (after whatever is there), or send them straight away.
+    private func startMeeting(video: Bool) {
+        UserDefaults.standard.set(video, forKey: "parley.videoMeeting")
+        onRecordMeeting()
+    }
+
     /// The + menu: photos, camera, files, and a meeting.
     var attachMenu: some View {
         Menu {
             Button("Camera", systemImage: "camera") { showCamera = true }
-                .disabled(audio.call.camera.busy)
+                .disabled(audio.call.camera.busy || MeetingRecorder.shared.isRecording)
             Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
             Button("Files", systemImage: "folder") { showFiles = true }
             if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
                 Divider()
-                Button("Record a meeting", systemImage: "record.circle") { onRecordMeeting() }
+                Menu("Record a meeting", systemImage: "record.circle") {
+                    Button("Audio", systemImage: "mic") { startMeeting(video: false) }
+                    Button("Video · 1 photo/sec", systemImage: "video") { startMeeting(video: true) }
+                }
             }
         } label: {
             BareIcon(symbol: "plus")
@@ -1117,9 +1119,9 @@ private extension ComposerBar {
         // Always there, text or not: typing, pasting and dictating interleave (2026-12-17); the words land where
         // the caret was.
         Button { startDictation() } label: { BareIcon(symbol: "mic") }
-            .disabled(audio.call.isActive)
+            .disabled(audio.call.isActive || MeetingRecorder.shared.isRecording)
             .accessibilityLabel("Dictate")
-        if !canSend && !audio.call.isActive && !audio.call.styles.isEmpty {
+        if !canSend && !audio.call.isActive && !MeetingRecorder.shared.isRecording && !audio.call.styles.isEmpty {
             CallButton(call: audio.call) {
                 audio.player.stop()
                 MeetingAudio.shared.stop()

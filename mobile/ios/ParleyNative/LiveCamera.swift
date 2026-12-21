@@ -3,8 +3,14 @@ import SwiftUI
 
 @MainActor @Observable
 final class LiveCamera {
-    var wanted = UserDefaults.standard.bool(forKey: "parley.liveCamera") {
-        didSet { UserDefaults.standard.set(wanted, forKey: "parley.liveCamera") }
+    let meeting: Bool
+    init(meeting: Bool = false) {
+        self.meeting = meeting
+        wanted = !meeting && UserDefaults.standard.bool(forKey: "parley.liveCamera")
+    }
+
+    var wanted: Bool {
+        didSet { if !meeting { UserDefaults.standard.set(wanted, forKey: "parley.liveCamera") } }
     }
     var active: Bool { preview != nil }
     var busy: Bool { starting || active || paused }
@@ -22,6 +28,9 @@ final class LiveCamera {
     private var nextID = 0
     var send: (([Data]) -> Bool)?
 
+    var snapshot: ((Data, Date) -> Void)?
+    private var connected: Bool { send != nil || snapshot != nil }
+
     func toggle() {
         wanted = !busy
         if busy { stop() } else { start() }
@@ -29,7 +38,7 @@ final class LiveCamera {
 
     func handle(_ event: CameraPause.Event, token: Int? = nil) {
         let action = CameraPause.action(event, paused: pauseReason, wanted: wanted && busy,
-                                        live: send != nil, current: token.map { generation.accepts($0) } ?? true)
+                                        live: connected, current: token.map { generation.accepts($0) } ?? true)
         switch action {
         case .none: break
         case .pause:
@@ -47,7 +56,7 @@ final class LiveCamera {
     }
 
     func start(front: Bool = true) {
-        guard wanted, send != nil, !starting, !paused else { return }
+        guard wanted, connected, !starting, !paused else { return }
         if UIApplication.shared.applicationState == .background {
             pauseReason = .background
             return
@@ -75,8 +84,10 @@ final class LiveCamera {
         self.feed?.stop()
         preview = nil
         lastSent = .distantPast
-        let feed = CameraFeed { [weak self] jpeg in
+        let feed = CameraFeed { [weak self] jpeg, date in
             guard let self, self.generation.accepts(token), self.active, !self.paused else { return }
+            self.snapshot?(jpeg, date)
+            guard self.send != nil else { return }
             self.nextID += 1
             if self.send?(CameraFrames.pieces(jpeg, id: self.nextID)) == true { self.lastSent = Date() }
         }
@@ -110,7 +121,7 @@ final class LiveCamera {
         let firstStart = !feedStarted
         stop()
         if firstStart { wanted = false }
-        report?(reason + " The call continues with audio only.")
+        report?(reason + (meeting ? " Meeting audio continues." : " The call continues with audio only."))
     }
 
     func stop() {
@@ -138,9 +149,9 @@ private final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var observers: [NSObjectProtocol] = []
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var last = -Double.infinity
-    private let deliver: @MainActor (Data) -> Void
+    private let deliver: @MainActor (Data, Date) -> Void
 
-    init(deliver: @escaping @MainActor (Data) -> Void) { self.deliver = deliver }
+    init(deliver: @escaping @MainActor (Data, Date) -> Void) { self.deliver = deliver }
 
     func start(_ device: AVCaptureDevice, event: @escaping @MainActor (CameraPause.Event) -> Void,
                error: @escaping @MainActor () -> Void,
@@ -191,6 +202,7 @@ private final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let time = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
         guard time - last >= 1, let pixel = CMSampleBufferGetImageBuffer(buffer) else { return }
         last = time
+        let taken = Date()
         autoreleasepool {
             let angle = rotation?.videoRotationAngleForHorizonLevelCapture ?? 90
             let rotated = CIImage(cvPixelBuffer: pixel).transformed(by: .init(rotationAngle: -angle * .pi / 180))
@@ -202,7 +214,7 @@ private final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDe
                                                        y: size.height / 2 - image.extent.midY))
             guard let result = Self.context.createCGImage(centered, from: CGRect(origin: .zero, size: size)),
                   let data = UIImage(cgImage: result).jpegData(compressionQuality: 0.85) else { return }
-            DispatchQueue.main.async { [deliver] in deliver(data) }
+            DispatchQueue.main.async { [deliver] in deliver(data, taken) }
         }
     }
 }
@@ -294,8 +306,8 @@ struct CallSelfView: View {
             }
             Spacer()
             TimelineView(.periodic(from: .now, by: 1)) { tick in
-                if tick.date.timeIntervalSince(camera.lastSent) <= 2.5 {
-                    Text("Voice sees · 1/s").font(.caption2.bold()).foregroundStyle(.white)
+                if camera.meeting || tick.date.timeIntervalSince(camera.lastSent) <= 2.5 {
+                    Text(camera.meeting ? (camera.paused ? "Camera paused" : "Meeting · 1/s") : "Voice sees · 1/s").font(.caption2.bold()).foregroundStyle(.white)
                         .padding(4).background(.black.opacity(0.65), in: Capsule())
                 }
             }
