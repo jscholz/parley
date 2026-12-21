@@ -11,6 +11,8 @@ export interface MeetingAgent {
   chat: string;
   name: string;
   button: HTMLButtonElement;
+  onChannel: (channel?: RTCDataChannel) => void;
+  refresh: () => void;
   unavailable: () => void;
 }
 
@@ -45,6 +47,7 @@ export function streamCaptions(
     clearInterval(timer);
     clearTimeout(held);
     if (agent) {
+      agent.onChannel(undefined);
       agent.button.onclick = null;
       agent.button.classList.remove('speaking', 'held');
       endSpeech(agent.chat);
@@ -86,7 +89,7 @@ export function streamCaptions(
         if (!audio) return;
         audio.muted = !audio.muted;
         button.setAttribute('aria-pressed', String(audio.muted));
-        button.querySelector('span')!.textContent = (audio.muted ? 'Unmute ' : 'Mute ') + agent.name;
+        agent.refresh();
         if (audio.muted) tickSpeech(chat, Date.now(), false, true);
         if (channel.readyState === 'open') channel.send(JSON.stringify({ type: 'meeting-mute', muted: audio.muted }));
       };
@@ -99,6 +102,7 @@ export function streamCaptions(
     }
     channel.onopen = () => {
       if (closed) return;
+      agent?.onChannel(channel);
       if (audio?.muted) channel.send(JSON.stringify({ type: 'meeting-mute', muted: true }));
       clearTimeout(timeout);
       status('Live transcript');

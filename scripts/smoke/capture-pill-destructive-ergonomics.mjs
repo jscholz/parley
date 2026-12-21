@@ -4,8 +4,7 @@
 // near-identical 15px monochrome glyphs — and ✕, which means
 // close/dismiss everywhere else, destroyed a meeting. Pinned here:
 //   1. The LIVE pill contains no discard control at all (a control
-//      that isn't there can't be mis-tapped) — mid-meeting verbs are
-//      mark / pause / stop plus the ··· sheet trigger.
+//      that isn't there can't be mis-tapped).
 //   2. Stop is a LABELLED text button ("Stop", no glyph) and still
 //      stops + completes the capture.
 //   3. Every pill control is a ≥44×44px hit target.
@@ -45,7 +44,7 @@ export default async function run({ page, log, mock }) {
   //    fresh id still fails here).
   const pillControls = await page.evaluate(() =>
     [...document.querySelectorAll('#capture-pill button')].map((b) => ({
-      id: b.id,
+      id: b.id, hidden: b.hidden,
       label: `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`,
       text: (b.textContent || '').trim(),
       hasSvg: !!b.querySelector('svg'),
@@ -68,6 +67,7 @@ export default async function run({ page, log, mock }) {
   // 3. Every pill control is a ≥44px hit target (Apple HIG minimum;
   //    the incident's were 31×27).
   for (const c of pillControls) {
+    if (c.hidden) continue; // Agent controls require an available or joined agent.
     assert(c.w >= 44 && c.h >= 44,
       `pill control ${c.id || c.text} hit target is ${c.w}×${c.h}px — must be ≥44×44`);
   }

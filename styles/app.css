@@ -1321,6 +1321,9 @@
     opacity: 0;
     transition: transform 0.2s ease, opacity 0.2s ease;
   }
+  body:has(#meeting-controls:not([hidden])) :is(.toast, .session-announce-toast) {
+    bottom: auto; top: calc(var(--safe-top, 0px) + 64px);
+  }
   .toast.visible { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; cursor: pointer; }
   /* Accent icon carries the "error" semantic; body text stays high-contrast
      (var(--fg)) for readability instead of being dyed the accent colour. */
@@ -4901,7 +4904,7 @@
   }
   .call-mode-menu .call-style-group { display: flex; flex-direction: column; gap: 2px; }
   .call-mode-menu .call-style-row[hidden], .call-mode-menu .call-camera-row[hidden] { display: none; }
-  .call-mode-menu .call-style-row { min-height: 44px; }
+  .call-mode-menu .call-style-row { width: 100%; min-height: 44px; }
   .call-mode-menu .call-style-row[aria-checked="true"] { background: var(--primary-soft); }
   .call-mode-menu .call-style-row[aria-checked="true"] .mic-toggle-label { font-weight: 600; }
   .call-mode-menu .call-style-check { width: 22px; height: 22px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--primary); visibility: hidden; }
@@ -6504,7 +6507,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 #meeting-live { padding: 12px 18px; border-bottom: 1px solid var(--border); min-height: 0; overflow: auto; }
 .meeting-lines { max-height: 32dvh; overflow-y: auto; overflow-wrap: anywhere; line-height: 1.55; }
 .meeting-lines > div:not(:empty) { margin-top: 6px; }
-.meeting-status, .meeting-camera-status { font-size: 13px; color: var(--muted); }
+
 .meeting-interim { opacity: .58; }
 .empty-chat-record {
   pointer-events: auto;
@@ -6826,6 +6829,7 @@ body.doc-fullscreen-open { overflow: hidden; }
   padding: 16px;
 }
 .capture-sheet {
+  max-height: 90dvh; overflow-y: auto;
   background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--radius);
   width: 100%; max-width: 360px;
@@ -6847,6 +6851,7 @@ body.doc-fullscreen-open { overflow: hidden; }
   background: transparent; border: none; color: var(--fg);
   cursor: pointer; font-size: 14px; font-weight: 600; text-align: left;
 }
+.capture-sheet-row[hidden] { display: none; }
 .capture-sheet-row:hover { background: var(--surface-subtle-2); }
 .capture-sheet-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .capture-sheet-sub { font-size: 12px; font-weight: 400; color: var(--muted); }
@@ -8250,13 +8255,6 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .self-view.minimized .self-view-restore .self-view-seen-dot { position: absolute; top: 9px; right: 9px; box-shadow: 0 0 0 2px var(--surface-2); }
 .self-view.minimized[data-sending="on"] .self-view-restore .self-view-seen-dot { animation: live-rec-pulse 1.6s ease-in-out infinite; }
 
-/* Video meeting: the camera-off control in the live panel (meetingLive.ts). */
-#meeting-live .meeting-camera-off {
-  font: inherit; font-size: 13px; color: var(--fg-muted, inherit); background: none;
-  border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; cursor: pointer; margin: 4px 0;
-}
-#meeting-live .meeting-camera-off[hidden] { display: none; }
-
 .line.voice-bubble .bubble .text { display: inline; }
 .call-pill:has(#live-mic-level[hidden]) .call-mic-icon { display: none; }
 .call-pill:has(#live-mic-level:not([hidden])) .call-pill-dot { display: none; }
@@ -8277,17 +8275,34 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .cut-off { color: var(--muted); font-size: 12px; }
 
 
-#meeting-invite, #meeting-voice {
-  background: var(--surface-2); color: var(--fg); border: 1px solid var(--border);
-  padding: 9px 14px; border-radius: 24px; cursor: pointer; font: 600 13px var(--font-sans);
+/* In narrow chat columns the same actions live in Recording options. */
+.capture-pill:has(#meeting-controls:not([hidden])) {
+  width: 660px; max-width: calc(100% - 24px); container-type: inline-size;
+  flex-shrink: 0;
 }
-#meeting-invite { margin-bottom: 6px; }
-#meeting-voice {
-  position: absolute; bottom: calc(140px + env(safe-area-inset-bottom)); right: 16px;
-  z-index: 12; box-shadow: 0 2px 12px #0002; min-height: 44px;
+#meeting-controls { display: flex; align-items: center; flex: none; }
+#meeting-controls[hidden], #meeting-controls [hidden],
+#meeting-invite[aria-pressed="true"] .invite-plus { display: none; }
+.meeting-status {
+  width: 10px; height: 10px; border-radius: 50%; overflow: hidden;
+  font-size: 0; background: var(--muted); margin-inline: 4px;
+}
+.meeting-status[data-live="true"] { background: var(--ok); }
+#meeting-voice .voice-waveform { margin: 0; stroke: currentColor; }
+#meeting-voice[aria-pressed="true"] { position: relative; color: var(--muted); }
+#meeting-voice[aria-pressed="true"]::after {
+  content: ""; position: absolute; width: 22px; height: 2px; background: currentColor; transform: rotate(-45deg);
+}
+@container (max-width: 630px) {
+  .capture-pill-state { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+@container (max-width: 510px) {
+  #meeting-controls button { display: none; }
+}
+@container (max-width: 355px) {
+  #meeting-controls { display: none; }
 }
 #meeting-voice.speaking .voice-waveform { stroke: var(--primary); }
-#meeting-voice[aria-pressed="true"] { color: var(--muted); }
 @media (prefers-reduced-motion: no-preference) {
   #meeting-voice.speaking svg { animation: meeting-wave .34s ease-in-out infinite alternate; }
   #meeting-voice.held svg { animation: pulse 1s ease-in-out; }

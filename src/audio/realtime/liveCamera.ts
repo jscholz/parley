@@ -3,7 +3,7 @@
  * §Camera). Off by default; the last choice is remembered per device.
  * While on, one JPEG a second goes to the audio bridge, which shows it to
  * the speech model and keeps it only for Everything. Meetings supply
- * uploadFrame instead, sending the JPEG straight to capture storage.
+ * uploadFrame for capture storage and a separate channel when joined.
  *
  * Transport: the call's existing WebRTC DATA CHANNEL, one frame in JSON
  * pieces (`{type:'live-frame', id, part, parts, data}`; the bridge half is
@@ -67,14 +67,15 @@ export function rememberCamera(on: boolean): void {
 }
 
 export interface CameraHooks {
-  /** Meetings send JPEGs directly to capture storage, never to the call. */
+  /** Meetings own a separate peer that can change while recording. */
+  meetingChannel?: () => RTCDataChannel | undefined;
   uploadFrame?: (jpeg: Blob, takenAt: number) => Promise<void>;
   /** Self-view: the live stream (or null when the camera stops). */
   onPreview?: (stream: MediaStream | null) => void;
   /** Something the user should read (permission denied, no camera). */
   onError?: (message: string) => void;
   onState?: (on: boolean) => void;
-  /** A frame went out on the data channel (the "agent can see this" cue). */
+  /** A frame went out on the data channel or reached capture storage. */
   onFrameSent?: (at: number) => void;
 }
 
@@ -261,7 +262,7 @@ function watchTrack(s: MediaStream, track: MediaStreamTrack, my: number): void {
   function recover(): void {
     if (document.hidden || stream !== s) return;
     void serial(async () => {
-      if (my !== gen || !wanted || stream !== s || document.hidden || deps.mode() !== 'live') return;
+      if (my !== gen || !wanted || stream !== s || document.hidden || (!hooks.uploadFrame && deps.mode() !== 'live')) return;
       if (track.readyState !== 'ended' && !track.muted) return;
       release();
       if (!await acquire(my, { deviceId: deviceId ?? undefined }) && my === gen) {
@@ -325,19 +326,33 @@ export function stop(opts: { force?: boolean } = {}): void {
   wanted = false;
   const s = release();
   if (!was && !s) return;
-  if (deps.mode() === 'live') deps.send({ ...CAMERA_OFF_MESSAGE });
+  if (hooks.uploadFrame) {
+    const channel = hooks.meetingChannel?.();
+    if (channel?.readyState === 'open') {
+      try { channel.send(JSON.stringify(CAMERA_OFF_MESSAGE)); } catch { /* peer closed */ }
+    }
+  } else if (deps.mode() === 'live') deps.send({ ...CAMERA_OFF_MESSAGE });
   hooks.onPreview?.(null);
   hooks.onState?.(false);
   log(`[live-camera] off (sent ${stats.sent}, dropped ${stats.dropped})`);
+}
+
+function noteSending(): void {
+  lastSentAt = Date.now();
+  hooks.onFrameSent?.(lastSentAt);
 }
 
 async function tick(): Promise<void> {
   if (!stream || !video || !canvas || busy) { if (stream && busy) stats.dropped += 1; return; }
   const track = stream.getVideoTracks()[0];
   if (track.muted || track.readyState === 'ended') return;
-  const backlog = hooks.uploadFrame ? uploadingBytes : conn.dataChannelBufferedAmount();
-  // Leave HTTP connections free for the recorder even for tiny JPEGs.
-  if (backlog > BACKLOG_LIMIT || (hooks.uploadFrame && inFlight >= 2)) { stats.dropped += 1; return; }
+  const channel = hooks.meetingChannel?.();
+  const share = channel?.readyState === 'open' && channel.bufferedAmount <= BACKLOG_LIMIT;
+  const upload = hooks.uploadFrame && uploadingBytes <= BACKLOG_LIMIT && inFlight < 2;
+  if (hooks.uploadFrame ? !upload && !share : conn.dataChannelBufferedAmount() > BACKLOG_LIMIT) {
+    stats.dropped += 1;
+    return;
+  }
   const size = frameSize(video.videoWidth, video.videoHeight);
   if (!size.w) return;                     // no frame decoded yet
   const source = stream;
@@ -354,6 +369,22 @@ async function tick(): Promise<void> {
       const takenAt = Date.now();
       const jpeg = await new Promise<Blob | null>(resolve => canvas!.toBlob(resolve, 'image/jpeg', JPEG_QUALITY));
       if (!jpeg || stream !== source) return;
+      // Encode once. Never deliver a pending read to a replacement peer.
+      if (share) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (stream !== source || hooks.meetingChannel?.() !== channel ||
+              channel.readyState !== 'open' || channel.bufferedAmount > BACKLOG_LIMIT) return;
+          try {
+            for (const piece of framePieces(nextId++, String(reader.result).split(',')[1])) {
+              channel.send(JSON.stringify(piece));
+            }
+            noteSending();
+          } catch { stats.failed += 1; }
+        };
+        reader.readAsDataURL(jpeg);
+      }
+      if (!upload) return;
       uploadingBytes += jpeg.size;
       inFlight++;
       encodingDone = true;
@@ -370,8 +401,7 @@ async function tick(): Promise<void> {
       }
     }
     stats.sent += 1;
-    lastSentAt = Date.now();
-    hooks.onFrameSent?.(lastSentAt);
+    noteSending();
   } catch {
     stats.failed += 1;
   } finally {

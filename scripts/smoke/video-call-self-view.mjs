@@ -61,7 +61,6 @@ const where = () => {
   if (!v || v.hidden) return null;
   const r = v.getBoundingClientRect();
   const header = document.querySelector('body > .header')?.getBoundingClientRect().bottom || 0;
-  const main = document.querySelector('body > .main')?.getBoundingClientRect();
   let floor = window.innerHeight;
   for (const sel of ['.composer', '#call-pill']) {
     const el = document.querySelector(sel);
@@ -69,8 +68,8 @@ const where = () => {
   }
   return {
     x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height),
-    vw: Math.round(main && main.width > 200 ? main.right : document.documentElement.clientWidth),
-    left: Math.round(main && main.width > 200 ? main.left : 0), header: Math.round(header), floor: Math.round(floor),
+    vw: Math.round(document.documentElement.clientWidth),
+    left: Math.round(0), header: Math.round(header), floor: Math.round(floor),
     corner: v.dataset.corner, mirrored: v.classList.contains('mirrored'), minimized: v.classList.contains('minimized'),
     sending: v.dataset.sending, seen: v.querySelector('.self-view-seen-text')?.textContent,
     canSwitch: !v.querySelector('.self-view-switch').hidden, stored: localStorage.getItem('parley.selfViewCorner'),
@@ -192,7 +191,13 @@ export default async function run({ page, log }) {
   await page.evaluate(() => { const v = document.getElementById('self-view'); v.dataset.controls = 'shown'; v.querySelector('.self-view-min').click(); });
   w = await settle(page);
   assert(w.minimized && w.w === 56 && w.h === 56 && inside(w), `5: minimized to a disc in its corner: ${JSON.stringify(w)}`);
-  await page.evaluate(() => document.querySelector('#self-view .self-view-restore').click());
+  await page.mouse.move(w.x + 28, w.y + 28);
+  await page.mouse.down();
+  await page.mouse.move(50, w.y + 28, { steps: 8 });
+  await page.mouse.up();
+  w = await settle(page);
+  assert(w.minimized, 'Dragging the bubble must not restore it');
+  await page.locator('.self-view-restore').click({ position: { x: 7, y: 28 } });
   w = await settle(page);
   assert(!w.minimized && w.w > 56 && inside(w), `5: restored: ${JSON.stringify(w)}`);
   // ONE way to end a call (owner, box round 1): the view has no hang-up;

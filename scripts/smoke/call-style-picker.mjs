@@ -125,6 +125,9 @@ export default async function run({ page, log, mock }) {
   await until(page, () => document.querySelector('#call-mode-menu [data-call-style="realtime"]').getAttribute('aria-checked') === 'true', undefined, '2: Realtime was not picked');
   m = await page.evaluate(menu);
   assert(m.open && m.stored === 'realtime' && m.camera === 'false' && !m.video && m.styleSep, `2: Realtime picked and stored; Camera offered, off: ${JSON.stringify(m)}`);
+  const widths = await page.evaluate(() => [...document.querySelectorAll('#call-mode-menu .call-style-row')]
+    .map(b => b.getBoundingClientRect().width));
+  assert(widths[0] > 0 && widths.every(w => w === widths[0]), 'Save and Call style widths ' + JSON.stringify(widths));
   await click(page, '#call-mode-menu [data-call-camera]');
   await until(page, () => document.getElementById('btn-call').classList.contains('video'), undefined, '2: Camera on did not make a video call button');
   m = await page.evaluate(menu);

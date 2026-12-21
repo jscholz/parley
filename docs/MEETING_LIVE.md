@@ -2,9 +2,12 @@
 
 On the empty chat screen, open the caret beside **Record a meeting**
 to choose Audio or Video. Press the main button to start. The browser remembers the choice on this device. Other start
-paths stay audio-only. Video saves a JPEG per second with the same
+paths start with audio only. Video saves a JPEG per second with the same
 meeting. Drag the preview, switch cameras where available, or turn off
-the camera while audio continues.
+the camera while audio continues. The red recording pill lets you turn
+the camera on or off in either mode. Its transcript dot turns green when
+live transcription is running. Tap the pill or open **…** for the full
+status and controls on a narrow screen.
 
 Both modes follow **Live transcription**. With it enabled, a separate
 `/api/rtc/offer` uses dictation's `mode: "stream"`, `captions_only: true`,
@@ -30,9 +33,9 @@ missing frames and caption failures leave audio recording and sync alone.
 
 When Realtime is configured, **〈agent name〉 joins** appears in the
 same menu. It starts off and remembers the choice on this device
-for starts from the empty chat. **Invite** and **Remove** in the meeting
-panel affect just this meeting. Anyone in the room can address the agent
-by name, for example “redacted, when are we free?” The floating waveform
+for starts from the empty chat. **Invite** and **Remove** in the recording
+pill affect just this meeting. Anyone in the room can address the agent
+by name, for example “redacted, when are we free?” The waveform in the pill
 animates during replies and pulses quietly when Sage holds a reply.
 Tap **Mute** to silence playback immediately and cancel the response.
 While muted the agent still hears the room and captions continue. Tap
@@ -43,8 +46,11 @@ clone. Its input transcription feeds the same preview when Live
 transcription is on. This avoids streaming the room twice. Removing the
 agent or losing the live peer restores the captions peer if enabled and
 available. Switching can briefly interrupt preview text. Saved audio and
-camera uploads continue independently. Camera frames stay with the
-meeting. The bridge never starts a second capture for the voice.
+camera uploads continue independently. While the agent is present, the same
+JPEGs also go to the live voice model and recent images accompany
+hand-overs, even when playback is muted. Turning the camera off clears
+the images pending for hand-overs. The bridge never starts a second
+capture for the voice.
 
 The meeting chat shows spoken replies and collapsed requests to the
 agent. Recent room speech can accompany a request for context. The owner

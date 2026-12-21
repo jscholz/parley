@@ -289,8 +289,11 @@ export function initCapturePill(opts: { openChat?: (chatId: string) => void } = 
   // "Transcript ready — tap to open": the whole pill is the target.
   document.getElementById('capture-pill')?.addEventListener('click', (e) => {
     const pill = e.currentTarget as HTMLElement;
-    if (!pill.classList.contains('ready')) return;
-    if ((e.target as HTMLElement | null)?.closest?.('button')) return;
+    if (e.composedPath().some(node => node instanceof HTMLButtonElement)) return;
+    if (!pill.classList.contains('ready')) {
+      if (pill.querySelector('#meeting-controls:not([hidden])')) openPillSheet();
+      return;
+    }
     const id = getSyncState().ready?.id;
     if (!id) return;
     try { window.dispatchEvent(new CustomEvent('parley:open-transcript', { detail: { captureId: id } })); } catch { /* non-browser */ }

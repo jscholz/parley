@@ -593,7 +593,11 @@ A web meeting sends `mode: "live"`, `meeting: "redacted"` (the configured
 agent label), `chat_id` and `liveCallSave: "off"` in the RTC offer. The
 bridge forces saving off and appends only the voice's final lines to
 chat. Room transcripts feed the preview, the digest and reconnect context.
-The meeting capture owns recording. See [Meeting live](MEETING_LIVE.md).
+The meeting capture owns recording. While the camera is on, the web
+client also sends §9 frames to the invited agent's channel for model
+input and §6 hand-overs. Capture uploads and channel sends have separate
+backlog limits. The captions-only peer gets no images.
+See [Meeting live](MEETING_LIVE.md).
 
 Unlike an ordinary call, the bridge waits for `session.created` with
 `speak_control` before sharing audio. Without it the agent cannot join.

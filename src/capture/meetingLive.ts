@@ -1,5 +1,7 @@
 // Observe the recorder. Nothing in the recording path awaits these extras.
 import { getCaptureState, type CaptureUiState } from './recorder.ts';
+import { toast } from '../toast.ts';
+import { icon } from '../ui/icons.ts';
 import { apiUrl } from '../apiBase.ts';
 import * as settings from '../settings.ts';
 import { viewedId } from '../switchController.ts';
@@ -19,7 +21,9 @@ export function initMeetingLive(start: () => void): void {
     document.getElementById('empty-chat-record')?.addEventListener('click', start);
     return;
   }
-  const label = panel.querySelector<HTMLElement>('.meeting-status')!;
+  const controls = document.getElementById('meeting-controls')!;
+  const cameraButton = document.querySelector<HTMLButtonElement>('#meeting-camera')!;
+  const label = controls.querySelector<HTMLElement>('.meeting-status')!;
   const lines = panel.querySelector<HTMLElement>('.meeting-lines')!;
   const interim = lines.querySelector<HTMLElement>('.meeting-interim')!;
   const choices = document.querySelectorAll<HTMLButtonElement>('[data-meeting-mode]');
@@ -76,15 +80,24 @@ export function initMeetingLive(start: () => void): void {
   const voice = document.querySelector<HTMLButtonElement>('#meeting-voice')!;
   const available = () => availableStyles(caps.get()).includes('realtime');
   let joined = false;
+  let channel: RTCDataChannel | undefined;
+  let useCamera = false;
+  let videoSession: AbortController | undefined;
   let peer: AbortController | undefined;
   const refresh = () => {
     join.hidden = !available();
     join.querySelector('span')!.textContent = getAgentLabel() + ' joins';
-    invite.hidden = !joined && !available();
-    invite.textContent = (joined ? 'Remove ' : 'Invite ') + getAgentLabel();
+    invite.hidden = !chat || (!joined && !available());
+    invite.setAttribute('aria-pressed', String(joined));
+    invite.title = (joined ? 'Remove ' : 'Invite ') + getAgentLabel();
     voice.hidden = !joined || !session || !chat;
-    voice.querySelector('span')!.textContent =
-      (voice.getAttribute('aria-pressed') === 'true' ? 'Unmute ' : 'Mute ') + getAgentLabel();
+    voice.title = (voice.getAttribute('aria-pressed') === 'true' ? 'Unmute ' : 'Mute ') + getAgentLabel();
+    cameraButton.title = useCamera ? 'Turn camera off' : 'Turn camera on';
+    if (cameraButton.getAttribute('aria-pressed') !== String(useCamera)) {
+      cameraButton.setAttribute('aria-pressed', String(useCamera));
+      cameraButton.innerHTML = icon(useCamera ? 'cameraOff' : 'videoCall');
+    }
+    for (const button of [invite, voice, cameraButton]) button.setAttribute('aria-label', button.title);
   };
   try { inviteAgent = localStorage.getItem('parley.meetingJoin') === '1'; } catch { /* session only */ }
   join.setAttribute('aria-checked', String(inviteAgent));
@@ -105,28 +118,37 @@ export function initMeetingLive(start: () => void): void {
     const captions = liveTranscription(settings.get());
     const status = (message: string) => {
       const text = captions ? message : 'Live transcription off';
-      if (!signal.aborted && label.textContent !== text) label.textContent = text;
+      if (signal.aborted || label.textContent === text) return;
+      label.textContent = label.title = text;
+      label.dataset.live = String(text === 'Live transcript');
     };
     status('Connecting live transcript…');
     if (joined && chat) {
       streamCaptions(signal, status, captions ? append : () => {}, {
-        chat, name: getAgentLabel(), button: voice,
+        chat, name: getAgentLabel(), button: voice, refresh,
+        onChannel: current => { channel = current; },
         unavailable: () => {
           switchPeer(false);
-          agentStatus.textContent = getAgentLabel() + ' unavailable';
+          toast(getAgentLabel() + ' unavailable', 'err');
         },
       });
     } else if (captions) streamCaptions(signal, status, append);
   }
-  const agentStatus = document.createElement('div');
-  agentStatus.className = 'meeting-status-agent';
-  invite.after(agentStatus);
-  invite.onclick = () => {
-    agentStatus.textContent = '';
-    switchPeer(!joined);
-  };
+  invite.onclick = () => switchPeer(!joined);
   window.addEventListener(caps.CHANGED_EVENT, refresh);
-  let useCamera = false;
+  function setCamera(on: boolean): void {
+    if (!session) return;
+    videoSession?.abort();
+    useCamera = on;
+    refresh();
+    if (!on) return;
+    videoSession = new AbortController();
+    startVideo(getCaptureState(), videoSession.signal, () => channel, () => {
+      useCamera = false;
+      refresh();
+    });
+  }
+  cameraButton.onclick = () => setCamera(!useCamera);
   document.getElementById('empty-chat-record')?.addEventListener('click', () => {
     showMenu(false);
     useCamera = video;
@@ -156,10 +178,11 @@ export function initMeetingLive(start: () => void): void {
   window.addEventListener('parley:capture-state', event => {
     const state = (event as CustomEvent<CaptureUiState>).detail;
     if (!state.active || state.engine !== 'web' || state.phase !== 'recording') {
+      controls.hidden = true;
+      videoSession?.abort();
       peer?.abort();
       session?.abort();
       voice.hidden = true;
-      agentStatus.textContent = '';
       session = undefined;
       panel.hidden = true;
       interim.textContent = '';
@@ -180,35 +203,23 @@ export function initMeetingLive(start: () => void): void {
     session = new AbortController();
     const signal = session.signal;
     visibility();
-    const cameraStatus = panel.querySelector<HTMLElement>('.meeting-camera-status')!;
-    cameraStatus.textContent = '';
     queueMicrotask(() => {
       if (signal.aborted) return;
+      controls.hidden = false;
       switchPeer(joined);
-      if (useCamera) startVideo(state, signal, () => {
-        useCamera = false;
-        cameraStatus.textContent = 'Camera unavailable';
-      }, () => { useCamera = false; });
+      if (useCamera) setCamera(true);
     });
   });
 }
 
-function startVideo(state: CaptureUiState, signal: AbortSignal, unavailable: () => void, disable: () => void): void {
+function startVideo(state: CaptureUiState, signal: AbortSignal,
+  meetingChannel: () => RTCDataChannel | undefined, disable: () => void): void {
   const url = apiUrl('/api/parley/captures/' + encodeURIComponent(state.captureId!) + '/frames');
   const actions = {
     switchCamera: () => { void camera.switchCamera().catch(cameraOff); },
-    cameraOff,
   };
-  const offBtn = document.querySelector<HTMLButtonElement>('#meeting-live .meeting-camera-off');
   function cameraOff(): void {
-    if (offBtn) offBtn.hidden = true;
-    if (signal.aborted) return;
-    disable();
-    camera.stop();
-  }
-  if (offBtn) {
-    offBtn.onclick = () => cameraOff();
-    signal.addEventListener('abort', () => { offBtn.hidden = true; }, { once: true });
+    if (!signal.aborted) camera.stop();
   }
   const timer = setInterval(() => selfView.setSending(camera.isSending(camera.lastFrameSentAt(), Date.now())), 1000);
   signal.addEventListener('abort', () => {
@@ -216,7 +227,8 @@ function startVideo(state: CaptureUiState, signal: AbortSignal, unavailable: () 
     camera.stop();
   }, { once: true });
   void camera.start({
-    onError: unavailable,
+    meetingChannel,
+    onError: () => toast('Camera unavailable', 'err'),
     onState: on => {
       if (!on) {
         clearInterval(timer);
@@ -224,8 +236,7 @@ function startVideo(state: CaptureUiState, signal: AbortSignal, unavailable: () 
       }
     },
     onPreview: stream => {
-      if (!stream) { if (offBtn) offBtn.hidden = true; return selfView.hide(); }
-      if (offBtn) offBtn.hidden = false;
+      if (!stream) return selfView.hide();
       const mirrored = camera.mirroredFor(camera.currentFacing());
       selfView.show(stream, actions, { mirrored, canSwitch: false, meeting: true });
       selfView.setSending(false);

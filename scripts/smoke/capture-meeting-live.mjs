@@ -30,7 +30,12 @@ export default async function run({ page, mock }) {
     window.RTCPeerConnection = class {
       addTransceiver(track) { window.captionTrack = track; }
       createDataChannel() { return window.captionChannel = {
-        readyState: 'open', send(data) { window.meetingControl = JSON.parse(data); },
+        readyState: 'open', bufferedAmount: 0, pieces: [],
+        send(data) {
+          const msg = JSON.parse(data);
+          if (msg.type === 'live-frame') this.pieces.push(msg);
+          else window.meetingControl = msg;
+        },
       }; }
       async createOffer() { return { type: 'offer', sdp: 'mock' }; }
       async setLocalDescription(desc) { this.localDescription = desc; }
@@ -60,10 +65,41 @@ export default async function run({ page, mock }) {
   assert.equal(await page.evaluate(() => localStorage.getItem('parley.meetingJoin')), '1');
   await page.click('#empty-chat-record');
   await page.waitForSelector('#self-view:visible');
-  await page.waitForSelector('#meeting-live .meeting-status:text-is("Live transcript")');
+  await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   assert.equal(offer.mode, 'live');
   assert.ok(offer.meeting && offer.chat_id);
   assert.equal(offer.liveCallSave, 'off');
+  const waitFrame = () => page.waitForFunction(() =>
+    window.captionChannel.pieces.some(m => m.part + 1 === m.parts));
+  await waitFrame();
+  const pieces = await page.evaluate(() => window.captionChannel.pieces);
+  const jpeg = Buffer.from(pieces.filter(m => m.id === pieces[0].id).map(m => m.data).join(''), 'base64');
+  assert.equal(jpeg.subarray(0, 2).toString('hex'), 'ffd8');
+  await page.evaluate(() => { window.captionChannel.bufferedAmount = 256 * 1024 + 1; });
+  await page.waitForResponse(r => r.url().includes('/frames?t_ms=') && r.ok());
+  assert.equal(await page.evaluate(() => window.captionChannel.pieces.length), pieces.length);
+  await page.click('#meeting-camera');
+  assert.equal(await page.evaluate(() => window.meetingControl.type), 'live-camera-off');
+  const desktop = page.viewportSize();
+  await page.locator('#capture-pill').evaluate(pill => { pill.style.width = '366px'; });
+  assert.ok(await page.evaluate(() => {
+    const pill = document.querySelector('#capture-pill');
+    return pill.scrollWidth <= pill.clientWidth && !document.querySelector('#meeting-camera').offsetWidth;
+  }));
+  await page.click('#capture-pill-timer');
+  await page.waitForSelector('.capture-sheet-row:text-matches("^Mute ")');
+  await page.click('.capture-sheet-row:text-is("Turn camera on")');
+  await page.waitForSelector('#self-view:visible');
+  await page.locator('#capture-pill').evaluate(pill => { pill.style.width = ''; });
+  const view = await page.locator('#self-view').boundingBox();
+  await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(10, desktop.height - 10, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForFunction(() => {
+    const tile = document.querySelector('#self-view').getBoundingClientRect();
+    return Math.round(tile.left) === 12 && tile.bottom < document.querySelector('#capture-pill').getBoundingClientRect().top;
+  });
   const event = ev => page.evaluate(ev => window.captionChannel.onmessage({ data: JSON.stringify(ev) }), ev);
   await event({ type: 'live-transcript', role: 'user', text: 'Hello', is_final: true });
   await event({ type: 'live-reply-held' });
@@ -82,16 +118,17 @@ export default async function run({ page, mock }) {
   push('turn_end', { ...turn, outcome: 'success', active_turns: 0 });
   await page.waitForSelector('#transcript .agent .private-note:text("Clinic")');
   await page.click('#meeting-invite');
-  await page.waitForSelector('#meeting-live .meeting-status:text-is("Live transcript")');
+  await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   assert.equal(offer.mode, 'stream');
   assert.equal(offer.captions_only, true);
   assert.ok(!offer.chat_id);
   // Invite mid-meeting. A failed duplex peer should fall back to captions.
   await page.click('#meeting-invite');
-  await page.waitForSelector('#meeting-live .meeting-status:text-is("Live transcript")');
+  await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   assert.equal(offer.mode, 'live');
+  await waitFrame();
   await event({ type: 'live-state', state: 'ended', detail: 'Meeting speak control unavailable' });
-  await page.waitForSelector('#meeting-live .meeting-status:text-is("Live transcript")');
+  await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   assert.equal(offer.mode, 'stream');
   assert.equal(await page.isVisible('#meeting-voice'), false);
   const say = (text, is_final) => page.evaluate(ev => {
@@ -103,8 +140,9 @@ export default async function run({ page, mock }) {
   assert.equal(await page.textContent('.meeting-interim'), '');
   assert.equal(await page.textContent('.meeting-lines'), 'HelloAfter correction');
   await page.evaluate(() => window.captionChannel.onclose());
-  await page.waitForSelector('#meeting-live :text-is("Live transcript unavailable")');
+  await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript unavailable")');
   await page.waitForResponse(r => r.url().includes('/frames?t_ms=') && r.ok(), { timeout: 8000 });
+  assert.equal(await page.evaluate(() => window.captionChannel.pieces.length), 0);
   const id = await page.evaluate(async () => {
     const recorder = await import('/build/capture/recorder.mjs');
     const mic = await import('/build/audio/shared/capture.mjs');
@@ -119,9 +157,9 @@ export default async function run({ page, mock }) {
     assert.equal(magic, 'ffd8');
   }
   // The meeting's one camera control: off hides the self-view, the recording goes on.
-  await page.waitForSelector('#meeting-live .meeting-camera-off:visible');
+  await page.waitForSelector('#capture-pill #meeting-camera:visible');
   assert.equal(await page.locator('#self-view .self-view-off').count(), 0);
-  await page.click('#meeting-live .meeting-camera-off');
+  await page.click('#capture-pill #meeting-camera');
   await page.waitForSelector('#self-view', { state: 'hidden' });
   assert.equal(await page.evaluate(async () => (await import('/build/capture/recorder.mjs')).getEngineHealth().recorder_state), 'recording');
   await page.click('#capture-pill-stop');

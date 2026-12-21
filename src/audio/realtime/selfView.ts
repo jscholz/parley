@@ -67,10 +67,7 @@ function area(): geo.Area {
   }
   const keyboardTop = vv ? vv.offsetTop + vv.height : vh;
   // On a desktop the side rails / drawers are not free: keep to the main column.
-  const main = document.querySelector('body > .main') as HTMLElement | null;
-  const mr = main && main.offsetParent !== null ? main.getBoundingClientRect() : null;
-  const sides = mr && mr.width > 200 ? { left: mr.left, right: mr.right } : {};
-  return geo.freeArea({ w: vw, h: vh }, top, Math.min(cTop, keyboardTop), geo.EDGE_MARGIN, sides);
+  return geo.freeArea({ w: vw, h: vh }, top, Math.min(cTop, keyboardTop));
 }
 
 function safeTop(): number {
@@ -122,7 +119,10 @@ function build(): HTMLElement {
   pip.setAttribute('aria-label', 'Camera on: show your camera');
   pip.title = 'Show your camera';
   pip.innerHTML = `${icon('videoCall', { size: 22 })}<span class="self-view-seen-dot" aria-hidden="true"></span>`;
-  pip.addEventListener('click', (e) => { e.stopPropagation(); if (!dragMoved) setMinimized(false); });
+  // Pointer capture retargets clicks to the tile. Keyboard clicks bubble here too.
+  el.addEventListener('click', e => {
+    if (minimized && (!dragMoved || e.detail === 0)) setMinimized(false);
+  });
   el.append(v, seen, controls, pip);
   wireDrag(el);
   document.body.appendChild(el);
@@ -139,6 +139,7 @@ let dragMoved = false;
 
 function wireDrag(el: HTMLElement): void {
   el.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); // Dragging the tile must not swipe a drawer open.
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const t = e.target as HTMLElement;
     if (t.closest('.self-view-btn')) return;           // a control, not a drag
@@ -169,7 +170,7 @@ function wireDrag(el: HTMLElement): void {
       el.dataset.corner = corner;
       place(s.at, true);
       // The click that follows a drag must not restore / toggle.
-      setTimeout(() => { dragMoved = false; }, 0);
+
     } else if (!minimized) {
       toggleControls();
     }
@@ -275,7 +276,7 @@ export function setSending(sending: boolean): void {
   const text = sending ? (meeting ? 'Meeting · 1/s' : SEEN_LABEL) : 'Not sending';
   if (t.textContent !== text) t.textContent = text;
   const s = root.querySelector('.self-view-seen') as HTMLElement;
-  s.title = meeting ? 'One camera snapshot per second is saved with this meeting.' : SEEN_TITLE;
+  s.title = meeting ? 'One snapshot per second goes to the meeting and, when present, the invited agent.' : SEEN_TITLE;
   s.setAttribute('aria-label', sending ? s.title : 'The camera is on, but no snapshot is going out right now.');
 }
 

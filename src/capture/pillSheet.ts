@@ -1,8 +1,7 @@
 // Pill overflow sheet — the recording's non-primary verbs (B1
 // destructive-action pass). The 2026-08-18 incident put a 15px discard
 // ✕ 10px from an near-identical stop ■ and a real meeting died to a
-// mis-tap; the fix is structural: the live pill carries only
-// mark / pause / stop, and anything destructive lives HERE, one
+// mis-tap; the fix is structural: anything destructive lives HERE, one
 // deliberate hop away, still behind confirmDialog, with a post-discard
 // Undo backed by the server's Recently-Deleted tombstone. This is the
 // "pill sheet" recorder.ts's rename/diarize comments point at — those
@@ -18,7 +17,7 @@ import { toast, toastAction } from '../toast.ts';
  *  Bottom sheet on mobile, centered card on desktop — CSS owns the
  *  shape (.capture-sheet). */
 export function openPillSheet(): void {
-  document.querySelector('.capture-sheet-overlay')?.remove();   // one at a time
+  if (document.querySelector('.capture-sheet-overlay')) return;
   const st = getCaptureState();
   // The pill (and its ··· trigger) only exists while a capture is live
   // or starting; a stale click after stop has nothing to act on.
@@ -36,6 +35,33 @@ export function openPillSheet(): void {
   title.className = 'capture-sheet-title';
   title.textContent = st.title || 'Recording';
   sheet.appendChild(title);
+
+  // Mirror the pill even when its buttons are collapsed on a phone.
+  const controls = document.getElementById('meeting-controls');
+  const options = document.createElement('div');
+  const status = document.createElement('div');
+  status.className = 'capture-sheet-sub';
+  options.append(status);
+  sheet.append(options);
+  const rows = Array.from(controls?.querySelectorAll('button') ?? [], button => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'capture-sheet-row';
+    row.onclick = () => { dismiss(); button.click(); };
+    options.append(row);
+    return { button, row };
+  });
+  function syncControls(): void {
+    options.hidden = !controls || controls.hidden;
+    status.textContent = controls?.querySelector('.meeting-status')?.textContent ?? '';
+    for (const { button, row } of rows) {
+      row.hidden = button.hidden;
+      row.textContent = button.title;
+    }
+  }
+  const observer = new MutationObserver(syncControls);
+  syncControls();
+  if (controls) observer.observe(controls, { subtree: true, attributes: true, attributeFilter: ['hidden', 'title'] });
 
   const discard = document.createElement('button');
   discard.type = 'button';
@@ -58,6 +84,7 @@ export function openPillSheet(): void {
 
   const dismiss = () => {
     document.removeEventListener('keydown', onKey, true);
+    observer.disconnect();
     overlay.remove();
   };
   const onKey = (ev: KeyboardEvent) => {
