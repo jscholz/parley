@@ -73,7 +73,7 @@ export type ParleyEnvelope =
   // Other connected PWA tabs render the user bubble immediately; the
   // originating tab dedups against its optimistic bubble via
   // `message_id`.
-  | { type: 'user_message'; chat_id: string; message_id: string; text: string; attachments?: EnvelopeAttachment[] }
+  | { type: 'user_message'; chat_id: string; origin?: string; message_id: string; text: string; attachments?: EnvelopeAttachment[] }
   | { type: 'error'; chat_id: string; message: string; user_message_id?: string }
   // ── Out-of-turn, upstream-owned (ride `/v1/events`) ────────────────
   // Unified elicitation (2026-07-13): the agent is blocked on a user

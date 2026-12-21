@@ -52,7 +52,7 @@ import type {
   PendingSend,
   UserBubbleSpec,
 } from './types.ts';
-import { LIVE_ASK_ORIGIN, liveAskView, liveReplyView, spokenTextKey } from './liveCall.ts';
+import { hasSpokenText, LIVE_ASK_ORIGIN, liveAskView, liveReplyView, spokenTextKey } from './liveCall.ts';
 import { formatTurnStatus } from '../util/progressHeartbeat.ts';
 
 export function project(state: ChatState): BubbleSpec[] {
@@ -170,7 +170,7 @@ export function project(state: ChatState): BubbleSpec[] {
     }
     if (isLiveLineItem(item)) {
       const key = String(item.parley_id || item.id);
-      if (liveLineKeys.has(key)) continue;
+      if (!hasSpokenText(item.role, item.content) || liveLineKeys.has(key)) continue;
       liveLineKeys.add(key);
       pushDurableSpec({
         kind: 'liveLine', key, timestamp: ts,
@@ -400,7 +400,7 @@ export function project(state: ChatState): BubbleSpec[] {
             text: env.text || pend?.text || '',
             timestamp: ts,
             delivery: 'delivered',      // the agent echoed it: it has the message
-            ...(typeof (env as any).origin === 'string' && (env as any).origin ? { origin: (env as any).origin } : {}),
+            ...(env.origin ? { origin: env.origin } : {}),
             source: pend?.source,
             // Our own send: the optimistic pending copy (data: thumbnails).
             // Another device's send: the broadcast's durable metadata
@@ -521,7 +521,7 @@ export function project(state: ChatState): BubbleSpec[] {
         // card and any agent turn it followed. Durable copies win.
         for (const r of env.rows || []) {
           const key = String(r.parley_id || '');
-          if (!key || liveLineKeys.has(key)) continue;
+          if (!key || !hasSpokenText(r.role, r.content) || liveLineKeys.has(key)) continue;
           liveLineKeys.add(key);
           specs.push({
             kind: 'liveLine', key, timestamp: inflightTs++,
@@ -805,6 +805,7 @@ export function project(state: ChatState): BubbleSpec[] {
         if (s.kind !== 'user' && s.kind !== 'assistant' && s.kind !== 'activityRow') continue;
         if (
           s.kind === 'user'
+          && s.origin !== LIVE_ASK_ORIGIN
           && !finalizedTurnUserKeys.has(s.key)
           && (liveSendKeys.has(s.key) || inflightUserKeys.has(s.key))
         ) {

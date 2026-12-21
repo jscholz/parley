@@ -190,7 +190,7 @@ function createForSpec(spec: BubbleSpec, batch: boolean): HTMLElement | null {
     case 'assistant':  return createAssistant(spec, batch);
     case 'notification': return createNotification(spec, batch);
     case 'artifact':   return createArtifactCard(spec);
-    case 'liveLine':   return createLiveLine(spec, batch);
+    case 'liveLine':   return createLiveLine(spec);
     case 'activityRow': return createActivityRow(spec);
     case 'gap':        return createGap(spec);
     case 'systemLine': return createSystemLine(spec);
@@ -293,10 +293,10 @@ function applyArtifactCard(row: HTMLElement, spec: ArtifactCardSpec): void {
 // ── Live call lines (docs/LIVE_VOICE.md §Recording) ─────────────────────
 const LIVE_LINE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>';
 
-function createLiveLine(spec: LiveLineSpec, batch: boolean): HTMLElement | null {
+function createLiveLine(spec: LiveLineSpec): HTMLElement | null {
   const user = spec.role === 'user';
   const row = chat.addLine(user ? 'You' : getAgentSpeaker(), spec.text, user ? 's0' : 'agent', {
-    markdown: false, timestamp: spec.timestamp, batch,
+    markdown: false, timestamp: spec.timestamp, detached: true,
   });
   if (!row) return null;
   row.dataset.text = spec.text;
