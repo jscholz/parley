@@ -384,7 +384,7 @@ enum TranscriptItem: Identifiable, Hashable {
             }
             if row.spoken {
                 let words = row.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !words.isEmpty, !(row.role == "user" && words == "You" && row.liveMetadata?.validated != true) else { continue }
+                guard !words.isEmpty else { continue }
                 flush()
                 out.append(.spoken(Message(id: row.displayID, key: row.parleyID, text: row.content, date: row.date, interrupted: row.interrupted == true, liveMetadata: row.liveMetadata), role: row.role))
                 continue

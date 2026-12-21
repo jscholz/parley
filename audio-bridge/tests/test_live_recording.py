@@ -348,6 +348,15 @@ def test_digest_is_short_plain_and_last_lines_first_to_go():
     assert "a" * 900 not in out and "b" * 900 in out and len(out) < live_voice.DIGEST_MAX_CHARS + 120
 
 
+def test_handover_frames_the_configured_agent_even_before_transcript_arrives():
+    request = "Check Atlas's calendar"
+    prompt = live_voice.with_digest(request, [], agent_label="Atlas")
+    assert "“Atlas” refers to you, the agent" in prompt
+    assert "The speaker is the owner" in prompt
+    assert "Check Atlas’s calendar” means check the owner’s calendar" in prompt
+    assert prompt.endswith("[Request from the live call]\n" + request)
+
+
 def test_spoken_result_is_plain_and_capped():
     md = "## Tomorrow\n\n- **Standup** at 9 ([invite](https://x.example/1))\n- Review at `2pm`\n\n| a | b |\n|---|---|\n"
     assert live_voice.plain_text(md) == "Tomorrow. Standup at 9 (invite). Review at 2pm. a b"
@@ -368,6 +377,7 @@ async def test_ask_agent_carries_the_digest_and_the_lines_are_recorded():
         await asyncio.wait_for(proxy.posted.wait(), 3)
         text = proxy.posts[0]["text"]
         assert text.startswith("[Live call, the last things said")
+        assert "“redacted” (also “redacted” or “redacted Bot”) refers to you, the agent" in text
         assert "User: Can you check my calendar for tomorrow?\nVoice: Sure, one moment." in text
         assert text.endswith("[Request from the live call]\nWhat is on the calendar tomorrow?")
         await proxy.agent_replies("You have **one** meeting: [standup](https://cal/1) at 9.")

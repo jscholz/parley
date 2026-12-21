@@ -195,6 +195,11 @@ final class DuplexEnvelopeTests: XCTestCase {
         XCTAssertNil(state.captureID)
     }
 
+    func testSpokenYouSurvivesLiveTranscript() {
+        receive(#"{"type":"live-transcript","item_id":"u","role":"user","text":"You","is_final":true}"#)
+        XCTAssertEqual(state.lines.first?.visible, "You")
+    }
+
     func testPartialReplacesAndLateFinalDoesNotClearNewerLine() {
         receive(#"{"type":"live-transcript","item_id":"u","role":"user","text":"Hi","is_final":false}"#)
         receive(#"{"type":"live-transcript","item_id":"u","role":"user","text":"Hi again","is_final":false}"#)
@@ -566,6 +571,12 @@ final class CallHistoryTests: XCTestCase {
         var row = MessageRow(id: id, role: role, content: text)
         row.origin = origin
         return row
+    }
+
+    func testSpokenYouSurvivesHistory() {
+        let items = TranscriptItem.fold([callRow(1, "user", "You")])
+        guard case .spoken(let message, "user") = items.first else { return XCTFail() }
+        XCTAssertEqual(message.text, "You")
     }
 
     func testScopedVerdictOnLateLine() {

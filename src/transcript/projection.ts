@@ -170,7 +170,7 @@ export function project(state: ChatState): BubbleSpec[] {
     }
     if (isLiveLineItem(item)) {
       const key = String(item.parley_id || item.id);
-      if ((!item.live_ask?.validated && !hasSpokenText(item.role, item.content)) || liveLineKeys.has(key)) continue;
+      if ((!item.live_ask?.validated && !hasSpokenText(item.content)) || liveLineKeys.has(key)) continue;
       liveLineKeys.add(key);
       pushDurableSpec({
         kind: 'liveLine', key, timestamp: ts, live_ask: item.live_ask,
@@ -524,7 +524,7 @@ export function project(state: ChatState): BubbleSpec[] {
         // card and any agent turn it followed. Durable copies win.
         for (const r of env.rows || []) {
           const key = String(r.parley_id || '');
-          if (!key || (!r.live_ask?.validated && !hasSpokenText(r.role, r.content)) || liveLineKeys.has(key)) continue;
+          if (!key || (!r.live_ask?.validated && !hasSpokenText(r.content)) || liveLineKeys.has(key)) continue;
           liveLineKeys.add(key);
           specs.push({
             kind: 'liveLine', key, timestamp: inflightTs++, live_ask: r.live_ask,
@@ -861,7 +861,7 @@ export function project(state: ChatState): BubbleSpec[] {
   if (!state.pagination.hasMoreNewer) for (const line of state.speech ?? []) {
     const i = specs.findIndex(s => s.key === line.storedKey);
     if (i < 0 && line.storedKey) continue;
-    if (!line.live_ask?.validated && !hasSpokenText(line.role, line.visible)) {
+    if (!line.live_ask?.validated && !hasSpokenText(line.visible)) {
       if (i >= 0) specs.splice(i, 1);
       continue;
     }
