@@ -444,6 +444,13 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
     }
     if origin:
         _um_env["origin"] = origin
+    if origin == "live_ask":
+        try:
+            meta = json.loads(body_metadata.get("live_ask", "{}"))
+            if isinstance(meta, dict) and meta.get("version") == 1:
+                _um_env["live_ask"] = dict(meta, user_message_id=user_message_id)
+        except (TypeError, ValueError):
+            pass
     try:
         from .parley_user_uploads import attachment_meta as _attachment_meta
         _meta = _attachment_meta(attachments, user_message_id)

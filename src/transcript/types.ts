@@ -43,6 +43,7 @@ export interface UnreadDividerSpec {
 }
 
 export interface ChatState {
+  liveCompletions?: Map<string, import('./liveCall.ts').LiveMeta>;
   speech?: import('./liveCall.ts').CallSpeech[];
   /** Durable rows from state.db. Time-ordered (oldest → newest). The
    *  shape comes straight from the plugin's items handler; consumers
@@ -161,6 +162,7 @@ export interface PendingSend {
  * ad-hoc shape — see `proxy/parley/upstream.ts` ConversationItem.
  */
 export interface ConversationItem {
+  live_ask?: import('./liveCall.ts').LiveMeta;
   item_id?: string;
   interrupted?: boolean;
   id: number | string;
@@ -309,6 +311,7 @@ export interface GapBubbleSpec {
 }
 
 export interface UserBubbleSpec {
+  live_ask?: import('./liveCall.ts').LiveMeta;
   kind: 'user';
   /** Who really sent this user-role turn when it was not the user:
    *  "parley" = an instruction Parley itself sent the agent (the meeting
@@ -348,6 +351,7 @@ export interface UserBubbleSpec {
 }
 
 export interface AssistantBubbleSpec {
+  live_ask?: import('./liveCall.ts').LiveMeta;
   kind: 'assistant';
   /** Stable reconcile key. message_id (preferred), or
    *  pending:turn:${turnTs} for a turn we KNOW is in flight but
@@ -407,6 +411,7 @@ export interface ArtifactCardSpec {
  *  model's — kept in the chat as a Parley row (origin `live`). Rendered like a
  * message without participating in turn tracking. */
 export interface LiveLineSpec {
+  live_ask?: import('./liveCall.ts').LiveMeta;
   provisional?: boolean;
   interrupted?: boolean;
   kind: 'liveLine';

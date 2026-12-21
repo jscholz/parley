@@ -76,6 +76,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
     /// hermes' own label for a timeline event it wrote (origin "hermes").
     var displayText: String? = nil
     var itemID: String?
+    var liveMetadata: LiveMetadata?
     var interrupted: Bool?
 
     /// A document the agent showed, or a meeting recording: what the card in the chat opens.
@@ -142,6 +143,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, role, content, timestamp, toolName, attachments, truncated, artifact, kind, origin
         case displayText = "display_text"
+        case liveMetadata = "live_ask"
         case itemID = "item_id", interrupted
         case parleyID = "parley_id", toolCallID = "tool_call_id", toolCalls = "tool_calls"
     }
@@ -168,6 +170,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
         kind = try? c.decode(String.self, forKey: .kind)
         origin = try? c.decode(String.self, forKey: .origin)
         itemID = try? c.decode(String.self, forKey: .itemID)
+        liveMetadata = try? c.decode(LiveMetadata.self, forKey: .liveMetadata)
         interrupted = try? c.decode(Bool.self, forKey: .interrupted)
         displayText = try? c.decode(String.self, forKey: .displayText)
         // From the server: [{id, function: {name, arguments}}]. From our own cache: [{id, name, arguments}].
@@ -201,6 +204,7 @@ struct Message: Hashable {
     var delivery: Delivery?
     var verdict: LiveVerdict?
     var interrupted = false
+    var liveMetadata: LiveMetadata?
 
     enum Delivery: Hashable {
         /// Leaving this device.
@@ -327,7 +331,7 @@ enum TranscriptItem: Identifiable, Hashable {
         for index in items.indices.reversed() {
             switch items[index] {
             case .spoken, .note, .working: continue
-            case .liveAsk(let id, var ask) where ask.reply == nil:
+            case .liveAsk(let id, var ask) where ask.reply == nil || ask.metadata != nil:
                 // The live list starts at step one. History may already own its prefix.
                 ask.tools.append(contentsOf: steps.dropFirst(streaming ? ask.tools.count : 0))
                 items[index] = .liveAsk(id: id, ask: ask)
@@ -345,7 +349,7 @@ enum TranscriptItem: Identifiable, Hashable {
             switch items[index] {
             case .spoken, .tools, .note, .working: continue
             case .liveAsk(let id, var ask):
-                guard ask.reply == nil else { return false }
+                guard ask.metadata == nil, ask.reply == nil else { return false }
                 guard ask.voicedAnswer != nil else {
                     ask.readDelegation(text)
                     items[index] = .liveAsk(id: id, ask: ask)
@@ -375,14 +379,14 @@ enum TranscriptItem: Identifiable, Hashable {
         for row in rows {
             if row.role == "user", row.origin == "live_ask" {
                 flush()
-                out.append(.liveAsk(id: row.id, ask: LiveAsk(row.content, attachments: row.attachments.count)))
+                out.append(.liveAsk(id: row.id, ask: LiveAsk(row.content, attachments: row.attachments.count, metadata: row.liveMetadata)))
                 continue
             }
             if row.spoken {
                 let words = row.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !words.isEmpty, !(row.role == "user" && words == "You") else { continue }
+                guard !words.isEmpty, !(row.role == "user" && words == "You" && row.liveMetadata?.validated != true) else { continue }
                 flush()
-                out.append(.spoken(Message(id: row.displayID, key: row.parleyID, text: row.content, date: row.date, interrupted: row.interrupted == true), role: row.role))
+                out.append(.spoken(Message(id: row.displayID, key: row.parleyID, text: row.content, date: row.date, interrupted: row.interrupted == true, liveMetadata: row.liveMetadata), role: row.role))
                 continue
             }
             for call in row.toolCalls { arguments[call.id] = call.arguments }
@@ -407,7 +411,17 @@ enum TranscriptItem: Identifiable, Hashable {
                 let text = row.content.trimmingCharacters(in: .whitespacesAndNewlines)
                 if text.isEmpty { continue }
                 flush()
-                if row.kind == "approval" {
+                if let meta = row.liveMetadata {
+                    if let index = out.firstIndex(where: { item in
+                        if case .liveAsk(_, let ask) = item { return meta.sameTurn(ask.metadata) }
+                        return false
+                    }), case .liveAsk(let id, var ask) = out[index] {
+                        if ask.reply == nil { ask.readDelegation(text) }
+                        out[index] = .liveAsk(id: id, ask: ask)
+                    }
+                    if meta.kind == "check" { continue }
+                    out.append(.assistant(Message(id: row.id, key: row.parleyID, text: text, date: row.date)))
+                } else if row.kind == "approval" {
                     out.append(.approval(id: row.id, key: row.parleyID, text: text, date: row.date))
                 } else if let cron = Message.splitCron(text) {
                     out.append(.assistant(Message(id: row.id, key: row.parleyID, text: cron.body, date: row.date, cronJob: cron.job)))

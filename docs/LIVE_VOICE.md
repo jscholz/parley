@@ -32,6 +32,7 @@ Environment of the audio bridge, read once at boot:
 | Variable | Required | Meaning |
 |---|---|---|
 | `PARLEY_LIVE_URL` | yes | WebSocket URL of the server. `wss://api.openai.com/v1/realtime` for OpenAI, `ws://127.0.0.1:8000/v1/realtime` for a local one. `http(s)://` is read as `ws(s)://`. Unset = live voice off. |
+| `PARLEY_LIVE_ASSISTS` | no | `server` (default) or `client` (requires Sage 2.1, Deepgram and the Hermes relay). See §11. |
 | `PARLEY_LIVE_API_KEY` | no | Sent as `Authorization: Bearer <key>`. |
 | `PARLEY_LIVE_MODEL` | no | Sent as the `model` query parameter (OpenAI: `gpt-realtime-2.1`). |
 | `PARLEY_LIVE_VOICE` | no | Output voice (OpenAI: `marin`, `cedar`, …). |
@@ -119,12 +120,13 @@ Authorization: Bearer <PARLEY_LIVE_API_KEY>      (only if a key is set)
   server is busy rather than unreachable.
 - The server must answer WebSocket ping frames (the bridge pings about
   every 20 s and drops a connection that stops answering).
-- The server should send `session.created` as its first event. The
-  bridge does not wait for it.
+- The bridge waits up to two seconds for `session.created` before
+  configuring an ordinary server. Meetings and client assists require
+  an explicit capability advertisement before the mic can open.
 
 ## 2. Session configuration
 
-Immediately after the socket opens the bridge sends one `session.update`:
+The bridge configures the socket with one initial `session.update`.
 
 ```json
 {
@@ -331,7 +333,10 @@ connection stays open, audio keeps flowing, the user can keep talking
 and the model can keep answering. A server must not close a session
 because a function result is outstanding.
 
-**The result.** Two messages, in this order:
+**The result.** The bridge sends the function output below. Ordinary
+Realtime servers also receive the second event to request a reply.
+Sage 2.1 consumes the output directly. A grant could authorize unrelated
+speech, so the bridge omits that second event on Sage 2.1.
 
 ```json
 { "type": "conversation.item.create",
@@ -396,16 +401,19 @@ count, tool steps and agent reply. *Call context* reveals the digest before
 `[Request from the live call]`. A delegation also keeps the agent's
 written answer in the thread.
 
-The duplex server signals verification by appending
-`The voice model has already answered the person: "<voiced answer>"`
-and instructions to the question. It requests two lines in reply, an
-independent answer followed by `CONFIRMED` or a correction beginning
-`Actually,` or `Not quite,`. Clients parse this convention leniently.
-The web client checks the last non-empty line, ignoring case, surrounding
-whitespace and trailing punctuation on confirmations. It folds the reply
-into the activity row and marks the matching preceding voice bubble
-(or the nearest preceding one if no text matches). Unknown verdicts keep
-the full reply without a mark. Unrecognised requests remain delegations.
+Sage 2.1 rows carry versioned `live_ask` metadata. Web and iPhone
+scope each join to `live_call` and `generation`. The agent turn and
+its written answer share a `call_id`. A check marks only the matching
+`reply_id` in the specified utterance, including when the line arrives
+after the check. Delegations without a source reply attach to the
+user's `utterance_id`. A missing target or unknown verdict stays unmarked.
+No command receipt creates an activity row.
+
+The hosted verifier still communicates check intent in its request
+and a verdict on the last line of the agent answer. The bridge converts
+that convention once at ingestion. The clients use quote matching,
+nearest-line placement and last-line parsing only for older rows
+without this metadata. Client-owned checks use the relay verdict directly.
 
 ## 8. Errors and lifetime
 
@@ -587,6 +595,52 @@ For ordinary calls, `sage.session_ending` is not a dropped connection: the bridg
 reconnect; it reports `live-state` `ended` with the reason, and the client
 hangs up and says why.
 
+### Sage 2.1 and client assists
+
+Set `PARLEY_LIVE_URL=ws://127.0.0.1:18080/v1/realtime` when Sage runs on
+the bridge host. The bridge retries a busy HTTP 503 with the existing
+backoff and reconnect window. Each new socket starts a fresh generation.
+Default calls retain legacy behavior on servers without `session.sage.protocol
+= "sage.2"`. On Sage 2.1 the bridge sets `assists`, `units` and `speak`
+before audio, checks the effective `session.updated` echo, restores mute
+and quiet, seeds supported history, then drains buffered audio once.
+
+Commands have a unique `event_id`. A queued outcome remains pending
+until a terminal `sage.command`. Only `response.function_call_arguments.done`
+dispatches `ask_agent`. The bridge retains its origin, command, utterance,
+reply and call IDs. Sage reaps unanswered calls after 120 seconds.
+An old socket's call ID cannot answer a new socket's call. Only
+`sage.reply.done` with reason `completed` and source `model` can
+trigger a check. Result and injection readbacks are excluded.
+
+**Opt in per bridge** with `PARLEY_LIVE_ASSISTS=client` and start a new
+call. Set the bridge STT provider to Deepgram with its API key and supply
+`PARLEY_PLATFORM_URL` and `PARLEY_PLATFORM_TOKEN` to the bridge for
+the authenticated Hermes `/v1/llm/chat/completions` relay. This sends
+call audio to Deepgram and selected text to the agent's configured model.
+Switch back to `server` on a fresh call to roll back. Client ownership
+fails closed on unsupported servers. With unavailable STT or relay,
+dependent decisions are skipped. Native Sage tool calls still work.
+
+- The 24 kHz microphone feed is copied after the seed gate to a bounded
+  queue and resampled to the configured STT rate (normally 16 kHz).
+  Streaming nova-3 uses the agent label and split and compact forms
+  such as redacted and redacted. A stream reset invalidates spanning speech.
+  `client_samples` aligns final segments. Filler and typed units add no
+  voice. Require measured voice of 150 ms, or 250 ms for isolated stock
+  phrases such as “You”. Validated “You” survives the legacy label filter.
+- A direct request can trigger `sage.handover` with `unless_replied`
+  within 12 seconds. A covered promise may retry once with
+  `unless_replied_after`. Quiet keeps recognition available for resume.
+  Decisions use structured JSON and `reasoning_effort: "none"`.
+- A check asks the agent for an independent answer and the relay compares
+  it to the voice claim. Confirmation is silent. A current correction
+  goes to `sage.inject` with an utterance and relative expiry. Only
+  actual output transcripts create spoken lines. Meetings disable checks.
+- The pinned schemas and 24 server traces live under
+  `audio-bridge/tests/sage2/`. Run `pytest audio-bridge/tests/test_sage2.py`
+  to replay them with scripted client inputs and test the relay and STT doubles.
+
 ### Meetings
 
 A web meeting sends `mode: "live"`, `meeting: "redacted"` (the configured
@@ -599,16 +653,18 @@ input and §6 hand-overs. Capture uploads and channel sends have separate
 backlog limits. The captions-only peer gets no images.
 See [Meeting live](MEETING_LIVE.md).
 
-Unlike an ordinary call, the bridge waits for `session.created` with
-`speak_control` before sharing audio. Without it the agent cannot join.
-The initial update includes
-`"sage":{"speak":"when_addressed","names":["redacted","redacted"]}`
-under `session`. The ordered data channel carries `live-reply-held` for
-a silent pulse. Client `{"type":"meeting-mute","muted":true}` flushes
-playback, sends `response.cancel` and updates speech to `never`. False
-restores `when_addressed`. Sage consumes function results directly, so
-the bridge omits §6's `response.create` in meetings. That event would
-authorize a held reply. Idle warnings trigger automatic keepalive.
+Meetings require `speak_control`. Hosted assists use `when_addressed`
+with the configured aliases. Client assists use `never` and join
+`sage.reply_held` to an accepted address by utterance in either order.
+A name alone can introduce the next sentence. A direct address at the
+start or between commas, or a trailing name after a comma, authorizes
+one targeted `response.create` with the current `held_id`. A dropped,
+replaced or expired hold cannot authorize another reply. The data
+channel carries `live-reply-held` for a silent pulse.
+
+`meeting-mute` flushes playback and uses atomic `sage.mute` on Sage 2.1.
+Older servers use cancellation and a speak setting change. Unmuting
+restores name listening. Idle warnings trigger automatic keepalive.
 At `max_seconds` the bridge silently opens a fresh socket, restores
 speech settings and seeds recent context when supported.
 

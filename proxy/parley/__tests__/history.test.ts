@@ -61,3 +61,10 @@ test('single-row endpoint validates ids and tolerates no upstream', async () => 
   await handleParleySessionMessage({}, boom, 'parley:abc', '7', { getMessage: async () => { throw new Error('upstream down'); } } as any);
   assert.equal(boom.out.status, 502);
 });
+
+test('history retains scoped Sage metadata on both turn rows and delayed live lines', () => {
+  const live_ask = { version: 1, live_call: 'p', generation: 1, call_id: 'c', reply_id: 'r' };
+  for (const role of ['assistant', 'user']) {
+    assert.deepEqual(shapeHistoryItem({ role, live_ask }).live_ask, live_ask);
+  }
+});

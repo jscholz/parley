@@ -138,7 +138,7 @@ export async function handleParleyMessage(req, res) {
     `userMsgId=${userMessageId || '(none)'} ` +
     `attachCount=${attachments?.length || 0}`,
   );
-  void dispatchTurnViaUpstream(upstream, chatId, text, attachments, voice, userMessageId, origin);
+  void dispatchTurnViaUpstream(upstream, chatId, text, attachments, voice, userMessageId, origin, origin === LIVE_ASK_ORIGIN && body?.live_ask?.version === 1 ? body.live_ask : undefined);
   res.writeHead(202, { 'content-type': 'application/json' });
   res.end(JSON.stringify({ ok: true, message_id: messageId }));
 }
@@ -177,10 +177,11 @@ async function dispatchTurnViaUpstream(
   voice?: boolean,
   userMessageId?: string,
   origin?: string,
+  liveAsk?: Record<string, unknown>,
 ): Promise<void> {
   const t0 = Date.now();
   // Responses SSE reconstructs reply_final without the plugin's push flag.
-  const verification = origin === LIVE_ASK_ORIGIN && !!liveAskView(text).voicedAnswer;
+  const verification = origin === LIVE_ASK_ORIGIN && (liveAsk ? liveAsk.kind === 'check' : !!liveAskView(text).voicedAnswer);
   let envelopeCount = 0;
   console.log(`[parley:dispatch] start chat=${chatId}`);
   try {
@@ -189,6 +190,7 @@ async function dispatchTurnViaUpstream(
       ...(voice ? { voice: true } : {}),
       ...(userMessageId ? { userMessageId } : {}),
       ...(origin ? { origin } : {}),
+      ...(liveAsk ? { liveAsk: JSON.stringify(liveAsk) } : {}),
     })) {
       envelopeCount += 1;
       const envType = (envelope as any).type;
@@ -200,6 +202,7 @@ async function dispatchTurnViaUpstream(
       // inflight cache — see its docstring. The cache lets a mid-turn
       // switch-away client replay on switch-back; reply_final drops
       // the cache as state.db becomes canonical.
+      if (liveAsk && (envelope.type === 'reply_final' || envelope.type === 'reply_delta')) Object.assign(envelope, { live_ask: liveAsk });
       pushEnvelope(verification && envelope.type === 'reply_final'
         ? { ...envelope, should_push: false } : envelope);
     }

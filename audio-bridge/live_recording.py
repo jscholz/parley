@@ -443,7 +443,7 @@ class LiveRecorder:
         return True
 
     def add_line(self, *, role: str, item_id: str, text: str, t_ms: Optional[int] = None,
-                 interrupted: bool = False) -> None:
+                 interrupted: bool = False, live_ask=None) -> None:
         if self._closing or not text.strip():
             return
         if self._task is None:
@@ -451,7 +451,7 @@ class LiveRecorder:
             return
         t = self.t_ms() if t_ms is None else int(t_ms)
         line = {"item_id": item_id or f"anon_{t}", "role": role, "text": text.strip(),
-                "t_ms": t, "at": self.wall_ms(t), **({"interrupted": True} if interrupted else {})}
+                "t_ms": t, "at": self.wall_ms(t), **({"live_ask": live_ask} if live_ask else {}), **({"interrupted": True} if interrupted else {})}
         self.lines_sent += 1
         self._other.append(_Upload("lines", "/lines", {"lines": [line]}))
         self._wake.set()

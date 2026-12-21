@@ -211,6 +211,7 @@ export interface UpstreamAgent {
        *  dedup against the broadcast — fine for single-device clients). */
       /** Who sent the turn when it was not the user: "parley" for Parley's own instructions. */
       origin?: string;
+      liveAsk?: string;
       userMessageId?: string;
     },
   ): AsyncIterable<ParleyEnvelope>;
@@ -733,6 +734,7 @@ export class HTTPAgentUpstream implements UpstreamAgent {
       userMessageId?: string;
       /** Who sent the turn when it was not the user: "parley" for Parley's own instructions. */
       origin?: string;
+      liveAsk?: string;
     } = {},
   ): AsyncIterable<ParleyEnvelope> {
     // Plugins that implement the parley `attachments` extension on
@@ -753,6 +755,7 @@ export class HTTPAgentUpstream implements UpstreamAgent {
     if (opts.userMessageId) metadata.user_message_id = opts.userMessageId;
     if (opts.voice) metadata.voice = 'true';
     if (opts.origin) metadata.origin = opts.origin;
+    if (opts.liveAsk) metadata.live_ask = opts.liveAsk;
     const body: Record<string, unknown> = {
       conversation: chatId,
       input: text,

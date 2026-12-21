@@ -177,9 +177,13 @@ class AgentTurns:
 
     # ── one request ───────────────────────────────────────────────────
 
+    @property
+    def busy(self) -> bool:
+        return self._lock.locked()
+
     async def ask(self, text: str, timeout_s: float = DEFAULT_TIMEOUT_S,
                   attachments: Union[None, List[Dict[str, Any]], Callable[[], List[Dict[str, Any]]]] = None,
-                  origin: str = ORIGIN,
+                  origin: str = ORIGIN, live_ask=None,
                   ) -> AgentReply:
         """``attachments``: ordinary message attachments (``{type, mimeType,
         fileName, content: data URL}``, what the web client sends for a
@@ -197,7 +201,9 @@ class AgentTurns:
             try:
                 if callable(attachments):
                     attachments = attachments()
-                posted = await self._post(text, turn.user_message_id, attachments, origin)
+                if live_ask:
+                    live_ask.update(user_message_id=turn.user_message_id, pictures=len(attachments or []))
+                posted = await self._post(text, turn.user_message_id, attachments, origin, **({"live_ask": live_ask} if live_ask else {}))
                 if posted:
                     return AgentReply(False, error=posted)
                 return await self._wait(turn, timeout_s)
@@ -205,11 +211,13 @@ class AgentTurns:
                 self._turn = None
 
     async def _post(self, text: str, user_message_id: str,
-                    attachments: Optional[List[Dict[str, Any]]] = None, origin: str = ORIGIN) -> str:
+                    attachments: Optional[List[Dict[str, Any]]] = None, origin: str = ORIGIN, live_ask=None) -> str:
         """Hand the turn to the proxy. Returns an error string, or ''."""
         import aiohttp  # type: ignore
 
         body: Dict[str, Any] = {"chat_id": self.chat_id, "text": text, "user_message_id": user_message_id}
+        if live_ask:
+            body["live_ask"] = live_ask
         if origin:
             body["origin"] = origin
         if attachments:

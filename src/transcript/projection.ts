@@ -52,7 +52,7 @@ import type {
   PendingSend,
   UserBubbleSpec,
 } from './types.ts';
-import { provisional, hasSpokenText, LIVE_ASK_ORIGIN, liveAskView, liveReplyView, spokenTextKey } from './liveCall.ts';
+import { sameCall, provisional, hasSpokenText, LIVE_ASK_ORIGIN, liveAskView, liveReplyView, spokenTextKey } from './liveCall.ts';
 import { formatTurnStatus } from '../util/progressHeartbeat.ts';
 
 export function project(state: ChatState): BubbleSpec[] {
@@ -170,10 +170,10 @@ export function project(state: ChatState): BubbleSpec[] {
     }
     if (isLiveLineItem(item)) {
       const key = String(item.parley_id || item.id);
-      if (!hasSpokenText(item.role, item.content) || liveLineKeys.has(key)) continue;
+      if ((!item.live_ask?.validated && !hasSpokenText(item.role, item.content)) || liveLineKeys.has(key)) continue;
       liveLineKeys.add(key);
       pushDurableSpec({
-        kind: 'liveLine', key, timestamp: ts,
+        kind: 'liveLine', key, timestamp: ts, live_ask: item.live_ask,
         role: item.role === 'user' ? 'user' : 'assistant',
         text: item.content || '',
         ...(item.interrupted ? { interrupted: true } : {}),
@@ -189,7 +189,7 @@ export function project(state: ChatState): BubbleSpec[] {
         userKeys.add(key);
         // Machine-written attachment notes ("[Image attached at: …]",
         // "[screenshot]", "[94 images]") are for the model, not the bubble.
-        const spec: UserBubbleSpec = { kind: 'user', key, text: item.content || '', timestamp: ts, delivery: 'delivered' };
+        const spec: UserBubbleSpec = { kind: 'user', key, live_ask: item.live_ask, text: item.content || '', timestamp: ts, delivery: 'delivered' };
         if (typeof (item as any).origin === 'string' && (item as any).origin) spec.origin = (item as any).origin;
         if (spec.origin !== LIVE_ASK_ORIGIN) spec.text = stripAttachmentNotes(spec.text);
         if (typeof (item as any).display_text === 'string' && (item as any).display_text) spec.displayText = (item as any).display_text;
@@ -260,7 +260,7 @@ export function project(state: ChatState): BubbleSpec[] {
       if (assistantDropKeys.has(identityKey(item))) continue;
       if (item.content && !assistantKeys.has(akey)) {
         assistantKeys.add(akey);
-        pushDurableSpec({ kind: 'assistant', key: akey, text: item.content, timestamp: ts });
+        pushDurableSpec({ kind: 'assistant', key: akey, live_ask: item.live_ask, text: item.content, timestamp: ts });
         // Track content for the inflight dedup pass below — covers
         // both the no-link case (parley_id missing) and the
         // mismatched-link case (parley_id present but doesn't
@@ -401,7 +401,7 @@ export function project(state: ChatState): BubbleSpec[] {
             text: env.text || pend?.text || '',
             timestamp: ts,
             delivery: 'delivered',      // the agent echoed it: it has the message
-            ...(env.origin ? { origin: env.origin } : {}),
+            ...(env.origin ? { origin: env.origin } : {}), live_ask: env.live_ask,
             source: pend?.source,
             // Our own send: the optimistic pending copy (data: thumbnails).
             // Another device's send: the broadcast's durable metadata
@@ -460,6 +460,7 @@ export function project(state: ChatState): BubbleSpec[] {
             specs.push(spec);
           }
         }
+        if (env.live_ask) spec.live_ask = env.live_ask;
         if (env.edit) {
           spec.text = env.text;
         } else {
@@ -483,6 +484,7 @@ export function project(state: ChatState): BubbleSpec[] {
           specs.push(spec);
         }
         if (spec) {
+          if (env.live_ask) spec.live_ask = env.live_ask;
           if (env.text != null) spec.text = env.text;
           spec.streaming = false;
         }
@@ -522,10 +524,10 @@ export function project(state: ChatState): BubbleSpec[] {
         // card and any agent turn it followed. Durable copies win.
         for (const r of env.rows || []) {
           const key = String(r.parley_id || '');
-          if (!key || !hasSpokenText(r.role, r.content) || liveLineKeys.has(key)) continue;
+          if (!key || (!r.live_ask?.validated && !hasSpokenText(r.role, r.content)) || liveLineKeys.has(key)) continue;
           liveLineKeys.add(key);
           specs.push({
-            kind: 'liveLine', key, timestamp: inflightTs++,
+            kind: 'liveLine', key, timestamp: inflightTs++, live_ask: r.live_ask,
             role: r.role === 'user' ? 'user' : 'assistant',
             text: r.content || '', ...(r.interrupted ? { interrupted: true } : {}),
           });
@@ -859,17 +861,22 @@ export function project(state: ChatState): BubbleSpec[] {
   if (!state.pagination.hasMoreNewer) for (const line of state.speech ?? []) {
     const i = specs.findIndex(s => s.key === line.storedKey);
     if (i < 0 && line.storedKey) continue;
-    if (!hasSpokenText(line.role, line.visible)) {
+    if (!line.live_ask?.validated && !hasSpokenText(line.role, line.visible)) {
       if (i >= 0) specs.splice(i, 1);
       continue;
     }
-    const spoken: LiveLineSpec = { kind: 'liveLine', role: line.role, key: line.key,
+    const spoken: LiveLineSpec = { kind: 'liveLine', role: line.role, key: line.key, live_ask: line.live_ask,
       timestamp: line.timestamp, text: line.visible, provisional: provisional(line), interrupted: line.interrupted };
     if (i >= 0) specs[i] = spoken;
     else {
       const later = specs.findIndex(s => s.timestamp > line.timestamp);
       specs.splice(later < 0 ? specs.length : later, 0, spoken);
     }
+  }
+  for (const spec of specs) {
+    if (spec.kind !== 'user' || !spec.live_ask) continue;
+    const update = state.liveCompletions?.get(spec.key);
+    if (update && sameCall(spec.live_ask, update) && update.call_id === spec.live_ask.call_id) spec.live_ask = update;
   }
   return projectLiveAsks(specs, new Map(state.speech?.map(line => [line.key, line.text])));
 }
@@ -889,13 +896,41 @@ function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): Bu
   const result: BubbleSpec[] = [];
   // The recorder queues line uploads independently of ask_agent. Match a
   // late voice by its quote, staying within this call and hand-over.
+  const consumed = new Set<BubbleSpec>();
+  const anchored = new Map<BubbleSpec, ActivityRowSpec[]>();
+  for (const spec of specs) {
+    if (spec.kind !== 'user' || spec.origin !== LIVE_ASK_ORIGIN || !spec.live_ask) continue;
+    const m = spec.live_ask;
+    const replies = specs.filter((s): s is AssistantBubbleSpec => s.kind === 'assistant' && !!m.call_id
+      && sameCall(m, s.live_ask) && s.live_ask?.call_id === m.call_id);
+    const line = specs.find((s): s is LiveLineSpec => s.kind === 'liveLine' && sameCall(m, s.live_ask)
+      && (m.reply_id ? s.role === 'assistant' && m.reply_id === s.live_ask?.reply_id
+        && (!m.utterance_id || m.utterance_id === s.live_ask?.utterance_id)
+        : s.role === 'user' && !!m.utterance_id && m.utterance_id === s.live_ask?.utterance_id));
+    const check = m.kind === 'check';
+    if (check) for (const reply of replies) consumed.add(reply);
+    if (check && line && m.reply_id && m.verdict) line.verdict = m.verdict;
+    const activity = work.get('turn:' + spec.key);
+    const rows = anchored.get(line ?? spec) ?? [];
+    rows.push({ kind: 'activityRow', key: 'ask:' + spec.key, timestamp: spec.timestamp,
+      tools: activity?.tools ?? [], complete: activity?.complete ?? true,
+      liveAsk: { request: m.request ?? '', context: m.context ?? [], pictures: m.pictures,
+        voicedAnswer: check ? m.voicedAnswer : undefined, answer: m.answer ?? replies[replies.length - 1]?.text,
+        verdict: check ? m.verdict : undefined } });
+    anchored.set(line ?? spec, rows);
+  }
   const voiceKey = (s: LiveLineSpec) => spokenTextKey(fullText.get(s.key) ?? s.text);
   const boundary = (s: BubbleSpec) => s.kind === 'gap' || (s.kind === 'artifact' && s.captureKind === 'live-call')
     || (s.kind === 'user' && s.origin === LIVE_ASK_ORIGIN);
   let pending: ActivityRowSpec['liveAsk'];
   let target: LiveLineSpec | undefined;
   for (const spec of specs) {
+    if (consumed.has(spec)) continue;
     if (boundary(spec)) pending = undefined;
+    if (spec.kind === 'user' && spec.live_ask && spec.origin === LIVE_ASK_ORIGIN) {
+      result.push(...(anchored.get(spec) ?? []));
+      continue;
+    }
     if (spec.kind === 'user') {
       pending = undefined;
       if (spec.origin === LIVE_ASK_ORIGIN) {
@@ -942,7 +977,7 @@ function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): Bu
       pending = undefined;
       if (verification) continue;
     }
-    result.push(spec);
+    result.push(spec, ...(anchored.get(spec) ?? []));
   }
   return result;
 }
@@ -1360,7 +1395,7 @@ function pickDuplicateLosers(
   for (const it of items) {
     if (it.role !== role || !it.content) continue;
     // A live call's lines are their own rows, never a twin of a turn.
-    if (isLiveLineItem(it)) continue;
+    if (isLiveLineItem(it) || it.live_ask) continue;
     // User twins can differ only in the agent's model-only attachment notes
     // (field 2026-10-15: a 94-page PDF turn stored twice — once with the
     // "[Image attached at: …]" lines, once with "[screenshot]" lines).

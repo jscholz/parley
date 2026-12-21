@@ -18,6 +18,7 @@ from aiohttp import web
 
 
 class FakeRealtimeServer:
+    trace = None
     SAGE_CAPABILITIES = ["speak_control", "context_seed", "frames_clear", "idle_warning"]
 
     def __init__(self, *, legacy: bool = False, refuse: Optional[int] = None, acknowledge: bool = True,
@@ -71,7 +72,10 @@ class FakeRealtimeServer:
         conn = len(self.connections)
         if self.created_delay:
             await asyncio.sleep(self.created_delay)
-        await self.send("session.created", session=self._session({"id": f"sess_{conn}", "object": "realtime.session", "type": "realtime"}))
+        if self.trace:
+            await ws.send_json(self.trace[0])
+        else:
+            await self.send("session.created", session=self._session({"id": f"sess_{conn}", "object": "realtime.session", "type": "realtime"}))
         async for msg in ws:
             event = json.loads(msg.data)
             kind = event.get("type")
@@ -87,7 +91,10 @@ class FakeRealtimeServer:
                 await self._auto_event(event)
                 continue
             if kind == "session.update" and self.acknowledge:
-                await self.send("session.updated", session=self._session(dict(event["session"])))
+                if self.trace:
+                    await ws.send_json(self.trace[1])
+                else:
+                    await self.send("session.updated", session=self._session(dict(event["session"])))
             elif kind == "sage.frames.clear" and self.sage:
                 await self.send("sage.frames.cleared", dropped=len(self.images()))
             elif kind == "response.cancel":
@@ -279,12 +286,18 @@ class FakeProxy:
     def __init__(self, *, post_status: int = 202) -> None:
         self.post_status = post_status
         self.posts: List[Dict[str, Any]] = []
+        self.live_rows = []
         self.posted = asyncio.Event()
         self._streams: List[web.StreamResponse] = []
 
     def routes(self, app: web.Application) -> None:
-        app.router.add_post("/api/parley/messages", self._post)
         app.router.add_get("/api/parley/stream", self._stream)
+        app.router.add_post("/api/parley/messages", self._post)
+        app.router.add_post("/api/parley/sessions/{chat}/live-rows", self._live_rows)
+
+    async def _live_rows(self, request):
+        self.live_rows.extend((await request.json())["rows"])
+        return web.json_response({"rows": []})
 
     async def _post(self, request: web.Request):
         self.posts.append(await request.json())

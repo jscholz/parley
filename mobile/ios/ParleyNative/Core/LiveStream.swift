@@ -8,6 +8,8 @@ struct Envelope: Decodable {
     let messageID: String?
     let text: String?
     let toolName: String?
+    let liveMetadata: LiveMetadata?
+    let completion: LiveMetadata?
     let spoken: [MessageRow]
     let capture: [String: JSONValue]?
     /// Every top-level field as sent, for the envelope kinds that carry more than a chat message does
@@ -15,7 +17,8 @@ struct Envelope: Decodable {
     let fields: [String: JSONValue]
 
     enum CodingKeys: String, CodingKey {
-        case type, text, rows, capture
+        case liveMetadata = "live_ask"
+        case type, text, rows, capture, completion
         case chatID = "chat_id"
         case messageID = "message_id"
         case toolName = "tool_name"
@@ -28,6 +31,8 @@ struct Envelope: Decodable {
         messageID = try? c.decode(String.self, forKey: .messageID)
         text = try? c.decode(String.self, forKey: .text)
         toolName = try? c.decode(String.self, forKey: .toolName)
+        liveMetadata = try? c.decode(LiveMetadata.self, forKey: .liveMetadata)
+        completion = try? c.decode(LiveMetadata.self, forKey: .completion)
         spoken = type == "live_rows" ? (try? c.decode([SpokenLine].self, forKey: .rows).compactMap(\.row)) ?? [] : []
         capture = try? c.decode([String: JSONValue].self, forKey: .capture)
         fields = (try? decoder.singleValueContainer().decode([String: JSONValue].self)) ?? [:]

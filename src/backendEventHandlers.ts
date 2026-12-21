@@ -74,13 +74,14 @@ function attachCardToLatestAgentBubble(card) {
  *  defensively filter them here. With per-turn replay machinery gutted,
  *  the bubble is purely a text surface: TTS is owned by the WebRTC
  *  talk-mode track on the server side and arrives as audio independently. */
-export function handleReplyDelta({ replyId, cumulativeText, conversation, messageId, isReplay = false, interim = false }: any) {
+export function handleReplyDelta({ replyId, cumulativeText, conversation, messageId, isReplay = false, interim = false, live_ask }: any) {
   if (!cumulativeText) return;
   // Always store the envelope — even for background chats, so a
   // future switch-back finds the streamed text already there.
   if (conversation && messageId) {
     transcriptStore.appendInflight(conversation, {
       type: 'reply_delta',
+      ...(live_ask ? { live_ask } : {}),
       chat_id: conversation,
       message_id: messageId,
       text: cumulativeText,
@@ -89,7 +90,7 @@ export function handleReplyDelta({ replyId, cumulativeText, conversation, messag
     });
     // Unread badge: one live reply = one unread, deduped by message_id
     // inside noteLiveMessage (also gated there on viewed chat + pinned).
-    if (!isReplay) chat.noteLiveMessage(conversation, String(messageId));
+    if (!isReplay && live_ask?.kind !== 'check') chat.noteLiveMessage(conversation, String(messageId));
   }
   // Audio + feedback side effects are scoped to the on-screen chat.
   const viewed = switchCtl.viewedId();
@@ -226,7 +227,7 @@ function schedulePostFinalDurableRefresh(
 
 /** Complete reply. `content` (if present) is the raw block array used to
  *  pull out image attachments. */
-export function handleReplyFinal({ replyId, text, content = [], conversation, messageId, isReplay = false, interim = false }: any) {
+export function handleReplyFinal({ replyId, text, content = [], conversation, messageId, isReplay = false, interim = false, live_ask }: any) {
   sessionDrawer.scheduleRefresh();
   // Auto-resolve any pending approval for this chat — but ONLY when this
   // is a REAL reply, not a "⏳ Still working…" heartbeat. Heartbeats fire
@@ -281,6 +282,7 @@ export function handleReplyFinal({ replyId, text, content = [], conversation, me
   if (conversation && messageId) {
     transcriptStore.appendInflight(conversation, {
       type: 'reply_final',
+      ...(live_ask ? { live_ask } : {}),
       chat_id: conversation,
       message_id: messageId,
       text: text || undefined,
@@ -288,7 +290,7 @@ export function handleReplyFinal({ replyId, text, content = [], conversation, me
     });
     // Final-only replies (no preceding delta) still count as one unread;
     // delta-then-final dedups via noteLiveMessage's per-id set.
-    if (!isReplay) chat.noteLiveMessage(conversation, String(messageId));
+    if (!isReplay && live_ask?.kind !== 'check') chat.noteLiveMessage(conversation, String(messageId));
     // Reply_final = whole turn ack'd; drop any remaining optimistic
     // pending sends for this chat (defensive — user_message echo
     // normally clears them earlier).

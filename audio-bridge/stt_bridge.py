@@ -680,20 +680,13 @@ def dictation_spec(spec, mode):
     return replace(spec, options=options)
 
 
-async def _run_stt(
-    peer,
-    voice_config: VoiceConfig,
-    pcm_q: "asyncio.Queue[Optional[bytes]]",
-    pump_task: asyncio.Task,
-) -> None:
-    """Consume the PCM queue, drive the STT provider, forward transcripts to the data channel."""
+def peer_stt(peer, base_spec, names=(), *, live=False):
     # Per-peer keyterm biasing: the PWA stashed its IDB-backed list onto
     # peer.extra in signaling.handle_offer. Merge into the configured
     # provider's options for THIS peer only, so two simultaneous users
     # with different vocabularies don't clobber each other. Empty list
     # → use the spec as-is (bridge defaults).
-    base_spec = voice_config.stt
-    peer_keyterms = peer.extra.get("keyterms") or []
+    peer_keyterms = list(peer.extra.get("keyterms") or []) + list(names)
     if peer_keyterms:
         from dataclasses import replace
         merged_options = dict(base_spec.options)
@@ -715,8 +708,19 @@ async def _run_stt(
         )
     else:
         spec = base_spec
-    spec = dictation_spec(spec, getattr(peer, "mode", None))
-    stt = get_stt_provider(spec)
+    if not live:
+        spec = dictation_spec(spec, getattr(peer, "mode", None))
+    return get_stt_provider(spec)
+
+
+async def _run_stt(
+    peer,
+    voice_config: VoiceConfig,
+    pcm_q: "asyncio.Queue[Optional[bytes]]",
+    pump_task: asyncio.Task,
+) -> None:
+    """Consume the PCM queue, drive the STT provider, forward transcripts to the data channel."""
+    stt = peer_stt(peer, voice_config.stt)
     # Two-pass dictation's batch transcript uses this peer's provider (its keyterms).
     peer.extra["stt_provider"] = stt
 

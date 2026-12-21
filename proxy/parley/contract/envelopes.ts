@@ -46,8 +46,8 @@ export type ParleyEnvelope =
   // ── In-turn stream (ride `/v1/responses` or `/v1/events`) ──────────
   /** Cumulative reply text so far. `interim` marks a holding/heartbeat
    *  send that keeps the turn open (not the final answer). */
-  | { type: 'reply_delta'; chat_id: string; text: string; message_id: string; edit?: boolean; interim?: boolean }
-  | { type: 'reply_final'; chat_id: string; message_id: string; text?: string; interim?: boolean; should_push?: boolean }
+  | { type: 'reply_delta'; chat_id: string; live_ask?: LiveMeta; text: string; message_id: string; edit?: boolean; interim?: boolean }
+  | { type: 'reply_final'; chat_id: string; live_ask?: LiveMeta; message_id: string; text?: string; interim?: boolean; should_push?: boolean }
   | { type: 'tool_call'; chat_id: string; call_id: string; tool_name: string; args: unknown; started_at?: string }
   | { type: 'tool_result'; chat_id: string; call_id: string; tool_name: string; result: unknown; duration_ms?: number }
   | { type: 'typing'; chat_id: string }
@@ -73,7 +73,7 @@ export type ParleyEnvelope =
   // Other connected PWA tabs render the user bubble immediately; the
   // originating tab dedups against its optimistic bubble via
   // `message_id`.
-  | { type: 'user_message'; chat_id: string; origin?: string; message_id: string; text: string; attachments?: EnvelopeAttachment[] }
+  | { type: 'user_message'; chat_id: string; live_ask?: LiveMeta; origin?: string; message_id: string; text: string; attachments?: EnvelopeAttachment[] }
   | { type: 'error'; chat_id: string; message: string; user_message_id?: string }
   // ── Out-of-turn, upstream-owned (ride `/v1/events`) ────────────────
   // Unified elicitation (2026-07-13): the agent is blocked on a user
@@ -140,9 +140,9 @@ export type ParleyEnvelope =
    *  docs/LIVE_VOICE.md §Recording): Parley-owned rows, origin 'live',
    *  never agent turns. Only rows the store newly created are listed. */
   | {
-      type: 'live_rows'; chat_id: string;
+      type: 'live_rows'; chat_id: string; completion?: LiveMeta;
       rows: { parley_id: string; item_id: string; role: 'user' | 'assistant'; content: string;
-        created_at: number; origin: 'live'; kind: 'live'; capture_id?: string; interrupted?: boolean }[];
+        created_at: number; origin: 'live'; kind: 'live'; capture_id?: string; interrupted?: boolean; live_ask?: LiveMeta }[];
     };
 
 export type EnvelopeType = ParleyEnvelope['type'];
@@ -183,3 +183,21 @@ type Listed = (typeof ENVELOPE_TYPES)[number];
 type Missing = Exclude<EnvelopeType, Listed>;
 const _everyVariantListed: Missing extends never ? true : Missing = true;
 void _everyVariantListed;
+
+export interface LiveMeta {
+  version: 1;
+  live_call: string;
+  generation: number;
+  kind: 'line' | 'delegate' | 'check';
+  utterance_id?: string;
+  reply_id?: string;
+  call_id?: string;
+  user_message_id?: string;
+  request?: string;
+  context?: string[];
+  pictures?: number;
+  voicedAnswer?: string;
+  answer?: string;
+  verdict?: { kind: 'confirmed' } | { kind: 'corrected'; correction: string };
+  validated?: boolean;
+}

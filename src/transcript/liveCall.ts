@@ -5,6 +5,9 @@
  * the unit test pins them.
  */
 
+import type { LiveMeta } from '../../proxy/parley/contract/envelopes.ts';
+export type { LiveMeta };
+
 /** m:ss, or h:mm:ss — a call's length on its card. */
 export function fmtCallDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -43,6 +46,10 @@ export function hasSpokenText(role: string, content: unknown): boolean {
   if (typeof content !== 'string') return false;
   const text = content.trim();
   return !!text && !(role === 'user' && text === 'You');
+}
+
+export function sameCall(a: LiveMeta, b?: LiveMeta): boolean {
+  return !!a.live_call && a.live_call === b?.live_call && a.generation === b.generation;
 }
 
 export interface LiveAsk {
@@ -110,6 +117,7 @@ export function heardPrefix(text: string, elapsedMs: number): string {
 }
 
 export interface CallSpeech {
+  live_ask?: LiveMeta;
   key: string;
   item: string;
   role: 'assistant' | 'user';
