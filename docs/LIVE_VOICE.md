@@ -317,11 +317,9 @@ the agent receives:
   The turn is posted with `origin: "live_ask"` (proxy `HTTP_ORIGINS`,
   forwarded as `metadata.origin`) and without the `voice` flag — the
   request is the speech model's wording, not a dictation, so no
-  `[voice]` tag. The chat shows it as ONE compact line, "Asked <agent>
-  during the call: <request>", with the digest behind a *Call context*
-  disclosure (src/transcript/liveCall.ts liveAskView); the agent still
-  gets the whole text. An agent that does not keep `origin` shows it as
-  an ordinary user turn, as before.
+  `[voice]` tag. The agent gets the whole text. Clients use the origin
+  to render the hand-over (§7). Without it, the request appears as an
+  ordinary user turn.
 - **up to 3 camera frames**, when the camera is on: the newest frame and
   the most recent earlier ones taken within the 10 s before the request
   (`live_frames.select_request_frames`, the one place the rule lives).
@@ -377,8 +375,25 @@ What Parley does with them: each is forwarded to the client on the
 call's data channel. The final ones (`…transcription.completed`, and
 `…output_audio_transcript.done`) are recorded (§10): into the call's
 `transcript.md`, and into the chat as rows marked as from a live call.
-What the agent was asked through `ask_agent`, and what it answered, is
-in the chat as an ordinary turn.
+
+### Transcript rendering of hand-overs
+
+The web client shows spoken lines in the usual user and assistant bubbles.
+An `origin: "live_ask"` turn appears as a collapsed activity row. Expand
+it to read the request and camera picture count. *Call context* reveals
+the digest before `[Request from the live call]`. For a delegation the
+agent's answer stays in its own bubble.
+
+The duplex server signals verification by appending
+`The voice model has already answered the person: "<voiced answer>"`
+and instructions to the question. It requests two lines in reply, an
+independent answer followed by `CONFIRMED` or a correction beginning
+`Actually,` or `Not quite,`. Clients parse this convention leniently.
+The web client checks the last non-empty line, ignoring case, surrounding
+whitespace and trailing punctuation on confirmations. It folds the reply
+into the activity row and marks the matching preceding voice bubble
+(or the nearest preceding one if no text matches). Unknown verdicts keep
+the full reply without a mark. Unrecognised requests remain delegations.
 
 ## 8. Errors and lifetime
 

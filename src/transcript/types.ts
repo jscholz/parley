@@ -399,11 +399,11 @@ export interface ArtifactCardSpec {
 }
 
 /** One line said during a live voice call — the user's or the speech
- *  model's — kept in the chat as a Parley row (origin `live`). Drawn as a
- *  compact line marked as from a call; not a message bubble: no turn
- *  marks, no actions, never the "agent replied" anchor. */
+ *  model's — kept in the chat as a Parley row (origin `live`). Rendered like a
+ * message without participating in turn tracking. */
 export interface LiveLineSpec {
   kind: 'liveLine';
+  verdict?: import('./liveCall.ts').LiveVerdict;
   key: string;
   timestamp: number;
   role: 'user' | 'assistant';
@@ -412,6 +412,7 @@ export interface LiveLineSpec {
 
 export interface ActivityRowSpec {
   kind: 'activityRow';
+  liveAsk?: import('./liveCall.ts').LiveAsk;
   /** Stable reconcile key: `turn:${user_message_id || turn_started_at}`.
    *  All tool calls/results from the same turn collapse onto one row. */
   key: string;

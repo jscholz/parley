@@ -38,7 +38,7 @@ import { approvalFromEnvelope } from '../notifications/approvalText.ts';
 import {
   APPROVAL_ACTION_LABELS, APPROVAL_RESOLUTION_LABELS, sendApprovalAction,
 } from '../notifications/approvalActions.ts';
-import { callCardSubtitle, liveLineLabel, LIVE_ASK_ORIGIN, liveAskView, liveAskSummary } from './liveCall.ts';
+import { callCardSubtitle, type LiveAsk, liveAskSummary } from './liveCall.ts';
 import type { ArtifactCardSpec, LiveLineSpec, TurnStatusSpec, ActivityRowSpec, ActivityTool, AssistantBubbleSpec, BubbleSpec, GapBubbleSpec, MemoCardSpec, NotificationBubbleSpec, SystemLineSpec, UserBubbleSpec } from './types.ts';
 
 const KEY_ATTR = 'data-key';
@@ -190,7 +190,7 @@ function createForSpec(spec: BubbleSpec, batch: boolean): HTMLElement | null {
     case 'assistant':  return createAssistant(spec, batch);
     case 'notification': return createNotification(spec, batch);
     case 'artifact':   return createArtifactCard(spec);
-    case 'liveLine':   return createLiveLine(spec);
+    case 'liveLine':   return createLiveLine(spec, batch);
     case 'activityRow': return createActivityRow(spec);
     case 'gap':        return createGap(spec);
     case 'systemLine': return createSystemLine(spec);
@@ -291,33 +291,37 @@ function applyArtifactCard(row: HTMLElement, spec: ArtifactCardSpec): void {
 }
 
 // ── Live call lines (docs/LIVE_VOICE.md §Recording) ─────────────────────
-// What was said during a live voice call, kept in the chat as Parley's own
-// rows. A compact line with a phone glyph, marked as from the call — not a
-// message bubble: the user did not send it as a message and the agent did
-// not write it (the speech model said it). Not a `.line`: carets, pins,
-// play, fork and message navigation skip it.
-
 const LIVE_LINE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>';
 
-function createLiveLine(spec: LiveLineSpec): HTMLElement {
-  const row = document.createElement('div');
-  row.className = 'live-line';
-  row.innerHTML = '<span class="live-line-icon"></span><span class="live-line-body">'
-    + '<span class="live-line-who"></span><span class="live-line-text"></span></span>';
-  (row.querySelector('.live-line-icon') as HTMLElement).innerHTML = LIVE_LINE_ICON;
+function createLiveLine(spec: LiveLineSpec, batch: boolean): HTMLElement | null {
+  const user = spec.role === 'user';
+  const row = chat.addLine(user ? 'You' : getAgentSpeaker(), spec.text, user ? 's0' : 'agent', {
+    markdown: false, timestamp: spec.timestamp, batch,
+  });
+  if (!row) return null;
+  row.dataset.text = spec.text;
   applyLiveLine(row, spec);
   return row;
 }
 
 function applyLiveLine(row: HTMLElement, spec: LiveLineSpec): void {
-  if (row.dataset.role !== spec.role) row.dataset.role = spec.role;
-  const who = row.querySelector('.live-line-who') as HTMLElement | null;
-  const label = liveLineLabel(spec.role, getAgentSpeaker());
-  if (who && who.textContent !== label) who.textContent = label;
-  const text = row.querySelector('.live-line-text') as HTMLElement | null;
-  if (text && text.textContent !== spec.text) text.textContent = spec.text;
-  const title = new Date(spec.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  if (row.title !== title) row.title = title;
+  if (row.dataset.text !== spec.text) {
+    row.dataset.text = spec.text;
+    const text = row.querySelector('.text');
+    if (text) text.innerHTML = renderUserText(spec.text);
+  }
+  const verdict = spec.verdict;
+  let badge = row.querySelector<HTMLElement>('.live-verdict');
+  if (!verdict) { badge?.remove(); return; }
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.className = 'live-verdict';
+    row.querySelector('.msg-foot')?.prepend(badge);
+  }
+  badge.dataset.verdict = verdict.kind;
+  badge.textContent = verdict.kind === 'confirmed' ? '✓' : '✗';
+  badge.title = verdict.kind === 'confirmed' ? 'Confirmed' : verdict.correction;
+  badge.setAttribute('aria-label', badge.title);
 }
 
 /** Slack-style "New" rule above the first unread message. Not a `.line`:
@@ -406,40 +410,10 @@ function createParleyNote(spec: UserBubbleSpec, batch: boolean): HTMLElement | n
   return el;
 }
 
-/** A live call asking the agent (origin live_ask): one compact line with
- *  the request; the call context the agent got with it behind a
- *  disclosure. Not a user bubble — the speech model worded it. */
-function createLiveAskNote(spec: UserBubbleSpec, batch: boolean): HTMLElement | null {
-  const el = chat.addLine('Parley', '', 'system parley-note live-ask-note', {
-    markdown: false, timestamp: spec.timestamp, messageId: spec.key, batch,
-  });
-  if (!el) return null;
-  const span = el.querySelector('.text') as HTMLElement | null;
-  if (span) {
-    const { request, context } = liveAskView(spec.text);
-    const line = document.createElement('div');
-    line.className = 'live-ask-line';
-    line.textContent = liveAskSummary(request, getAgentLabel());
-    span.replaceChildren(line);
-    if (context.length) {
-      const details = document.createElement('details');
-      const summary = document.createElement('summary');
-      summary.textContent = 'Call context';
-      const body = document.createElement('div');
-      body.className = 'parley-note-body';
-      body.textContent = context.join('\n');
-      details.append(summary, body);
-      span.appendChild(details);
-    }
-  }
-  return el;
-}
-
 function createUser(spec: UserBubbleSpec, batch: boolean): HTMLElement | null {
   // Not the user's words: Parley's own instruction to the agent, or a
   // timeline event the gateway wrote itself (delegation finished, …).
   if (spec.origin === 'parley' || spec.origin === 'hermes') return createParleyNote(spec, batch);
-  if (spec.origin === LIVE_ASK_ORIGIN) return createLiveAskNote(spec, batch);
   const cls = ['line', 's0'];
   if (spec.pending) cls.push('pending');
   if (spec.failed) cls.push('failed');
@@ -887,7 +861,7 @@ function applyGapBoundary(el: HTMLElement, spec: GapBubbleSpec): void {
 }
 
 function updateUser(el: HTMLElement, spec: UserBubbleSpec): void {
-  if (spec.origin === 'parley' || spec.origin === 'hermes' || spec.origin === LIVE_ASK_ORIGIN) { updateTimestamp(el, spec.timestamp); return; }
+  if (spec.origin === 'parley' || spec.origin === 'hermes') { updateTimestamp(el, spec.timestamp); return; }
   // Pending → finalized class flip.
   if (spec.pending) el.classList.add('pending');
   else el.classList.remove('pending');
@@ -1032,6 +1006,7 @@ function bubbleTimestamp(spec: BubbleSpec): number | null {
   switch (spec.kind) {
     case 'user':
     case 'assistant':
+    case 'liveLine':
     case 'notification':
       return spec.timestamp;
     default:
@@ -1145,11 +1120,49 @@ const ICON_SPINNER = `<svg class="ar-icon ar-icon-spin" viewBox="0 0 24 24" fill
 const ICON_CHECK = `<svg class="ar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 12 10 18 20 6"/></svg>`;
 const ICON_TOOL = `<svg class="ar-icon ar-icon-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>`;
 
+function renderLiveAsk(summary: HTMLElement, full: HTMLElement, ask: LiveAsk): void {
+  const verdict = ask.verdict;
+  const mark = verdict
+    ? `<span class="live-verdict" data-verdict="${verdict.kind}" aria-label="${verdict.kind}">${verdict.kind === 'confirmed' ? '✓' : '✗'}</span>`
+    : LIVE_LINE_ICON;
+  summary.innerHTML = mark + `<span class="ar-summary-label">${escapeHtml(liveAskSummary(ask, getAgentLabel()))}</span>`;
+  const lines = [ask.request];
+  if (ask.pictures) lines.push(`${ask.pictures} camera picture${ask.pictures === 1 ? '' : 's'}`);
+  if (ask.answer) lines.push(ask.answer);
+  if (verdict) lines.push(verdict.kind === 'confirmed' ? 'Confirmed' : verdict.correction);
+  // Keep the nested disclosure mounted (including focus and open state)
+  // while the independent answer streams in.
+  let content = full.querySelector('.live-ask-content');
+  if (!content) {
+    content = document.createElement('div');
+    content.className = 'live-ask-content';
+    full.prepend(content);
+  }
+  const text = lines.join('\n');
+  if (content.textContent !== text) content.textContent = text;
+  let details = full.querySelector('details');
+  if (!ask.context.length) { details?.remove(); return; }
+  if (!details) {
+    details = document.createElement('details');
+    details.innerHTML = '<summary>Call context</summary><div></div>';
+    full.appendChild(details);
+  }
+  const digest = details.querySelector('div')!;
+  const context = ask.context.join('\n');
+  if (digest.textContent !== context) digest.textContent = context;
+}
+
 function renderActivityRowBody(row: HTMLElement, spec: ActivityRowSpec): void {
   const summary = row.querySelector('.activity-row-summary') as HTMLElement | null;
   const full = row.querySelector('.activity-row-full') as HTMLElement | null;
   if (!summary || !full) return;
 
+  if (spec.liveAsk) {
+    row.classList.add('live-ask');
+    renderLiveAsk(summary, full, spec.liveAsk);
+    applyActivityRowView(row, spec);
+    return;
+  }
   const n = spec.tools.length;
   const totalMs = spec.tools.reduce((acc, t) => acc + (t.durationMs || 0), 0);
   const inProgress = !spec.complete && spec.tools.some(t => t.result === undefined);
@@ -1186,7 +1199,7 @@ function applyActivityRowView(row: HTMLElement, spec: ActivityRowSpec): void {
   const summary = row.querySelector('.activity-row-summary') as HTMLElement | null;
   if (!full || !summary) return;
   const mode = settings.get().agentActivity;
-  if (mode === 'off') { row.style.display = 'none'; return; }
+  if (mode === 'off' && !spec.liveAsk) { row.style.display = 'none'; return; }
   row.style.display = '';
   // Default COLLAPSED, ALWAYS — including while the turn is actively
   // streaming. Only an explicit user toggle (activityExpandByKey,

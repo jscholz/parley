@@ -27,7 +27,7 @@ export function callCardSubtitle(spec: { live?: boolean; durationMs?: number; vi
 
 /** Who said a line of a live call, as its row labels it. */
 export function liveLineLabel(role: 'user' | 'assistant', agent: string): string {
-  return role === 'user' ? 'You · live call' : `${agent} · live call`;
+  return role === 'user' ? 'You' : agent;
 }
 
 /** The origin of a turn a live call put to the agent (audio-bridge
@@ -36,17 +36,57 @@ export function liveLineLabel(role: 'user' | 'assistant', agent: string): string
 export const LIVE_ASK_ORIGIN = 'live_ask';
 const LIVE_ASK_REQUEST = '[Request from the live call]';
 
-/** A hand-over's request and the call context the agent got with it.
- *  Pure; a text without the digest is all request. */
-export function liveAskView(text: string): { request: string; context: string[] } {
-  const t = String(text || '').replace(/^\s*\[voice\]\s*/, '');
-  const i = t.indexOf(LIVE_ASK_REQUEST);
-  if (i < 0) return { request: t.trim(), context: [] };
-  const context = t.slice(0, i).split('\n').map((l) => l.trim()).filter((l) => l && !/^\[Live call\b/.test(l));
-  return { request: t.slice(i + LIVE_ASK_REQUEST.length).trim(), context };
+export interface LiveAsk {
+  request: string;
+  context: string[];
+  pictures?: number;
+  voicedAnswer?: string;
+  answer?: string;
+  verdict?: LiveVerdict;
 }
 
-/** The line the chat shows for a hand-over (owner, box round 1). */
-export function liveAskSummary(request: string, agent: string): string {
-  return `Asked ${agent || 'your agent'} during the call: ${request}`;
+export type LiveVerdict = { kind: 'confirmed' } | { kind: 'corrected'; correction: string };
+
+/** Keep unrecognised requests intact. One frame can have
+ * both a path and a screenshot tag. */
+export function liveAskView(text: string): LiveAsk {
+  const t = String(text ?? '').replace(/^\s*\[voice\]\s*/, '').trim();
+  const i = t.indexOf(LIVE_ASK_REQUEST);
+  const context = i < 0 ? [] : t.slice(0, i).split('\n').map(l => l.trim())
+    .filter(l => l && !/^\[Live call\b/.test(l));
+  const body = i < 0 ? t : t.slice(i + LIVE_ASK_REQUEST.length).trim();
+  let paths = 0, screenshots = 0;
+  const request = body.split('\n').filter(line => {
+    if (/^\[Image attached at: .+\]$/i.test(line.trim())) paths++;
+    else if (/^\[screenshot\]$/i.test(line.trim())) screenshots++;
+    else return true;
+    return false;
+  }).join('\n').trim();
+  const ask: LiveAsk = { request, context };
+  if (paths || screenshots) ask.pictures = Math.max(paths, screenshots);
+  const marker = /The voice model has already answered the person:\s*["“]([\s\S]+?)["”]\s*\.?\s*(?:Write two lines in the content field\b[\s\S]*)?$/i.exec(request);
+  if (marker && marker.index > 0 && marker[1].trim()) {
+    ask.request = request.slice(0, marker.index).trim();
+    ask.voicedAnswer = marker[1].trim();
+  }
+  return ask;
+}
+
+export function liveReplyView(text: string): Pick<LiveAsk, 'answer' | 'verdict'> {
+  const reply = String(text ?? '').trim();
+  const split = reply.lastIndexOf('\n');
+  const last = reply.slice(split + 1).trim();
+  const answer = reply.slice(0, split + 1).trim();
+  if (/^CONFIRMED[.!?,:;…]*$/i.test(last)) return { answer, verdict: { kind: 'confirmed' } };
+  if (/^(Actually|Not quite),/i.test(last)) return { answer, verdict: { kind: 'corrected', correction: last } };
+  return { answer: reply };
+}
+
+export function spokenTextKey(text: string): string {
+  return text.replace(/[“”"]/g, '').replace(/[‘’]/g, "'").replace(/^'|'$/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+export function liveAskSummary(ask: LiveAsk, agent: string): string {
+  const name = agent || 'your agent';
+  return ask.voicedAnswer ? `${name} checked: ${ask.request}` : `Asked ${name}: ${ask.request}`;
 }

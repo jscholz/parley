@@ -42,6 +42,7 @@ export function userIdentityText(text: string): string {
 }
 import type {
   ActivityRowSpec,
+  LiveLineSpec,
   ActivityTool,
   ArtifactCardSpec,
   AssistantBubbleSpec,
@@ -51,6 +52,7 @@ import type {
   PendingSend,
   UserBubbleSpec,
 } from './types.ts';
+import { LIVE_ASK_ORIGIN, liveAskView, liveReplyView, spokenTextKey } from './liveCall.ts';
 import { formatTurnStatus } from '../util/progressHeartbeat.ts';
 
 export function project(state: ChatState): BubbleSpec[] {
@@ -186,8 +188,9 @@ export function project(state: ChatState): BubbleSpec[] {
         userKeys.add(key);
         // Machine-written attachment notes ("[Image attached at: …]",
         // "[screenshot]", "[94 images]") are for the model, not the bubble.
-        const spec: UserBubbleSpec = { kind: 'user', key, text: stripAttachmentNotes(item.content || ''), timestamp: ts, delivery: 'delivered' };
+        const spec: UserBubbleSpec = { kind: 'user', key, text: item.content || '', timestamp: ts, delivery: 'delivered' };
         if (typeof (item as any).origin === 'string' && (item as any).origin) spec.origin = (item as any).origin;
+        if (spec.origin !== LIVE_ASK_ORIGIN) spec.text = stripAttachmentNotes(spec.text);
         if (typeof (item as any).display_text === 'string' && (item as any).display_text) spec.displayText = (item as any).display_text;
         const notices = pdfNotices(item.content || '');
         if (notices.length) spec.notices = notices;
@@ -840,7 +843,51 @@ export function project(state: ChatState): BubbleSpec[] {
       });
     }
   }
-  return specs;
+  return projectLiveAsks(specs);
+}
+
+// Pair after sorting and deduplication so history and SSE share the same
+// rules. Only a verification consumes its turn's first assistant reply.
+function projectLiveAsks(specs: BubbleSpec[]): BubbleSpec[] {
+  if (!specs.some(s => s.kind === 'user' && s.origin === LIVE_ASK_ORIGIN)) return specs;
+  const result: BubbleSpec[] = [];
+  const voices = new Map<string, LiveLineSpec>();
+  let nearest: LiveLineSpec | undefined;
+  let pending: ActivityRowSpec['liveAsk'];
+  let target: LiveLineSpec | undefined;
+  for (const spec of specs) {
+    if (spec.kind === 'gap' || (spec.kind === 'artifact' && spec.captureKind === 'live-call')) {
+      voices.clear();
+      nearest = pending = undefined;
+    }
+    if (spec.kind === 'liveLine' && spec.role === 'assistant') {
+      voices.set(spokenTextKey(spec.text), spec);
+      nearest = spec;
+    }
+    if (spec.kind === 'user') {
+      pending = undefined;
+      if (spec.origin === LIVE_ASK_ORIGIN) {
+        const ask = liveAskView(spec.text);
+        const images = spec.attachments?.filter(a => a.mimeType?.startsWith('image/')).length;
+        if (images) ask.pictures = Math.max(images, ask.pictures ?? 0);
+        result.push({ kind: 'activityRow', key: 'ask:' + spec.key, timestamp: spec.timestamp,
+          tools: [], complete: true, liveAsk: ask });
+        if (ask.voicedAnswer) {
+          pending = ask;
+          target = voices.get(spokenTextKey(ask.voicedAnswer)) ?? nearest;
+        }
+        continue;
+      }
+    }
+    if (pending && spec.kind === 'assistant') {
+      Object.assign(pending, spec.streaming ? { answer: spec.text } : liveReplyView(spec.text));
+      if (target && pending.verdict) target.verdict = pending.verdict;
+      pending = undefined;
+      continue;
+    }
+    result.push(spec);
+  }
+  return result;
 }
 
 // ── helpers ────────────────────────────────────────────────────────────

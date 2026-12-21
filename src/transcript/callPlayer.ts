@@ -9,8 +9,8 @@
  *                Live call · 1:05 · with video
  *   [frame]  ───●──────── 0:12 · 3/14                     (when frames exist)
  *   [▶] [−15] ────────── 0:12 / 1:05 [+15] [1×]           (capturePlayer strip)
- *   +0:01  You · live call    Hello there
- *   +0:03  Agent · live call  Hi, how can I help?          (tap the time: seek)
+ *   +0:01  You    Hello there
+ *   +0:03  Agent  Hi, how can I help?          (tap the time: seek)
  *
  * Reads only: GET /captures/{id} (length, frames, status), GET
  * /captures/{id}/lines, and the audio/frames routes the strips already use.

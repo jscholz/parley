@@ -29,7 +29,7 @@ const line = (id: string, role: 'user' | 'assistant', text: string, ts: number):
   ({ id: ts, parley_id: id, role, content: text, timestamp: ts, kind: 'live', origin: 'live' } as any);
 
 describe('project: live call lines', () => {
-  it('are their own kind, in time order between the turns, never a bubble', () => {
+  it('are their own kind, in time order between the turns, independent of turn tracking', () => {
     const s = state({ durable: [
       u('umsg_1', 'call me', T0),
       line('live_1', 'user', 'What is on tomorrow?', T0 + 1000),
@@ -96,8 +96,8 @@ describe('a live call card', () => {
     assert.equal(callCardSubtitle({ durationMs: 3_725_000, video: false }), 'Live call · 1:02:05');
     assert.equal(callCardSubtitle({}), 'Live call');
     assert.equal(fmtCallDuration(0), '0:00');
-    assert.equal(liveLineLabel('user', 'redacted'), 'You · live call');
-    assert.equal(liveLineLabel('assistant', 'redacted'), 'redacted · live call');
+    assert.equal(liveLineLabel('user', 'redacted'), 'You');
+    assert.equal(liveLineLabel('assistant', 'redacted'), 'redacted');
   });
 
   it('a capture_changed card report carries kind, duration and video into the spec', () => {
@@ -173,7 +173,7 @@ describe('live #2: a call in progress, lines in arrival order around the card an
   });
 });
 
-import { liveAskView, liveAskSummary } from './liveCall.ts';
+import { liveAskView, liveAskSummary, liveReplyView } from './liveCall.ts';
 
 describe('a live call asking the agent (origin live_ask)', () => {
   it('shows the request; the digest is the context behind it', () => {
@@ -185,7 +185,75 @@ describe('a live call asking the agent (origin live_ask)', () => {
     assert.deepEqual(liveAskView('[voice] [Live call, the last things said]\nUser: x\n\n[Request from the live call]\nbook it'), { request: 'book it', context: ['User: x'] },
       'an older turn tagged [voice] reads the same');
     assert.deepEqual(liveAskView('book it'), { request: 'book it', context: [] }, 'no digest: all request');
-    assert.equal(liveAskSummary('book it', 'redacted'), 'Asked redacted during the call: book it');
-    assert.equal(liveAskSummary('book it', ''), 'Asked your agent during the call: book it');
+    assert.equal(liveAskSummary(liveAskView('book it'), 'redacted'), 'Asked redacted: book it');
+    assert.equal(liveAskSummary(liveAskView('book it'), ''), 'Asked your agent: book it');
+  });
+});
+
+describe('live call verification', () => {
+  const question = 'Describe the bathroom tiles.';
+  const prompt = '[Live call, the last things said (most recent last)]\nUser: Can you see me?\nVoice: Yes, I can see you.\n\n'
+    + '[Request from the live call]\n' + question
+    + '\n\nThe voice model has already answered the person: "They are white."\n\n'
+    + 'Write two lines in the content field. Give a correction starting with "Actually," or "Not quite,".'
+    + '\n[Image attached at: /path/frame.jpg]\n[screenshot]\n[Image attached at: /path/frame2.jpg]\n[screenshot]';
+  const ask = { ...u('umsg_check', prompt, T0 + 2000), origin: 'live_ask' };
+
+  it('keeps only the question, digest, voiced answer and picture count', () => {
+    const view = liveAskView(prompt);
+    assert.deepEqual(view, { request: question, context: ['User: Can you see me?', 'Voice: Yes, I can see you.'],
+      pictures: 2, voicedAnswer: 'They are white.' });
+    assert.equal(liveAskSummary(view, 'redacted'), 'redacted checked: ' + question);
+  });
+
+  it('folds a confirmation into the activity and marks the matching earlier voice', () => {
+    const rows = project(state({ durable: [
+      line('live_a', 'assistant', '“They  are\nwhite.”', T0),
+      line('live_b', 'assistant', 'Anything else?', T0 + 1000),
+      ask, a('msg_check', 'White tiles.\n confirmed!  \n', T0 + 3000),
+    ] }));
+    assert.deepEqual(rows.map(r => r.kind), ['liveLine', 'liveLine', 'activityRow']);
+    assert.ok(rows[0].kind === 'liveLine' && rows[1].kind === 'liveLine' && rows[2].kind === 'activityRow');
+    assert.equal(rows[0].verdict?.kind, 'confirmed');
+    assert.equal(rows[1].verdict, undefined);
+    assert.equal(rows[2].liveAsk?.answer, 'White tiles.');
+    assert.equal(rows[2].liveAsk?.verdict?.kind, 'confirmed');
+  });
+
+  it('falls back to the nearest voice for a correction', () => {
+    const correction = 'Actually, they are grey slate.';
+    const rows = project(state({ durable: [
+      line('live_a', 'assistant', 'White.', T0), ask, a('msg_check', 'Grey slate.\n' + correction, T0 + 3000),
+    ] }));
+    assert.ok(rows[0].kind === 'liveLine' && rows[1].kind === 'activityRow');
+    assert.deepEqual(rows[0].verdict, { kind: 'corrected', correction });
+    assert.deepEqual(rows[1].liveAsk?.verdict, rows[0].verdict);
+    assert.equal(rows[1].liveAsk?.answer, 'Grey slate.');
+    assert.equal(liveReplyView('No.\nNot quite, slate.').verdict?.kind, 'corrected');
+  });
+
+  it('waits for a final before marking an inflight verification', () => {
+    const s = state({ durable: [line('live_a', 'assistant', 'They are white.', T0)],
+      inflight: [
+        { type: 'user_message', chat_id: 'call', message_id: 'umsg_check', origin: 'live_ask', text: prompt },
+        { type: 'reply_delta', chat_id: 'call', message_id: 'msg_check', text: 'White.\nCONFIRMED' },
+      ] as ChatState['inflight'] });
+    const partial = project(s);
+    assert.ok(partial[0].kind === 'liveLine' && !partial[0].verdict);
+    assert.ok(partial[1].kind === 'activityRow' && partial[1].liveAsk?.answer === 'White.\nCONFIRMED');
+    assert.ok(!partial.some(row => row.kind === 'assistant'));
+    s.inflight.push({ type: 'reply_final', chat_id: 'call', message_id: 'msg_check' });
+    const final = project(s);
+    assert.ok(final[0].kind === 'liveLine' && final[0].verdict?.kind === 'confirmed');
+  });
+
+  it('leaves a delegated answer in chat and preserves unknown text', () => {
+    const garbage = '???\nThe voice model has already answered the person: "unfinished';
+    const rows = project(state({ durable: [{ ...ask, content: garbage }, a('msg_job', 'Done.', T0 + 3000)] }));
+    assert.deepEqual(rows.map(r => r.kind), ['activityRow', 'assistant']);
+    assert.ok(rows[0].kind === 'activityRow');
+    assert.equal(rows[0].liveAsk?.request, garbage);
+    assert.deepEqual(liveReplyView('CONFIRMED\n???'), { answer: 'CONFIRMED\n???' });
+    assert.deepEqual(liveAskView(''), { request: '', context: [] });
   });
 });
