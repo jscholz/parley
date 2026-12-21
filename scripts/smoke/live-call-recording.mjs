@@ -1,8 +1,8 @@
 // Live voice calls are recorded (docs/LIVE_VOICE.md §9–§10) — the web
 // client's half:
 //
-//   R1  a call's lines from history render as live-call rows (not bubbles,
-//       labelled "· live call"), in time order between the turns; the
+//   R1  a call's lines from history render as ordinary bubbles (since
+//       2026-12-21; no "· live call" label), in time order between the turns; the
 //       call's card says "Live call · 1:35 · with video"
 //   R2  a `live_rows` envelope adds the new line in place, no refetch
 //   R3  opening the call card shows the CALL PLAYER (a sheet over the
@@ -68,9 +68,11 @@ const state = () => {
   const kids = Array.from(t.children).filter((c) => c.getAttribute('data-key'));
   return {
     order: kids.map((c) => c.getAttribute('data-key')),
-    lines: Array.from(t.querySelectorAll('.live-line')).map((l) => ({
-      key: l.getAttribute('data-key'), role: l.dataset.role,
-      who: l.querySelector('.live-line-who')?.textContent, text: l.querySelector('.live-line-text')?.textContent,
+    // Since 2026-12-21 a live call's lines are ordinary bubbles (user s0 / agent), no "· live call" label.
+    lines: ['live_lc_u1', 'live_lc_a1'].map((k) => t.querySelector(`[data-key="${k}"]`)).filter(Boolean).map((l) => ({
+      key: l.getAttribute('data-key'), role: l.classList.contains('s0') ? 'user' : 'assistant',
+      bubble: l.classList.contains('line'), label: /· live call/.test(l.textContent || ''),
+      text: (l.querySelector('.text')?.textContent || '').trim(),
     })),
     bubbles: t.querySelectorAll('.line.s0, .line.s1').length,
     card: (() => {
@@ -116,25 +118,25 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, () => /LC-REPLY-MARK/.test(document.getElementById('transcript')?.textContent || ''), null, { timeout: 8000, label: 'R1: history did not render' });
   let st = await page.evaluate(state);
   assert(st.lines.length === 2, `R1: two live lines: ${JSON.stringify(st.lines)}`);
-  assert(st.lines[0].role === 'user' && st.lines[0].who === 'You · live call' && st.lines[0].text === 'What am I holding?', `R1 user line: ${JSON.stringify(st.lines[0])}`);
-  assert(st.lines[1].role === 'assistant' && / · live call$/.test(st.lines[1].who), `R1 voice line: ${JSON.stringify(st.lines[1])}`);
+  assert(st.lines[0].role === 'user' && st.lines[0].bubble && !st.lines[0].label && /What am I holding\?/.test(st.lines[0].text), `R1 user line: ${JSON.stringify(st.lines[0])}`);
+  assert(st.lines[1].role === 'assistant' && st.lines[1].bubble && !st.lines[1].label, `R1 voice line: ${JSON.stringify(st.lines[1])}`);
   const idx = (k) => st.order.indexOf(k);
   assert(idx('umsg_lc_1') < idx('art_00000000000000c1') && idx('art_00000000000000c1') < idx('live_lc_u1')
     && idx('live_lc_u1') < idx('live_lc_a1') && idx('live_lc_a1') < idx('msg_lc_1'), `R1 order: ${st.order}`);
   assert(st.card && st.card.icon === 'call' && st.card.sub === 'Live call · 1:35 · with video', `R1 card: ${JSON.stringify(st.card)}`);
   const ask = await page.evaluate(() => {
     const t = document.getElementById('transcript');
-    const note = t.querySelector('.line.live-ask-note');
+    const row = t.querySelector('.live-ask');
     const userBubbles = [...t.querySelectorAll('.line.s0')].map((b) => b.textContent);
     return {
-      line: note?.querySelector('.live-ask-line')?.textContent || null,
-      contextShown: !!note?.querySelector('details[open]'),
-      context: note?.querySelector('.parley-note-body')?.textContent || null,
+      line: row?.querySelector('.ar-summary-label')?.textContent || null,
+      expanded: !!row?.querySelector('details[open]'),
+      context: row?.textContent || null,
       leaked: userBubbles.some((b) => /\[Live call|\[voice\]|LC-ASK-MARK/.test(b)),
     };
   });
-  assert(/^Asked .+ during the call: LC-ASK-MARK What is the user holding\?$/.test(ask.line || '') && !ask.contextShown
-    && /User: What am I holding\?/.test(ask.context || '') && !ask.leaked, `R1 the hand-over is one compact line, the digest behind a disclosure: ${JSON.stringify(ask)}`);
+  assert(/^Asked .+: LC-ASK-MARK What is the user holding\?$/.test(ask.line || '') && !ask.expanded
+    && /What am I holding\?/.test(ask.context || '') && !ask.leaked, `R1 the hand-over is one collapsed tool-style row, the digest inside it: ${JSON.stringify(ask)}`);
   log('R1 live lines render as call rows in order; the card says Live call · 1:35 · with video; the hand-over is one line');
 
   // ── R2 live_rows envelope ───────────────────────────────────────────
@@ -192,7 +194,7 @@ export default async function run({ page, log, mock }) {
     shelf: JSON.parse(localStorage.getItem('parley.docs.v2') || '{"docs":[]}').docs?.length ?? 0,
   }));
   assert(pl.sub === 'Live call · 1:35 · with video' && pl.strip, `R3 player head + audio strip: ${JSON.stringify(pl)}`);
-  assert(pl.lines[0] === '+0:01|You · live call|LC-PLAYER-MARK What am I holding?' && / · live call\|Let me ask your agent\.$/.test(pl.lines[1]), `R3 lines: ${JSON.stringify(pl.lines)}`);
+  assert(pl.lines[0] === '+0:01|You|LC-PLAYER-MARK What am I holding?' && /\|Let me ask your agent\.$/.test(pl.lines[1]), `R3 lines: ${JSON.stringify(pl.lines)}`);
   assert(!pl.transcriptDoc && !pl.drawerDoc && pl.shelf === 0, `R3: no document opened for the call: ${JSON.stringify(pl)}`);
   await pollUntil(page, () => {
     const s = document.querySelector('.call-player .doc-frames');
