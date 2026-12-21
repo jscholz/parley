@@ -723,7 +723,7 @@ export function insertLiveRows(chatId: string, rows: ConversationItem[]): number
   let inflight = s.inflight;
   let added = 0;
   for (const row of rows) {
-    if (!row.parley_id || (!row.live_ask?.validated && !hasSpokenText(row.role, row.content))) continue;
+    if (!row.parley_id || (!row.live_ask?.validated && !hasSpokenText(row.content))) continue;
     const confirmed = confirmSpeech(s, row);
     if (have.has(row.parley_id)) {
       if (confirmed) notify(chatId);
@@ -1097,7 +1097,7 @@ function confirmSpeech(state: ChatState, row: ConversationItem): boolean {
 export function receiveSpeech(chat: string, key: string, item: string,
   event: { live_ask?: import('./liveCall.ts').LiveMeta; role: 'user' | 'assistant'; text: string; is_final: boolean; interrupted?: boolean },
   now: number, audible: boolean): void {
-  if (!item || (!event.live_ask?.validated && !hasSpokenText(event.role, event.text))) return;
+  if (!item || (!event.live_ask?.validated && !hasSpokenText(event.text))) return;
   const state = getState(chat);
   const lines = state.speech ??= [];
   let line = lines.find(l => l.key === key);

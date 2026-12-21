@@ -105,17 +105,17 @@ describe('live_rows envelope → the store', () => {
     assert.deepEqual(keys(), ['msg_seed', 'ask:umsg_call']);
   });
 
-  it('does not reserve a spoken id for an empty line or bare user label', () => {
+  it('ignores blank lines and keeps a spoken "You" without validation metadata', () => {
     const st = store.getState(chat);
     const row = { parley_id: 'live_1', role: 'user', created_at: T0 / 1000 };
-    for (const content of ['', '  ', 'You']) {
+    for (const content of ['', '  ']) {
       assert.equal(noteLiveRows(chat, { rows: [{ ...row, content }] }), 0);
     }
-    assert.equal(noteLiveRows(chat, { rows: [{ ...row, content: 'You there?' }] }), 1);
+    assert.equal(noteLiveRows(chat, { rows: [{ ...row, content: 'You' }] }), 1);
     assert.deepEqual(project(st).map(r => r.key), ['live_1']);
     assert.deepEqual(project(state({ durable: [
-      line('bad', 'user', 'You', T0), line('silent', 'assistant', ' ', T0), u('typed', 'You', T0),
-    ] })).map(r => r.key), ['typed']);
+      line('spoken', 'user', 'You', T0), line('silent', 'assistant', ' ', T0), u('typed', 'You', T0),
+    ] })).map(r => r.key), ['spoken', 'typed']);
   });
 
   it('leaves an unloaded chat, or one whose tail is not on screen, to the next page read', () => {

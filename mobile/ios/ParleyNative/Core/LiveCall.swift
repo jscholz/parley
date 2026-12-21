@@ -354,8 +354,7 @@ struct LiveCallState {
             }
             guard let role = Speaker(rawValue: event["role"] as? String ?? ""),
                   let text = event["text"] as? String, let final = event["is_final"] as? Bool else { return nil }
-            guard let id = event["item_id"] as? String, !id.isEmpty, !text.isEmpty,
-                  !(role == .user && text == "You" && meta?.validated != true) else { return nil }
+            guard let id = event["item_id"] as? String, !id.isEmpty, !text.isEmpty else { return nil }
             let index = lines.firstIndex { $0.item == id && $0.role == role.rawValue } ?? lines.count
             if index == lines.count {
                 guard !storedItems.contains(role.rawValue + ":" + id) else { return nil }

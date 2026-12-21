@@ -1216,7 +1216,9 @@ class LiveSession:
             return frames
 
         try:
-            prompt = with_digest(request, list(self._lines))
+            # In meetings the speaker may be someone other than the owner.
+            label = None if self.config.meeting else (self.peer.extra.get("agent_label") or "redacted")
+            prompt = with_digest(request, list(self._lines), agent_label=label)
             if self.config.meeting:
                 if url := self.peer.extra.get("meeting_url"):
                     stored = await meeting_context(url, self.peer.extra.get("chat_id"))
@@ -1226,7 +1228,9 @@ class LiveSession:
                 prompt = MEETING_PREAMBLE + prompt
             meta = call.get("sage")
             if meta:
-                meta.update(kind="delegate", request=request, context=prompt.split("[Request from")[0].splitlines()[1:])
+                context = prompt.split("[Request from")[0].splitlines()[1:]
+                meta.update(kind="delegate", request=request,
+                            context=[line for line in context if not line.startswith("[Live call:")])
                 if not self.client:
                     from live_assist import hosted_request
                     hosted_request(meta)
@@ -1325,16 +1329,19 @@ def spoken_tool_output(reply: AgentReply, *, meeting=False) -> Dict[str, Any]:
     return out
 
 
-def with_digest(request: str, lines) -> str:
+def with_digest(request: str, lines, *, agent_label: Optional[str] = None) -> str:
     """The request handed to the agent, after a short plain digest of the
     call so far. The agent does not see the call's own lines in its
     context (they are Parley's rows, not its history), so without this a
     request like "book that" has no "that"."""
-    if not lines:
-        return request
     rendered = [f"{'User' if role == 'user' else 'Voice'}: {' '.join(text.split())}" for role, text in lines]
     while rendered and sum(len(r) + 1 for r in rendered) > DIGEST_MAX_CHARS:
         rendered.pop(0)
+    if agent_label:
+        label = " ".join(agent_label.split())
+        aliases = ' (also “redacted” or “redacted Bot”)' if label.lower().replace(" ", "") in ("redacted", "johnbot") else ""
+        rendered.insert(0, f'[Live call: “{label}”{aliases} refers to you, the agent. The speaker is the owner. '
+                           f'“Check {label}’s calendar” means check the owner’s calendar.]')
     if not rendered:
         return request
     return (

@@ -14,7 +14,7 @@ const spoken = (id, role, content, dt) => ({
 });
 const user = spoken('live_user', 'user', 'What is on tomorrow?', 1);
 const voice = spoken('live_voice', 'assistant', 'Let me check.', 2);
-const next = spoken('live_next', 'user', 'And Friday?', 4);
+const next = spoken('live_next', 'user', 'You', 4);
 const prompt = '[Live call, the last things said (most recent last)]\nUser: What is on tomorrow?\nVoice: Let me check.\n\n[Request from the live call]\nCheck my calendar.';
 const turn = { turn_id: 'turn_call', user_message_id: 'umsg_call' };
 const reply = { message_id: 'msg_call', text: 'Two meetings.' };
@@ -37,7 +37,7 @@ export default async function run({ page, mock, log }) {
     const inspect = (node, record) => {
       const text = node.querySelector('.text')?.textContent.trim() ?? '';
       if (record) added.push([node.dataset.key, text]);
-      if (node.matches('.line.s0') && (!text || text === 'You' || text.includes('[Live call'))) bad.push(text);
+      if (node.matches('.line.s0') && (!text || text.includes('[Live call'))) bad.push(text);
       const key = node.dataset.key;
       if (key?.startsWith('live_') || node.matches('.live-ask')) {
         if (!first.has(key)) first.set(key, node);
@@ -84,7 +84,7 @@ export default async function run({ page, mock, log }) {
   }), 'The collapsed hand-over should immediately follow the waveform bubble');
   push('turn_start', turn);
   // A placeholder must not claim the id of the real line that follows.
-  push('live_rows', { rows: [{ ...next, content: '' }, { ...next, content: 'You' }] });
+  push('live_rows', { rows: [{ ...next, content: '' }] });
   push('live_rows', { rows: [next] });
   push('live_rows', { rows: [next] });
   keys.push(next.parley_id);
