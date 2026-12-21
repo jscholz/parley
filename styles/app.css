@@ -8308,3 +8308,10 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   display: block; margin: .4em 0; padding: .55em .8em; border-radius: 8px;
   background: color-mix(in srgb, var(--approval) 15%, transparent);
 }
+
+.doc-drawer-content.meeting-transcript { max-width: 68ch; margin-inline: auto; line-height: 1.6; }
+.meeting-transcript .meeting-speaker { display: flex; align-items: baseline; gap: .75em; margin: 1.4em 0 .35em; font-weight: 600; }
+.meeting-transcript .meeting-speaker time { font-size: .83em; opacity: .65; font-weight: 400; font-variant-numeric: tabular-nums; }
+.meeting-transcript button.doc-speaker { font: inherit; color: var(--accent); background: none; padding: 0; border: none; cursor: pointer; }
+.meeting-transcript button.doc-speaker:hover { text-decoration: underline; }
+.doc-drawer-content.meeting-transcript p { margin: .3em 0; }

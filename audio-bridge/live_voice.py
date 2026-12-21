@@ -695,6 +695,7 @@ class LiveSession:
         # A reconnect with something to re-read holds the mic until the
         # server has said whether it takes earlier turns (context_seed).
         self._audio_open = False
+        self._pending_barge = None
         self.sage2 = False
         self.commands.clear()
         self.replies.clear()
@@ -769,7 +770,11 @@ class LiveSession:
     # ── a new connection: re-read the call, then the mic ──────────────
 
     async def _seed_then_open_audio(self) -> None:
-        items = proto.context_seed(self._caps, list(self._seed_lines))
+        lines = list(self._seed_lines)
+        if self.config.meeting:
+            lines.append(("user", "You are in a meeting with several people. A live meeting transcript exists. "
+                          "Use ask_agent to have the agent read or search it."))
+        items = proto.context_seed(self._caps, lines)
         for item in items:
             if not await self._send(item):
                 break
@@ -806,11 +811,19 @@ class LiveSession:
                 if not cmd or old.get("status") not in (None, "queued"):
                     return
                 self.commands[event["id"]] = cmd, event
+                if cmd["type"] == proto.C_RESPONSE_CREATE:
+                    logger.info("[live] grant event_id=%s status=%s reason=%s",
+                                event["id"], event.get("status"), event.get("reason"))
                 if event.get("status") == "applied":
                     for key in ("mute", "quiet"):
                         if cmd["type"] == "sage." + key:
                             self.effective[key] = cmd["on"]
             elif kind == proto.S_SAGE_UNIT:
+                if self._pending_barge and event.get("utterance_id") == self._pending_barge[0]:
+                    _, item = self._pending_barge
+                    self._pending_barge = None
+                    if item == self._audio_item and event.get("voice_measured") and event.get("voice_ms", 0) >= 350:
+                        await self.interrupt("sustained meeting speech")
                 for entry in event.get("admitted") or []:
                     self.admissions[entry["id"]] = (entry["kind"], event["input_seq"])
                 if event.get("reply_id"):
@@ -854,7 +867,9 @@ class LiveSession:
                 self._dc({**event, "type": "live-reply-held"})
             elif self.sage2 and kind == proto.S_SAGE_REPLY_DROPPED:
                 self._dc({**event, "type": "live-reply-dropped"})
-            logger.info("[live] peer %s %s item=%s", self.peer.peer_id, kind, event.get("item_id"))
+            logger.info("[live] peer %s %s held_id=%s utterance_id=%s held_seq=%s reason=%s",
+                        self.peer.peer_id, kind, event.get("held_id"), event.get("utterance_id"),
+                        event.get("held_seq"), event.get("reason"))
         else:
             logger.debug("[live] peer %s unhandled server extension %s", self.peer.peer_id, kind)
 
@@ -900,7 +915,11 @@ class LiveSession:
             pass  # configuration is already on its way; ready at session.updated
         elif kind == proto.S_SPEECH_STARTED:
             self._clear_idle_warning("speech")
-            await self.interrupt("the user started speaking")
+            # Sage reports measured speech on the following unit, not speech_started.
+            if self.config.meeting and self.client and self.track.queued_frames() and event.get("item_id"):
+                self._pending_barge = (event["item_id"], self._audio_item)
+            else:
+                await self.interrupt("the user started speaking")
         elif kind == proto.S_RESPONSE_CREATED:
             self._active_response = str((event.get("response") or {}).get("id") or "") or "active"
             self._idle.clear()
@@ -1221,14 +1240,18 @@ class LiveSession:
             prompt = with_digest(request, list(self._lines), agent_label=label)
             if self.config.meeting:
                 if url := self.peer.extra.get("meeting_url"):
+                    capture = url.split("/")[-2]
                     stored = await meeting_context(url, self.peer.extra.get("chat_id"))
                     if stored:
                         prompt = ("[Recent meeting transcript]\n" + stored[-DIGEST_MAX_CHARS:]
                                   + "\n\n[Request from the meeting]\n" + request)
+                    prompt = f"[Capture {capture}. Live transcript: GET {url}]\n" + prompt
                 prompt = MEETING_PREAMBLE + prompt
             meta = call.get("sage")
             if meta:
                 context = prompt.split("[Request from")[0].splitlines()[1:]
+                if self.config.meeting:
+                    meta["meeting"] = True
                 meta.update(kind="delegate", request=request,
                             context=[line for line in context if not line.startswith("[Live call:")])
                 if not self.client:
@@ -1310,10 +1333,10 @@ MEETING_PREAMBLE = (
 
 def meeting_public(text: str) -> str:
     lines = text.splitlines()
-    public = [line for line in lines if not line.lstrip().lower().startswith("private:")]
-    if len(public) == len(lines):
+    public = [re.split(r"\bPRIVATE:", line, maxsplit=1, flags=re.I)[0].rstrip() for line in lines]
+    if public == lines:
         return text
-    return "\n".join(public).strip() or "I've sent that to the owner privately."
+    return "\n".join(line for line in public if line).strip() or "I've sent that to the owner privately."
 
 
 def spoken_tool_output(reply: AgentReply, *, meeting=False) -> Dict[str, Any]:

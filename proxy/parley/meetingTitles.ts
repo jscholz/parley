@@ -64,7 +64,7 @@ export function transcriptBodyText(markdown: string): string {
     // Segment offsets: **[+M:SS]** — and diarized speaker labels:
     // **Speaker N** [H:MM:SS]:
     .replace(/\*\*\[\+[0-9:]+\]\*\*/g, ' ')
-    .replace(/\*\*Speaker \d+\*\*\s*\[[0-9:]+\]:/g, ' ')
+    .replace(/\*\*(?:[^*\n]+ \()?Speaker \d+\)?\*\*\s*\[[0-9:]+\]:/g, ' ')
     .replace(/\*\(transcription failed[^)]*\)\*/g, ' ')
     .replace(/[*_`#>]/g, ' ');
 }

@@ -119,7 +119,7 @@ export default async function run({ page, log, mock }) {
       document.querySelector('#doc-drawer-body .doc-drawer-subtitle')?.textContent || ''].join(' ').trim(),
     metaline: document.querySelector('#doc-drawer-body .doc-drawer-metaline')?.textContent || '',
     body: document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent || '',
-    speakerAnchors: document.querySelectorAll('#doc-drawer-body .doc-drawer-content strong.doc-speaker').length,
+    speakerAnchors: document.querySelectorAll('#doc-drawer-body .doc-drawer-content .doc-speaker').length,
   }));
   assert(healed.body.includes('RESTORED-DOC-MARKER'),
     `restored capture's transcript must be re-shelved, got body "${healed.body.slice(0, 120)}"`);

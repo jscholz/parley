@@ -67,9 +67,18 @@ export default async function run({ page, mock }) {
   await page.keyboard.press('Escape');
   assert.equal(await join.isVisible(), false);
   assert.equal(await page.evaluate(() => localStorage.getItem('parley.meetingJoin')), '1');
+  const connected = page.waitForResponse(r => r.url().endsWith('/api/rtc/offer') && r.ok());
   await page.click('#empty-chat-record');
   await page.waitForSelector('#self-view:visible');
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
+  await connected;
+  const aec = await page.evaluate(async () => {
+    const mic = await import('/build/audio/shared/capture.mjs');
+    const raw = mic.getActiveStream().getAudioTracks()[0].getSettings();
+    const voice = window.captionTrack.getSettings();
+    if (raw.echoCancellation || raw.noiseSuppression || raw.groupId !== voice.groupId) throw Error('Recorder settings changed');
+    return voice.echoCancellation;
+  });
   assert.equal(offer.mode, 'live');
   assert.ok(offer.meeting && offer.chat_id);
   assert.equal(offer.liveCallSave, 'off');
@@ -117,6 +126,11 @@ export default async function run({ page, mock }) {
   await page.waitForSelector('#meeting-voice.held');
   await event({ type: 'live-transcript', role: 'assistant', item_id: 'a', text: 'Let me check that for you.', is_final: true });
   await page.waitForSelector('#meeting-voice.speaking');
+  assert.equal(await page.evaluate(() => window.captionTrack.enabled), aec);
+  assert.ok(await page.evaluate(async () => {
+    const mic = await import('/build/audio/shared/capture.mjs');
+    return mic.getActiveStream().getAudioTracks()[0].enabled;
+  }));
   // Independent storage, no recorder or RTC. Fan the mocked server's
   // doc_show out to both SSE connections, including a settled correction.
   const context = await page.context().browser().newContext();
@@ -128,12 +142,16 @@ export default async function run({ page, mock }) {
     await waitForReady(watcher);
     for (const words of ['Hello room', 'Corrected greeting']) {
       const update = { ...doc, type: 'doc_show', chat_id: offer.chat_id, title: 'Meeting (live)',
-        live: true, content: '**Speaker 1** [0:01]: ' + words, displayed_at: Date.now() };
+        live: true, content: '**Speaker 1** [0:01]: ' + words + '\n\n**Speaker 1** [0:03]: Again\n\n**[+0:06]** Pending', displayed_at: Date.now() };
       for (const client of [mock, remote]) client.pushEnvelope({ ...update });
       for (const client of [page, watcher]) {
         await client.locator('#doc-drawer-body .doc-drawer-content').filter({ hasText: words }).waitFor({ state: 'attached', timeout: 6000 });
       }
     }
+    assert.equal(await reader.locator('.meeting-speaker').count(), 2);
+    assert.equal(await reader.locator('button.doc-speaker').count(), 1);
+    assert.equal(await reader.locator('.meeting-speaker time').first().textContent(), '0:01');
+    assert.equal(await reader.locator('p[data-seek="0:03"]').textContent(), 'Again');
   } finally { await context.close(); }
   await page.click('#meeting-voice');
   assert.deepEqual(await page.evaluate(() => window.meetingControl), { type: 'meeting-mute', muted: true });
@@ -142,15 +160,21 @@ export default async function run({ page, mock }) {
   const chat_id = offer.chat_id;
   const push = (type, data) => mock.pushEnvelope({ type, chat_id, ...data });
   const turn = { turn_id: 'turn_room', user_message_id: 'umsg_room' };
-  push('user_message', { message_id: turn.user_message_id, origin: 'live_ask', text: 'Check calendar' });
+  const live_ask = { version: 1, live_call: 'captions', generation: 1, call_id: 'job',
+    kind: 'delegate', request: 'Check calendar', meeting: true };
+  push('user_message', { message_id: turn.user_message_id, origin: 'live_ask', text: 'Check calendar', live_ask });
   push('turn_start', turn);
-  push('reply_final', { message_id: 'msg_room', text: 'Free tomorrow.\nPRIVATE: Clinic' });
+  push('reply_final', { message_id: 'msg_room', text: 'Free tomorrow. PRIVATE: Clinic', live_ask });
   push('turn_end', { ...turn, outcome: 'success', active_turns: 0 });
-  await page.waitForSelector('#transcript .agent .private-note:text("Clinic")');
+  await page.click('#transcript .live-ask .activity-row-summary');
+  await page.waitForSelector('#transcript .live-ask .private-note:text("Clinic")');
+  assert.equal(await page.locator('#transcript .agent .private-note').count(), 0);
   await page.click('#meeting-invite');
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   assert.equal(offer.mode, 'live');
+  const rejoined = page.waitForResponse(r => r.url().endsWith('/api/rtc/offer') && r.ok());
   await page.click('#meeting-invite');
+  await rejoined;
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   assert.equal(offer.mode, 'live');
   await waitFrame();

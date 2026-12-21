@@ -642,7 +642,9 @@ export function createDocModule(opts: {
       // The head already names the document; an agent-written doc that
       // opens with `# <same title>` would print it twice (design pass
       // 2026-11-06). Presentation-only — downloadDoc writes doc.content.
-      md.innerHTML = miniMarkdown(stripLeadingTitleHeading(docBody, doc.title));
+      const body = stripLeadingTitleHeading(docBody, doc.title);
+      if (isMeeting && /^(?:\*\*\[\+|\*\*[^*]*Speaker \d+)/m.test(body)) renderMeeting(md, body, doc.captureId!);
+      else md.innerHTML = miniMarkdown(body);
       // Off-origin links leave the app in a NEW window (2026-10-26: a link
       // in a doc navigated the installed PWA away with no way back). The
       // web-wide guard (externalLinkGuard.ts) is the belt; this is the
@@ -834,6 +836,70 @@ export function parseTsToken(text: string): number | null {
   return h * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10);
 }
 
+/** The stored markdown retains every offset for seek, export and ingest. */
+export function meetingBlocks(body: string) {
+  const blocks: { id?: string; name?: string; lines: { time?: string; text: string }[] }[] = [];
+  for (const text of body.split(/\n{2,}/)) {
+    if (!text.trim()) continue;
+    const turn = /^\*\*(?:([^*\n]+) \()?Speaker (\d+)\)?\*\* \[([\d:]+)\]:\s*([\s\S]*)$/.exec(text);
+    const draft = /^\*\*\[\+([\d:]+)\]\*\*\s*([\s\S]*)$/.exec(text);
+    const last = blocks.at(-1);
+    if (!turn && !draft) {
+      if (last?.name === '…' && !text.startsWith('**[MARK ')) last.lines.push({ text });
+      else blocks.push({ lines: [{ text }] });
+      continue;
+    }
+    const id = turn?.[2];
+    const name = turn ? turn[1] || `Speaker ${id}` : '…';
+    const line = { time: turn?.[3] ?? draft![1], text: turn?.[4] ?? draft![2] };
+    if (last?.name === name && last.id === id) last.lines.push(line);
+    else blocks.push({ id, name, lines: [line] });
+  }
+  return blocks;
+}
+
+function renderMeeting(md: HTMLElement, body: string, capture: string) {
+  md.classList.add('meeting-transcript');
+  for (const { id, name, lines } of meetingBlocks(body)) {
+    if (!name) {
+      md.insertAdjacentHTML('beforeend', miniMarkdown(lines[0].text));
+      continue;
+    }
+    const header = document.createElement('div');
+    header.className = 'meeting-speaker';
+    if (id) {
+      const button = document.createElement('button');
+      button.className = 'doc-speaker';
+      button.textContent = name;
+      button.title = 'Rename speaker';
+      button.onclick = async event => {
+        event.stopPropagation();
+        const value = window.prompt('Speaker name (clear to reset)', name);
+        if (value == null || value === name) return;
+        try {
+          const res = await fetch(apiUrl(`/api/parley/captures/${encodeURIComponent(capture)}`), {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ speaker_names: { [id]: value.trim() } }),
+          });
+          if (!res.ok) throw Error();
+        } catch { toast('Could not rename speaker. Try a short name without special characters.'); }
+      };
+      header.append(button);
+    } else header.append(name);
+    const stamp = document.createElement('time');
+    stamp.textContent = lines[0].time!;
+    header.dataset.seek = stamp.textContent;
+    header.append(stamp);
+    md.append(header);
+    for (const line of lines) {
+      const p = document.createElement('p');
+      p.textContent = line.text;
+      if (line.time) p.dataset.seek = line.time;
+      md.append(p);
+    }
+  }
+}
+
 /** Is a block-leading <strong> a SPEAKER label (diarized "**Name**" /
  *  "**Name:**" turn opener) rather than a timestamp/mark token
  *  ("**[+0:45]**", "**[MARK 1:05]**")? Every strong the transcript
@@ -869,7 +935,7 @@ export function wireTapToSeek(md: HTMLElement): void {
     if (!audio) return;
     let node: HTMLElement | null = (ev.target as HTMLElement).closest('p, li, h1, h2, h3, div');
     while (node && node !== md) {
-      const t = parseTsToken(node.textContent || '');
+      const t = parseTsToken(node.dataset?.seek ? `[${node.dataset.seek}]` : node.textContent || '');
       if (t !== null) {
         audio.currentTime = t;
         // Only FOLLOW along if the user is already listening — never

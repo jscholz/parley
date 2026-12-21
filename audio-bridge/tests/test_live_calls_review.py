@@ -604,7 +604,8 @@ async def test_meeting_controls_and_rollover():
             await server.end_session("max_seconds")
             await until(lambda: len(server.connections) == 2 and "audio" in server.on_connection(2))
             events = server.on_connection(2)
-            assert server.text_items(events[:events.index("audio")])
+            seed = server.text_items(events[:events.index("audio")])
+            assert "ask_agent" in seed[-1]["content"][0]["text"]
             assert server.sent("session.update")[-1]["session"]["sage"]["speak"] == "never"
             await c.session.set_meeting_mute(False)
             await until(lambda: len(server.sent("session.update")) == 4)
@@ -630,9 +631,10 @@ async def test_meeting_handover_only_returns_public_text():
         assert proxy.posts[0]["text"].startswith("[Meeting with other people")
         assert "PRIVATE:" in proxy.posts[0]["text"]
         assert "Corrected meeting words" in proxy.posts[0]["text"]
-        await proxy.agent_replies("Busy.\nPRIVATE: appointment")
-        await until(lambda: server.sent("conversation.item.create"))
-        item = server.sent("conversation.item.create")[0]["item"]
+        assert "GET " + url in proxy.posts[0]["text"]
+        await proxy.agent_replies("Busy. PRIVATE: appointment")
+        await until(lambda: len(server.sent("conversation.item.create")) == 2)
+        item = server.sent("conversation.item.create")[1]["item"]
         assert json.loads(item["output"]) == {"reply": "Busy."}
         assert not server.sent("response.create")
 

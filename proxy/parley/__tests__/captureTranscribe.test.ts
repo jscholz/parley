@@ -14,7 +14,7 @@ import * as os from 'node:os';
 
 import {
   initCapture, createCapture, activateCapture, putSegment, stopCapture,
-  addMark, getCapture, setCaptureHooks, listCaptures, sweepCaptures,
+  addMark, patchCapture, getCapture, setCaptureHooks, listCaptures, sweepCaptures,
 } from '../capture.ts';
 import {
   initCaptureTranscription, recoverPendingTranscriptions, rebuildTranscript,
@@ -298,6 +298,10 @@ test('diarize=true: stitched audio → speaker-turn transcript REPLACES transcri
   assert.ok(t.indexOf('[MARK 0:05]') < t.indexOf('Speaker 1'), 'mark interleaved by time');
   const plain = await fs.readFile(path.join(dir, m.id, 'transcript.plain.md'), 'utf8');
   assert.equal(await rebuildTranscript(m.id), t, 'late rebuild preserves diarized transcript');
+  await patchCapture(m.id, { speaker_names: { 0: 'Alex' } });
+  assert.match(await rebuildTranscript(m.id), /Alex \(Speaker 0\)/);
+  await patchCapture(m.id, { speaker_names: { 0: '' } });
+  assert.equal(await rebuildTranscript(m.id), t);
   assert.match(plain, /plain 0\./);            // stitched version preserved
   assert.ok(calls.some((u) => u.includes('/v1/transcribe-diarized')));
 });
@@ -638,12 +642,13 @@ test('offline burst drains once, corrects settled spans by overlap and preserves
     const body = String(init?.body);
     if (String(url).includes('transcribe-diarized')) {
       batches.push(Number(body));
-      const utterances = body === '15' ? [{ speaker: 0, start: 0, text: 'Full recording' }]
+      const utterances = body === '15' ? [{ speaker: 0, start: 0, text: 'Full recording' }, { speaker: 1, start: 20, text: 'End' }]
         : batches.length === 1 ? [
           { speaker: 8, start: 0, text: 'First' }, { speaker: 1, start: 20, text: 'Second' },
         ] : [
-          { speaker: 9, start: 0, text: 'Context only' }, { speaker: 9, start: 6, text: 'Same voice' },
-          { speaker: 1, start: 11, text: 'New voice' },
+          { speaker: 4, start: 0, text: 'Context only' }, { speaker: 9, start: 20, text: 'Second' },
+          { speaker: 9, start: 31, text: 'Same voice' },
+          { speaker: 1, start: 36, text: 'New voice' },
         ];
       return Response.json({ utterances });
     }
@@ -651,8 +656,8 @@ test('offline burst drains once, corrects settled spans by overlap and preserves
     return Response.json({ transcript: body });
   }, {
     pushFn: (doc: any) => docs.push(doc),
-    stitchFn: async (files: string[], out: string, _format: string, context?: string) => {
-      if (batches.length === 1) assert.match(context!, /5\.m4a$/);
+    stitchFn: async (files: string[], out: string, _format: string, context?: number) => {
+      if (batches.length === 1) assert.equal(context, 30000);
       await fs.writeFile(out, String(files.length));
       return out;
     },
@@ -670,10 +675,12 @@ test('offline burst drains once, corrects settled spans by overlap and preserves
     ['First', 1], ['Second', 2], ['Same voice', 2], ['New voice', 3],
     ['audio-12', undefined], ['audio-13', undefined], ['audio-14', undefined],
   ]);
+  await patchCapture(id, { speaker_names: { 1: 'Kim' } });
+  assert.match(await rebuildTranscript(id), /Kim \(Speaker 1\)/);
   await stopCapture(id);
   await waitFor(async () => docs.at(-1)?.live === false);
-  assert.deepEqual(batches, [6, 6, 15]);
-  assert.match(await rebuildTranscript(id), /Full recording/);
+  assert.deepEqual(batches, [6, 12, 15]);
+  assert.match(await rebuildTranscript(id), /Kim \(Speaker 1\).*Full recording/);
 });
 
 test('legacy 45 second uploads use recorder spans and cached text survives restart', async () => {
@@ -753,4 +760,15 @@ test('web seam metadata survives replay and trims only with a matching successor
   const units = (await getCapture(id)).segments;
   assert.deepEqual(seamLimits(units), [5006, undefined, undefined]);
   assert.deepEqual(seamLimits([first, units[2]]), [undefined, undefined]);
+});
+
+test('two returning voices use majority overlap despite shuffled IDs and a new participant', async () => {
+  const { correctedLines } = await import('../meetingWindow.ts');
+  const row = (speaker: number, t_ms: number, end_ms: number) =>
+    ({ peer: 'recorder', settled: true, first: 0, stop: 6, speaker, t_ms, end_ms, text: 'old' });
+  const turns = [[7, 0], [4, 9], [7, 21], [4, 31], [7, 37], [2, 41]]
+    .map(([speaker, start]) => ({ speaker, start, text: 'words' }));
+  const result = correctedLines(turns, [row(1, 0, 10000), row(2, 10000, 20000), row(1, 20000, 30000)],
+    30000, 60000, 0);
+  assert.deepEqual(result.map(r => [r.t_ms, r.speaker]), [[30000, 2], [36000, 1], [40000, 3]]);
 });

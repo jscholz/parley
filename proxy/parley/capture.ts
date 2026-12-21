@@ -45,6 +45,7 @@ export interface SegmentMeta {
 }
 
 export interface CaptureManifest {
+  speaker_names?: Record<string, string>;
   id: string;
   /** 'meeting' (absent on older manifests) or 'live-call': a live voice
    *  call recorded by the audio bridge (docs/LIVE_VOICE.md §Recording).
@@ -198,6 +199,7 @@ export interface CaptureHooks {
    *  end-of-meeting re-title). The transcript pipeline re-pushes the
    *  doc so shelf tabs follow the new name (2026-10-09). */
   onPatched?(m: CaptureManifest): void;
+  onSpeakerRename?(id: string): Promise<void>;
   /** Soft-discard (Recently Deleted tombstone) — pipelines drop queued
    *  work; the data stays on disk, restorable. */
   onDiscarded?(id: string): void;
@@ -1384,20 +1386,37 @@ export async function getHealth(id: string): Promise<any | null> {
   try { return JSON.parse(await fs.readFile(healthPath(id), 'utf8')); } catch { return null; }
 }
 
-export function patchCapture(id: string, patch: {
+interface CapturePatch {
+  speaker_names?: Record<string, string>;
   title?: string;
   linkedChat?: string | null;
   diarize?: boolean;
-}): Promise<CaptureManifest> {
-  return withCaptureLock(id, () => patchCaptureLocked(id, patch));
 }
 
-async function patchCaptureLocked(id: string, patch: {
-  title?: string;
-  linkedChat?: string | null;
-  diarize?: boolean;
-}): Promise<CaptureManifest> {
+export async function patchCapture(id: string, patch: CapturePatch): Promise<CaptureManifest> {
+  const m = await withCaptureLock(id, () => patchCaptureLocked(id, patch));
+  // Transcript writers may take the capture lock, so release it before awaiting them.
+  if (patch.speaker_names) await hooksFor(m)?.onSpeakerRename?.(id);
+  else {
+    try { hooksFor(m)?.onPatched?.(m); } catch { /* hook errors never break patch */ }
+  }
+  return m;
+}
+
+async function patchCaptureLocked(id: string, patch: CapturePatch): Promise<CaptureManifest> {
   const m = await readManifest(id);
+  if (patch.speaker_names !== undefined) {
+    if (captureKind(m) !== 'meeting' || !patch.speaker_names || typeof patch.speaker_names !== 'object'
+        || Array.isArray(patch.speaker_names)) throw new CaptureError(400, 'invalid speaker names');
+    const names = { ...m.speaker_names };
+    for (const [id, name] of Object.entries(patch.speaker_names)) {
+      if (!/^(0|[1-9]\d{0,5})$/.test(id) || typeof name !== 'string'
+          || !/^[\p{L}\p{M}\p{N}' .’-]{0,64}$/u.test(name)) throw new CaptureError(400, 'invalid speaker name');
+      if (name.trim()) names[id] = name.trim();
+      else delete names[id];
+    }
+    m.speaker_names = names;
+  }
   if (typeof patch.title === 'string' && patch.title.trim()) m.title = patch.title.trim();
   const linkChanged = patch.linkedChat !== undefined && patch.linkedChat !== m.linked_chat;
   if (patch.linkedChat !== undefined) m.linked_chat = patch.linkedChat;
@@ -1410,7 +1429,6 @@ async function patchCaptureLocked(id: string, patch: {
   }
   await saveManifest(m);
   notifyChanged(m, 'patched', { linkChanged });
-  try { hooksFor(m)?.onPatched?.(m); } catch { /* hook errors never break patch */ }
   return m;
 }
 
@@ -2184,6 +2202,7 @@ export async function handleCapturePatch(
   try {
     const body = await readJson(req);
     const manifest = await patchCapture(id, {
+      speaker_names: body.speaker_names,
       title: typeof body.title === 'string' ? body.title : undefined,
       linkedChat: body.linked_chat === undefined ? undefined
         : (typeof body.linked_chat === 'string' && body.linked_chat ? body.linked_chat : null),

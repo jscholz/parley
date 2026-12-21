@@ -1,7 +1,7 @@
 // Recorder uploads → cached batch text → durable lines → shared document.
 // Settled windows replace whole sequence spans. Final STT owns the document
 // after diarized_at. The cache also imports pre-upgrade recordings on boot.
-import { correctedLines, type Turn } from './meetingWindow.ts';
+import { correctedLines, speakerLabels, type Turn } from './meetingWindow.ts';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 
@@ -251,6 +251,11 @@ export function rebuildTranscript(id: string): Promise<string> {
   return serializeTranscript(id, () => renderTranscript(id));
 }
 
+function speakerLabel(m: CaptureManifest, id: number): string {
+  const name = m.speaker_names?.[id];
+  return name ? `${name} (Speaker ${id})` : `Speaker ${id}`;
+}
+
 async function renderTranscript(id: string): Promise<string> {
   const m = await getCapture(id);
   if (m.diarized_at) return fs.readFile(transcriptPath(m), 'utf8');
@@ -261,7 +266,7 @@ async function renderTranscript(id: string): Promise<string> {
   let markIdx = 0;
   const entries = captions.map(l => ({
     time: l.t_ms,
-    body: l.speaker ? `**Speaker ${l.speaker}** [${fmtOffset(l.t_ms)}]: ${l.text}`
+    body: l.speaker ? `**${speakerLabel(m, l.speaker)}** [${fmtOffset(l.t_ms)}]: ${l.text}`
       : `**[+${fmtOffset(l.t_ms)}]** ${liveParagraphs(l.text).join('\n\n')}`,
   }));
   for (const entry of entries.sort((a, b) => a.time - b.time)) {
@@ -404,14 +409,16 @@ async function correctWindows(id: string, j: CaptureJob): Promise<void> {
           units.slice(first, stop).some((s, i) => units[first + i + 1].t0_ms - s.t0_ms > 7500)) continue;
       const rows = await meetingLines(id);
       if (rows.some(l => l.peer === 'recorder' && l.settled && l.first === units[first].seq)) continue;
-      const prev = units[first - 1];
-      const context = prev && start - prev.t0_ms <= 6500 && rows.some(l => l.settled && l.stop === units[first].seq)
-        ? prev : undefined;
+      let from = first;
+      while (from > 0 && start - units[from - 1].t0_ms <= 150_000
+        && units[from].seq === units[from - 1].seq + 1
+        && units[from].t0_ms - units[from - 1].t0_ms <= 7500) from--;
+      const origin = units[from].t0_ms;
       const tmp = path.join(captureDirPath(id), `window-${tmpCounter++}.m4a`);
       try {
         const out = await (cfg.stitchFn ?? ffmpegStitch)(
-          units.slice(first, stop).map(s => segmentPath(id, s)), tmp, 'm4a',
-          context && segmentPath(id, context), seamLimits(units.slice(first, stop + 1)).slice(0, -1));
+          units.slice(from, stop).map(s => segmentPath(id, s)), tmp, 'm4a',
+          start - origin, seamLimits(units.slice(from, stop + 1)).slice(0, -1));
         const res = await (cfg.fetchFn ?? fetch)(new URL('/v1/transcribe-diarized' + keytermsQuery(), cfg.bridgeUrl).toString(), {
           method: 'POST', headers: { 'content-type': 'audio/mp4' },
           body: await fs.readFile(out), signal: AbortSignal.timeout(30_000),
@@ -419,7 +426,7 @@ async function correctWindows(id: string, j: CaptureJob): Promise<void> {
         if (!res.ok) throw new Error(`diarization HTTP ${res.status}`);
         const { utterances } = await res.json() as { utterances: Turn[] };
         if (!Array.isArray(utterances) || utterances.some(t => !Number.isFinite(t.start) || !Number.isInteger(t.speaker))) continue;
-        const lines = correctedLines(utterances, rows, start, end, context?.t0_ms);
+        const lines = correctedLines(utterances, rows, start, end, origin);
         if (!lines.length) continue;
         await serializeTranscript(id, async () => {
           if (j.stopped || jobs.get(id) !== j) return;
@@ -543,7 +550,7 @@ function renderDiarized(
   let turn: string[] = [];
   let turnStart = 0;
   const flush = () => {
-    if (turn.length) lines.push(`**Speaker ${curSpeaker}** [${fmtOffset(turnStart * 1000)}]: ${turn.join(' ')}`, '');
+    if (turn.length) lines.push(`**${speakerLabel(m, curSpeaker)}** [${fmtOffset(turnStart * 1000)}]: ${turn.join(' ')}`, '');
     turn = [];
   };
   for (const u of utterances) {
@@ -612,7 +619,9 @@ async function runDiarizePass(id: string): Promise<boolean> {
       const file = transcriptPath(m);
       await fs.copyFile(file, path.join(captureDirPath(m.id), 'transcript.plain.md')).catch(() => { /* first render may not exist */ });
       await markCapture(m.id, { diarized_at: Date.now() }).catch(() => { /* bookkeeping only */ });
-      const body = renderDiarized(m, utterances);
+      const labels = speakerLabels(utterances, await meetingLines(id), 0, Infinity);
+      const body = renderDiarized(await getCapture(id), utterances.map((u: Turn) =>
+        ({ ...u, speaker: labels.get(u.speaker) ?? u.speaker })));
       const tmp = `${file}.tmp-${process.pid}-${tmpCounter++}`;
       await fs.writeFile(tmp, body);
       await fs.rename(tmp, file);
@@ -754,6 +763,21 @@ export function initCaptureTranscription(config: TranscribeConfig): void {
       j.queue.push(seg);
       j.queue.sort((a, b) => a.seq - b.seq);
       void drain(m.id);
+    },
+    async onSpeakerRename(id) {
+      await serializeTranscript(id, async () => {
+        const m = await getCapture(id);
+        if (!m.diarized_at) return renderTranscript(id);
+        const file = transcriptPath(m);
+        const body = (await fs.readFile(file, 'utf8')).replace(
+          /^\*\*(?:[^*\n]+ \()?Speaker (\d+)\)?\*\*(?= \[[\d:]+\]:)/gm,
+          (_, n) => `**${speakerLabel(m, Number(n))}**`);
+        const tmp = `${file}.tmp-${process.pid}-${tmpCounter++}`;
+        await fs.writeFile(tmp, body);
+        await fs.rename(tmp, file);
+        return body;
+      });
+      await pushDoc(id, { immediate: true });
     },
     onPatched(m) {
       // A rename (reader ✎, pipeline re-title, pill sheet) must reach the

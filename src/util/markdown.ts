@@ -452,7 +452,7 @@ export function linkifyCaptureDocs(html) {
 
 // Render sensitive lines as inert text even if they contain media or links.
 export function renderAgentReply(text: string, render = miniMarkdown): string {
-  const parts = text.split(/(^[^\S\r\n]*PRIVATE:[^\r\n]*)/gim);
+  const parts = text.split(/(\bPRIVATE:[^\r\n]*)/gim);
   return parts.map((part, i) => i % 2
     ? '<span class="private-note"><span aria-label="Private">🔒</span> ' + escapeHtml(part.replace(/^\s*private:\s*/i, '')) + '</span>'
     : part ? render(part) : '').join('');

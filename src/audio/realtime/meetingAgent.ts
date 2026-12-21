@@ -14,13 +14,36 @@ export interface MeetingAgent {
   unavailable: () => void;
 }
 
+// Chromium can share a processed source with the recorder even when
+// requested settings differ. Require AEC, verify it, and only try aliases
+// the browser identifies as belonging to this same physical device.
+async function agentInput(raw: MediaStreamTrack, signal: AbortSignal) {
+  const { deviceId, groupId } = raw.getSettings();
+  const devices = groupId ? await navigator.mediaDevices.enumerateDevices().catch(() => []) : [];
+  const ids = new Set([deviceId, ...devices.filter(d => d.kind === 'audioinput'
+    && d.groupId === groupId).map(d => d.deviceId)]);
+  for (const id of ids) {
+    if (!id || signal.aborted) continue;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+        deviceId: { exact: id }, echoCancellation: { exact: true }, noiseSuppression: true,
+      } });
+      const track = stream.getAudioTracks()[0];
+      if (track === raw) break;
+      if (track?.getSettings().echoCancellation === true) return { track, gate: false };
+      track?.stop();
+    } catch { /* conflicting capture constraints or device busy */ }
+  }
+  return { track: raw.clone(), gate: true };
+}
+
 export function joinMeeting(
   lifetime: AbortSignal,
   captureId: string,
   agent: MeetingAgent,
 ): void {
   let pc: RTCPeerConnection | undefined;
-  let clone: MediaStreamTrack | undefined;
+  let input: MediaStreamTrack | undefined;
   let peerId: string | undefined;
   let closed = false;
   let audio: HTMLAudioElement | undefined;
@@ -49,7 +72,7 @@ export function joinMeeting(
     endSpeech(agent.chat);
     probe(null);
     if (audio) { audio.pause(); audio.srcObject = null; }
-    clone?.stop();
+    input?.stop();
     pc?.close();
     if (peerId) releasePeer(peerId);
   }
@@ -62,12 +85,17 @@ export function joinMeeting(
 
   async function connect(): Promise<void> {
     if (mic.currentOwner() !== 'meeting') return fail();
-    // Only the clone ever enters the peer or teardown path.
-    clone = mic.getActiveStream()?.getAudioTracks()[0]?.clone();
-    if (!clone) return fail();
-    clone.onended = fail;
+    const raw = mic.getActiveStream()?.getAudioTracks()[0];
+    if (!raw) return fail();
+    const { track, gate } = await agentInput(raw, lifetime);
+    input = track;
+    if (closed) return track.stop();
+    if (mic.currentOwner() !== 'meeting' || raw.readyState !== 'live') return fail();
+    let silentUntil = 0;
+    let lastTranscript = 0;
+    input.onended = fail;
     pc = new RTCPeerConnection({ iceServers: [] });
-    pc.addTransceiver(clone, { direction: 'sendrecv' });
+    pc.addTransceiver(input, { direction: 'sendrecv' });
     const channel = pc.createDataChannel('events', { ordered: true });
     const { chat, button } = agent;
     audio = new Audio();
@@ -89,6 +117,12 @@ export function joinMeeting(
       if (!audio) return;
       audible = !audio.muted && probe(audio.srcObject as MediaStream | null) > 0.006;
       const speaking = tickSpeech(chat, Date.now(), audible);
+      if (gate) {
+        // Half duplex only on devices that cannot supply independent AEC.
+        // Allow for room reflections and short pauses between words.
+        if (audible || (speaking && Date.now() - lastTranscript < 10000)) silentUntil = Date.now() + 320;
+        track.enabled = audio.muted || Date.now() >= silentUntil;
+      }
       button.classList.toggle('speaking', !audio.muted && (audible || speaking));
     }, 80);
     channel.onopen = () => {
@@ -114,6 +148,11 @@ export function joinMeeting(
       }
       if (ev?.type !== 'live-transcript' || typeof ev.text !== 'string') return;
       if (ev.role === 'assistant' && ev.item_id && peerId) {
+        if (gate && !audio?.muted && ev.text.trim()) {
+          lastTranscript = Date.now();
+          silentUntil = lastTranscript + 950;
+          track.enabled = false;
+        }
         const item = peerId + ':' + ev.item_id;
         receiveSpeech(agent.chat, 'live_dc_' + item, item, ev, Date.now(), audible);
       }

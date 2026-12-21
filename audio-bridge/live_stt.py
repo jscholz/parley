@@ -36,6 +36,7 @@ class Transcriber:
         self.queue = asyncio.Queue(150)
         self.offset = self.floor = 0
         self.segments = {}
+        self.final_received = asyncio.Event()
         self.windows = {}
         self.closed = set()
         self.last_unit = 0
@@ -93,6 +94,8 @@ class Transcriber:
                     start = base + round(tx.start*RATE)
                     if start not in self.segments or not self.segments[start].is_final:
                         self.segments[start] = tx
+                        if tx.is_final:
+                            self.final_received.set()
             except Exception as exc:
                 logging.warning("Live STT stream reset (%s)", type(exc).__name__)
             self.down = True
@@ -120,6 +123,8 @@ class Transcriber:
             self.windows[uid]["units"][e["input_seq"]] = e
 
     async def finish(self, uid):
+        # Don't discard a held meeting reply just because the provider's
+        # final arrived after the usual 750 ms grace. Stay inside this turn.
         await asyncio.sleep(.75)
         window = self.windows.pop(uid)
         self.closed.add(uid)
@@ -134,6 +139,18 @@ class Transcriber:
         start, end = units[0]["client_samples"][0], units[-1]["client_samples"][1]
         if start < self.floor:
             return
+        if self.owner.session.config.meeting:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 2
+            while not any(tx.is_final and start <= pos + round(tx.duration*RATE)//2 < end
+                          for pos, tx in self.segments.items()):
+                if uid != self.owner.current or self.floor > start:
+                    return
+                self.final_received.clear()
+                try:
+                    await asyncio.wait_for(self.final_received.wait(), deadline - loop.time())
+                except asyncio.TimeoutError:
+                    break
         parts = []
         for pos, tx in sorted(self.segments.items()):
             stop = pos + round(tx.duration*RATE)

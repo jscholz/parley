@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { parseTsToken, wireTapToSeek, speakerName, meetingMetaParts } from './doc.ts';
+import { meetingBlocks, parseTsToken, wireTapToSeek, speakerName, meetingMetaParts } from './doc.ts';
 import { docKindLabel, docKindIcon, icon } from '../../ui/icons.ts';
 
 // ── parseTsToken (player strip tap-to-seek; capture plan §3.6) ────────
@@ -210,4 +210,12 @@ test('shareCandidates: a file Chrome\'s share sheet takes (markdown goes as .txt
   assert.deepEqual([(txt[0].files as File[])[0].name, (txt[0].files as File[])[0].type], ['notes.txt', 'text/plain']);
   const src = shareCandidates({ content: 'print(1)', title: 'S', format: 'text', path: '/w/run.py' });
   assert.deepEqual([(src[0].files as File[])[0].name, (src[0].files as File[])[0].type], ['run.txt', 'text/plain']);
+});
+
+test('meeting blocks group adjacent speakers and pending lines while retaining seek times', () => {
+  const blocks = meetingBlocks('**Alex (Speaker 2)** [0:01]: First\n\n**Alex (Speaker 2)** [0:04]: Again'
+    + '\n\n**[+0:05]** Pending\n\n**[+0:09]** More\n\n**Speaker 1** [0:12]: Last');
+  assert.deepEqual(blocks.map(b => [b.name, b.id, b.lines.map(l => l.time)]), [
+    ['Alex', '2', ['0:01', '0:04']], ['…', undefined, ['0:05', '0:09']], ['Speaker 1', '1', ['0:12']],
+  ]);
 });

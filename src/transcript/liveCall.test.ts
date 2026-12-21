@@ -433,7 +433,7 @@ it('marks each PRIVATE line with a lock and escapes it in both reply views', asy
   const { renderAgentReply } = await import('../util/markdown.ts');
   const { escapeHtml } = await import('../util/dom.ts');
   for (const render of [undefined, escapeHtml]) {
-    const html = renderAgentReply('Public\n PRIVATE: <img>\nprivate: phone\nMore', render);
+    const html = renderAgentReply('Public. PRIVATE: <img>\nprivate: phone\nMore', render);
     assert.equal(html.match(/class="private-note"/g)?.length, 2);
     assert.match(html, /Public[\s\S]*🔒[\s\S]*&lt;img&gt;[\s\S]*phone[\s\S]*More/);
     assert.doesNotMatch(html, /<img>|private:/i);
@@ -457,6 +457,15 @@ describe('sage.2 hand-overs', () => {
     assert.ok(activity.kind === 'activityRow');
     assert.equal(activity.liveAsk?.answer, 'Actually, no');
     assert.equal(activity.liveAsk?.request, check.request);
+  });
+
+  it('folds meeting answers into the ask and leaves spoken text alone', () => {
+    const meta = { ...scope, kind: 'delegate' as const, meeting: true, call_id: 'd', request: 'Which city?' };
+    const specs = project(state({ durable: [{ ...ask, live_ask: meta },
+      { ...a('msg_d', 'Paris. PRIVATE: hotel', T0 + 1000), live_ask: meta }, target] }));
+    assert.deepEqual(specs.map(s => s.kind), ['liveLine', 'activityRow']);
+    assert.ok(specs[1].kind === 'activityRow');
+    assert.equal(specs[1].liveAsk?.answer, 'Paris. PRIVATE: hotel');
   });
 
   it('leaves missing targets unmarked and keeps a validated You', () => {

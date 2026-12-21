@@ -908,7 +908,7 @@ function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): Bu
         && (!m.utterance_id || m.utterance_id === s.live_ask?.utterance_id)
         : s.role === 'user' && !!m.utterance_id && m.utterance_id === s.live_ask?.utterance_id));
     const check = m.kind === 'check';
-    if (check) for (const reply of replies) consumed.add(reply);
+    if (check || m.meeting || spec.text.includes("[Meeting with other people present.")) for (const reply of replies) consumed.add(reply);
     if (check && line && m.reply_id && m.verdict) line.verdict = m.verdict;
     const activity = work.get('turn:' + spec.key);
     const rows = anchored.get(line ?? spec) ?? [];
@@ -975,7 +975,7 @@ function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): Bu
       Object.assign(ask, spec.streaming || !verification ? { answer: spec.text } : liveReplyView(spec.text));
       if (target && ask.verdict) target.verdict = ask.verdict;
       pending = undefined;
-      if (verification) continue;
+      if (verification || ask.meeting) continue;
     }
     result.push(spec, ...(anchored.get(spec) ?? []));
   }

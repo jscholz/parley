@@ -49,6 +49,7 @@ export function sameCall(a: LiveMeta, b?: LiveMeta): boolean {
 }
 
 export interface LiveAsk {
+  meeting?: boolean;
   request: string;
   context: string[];
   pictures?: number;
@@ -63,10 +64,12 @@ export type LiveVerdict = { kind: 'confirmed' } | { kind: 'corrected'; correctio
  * both a path and a screenshot tag. */
 export function liveAskView(text: string): LiveAsk {
   const t = String(text ?? '').replace(/^\s*\[voice\]\s*/, '').trim();
-  const i = t.indexOf(LIVE_ASK_REQUEST);
+  const meeting = t.startsWith('[Meeting with other people present.');
+  const header = meeting && t.includes('[Request from the meeting]') ? '[Request from the meeting]' : LIVE_ASK_REQUEST;
+  const i = t.lastIndexOf(header);
   const context = i < 0 ? [] : t.slice(0, i).split('\n').map(l => l.trim())
     .filter(l => l && !/^\[Live call\b/.test(l));
-  const body = i < 0 ? t : t.slice(i + LIVE_ASK_REQUEST.length).trim();
+  const body = i < 0 ? t : t.slice(i + header.length).trim();
   let paths = 0, screenshots = 0;
   const request = body.split('\n').filter(line => {
     if (/^\[Image attached at: .+\]$/i.test(line.trim())) paths++;
@@ -75,6 +78,7 @@ export function liveAskView(text: string): LiveAsk {
     return false;
   }).join('\n').trim();
   const ask: LiveAsk = { request, context };
+  if (meeting) ask.meeting = true;
   if (paths || screenshots) ask.pictures = Math.max(paths, screenshots);
   const marker = /The voice model has already answered the person:\s*["“]([\s\S]+?)["”]\s*\.?\s*(?:Write two lines in the content field\b[\s\S]*)?$/i.exec(request);
   if (marker && marker.index > 0 && marker[1].trim()) {

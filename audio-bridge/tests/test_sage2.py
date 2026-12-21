@@ -7,7 +7,7 @@ import pytest
 from aiohttp import web
 
 from test_live_voice import live_call, until
-from fake_realtime import FakeRealtimeServer
+from fake_realtime import FakeProxy, FakeRealtimeServer
 from fakes import serve
 from providers import Transcript
 from agent_turn import AgentReply
@@ -79,7 +79,10 @@ async def test_trace(monkeypatch, path):
             if e["type"] == "response.function_call_arguments.done":
                 assert e["call_id"] in s._seen_calls
         calls = [e["call_id"] for e in events if e["type"] == "response.function_call_arguments.done"]
-        outputs = [e["item"]["call_id"] for e in server.sent("conversation.item.create")]
+        items = [e["item"] for e in server.sent("conversation.item.create")]
+        if meeting:
+            assert items[0]["role"] == "user" and "ask_agent" in items[0]["content"][0]["text"]
+        outputs = [item["call_id"] for item in items if item["type"] == "function_call_output"]
         assert calls == outputs
         for cmd in server.events:
             assert outgoing.get(cmd["type"], set()) <= cmd.keys()
@@ -253,3 +256,52 @@ async def test_hosted_check_keeps_turn_and_reply_ids(monkeypatch):
         assert update["user_message_id"] == post["user_message_id"]
         assert update["answer"] == "Paris" and update["verdict"]["kind"] == "confirmed"
         assert not server.sent("response.create")
+
+
+@pytest.mark.asyncio
+async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
+    monkeypatch.delenv("PARLEY_PLATFORM_TOKEN", raising=False)
+    server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
+    proxy = FakeProxy()
+    async with live_call(server, proxy, meeting="redacted") as call:
+        s = call.session
+        for e in server.trace[2:10]:
+            await s._on_event(e)
+        assert not server.sent("response.create")
+        # Deepgram finishes just after the original 750 ms close deadline.
+        await asyncio.sleep(.85)
+        s.assist.stt.segments[0] = Transcript("redacted, check that.", True, .9, start=0, duration=.8)
+        s.assist.stt.final_received.set()
+        await until(lambda: server.sent("response.create"))
+        await s._on_event(server.trace[10])
+        await s._on_event(server.trace[14])
+        await until(lambda: proxy.posts)
+        assert proxy.posts[0]["live_ask"]["meeting"]
+        await proxy.agent_replies("Paris. PRIVATE: hotel")
+        await until(lambda: len(server.sent("conversation.item.create")) == 2)
+        output = server.sent("conversation.item.create")[-1]["item"]
+        assert json.loads(output["output"]) == {"reply": "Paris."}
+        second = server.trace[-2]
+        assert second["type"] == "sage.reply_held"
+        await s._on_event(second)
+        await until(lambda: len(server.sent("response.create")) == 2)
+        grants = server.sent("response.create")
+        assert [e["sage"]["held_id"] for e in grants] == [server.trace[8]["held_id"], second["held_id"]]
+        assert len({e["event_id"] for e in grants}) == 2
+
+
+@pytest.mark.asyncio
+async def test_meeting_waits_for_measured_barge(monkeypatch):
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
+    server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
+    async with live_call(server, meeting="redacted") as call:
+        s = call.session
+        call.track.feed(bytes(960))
+        for i, ms in enumerate([80, 600]):
+            uid = f"u{i}"
+            await s._on_event(dict(type="input_audio_buffer.speech_started", item_id=uid))
+            assert call.track.queued_frames()
+            await s._on_event(dict(server.trace[4], n=i+1, seq=5+i, utterance_id=uid, voice_ms=ms))
+        assert not call.track.queued_frames()
+        assert len(call.of("live-interrupted")) == 1

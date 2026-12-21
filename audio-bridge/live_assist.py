@@ -154,12 +154,16 @@ class Assist:
 
     async def grant(self, uid):
         async with self.session._mute_lock:
-            if self.held and self.held[0] == uid and self.allowed(uid) and self.wake == uid and uid not in self.granted:
-                _, hid, expiry = self.held
-                self.held = None
-                if time.monotonic() < expiry:
-                    self.granted.add(uid)
-                    await self.session.command(proto.C_RESPONSE_CREATE, sage={"held_id": hid})
+            if not self.held or self.held[0] != uid or not self.allowed(uid) or self.wake != uid:
+                return
+            _, hid, expiry = self.held
+            self.held = None
+            if time.monotonic() >= expiry or hid in self.granted:
+                return
+            # A client handover result can be held separately for the same utterance.
+            self.granted.add(hid)
+            event_id = await self.session.command(proto.C_RESPONSE_CREATE, sage={"held_id": hid})
+            logging.info("Grant held_id=%s utterance_id=%s event_id=%s", hid, uid, event_id)
 
     def line(self, uid, text, start, confident):
         s = self.session

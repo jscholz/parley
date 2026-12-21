@@ -185,6 +185,7 @@ const _everyVariantListed: Missing extends never ? true : Missing = true;
 void _everyVariantListed;
 
 export interface LiveMeta {
+  meeting?: boolean;
   version: 1;
   live_call: string;
   generation: number;

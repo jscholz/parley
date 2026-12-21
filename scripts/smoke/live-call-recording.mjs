@@ -42,7 +42,7 @@ export function MOCK_SETUP(mock) {
       { role: 'user', content: 'Before the call', parley_id: 'umsg_lc_1', timestamp: T0 },
       { role: 'notification', kind: 'artifact', parley_id: 'art_00000000000000c1', timestamp: T0 + 5,
         content: '🎙️ **Live call**',
-        artifact: { doc_id: 'cafe00c1', title: 'Live call 2026-12-20 13:05', format: 'markdown', path: `/c/${CAP}/transcript.md`,
+        artifact: { doc_id: 'cafe00c1', title: 'Live call 2026-12-20 13:05', format: 'markdown',
           source: 'capture', capture_id: CAP, live: false, capture_kind: 'live-call', duration_ms: 95_000, video: true } },
       { role: 'user', kind: 'live', origin: 'live', content: 'What am I holding?', parley_id: 'live_lc_u1', timestamp: T0 + 10 },
       { role: 'assistant', kind: 'live', origin: 'live', content: 'Let me ask your agent.', parley_id: 'live_lc_a1', timestamp: T0 + 12 },
@@ -282,7 +282,15 @@ export default async function run({ page, log, mock }) {
   }), 'Status only while voice is playing');
   await dcRecv(page, { type: 'live-interrupted' });
   await pollUntil(page, () => !!document.querySelector('.voice-bubble:not(.provisional) .cut-off'));
-  await dcRecv(page, { type: 'live-recording', state: 'on', capture_id: CAP });
+  // This capture has no document. Only capture_changed delivers its card.
+  const capture = { id: 'cap_1797000000001_c0ffee', kind: 'live-call', title: 'Live call', started_at: Date.now() };
+  const card = { type: 'capture_changed', kind: 'artifact', chat_id: CHAT, artifact_id: 'art_00000000000000c2' };
+  const selector = `#transcript .artifact-row[data-key="${card.artifact_id}"]`;
+  await dcRecv(page, { type: 'live-recording', state: 'on', capture_id: capture.id });
+  mock.pushEnvelope({ ...card, artifact_cause: 'created', capture: { ...capture, status: 'recording' } });
+  await pollUntil(page, sel => document.querySelector(sel + ' .artifact-card-sub')?.textContent === 'Live call · recording…',
+    selector, { timeout: 5000, label: 'R4: missing recording card' });
+  const recordingRow = await page.waitForSelector(selector);
   await pollUntil(page, () => document.querySelector('#live-call-panel .live-rec-text')?.textContent === 'Recording', null, { timeout: 4000, label: 'R4: Recording mark' });
   log('R4 the panel says Recording once the bridge opened the capture; the notice shows the first time');
 
@@ -316,6 +324,13 @@ export default async function run({ page, log, mock }) {
 
   await hangUp(page);
   await pollUntil(page, () => document.getElementById('live-call-panel')?.hidden === true, null, { timeout: 5000, label: 'R5: the panel stayed after hang-up' });
+  mock.pushEnvelope({ ...card, artifact_cause: 'updated',
+    capture: { ...capture, status: 'complete', duration_ms: 65000, frame_count: 3 } });
+  await pollUntil(page, sel => document.querySelector(sel + ' .artifact-card-sub')?.textContent === 'Live call · 1:05 · with video',
+    selector, { timeout: 5000, label: 'R5: missing final duration/video' });
+  assert(await recordingRow.evaluate((row, sel) => row.isConnected && document.querySelectorAll(sel).length === 1, selector),
+    'R5: the recording card was replaced or duplicated');
+  log('R5 the recording card gained duration and video in place');
   const stopped = await page.evaluate(async () => (await import('/build/audio/realtime/liveCamera.mjs')).isOn());
   assert(stopped === false, 'R5: the camera kept running after hang-up');
   await page.evaluate(() => { (window).__TEST_FAKE_PC__ = null; });

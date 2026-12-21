@@ -68,14 +68,14 @@ export async function ffmpegStitch(
   segmentFiles: string[],
   outFile: string,
   format: StitchFormat = 'wav16k',
-  contextFile?: string,
+  contextMs?: number,
   limits: (number | undefined)[] = [],
 ): Promise<string> {
   if (limits.some(ms => ms != null)) {
     const dir = await fs.mkdtemp(outFile + '.parts-');
     try {
       const parts = await trimmedBatches(segmentFiles, limits, dir);
-      return await ffmpegStitch(parts, outFile, format, contextFile);
+      return await ffmpegStitch(parts, outFile, format, contextMs);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -94,9 +94,11 @@ export async function ffmpegStitch(
   // same audio normalised). speechnorm is the purpose-built speech
   // filter: ~1 s/hour of CPU, no look-ahead pass. Applied to BOTH
   // outputs so playback of a quiet meeting is audible too.
-  if (contextFile) {
-    args.push('-i', contextFile, '-filter_complex',
-      `[1:a]apad,atrim=duration=5,apad=pad_dur=1,asetpts=PTS-STARTPTS[p];[p][0:a]concat=n=2:v=0:a=1,${SPEECH_NORMALISE}`);
+  if (contextMs) {
+    const cut = contextMs / 1000;
+    args.push('-filter_complex',
+      `[0:a]asplit=2[a][b];[a]atrim=end=${cut},asetpts=PTS-STARTPTS,apad=pad_dur=1[p];`
+      + `[b]atrim=start=${cut},asetpts=PTS-STARTPTS[q];[p][q]concat=n=2:v=0:a=1,${SPEECH_NORMALISE}`);
   } else args.push('-af', SPEECH_NORMALISE);
   if (format === 'wav16k') args.push('-ac', '1', '-ar', '16000');
   // +faststart moves the moov index to the FRONT of the file. ffmpeg's

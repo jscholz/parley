@@ -155,8 +155,9 @@ export async function syncCaptureArtifact(input: CaptureArtifactInput): Promise<
   return {
     artifact_id: typeof body.artifact_id === 'string' ? body.artifact_id : null,
     cause: body.cause,
-    chat_id: typeof body.chat_id === 'string' ? body.chat_id : null,
-    ...(typeof body.previous_chat_id === 'string' ? { previous_chat_id: body.previous_chat_id } : {}),
+    // capture_changed routes by exact client ID, including the old chat on moves.
+    chat_id: typeof body.chat_id === 'string' ? clientChatId(body.chat_id) : null,
+    ...(typeof body.previous_chat_id === 'string' ? { previous_chat_id: clientChatId(body.previous_chat_id) } : {}),
   };
 }
 

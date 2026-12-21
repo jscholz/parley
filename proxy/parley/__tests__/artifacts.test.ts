@@ -30,7 +30,7 @@ import {
 } from '../docShelf.ts';
 import {
   initCapture, createCapture, activateCapture, abortStartCapture, discardCapture, restoreCapture,
-  patchCapture, putSegment, stopCapture, setCaptureHooks, captureArtifactState, backfillCaptureArtifacts,
+  patchCapture, putFrame, putSegment, stopCapture, setCaptureHooks, captureArtifactState, backfillCaptureArtifacts,
   handleCaptureList, handleCaptureGet, transcriptFilePath, type CaptureManifest,
 } from '../capture.ts';
 import { isPushEligible } from '../notifications/dispatch.ts';
@@ -70,6 +70,8 @@ function fakeStore(opts?: { delayMs?: number; fail?: boolean; status?: number })
       return { status: 200, body: { artifact_id: id, created: true, cause: 'created', chat_id: body.chat_id } };
     }
     if (p === '/v1/artifacts/capture') {
+      // The store returns bare chat IDs even when given a client ID.
+      body = { ...body, chat_id: body.chat_id?.replace(/^parley:/, '') ?? null };
       const c = byCapture.get(body.capture_id);
       if (!body.present || !body.chat_id) {
         if (!c || c.removed) return { status: 200, body: { artifact_id: c ? c.id : null, cause: 'none', chat_id: c ? c.chat : null } };
@@ -298,6 +300,29 @@ test('a card is never push-eligible: neither the doc_show nor the capture notice
 const captureCalls = () => calls.filter((c) => c.path === '/v1/artifacts/capture');
 const artifactNotices = (envs: any[]) => envs.filter((e) => e.type === 'capture_changed' && e.kind === 'artifact');
 
+test('a pathless call sends both card events to the open client chat', async () => {
+  fakeStore();
+  const t = await tap();
+  const chat = `parley:${CHAT}`;
+  const m = await createCapture({ kind: 'live-call', linkedChat: chat });
+  await activateCapture(m.id);
+  await putFrame(m.id, 500, Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(500), Buffer.from([0xff, 0xd9])]));
+  const done = await stopCapture(m.id);
+  const events = await t.until((e) => artifactNotices(e).length >= 2);
+  await t.close();
+
+  assert.ok(captureCalls().every(c => !('path' in c.body)));
+  assert.ok(!events.some(e => e.type === 'doc_show'));
+  const seen = artifactNotices(events);
+  assert.deepEqual(seen.map(e => [e.chat_id, e.artifact_cause, e.capture.kind, e.capture.status]), [
+    [chat, 'created', 'live-call', 'recording'],
+    [chat, 'updated', 'live-call', 'complete'],
+  ]);
+  assert.equal(seen[1].artifact_id, seen[0].artifact_id);
+  assert.equal(seen[1].capture.frame_count, 1);
+  assert.equal(seen[1].capture.duration_ms, done.ended_at! - m.started_at);
+});
+
 test('meeting: nothing before activation; activation makes the one card and says so in the real chat', async () => {
   fakeStore();
   const t = await tap();
@@ -318,7 +343,7 @@ test('meeting: nothing before activation; activation makes the one card and says
     path: transcriptFilePath(m.id), format: 'markdown', started_at: m.started_at,
   });
   assert.equal(seen.length, 1);
-  assert.equal(seen[0].chat_id, CHAT);
+  assert.equal(seen[0].chat_id, `parley:${CHAT}`);
   assert.equal(seen[0].artifact_id, 'art_000000000001');
   assert.equal(seen[0].artifact_cause, 'created');
   assert.equal(seen[0].capture.id, m.id);
@@ -399,10 +424,10 @@ test('meeting: relinking moves the card; discard withdraws it; restore brings it
 
   const steps = seen.filter((e) => e.artifact_cause !== 'updated').map((e) => [e.artifact_cause, e.chat_id, e.previous_chat_id]);
   assert.deepEqual(steps, [
-    ['created', CHAT, undefined],
-    ['moved', OTHER, CHAT],
-    ['removed', OTHER, undefined],
-    ['restored', OTHER, undefined],
+    ['created', `parley:${CHAT}`, undefined],
+    ['moved', `parley:${OTHER}`, `parley:${CHAT}`],
+    ['removed', `parley:${OTHER}`, undefined],
+    ['restored', `parley:${OTHER}`, undefined],
   ]);
   const removed = seen.find((e) => e.artifact_cause === 'removed');
   assert.equal('artifact_id' in removed.capture, false, 'a withdrawn card is not advertised on the capture');
