@@ -26,6 +26,8 @@ import {
   type CaptureManifest, CaptureError, captureDirPath, captureKind,
   finalizeCapture, getCapture, listCaptures, sendError, sendJson, setLiveCallHooks, setLiveLineCount,
 } from './capture.ts';
+import { meetingLines } from './meetingLines.ts';
+import { postMeetingSpan } from './captureTranscribe.ts';
 import { appendLiveRows, readJsonBody, type LiveRowInput } from './liveRows.ts';
 
 export interface LiveLine {
@@ -161,18 +163,20 @@ export async function handleCaptureLines(req: IncomingMessage, res: ServerRespon
   try {
     const read = await readJsonBody(req);
     if ('status' in read) throw new CaptureError(read.status, read.status === 400 ? 'invalid json body' : read.error);
+    if (read.body?.peer != null) {
+      sendJson(res, 200, { ok: true, total: await postMeetingSpan(id, read.body) });
+      return;
+    }
     sendJson(res, 200, { ok: true, ...(await appendLines(id, read.body?.lines)) });
   } catch (err) { sendError(res, err); }
 }
 
-/** GET /api/parley/captures/{id}/lines — the call's lines, time-ordered,
- *  for the call player. Live calls only (a meeting's transcript is a
- *  document; GET …/transcript). */
+/** Time-ordered call lines or current meeting spans. */
 export async function handleCaptureLinesGet(_req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
   try {
     const m = await getCapture(id);
-    if (captureKind(m) !== 'live-call') throw new CaptureError(409, `capture ${id} is a ${captureKind(m)}; lines belong to live calls`);
-    sendJson(res, 200, { capture_id: id, lines: ordered(await readLines(id)) });
+    const lines = captureKind(m) === 'meeting' ? await meetingLines(id) : ordered(await readLines(id));
+    sendJson(res, 200, { capture_id: id, lines });
   } catch (err) { sendError(res, err); }
 }
 

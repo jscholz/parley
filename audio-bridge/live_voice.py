@@ -1101,6 +1101,12 @@ class LiveSession:
         try:
             prompt = with_digest(request, list(self._lines))
             if self.config.meeting:
+                rolling = self.peer.extra.get("meeting_pass")
+                if rolling and rolling.sink:
+                    stored = await rolling.sink.context(self.peer.extra.get("chat_id"))
+                    if stored:
+                        prompt = ("[Recent meeting transcript]\n" + stored[-DIGEST_MAX_CHARS:]
+                                  + "\n\n[Request from the meeting]\n" + request)
                 prompt = MEETING_PREAMBLE + prompt
             reply = await self.agent.ask(
                 prompt, self.config.agent_timeout_s,

@@ -1,4 +1,4 @@
-# Meeting live preview on the web
+# Shared live meeting transcripts
 
 On the empty chat screen, open the caret beside **Record a meeting**
 to choose Audio or Video. Press the main button to start. The browser remembers the choice on this device. Other start
@@ -13,10 +13,20 @@ Both modes follow **Live transcription**. With it enabled, a separate
 `/api/rtc/offer` uses dictation's `mode: "stream"`, `captions_only: true`,
 and the configured streaming speech provider and supported keyterms.
 The bridge skips the dictation buffer and dispatch listener.
-Open **Meeting … (live)** in Docs to read along. Interim words appear
-in grey until the final arrives. The reader follows new words when
-scrolled to the bottom. Closing the drawer preserves the lines for
-this recording. Reloading returns to the saved segment transcript.
+Open **Meeting … (live)** in Docs on any connected device. All readers
+use the same server document, including after a reload. Scroll to the
+bottom to follow new lines or scroll up to keep reading earlier text. Interim words
+stay on the recording peer and are neither displayed nor saved.
+
+The offer includes `capture_id` and `capture_offset_ms`, measured just
+before sending as the recorder's current wall time minus its local
+start. At offer receipt the bridge advances that offset with elapsed
+monotonic time. Device and server clocks need no synchronization.
+A new offer after pause or a peer switch includes the elapsed gap.
+One-way signaling delay and speech recognition latency limit accuracy.
+The first mic PCM starts the first window. Final arrival closes each
+phrase, with streamed starts limited to the preceding ten seconds so
+a long silence or outage cannot claim minutes of fallback text.
 
 ## Rolling corrections
 
@@ -34,14 +44,20 @@ at most 60 seconds of pending PCM and one batch request in flight
 (20-second timeout). Overflow, missing batch support, empty results
 and errors leave the streamed words intact. Peer teardown cancels work.
 
-On the ordered events channel, `meeting-correction` carries `text` and
-a zero-based half-open range `[first, stop)` of nonempty user finals
-on that peer. The reader replaces just those rows. Newer speech,
-interims and rows from earlier peers survive. The document view is local
-to the recording browser. The [capture pipeline](CAPTURE_API.md) still
-supplies the saved text, including downloads and other devices.
-On stop the saved transcript takes over, including speaker labels when
-diarization succeeds and any agent speech picked up by the room mic.
+The bridge posts nonempty room finals independently of data channel
+delivery. Deepgram streaming diarization supplies the dominant speaker
+per result, displayed as Speaker 1, Speaker 2 and so on. Duplex input
+and streaming providers without labels start with plain text.
+
+Where supported the batch request returns speaker turns. The bridge
+projects their starts onto the capture clock, sums overlap in milliseconds
+for each batch and streaming speaker pair, and assigns the strongest
+pairs first, one to one. Unmatched voices receive unused numbers in
+order. With no streaming anchors or after a provider restarts, these
+numbers are estimates and may refer to different people. A plain batch
+provider supplies one corrected passage. The bridge replaces the covered
+finals by peer and ordinal through the [capture API](CAPTURE_API.md).
+The full speaker pass at stop has its own numbering.
 
 ## Recording and recovery
 
@@ -49,7 +65,9 @@ The recorder owns the mic. Only a cloned track goes to WebRTC. Pause
 or interruption tears down both previews, and resume uses the current
 mic track. Stop releases the previews without waiting for the network.
 A dropped peer or unavailable provider shows **Live transcript unavailable**.
-The reader falls back to the regular segment transcript. Provider
+Previously stored words stay visible. The regular segment transcript fills
+whole uncovered segments. Partial gaps can remain until stop. Uploads
+are best effort with a bounded queue and never delay recording. Provider
 recovery can restore captions on an open peer. The recording UI can
 observe `parley:meeting-status` with detail `{ captureId, text }`.
 
@@ -83,7 +101,8 @@ capture for the voice.
 
 The user's spoken request stays in the live document. The meeting
 chat shows spoken replies and collapsed requests to the
-agent. Recent room speech can accompany a request for context. The owner
+agent. For a hand-over the bridge reads the tail of the linked capture's
+stored transcript, falling back to recent peer speech if unavailable. The owner
 decides whether to share locked notes. They remain readable in chat,
 including on synced devices and shared screens. See the
 [meeting speech and privacy protocol](LIVE_VOICE.md#meetings).

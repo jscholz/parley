@@ -1257,15 +1257,13 @@ export async function installMockBackend(page) {
     }
     return reply(404, { error: 'mock has no stitched audio for this capture' });
   });
-  // GET /captures/{id}/lines — a live call's lines for the call player
-  // (captureLive.ts handleCaptureLinesGet): 409 for a meeting, like the server.
+  // GET /captures/{id}/lines — stored call or meeting lines.
   await page.route(/.*\/api\/parley\/captures\/[^/]+\/lines(?:\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     const m = new URL(route.request().url()).pathname.match(/\/captures\/([^/]+)\/lines$/);
     const cap = captures.get(m ? m[1] : '');
     const reply = (status, payload) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload) });
     if (!cap) return reply(404, { error: 'unknown capture' });
-    if (cap.kind !== 'live-call') return reply(409, { error: 'lines belong to live calls' });
     return reply(200, { capture_id: cap.id, lines: cap.lines || [] });
   });
   // GET /captures/{id}/transcript — the reconcile heal path (stale

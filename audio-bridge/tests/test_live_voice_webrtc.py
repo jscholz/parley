@@ -155,7 +155,7 @@ async def test_meeting_captions_skip_dispatch_and_dictation(monkeypatch):
         async def stream(self, pcm):
             async for chunk in pcm:
                 if chunk:
-                    yield Transcript(text="meeting words", is_final=True)
+                    yield Transcript(text="meeting words", is_final=True, speaker="1")
 
         async def aclose(self):
             pass
@@ -164,11 +164,20 @@ async def test_meeting_captions_skip_dispatch_and_dictation(monkeypatch):
     for name in ("_VOICE_CONFIG", "_API_SERVER_REF", "_PROXY_URL", "_BACKEND"):
         monkeypatch.setattr(signaling, name, getattr(signaling, name))
 
+    posted = []
+
+    async def lines(request):
+        posted.append(await request.json())
+        return aiohttp.web.json_response({"ok": True})
+
+    def capture_routes(app):
+        app.router.add_post("/api/parley/captures/cap_1_abcdef/lines", lines)
+
     def routes(app):
-        signaling.register_routes(app, voice_config=VoiceConfig.defaults(), proxy_url="http://127.0.0.1:9")
+        signaling.register_routes(app, voice_config=VoiceConfig.defaults(), proxy_url=proxy)
         app.on_startup.clear()
 
-    async with serve(routes) as bridge, aiohttp.ClientSession() as http:
+    async with serve(capture_routes) as proxy, serve(routes) as bridge, aiohttp.ClientSession() as http:
         pc = aiortc.RTCPeerConnection(aiortc.RTCConfiguration(iceServers=[]))
         events = []
         pc.createDataChannel("events").on("message", lambda raw: events.append(json.loads(raw)))
@@ -176,7 +185,8 @@ async def test_meeting_captions_skip_dispatch_and_dictation(monkeypatch):
         peer_id = None
         try:
             await pc.setLocalDescription(await pc.createOffer())
-            offer = {"sdp": pc.localDescription.sdp, "type": "offer", "mode": "stream", "captions_only": True, "meeting_pass": True}
+            offer = {"sdp": pc.localDescription.sdp, "type": "offer", "mode": "stream", "captions_only": True,
+                     "meeting_pass": True, "capture_id": "cap_1_abcdef", "capture_offset_ms": 12000}
             async with http.post(f"{bridge}/v1/rtc/offer", json=offer) as resp:
                 answer = await resp.json()
                 assert resp.status == 200, answer
@@ -185,6 +195,10 @@ async def test_meeting_captions_skip_dispatch_and_dictation(monkeypatch):
             await _until(lambda: any(e.get("type") == "transcript" and e["text"] == "meeting words" for e in events))
             peer = await signaling.REGISTRY.get(peer_id)
             assert peer.extra["meeting_pass"].count > 0
+            await _until(lambda: posted)
+            assert posted[0]["peer"] == peer_id
+            assert posted[0]["lines"][0]["speaker"] == 2
+            assert posted[0]["lines"][0]["t_ms"] >= 12000
             assert "dictation_pcm" not in peer.extra
             assert not peer.extra.get("dispatch_listener_attached")
         finally:

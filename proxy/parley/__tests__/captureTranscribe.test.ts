@@ -17,7 +17,7 @@ import {
   addMark, getCapture, setCaptureHooks, listCaptures, sweepCaptures,
 } from '../capture.ts';
 import {
-  initCaptureTranscription, recoverPendingTranscriptions, rebuildTranscript,
+  initCaptureTranscription, recoverPendingTranscriptions, rebuildTranscript, postMeetingSpan,
 } from '../captureTranscribe.ts';
 
 let dir = '';
@@ -297,6 +297,8 @@ test('diarize=true: stitched audio → speaker-turn transcript REPLACES transcri
   assert.match(t, /\*\*Speaker 1\*\* \[0:06\]: I have the numbers\./);
   assert.ok(t.indexOf('[MARK 0:05]') < t.indexOf('Speaker 1'), 'mark interleaved by time');
   const plain = await fs.readFile(path.join(dir, m.id, 'transcript.plain.md'), 'utf8');
+  await assert.rejects(postMeetingSpan(m.id, { peer: 'late' }), /recording meeting/);
+  assert.equal(await rebuildTranscript(m.id), t, 'late rebuild preserves diarized transcript');
   assert.match(plain, /plain 0\./);            // stitched version preserved
   assert.ok(calls.some((u) => u.includes('/v1/transcribe-diarized')));
 });
@@ -625,4 +627,30 @@ test('boot recovery and retro-diarize leave live calls alone (their text comes f
   await assert.rejects(fs.access(path.join(dir, call.id, 'seg', '0.txt')));
   const { retroDiarize } = await import('../captureTranscribe.ts');
   await assert.rejects(retroDiarize(call.id), /live call/);
+});
+
+test('meeting spans survive retries, fill uncovered segments and yield to final STT', async () => {
+  const docs: any[] = [];
+  wire(fakeBridge(n => 'segment-' + n).fn, { pushFn: (d: any) => docs.push(d) });
+  const { id } = await activateCapture((await createCapture({ diarize: false })).id);
+  const span = { peer: 'mic', first: 0, stop: 1,
+    lines: [{ t_ms: 1000, end_ms: 2000, text: 'raw', speaker: 1 }] };
+  await postMeetingSpan(id, span);
+  assert.match(docs.at(-1).content, /Speaker 1.*raw/);
+  assert.equal(docs.at(-1).live, true);
+  const fix = { ...span, replace: true, lines: [{ ...span.lines[0], text: 'fixed' }] };
+  await postMeetingSpan(id, fix);
+  await postMeetingSpan(id, fix);
+  assert.equal(await postMeetingSpan(id, span), 1);
+  await seg(id, 0, 0);
+  await seg(id, 1, 45000);
+  await waitFor(async () => docs.some(d => d.content.includes('segment-1')));
+  const live = await rebuildTranscript(id);
+  assert.match(live, /fixed[\s\S]*segment-1/);
+  assert.doesNotMatch(live, /raw|segment-0/);
+  await stopCapture(id);
+  await waitFor(async () => docs.at(-1)?.live === false);
+  await assert.rejects(postMeetingSpan(id, span), /recording meeting/);
+  assert.match(docs.at(-1).content, /segment-0/);
+  assert.doesNotMatch(docs.at(-1).content, /fixed/);
 });

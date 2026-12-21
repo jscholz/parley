@@ -1,25 +1,28 @@
-"""Best-effort batch corrections for the recording browser's meeting reader."""
+"""Best-effort batch corrections for the shared meeting transcript."""
 import asyncio
 import logging
 
 from dictation_final import wav
+from meeting_lines import settled_lines
 
 logger = logging.getLogger(__name__)
 
 
 class MeetingPass:
-    def __init__(self, peer, rate, batch, send):
+    def __init__(self, peer, rate, batch, send, sink=None):
         self.peer = peer
         self.rate = rate
         self.batch = batch
         self.send = send
+        self.sink = sink
         self.audio = bytearray()
         self.first = self.count = 0
         self.cut = self.next_cut = None
         self.overflow = False
 
-    def final(self):
-        """Count nonempty user finals delivered on this ordered channel only."""
+    def final(self, text="", speaker=None):
+        if self.sink:
+            self.sink.final(self.count, text, speaker)
         self.count += 1
         if self.overflow:
             # Lost a boundary during prolonged silence or a long monologue.
@@ -27,6 +30,9 @@ class MeetingPass:
             self.audio.clear()
             self.overflow = False
             self.first = self.count
+            if self.sink:
+                self.sink.streamed.clear()
+                self.sink.boundary = None
         elif self.cut is None or self.cut[0] < self.rate * 2 * 10:
             # Finals carry no audio timestamps. Approximate the utterance end
             # by arrival, grouping short phrases until we have ~10s of audio.
@@ -37,6 +43,8 @@ class MeetingPass:
     def append(self, pcm):
         if self.overflow or self.peer.closed:
             return
+        if self.sink:
+            self.sink.begin()
         self.audio.extend(pcm)
         second = self.rate * 2
         if len(self.audio) > 60 * second:
@@ -60,9 +68,17 @@ class MeetingPass:
 
     async def refine(self, chunk, first, stop):
         try:
+            if self.sink:
+                streamed = [self.sink.streamed.pop(i) for i in range(first, stop)]
             text = await asyncio.wait_for(
                 self.batch(wav(chunk, self.rate), "audio/wav"), timeout=20)
-            if text and text.strip() and not self.peer.closed:
+            if not text or self.peer.closed:
+                return
+            if self.sink:
+                rows = settled_lines(text, streamed)
+                if rows:
+                    self.sink.enqueue(first, stop, rows, True)
+            elif text.strip():
                 self.send(self.peer, {"type": "meeting-correction", "first": first,
                                       "stop": stop, "text": text.strip()})
         except Exception as exc:

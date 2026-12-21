@@ -616,11 +616,23 @@ async def test_meeting_controls_and_rollover():
 @pytest.mark.asyncio
 async def test_meeting_handover_only_returns_public_text():
     server, proxy = FakeRealtimeServer(sage=True), FakeProxy()
-    async with call(server, proxy=proxy, meeting="redacted", save="off"):
+    from types import SimpleNamespace
+    from meeting_lines import MeetingLines
+
+    async def transcript(request):
+        return web.json_response({"chat_id": "room", "content": "Corrected meeting words"})
+
+    def routes(app):
+        app.router.add_get("/api/parley/captures/cap_1_abcdef/transcript", transcript)
+
+    async with serve(routes) as url, call(server, proxy=proxy, meeting="redacted", save="off") as c:
+        sink = MeetingLines(url, "cap_1_abcdef", "peer", 0, 0)
+        c.session.peer.extra.update(chat_id="room", meeting_pass=SimpleNamespace(sink=sink))
         await server.call_function("ask_agent", {"request": "Free tomorrow?"})
         await until(lambda: proxy.posts)
         assert proxy.posts[0]["text"].startswith("[Meeting with other people")
         assert "PRIVATE:" in proxy.posts[0]["text"]
+        assert "Corrected meeting words" in proxy.posts[0]["text"]
         await proxy.agent_replies("Busy.\nPRIVATE: appointment")
         await until(lambda: server.sent("conversation.item.create"))
         item = server.sent("conversation.item.create")[0]["item"]

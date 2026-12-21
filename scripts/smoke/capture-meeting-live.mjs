@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { installMockBackend } from './mock-backend.mjs';
 import { waitForReady } from './lib.mjs';
 
 export const NAME = 'capture-meeting-live';
@@ -104,16 +105,34 @@ export default async function run({ page, mock }) {
     const tile = document.querySelector('#self-view').getBoundingClientRect();
     return Math.round(tile.left) === 12 && tile.bottom < document.querySelector('#capture-pill').getBoundingClientRect().top;
   });
-  const reader = page.locator('#doc-drawer-body .meeting-lines');
+  const captureId = offer.capture_id;
+  assert.ok(captureId && offer.capture_offset_ms >= 0);
+  const doc = { source: 'capture', capture_id: captureId, path: '/captures/' + captureId + '/transcript.md', format: 'markdown' };
+  const reader = page.locator('#doc-drawer-body .doc-drawer-content');
   const event = ev => page.evaluate(ev => window.captionChannel.onmessage({ data: JSON.stringify(ev) }), ev);
   await event({ type: 'live-transcript', role: 'user', text: 'Hello', is_final: true });
   await event({ type: 'live-reply-held' });
   await page.waitForSelector('#meeting-voice.held');
   await event({ type: 'live-transcript', role: 'assistant', item_id: 'a', text: 'Let me check that for you.', is_final: true });
   await page.waitForSelector('#meeting-voice.speaking');
-  assert.equal(await reader.textContent(), 'Hello');
-  assert.equal(await page.locator('.chat-column .meeting-lines').count(), 0);
-  await event({ type: 'meeting-correction', first: 0, stop: 1, text: 'Hello!' });
+  // Independent storage, no recorder or RTC. Fan the mocked server's
+  // doc_show out to both SSE connections, including a settled correction.
+  const context = await page.context().browser().newContext();
+  try {
+    const watcher = await context.newPage();
+    const remote = await installMockBackend(watcher);
+    remote.addChat(offer.chat_id, { title: 'Meeting', messages: [], lastActiveAt: Date.now() });
+    remote.addCapture(offer.chat_id, { id: captureId, status: 'recording', endedAt: null });
+    await waitForReady(watcher);
+    for (const words of ['Hello room', 'Corrected greeting']) {
+      const update = { ...doc, type: 'doc_show', chat_id: offer.chat_id, title: 'Meeting (live)',
+        live: true, content: '**Speaker 1** [0:01]: ' + words, displayed_at: Date.now() };
+      for (const client of [mock, remote]) client.pushEnvelope({ ...update });
+      for (const client of [page, watcher]) {
+        await client.locator('#doc-drawer-body .doc-drawer-content').filter({ hasText: words }).waitFor({ state: 'attached', timeout: 6000 });
+      }
+    }
+  } finally { await context.close(); }
   await page.click('#meeting-voice');
   assert.deepEqual(await page.evaluate(() => window.meetingControl), { type: 'meeting-mute', muted: true });
   await page.click('#meeting-voice');
@@ -144,20 +163,10 @@ export default async function run({ page, mock }) {
     window.captionChannel.onmessage({ data: JSON.stringify(ev) });
   }, { type: 'transcript', role: 'user', text, is_final });
   await say('Before', false);
-  assert.equal(await page.textContent('.meeting-interim'), 'Before');
   await say('After correction', true);
-  assert.equal(await page.textContent('.meeting-interim'), '');
-  assert.equal(await reader.textContent(), 'Hello!After correction');
-  await say('Next', true);
-  await say('Still talking', false);
-  await event({ type: 'meeting-correction', first: 0, stop: 1, text: 'Corrected.' });
-  assert.equal(await reader.textContent(), 'Hello!Corrected.NextStill talking');
-  const captureId = await page.evaluate(async () => (await import('/build/capture/recorder.mjs')).getCaptureState().captureId);
+  assert.match(await reader.textContent(), /Corrected greeting/);
   assert.deepEqual(await page.evaluate(() => window.meetingStatus), { captureId, text: 'Live transcript' });
-  const doc = { source: 'capture', capture_id: captureId, path: '/captures/' + captureId + '/transcript.md', format: 'markdown' };
   push('doc_show', { ...doc, title: 'Rolling (live)', content: '**[+0:00]** Recorder fallback', displayed_at: Date.now() });
-  await page.waitForSelector('.doc-drawer-title-text:text("Rolling")', { state: 'attached', timeout: 5000 });
-  assert.equal(await reader.textContent(), 'Hello!Corrected.NextStill talking');
   await page.evaluate(() => window.captionChannel.onclose());
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript unavailable")');
   await page.waitForResponse(r => r.url().includes('/frames?t_ms=') && r.ok(), { timeout: 8000 });

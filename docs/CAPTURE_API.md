@@ -210,19 +210,39 @@ mic don't need this — call the endpoints above directly.
 
 Audio and Video both start one ordinary meeting. After the web recorder
 reports recording, a separate WebRTC stream transcribes a **clone** of
-its microphone track. The recording browser shows interim words, finals
-and rolling batch corrections in the live transcript document for that
-capture. This view is local and temporary. It never writes to `/lines`,
-chat history, the shelf cache or `transcript.md`.
+its microphone track. The bridge posts finals and batch corrections to the
+same capture. The proxy writes the shared `transcript.md` and broadcasts
+`doc_show` on the existing document path. Downloads, the Docs shelf and
+agents reading the file see the same live text. Meeting speech creates
+no live-call chat rows.
 
-The usual 45-second rolling transcription continues for other readers,
-downloads, agent context and fallback if the peer fails. Stop uses the
-same saved segments for final transcription, optional speaker detection
-and ingest. The finished document replaces the preview. A rolling rebuild
-must never overwrite a diarized `transcript.md` (see `diarized_at`).
+### `POST /api/parley/captures/{id}/lines` for a recording meeting
 
-An invited agent uses the same clone lane for duplex voice and can include
-recent speech in hand-overs. See [Meeting live preview](MEETING_LIVE.md) for signaling and failure handling.
+```json
+{"peer":"rtc123","first":0,"stop":1,"replace":false,
+ "lines":[{"t_ms":850,"end_ms":2400,"speaker":1,"text":"Welcome."}]}
+```
+
+Each peer numbers its nonempty user finals from zero. An append covers
+one ordinal. A correction sets `replace: true` and supplies all turns for
+the half-open ordinal interval `[first, stop)` on that peer. Turn count
+can change. The proxy atomically replaces that span, preserving other
+peers and newer finals. Repeating a request is safe, including a delayed
+append inside a settled span. Partially overlapping settled spans and
+writes outside recording return 409. Times are capture-relative milliseconds
+with an exclusive end. Speaker numbers are optional and start at one.
+`GET /api/parley/captures/{id}/lines` returns `{capture_id, lines}` in
+time order with peer, ordinal range and `settled` on each line. This
+snapshot stays separate from the canonical final transcript.
+
+During recording the proxy interleaves marks, live lines and uncovered
+segment text. Each segment covers its start through the earlier of the
+next start or 45 seconds. Segment text has no word timings, so even
+partial overlap suppresses the whole segment until stop. With no lines,
+all transcribed segments appear as usual. Stop rebuilds from all saved
+segments, runs the existing optional full speaker pass and ingests as
+before. Rolling renders cannot overwrite a diarized file (`diarized_at`).
+See [Live meetings](MEETING_LIVE.md) for timing, speakers and recovery.
 
 ## Camera frames for meetings and live calls
 
@@ -267,7 +287,7 @@ client. What differs:
 - Summaries (`GET /captures`, `capture_changed`) carry `kind` (always —
   `meeting` for older captures) and `frame_count`.
 
-Live-call-only endpoints (`409` on a meeting)
+Live-call request formats (meetings use the separate line schema above)
 
 ### `POST /api/parley/captures/{id}/lines`
 `{lines: [{item_id, role: "user"|"assistant", text, t_ms, at?, interrupted?}]}`
@@ -303,6 +323,7 @@ audio TTL; the transcript and lines stay.
   transcript.plain.md    pre-diarize stitched version (when diarized)
   audio.play.<n>.m4a     stitched playback/diarize audio (n = segment count)
   frames/<t_ms>.jpg      camera frames (1 per second while on)
+  meeting-lines.json     meetings: current streaming and corrected spans
   lines.jsonl            live calls: the call's transcript lines (append-only)
 <capturesDir>/index.json rebuildable list cache
 <capturesDir>/audit.log  append-only lifecycle audit (JSONL) — OUTSIDE the

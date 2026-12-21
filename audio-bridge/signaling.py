@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import re
 from typing import Any, Dict, Optional
 
@@ -119,6 +120,7 @@ async def handle_offer(request: "web.Request") -> "web.Response":
         )
 
     try:
+        offered = time.monotonic()
         payload = await _read_json(request)
     except ValueError as e:
         return _err(str(e))
@@ -267,6 +269,24 @@ async def handle_offer(request: "web.Request") -> "web.Response":
 
     if payload.get("meeting_pass") is True and (peer.extra["captions_only"] or (live_config and live_config.meeting)):
         from meeting_pass import MeetingPass
+        from meeting_lines import MeetingLines
+        capture = payload.get("capture_id")
+        offset = payload.get("capture_offset_ms")
+        sink = None
+        if (isinstance(capture, str) and re.fullmatch(r"cap_[0-9]+_[0-9a-f]{6}", capture)
+                and type(offset) is int and 0 <= offset < 2**53 and _PROXY_URL):
+            sink = MeetingLines(_PROXY_URL, capture, peer_id, offset, offered)
+
+        from providers import stt_capabilities
+        from providers.base import STT_DIARIZE
+        declared = stt_capabilities(_VOICE_CONFIG.stt.provider)
+
+        async def transcribe(provider, audio, mime):
+            diarize = getattr(provider, "transcribe_diarized", None)
+            if sink and diarize and (declared is None or STT_DIARIZE in declared):
+                return await diarize(audio, mime)
+            return await provider.transcribe(audio, mime)
+
         if live_config:
             import live_voice
             rate = live_voice.proto.SAMPLE_RATE
@@ -274,14 +294,14 @@ async def handle_offer(request: "web.Request") -> "web.Response":
             async def batch(audio, mime):
                 from contextlib import aclosing
                 async with aclosing(stt_bridge.get_stt_provider(_VOICE_CONFIG.stt)) as provider:
-                    return await provider.transcribe(audio, mime)
+                    return await transcribe(provider, audio, mime)
         else:
             rate = stt_bridge.TARGET_SAMPLE_RATE
 
             async def batch(audio, mime):
-                return await peer.extra["stt_provider"].transcribe(audio, mime)
+                return await transcribe(peer.extra["stt_provider"], audio, mime)
 
-        peer.extra["meeting_pass"] = MeetingPass(peer, rate, batch, stt_bridge._send_data_channel)
+        peer.extra["meeting_pass"] = MeetingPass(peer, rate, batch, stt_bridge._send_data_channel, sink)
 
     if mode == "live":
         import live_voice

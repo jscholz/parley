@@ -10,7 +10,6 @@ import { availableStyles, liveTranscription } from '../audio/realtime/callStyle.
 import { streamCaptions } from '../audio/realtime/meetingCaptions.ts';
 import * as camera from '../audio/realtime/liveCamera.ts';
 import * as selfView from '../audio/realtime/selfView.ts';
-import { clearMeetingTranscript, meetingWriter } from './meetingTranscript.ts';
 
 export const MEETING_STATUS = 'parley:meeting-status';
 const preference = 'parley.meetingMode';
@@ -112,20 +111,18 @@ export function initMeetingLive(start: () => void): void {
     peer = new AbortController();
     const signal = peer.signal;
     const captions = liveTranscription(settings.get());
-    if (!captions) clearMeetingTranscript();
-    const writer = captions && captureId ? meetingWriter(captureId, signal) : undefined;
+    const meeting = captions && captureId ? { captureId, startedAt: getCaptureState().startedAt } : undefined;
     let lastStatus: string | undefined;
     const status = (message: string) => {
       const text = captions ? message : 'Live transcription off';
       if (signal.aborted) return;
-      if (message === 'Live transcript unavailable') writer?.unavailable();
       if (text === lastStatus) return;
       lastStatus = text;
       window.dispatchEvent(new CustomEvent(MEETING_STATUS, { detail: { captureId, text } }));
     };
     status('Connecting live transcript…');
     if (joined && chat) {
-      streamCaptions(signal, status, writer, {
+      streamCaptions(signal, status, meeting, {
         chat, name: getAgentLabel(), button: voice, refresh,
         onChannel: current => { channel = current; },
         unavailable: () => {
@@ -133,7 +130,7 @@ export function initMeetingLive(start: () => void): void {
           toast(getAgentLabel() + ' unavailable', 'err');
         },
       });
-    } else if (captions) streamCaptions(signal, status, writer);
+    } else if (captions) streamCaptions(signal, status, meeting);
   }
   invite.onclick = () => switchPeer(!joined);
   window.addEventListener(caps.CHANGED_EVENT, refresh);
@@ -171,7 +168,6 @@ export function initMeetingLive(start: () => void): void {
       voice.hidden = true;
       session = undefined;
       if (!state.active) {
-        clearMeetingTranscript();
         if (state.phase !== 'starting') {
           useCamera = joined = false;
           voice.setAttribute('aria-pressed', 'false');

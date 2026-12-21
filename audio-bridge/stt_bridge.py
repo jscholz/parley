@@ -729,6 +729,9 @@ async def _run_stt(
     else:
         spec = base_spec
     spec = dictation_spec(spec, getattr(peer, "mode", None))
+    if peer.extra.get("captions_only") and spec.provider == "deepgram":
+        from dataclasses import replace
+        spec = replace(spec, options={**spec.options, "diarize": True})
     stt = get_stt_provider(spec)
     # Two-pass dictation's batch transcript uses this peer's provider (its keyterms).
     peer.extra["stt_provider"] = stt
@@ -1179,6 +1182,12 @@ def _send_data_channel(peer, payload: dict) -> bool:
     only flips True after a successful send so a too-early send doesn't
     consume the once-per-turn flag).
     """
+    # Capture publication is independent of browser channel readiness.
+    if (payload.get("type") in ("transcript", "live-transcript")
+            and payload.get("role") == "user" and payload.get("is_final")
+            and (payload.get("text") or "").strip()
+            and (rolling := getattr(peer, "extra", {}).get("meeting_pass"))):
+        rolling.final(payload["text"], payload.get("speaker"))
     dc = peer.data_channel
     if dc is None:
         return False
@@ -1188,10 +1197,6 @@ def _send_data_channel(peer, payload: dict) -> bool:
             return False
         import json as _json
         dc.send(_json.dumps(payload, ensure_ascii=False))
-        if (payload.get("type") in ("transcript", "live-transcript")
-                and payload.get("role") == "user" and payload.get("is_final") and payload.get("text")
-                and (rolling := peer.extra.get("meeting_pass"))):
-            rolling.final()
         return True
     except Exception as e:  # pragma: no cover
         logger.debug(
@@ -1344,6 +1349,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
     _send_data_channel(peer, {
         "type": "transcript",
         "text": tx.text,
+        **({"speaker": tx.speaker} if getattr(peer, "extra", {}).get("captions_only") and getattr(tx, "speaker", None) is not None else {}),
         "is_final": tx.is_final,
         "role": "user",
     })

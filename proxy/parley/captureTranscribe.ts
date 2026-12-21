@@ -32,6 +32,7 @@ import {
   type CaptureManifest, type SegmentMeta,
   captureCoverage, readJournal, captureKind, CaptureError,
 } from './capture.ts';
+import { meetingLines, serializeTranscript, storeMeetingSpan } from './meetingLines.ts';
 import { pushEnvelope } from './stream.ts';
 import { ffmpegStitch } from './captureStitch.ts';
 import { playbackFileFor } from './captureAudio.ts';
@@ -263,33 +264,52 @@ export function liveParagraphs(text: string): string[] {
   return out.length ? out : [text.trim()];
 }
 
-export async function rebuildTranscript(id: string): Promise<string> {
+export function rebuildTranscript(id: string): Promise<string> {
+  return serializeTranscript(id, () => renderTranscript(id));
+}
+
+export function postMeetingSpan(id: string, body: unknown): Promise<number> {
+  return serializeTranscript(id, async () => {
+    const total = await storeMeetingSpan(id, body);
+    await renderTranscript(id);
+    await pushDoc(id, { immediate: true });
+    return total;
+  });
+}
+
+async function renderTranscript(id: string): Promise<string> {
   const m = await getCapture(id);
+  if (m.diarized_at) return fs.readFile(transcriptPath(m), 'utf8');
+  // Keep the live lines between stop and the final pass (status 'transcribing'), so the document does not
+  // fall back to 45 s segment text for the minute before the diarized transcript lands.
+  const captions = m.status === 'recording' || m.status === 'transcribing' ? await meetingLines(id) : [];
   const live = m.status === 'recording' || m.status === 'transcribing';
   const lines: string[] = [`# ${m.title}`, '', '', ''];
   const marks = [...m.marks].sort((a, b) => a.t_ms - b.t_ms);
   let markIdx = 0;
   let transcribed = 0;
-  for (const seg of m.segments) {
+  const entries = captions.map(l => ({
+    time: l.t_ms,
+    body: l.speaker ? `**Speaker ${l.speaker}** [${fmtOffset(l.t_ms)}]: ${l.text}`
+      : `**[+${fmtOffset(l.t_ms)}]** ${l.text}`,
+  }));
+  for (const [index, seg] of m.segments.entries()) {
+    // Segment STT has no word times. Admit only entirely uncovered chunks.
+    const end = Math.min(seg.t0_ms + 45_000, m.segments[index + 1]?.t0_ms ?? Infinity);
+    if (captions.some(l => l.t_ms < end && l.end_ms > seg.t0_ms)) continue;
     let text: string;
     try {
       text = (await fs.readFile(segTextPath(m, seg.seq), 'utf8')).trim();
-    } catch {
-      continue;   // not transcribed yet (or permanently failed + skipped)
+    } catch { continue; }
+    transcribed++;
+    if (text) entries.push({ time: seg.t0_ms,
+      body: `**[+${fmtOffset(seg.t0_ms)}]** ${liveParagraphs(text).join('\n\n')}` });
+  }
+  for (const entry of entries.sort((a, b) => a.time - b.time)) {
+    while (markIdx < marks.length && marks[markIdx].t_ms <= entry.time) {
+      lines.push(`**[MARK ${fmtOffset(marks[markIdx++].t_ms)}]**`, '');
     }
-    transcribed += 1;
-    while (markIdx < marks.length && marks[markIdx].t_ms <= seg.t0_ms) {
-      lines.push(`**[MARK ${fmtOffset(marks[markIdx].t_ms)}]**`, '');
-      markIdx += 1;
-    }
-    if (text) {
-      // A segment is ~45 s of speech: shown as short paragraphs rather than
-      // one block, with the segment's time on the first (the reader seeks
-      // audio from that **[+m:ss]** token).
-      const paras = liveParagraphs(text);
-      lines.push(`**[+${fmtOffset(seg.t0_ms)}]** ${paras[0]}`, '');
-      for (const para of paras.slice(1)) lines.push(para, '');
-    }
+    lines.push(entry.body, '');
   }
   while (markIdx < marks.length) {
     lines.push(`**[MARK ${fmtOffset(marks[markIdx].t_ms)}]**`, '');
@@ -299,7 +319,7 @@ export async function rebuildTranscript(id: string): Promise<string> {
   // live (field 2026-11-02: "when I start recording I should get a
   // transcript immediately"), so before the first chunk lands it says
   // honestly what it is waiting for instead of showing a bare title.
-  lines[2] = live
+  lines[2] = captions.length ? '_Live transcript — recording in progress._' : live
     ? (transcribed === 0
       ? '_Live transcript — recording in progress; the first words land in about a minute._'
       : '_Live transcript — recording in progress; new lines arrive about a minute after they are spoken, and speakers are added when it ends._')
@@ -544,13 +564,15 @@ async function runDiarizePass(id: string): Promise<boolean> {
     // Preserve the stitched plain version, then make the diarized
     // render THE transcript (same path = same shelf entry, same path
     // the start-message promised the agent).
-    const file = transcriptPath(m);
-    await fs.copyFile(file, path.join(captureDirPath(m.id), 'transcript.plain.md')).catch(() => { /* first render may not exist */ });
-    await markCapture(m.id, { diarized_at: Date.now() }).catch(() => { /* bookkeeping only */ });
-    const body = renderDiarized(m, utterances);
-    const tmp = `${file}.tmp-${process.pid}-${tmpCounter++}`;
-    await fs.writeFile(tmp, body);
-    await fs.rename(tmp, file);
+    await serializeTranscript(id, async () => {
+      const file = transcriptPath(m);
+      await fs.copyFile(file, path.join(captureDirPath(m.id), 'transcript.plain.md')).catch(() => { /* first render may not exist */ });
+      await markCapture(m.id, { diarized_at: Date.now() }).catch(() => { /* bookkeeping only */ });
+      const body = renderDiarized(m, utterances);
+      const tmp = `${file}.tmp-${process.pid}-${tmpCounter++}`;
+      await fs.writeFile(tmp, body);
+      await fs.rename(tmp, file);
+    });
     return true;
   } catch (e) {
     console.error(`[capture-transcribe] diarize pass failed for ${id} — completing with the stitched transcript: ${String(e)}`);

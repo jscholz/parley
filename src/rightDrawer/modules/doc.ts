@@ -41,7 +41,6 @@ import { buildFrameStrip } from '../captureFrames.ts';
 import { icon, docKindIcon, docKindLabel, type GlyphName } from '../../ui/icons.ts';
 import { miniMarkdown } from '../../util/markdown.ts';
 import { stripLeadingTitleHeading } from '../docTitleDedupe.ts';
-import { meetingTranscript, TRANSCRIPT_CHANGED } from '../../capture/meetingTranscript.ts';
 import { currentDoc, tabOrderDocs, selectDoc, removeDoc, clearDocs, setTabOrder, snapshotDocs, restoreDocs, type DocState, setDoc, listDocs, listGroup, setListGroup, docCount } from '../docStore.ts';
 import { toggleDocFullscreen, syncExpandButtons } from '../docFullscreen.ts';
 import { loadSortable } from '../sortableLoader.ts';
@@ -129,14 +128,18 @@ export function createDocModule(opts: {
   const rememberScroll = (): void => {
     if (shownDocId && performance.now() >= restoringUntil) scrollPos.set(shownDocId, scroller().scrollTop);
   };
-  const restoreScroll = (docId: string): void => {
+  let restoreGeneration = 0;
+  const restoreScroll = (docId: string, follow: boolean): void => {
+    const generation = ++restoreGeneration;
     const target = scrollPos.get(docId) ?? 0;
     const started = performance.now();
     restoringUntil = started + RESTORE_MS;
     const apply = (): void => {
+      if (generation !== restoreGeneration) return;
       if (shownDocId !== docId || lastUserInput > started) { restoringUntil = 0; return; }
       const el = scroller();
-      if (el.scrollTop !== target) el.scrollTop = target;
+      const top = follow ? el.scrollHeight - el.clientHeight : target;
+      if (el.scrollTop !== top) el.scrollTop = top;
       if (performance.now() < restoringUntil) requestAnimationFrame(apply);
       else restoringUntil = 0;
     };
@@ -189,6 +192,11 @@ export function createDocModule(opts: {
       ctx.clearButton.setAttribute('aria-label', 'Clear all documents');
       ctx.clearButton.setAttribute('title', 'Close every document on the shelf');
     }
+    // Follow a growing shared transcript only for readers already at its tail.
+    const reader = scroller();
+    const follow = !!doc && doc.id === shownDocId && doc.source === 'capture'
+      && isLiveCaptureDoc(doc) && reader.clientHeight > 0
+      && reader.scrollHeight - reader.clientHeight - reader.scrollTop < 32;
     rememberScroll();
     opts.body.innerHTML = '';
     if (!doc) {
@@ -216,14 +224,8 @@ export function createDocModule(opts: {
     // Always (re)set it: replacing the body's children leaves the
     // scroller's old offset in place, so a doc never scrolled would
     // otherwise open wherever the previous one was.
-    restoreScroll(doc.id);
+    restoreScroll(doc.id, follow);
   };
-
-  window.addEventListener(TRANSCRIPT_CHANGED, event => {
-    const doc = currentDoc();
-    if (!lastCtx || view !== 'reader' || !doc || !isLiveCaptureDoc(doc)) return;
-    if (doc.captureId === (event as CustomEvent<string>).detail) render(lastCtx);
-  });
 
   const rerender = (ctx: RightDrawerModuleContext) => render(ctx);
 
@@ -608,8 +610,7 @@ export function createDocModule(opts: {
     // kept no frames.
     if (hasAudio) opts.body.appendChild(buildFrameStrip(doc.captureId!));
 
-    const preview = live && isMeeting ? meetingTranscript(doc.captureId!) : undefined;
-    if (!preview && docMeta && !recordedMeta) {
+    if (docMeta && !recordedMeta) {
       const sub = document.createElement('div');
       sub.className = 'doc-drawer-subtitle';
       sub.textContent = docMeta;
@@ -618,9 +619,7 @@ export function createDocModule(opts: {
 
     syncExpandButtons();
 
-    if (preview) {
-      opts.body.appendChild(preview);
-    } else if (doc.format === 'html') {
+    if (doc.format === 'html') {
       const frame = document.createElement('iframe');
       frame.className = 'doc-drawer-frame';
       // No scripts, no forms, no popups — but DO allow same-origin, or

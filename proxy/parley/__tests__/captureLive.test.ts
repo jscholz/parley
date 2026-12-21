@@ -185,13 +185,13 @@ test('lines: idempotent on item id, no transcript document, chat rows for the ne
   const got = await ld;
   assert.equal(got.status, 200);
   assert.deepEqual(got.body.lines.map((l: any) => l.item_id), ['item_u0', 'item_u1', 'item_a1']);
-  // Lines are for live calls only.
+  // Call-style appends are for live calls only.
   const meeting = await activateCapture((await createCapture({})).id);
   await assert.rejects(appendLines(meeting.id, [{ item_id: 'a', role: 'user', text: 'x', t_ms: 0 }]),
     (e: unknown) => (e as CaptureError).status === 409);
   const { r: mr, done: md2 } = res();
   await handleCaptureLinesGet({ url: '', method: 'GET', headers: {} } as any, mr, meeting.id);
-  assert.equal((await md2).status, 409, 'a meeting has no lines route');
+  assert.deepEqual((await md2).body.lines, []);
 });
 
 test('a call without a chat keeps its transcript and makes no chat rows', async () => {
