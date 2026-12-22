@@ -59,7 +59,7 @@ struct DocumentChrome: ViewModifier {
             } message: { Text("The meeting's chat is renamed too.") }
             .confirmationDialog("Delete this meeting?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete meeting", role: .destructive) { deleteMeeting() }
-            } message: { Text("The recording and transcript move to Recently Deleted. You can restore the meeting there. If the chat has no user messages or other meetings, it will also be deleted.") }
+            } message: { Text("The recording and transcript move to Recently Deleted. You can restore the meeting there. A chat that holds nothing else is removed with it.") }
             .sheet(item: $download) { file in
                 RecordingExport(url: file.id).onDisappear { try? FileManager.default.removeItem(at: file.id) }
             }
