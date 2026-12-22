@@ -395,6 +395,7 @@ enum TranscriptItem: Identifiable, Hashable {
                 if !value.isEmpty { ask.readDelegation(value); asks[turn] = ask }
             }
         }
+        var recovered = Set<LiveMetadata.Turn>()
         var out: [TranscriptItem] = []
         var run: [ToolStep] = []
         var runID = 0
@@ -443,6 +444,15 @@ enum TranscriptItem: Identifiable, Hashable {
                 flush()
                 if let meta = row.liveMetadata {
                     let ask = meta.turn.flatMap { asks[$0] }
+                    // The request may be on the preceding page.
+                    if meta.meeting == true, ask == nil, let turn = meta.turn {
+                        if recovered.insert(turn).inserted {
+                            var fallback = LiveAsk("", metadata: meta)
+                            if meta.answer == nil { fallback.readDelegation(text) }
+                            out.append(.liveAsk(id: row.id, ask: fallback))
+                        }
+                        continue
+                    }
                     if meta.kind == "check" || ask?.metadata?.kind == "check" || ask?.meeting == true { continue }
                     out.append(.assistant(Message(id: row.id, key: row.parleyID, text: text, date: row.date)))
                 } else if row.kind == "approval" {

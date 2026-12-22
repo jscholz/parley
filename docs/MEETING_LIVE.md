@@ -55,3 +55,13 @@ Remove disconnects the agent. Neither changes the recorder or transcript.
 Spoken replies and collapsed requests appear in chat. For handovers the
 bridge reads the linked meeting document, falling back to recent speech.
 See [meeting speech and privacy](LIVE_VOICE.md#meetings).
+
+## Sage microphone echo
+
+Follow Sage’s [Integrating a client: audio](https://github.com/jredacted/sage-realtime/blob/c0abac2/docs/protocol/README.md#integrating-a-client-audio).
+With `echo_cancel`, the iPhone meeting socket declares `raw`. Browser calls
+and meetings declare `cancelled` when the WebRTC track confirms echo
+cancellation and `raw` otherwise. The bridge checks the selected mode before
+sending audio. With `playback_ack`, it reports playout against the server
+item ID and the 24 kHz microphone clock. Sage handles echo cancellation and
+Assist filters self-speech from raw microphone transcripts.

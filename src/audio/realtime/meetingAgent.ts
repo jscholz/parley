@@ -8,6 +8,7 @@ import { postIce, liveProfile, watchProfile } from './realtime.ts';
 
 export interface MeetingAgent {
   chat: string;
+  startedAt: number;
   name: string;
   button: HTMLButtonElement;
   onChannel: (channel?: RTCDataChannel) => void;
@@ -148,7 +149,7 @@ export function joinMeeting(
     const profile = liveProfile();
     const res = await fetch(apiUrl('/api/rtc/offer'), {
       method: 'POST', headers, signal: AbortSignal.timeout(15_000),
-      body: JSON.stringify({ type: 'offer', capture_id: captureId,
+      body: JSON.stringify({ type: 'offer', capture_id: captureId, recorder_ms: Math.max(0, Date.now() - agent.startedAt),
         sdp: pc.localDescription?.sdp, mode: 'live', meeting: profile.agentLabel || 'Agent', echoCancelled, ...profile,
         chat_id: agent.chat, liveCallSave: 'off' }),
     });

@@ -111,7 +111,7 @@ class FakeRealtimeServer:
 
     def _session(self, session: Dict[str, Any]) -> Dict[str, Any]:
         if self.sage:
-            session["sage"] = {"capabilities": list(self.SAGE_CAPABILITIES), "max_session_seconds": 14400,
+            session["sage"] = {**session.get("sage", {}), "capabilities": list(self.SAGE_CAPABILITIES), "max_session_seconds": 14400,
                                "idle_seconds": 600, "speak": "always", "names": []}
         return session
 
@@ -287,6 +287,7 @@ class FakeProxy:
         self.post_status = post_status
         self.posts: List[Dict[str, Any]] = []
         self.live_rows = []
+        self.meeting_posts = []
         self.posted = asyncio.Event()
         self._streams: List[web.StreamResponse] = []
 
@@ -294,6 +295,11 @@ class FakeProxy:
         app.router.add_get("/api/parley/stream", self._stream)
         app.router.add_post("/api/parley/messages", self._post)
         app.router.add_post("/api/parley/sessions/{chat}/live-rows", self._live_rows)
+        app.router.add_post("/api/parley/captures/{capture}/lines", self._meeting_lines)
+
+    async def _meeting_lines(self, request):
+        self.meeting_posts.append(await request.json())
+        return web.json_response({"ok": True})
 
     async def _live_rows(self, request):
         self.live_rows.extend((await request.json())["rows"])

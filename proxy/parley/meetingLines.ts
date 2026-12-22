@@ -3,6 +3,10 @@ import { join } from 'node:path';
 import { CaptureError, captureDirPath, captureKind, getCapture } from './capture.ts';
 
 export interface MeetingLine {
+  source?: 'mic' | 'agent'; // absent on legacy mic lines
+  item_id?: string;
+  name?: string;
+  interrupted?: boolean;
   peer: string;
   first: number;
   stop: number;
@@ -28,7 +32,11 @@ export function serializeTranscript<T>(id: string, work: () => Promise<T>): Prom
 const file = (id: string) => join(captureDirPath(id), 'meeting-lines.json');
 
 export async function meetingLines(id: string): Promise<MeetingLine[]> {
-  try { return JSON.parse(await fs.readFile(file(id), 'utf8')); }
+  try {
+    const rows: MeetingLine[] = JSON.parse(await fs.readFile(file(id), 'utf8'));
+    for (const row of rows) row.source ??= 'mic';
+    return rows;
+  }
   catch (e: any) { if (e.code === 'ENOENT') return []; throw e; }
 }
 
@@ -57,10 +65,10 @@ export async function storeMeetingSpan(id: string, body: any): Promise<number> {
         (l.speaker != null && (!natural(l.speaker) || !l.speaker))) {
       throw new CaptureError(400, 'invalid meeting line');
     }
-    return { peer, first, stop, settled, t_ms: l.t_ms, end_ms: l.end_ms,
+    return { source: 'mic', peer, first, stop, settled, t_ms: l.t_ms, end_ms: l.end_ms,
       text: l.text.trim(), ...(l.speaker ? { speaker: l.speaker } : {}) };
   });
-  const rows = (await meetingLines(id)).filter(l => l.peer === peer);
+  const rows = (await meetingLines(id)).filter(l => l.source === 'agent' || l.peer === peer);
   const keep = rows.filter(l => {
     if (l.peer !== peer || l.stop <= first || stop <= l.first) return true;
     if (l.settled && settled && (first !== l.first || stop !== l.stop)) {
@@ -69,7 +77,38 @@ export async function storeMeetingSpan(id: string, body: any): Promise<number> {
     return !settled;
   });
   if (!settled && rows.some(l => l.peer === peer && l.first <= first && first < l.stop)) return rows.length;
-  const result = keep.concat(incoming).sort((a, b) => a.t_ms - b.t_ms);
+  return save(id, keep.concat(incoming));
+}
+
+// SelfSpeechFilter input. These spans ARE the agent turns. Keep microphone
+// words untouched on disk so rendering can retry after a bridge outage.
+export async function storeSelfSpeechSpans(id: string, body: any) {
+  const m = await getCapture(id);
+  if (captureKind(m) !== 'meeting' || !m.linked_chat || body.chat_id !== m.linked_chat ||
+      !['recording', 'transcribing'].includes(m.status) || m.diarized_at) {
+    throw new CaptureError(409, 'expected active linked meeting');
+  }
+  if (!Array.isArray(body.lines) || !body.lines.length || body.lines.length > 200)
+    throw new CaptureError(400, 'invalid spans');
+  const rows = await meetingLines(id);
+  for (const l of body.lines) {
+    if (!natural(l?.t_ms) || !natural(l.end_ms) || l.end_ms <= l.t_ms ||
+        typeof l.item_id !== 'string' || !l.item_id || l.item_id.length > 256 ||
+        typeof l.text !== 'string' || !l.text.trim() || l.text.length > 32000)
+      throw new CaptureError(400, 'invalid self-speech span');
+    const name = typeof l.name === 'string' ? l.name.replace(/[*\r\n]/g, '').trim().slice(0, 64) : '';
+    const old = rows.find(r => r.source === 'agent' && r.item_id === l.item_id);
+    const span: MeetingLine = { source: 'agent', peer: 'agent', first: 0, stop: 0, settled: true,
+      item_id: l.item_id, t_ms: l.t_ms, end_ms: l.end_ms, name: name || 'Agent',
+      text: l.text.trim(), interrupted: old?.interrupted || l.interrupted === true };
+    if (old) Object.assign(old, span);
+    else rows.push(span);
+  }
+  return save(id, rows);
+}
+
+async function save(id: string, rows: MeetingLine[]) {
+  const result = rows.sort((a, b) => a.t_ms - b.t_ms);
   await fs.writeFile(file(id) + '.tmp', JSON.stringify(result));
   await fs.rename(file(id) + '.tmp', file(id));
   return result.length;

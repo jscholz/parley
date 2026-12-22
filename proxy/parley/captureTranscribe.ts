@@ -13,7 +13,7 @@ import {
   type CaptureManifest, type SegmentMeta,
   captureCoverage, readJournal, captureKind, CaptureError,
 } from './capture.ts';
-import { meetingLines, serializeTranscript, storeMeetingSpan } from './meetingLines.ts';
+import { type MeetingLine, storeSelfSpeechSpans, meetingLines, serializeTranscript, storeMeetingSpan } from './meetingLines.ts';
 import { pushEnvelope } from './stream.ts';
 import { ffmpegStitch, passOneAudio, seamLimits } from './captureStitch.ts';
 import { playbackFileFor } from './captureAudio.ts';
@@ -251,22 +251,58 @@ export function rebuildTranscript(id: string): Promise<string> {
   return serializeTranscript(id, () => renderTranscript(id));
 }
 
+export async function appendMeetingReplies(id: string, body: unknown) {
+  const count = await serializeTranscript(id, async () => {
+    const count = await storeSelfSpeechSpans(id, body);
+    await renderTranscript(id);
+    return count;
+  });
+  await pushDoc(id);
+  return count;
+}
+
+function agentTurn(line: MeetingLine) {
+  return `**${line.name} (Agent)** [${fmtOffset(line.t_ms)}]: ${line.text.replace(/\s+/g, ' ')}${line.interrupted ? ' (cut off)' : ''}`;
+}
+
 function speakerLabel(m: CaptureManifest, id: number): string {
   const name = m.speaker_names?.[id];
   return name ? `${name} (Speaker ${id})` : `Speaker ${id}`;
 }
 
+type TimedText = Pick<MeetingLine, 'text' | 't_ms' | 'end_ms'>;
+
+async function cleanMic<T extends { text: string }>(
+  mic: T[], agents: MeetingLine[], timing: (line: T) => TimedText,
+): Promise<T[]> {
+  if (!cfg || !agents.length || !mic.length) return mic;
+  const timed = ({ text, t_ms, end_ms }: TimedText) => ({ text, t_ms, end_ms });
+  try {
+    const res = await (cfg.fetchFn ?? fetch)(new URL('/v1/self-speech', cfg.bridgeUrl).toString(), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ lines: mic.map(timing).map(timed), spans: agents.map(timed) }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return mic;
+    const { lines } = await res.json() as { lines: string[] };
+    if (!Array.isArray(lines) || lines.length !== mic.length || lines.some(t => typeof t !== 'string')) return mic;
+    return mic.flatMap((line, i) => lines[i].trim() ? [{ ...line, text: lines[i] }] : []);
+  } catch { return mic; }
+}
+
 async function renderTranscript(id: string): Promise<string> {
   const m = await getCapture(id);
   if (m.diarized_at) return fs.readFile(transcriptPath(m), 'utf8');
-  const captions = (await meetingLines(id)).filter(l => l.peer === 'recorder');
+  const rows = await meetingLines(id);
+  const agents = rows.filter(l => l.source === 'agent');
+  const captions = (await cleanMic(rows.filter(l => l.peer === 'recorder'), agents, l => l)).concat(agents);
   const live = m.status === 'recording' || m.status === 'transcribing';
   const lines: string[] = [`# ${m.title}`, '', '', ''];
   const marks = [...m.marks].sort((a, b) => a.t_ms - b.t_ms);
   let markIdx = 0;
   const entries = captions.map(l => ({
     time: l.t_ms,
-    body: l.speaker ? `**${speakerLabel(m, l.speaker)}** [${fmtOffset(l.t_ms)}]: ${l.text}`
+    body: l.source === 'agent' ? agentTurn(l) : l.speaker ? `**${speakerLabel(m, l.speaker)}** [${fmtOffset(l.t_ms)}]: ${l.text}`
       : `**[+${fmtOffset(l.t_ms)}]** ${liveParagraphs(l.text).join('\n\n')}`,
   }));
   for (const entry of entries.sort((a, b) => a.time - b.time)) {
@@ -530,6 +566,7 @@ const SINGLE_SPEAKER_SUSPECT_MS = 3 * 60 * 1000;
 function renderDiarized(
   m: CaptureManifest,
   utterances: { speaker: number; start: number; text: string }[],
+  agents: MeetingLine[],
 ): string {
   // The speaker COUNT rides in the meta line: a one-speaker render of an
   // hour-long meeting is the diarizer's failure mode (2026-10-09), and
@@ -556,11 +593,17 @@ function renderDiarized(
     if (turn.length) lines.push(`**${speakerLabel(m, curSpeaker)}** [${fmtOffset(turnStart * 1000)}]: ${turn.join(' ')}`, '');
     turn = [];
   };
-  for (const u of utterances) {
+  const timeline = [...utterances, ...agents.map(agent => ({ start: agent.t_ms / 1000, agent }))];
+  for (const u of timeline.sort((a, b) => a.start - b.start)) {
     while (markIdx < marks.length && marks[markIdx].t_ms <= u.start * 1000) {
       flush();
       lines.push(`**[MARK ${fmtOffset(marks[markIdx].t_ms)}]**`, '');
       markIdx += 1;
+    }
+    if ('agent' in u) {
+      flush();
+      lines.push(agentTurn(u.agent), '');
+      continue;
     }
     if (u.speaker !== curSpeaker || turn.length >= 3 || Math.floor(u.start / 60) !== Math.floor(turnStart / 60)) {
       flush();
@@ -620,9 +663,14 @@ async function runDiarizePass(id: string, expected: 'complete' | 'transcribing' 
     // the start-message promised the agent).
     return await serializeTranscript(id, async () => {
       const file = transcriptPath(m);
-      const labels = speakerLabels(utterances, await meetingLines(id), 0, Infinity);
-      const body = renderDiarized(await getCapture(id), utterances.map((u: Turn) =>
-        ({ ...u, speaker: labels.get(u.speaker) ?? u.speaker })));
+      const rows = await meetingLines(id);
+      const labels = speakerLabels(utterances, rows, 0, Infinity);
+      const agents = rows.filter(l => l.source === 'agent');
+      const mic = await cleanMic<Turn>(utterances, agents, u => ({
+        text: u.text, t_ms: Math.round(u.start * 1000), end_ms: Math.round((u.end ?? u.start + 1) * 1000),
+      }));
+      const body = renderDiarized(await getCapture(id), mic.map(u =>
+        ({ ...u, speaker: labels.get(u.speaker) ?? u.speaker })), agents);
       const tmp = `${file}.tmp-${process.pid}-${tmpCounter++}`;
       return commitTranscript(id, expected, async () => {
         await fs.copyFile(file, path.join(captureDirPath(m.id), 'transcript.plain.md')).catch(() => { /* first render may not exist */ });

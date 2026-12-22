@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { watchPlayback } from '../src/audio/realtime/playback.ts';
 
 test('live playout reports use the mic clock and respect mute and interruption', async () => {
-  const sent: unknown[] = [];
+  const sent: any[] = [];
   const channel = Object.assign(new EventTarget(), {
     readyState: 'open', send: (data: string) => sent.push(JSON.parse(data)),
   });
@@ -26,6 +26,12 @@ test('live playout reports use the mic clock and respect mute and interruption',
   emit({ ...marker, sent_ms: 320 });
   emit({ type: 'live-interrupted' });
   await Promise.resolve();
+  emit({ ...marker, reply_id: 'next', at_sample: 480 });
+  emit({ type: 'live-interrupted' });
+  const flush = sent.pop();
+  assert.ok(flush.at_sample >= 480 && flush.at_sample < 24000);
+  assert.equal(flush.queued_ms, 0);
+  assert.equal(flush.reply_id, 'next');
   assert.deepEqual(sent, [
     { type: 'live-playback', reply_id: 'r', played_ms: 80, queued_ms: 40, at_sample: 24000 },
   ]);

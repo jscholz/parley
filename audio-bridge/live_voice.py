@@ -241,6 +241,7 @@ class LiveSession:
         self.peer = peer
         self.recorder = recorder          # live_recording.LiveRecorder, or None
         self.config = config
+        self._meeting_origin = time.monotonic() - peer.extra.get("recorder_ms", 0) / 1000
         self.client = os.getenv("PARLEY_LIVE_ASSISTS") != "server"
         self.sage2 = self.quiet = False
         self.effective = {}
@@ -258,6 +259,8 @@ class LiveSession:
         from live_dump import LiveDump
         self.dump = LiveDump(peer.peer_id)
         self.playout_item = None
+        self.input_samples = 0
+        self.previous_item = None
         self.playout_ms = 0
         self.agent = agent
         self._send_dc = send
@@ -412,6 +415,7 @@ class LiveSession:
     async def _append(self, pcm):
         link = self.link
         if await self._send(proto.audio_append(pcm)):
+            self.input_samples += len(pcm) // 2
             self.dump.record("mic", pcm)
             if link and link is self.link:
                 link.stt.feed(pcm)
@@ -423,24 +427,28 @@ class LiveSession:
     def sent_frame(self, item, pcm, *, socket=False):
         self.dump.record("audio", pcm, item)
         if item != self.playout_item:
+            self.previous_item = self.playout_item
             self.playout_item = item
             self.playout_ms = 0
         self.playout_ms += 20
-        # Send progress every 100 ms and at queue drain, including short replies.
+        # Send progress every 200 ms and at queue drain, including short replies.
         if (not socket and self.wants_playback
-                and (self.playout_ms % 100 == 20 or not self.track.queued_frames())):
-            self._dc(dict(type="live-playout", reply_id=item, sent_ms=self.playout_ms))
+                and (self.playout_ms % 200 == 20 or not self.track.queued_frames())):
+            self._dc(dict(type="live-playout", reply_id=item, sent_ms=self.playout_ms, at_sample=self.input_samples))
 
-    async def playback(self, report, socket_reply=False):
-        item = self.playout_item if socket_reply else report.get("reply_id")
-        if item != self.playout_item or not item:
+    async def playback(self, report):
+        item = report.get("reply_id")
+        if not item or item not in (self.playout_item, self.previous_item):
             return
         fields = {k: report.get(k) for k in ("played_ms", "at_sample", "queued_ms") if k != "queued_ms" or k in report}
         if any(type(v) is not int or v < 0 for v in fields.values()):
             return
         self.dump.record("report", report)
         if self._caps.has("playback_ack"):
-            await self._send(dict(type="sage.playback", reply_id=item, **fields))
+            if self.link:
+                await self.link.assist.playback(item, **fields)
+            else:
+                await self._send(dict(type="sage.playback", reply_id=item, **fields))
 
     # ── connection lifecycle ──────────────────────────────────────────
 
@@ -743,6 +751,8 @@ class LiveSession:
         # server has said whether it takes earlier turns (context_seed).
         self._audio_open = False
         self.playout_item = None
+        self.input_samples = 0
+        self.previous_item = None
         self._speak_updates.clear()
         self.sage2 = False
         self.commands.clear()
@@ -792,18 +802,25 @@ class LiveSession:
                     settings["mute"] = True
             if settings or meeting:
                 update["session"]["sage"] = settings or meeting
+            mode = None
             if self._caps.has("echo_cancel"):
                 sage = update["session"].setdefault("sage", {})
-                sage.setdefault("input", {})["echo"] = "cancelled" if self.peer.extra.get("echo_cancelled") else "raw"
+                mode = "cancelled" if self.peer.extra.get("echo_cancelled") else "raw"
+                sage.setdefault("input", {})["echo"] = mode
             if self.client:
                 update["session"]["audio"]["input"].pop("transcription", None)
             await ws.send(json.dumps(update))
-            if not self.sage2 and not meeting:
+            if not self.sage2 and not meeting and not mode:
                 await self._seed_then_open_audio()
-            if self.sage2:
+            if self.sage2 or mode:
                 echo = proto.parse(await asyncio.wait_for(ws.recv(), CONNECT_TIMEOUT_S))
                 if not echo or echo.get("type") != proto.S_SESSION_UPDATED:
                     raise ValueError("missing Sage settings")
+                if mode:
+                    actual = echo["session"]["sage"].get("input", {}).get("echo")
+                    logger.info("[live] peer %s input.echo=%s requested=%s", self.peer.peer_id, actual, mode)
+                    if actual != mode:
+                        raise ValueError("unexpected Sage input echo")
                 await self._on_event(echo)
             async for raw in ws:
                 event = proto.parse(raw)
@@ -941,6 +958,13 @@ class LiveSession:
         if kind == proto.S_SAGE_REPLY_DONE and event.get("text"):
             self.dump.record("text", event["text"], event.get("reply_id"))
         if self.config.meeting and kind == proto.S_SAGE_REPLY_DONE:
+            item = event.get("reply_id")
+            cut = event.get("reason") in ("cancelled", "interrupted", "canceled")
+            if cut and item:
+                self._interrupted_items.add(item)
+            # Cancelled replies can lack an audio_transcript.done entirely.
+            if cut or ("assistant", item) not in self._final_lines:
+                self._save_meeting_reply(item, event.get("text") or self._assistant_partial.get(item, ""), cut)
             logger.info("[live] reply ended: %s source=%s%s", event.get("reason"), event.get("source"),
                         f" cause={event['cause']}" if event.get("cause") else "")
         if self.sage2 and not self._ready and kind == proto.S_ERROR:
@@ -1042,9 +1066,28 @@ class LiveSession:
         logger.warning("[live] peer %s server error %s: %s", self.peer.peer_id, code, message)
         self._state("error", message or code)
 
+    def _meeting_ms(self):
+        return int((time.monotonic() - self._meeting_origin) * 1000)
+
+    def _save_meeting_reply(self, item, text, interrupted):
+        url = self.peer.extra.get("meeting_url")
+        if not url or not item or not text.strip():
+            return
+        end = self._meeting_ms()
+        start = self._item_t.get(item, end)
+        line = dict(item_id=f"{self.peer.peer_id}:{self._line_id(item)}",
+                    name=self.peer.extra.get("agent_label", self.config.meeting) or "Agent",
+                    text=text, t_ms=start, end_ms=max(start + 1, end), interrupted=interrupted)
+        task = asyncio.create_task(post_meeting_reply(url, self.peer.extra.get("chat_id"), line))
+        _CLOSING.add(task)
+        task.add_done_callback(_CLOSING.discard)
+
     def _note_item(self, event: Dict[str, Any]) -> None:
         """First time an item shows up = when its line happened."""
         item_id = event.get("item_id")
+        if self.config.meeting and item_id:
+            self._item_t.setdefault(str(item_id), self._meeting_ms())
+            return
         if not item_id or self.recorder is None or not self.recorder.begun:
             # Before the recording began its clock is not the call's yet
             # (live #7): the line is stamped when it is final instead.
@@ -1199,6 +1242,8 @@ class LiveSession:
         if final:
             if self.sage2 and item_id:
                 self._final_lines.add((role, item_id))
+            if self.config.meeting and role == "assistant":
+                self._save_meeting_reply(item_id, text, bool(payload.get("interrupted")))
             self._lines.append((role, text))
             self._seed_lines.append((role, text))
             if role == "user":
@@ -1291,7 +1336,10 @@ class LiveSession:
             request = str((args or {}).get("request") or "").strip()
         except (ValueError, TypeError, AttributeError):
             request = ""
-        return await self.request_agent(request, call.get("sage"))
+        meta = call.get("sage")
+        if self.config.meeting and not meta:
+            meta = dict(self.scope(), call_id=call["call_id"])
+        return await self.request_agent(request, meta)
 
     async def request_agent(self, request, meta, *, wrapped=False) -> AgentReply:
         if not request:
@@ -1338,7 +1386,7 @@ class LiveSession:
                 meta.setdefault("kind", "delegate")
                 meta.setdefault("request", request.split("\n")[-1] if wrapped else request)
                 meta["context"] = [line for line in context if not line.startswith("[Live call:")]
-                if not self.client:
+                if not self.client or not self.sage2:
                     from live_assist import hosted_request
                     hosted_request(meta)
             reply = await self.agent.ask(
@@ -1491,6 +1539,17 @@ async def _pump_mic(track, session: LiveSession, peer) -> None:
         raise
     except Exception as e:  # MediaStreamError when the remote half-closes
         logger.debug("[live] peer %s mic pump exit: %s", peer.peer_id, e)
+
+
+async def post_meeting_reply(url, chat, line):
+    import aiohttp
+    endpoint = url.rsplit("/", 1)[0] + "/lines"
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as http:
+            async with http.post(endpoint, json=dict(source="agent", chat_id=chat, lines=[line])) as response:
+                response.raise_for_status()
+    except Exception as exc:
+        logger.warning("[live] meeting reply upload failed: %s", exc)
 
 
 async def meeting_context(url, chat):

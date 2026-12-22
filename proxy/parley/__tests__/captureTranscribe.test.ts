@@ -17,7 +17,7 @@ import {
   addMark, patchCapture, getCapture, setCaptureHooks, listCaptures, sweepCaptures,
 } from '../capture.ts';
 import {
-  initCaptureTranscription, recoverPendingTranscriptions, rebuildTranscript,
+  initCaptureTranscription, recoverPendingTranscriptions, rebuildTranscript, appendMeetingReplies,
 } from '../captureTranscribe.ts';
 
 let dir = '';
@@ -638,8 +638,17 @@ test('offline burst drains once, corrects settled spans by overlap and preserves
   const calls: number[] = [];
   const batches: number[] = [];
   const docs: any[] = [];
+  let offline = true;
   wire(async (url, init) => {
     const body = String(init?.body);
+    if (String(url).endsWith('/self-speech')) {
+      if (offline) throw new Error('filter offline');
+      const { lines, spans } = JSON.parse(body);
+      if (spans[0].text !== 'Checking') return new Response(null, { status: 400 });
+      return Response.json({ lines: lines.map((l: any) => ({
+        'audio-0': 'Live cleaned', First: 'Window cleaned', 'Full recording': 'Final cleaned',
+      } as Record<string, string>)[l.text] ?? l.text) });
+    }
     if (String(url).includes('transcribe-diarized')) {
       batches.push(Number(body));
       const utterances = body === '15' ? [{ speaker: 0, start: 0, text: 'Full recording' }, { speaker: 1, start: 20, text: 'End' }]
@@ -662,25 +671,33 @@ test('offline burst drains once, corrects settled spans by overlap and preserves
       return out;
     },
   });
-  const { id } = await createCapture({ diarize: true, autoIngest: false });
+  const { id } = await createCapture({ diarize: true, autoIngest: false, linkedChat: 'room' });
   for (let n = 0; n < 8; n++) await seg(id, n, 123 + n * 5000);
   await waitFor(async () => (await meetingLines(id)).length === 8);
   assert.deepEqual(batches, []);
   assert.deepEqual((await meetingLines(id)).map(l => l.t_ms), calls.map(n => 123 + n * 5000));
+  const reply = { chat_id: 'room', lines: [{ item_id: 'voice', name: 'Atlas', text: 'Checking',
+    t_ms: 9000, end_ms: 9800, interrupted: true }] };
+  await appendMeetingReplies(id, reply);
+  assert.match(await rebuildTranscript(id), /audio-0/);
+  offline = false;
+  await appendMeetingReplies(id, reply);
+  assert.match(await rebuildTranscript(id), /Live cleaned[\s\S]*Atlas \(Agent\).*Checking \(cut off\)/);
   for (let n = 8; n < 15; n++) await seg(id, n, 123 + n * 5000);
   await seg(id, 14, 70123);
   await waitFor(async () => (await meetingLines(id)).some(l => l.text === 'Same voice'));
   assert.deepEqual(calls, Array.from({ length: 15 }, (_, n) => n));
-  assert.deepEqual((await meetingLines(id)).map(l => [l.text, l.speaker]), [
+  assert.equal((await meetingLines(id)).filter(l => l.source === 'agent').length, 1);
+  assert.deepEqual((await meetingLines(id)).filter(l => l.source === 'mic').map(l => [l.text, l.speaker]), [
     ['First', 1], ['Second', 2], ['Same voice', 2], ['New voice', 3],
     ['audio-12', undefined], ['audio-13', undefined], ['audio-14', undefined],
   ]);
   await patchCapture(id, { speaker_names: { 1: 'Kim' } });
-  assert.match(await rebuildTranscript(id), /Kim \(Speaker 1\)/);
+  assert.match(await rebuildTranscript(id), /Kim \(Speaker 1\).*Window cleaned/);
   await stopCapture(id);
   await waitFor(async () => docs.at(-1)?.live === false);
   assert.deepEqual(batches, [6, 12, 15]);
-  assert.match(await rebuildTranscript(id), /Kim \(Speaker 1\).*Full recording/);
+  assert.match(await rebuildTranscript(id), /Kim \(Speaker 1\).*Final cleaned[\s\S]*Atlas \(Agent\).*Checking \(cut off\)[\s\S]*End/);
 });
 
 test('legacy 45 second uploads use recorder spans and cached text survives restart', async () => {

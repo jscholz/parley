@@ -62,6 +62,19 @@ final class MeetingParityTests: XCTestCase {
         XCTAssertEqual(rows.map(\.note), [false, true, false])
     }
 
+    func testMeetingParticipantAndOwner() {
+        let rows = MeetingBubble.parse("""
+        **You (Speaker 1)** [0:03]: Hello.
+
+        **Atlas (Agent)** [0:05]: Hello. How may (cut off)
+
+        **Lee (Speaker 2)** [0:06]: Welcome.
+        """)
+        XCTAssertEqual(rows.map(\.name), ["You", "Atlas", "Lee"])
+        XCTAssertEqual(rows.map(\.paletteIndex), [1, nil, 2])
+        XCTAssertEqual(rows.filter(\.isAgent).map(\.text), ["Hello. How may (cut off)"])
+    }
+
     func testPrivateSuffixIsInertAndEndsAtNewline() {
         XCTAssertEqual(ReplyPart.split("Public. PRIVATE: <img>\r\nprivate: phone\nMore UNPRIVATE: ok"), [
             ReplyPart(text: "Public.", locked: false), ReplyPart(text: "<img>", locked: true),
@@ -95,6 +108,12 @@ final class MeetingParityTests: XCTestCase {
         reply.liveMetadata = meta
         var other = MessageRow(id: 2, role: "assistant", content: "Madrid")
         other.liveMetadata = LiveMetadata(version: 1, live_call: "peer", generation: 1, kind: "ask", call_id: "a")
+        meta.context = ["Voice: Which city?"]
+        reply.liveMetadata = meta
+        let early = TranscriptItem.fold([reply])
+        guard case .liveAsk(_, let pending) = early.first else { return XCTFail() }
+        XCTAssertEqual(pending.context, ["Voice: Which city?"])
+        XCTAssertEqual(pending.reply, reply.content)
         let items = TranscriptItem.fold([reply, other, ask])
         XCTAssertEqual(items.count, 2)
         guard case .liveAsk(_, let folded) = items.last else { return XCTFail() }

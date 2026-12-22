@@ -8314,19 +8314,22 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 }
 
 .doc-drawer-content.meeting-transcript { --gutter: 4.4rem; max-width: 68ch; margin-inline: auto; line-height: 1.5; }
-.meeting-transcript .meeting-speaker { margin: 1.2em 0 .25em var(--gutter); color: var(--muted); font-size: .88em; font-weight: 600; }
-.meeting-transcript .meeting-speaker.named { color: var(--accent); }
+.meeting-transcript .meeting-speaker { margin: 10px 0 3px var(--gutter); color: color-mix(in srgb, var(--speaker) 80%, currentColor); font-size: 12px; font-weight: 600; }
+.meeting-rename { color: inherit; background: var(--surface); border: 0; border-radius: 14px; padding: 20px; }
+.meeting-rename::backdrop { background: #0006; }
+.meeting-rename input { display: block; margin: 10px 0 16px; padding: 8px; font: inherit; width: 100%; box-sizing: border-box; }
+.meeting-rename button { color: var(--accent); background: transparent; border: none; cursor: pointer; padding: 8px; font: inherit; }
 .meeting-transcript button.doc-speaker { font: inherit; color: inherit; background: none; padding: 0; border: none; cursor: pointer; }
 .meeting-transcript button.doc-speaker:hover { text-decoration: underline; }
-.meeting-row { display: grid; grid-template-columns: var(--gutter) minmax(0, 1fr); align-items: start; margin-bottom: 5px; }
-.meeting-time { font: inherit; font-size: .8rem; font-variant-numeric: tabular-nums; padding: .7rem 0; text-align: left; color: var(--muted); border: 0; background: none; }
+.meeting-row { display: grid; grid-template-columns: var(--gutter) minmax(0, 1fr); align-items: start; margin-bottom: 4px; }
+.meeting-time { font: inherit; font-size: .8rem; font-variant-numeric: tabular-nums; padding: 6px 0; text-align: left; color: var(--muted); border: 0; background: none; }
 .meeting-time:enabled { cursor: pointer; }
 .meeting-time:enabled:hover { color: var(--accent); }
 .doc-drawer-content .meeting-row p.meeting-bubble {
-  grid-column: 2; justify-self: start; margin: 0; padding: .55em .85em; border-radius: 16px;
-  overflow-wrap: anywhere; background: var(--surface-2);
+  grid-column: 2; justify-self: start; margin: 0; padding: 6px 10px; border-radius: 12px;
+  font-size: 14px; line-height: 1.45; overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--speaker) 11%, var(--surface));
 }
-.meeting-row p.meeting-bubble.named { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .meeting-bubble.pending { opacity: .7; }
 .camera-picker {
   position: fixed; inset: auto; margin: 0; background: var(--surface); color: var(--fg);

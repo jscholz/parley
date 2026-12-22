@@ -874,6 +874,24 @@ export function project(state: ChatState): BubbleSpec[] {
       specs.splice(later < 0 ? specs.length : later, 0, spoken);
     }
   }
+  // Meeting replies can beat the request broadcast or straddle a history
+  // page. Reconstruct the disclosure from the same scoped metadata.
+  for (const reply of specs.filter(s => s.kind === 'assistant' && s.live_ask?.meeting)) {
+    if (reply.kind !== 'assistant') continue;
+    const meta = reply.live_ask;
+    if (!meta?.meeting || !meta.call_id || !meta.user_message_id) continue;
+    const key = meta.user_message_id;
+    const existing = specs.find((s): s is UserBubbleSpec => s.kind === 'user' && (s.key === key ||
+      (sameCall(meta, s.live_ask) && meta.call_id === s.live_ask?.call_id)));
+    if (existing) {
+      existing.live_ask ??= meta;
+      existing.origin = LIVE_ASK_ORIGIN;
+      continue;
+    }
+    const ask: UserBubbleSpec = { kind: 'user', key, timestamp: reply.timestamp, delivery: 'delivered',
+      origin: LIVE_ASK_ORIGIN, live_ask: meta, text: meta.request ?? '' };
+    specs.splice(specs.indexOf(reply), 0, ask);
+  }
   for (const spec of specs) {
     if (spec.kind !== 'user' || !spec.live_ask) continue;
     const update = state.liveCompletions?.get(spec.key);

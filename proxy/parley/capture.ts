@@ -1419,6 +1419,9 @@ async function patchCaptureLocked(id: string, patch: CapturePatch): Promise<Capt
     for (const [id, name] of Object.entries(patch.speaker_names)) {
       if (!/^(0|[1-9]\d{0,5})$/.test(id) || typeof name !== 'string'
           || !/^[\p{L}\p{M}\p{N}' .’-]{0,64}$/u.test(name)) throw new CaptureError(400, 'invalid speaker name');
+      if (name.trim() === 'You') {
+        for (const key of Object.keys(names)) if (names[key] === 'You') delete names[key];
+      }
       if (name.trim()) names[id] = name.trim();
       else delete names[id];
     }

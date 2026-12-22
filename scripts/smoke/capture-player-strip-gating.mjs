@@ -45,19 +45,24 @@ export default async function run({ page, log, mock }) {
     `**${name ? name + ' (Speaker 1)' : 'Speaker 1'}** [0:00]: ${phase} words. Welcome everyone. Let’s begin. Who has an update?`,
     `**${name ? name + ' (Speaker 1)' : 'Speaker 1'}** [0:08]: We have ten minutes.`,
     '**Maya (Speaker 2)** [0:12]: The build is ready.',
+    '**Atlas (Agent)** [0:25]: I’ll check the calendar.',
+    '**Atlas (Agent)** [0:32]: Thursday is (cut off)',
     '**Speaker 3** [1:02]: I’ll run the checks.',
     ...(phase === 'live' ? ['**[+1:05]** Thank you.'] : []),
   ].join('\n\n');
   const reader = page.locator('#doc-drawer-body .meeting-transcript');
   async function check(phase) {
     const live = phase === 'live';
-    assert.equal(await reader.locator('.meeting-bubble').count(), live ? 6 : 5);
-    assert.equal(await reader.locator('.meeting-speaker').count(), live ? 4 : 3);
+    assert.equal(await reader.locator('.meeting-bubble').count(), live ? 8 : 7);
+    assert.equal(await reader.locator('.meeting-speaker').count(), live ? 5 : 4);
     assert.equal(await reader.locator('.meeting-bubble.pending').count(), live ? 1 : 0);
     assert.deepEqual(await reader.locator('.meeting-time').evaluateAll(nodes => nodes.map(n => n.dataset.seek)), ['0:00', '1:02']);
     assert.deepEqual(await reader.locator('.meeting-speaker').allTextContents(),
-      ['Speaker 1', 'Maya', 'Speaker 3', ...(live ? ['Unknown speaker'] : [])]);
+      ['Speaker 1', 'Maya', 'Atlas', 'Speaker 3', ...(live ? ['Unknown speaker'] : [])]);
     if (live) assert.match(await reader.locator('.meeting-time').first().textContent(), /^\d\d:\d\d$/);
+    const colors = await reader.locator('.meeting-speaker').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).color));
+    assert.equal(new Set(colors).size, colors.length);
+    await page.screenshot({ animations: 'disabled', path: `/tmp/transcript-compact-${phase}.png` });
     await page.screenshot({ animations: 'disabled', path: `.smoke-shards/transcript-${phase}.png` });
   }
 
@@ -96,12 +101,20 @@ export default async function run({ page, log, mock }) {
   assert.equal(await page.locator('.doc-player-audio').evaluate(a => a.currentTime), 62);
   await page.route('**/api/parley/captures/cap_1_abcdef', route => route.request().method() === 'PATCH'
     ? route.fulfill({ json: {} }) : route.fallback());
-  page.once('dialog', d => d.accept('Alex'));
+
   const patch = page.waitForRequest(r => r.method() === 'PATCH' && r.url().endsWith('/cap_1_abcdef'));
   await reader.locator('.doc-speaker').first().click();
+  await page.fill('.meeting-rename input', 'Alex');
+  await page.click('.meeting-rename button[value=save]');
   assert.deepEqual((await patch).postDataJSON(), { speaker_names: { 1: 'Alex' } });
   mock.pushEnvelope({ ...base, title: 'Meeting gate', content: transcript('final', 'Alex'), displayed_at: Date.now() });
   await reader.locator('.doc-speaker:text-is("Alex")').waitFor();
+  const owner = page.waitForRequest(r => r.method() === 'PATCH' && r.url().endsWith('/cap_1_abcdef'));
+  await reader.locator('.doc-speaker').first().click();
+  await page.click('.meeting-rename button[value=me]');
+  assert.deepEqual((await owner).postDataJSON(), { speaker_names: { 1: 'You' } });
+  mock.pushEnvelope({ ...base, title: 'Meeting gate', content: transcript('final', 'You'), displayed_at: Date.now() });
+  await reader.locator('.doc-speaker:text-is("You")').waitFor();
   const doneStrip = await page.evaluate(() => ({
     strip: !!document.querySelector('.doc-player-strip'),
     audio: !!document.querySelector('.doc-player-audio'),

@@ -1,6 +1,6 @@
 import type { MeetingLine } from './meetingLines.ts';
 
-export interface Turn { speaker: number; start: number; text: string }
+export interface Turn { speaker: number; start: number; end?: number; text: string }
 
 // Times in turns are relative to origin. Only previously settled audio votes.
 // Independent majorities allow two local fragments of one voice to reunite.

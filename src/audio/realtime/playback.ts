@@ -3,6 +3,11 @@
 export function watchPlayback(pc: RTCPeerConnection, channel: RTCDataChannel,
   audio: () => HTMLAudioElement | null | undefined): void {
   let reply = '';
+  let sample: number | undefined;
+  let lastSent = 0;
+  let delay = 0;
+  let marked = 0;
+  const inputSample = () => (sample ?? 0) + Math.round((performance.now() - marked) * 24);
   let origin = 0;
   let reported = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -13,11 +18,11 @@ export function watchPlayback(pc: RTCPeerConnection, channel: RTCDataChannel,
     const elapsed = element ? element.currentTime * 1000 - origin : sent;
     try {
       const stats = await pc.getStats();
-      let samples = 0;
-      let delay = 0;
+      if (reply !== id || sent !== lastSent || channel.readyState !== 'open') return;
+      let samples = sample != null ? inputSample() : 0;
       stats.forEach(s => {
         if (s.kind !== 'audio') return;
-        if (s.type === 'outbound-rtp') {
+        if (sample == null && s.type === 'outbound-rtp') {
           // Opus uses 20 ms packets. Prefer the sender's sample count.
           samples = Math.round(s.totalSamplesSent / 2 || s.packetsSent * 480);
         }
@@ -25,7 +30,7 @@ export function watchPlayback(pc: RTCPeerConnection, channel: RTCDataChannel,
           delay = 1000 * s.jitterBufferDelay / s.jitterBufferEmittedCount;
         }
       });
-      if (reply !== id || !samples || channel.readyState !== 'open') return;
+      if (sample == null && !samples) return;
       const played = Math.min(sent, Math.round(elapsed - (drained && !element ? 0 : delay)));
       if (played > reported) {
         channel.send(JSON.stringify({ type: 'live-playback', reply_id: id,
@@ -45,11 +50,23 @@ export function watchPlayback(pc: RTCPeerConnection, channel: RTCDataChannel,
     try { marker = JSON.parse(data); } catch { return; }
     if (marker?.type === 'live-interrupted' || marker?.state === 'reconnecting') {
       clearTimeout(timer);
+      if (reply && sample != null && marker.type === 'live-interrupted' && channel.readyState === 'open') {
+        const element = audio();
+        const position = element ? Math.round(element.currentTime * 1000 - origin - delay) : reported;
+        const played = Math.max(reported, Math.min(position, lastSent));
+        channel.send(JSON.stringify({ type: 'live-playback', reply_id: reply,
+          played_ms: played, at_sample: inputSample(), queued_ms: 0 }));
+      }
       reply = '';
       return;
     }
     if (marker?.type !== 'live-playout') return;
     clearTimeout(timer);
+    // Anchor each estimate to this Sage connection's first append, even
+    // when the RTP sender has been running across a reconnect.
+    sample = marker.at_sample;
+    lastSent = marker.sent_ms;
+    marked = performance.now();
     if (reply !== marker.reply_id) {
       reply = marker.reply_id;
       origin = (audio()?.currentTime ?? 0) * 1000 - marker.sent_ms + 20;

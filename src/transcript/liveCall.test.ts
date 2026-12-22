@@ -458,6 +458,18 @@ describe('sage.2 hand-overs', () => {
     assert.equal(activity.liveAsk?.request, check.request);
   });
 
+  it('shows one meeting disclosure even before the request reaches history', () => {
+    const meta = { ...check, meeting: true, context: ['Voice: Paris'] };
+    const reply = { ...a('msg_fast', 'Confirmed', T0), live_ask: meta };
+    for (const durable of [[reply], [reply, { ...ask, live_ask: meta }]]) {
+      const specs = project(state({ durable }));
+      assert.deepEqual(specs.map(s => s.key), ['ask:umsg_1']);
+      assert.ok(specs[0].kind === 'activityRow');
+      assert.deepEqual(specs[0].liveAsk?.context, meta.context);
+      assert.equal(specs[0].liveAsk?.answer, 'Confirmed');
+    }
+  });
+
   it('folds meeting answers into the ask and leaves spoken text alone', () => {
     const meta = { ...scope, kind: 'delegate' as const, meeting: true, call_id: 'd', request: 'Which city?' };
     const specs = project(state({ durable: [{ ...ask, live_ask: meta },

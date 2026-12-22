@@ -470,6 +470,7 @@ def _parse_diarized_utterances(payload: dict) -> list:
             out.append({
                 "speaker": int(utt.get("speaker", 0)),
                 "start": float(utt.get("start", 0.0)),
+                **({"end": utt["end"]} if isinstance(utt.get("end"), (int, float)) else {}),
                 "text": text,
             })
         except (TypeError, ValueError):

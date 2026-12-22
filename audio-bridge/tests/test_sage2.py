@@ -107,15 +107,20 @@ async def test_busy_then_hosted_mute(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_mic_tee_and_grant_after_early_hold(monkeypatch):
+@pytest.mark.parametrize("raw", [False, True])
+async def test_mic_tee_and_grant_after_early_hold(monkeypatch, raw):
     from config import ProviderSpec
     import providers
     server = server_for(ROOT/"traces/granted_call.realtime.jsonl")
     server.created_delay = .05
+    if raw:
+        server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "playback_ack"])
+        server.trace[1]["session"]["sage"]["input"] = {"echo": "raw"}
     monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
     monkeypatch.setenv("TEST_STT", "test")
     monkeypatch.delenv("PARLEY_PLATFORM_TOKEN", raising=False)
     received = bytearray()
+    interject = asyncio.Event()
 
     class Provider:
         async def stream(self, audio):
@@ -123,8 +128,11 @@ async def test_mic_tee_and_grant_after_early_hold(monkeypatch):
                 received.extend(pcm)
                 if len(received) == len(pcm):
                     yield Transcript("Wrong", False, .9, start=0, duration=.3)
+                    if raw:
+                        yield Transcript("Check tomorrow's calendar", True, .9, start=0, duration=.5)
+                        await interject.wait()
                     yield Transcript("Start now.", True, .9, start=.5, duration=.4)
-                    yield Transcript("redacted.", True, .9, start=0, duration=.5)
+                    yield Transcript(("Check tomorrow's calendar " if raw else "") + "redacted.", True, .9, start=0, duration=.5)
 
     def make_provider(spec):
         assert spec.options["model"] == "nova-3"
@@ -143,8 +151,29 @@ async def test_mic_tee_and_grant_after_early_hold(monkeypatch):
         await until(lambda: s._ready)
         await until(lambda: len(received))
         assert len(server.audio) == len(pcm) and 31900 < len(received) <= 32000
+        if raw:
+            await until(lambda: s.link.assist.raw)
+            logs = []
+            original = s.link.assist.log
+
+            def record(event):
+                logs.append(event)
+                original(event)
+
+            s.link.assist.log = record
+            s.sent_frame("item_42", bytes(960), socket=True)
+            await s.playback(dict(reply_id="item_42", played_ms=500, at_sample=12000, queued_ms=0))
+            assert s.link.assist.self_speech.reports["item_42"]["played_ms"] == 500
+            # Generation far from playout. Only the report aligns these words.
+            await server.send("sage.unit", seq=3, input_seq=0, client_samples=[0, 240000],
+                              action="speak", reply_id="item_42", text="Check tomorrow's calendar")
         for e in server.trace[2:10]:
-            await server.ws.send_json(e)
+            await server.ws.send_json(dict(e, seq=e["seq"] + int(raw)))
+        if raw:
+            await until(lambda: any(e.get("reason") == "self_speech" for e in logs))
+            assert not call.of("live-transcript") and not server.sent("response.create")
+            assert s.link.assist.turns["utt_1"].decision is None
+            interject.set()
         await until(lambda: server.sent("response.create"))
         grant, = server.sent("response.create")
         assert grant["sage"]["held_id"] == server.trace[8]["held_id"]
@@ -189,6 +218,8 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
     proxy = FakeProxy()
     async with live_call(server, proxy, meeting="redacted") as call:
         s = call.session
+        s.peer.extra.update(chat_id="chat-1", meeting_url=(
+            s.agent.proxy_url + "/api/parley/captures/cap_123_abcdef/transcript"))
         for e in server.trace[2:10]:
             await s._on_event(e)
         assert not server.sent("response.create")
@@ -205,6 +236,11 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
         await until(lambda: len(server.sent("conversation.item.create")) == 2)
         output = server.sent("conversation.item.create")[-1]["item"]
         assert json.loads(output["output"]) == {"reply": "Paris. I've put the details on the owner's screen."}
+        await until(lambda: any("completion" in row for row in proxy.live_rows))
+        s._on_transcript("assistant", dict(item_id="reply", transcript="Paris."), final=True)
+        await until(lambda: proxy.meeting_posts)
+        line, = proxy.meeting_posts[0]["lines"]
+        assert line["name"] == "redacted" and line["text"] == "Paris."
         second = server.trace[-2]
         assert second["type"] == "sage.reply_held"
         await s._on_event(second)
@@ -277,6 +313,7 @@ async def test_meeting_socket(monkeypatch):
     import signaling
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
     server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "playback_ack"])
+    server.trace[1]["session"]["sage"]["input"] = {"echo": "raw"}
     proxy = FakeProxy()
 
     def routes(app):
@@ -286,7 +323,7 @@ async def test_meeting_socket(monkeypatch):
         monkeypatch.setenv("PARLEY_LIVE_URL", upstream + "/v1/realtime")
         monkeypatch.setattr(signaling, "_PROXY_URL", backend)
         async with aiohttp.ClientSession() as http, http.ws_connect(bridge + "/v1/rtc/meeting") as ws:
-            await ws.send_json(dict(type="start", mode="live", meeting="Atlas", capture_id="cap_123_abcdef",
+            await ws.send_json(dict(type="start", mode="live", meeting="Atlas", capture_id="cap_123_abcdef", recorder_ms=42000,
                                     chat_id="chat-1", liveCallSave="off", muted=False))
             assert await ws.receive_json(timeout=3) == dict(type="ready", speak_control=True)
             await ws.send_bytes(bytes(960))
@@ -308,6 +345,22 @@ async def test_meeting_socket(monkeypatch):
                 dict(type="sage.playback", reply_id="item_asst_1", at_sample=480, played_ms=20)]
             await until(lambda: proxy.live_rows)
             assert proxy.live_rows[0]["role"] == "assistant"
+            await until(lambda: proxy.meeting_posts)
+            post = proxy.meeting_posts[0]
+            assert post["source"] == "agent" and post["chat_id"] == "chat-1"
+            line, = post["lines"]
+            assert line["text"] == "Hi" and line["name"] == "Atlas"
+            assert 42000 <= line["t_ms"] < line["end_ms"]
+            await server.send("sage.reply.done", reply_id="item_asst_1", reason="cancelled", text="Hi")
+            await until(lambda: len(proxy.meeting_posts) == 2)
+            assert proxy.meeting_posts[-1]["lines"][0]["interrupted"]
+            await server.send("response.function_call_arguments.done", name="ask_agent", call_id="job",
+                              arguments=json.dumps({"request": "Check calendar"}), sage=dict(origin="model"))
+            await until(lambda: proxy.posts)
+            meta = proxy.posts[0]["live_ask"]
+            assert meta["meeting"] and meta["call_id"] == "job"
+            await proxy.agent_replies("Free tomorrow.")
+            await until(lambda: any("completion" in r for r in proxy.live_rows))
             await ws.send_json(dict(type="meeting-mute", muted=True))
             assert await ws.receive_json(timeout=2) == dict(type="live-interrupted")
             await until(lambda: len(server.sent("session.update")) == 2)
@@ -324,6 +377,14 @@ async def test_meeting_socket(monkeypatch):
             await server.say("Back", bytes(960), response_id="resp_2", item_id="item_2")
             assert await ws.receive_json(timeout=2) == dict(type="live-reply", playback_ack=True, reply_id=2)
             assert await ws.receive_bytes(timeout=2) == (2).to_bytes(4, "big") + bytes(960)
+            await server.say("Next", bytes(960), response_id="resp_3", item_id="item_3")
+            assert (await ws.receive_json(timeout=2))["reply_id"] == 3
+            await ws.receive_bytes(timeout=2)
+            # A late flush belongs to the previous reply, even after a new marker.
+            await ws.send_json(dict(type="live-playback", reply_id=2, at_sample=480, played_ms=20, queued_ms=0))
+            await until(lambda: len(server.sent("sage.playback")) == 2)
+            assert server.sent("sage.playback")[-1] == dict(
+                type="sage.playback", reply_id="item_2", at_sample=480, played_ms=20, queued_ms=0)
             await ws.send_bytes(b"bad")
             assert (await ws.receive_json(timeout=2))["code"] == "protocol"
         await until(lambda: server.ws is None)
@@ -426,3 +487,35 @@ async def test_free_meeting_start_and_rapid_switch(monkeypatch):
             await s._on_event(dict(type="session.updated", seq=seq, session=dict(sage=dict(echo, speak=mode))))
             assert s.effective["speak"] == mode
         await until(lambda: not s.link.assist.wake_enabled)
+
+
+@pytest.mark.asyncio
+async def test_timed_self_speech():
+    import aiohttp
+    import signaling
+
+    def line(t, text):
+        return dict(t_ms=t, end_ms=t + 500, text=text)
+
+    words = "Please check tomorrow's calendar"
+    async with serve(lambda app: app.router.add_post("/v1/self-speech", signaling.handle_self_speech)) as base:
+        async with aiohttp.ClientSession() as http:
+            res = await http.post(base + "/v1/self-speech", json=dict(
+                spans=[dict(line(1000, words), end_ms=9000)],
+                lines=[line(1100, words), line(8100, words + " wait a minute"), line(18000, words)]))
+            assert await res.json() == dict(lines=["", "wait a minute", words])
+
+
+@pytest.mark.asyncio
+async def test_echo_mismatch_keeps_mic_closed(monkeypatch):
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
+    server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
+    server.trace[0]["session"]["sage"]["capabilities"].append("echo_cancel")
+    server.trace[1]["session"]["sage"]["input"] = {"echo": "cancelled"}
+    server.created_delay = .05
+    async with live_call(server, meeting="redacted", wait_ready=False) as call:
+        await until(lambda: call.session._ws)
+        await call.session.send_audio(bytes(960))
+        await until(lambda: "reconnecting" in call.states())
+        assert server.sent("session.update")[0]["session"]["sage"]["input"]["echo"] == "raw"
+        assert not server.audio and "ready" not in call.states()

@@ -154,6 +154,8 @@ final class TranscriptStore {
     static let pageSize = 100
 
     // Live turn, not yet in the saved rows.
+    // VERIFY-COMPILE: exercise a meeting hand-over while history refreshes.
+    private var meetingRequests: [LiveMetadata] = []
     private var liveReplies: [(id: String, text: String, metadata: LiveMetadata?)] = []
     private var liveTools: [String] = []
     private var working = false
@@ -440,6 +442,9 @@ final class TranscriptStore {
         case "reply_delta", "reply_final":
             working = envelope.type == "reply_delta" ? true : working
             if turnFor == nil { turnFor = lastUserMessage() }
+            if !hasNewer, !envelope.isReplay, let meta = envelope.liveMetadata, meta.meeting == true {
+                rememberMeetingRequest(meta)
+            }
             let id = envelope.messageID ?? "live"
             if let text = envelope.text, !text.isEmpty {
                 if let index = liveReplies.firstIndex(where: { $0.id == id }) {
@@ -484,6 +489,9 @@ final class TranscriptStore {
             }
             return
         case "user_message", "notification":
+            if !hasNewer, !envelope.isReplay, let meta = envelope.liveMetadata, meta.meeting == true {
+                rememberMeetingRequest(meta)
+            }
             Task { await refresh(api: api) }
             return
         case "pins_changed":
@@ -496,9 +504,20 @@ final class TranscriptStore {
         scheduleRebuild()
     }
 
+    private func rememberMeetingRequest(_ meta: LiveMetadata) {
+        guard meta.turn != nil, meta.user_message_id != nil else { return }
+        if let i = meetingRequests.firstIndex(where: { meta.sameTurn($0) }) {
+            if meta.answer != nil { meetingRequests[i] = meta }
+        } else {
+            meetingRequests.append(meta)
+        }
+        scheduleRebuild()
+    }
+
     private func applyCallEvent(_ envelope: Envelope) {
         if envelope.type == "live_rows" {
             if let meta = envelope.completion {
+                if meta.meeting == true { rememberMeetingRequest(meta) }
                 for index in rows.indices where meta.sameTurn(rows[index].liveMetadata) {
                     rows[index].liveMetadata = meta
                 }
@@ -541,6 +560,18 @@ final class TranscriptStore {
             let text = [pending.text, note].filter { !$0.isEmpty }.joined(separator: "\n")
             all.append(.user(Message(id: Self.liveID(pending.id, index), key: nil, text: text, date: pending.date, pending: true,
                                      delivery: pending.accepted ? .accepted : .sending)))
+        }
+        // A spoken line or a document refresh can arrive between the ask and
+        // its reply. Keep a single disclosure until history owns the turn.
+        meetingRequests.removeAll { meta in
+            all.contains { item in
+                if case .liveAsk(_, let ask) = item { return meta.sameTurn(ask.metadata) }
+                return false
+            }
+        }
+        for meta in meetingRequests {
+            guard let key = meta.user_message_id else { continue }
+            all.append(.liveAsk(id: Self.liveID(key, 0), ask: LiveAsk("", metadata: meta)))
         }
         var overlay: [TranscriptItem] = []
         for (index, reply) in liveReplies.enumerated() {

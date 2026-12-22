@@ -79,6 +79,7 @@ export function initMeetingLive(start: () => void): void {
   speak.onchange = () => settings.set('meetingAgentSpeak', speak.value);
   const voice = document.querySelector<HTMLButtonElement>('#meeting-voice')!;
   const available = () => availableStyles(caps.get()).includes('realtime');
+  let startedAt = 0;
   let joined = false;
   let channel: RTCDataChannel | undefined;
   let useCamera = false;
@@ -126,7 +127,7 @@ export function initMeetingLive(start: () => void): void {
       : joined ? agentRoleLabel() + ' connecting…' : 'Live transcript');
     if (joined && chat && captureId) {
       joinMeeting(signal, captureId, {
-        chat, name: agentRoleLabel(), button: voice, refresh,
+        chat, startedAt, name: agentRoleLabel(), button: voice, refresh,
         onChannel: current => { channel = current; },
         status,
         unavailable: reason => switchPeer(false, reason),
@@ -183,6 +184,7 @@ export function initMeetingLive(start: () => void): void {
       if (chat !== state.chatId) { chat = state.chatId; switchPeer(joined); }
       return;
     }
+    startedAt = state.startedAt;
     captureId = state.captureId;
     chat = state.chatId;
     session = new AbortController();

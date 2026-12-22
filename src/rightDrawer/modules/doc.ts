@@ -862,10 +862,18 @@ export function parseTsToken(text: string): number | null {
 
 /** The stored markdown retains every offset for seek, export and ingest. */
 export function meetingBlocks(body: string) {
-  const blocks: { id?: string; name?: string; lines: { time?: string; text: string }[] }[] = [];
+  const blocks: { agent?: boolean; id?: string; name?: string; lines: { time?: string; text: string }[] }[] = [];
   for (const text of body.trim().split(/\r?\n(?:\s*\r?\n|(?=\*{0,2}(?:Speaker \d+|\[\+)))/)) {
     if (!text.trim()) continue;
     const turn = /^(?:\*\*)?(?:([^*\n]+) \()?Speaker (\d+)\)?(?:\*\*)? \[([\d:]+)\]:\s*([\s\S]*)$/.exec(text);
+    const agent = /^\*\*([^*\n]+) \(Agent\)\*\* \[([\d:]+)\]:\s*([\s\S]*)$/.exec(text);
+    if (agent) {
+      const line = { time: agent[2], text: agent[3] };
+      const previous = blocks.at(-1);
+      if (previous?.agent && previous.name === agent[1]) previous.lines.push(line);
+      else blocks.push({ agent: true, name: agent[1], lines: [line] });
+      continue;
+    }
     const owner = /^(?:\*\*)?You(?:\*\*)? \[([\d:]+)\]:\s*([\s\S]*)$/.exec(text);
     const draft = /^\*\*\[\+([\d:]+)\]\*\*\s*([\s\S]*)$/.exec(text);
     const last = blocks.at(-1);
@@ -877,10 +885,34 @@ export function meetingBlocks(body: string) {
     const id = turn?.[2];
     const name = turn ? turn[1] || `Speaker ${id}` : owner ? 'You' : '…';
     const line = { time: turn?.[3] ?? owner?.[1] ?? draft![1], text: turn?.[4] ?? owner?.[2] ?? draft![2] };
-    if (last?.name === name && last.id === id) last.lines.push(line);
+    if (!last?.agent && last?.name === name && last.id === id) last.lines.push(line);
     else blocks.push({ id, name, lines: [line] });
   }
   return blocks;
+}
+
+const speakerColors = ['#16897c', '#477ed6', '#c26b22', '#c14c80', '#759536', '#2e91ae'];
+
+function promptSpeakerName(current: string): Promise<string | null> {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'meeting-rename';
+  dialog.innerHTML = `<form method="dialog">
+    <label>Rename speaker<input maxlength="64" placeholder="Clear to reset"></label>
+    <button value="save">Save</button>
+    <button value="me">This is me</button>
+    <button value="cancel">Cancel</button>
+  </form>`;
+  const input = dialog.querySelector('input')!;
+  input.value = current;
+  document.body.append(dialog);
+  return new Promise(resolve => {
+    dialog.onclose = () => {
+      dialog.remove();
+      resolve(dialog.returnValue === 'me' ? 'You' : dialog.returnValue === 'save' ? input.value : null);
+    };
+    dialog.showModal();
+    input.select();
+  });
 }
 
 function renderMeeting(md: HTMLElement, body: string, capture: string, live: boolean, startedAt?: number) {
@@ -891,7 +923,7 @@ function renderMeeting(md: HTMLElement, body: string, capture: string, live: boo
   const epoch = live ? startedAt ?? Number(/^cap_(\d{13})_/.exec(capture)?.[1] || 0) : 0;
   const nodes: Element[] = [];
   md.classList.add('meeting-transcript');
-  for (const { id, name, lines } of meetingBlocks(body)) {
+  for (const { id, name, lines, agent } of meetingBlocks(body)) {
     if (!name) {
       const note = document.createElement('div');
       note.innerHTML = miniMarkdown(lines[0].text);
@@ -900,7 +932,10 @@ function renderMeeting(md: HTMLElement, body: string, capture: string, live: boo
     }
     const header = document.createElement('div');
     header.className = 'meeting-speaker';
-    const named = name === 'You' || !!id && name !== `Speaker ${id}`;
+    const color = agent ? '#9961db' : name === 'You' ? 'var(--accent)'
+      : id ? speakerColors[Number(id) % speakerColors.length] : 'var(--muted)';
+    header.style.setProperty('--speaker', color);
+    const named = !!agent || name === 'You' || !!id && name !== `Speaker ${id}`;
     header.classList.toggle('named', named);
     if (id) {
       const button = document.createElement('button');
@@ -910,7 +945,7 @@ function renderMeeting(md: HTMLElement, body: string, capture: string, live: boo
       button.title = `Rename speaker ${id}`;
       button.onclick = async event => {
         event.stopPropagation();
-        const value = window.prompt('Speaker name (clear to reset)', named ? name : '');
+        const value = await promptSpeakerName(named ? name : '');
         if (value == null || value === name) return;
         try {
           const res = await fetch(apiUrl(`/api/parley/captures/${encodeURIComponent(capture)}`), {
@@ -928,6 +963,7 @@ function renderMeeting(md: HTMLElement, body: string, capture: string, live: boo
       for (let i = 0; i < sentences.length; i += 3) {
         const p = bubbles[index++] ?? document.createElement('p');
         p.className = 'meeting-bubble';
+        p.style.setProperty('--speaker', color);
         p.classList.toggle('named', named);
         p.classList.toggle('pending', live && !id && !named);
         const text = sentences.slice(i, i + 3).join(' ');

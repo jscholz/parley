@@ -732,6 +732,51 @@ async def handle_providers(request: "web.Request") -> "web.Response":
     return web.json_response(build_catalogue(_VOICE_CONFIG))
 
 
+def clean_meeting_lines(lines, spans):
+    from sage_assist import SelfSpeechFilter
+
+    # Use milliseconds as the sample clock. Sage models a unit as one
+    # second. Place the turn's text at the nearest second of its playout
+    # span for each mic line, leaving skew and all matching to Sage.
+    cleaned = []
+    for line in lines:
+        start, end = line["t_ms"], line["end_ms"]
+        speech = SelfSpeechFilter(rate=1000)
+        for seq, span in enumerate(spans, 1):
+            if span["t_ms"] > end + 1000:
+                break
+            if span["end_ms"] < start - 1000:
+                continue
+            when = max(span["t_ms"], min(start, span["end_ms"] - 1000))
+            speech.observe(dict(type="sage.unit", input_seq=seq, action="speak", reply_id=str(seq),
+                                client_samples=[when, when], text=span["text"]))
+        speech.observe(dict(type="sage.unit", input_seq=0, client_samples=[start, end]))
+        cleaned.append(speech.clean(line["text"], 0, 0))
+    return cleaned
+
+
+async def handle_self_speech(request):
+    import asyncio
+    import ipaddress
+
+    if not request.remote or not ipaddress.ip_address(request.remote).is_loopback:
+        raise web.HTTPForbidden()
+    try:
+        body = await request.json()
+        lines, spans = body["lines"], body["spans"]
+        for rows in (lines, spans):
+            if not isinstance(rows, list) or any(
+                not isinstance(row["text"], str) or type(row["t_ms"]) is not int
+                or type(row["end_ms"]) is not int or not 0 <= row["t_ms"] < row["end_ms"]
+                for row in rows
+            ):
+                raise ValueError()
+        spans.sort(key=lambda row: row["t_ms"])
+        return web.json_response(dict(lines=await asyncio.to_thread(clean_meeting_lines, lines, spans)))
+    except (KeyError, TypeError, ValueError):
+        raise web.HTTPBadRequest()
+
+
 async def handle_live_test(request: "web.Request") -> "web.Response":
     """POST /v1/live/test — "Test connection" for the live-voice slot,
     run from here because the bridge is what must reach the server
@@ -814,6 +859,7 @@ def register_routes(
     app.router.add_get("/v1/rtc/health", handle_health)
     # Batch transcription — same STT provider as the streaming path,
     # so swapping providers in voice config affects live + memo together.
+    app.router.add_post("/v1/self-speech", handle_self_speech)
     app.router.add_post("/v1/transcribe", handle_transcribe)
     app.router.add_post("/v1/transcribe-diarized", handle_transcribe_diarized)
     app.router.add_get("/v1/providers", handle_providers)

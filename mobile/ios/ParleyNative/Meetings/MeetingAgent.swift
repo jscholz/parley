@@ -119,7 +119,21 @@ final class MeetingAgent {
         if connected { control(["type": "meeting-mute", "muted": muted || !audible]) }
     }
 
+    // VERIFY-COMPILE: Check final playback reports on device during mute and reply changes.
+    private func reportPosition(at end: Double, queuedMs: Int) {
+        let sample = sentSamples + Int(((end - micEnd) * 24000).rounded())
+        control(["type": "live-playback", "reply_id": replies.latest, "played_ms": playedMs,
+                 "at_sample": max(0, sample), "queued_ms": queuedMs])
+    }
+
+    private func flushReport() {
+        if reportPlayback && playing > 0 && sentSamples > 0 {
+            reportPosition(at: AVAudioTime.seconds(forHostTime: mach_absolute_time()), queuedMs: 0)
+        }
+    }
+
     private func interrupt() {
+        flushReport()
         replies.interrupt()
         playing = 0
         if let relay { NativeRecorder.shared.withRelay(relay) { $0.flush() } }
@@ -190,6 +204,10 @@ final class MeetingAgent {
         var start = LiveAgentProfile.fields(prefs)
         start.merge(["type": "start", "mode": "live", "meeting": agentName(prefs["agentName"] as? String), "capture_id": capture,
                      "chat_id": chat, "liveCallSave": "off", "muted": muted || !audible]) { _, new in new }
+        // VERIFY-COMPILE: use the same wall clock as frames, including on rejoin.
+        if let origin = MeetingRecorder.shared.startedAt {
+            start["recorder_ms"] = MeetingClock.milliseconds(since: origin, at: Date())
+        }
         control(start)
         watchdog = Task {
             while !Task.isCancelled {
@@ -246,7 +264,9 @@ final class MeetingAgent {
                 }
                 NativeRecorder.shared.withRelay(relay) { $0.listen(id) }
             case "live-reply":
-                if let number = event["reply_id"] as? UInt32, replies.begin(number) {
+                if let number = event["reply_id"] as? UInt32, number > replies.latest {
+                    flushReport()
+                    _ = replies.begin(number)
                     reportPlayback = event["playback_ack"] as? Bool == true
                     playedMs = 0
                     playing = 0
@@ -257,6 +277,7 @@ final class MeetingAgent {
             case "live-state":
                 if let state = event["state"] as? String {
                     if state == "reconnecting" { interrupt() }
+                    if state == "ready" { sentSamples = 0 }
                     if state == "ended" || state == "failed" { fail(id, .server) }
                 }
             case "error": fail(id, .serverError(code: event["code"] as? String))
@@ -327,10 +348,8 @@ final class MeetingAgent {
     func finished(_ link: MeetingRelay, token id: UUID, generation value: Int, reply: UInt32, end: Double) {
         guard relay === link, token == id, generation == value, playing > 0, replies.latest == reply else { return }
         playedMs += 20
-        if reportPlayback && sentSamples > 0 {
-            let sample = sentSamples + Int(((end - micEnd) * 24000).rounded())
-            control(["type": "live-playback", "reply_id": reply, "played_ms": playedMs,
-                     "at_sample": max(0, sample), "queued_ms": (playing - 1) * 20])
+        if reportPlayback && sentSamples > 0 && (playing == 1 || playedMs % 200 == 0) {
+            reportPosition(at: end, queuedMs: (playing - 1) * 20)
         }
         playing = max(0, playing - 1)
     }

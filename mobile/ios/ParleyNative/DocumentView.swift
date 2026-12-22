@@ -51,9 +51,9 @@ struct DocumentView: View {
     private var scroll: some View {
         ScrollViewReader { reader in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: Theme.Space.md) {
+                LazyVStack(alignment: .leading, spacing: meeting == nil ? Theme.Space.md : 4) {
                     if meeting != nil {
-                        ForEach(rows) { bubble($0) }
+                        ForEach(rows) { row in bubble(row).padding(.top, row.header ? 6 : 0) }
                     } else if markdown {
                         ForEach(Array(chunks.enumerated()), id: \.offset) { _, chunk in
                             Markdown(chunk).markdownTheme(.parley).textSelection(.enabled)
@@ -87,20 +87,31 @@ struct DocumentView: View {
             }
             .alert("Rename speaker", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
                 TextField("Clear to reset", text: $newName)
-                Button("Save") {
-                    guard let meeting, let id = editing else { return }
-                    let value = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Task {
-                        do {
-                            try await meeting.api.renameSpeaker(meeting.capture, speaker: id, name: value)
-                            renamed[id] = value
-                        } catch { failed = true }
-                    }
-                }
+                Button("Save") { rename(newName.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                Button("This is me") { rename("You") }
                 Button("Cancel", role: .cancel) {}
             }
             .alert("Couldn’t rename speaker. Try a short name without special characters.", isPresented: $failed) {}
         }
+    }
+
+    private func rename(_ value: String) {
+        guard let meeting, let id = editing else { return }
+        Task {
+            do {
+                try await meeting.api.renameSpeaker(meeting.capture, speaker: id, name: value)
+                renamed[id] = value
+            } catch { failed = true }
+        }
+    }
+
+    // VERIFY-COMPILE: check the rename alert and label contrast in both appearances.
+    private func speakerColor(_ row: MeetingBubble, name: String) -> Color {
+        if row.isAgent { return .purple }
+        if name == "You" { return Theme.Colors.accent }
+        guard let index = row.paletteIndex else { return Theme.Colors.textSecondary }
+        let palette: [Color] = [.teal, .blue, .orange, .pink, .green, .cyan]
+        return palette[index]
     }
 
     @ViewBuilder private func bubble(_ row: MeetingBubble) -> some View {
@@ -108,7 +119,7 @@ struct DocumentView: View {
             Markdown(TranscriptSeek.linkify(row.text)).markdownTheme(.parley)
         } else {
             let name = row.speaker.flatMap { renamed[$0] } ?? row.name ?? ""
-            let color = name.isEmpty ? Theme.Colors.textSecondary : Theme.Colors.accent
+            let color = speakerColor(row, name: name)
             HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
                 Group {
                     if let time = row.timestamp {
@@ -125,16 +136,21 @@ struct DocumentView: View {
                 .font(.caption2.monospacedDigit()).foregroundStyle(Theme.Colors.textSecondary).frame(width: 60)
                 VStack(alignment: .leading, spacing: 4) {
                     if row.header {
-                        Button(name.isEmpty ? row.unnamedLabel : name) {
-                            newName = name
-                            editing = row.speaker
-                        }
-                        .disabled(row.speaker == nil).buttonStyle(.plain).font(.caption.bold()).foregroundStyle(color)
+                        Group {
+                            if let id = row.speaker {
+                                Button(name.isEmpty ? row.unnamedLabel : name) {
+                                    newName = name
+                                    editing = id
+                                }.buttonStyle(.plain)
+                            } else {
+                                Text(name.isEmpty ? row.unnamedLabel : name)
+                            }
+                        }.font(.caption2.bold()).foregroundStyle(color)
                     }
                     Text(verbatim: row.text).textSelection(.enabled)
-                        .padding(Theme.Space.sm)
-                        .background(name.isEmpty ? Theme.Colors.surfaceRaised : Theme.Colors.accentSoft,
-                                    in: RoundedRectangle(cornerRadius: 15))
+                        .font(.system(size: 14))
+                        .padding(.vertical, 6).padding(.horizontal, 10)
+                        .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
                         .opacity(row.draft && live ? 0.7 : 1)
                 }
             }

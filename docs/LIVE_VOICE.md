@@ -188,7 +188,7 @@ Chunks are 20 ms (480 samples, 960 bytes before encoding) but a server
 must not rely on the size. The bridge never sends
 `input_audio_buffer.commit` or `.clear`: the server owns turn taking.
 
-The microphone signal has had the browser's echo cancellation applied,
+The browser normally applies echo cancellation,
 but some of the model's own voice can still leak in on a loudspeaker.
 A server's speech detection should tolerate that.
 
@@ -755,3 +755,13 @@ And reads, besides the envelopes every call mode reads: `{type:'live-frame', id,
 a `chat_id` (a call opened before any chat exists) is accepted; in that
 call `ask_agent` answers with an error, because there is no chat for the
 request to land in.
+
+## Sage microphone echo
+
+Follow Sage’s [Integrating a client: audio](https://github.com/jredacted/sage-realtime/blob/c0abac2/docs/protocol/README.md#integrating-a-client-audio).
+With `echo_cancel`, the iPhone meeting socket declares `raw`. Browser calls
+and meetings declare `cancelled` when the WebRTC track confirms echo
+cancellation and `raw` otherwise. The bridge checks the selected mode before
+sending audio. With `playback_ack`, it reports playout against the server
+item ID and the 24 kHz microphone clock. Sage handles echo cancellation and
+Assist filters self-speech from raw microphone transcripts.

@@ -108,7 +108,7 @@ class BridgeLink:
     async def send(self, event):
         if event["type"] == "sage.quiet":
             self.session.quiet = event["on"]
-        if event["type"].startswith("sage.") or event["type"] == "response.create":
+        if event["type"] != "sage.playback" and (event["type"].startswith("sage.") or event["type"] == "response.create"):
             self.session.commands[event["event_id"]] = event, {}
         if not await self.session._send(event):
             raise ConnectionError("Live session closed")
@@ -175,6 +175,9 @@ class BridgeLink:
 
 
 def configure_profile(peer, payload):
+    offset = payload.get("recorder_ms")
+    if isinstance(offset, int) and 0 <= offset < 2**53:
+        peer.extra.setdefault("recorder_ms", offset)
     if payload.get("meetingAgentSpeak") in ("free", "addressed"):
         peer.extra["meetingAgentSpeak"] = payload["meetingAgentSpeak"]
     name = payload.get("agentLabel")

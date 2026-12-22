@@ -26,6 +26,7 @@ import {
   type CaptureManifest, CaptureError, captureDirPath, captureKind,
   finalizeCapture, getCapture, listCaptures, sendError, sendJson, setLiveCallHooks, setLiveLineCount,
 } from './capture.ts';
+import { appendMeetingReplies } from './captureTranscribe.ts';
 import { meetingLines } from './meetingLines.ts';
 import { appendLiveRows, readJsonBody, type LiveRowInput } from './liveRows.ts';
 
@@ -164,6 +165,10 @@ export async function handleCaptureLines(req: IncomingMessage, res: ServerRespon
   try {
     const read = await readJsonBody(req);
     if ('status' in read) throw new CaptureError(read.status, read.status === 400 ? 'invalid json body' : read.error);
+    if (read.body?.source === 'agent') {
+      sendJson(res, 200, { ok: true, count: await appendMeetingReplies(id, read.body) });
+      return;
+    }
     sendJson(res, 200, { ok: true, ...(await appendLines(id, read.body?.lines)) });
   } catch (err) { sendError(res, err); }
 }

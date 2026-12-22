@@ -25,7 +25,7 @@ class MeetingSocket:
         self.controls = asyncio.Queue(64)
         self.item = None
         self.reply = 0
-        self.playing_reply = 0
+        self.reply_items = {}
         self.ready = asyncio.Event()
         self.last_image = 0
         self.mic = asyncio.Queue(25)
@@ -52,6 +52,8 @@ class MeetingSocket:
 
     def control(self, peer, msg):
         if msg["type"] == "live-state" and msg["state"] in ("ready", "reconnecting", "failed", "ended"):
+            if msg["state"] == "reconnecting":
+                self.reply_items.clear()
             self.controls.put_nowait(msg)
         return True
 
@@ -83,7 +85,9 @@ class MeetingSocket:
                     marker["playback_ack"] = True
                 await self.ws.send_json(marker)
                 previous = reply
-                self.playing_reply = reply
+                self.reply_items[reply] = item
+                if len(self.reply_items) > 2:
+                    del self.reply_items[next(iter(self.reply_items))]
             if self.item is not None and not self.session.meeting_muted:
                 await self.ws.send_bytes(reply.to_bytes(4, "big") + pcm)
                 self.session.sent_frame(item, pcm, socket=True)
@@ -110,8 +114,9 @@ class MeetingSocket:
             if kind == "meeting-mute" and isinstance(event.get("muted"), bool):
                 await self.session.set_meeting_mute(event["muted"])
             elif kind == "live-playback":
-                if event.get("reply_id") == self.playing_reply:
-                    await self.session.playback(event, socket_reply=True)
+                reply = event.get("reply_id")
+                if type(reply) is int and reply in self.reply_items:
+                    await self.session.playback(dict(event, reply_id=self.reply_items[reply]))
             elif kind == "agent-profile":
                 await update_profile(self.session, event)
             elif kind == "camera-off":

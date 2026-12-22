@@ -105,6 +105,7 @@ export default async function run({ page, mock }) {
   });
   assert.equal(offer.mode, 'live');
   assert.ok(offer.meeting && offer.chat_id);
+  assert.ok(Number.isInteger(offer.recorder_ms) && offer.recorder_ms >= 0);
   assert.equal(offer.agentLabel, '');
   assert.equal(offer.meeting, 'Agent');
   assert.equal(offer.meetingAgentSpeak, 'addressed');
@@ -206,11 +207,13 @@ export default async function run({ page, mock }) {
   const push = (type, data) => mock.pushEnvelope({ type, chat_id, ...data });
   const turn = { turn_id: 'turn_room', user_message_id: 'umsg_room' };
   const live_ask = { version: 1, live_call: 'captions', generation: 1, call_id: 'job',
-    kind: 'delegate', request: 'Check calendar', meeting: true };
+    kind: 'delegate', request: 'Check calendar', meeting: true, user_message_id: turn.user_message_id, context: ['Voice: What about tomorrow?'] };
   push('user_message', { message_id: turn.user_message_id, origin: 'live_ask', text: 'Check calendar', live_ask });
   push('turn_start', turn);
   push('reply_final', { message_id: 'msg_room', text: 'Free tomorrow. PRIVATE: Clinic', live_ask });
   push('turn_end', { ...turn, outcome: 'success', active_turns: 0 });
+  await page.waitForSelector('#transcript .live-ask .activity-row-summary:has-text("Asked the agent: Check calendar")');
+  assert.equal(await page.locator('#transcript .live-ask').count(), 1);
   await page.click('#transcript .live-ask .activity-row-summary');
   await page.waitForSelector('#transcript .live-ask .private-note:text("Clinic")');
   assert.equal(await page.locator('#transcript .agent .private-note').count(), 0);
