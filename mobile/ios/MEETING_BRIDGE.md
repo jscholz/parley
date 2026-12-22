@@ -1,6 +1,8 @@
 # iPhone meeting voice
 
-The proxy and audio bridge share this contract. The iPhone client uses it only with realtime capability and the device rollout flag. For device testing, launch with `-parley.meetingVoice YES`. Leave it off for release. The landing menu saves the separate “joins” choice in `parley.meetingJoin`. In-chat starts require a manual invitation.
+The meeting menu shows **Agent joins** with an **Experimental** subtitle when the call menu offers Realtime (`live.configured` is true). The switch starts off. Landing starts use the choice saved in `parley.meetingJoin`. In-chat starts require a manual invitation. Without realtime voice, both the switch and in-meeting voice controls are hidden. The saved choice is preserved.
+
+With realtime available, the recorder prepares the relay even when the switch is off so you can invite the agent mid-meeting. Only the recorder manages the audio session. Invite, mute and remove use the existing graph. A refused invitation, missing speak control or socket failure ends participation and displays **Agent unavailable — <reason>** in the meeting bar. Recording continues. Invite again to retry.
 
 ## Connection and policy
 
@@ -29,6 +31,6 @@ Require upstream speak_control. Within 15 seconds acknowledge with `{"type":"rea
 
 ## Hardware gate
 
-Compare the stock input-only graph with the enabled silent graph and an invited run. Record a continuous external timecode on a locked phone for 20 minutes. Address the agent at minutes 3, 10 and 17. Require three audible replies, no recursive or unsolicited turns, intelligible distant speech and zero gaps in tap sample times, acknowledged segments and decoded AAC markers. Check debug logs for graph generation, sample time, host time and frame count. The software echo estimate is experimental. Verify loudspeaker bleed and simultaneous speech.
+Compare a server without realtime voice (input only) with two realtime runs, one without an invitation and one with the agent invited. Record a continuous external timecode on a locked phone for 20 minutes. Address the agent at minutes 3, 10 and 17. Require three audible replies, no recursive or unsolicited turns, intelligible distant speech and zero gaps in tap sample times, acknowledged segments and decoded AAC markers. Check debug logs for graph generation, sample time, host time and frame count. The software echo estimate is experimental. Verify loudspeaker bleed and simultaneous speech.
 
 Exercise invite, mute mid-answer, removal, camera backgrounding, a stalled socket, offline uploads, A2DP, cable removal, and declined and answered calls. Check automatic recovery after actual OS microphone withdrawal separately and report lost samples. Never count an interrupted run as a zero-gap pass.

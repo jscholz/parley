@@ -2,6 +2,37 @@ import XCTest
 @testable import ParleyCore
 
 final class MeetingParityTests: XCTestCase {
+    func testMeetingVoiceRequiresRealtimeEvenWithLiveTranscription() throws {
+        func available(_ json: String) throws -> Bool {
+            let caps = try JSONDecoder().decode(CallCapabilities.self, from: Data(json.utf8))
+            return MeetingVoicePolicy.available(in: CallCapabilities.styles(caps))
+        }
+        XCTAssertFalse(MeetingVoicePolicy.available(in: CallCapabilities.styles(nil)))
+        XCTAssertFalse(try available("{}"))
+        XCTAssertFalse(try available(#"{"live":{"configured":false},"stt":{"capabilities":["live"]}}"#))
+        XCTAssertTrue(try available(#"{"live":{"configured":true}}"#))
+        XCTAssertTrue(try available(#"{"live":{"configured":true},"stt":{"capabilities":["batch"]}}"#))
+    }
+
+    func testMeetingJoinDefaultsOffAndIsRememberedOnlyForLandingStarts() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(MeetingVoicePolicy.autoInvite(landing: true, defaults: defaults))
+        defaults.set(true, forKey: "parley.meetingJoin")
+        XCTAssertFalse(MeetingVoicePolicy.autoInvite(landing: false, defaults: defaults))
+        XCTAssertTrue(MeetingVoicePolicy.autoInvite(landing: true, defaults: defaults))
+        defaults.set(false, forKey: MeetingVoicePolicy.joinKey)
+        XCTAssertFalse(MeetingVoicePolicy.autoInvite(landing: true, defaults: defaults))
+    }
+
+    func testMeetingVoiceFailuresUseShortLocalReasons() {
+        XCTAssertEqual(MeetingVoiceFailure.serverError(code: "forbidden").message, "Agent unavailable — invitation refused")
+        XCTAssertEqual(MeetingVoiceFailure.speakControl.message, "Agent unavailable — no speak control")
+        XCTAssertEqual(MeetingVoiceFailure.socket.message, "Agent unavailable — connection failed")
+        XCTAssertEqual(MeetingVoiceFailure.serverError(code: "unknown\nserver detail").message, "Agent unavailable — voice server error")
+    }
+
     func testDraftToDiarizedKeepsSlotAndMinute() {
         let draft = MeetingBubble.parse("**[+0:12]** Rough words.\n\nMore words.")
         let final = MeetingBubble.parse("""

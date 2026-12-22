@@ -18,7 +18,7 @@ struct MeetingsScreen: View {
                 if recorder.isBusy {
                     RecordingCard(recorder: recorder, confirmDiscard: $confirmDiscard)
                 } else {
-                    MeetingStart { Task { await recorder.start(realtime: call.styles.contains(.realtime), landing: true) } }
+                    MeetingStart { Task { await recorder.start(styles: call.styles, landing: true) } }
                 }
                 if let error = recorder.error { Text(error).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger) }
                 if !recorder.isBusy, recorder.pendingUploads > 0 {
@@ -141,7 +141,7 @@ private struct RecordingTime: View {
 
 struct MeetingStart: View {
     let start: () -> Void
-    @AppStorage("parley.meetingJoin") private var invite = false
+    @AppStorage(MeetingVoicePolicy.joinKey) private var invite = false
     @AppStorage("parley.videoMeeting") private var video = false
     @Environment(CallSession.self) private var call
 
@@ -159,11 +159,11 @@ struct MeetingStart: View {
                     Label("Video · 1 photo/sec", systemImage: "video").tag(true)
                 }
                 .pickerStyle(.inline)
-                if call.styles.contains(.realtime) {
-                    if MeetingAgent.enabled {
-                        Toggle("\(agentRoleLabel()) joins", isOn: $invite)
-                    } else {
-                        Label("Meeting voice is off on this device", systemImage: "speaker.slash")
+                if MeetingVoicePolicy.available(in: call.styles) {
+                    // VERIFY-COMPILE: Check the native menu presents the second Text as a subtitle on device.
+                    Toggle(isOn: $invite) {
+                        Text("Agent joins")
+                        Text("Experimental").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             } label: {
@@ -403,30 +403,38 @@ private struct MeetingVoiceControls: View {
     var body: some View {
         let name = agentRoleLabel()
         let role = name.lowercased()
-        HStack {
-            if let failure = agent.failure { Text(failure).foregroundStyle(Theme.Colors.textSecondary) }
-            if agent.invited {
-                if !agent.connected {
-                    Text("\(name) connecting…")
-                } else if !agent.audible {
-                    Text("\(name) · Listening only on this output")
-                } else {
-                    Button { agent.toggleMute() } label: {
-                        Label(agent.muted ? "Unmute \(role)" : "Mute \(role)",
-                              systemImage: agent.muted ? "speaker.slash.fill" : agent.speaking ? "waveform" : "speaker.wave.2")
-                            .foregroundStyle(agent.speaking ? Theme.Colors.accent : Theme.Colors.text)
-                            .frame(minHeight: 44)
-                    }
-                    .accessibilityValue(agent.speaking ? "Speaking" : "")
-                }
-                Spacer()
-                Button("Remove \(role)") { agent.remove() }.frame(minHeight: 44)
-            } else if agent.available {
-                Button("Invite \(role)", systemImage: "person.badge.plus") { agent.invite() }
-                    .frame(minHeight: 44)
-            }
+        if let failure = agent.failure {
+            Text(failure)
+                .font(Theme.Fonts.caption)
+                .foregroundStyle(Theme.Colors.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .font(Theme.Fonts.caption.weight(.semibold))
-        .buttonStyle(.plain)
+        if agent.available {
+            HStack {
+                if agent.invited {
+                    if !agent.connected {
+                        Text("\(name) connecting…")
+                    } else if !agent.audible {
+                        Text("\(name) · Listening only on this output")
+                    } else {
+                        Button { agent.toggleMute() } label: {
+                            Label(agent.muted ? "Unmute \(role)" : "Mute \(role)",
+                                  systemImage: agent.muted ? "speaker.slash.fill" : agent.speaking ? "waveform" : "speaker.wave.2")
+                                .foregroundStyle(agent.speaking ? Theme.Colors.accent : Theme.Colors.text)
+                                .frame(minHeight: 44)
+                        }
+                        .accessibilityValue(agent.speaking ? "Speaking" : "")
+                    }
+                    Spacer()
+                    Button("Remove \(role)") { agent.remove() }.frame(minHeight: 44)
+                } else {
+                    Button("Invite \(role)", systemImage: "person.badge.plus") { agent.invite() }
+                        .frame(minHeight: 44)
+                }
+            }
+            .font(Theme.Fonts.caption.weight(.semibold))
+            .buttonStyle(.plain)
+        }
     }
 }

@@ -1,5 +1,37 @@
 import Foundation
 
+enum MeetingVoicePolicy {
+    static let joinKey = "parley.meetingJoin"
+
+    static func available(in styles: [CallStyle]) -> Bool {
+        styles.contains(.realtime)
+    }
+
+    static func autoInvite(landing: Bool, defaults: UserDefaults = .standard) -> Bool {
+        landing && defaults.bool(forKey: joinKey)
+    }
+}
+
+enum MeetingVoiceFailure: String {
+    case refused = "invitation refused"
+    case speakControl = "no speak control"
+    case socket = "connection failed"
+    case timeout = "connection timed out"
+    case invalidReply = "invalid server reply"
+    case server = "voice server error"
+    case relay = "audio relay failed"
+
+    var message: String { "\(agentRoleLabel()) unavailable — \(rawValue)" }
+
+    static func serverError(code: String?) -> Self {
+        switch code {
+        case "forbidden", "unauthorized": return .refused
+        case "no_speak_control", "speak_control_required": return .speakControl
+        default: return .server
+        }
+    }
+}
+
 /// Bridge replies carry an increasing turn number. A completed or cancelled
 /// turn can never be reopened by a delayed packet on the same socket.
 struct MeetingReplies {

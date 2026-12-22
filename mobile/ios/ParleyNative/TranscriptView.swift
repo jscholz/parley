@@ -94,7 +94,7 @@ struct ChatScreen: View {
                             if !MeetingRecorder.shared.isBusy && !audio.call.isActive && !audio.live.isActive && audio.dictation.state == .idle {
                                 MeetingStart {
                                     audio.player.stop()
-                                    Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: true, realtime: audio.call.styles.contains(.realtime), landing: true) }
+                                    Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: true, styles: audio.call.styles, landing: true) }
                                 }
                             }
                         }
@@ -142,7 +142,7 @@ struct ChatScreen: View {
                         onRecordMeeting: {
                             audio.player.stop()
                             // The transcript is filed in this chat; a chat with nothing in it yet is created for it.
-                            Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: store.items.isEmpty, realtime: audio.call.styles.contains(.realtime)) }
+                            Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: store.items.isEmpty, styles: audio.call.styles) }
                         }) { text, files, voice in
                 if title.isEmpty { title = text.isEmpty ? "Attachment" : text }
                 return await store.send(text, attachments: files, voice: voice, api: api)

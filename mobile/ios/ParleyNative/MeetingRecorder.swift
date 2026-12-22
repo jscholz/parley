@@ -91,7 +91,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
 
     /// `linkedChat`: the chat the transcript is filed in; nil gives the meeting a chat of its own. `newChat`: that
     /// chat does not exist on the server yet (a fresh, unsent chat), so the server creates it.
-    func start(title: String? = nil, linkedChat: String? = nil, newChat: Bool = false, realtime: Bool = false, landing: Bool = false) async {
+    func start(title: String? = nil, linkedChat: String? = nil, newChat: Bool = false, styles: [CallStyle], landing: Bool = false) async {
         guard phase == .idle, let api else { return }
         error = nil
         let video = UserDefaults.standard.bool(forKey: "parley.videoMeeting")
@@ -108,8 +108,8 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
                                 title: title?.trimmingCharacters(in: .whitespaces).nilIfEmpty ?? MeetingLedger.defaultTitle(now: now),
                                 linkedChat: linkedChat ?? MeetingLedger.mintChatID(), mintedSession: linkedChat == nil || newChat,
                                 createdAt: now.timeIntervalSince1970 * 1000)
-        let voice = realtime && MeetingAgent.enabled
-        agent.prepare(entry, api: api, enabled: voice, autoInvite: landing)
+        let voice = MeetingVoicePolicy.available(in: styles)
+        agent.prepare(entry, api: api, enabled: voice, landing: landing)
         ledger.append(entry)
         save()
         let base = api.base.absoluteString.hasSuffix("/") ? String(api.base.absoluteString.dropLast()) : api.base.absoluteString

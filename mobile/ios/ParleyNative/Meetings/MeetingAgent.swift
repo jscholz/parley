@@ -5,8 +5,6 @@ import Observation
 /// gets a fresh socket, with no replay of either input or spoken replies.
 @MainActor @Observable
 final class MeetingAgent {
-    static var enabled: Bool { UserDefaults.standard.bool(forKey: "parley.meetingVoice") }
-
     private(set) var invited = false
     private(set) var muted = false
     private(set) var audible = false
@@ -34,14 +32,14 @@ final class MeetingAgent {
     private var cameraOn = false
     private var lastImage = Date.distantPast
 
-    func prepare(_ entry: LedgerEntry, api: ParleyAPI, enabled: Bool, autoInvite: Bool) {
+    func prepare(_ entry: LedgerEntry, api: ParleyAPI, enabled: Bool, landing: Bool) {
         end()
         guard enabled else { return }
         self.api = api
         capture = entry.id
         chat = entry.linkedChat
         available = true
-        invited = autoInvite && UserDefaults.standard.bool(forKey: "parley.meetingJoin")
+        invited = MeetingVoicePolicy.autoInvite(landing: landing)
     }
 
     func end() {
@@ -75,8 +73,9 @@ final class MeetingAgent {
 
     func unavailable(_ id: String?) {
         guard let id, capture == id else { return }
+        let wasInvited = invited
         end()
-        failure = "\(agentRoleLabel()) unavailable. Recording continues."
+        if wasInvited { failure = MeetingVoiceFailure.relay.message }
     }
 
     func invite() {
@@ -127,23 +126,24 @@ final class MeetingAgent {
         if let relay { NativeRecorder.shared.withRelay(relay) { $0.listen(nil) } }
     }
 
-    private func fail(_ id: UUID) {
+    private func fail(_ id: UUID, _ reason: MeetingVoiceFailure = .socket) {
         guard token == id else { return }
         remove()
-        failure = "\(agentRoleLabel()) unavailable. Recording continues."
+        failure = reason.message
     }
 
     private func connect() {
         guard invited, activated, socket == nil, relay != nil, let api, let capture else { return }
         let id = token
-        guard preparing == nil, let resource = api.absolute("/api/parley/captures/\(capture)/transcript") else { return }
+        guard preparing == nil else { return }
+        guard let resource = api.absolute("/api/parley/captures/\(capture)/transcript") else { return fail(id, .invalidReply) }
         // VERIFY-COMPILE: Verify cookie storage and task cancellation across recorder replacements.
         preparing = Task {
             let prefs = try? await api.prefs()
             var access = URLRequest(url: resource, cachePolicy: .reloadIgnoringLocalCacheData)
             access.setValue("invite", forHTTPHeaderField: "X-Parley-Meeting")
-            guard let (_, response) = try? await api.session.data(for: access),
-                  (response as? HTTPURLResponse)?.statusCode == 204 else { return fail(id) }
+            guard let (_, response) = try? await api.session.data(for: access) else { return fail(id) }
+            guard (response as? HTTPURLResponse)?.statusCode == 204 else { return fail(id, .refused) }
             guard token == id, !Task.isCancelled else { return }
             preparing = nil
             open(api, capture: capture, id: id, prefs: prefs ?? [:])
@@ -171,8 +171,8 @@ final class MeetingAgent {
         watchdog = Task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
-                guard token == id, connected else { return fail(id) }
-                if Date().timeIntervalSince(lastPong) > 30 { return fail(id) }
+                guard token == id, connected else { return fail(id, .timeout) }
+                if Date().timeIntervalSince(lastPong) > 30 { return fail(id, .timeout) }
                 ws.sendPing { error in
                     Task { @MainActor in
                         guard self.token == id else { return }
@@ -210,10 +210,10 @@ final class MeetingAgent {
             }
         case .string(let json):
             guard let event = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
-                  let type = event["type"] as? String else { return fail(id) }
+                  let type = event["type"] as? String else { return fail(id, .invalidReply) }
             switch type {
             case "ready":
-                guard event["speak_control"] as? Bool == true else { return fail(id) }
+                guard event["speak_control"] as? Bool == true else { return fail(id, .speakControl) }
                 lastPong = Date()
                 connected = true
                 control(["type": "meeting-mute", "muted": muted || !audible])
@@ -229,9 +229,9 @@ final class MeetingAgent {
             case "live-state":
                 if let state = event["state"] as? String {
                     if state == "reconnecting" { interrupt() }
-                    if state == "ended" || state == "failed" { fail(id) }
+                    if state == "ended" || state == "failed" { fail(id, .server) }
                 }
-            case "error": fail(id)
+            case "error": fail(id, .serverError(code: event["code"] as? String))
             default: break
             }
         @unknown default: fail(id)
