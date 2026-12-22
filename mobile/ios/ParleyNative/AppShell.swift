@@ -57,8 +57,11 @@ struct AppShell: View {
             .animation(.snappy, value: attention.count)
             .animation(.snappy, value: MeetingRecorder.shared.phase)
             .animation(.snappy, value: docs.fresh)
-            navigation.clipped()
+            // No .clipped() here: it cut the navigation stack off at the safe area, leaving the window's black
+            // showing behind the status bar and the home indicator (2026-12-22).
+            navigation
         }
+        .background(Theme.Colors.bg.ignoresSafeArea())
         .environment(docs)
         .environment(audio.call)
     }
