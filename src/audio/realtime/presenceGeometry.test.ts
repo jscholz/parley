@@ -1,11 +1,11 @@
 /**
- * @fileoverview The floating self-view's geometry (selfViewGeometry.ts):
+ * @fileoverview The floating self-view's geometry (presenceGeometry.ts):
  * the free area, clamping, nearest-corner snapping, sizes, and the stored
  * corner.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { freeArea, clampTo, nearestCorner, cornerPosition, snap, viewSize, parseCorner, DEFAULT_CORNER, EDGE_MARGIN } from './selfViewGeometry.ts';
+import { fitView, freeArea, clampTo, nearestCorner, cornerPosition, snap, viewSize, parseCorner, DEFAULT_CORNER, EDGE_MARGIN } from './presenceGeometry.ts';
 
 // A phone: 390×844, header bottom at 100, composer top at 720.
 const phone = freeArea({ w: 390, h: 844 }, 100, 720);
@@ -59,4 +59,12 @@ test('the stored corner', () => {
   assert.equal(parseCorner('bottom-left'), 'bottom-left');
   assert.equal(parseCorner('middle'), DEFAULT_CORNER);
   assert.equal(parseCorner(null), DEFAULT_CORNER);
+});
+
+test('keyboard forces a temporary disc that never crosses into the composer', () => {
+  for (const bottom of [140, 210, 380, 710]) {
+    const area = freeArea({ w: 360, h: 720 }, 80, bottom);
+    const size = fitView(viewSize(360, .5, false), area);
+    assert.ok(cornerPosition('bottom-right', size, area).y + size.h <= bottom - EDGE_MARGIN);
+  }
 });

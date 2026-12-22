@@ -34,10 +34,10 @@ import { agentRoleLabel } from '../../config.ts';
 import * as speechCaps from '../../speechCapabilities.ts';
 import type { SpeechEffective } from '../../speechCapabilities.ts';
 
-export type LiveCallSave = 'full' | 'text' | 'off';
+export type LiveCallSave = 'full' | 'text';
 
 export function liveCallOptions(value: unknown): { liveCallSave: LiveCallSave } {
-  return { liveCallSave: value === 'text' || value === 'off' ? value : 'full' };
+  return { liveCallSave: value === 'text' || value === 'off' ? 'text' : 'full' };
 }
 
 export type CallStyle = 'turn-based' | 'realtime';

@@ -1,3 +1,4 @@
+import * as presence from './agentPresence.ts';
 // One voice peer per invitation, independent of the call bar and composer.
 import { watchPlayback } from './playback.ts';
 import { levelProbe } from './liveVoice.ts';
@@ -31,6 +32,10 @@ export function joinMeeting(
   let held: ReturnType<typeof setTimeout> | undefined;
   const probe = levelProbe();
   let audible = false;
+  let ready = false;
+  let asking = false;
+  let recovering = false;
+  let playoutUntil = 0;
   const timeout = setTimeout(() => fail("connection timed out"), 15_000);
   const pending: RTCIceCandidate[] = [];
   const headers = { 'Content-Type': 'application/json' };
@@ -58,6 +63,7 @@ export function joinMeeting(
   }
   function fail(reason = "microphone unavailable"): void {
     if (closed) return;
+    presence.update('meeting', 'failed');
     close();
     agent.unavailable(reason);
   }
@@ -99,12 +105,17 @@ export function joinMeeting(
     };
     timer = setInterval(() => {
       if (!audio) return;
-      audible = !audio.muted && probe(audio.srcObject as MediaStream | null) > 0.006;
+      const level = audio.muted ? 0 : probe(audio.srcObject as MediaStream | null);
+      audible = level > 0.006;
       const speaking = tickSpeech(chat, Date.now(), audible);
+      presence.update('meeting', !ready ? 'connecting' : recovering || pc?.connectionState === 'disconnected'
+        ? 'reconnecting' : audio.muted ? 'muted' : asking ? 'working'
+        : audible || speaking || Date.now() < playoutUntil ? 'speaking' : 'listening', level);
       button.classList.toggle('speaking', !audio.muted && (audible || speaking));
     }, 80);
     channel.onopen = () => {
       if (closed) return;
+      ready = true;
       agent.onChannel(channel);
       agent.status('Live transcript');
       if (audio?.muted) channel.send(JSON.stringify({ type: 'meeting-mute', muted: true }));
@@ -115,9 +126,14 @@ export function joinMeeting(
       if (closed) return;
       let ev;
       try { ev = JSON.parse(data); } catch { return; }
+      if (ev?.type === 'live-playout') playoutUntil = Date.now() + 300;
+      if (ev?.type === 'live-interrupted' || ev?.type === 'listening') playoutUntil = 0;
+      if (ev?.type === 'live-delegation') asking = ev.state === 'started';
+      if (ev?.type === 'live-state') recovering = ev.state === 'reconnecting';
       if (ev?.type === 'live-state' && ['failed', 'ended'].includes(ev.state)) return fail(typeof ev.detail === 'string' && ev.detail.trim() ? ev.detail.slice(0, 100) : 'session ended');
       if (ev?.type === 'live-state') agent.status(ev.state === 'reconnecting' ? agent.name + ' reconnecting…' : 'Live transcript');
       if (ev?.type === 'live-state' && ev.state === 'reconnecting') {
+        asking = false;
         tickSpeech(agent.chat, Date.now(), false, true);
       }
       if (ev?.type === 'live-interrupted') tickSpeech(agent.chat, Date.now(), false, true);

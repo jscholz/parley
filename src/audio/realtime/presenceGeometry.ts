@@ -1,6 +1,6 @@
 /**
  * @fileoverview Where the floating camera self-view may sit, and where it
- * snaps to (selfView.ts draws it). Pure: rectangles in, rectangles out.
+ * snaps to (agentPresence.ts draws it). Pure: rectangles in, rectangles out.
  *
  * The view lives in the FREE AREA: the viewport minus the header at the
  * top, the composer (or the on-screen keyboard, whichever is higher) at
@@ -79,4 +79,13 @@ export function viewSize(viewportWidth: number, aspect: number, minimized: boole
 /** A stored corner, or the default when the value is not one. */
 export function parseCorner(v: unknown): Corner {
   return (CORNERS as readonly unknown[]).includes(v) ? v as Corner : DEFAULT_CORNER;
+}
+
+/** Fall back to the disc while a keyboard leaves too little space. */
+export function fitView(desired: Size, area: Area): Size {
+  const width = Math.max(0, area.right - area.left);
+  const height = Math.max(0, area.bottom - area.top);
+  if (desired.w <= width && desired.h <= height) return desired;
+  const side = Math.min(56, width, height);
+  return { w: side, h: side };
 }

@@ -106,8 +106,8 @@ function buildCatalog(): Category[] {
     {
       title: 'Voice',
       bindings: [
-        { keys: [hkMic], label: 'Toggle dictation / voice memo', configurable: true },
-        { keys: [hkCall], label: 'Toggle duplex call mode', configurable: true },
+        { keys: [hkMic], label: 'Toggle dictation or mute the microphone in a Realtime call', configurable: true },
+        { keys: [hkCall], label: 'Start or end a call', configurable: true },
         { keys: [hkMeeting], label: 'Start / stop meeting capture in the current session', configurable: true },
       ],
     },

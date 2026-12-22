@@ -119,6 +119,7 @@ export default async function run({ page, log, mock }) {
   await dcRecv(page, { type: 'live-delegation', state: 'failed', detail: 'the agent could not be reached (HTTP 503)' });
   await waitStatus(/did not answer.*could not be reached/i, 'a failed delegation does not say why');
   await dcRecv(page, { type: 'live-state', state: 'reconnecting', detail: 'retrying in 0.5s' });
+  await pollUntil(page, () => document.querySelector('#agent-presence')?.dataset.state === 'reconnecting');
   await waitStatus(/reconnecting to the agent/i, 'a reconnecting live session is not shown');
   log('live-state / live-delegation envelopes reach the status line');
 
@@ -139,6 +140,7 @@ export default async function run({ page, log, mock }) {
     const controls = await import('/build/audio/realtime/controls.mjs');
     return !controls.isOpen() && !controls.isReconnecting();
   }, undefined, { label: 'a failed live session left the call up' });
+  await pollUntil(page, () => document.querySelector('#agent-presence')?.hidden);
   await waitStatus(/not reachable/i, 'a failed live session does not say why');
   log('a failed live session hangs up and says why');
 

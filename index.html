@@ -1112,17 +1112,9 @@
       </button>
       <button id="capture-pill-stop" class="capture-pill-btn capture-pill-stop" title="Stop — save and hand to the agent" aria-label="Stop recording (save and ingest)">Stop</button>
     </div>
-    <!-- Live-call pill (spec A3, 2026-12-16; the iPhone CallBar): shown
-         while a hands-free call is open (turn-based or streaming, not
-         dictation). Carries the pocket lock, and End — the composer's
-         primary slot turns into Send as soon as text is typed, so the call
-         needs its own way out. main.ts (syncCallPill) owns it. -->
+    <!-- Turn-based calls retain the separate bar. -->
     <div id="call-pill" class="call-pill" role="status" hidden>
       <span class="call-pill-dot" aria-hidden="true"></span>
-      <svg class="call-mic-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-        <rect x="6" y="1" width="4" height="9" rx="2"/><path d="M3 7a5 5 0 0 0 10 0M8 12v3"/>
-      </svg>
-      <meter id="live-mic-level" aria-label="Microphone level" min="0" max="1" value="0" hidden></meter>
       <span class="call-pill-title" id="call-pill-title">Live call</span>
       <button id="call-pill-lock" class="call-pill-btn pocket-lock-btn" type="button" title="Pocket lock (swipe to unlock)" aria-label="Pocket lock">
         <span data-glyph="pocketLock" data-glyph-size="20"></span>
@@ -1190,6 +1182,7 @@
           </div>
         </div>
         <div class="composer-actions-right">
+          <span id="live-call-status" role="status" hidden></span>
           <!-- Mic button: tap = live dictation to composer cursor;
                press-and-hold = PTT memo (drag-right to send, drag-left
                to discard). Gesture IS the affordance. Its one preference
@@ -1209,6 +1202,7 @@
                every existing handler keeps its element. -->
           <div class="composer-primary">
             <button id="btn-call" class="call-btn" type="button" aria-label="Start a live call" title="Start a live call">
+              <svg data-icon="hang-up" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 11Q12 2 22 11q1 1 0 2l-3 3q-1 1-2 0l-2-2v-3q-3-1-6 0v3l-2 2q-1 1-2 0l-3-3q-1-1 0-2Z"/></svg>
               <span data-glyph="liveCall" data-glyph-icon="audio-call" data-glyph-size="22"></span>
               <!-- A video call (Duplex + Camera on; callStyle.ts isVideoCall). -->
               <span data-glyph="videoCall" data-glyph-icon="video-call" data-glyph-size="22"></span>
@@ -1255,24 +1249,11 @@
                 <span class="mic-toggle-text"><span class="mic-toggle-label">Camera</span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
               </button>
-              <div data-call-save-group role="group" aria-label="Save" hidden>
-                <div class="call-menu-heading">Save</div>
-                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-save="full" aria-checked="false">
-                  <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="recordMeeting" data-glyph-size="18"></span></span>
-                  <span class="mic-toggle-text"><span class="mic-toggle-label">Everything</span></span>
-                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
-                </button>
-                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-save="text" aria-checked="false">
-                  <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="document" data-glyph-size="18"></span></span>
-                  <span class="mic-toggle-text"><span class="mic-toggle-label">Text only</span></span>
-                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
-                </button>
-                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-save="off" aria-checked="false">
-                  <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="close" data-glyph-size="18"></span></span>
-                  <span class="mic-toggle-text"><span class="mic-toggle-label">Nothing</span></span>
-                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
-                </button>
-              </div>
+              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-call-save aria-checked="false" hidden>
+                <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="recordMeeting" data-glyph-size="18"></span></span>
+                <span class="mic-toggle-text"><span class="mic-toggle-label">Record audio</span></span>
+                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
+              </button>
               <div class="call-menu-sep" role="separator" data-call-adv-sep hidden></div>
               <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="dictateRealtime" data-call-adv="live" aria-checked="false" hidden>
                 <span class="mic-toggle-text"><span class="mic-toggle-label">Live transcription</span><span class="mic-toggle-sub" data-sub-for="dictateRealtime"></span></span>

@@ -1,44 +1,30 @@
-/**
- * @fileoverview The floating camera self-view of a video call (a duplex
- * call with the camera on; owner's spec, 2026-12-20).
- *
- *  - Rounded, draggable anywhere in the app (pointer events: mouse, pen,
- *    touch), snaps to the nearest corner on release, never under the
- *    header, the composer or the on-screen keyboard, never off-screen.
- *    The corner is remembered per device (geometry: selfViewGeometry.ts).
- *  - Switch camera (when available) and minimize appear on hover/focus or
- *    a tap. Camera on/off and End stay in the call controls.
- *  - Mirrored for a camera that faces the user; the frames sent are not.
- *  - A clear cue while frames are going out: "Agent sees · 1/s" — one
- *    snapshot a second, not video.
- *
- * It only draws and reports: liveCallPanel.ts owns the camera and the call
- * (the `actions` it is given). Strip-only TS.
- */
-
-import { agentRoleLabel } from '../../config.ts';
+// One floating surface for live calls and invited meeting agents.
+import { getAgentLabel } from '../../config.ts';
 import { icon } from '../../ui/icons.ts';
-import * as geo from './selfViewGeometry.ts';
-import type { Corner, Point, Size } from './selfViewGeometry.ts';
+import * as geo from './presenceGeometry.ts';
+import type { Corner, Point, Size } from './presenceGeometry.ts';
 
 const CORNER_KEY = 'parley.selfViewCorner';
 const DRAG_SLOP_PX = 5;
-const CONTROLS_FADE_MS = 4000;
+const SIZE_KEY = 'parley.presenceExpanded';
 
-export const SEEN_TITLE = 'One snapshot a second goes to the voice model, and the last few go to the agent when it is asked something. Not video.';
+export const SNAPSHOT_NOTE = 'The voice model sees one snapshot a second from your camera, not video. The agent gets the last few when it is asked something.';
 
-export interface SelfViewActions {
+export interface CameraActions {
   switchCamera: (deviceId?: string) => void;
 }
 
 let root: HTMLElement | null = null;
 let videoEl: HTMLVideoElement | null = null;
-let actions: SelfViewActions | null = null;
+let actions: CameraActions | null = null;
 let corner: Corner = geo.DEFAULT_CORNER;
 let minimized = false;
 let pos: Point | null = null;
 let size: Size = { w: 160, h: 120 };
-let fadeTimer: ReturnType<typeof setTimeout> | null = null;
+let owner: 'call' | 'meeting' | null = null;
+let toggleCamera: () => void;
+let stateLabel = '';
+let warning = false;
 let listening = false;
 let ro: ResizeObserver | null = null;
 
@@ -56,8 +42,13 @@ function area(): geo.Area {
   const vw = document.documentElement.clientWidth || window.innerWidth;
   const vh = window.innerHeight;
   const header = document.querySelector('body > .header') as HTMLElement | null;
-  const top = Math.max(header ? header.getBoundingClientRect().bottom : 0, safeTop());
-  // The composer, and the call / recording pills that sit on top of it.
+  let top = Math.max(vv?.offsetTop ?? 0, header ? header.getBoundingClientRect().bottom : 0, safeTop());
+  // Leave a short opening system line (e.g. new chat) readable on phones.
+  const first = document.querySelector('#transcript .line') as HTMLElement | null;
+  if (vw < 600 && first?.classList.contains('system')) {
+    const bottom = first.getBoundingClientRect().bottom;
+    if (bottom > top && bottom < top + 72) top = bottom;
+  }
   let cTop = vh;
   for (const sel of ['.composer', '#call-pill', '#capture-pill']) {
     const el = document.querySelector(sel) as HTMLElement | null;
@@ -67,7 +58,8 @@ function area(): geo.Area {
   }
   const keyboardTop = vv ? vv.offsetTop + vv.height : vh;
   // On a desktop the side rails / drawers are not free: keep to the main column.
-  return geo.freeArea({ w: vw, h: vh }, top, Math.min(cTop, keyboardTop));
+  return geo.freeArea({ w: vw, h: vh }, top, Math.min(cTop, keyboardTop), geo.EDGE_MARGIN,
+    document.getElementById('transcript')?.getBoundingClientRect());
 }
 
 function safeTop(): number {
@@ -93,10 +85,9 @@ function build(): HTMLElement {
   picker.popover = 'auto';
   document.body.append(picker);
   const el = document.createElement('div');
-  el.id = 'self-view';
+  el.id = 'agent-presence';
   el.className = 'self-view';
   el.setAttribute('role', 'group');
-  el.setAttribute('aria-label', 'Your camera');
   el.hidden = true;
   const v = document.createElement('video');
   v.className = 'self-view-video';
@@ -107,13 +98,15 @@ function build(): HTMLElement {
   const seen = document.createElement('div');
   seen.className = 'self-view-seen';
   seen.setAttribute('role', 'status');
-  seen.title = SEEN_TITLE;
-  seen.innerHTML = '<span class="self-view-seen-dot" aria-hidden="true"></span><span class="self-view-seen-text"></span>';
+  seen.innerHTML = '<span class="self-view-seen-text"></span>';
   const controls = document.createElement('div');
   controls.className = 'self-view-controls';
   const sw = btn('self-view-switch', 'Switch camera', 'cameraSwitch');
   sw.hidden = true;
-  const min = btn('self-view-min', 'Minimize', 'minimize');
+  const camera = btn('live-cam-btn', 'Turn camera on', 'videoCall');
+  camera.onclick = () => toggleCamera();
+  const lock = btn('pocket-lock-btn', 'Pocket lock', 'pocketLock');
+  controls.append(camera, sw, lock);
   sw.addEventListener('click', async e => {
     e.stopPropagation();
     if (picker.matches(':popover-open')) return picker.hidePopover();
@@ -143,20 +136,27 @@ function build(): HTMLElement {
     picker.style.top = (rect.top > picker.offsetHeight + 8 ? rect.top - picker.offsetHeight - 4 : rect.bottom + 4) + 'px';
     picker.querySelector('button')?.focus();
   });
-  min.addEventListener('click', (e) => { e.stopPropagation(); setMinimized(true); });
-  controls.append(sw, min);
-  // Minimized: a small disc that says the camera is on; a tap restores.
-  const pip = document.createElement('button');
-  pip.type = 'button';
-  pip.className = 'self-view-restore';
-  pip.setAttribute('aria-label', 'Camera on: show your camera');
-  pip.title = 'Show your camera';
-  pip.innerHTML = `${icon('videoCall', { size: 22 })}<span class="self-view-seen-dot" aria-hidden="true"></span>`;
-  // Pointer capture retargets clicks to the tile. Keyboard clicks bubble here too.
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'presence-toggle';
+  toggle.innerHTML = icon('liveCall');
+  const dot = document.createElement('span');
+  dot.className = 'live-rec-dot';
+  dot.setAttribute('role', 'status');
+  const idle = document.createElement('div');
+  idle.className = 'live-idle';
+  idle.hidden = true;
+  idle.setAttribute('role', 'alert');
+  idle.innerHTML = '<span class="live-idle-text"></span><button type="button" class="live-idle-keep">Keep going</button>';
   el.addEventListener('click', e => {
-    if (minimized && (!dragMoved || e.detail === 0)) setMinimized(false);
+    if ((e.target as Element).closest('.self-view-controls, .live-idle')) return;
+    if (!dragMoved || e.detail === 0) {
+      minimized = !minimized;
+      try { localStorage.setItem(SIZE_KEY, minimized ? '0' : '1'); } catch { /* session only */ }
+      relayout(true);
+    }
   });
-  el.append(v, seen, controls, pip);
+  el.append(v, toggle, seen, controls, dot, idle);
   wireDrag(el);
   document.body.appendChild(el);
   videoEl = v;
@@ -175,7 +175,7 @@ function wireDrag(el: HTMLElement): void {
     e.stopPropagation(); // Dragging the tile must not swipe a drawer open.
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const t = e.target as HTMLElement;
-    if (t.closest('.self-view-btn')) return;           // a control, not a drag
+    if (t.closest('.self-view-btn, .live-idle')) return;           // a control, not a drag
     dragId = e.pointerId;
     dragStart = { x: e.clientX, y: e.clientY };
     dragFrom = pos || { x: 0, y: 0 };
@@ -202,10 +202,6 @@ function wireDrag(el: HTMLElement): void {
       rememberCorner(corner);
       el.dataset.corner = corner;
       place(s.at, true);
-      // The click that follows a drag must not restore / toggle.
-
-    } else if (!minimized) {
-      toggleControls();
     }
   };
   el.addEventListener('pointerup', end);
@@ -223,83 +219,115 @@ function place(p: Point, animate: boolean): void {
  *  composer growing), in its corner. */
 function relayout(animate = false): void {
   if (!root || root.hidden) return;
-  const aspect = videoEl && videoEl.videoWidth && videoEl.videoHeight ? videoEl.videoWidth / videoEl.videoHeight : 4 / 3;
-  size = geo.viewSize(document.documentElement.clientWidth || window.innerWidth, aspect, minimized);
+  const aspect = videoEl?.srcObject && videoEl.videoWidth && videoEl.videoHeight ? videoEl.videoWidth / videoEl.videoHeight : 4 / 3;
+  const bounds = area();
+  const desired = warning ? { w: 224, h: 146 }
+    : geo.viewSize(window.innerWidth, aspect, minimized);
+  size = geo.fitView(desired, bounds);
+  const small = size.w <= 56;
+  root.classList.toggle('minimized', small);
+  const toggle = root.querySelector('button.presence-toggle')!;
+  toggle.setAttribute('aria-expanded', String(!small));
+  toggle.setAttribute('aria-label', small ? 'Expand' : 'Collapse');
   root.style.width = `${size.w}px`;
   root.style.height = `${size.h}px`;
-  place(geo.cornerPosition(corner, size, area()), animate);
+  place(geo.cornerPosition(corner, size, bounds), animate);
+}
+
+function fitToViewport(): void {
+  relayout();
 }
 
 function listen(on: boolean): void {
   if (on === listening) return;
   listening = on;
-  const fn = () => relayout(false);
+  const fn = fitToViewport;
   if (on) {
     window.addEventListener('resize', fn);
     window.visualViewport?.addEventListener('resize', fn);
     window.visualViewport?.addEventListener('scroll', fn);
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(fn);
-      for (const el of document.querySelectorAll('.composer, #capture-pill')) ro.observe(el);
+      for (const el of document.querySelectorAll('.composer, #capture-pill, #transcript')) ro.observe(el);
     }
-    (listen as any).fn = fn;
   } else {
-    const f = (listen as any).fn as (() => void) | undefined;
-    if (f) {
-      window.removeEventListener('resize', f);
-      window.visualViewport?.removeEventListener('resize', f);
-      window.visualViewport?.removeEventListener('scroll', f);
-    }
+    window.removeEventListener('resize', fn);
+    window.visualViewport?.removeEventListener('resize', fn);
+    window.visualViewport?.removeEventListener('scroll', fn);
     ro?.disconnect();
     ro = null;
   }
 }
 
-// ── controls ─────────────────────────────────────────────────────────
+export type State = 'connecting' | 'listening' | 'working' | 'speaking' | 'muted' | 'reconnecting' | 'failed';
 
-function toggleControls(force?: boolean): void {
-  if (!root) return;
-  const show = force ?? root.dataset.controls !== 'shown';
-  root.dataset.controls = show ? 'shown' : 'auto';
-  if (fadeTimer) clearTimeout(fadeTimer);
-  if (show) fadeTimer = setTimeout(() => { if (root) root.dataset.controls = 'auto'; }, CONTROLS_FADE_MS);
+export function update(source: 'call' | 'meeting', state: State, level = 0): void {
+  if (!root || owner !== source) return;
+  const label = getAgentLabel() + ' ' + state;
+  if (stateLabel !== label) {
+    stateLabel = label;
+    root.dataset.state = state;
+    root.setAttribute('aria-label', label);
+    root.title = label;
+  }
+  if (state === 'speaking') root.style.setProperty('--voice-scale', String(1 + Math.min(.55, level * 5)));
 }
 
-export function setMinimized(on: boolean): void {
-  minimized = on;
-  if (!root) return;
-  root.classList.toggle('minimized', on);
-  root.setAttribute('aria-label', on ? 'Your camera (minimized)' : 'Your camera');
-  relayout(true);
-  if (!on) toggleControls(true);
-}
-
-// ── API ──────────────────────────────────────────────────────────────
-
-/** Show the self-view for `stream`. Idempotent; a new stream (camera
- *  switch) replaces the old one in place. */
-export function show(stream: MediaStream, a: SelfViewActions, opts: { mirrored: boolean; canSwitch: boolean; meeting?: boolean }): void {
-  actions = a;
+export function open(source: 'call' | 'meeting', camera: () => void): void {
   if (!root) root = build();
-  root.dataset.meeting = String(!!opts.meeting);
+  if (owner === source) return;
+  owner = source;
+  toggleCamera = camera;
+  root.dataset.meeting = String(source === 'meeting');
+  corner = storedCorner();
+  try { minimized = localStorage.getItem(SIZE_KEY) !== '1'; } catch { minimized = true; }
+  root.hidden = false;
+  root.dataset.corner = corner;
+  update(source, 'connecting');
+  recording('on', 'Recording');
+  listen(true);
+  preview(null);
+}
+
+export function recording(state: string, label: string): void {
+  if (!root) return;
+  root.dataset.recording = state;
+  const dot = root.querySelector<HTMLElement>('.live-rec-dot')!;
+  dot.title = label;
+  dot.setAttribute('aria-label', label);
+}
+
+export function idleWarning(text: string, keep: () => void): void {
+  if (!root || owner !== 'call') return;
+  const idle = root.querySelector<HTMLElement>('.live-idle')!;
+  idle.hidden = !text;
+  idle.querySelector('.live-idle-text')!.textContent = text;
+  idle.querySelector('button')!.onclick = keep;
+  if (warning !== !!text) {
+    warning = !!text;
+    relayout();
+  }
+}
+
+export function preview(stream: MediaStream | null, a: CameraActions | null = null,
+  opts = { mirrored: false, canSwitch: false }): void {
+  if (!root || !owner) return;
+  actions = a;
+  root.dataset.content = stream ? 'camera' : 'audio';
+  const camera = root.querySelector<HTMLButtonElement>('.live-cam-btn')!;
+  camera.setAttribute('aria-pressed', String(!!stream));
+  camera.title = stream ? 'Turn camera off' : 'Turn camera on';
+  camera.setAttribute('aria-label', camera.title);
+  camera.innerHTML = icon(stream ? 'cameraOff' : 'videoCall');
   const v = videoEl!;
   if (v.srcObject !== stream) {
     v.srcObject = stream;
-    void v.play().catch(() => { /* muted autoplay */ });
-    v.onloadedmetadata = () => relayout(false);
+    if (stream) void v.play().catch(() => {});
+    v.onloadedmetadata = () => relayout();
   }
   root.classList.toggle('mirrored', opts.mirrored);
-  (root.querySelector('.self-view-switch') as HTMLElement).hidden = !opts.canSwitch;
-  if (root.hidden) {
-    corner = storedCorner();
-    minimized = false;
-    root.classList.remove('minimized');
-    root.hidden = false;
-    root.dataset.corner = corner;
-    listen(true);
-    relayout(false);
-    toggleControls(true);
-  }
+  root.querySelector<HTMLElement>('.self-view-switch')!.hidden = !opts.canSwitch;
+  relayout();
 }
 
 /** The cue: frames are (or are not) going out right now. */
@@ -308,25 +336,20 @@ export function setSending(sending: boolean, waiting = 'Saving frames…'): void
   root.dataset.sending = sending ? 'on' : 'off';
   const t = root.querySelector('.self-view-seen-text') as HTMLElement;
   const meeting = root.dataset.meeting === 'true';
-  const text = sending ? (meeting ? 'Meeting · 1/s' : agentRoleLabel() + ' sees · 1/s') : meeting ? waiting : 'Not sending';
+  const text = sending ? (getAgentLabel() + ' sees') : meeting ? waiting : 'Not sending';
   if (t.textContent !== text) t.textContent = text;
   const s = root.querySelector('.self-view-seen') as HTMLElement;
-  s.title = meeting ? 'One snapshot per second goes to the meeting and, when present, the invited agent.' : SEEN_TITLE;
+  s.title = meeting ? 'One snapshot per second goes to the meeting and, when present, the invited agent.' : SNAPSHOT_NOTE;
   s.setAttribute('aria-label', sending ? s.title : meeting ? waiting : 'The camera is on, but no snapshot is going out right now.');
 }
 
-export function hide(): void {
-  if (!root) return;
+export function hide(source: 'call' | 'meeting'): void {
+  if (!root || owner !== source) return;
+  idleWarning('', () => {});
+  owner = null;
+  actions = null;
   picker.hidePopover();
   root.hidden = true;
   listen(false);
   if (videoEl) videoEl.srcObject = null;
-  if (fadeTimer) { clearTimeout(fadeTimer); fadeTimer = null; }
-}
-
-export function isShown(): boolean { return !!root && !root.hidden; }
-
-/** Test seam: where the view is and how it is shown. */
-export function _stateForTest(): { corner: Corner; minimized: boolean; pos: Point | null; size: Size } {
-  return { corner, minimized, pos, size };
 }

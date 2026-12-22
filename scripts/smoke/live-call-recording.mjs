@@ -10,15 +10,12 @@
 //       frame image follows (frames/<t_ms>.jpg), the audio strip; nothing
 //       lands on the docs shelf (a call is not a document, box round 1)
 //   R4  in a LIVE call: the panel shows "Starting recording…" then
-//       "Recording" on the bridge's live-recording envelope; the
-//       first-time sentence shows once per device
+//       "Recording" on the bridge's live-recording envelope
 //   R5  the camera (Chromium's fake device): off by default; on → a
 //       self-view and one JPEG a second over the data channel, in
 //       `live-frame` pieces that reassemble to a JPEG within the size
 //       limits; the choice is remembered; hang-up hides the panel and
-//       stops the camera; the next call starts it again and does not
-//       repeat the notice
-//
+//       stops the camera. The next call starts it again.
 // The peer is the shared fake (lib-callround.mjs): no audio bridge, no
 // model server. The bridge's side is audio-bridge/tests/test_live_recording.py.
 
@@ -26,7 +23,7 @@ import { waitForReady, resetServerSettings, pollUntil, assert, openSidebar, clic
 import { installFakePeer, dcRecv, openConnectedCall, hangUp } from './lib-callround.mjs';
 
 export const NAME = 'live-call-recording';
-export const DESCRIPTION = 'Live call lines render as live rows + a call card with duration/video; live_rows adds in place; the card opens the call player (lines, audio, frame scrubber), never a document; in a live call the Recording mark, one-time notice and camera (fake device) work, frames go over the data channel';
+export const DESCRIPTION = 'Live call lines render as live rows + a call card with duration/video; live_rows adds in place; the card opens the call player (lines, audio, frame scrubber), never a document; in a live call the Recording mark, and camera (fake device) work, frames go over the data channel';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -216,12 +213,12 @@ export default async function run({ page, log, mock }) {
     document.getElementById('btn-call-mode').click();
     document.querySelector('[data-call-style="realtime"]').click();
   });
-  await pollUntil(page, () => !!document.querySelector('[data-call-save-group]:not([hidden])'),
-    null, { timeout: 5000, label: 'R4: missing Save choices' });
+  await pollUntil(page, () => !!document.querySelector('[data-call-save]:not([hidden])'),
+    null, { timeout: 5000, label: 'R4: missing Record audio switch' });
   const saves = await page.evaluate(() => [...document.querySelectorAll('[data-call-save]')].map((b) =>
     [b.querySelector('.mic-toggle-label').textContent, b.getAttribute('aria-checked')]));
-  assert(JSON.stringify(saves) === JSON.stringify([['Everything', 'true'], ['Text only', 'false'], ['Nothing', 'false']]),
-    'R4: Save choices and default');
+  assert(JSON.stringify(saves) === JSON.stringify([['Record audio', 'true']]),
+    'R4: Record audio switch and default');
   await page.evaluate(() => document.getElementById('btn-call-mode').click());
 
   // ── R4/R5 a live call ───────────────────────────────────────────────
@@ -231,30 +228,24 @@ export default async function run({ page, log, mock }) {
   });
   await openConnectedCall(page, 'live');
   const panel = () => page.evaluate(() => {
-    const p = document.getElementById('live-call-panel');
+    const p = document.getElementById('agent-presence');
     if (!p) return null;
     return {
-      hidden: p.hidden, rec: p.querySelector('.live-rec-text')?.textContent, state: p.dataset.recording,
+      hidden: p.hidden, rec: p.querySelector('.live-rec-dot')?.title, state: p.dataset.recording,
       notice: p.querySelector('.live-call-notice')?.hidden === false ? p.querySelector('.live-call-notice').textContent : '',
       cam: p.querySelector('.live-cam-btn')?.getAttribute('aria-pressed'),
-      // The picture is the floating self-view now (selfView.ts), not part of the panel.
-      preview: !!document.getElementById('self-view') && !document.getElementById('self-view').hidden,
+      preview: document.getElementById('agent-presence')?.dataset.content === 'camera',
     };
   });
-  await pollUntil(page, () => { const p = document.getElementById('live-call-panel'); return !!p && !p.hidden; }, null, { timeout: 5000, label: 'R4: no live-call panel' });
+  await pollUntil(page, () => { const p = document.getElementById('agent-presence'); return !!p && !p.hidden; }, null, { timeout: 5000, label: 'R4: no live-call panel' });
   let p = await panel();
-  assert(p.rec === 'Starting recording…' && /^Live calls are recorded/.test(p.notice) && p.cam === 'false' && !p.preview, `R4 before the bridge says: ${JSON.stringify(p)}`);
+  assert(p.rec === 'Starting recording…' && !p.notice && p.cam === 'false' && !p.preview, `R4 before the bridge says: ${JSON.stringify(p)}`);
   await dcRecv(page, { type: 'live-state', state: 'ready' });
-  await pollUntil(page, () => document.querySelector('#call-pill #live-mic-level:not([hidden])')?.value > 0,
-    null, { timeout: 8000, label: 'No level from the fake microphone' });
-  const enableFakeMic = enabled => page.evaluate(async on => {
-    const rtc = await import('/build/audio/realtime/realtime.mjs');
-    rtc.getMicStream().getAudioTracks()[0].enabled = on;
-  }, enabled);
-  await enableFakeMic(false);
-  await pollUntil(page, () => document.querySelector('#live-mic-level').value === 0);
-  await enableFakeMic(true);
-  await pollUntil(page, () => document.querySelector('#live-mic-level').value > 0);
+  await pollUntil(page, () => parseFloat(document.querySelector('#btn-mic.active.listening')?.style.getPropertyValue('--mic-peak')) > 0);
+  await page.click('#btn-mic');
+  await pollUntil(page, async () => !(await import('/build/audio/realtime/realtime.mjs')).getMicStream().getAudioTracks()[0].enabled);
+  await page.click('#btn-mic');
+  await pollUntil(page, async () => (await import('/build/audio/realtime/realtime.mjs')).getMicStream().getAudioTracks()[0].enabled);
   const speech = (role, text, is_final) => dcRecv(page, {
     type: 'live-transcript', item_id: 'item_' + role, role, text, is_final,
   });
@@ -276,7 +267,7 @@ export default async function run({ page, log, mock }) {
   await speech('assistant', 'Paced response with a long unspoken remainder', true);
   await pollUntil(page, () => document.querySelector('.voice-bubble.provisional .text')?.textContent.startsWith('Paced'));
   assert(await page.evaluate(() => {
-    const bar = document.querySelector('#call-pill').textContent;
+    const bar = document.querySelector('#live-call-status').textContent;
     return /Agent speaking/.test(bar) && !/Voice:|Paced|Provisional marker/.test(bar)
       && !document.querySelector('.voice-bubble.provisional .text').textContent.includes('remainder');
   }), 'Status only while voice is playing');
@@ -291,16 +282,17 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, sel => document.querySelector(sel + ' .artifact-card-sub')?.textContent === 'Live call · recording…',
     selector, { timeout: 5000, label: 'R4: missing recording card' });
   const recordingRow = await page.waitForSelector(selector);
-  await pollUntil(page, () => document.querySelector('#live-call-panel .live-rec-text')?.textContent === 'Recording', null, { timeout: 4000, label: 'R4: Recording mark' });
-  log('R4 the panel says Recording once the bridge opened the capture; the notice shows the first time');
+  await pollUntil(page, () => document.querySelector('#agent-presence .live-rec-dot')?.title === 'Recording', null, { timeout: 4000, label: 'R4: Recording mark' });
+  log('R4 the panel says Recording once the bridge opened the capture');
 
   await page.evaluate(() => {
-    document.querySelector('[data-call-save="text"]').click();
+    document.querySelector('[data-call-save]').click();
     window.__TEST_DC_SENDS__.length = 0;
   });
   assert((await panel()).rec === 'Recording', 'R4: Save must not switch the running call');
-  await page.click('#live-call-panel .live-cam-btn');
-  await pollUntil(page, () => document.querySelector('#live-call-panel .live-cam-btn')?.getAttribute('aria-pressed') === 'true', null, { timeout: 8000, label: 'R5: camera did not turn on (fake device)' });
+  await page.click('#agent-presence.minimized');
+  await page.click('#agent-presence .live-cam-btn');
+  await pollUntil(page, () => document.querySelector('#agent-presence .live-cam-btn')?.getAttribute('aria-pressed') === 'true', null, { timeout: 8000, label: 'R5: camera did not turn on (fake device)' });
   await pollUntil(page, () => {
     const sends = (window).__TEST_DC_SENDS__.map((s) => { try { return JSON.parse(s); } catch { return {}; } }).filter((m) => m.type === 'live-frame');
     const ids = new Set(sends.map((m) => m.id));
@@ -314,7 +306,7 @@ export default async function run({ page, log, mock }) {
     const img = new Image();
     await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = `data:image/jpeg;base64,${b64}`; });
     return { parts: parts.length, declared: parts[0].parts, w: img.naturalWidth, h: img.naturalHeight, jpeg: b64.startsWith('/9j/'),
-      pref: localStorage.getItem('parley.liveCamera'), preview: !!document.getElementById('self-view') && !document.getElementById('self-view').hidden };
+      pref: localStorage.getItem('parley.liveCamera'), preview: document.getElementById('agent-presence')?.dataset.content === 'camera' };
   });
   assert(frame.jpeg && frame.parts === frame.declared, `R5 a frame reassembles to a JPEG: ${JSON.stringify(frame)}`);
   assert(Math.max(frame.w, frame.h) <= 796 && Math.min(frame.w, frame.h) >= Math.min(448, Math.min(frame.w, frame.h)), `R5 frame size: ${JSON.stringify(frame)}`);
@@ -323,7 +315,7 @@ export default async function run({ page, log, mock }) {
   await page.waitForTimeout(300);
 
   await hangUp(page);
-  await pollUntil(page, () => document.getElementById('live-call-panel')?.hidden === true, null, { timeout: 5000, label: 'R5: the panel stayed after hang-up' });
+  await pollUntil(page, () => document.getElementById('agent-presence')?.hidden === true, null, { timeout: 5000, label: 'R5: the panel stayed after hang-up' });
   mock.pushEnvelope({ ...card, artifact_cause: 'updated',
     capture: { ...capture, status: 'complete', duration_ms: 65000, frame_count: 3 } });
   await pollUntil(page, sel => document.querySelector(sel + ' .artifact-card-sub')?.textContent === 'Live call · 1:05 · with video',
@@ -336,13 +328,13 @@ export default async function run({ page, log, mock }) {
   await page.evaluate(() => { (window).__TEST_FAKE_PC__ = null; });
 
   await openConnectedCall(page, 'live');
-  await pollUntil(page, () => document.querySelector('#live-call-panel .live-cam-btn')?.getAttribute('aria-pressed') === 'true', null, { timeout: 8000, label: 'R5: the remembered camera did not come back on the next call' });
+  await pollUntil(page, () => document.querySelector('#agent-presence .live-cam-btn')?.getAttribute('aria-pressed') === 'true', null, { timeout: 8000, label: 'R5: the remembered camera did not come back on the next call' });
   p = await panel();
   assert(p.rec === 'Text only', 'R5: next call uses Text only');
   assert(!p.notice, `R5: the notice must not repeat: ${JSON.stringify(p)}`);
   await hangUp(page);
-  await pollUntil(page, () => document.getElementById('live-call-panel')?.hidden === true, null, { timeout: 5000, label: 'R5: panel after the second hang-up' });
-  log('R5 hang-up stops the camera; the next call remembers it; the notice shows once');
+  await pollUntil(page, () => document.getElementById('agent-presence')?.hidden === true, null, { timeout: 5000, label: 'R5: panel after the second hang-up' });
+  log('R5 hang-up stops the camera; the next call remembers it');
   await page.evaluate(() => { try { localStorage.removeItem('parley.liveCamera'); } catch {} });
   await resetServerSettings(page);
 }

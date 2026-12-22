@@ -4583,7 +4583,7 @@
      (.shows-send is set by main.ts's updateSendButtonState). */
   .composer .composer-primary { display: flex; align-items: center; }
   .composer .composer-primary:not(.shows-send) #composer-send { display: none; }
-  .composer .composer-primary.shows-send #btn-call { display: none; }
+  .composer .composer-primary.shows-send #btn-call:not(.hang-up) { display: none; }
   .composer #btn-call {
     position: relative; isolation: isolate;
     background: none; border: none; cursor: pointer; padding: 0;
@@ -4614,6 +4614,22 @@
   .composer #btn-call.active::before {
     background: var(--primary);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent);
+  }
+  .composer #btn-call svg[data-icon="hang-up"],
+  .composer #btn-call.hang-up svg[data-icon]:not([data-icon="hang-up"]) { display: none; }
+  .composer #btn-call.hang-up svg[data-icon="hang-up"] { display: block; color: var(--on-danger); }
+  .composer #btn-call.active.hang-up::before { background: var(--danger); box-shadow: none; }
+  #live-call-status {
+    max-width: min(140px, 22vw); overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; font-size: 12px; margin-right: 6px; color: var(--fg);
+  }
+  .composer #btn-mic[aria-pressed="true"]::after {
+    content: ''; position: absolute; width: 24px; height: 2px; transform: rotate(45deg); background: var(--danger);
+  }
+  .composer #btn-mic.active.listening svg { transform: scale(calc(1 + var(--mic-peak, 0) * .25)); }
+  @media (prefers-reduced-motion: reduce) {
+    .composer #btn-mic.active.listening { animation: none; }
+    .composer #btn-mic.active.listening svg { transform: none; }
   }
   /* Soft-recovery reconnecting state: a dropped call is attempting to
      reconnect. Pulsing amber — distinct from idle (grey), the dim/
@@ -4922,7 +4938,7 @@
   /* The caret sits right of the call button (box round 1): it goes with
      it while the primary slot is Send, and when the menu has nothing to
      show (no style choice, no camera, Advanced off). */
-  .composer .composer-primary.shows-send + .call-mode-wrap,
+  .composer .composer-primary.shows-send:not(:has(.hang-up)) + .call-mode-wrap,
   .composer .call-mode-wrap[data-empty="1"] { display: none; }
   .composer .call-mode-wrap { margin-left: -2px; }
   @media (pointer: coarse) { .call-mode-menu .mic-toggle-row { min-height: 44px; } }
@@ -8058,41 +8074,6 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .kt-chip-x svg, .chip-remove svg, .draft-dismiss svg, .q-dismiss svg,
 .lightbox-close svg, .toast-dismiss svg, .iab-dismiss svg { display: block; margin: auto; }
 
-/* Live voice call panel (src/audio/realtime/liveCallPanel.ts): the
-   "Recording" mark, the camera control and its self-view, and — once per
-   device — the sentence saying live calls are recorded. Top right, under
-   the header, out of the transcript's and the composer's way. */
-.live-call-panel {
-  /* Above the side drawers (50/51) — the call's recording mark must stay
-     in view with a document open — and below menus (400) and dialogs. */
-  position: fixed; z-index: 60;
-  top: calc(env(safe-area-inset-top, 0px) + 60px); left: 50%; transform: translateX(-50%);
-  width: max-content; max-width: calc(100vw - 32px);
-  display: flex; flex-direction: column; align-items: stretch; gap: 8px;
-  padding: 8px 10px; border-radius: var(--radius);
-  background: var(--surface); color: var(--fg);
-  border: 1px solid var(--border);
-  box-shadow: 0 8px 24px -12px rgba(0,0,0,.35);
-  font-size: 13px;
-}
-.live-call-panel[hidden] { display: none; }
-.live-call-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.live-rec { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; min-width: 0; }
-.live-rec-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.live-rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: 0 0 9px; }
-.live-call-panel[data-recording="on"] .live-rec { color: var(--danger); }
-.live-call-panel[data-recording="on"] .live-rec-dot { background: var(--danger); animation: live-rec-pulse 1.6s ease-in-out infinite; }
-.live-call-panel[data-recording="off"] .live-rec { color: var(--muted); font-weight: 500; }
-@keyframes live-rec-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .live-call-panel[data-recording="on"] .live-rec-dot { animation: none; } }
-.live-cam-btn {
-  display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
-  padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border);
-  background: var(--surface-2); color: var(--fg); font: inherit; cursor: pointer;
-}
-.live-cam-btn svg { width: 16px; height: 16px; }
-.live-cam-btn.on { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
-.live-cam-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 /* The server's idle warning: the call is about to be closed for silence. */
 .live-idle {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -8106,12 +8087,6 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   background: var(--primary); color: var(--primary-fg); font: inherit; font-weight: 600; cursor: pointer;
 }
 .live-idle-keep:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.live-call-note, .live-call-notice { font-size: 12px; line-height: 1.4; color: var(--muted); max-width: 260px; }
-.live-call-note[hidden], .live-call-notice[hidden] { display: none; }
-@media (max-width: 600px) {
-  .live-call-panel { top: calc(env(safe-area-inset-top, 0px) + 56px); max-width: calc(100vw - 24px); }
-}
-
 /* A live call's camera frames in the doc reader (captureFrames.ts). */
 .doc-frames { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px; max-width: 520px; }
 .doc-frames[hidden] { display: none; }
@@ -8181,11 +8156,7 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   }
 }
 
-/* ── Floating camera self-view (src/audio/realtime/selfView.ts) ──────────
-   A video call's own picture: rounded, draggable anywhere, snaps to a
-   corner of the free area (under the header, above the composer and the
-   keyboard). Positioned by transform from JS; this only draws it. Above
-   the drawers and the live-call panel, below menus and dialogs. */
+/* Shared live agent window (agentPresence.ts). */
 .self-view {
   position: fixed; left: 0; top: 0; z-index: 61;
   border-radius: var(--radius-lg); overflow: hidden;
@@ -8195,6 +8166,8 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   cursor: grab;
 }
 .self-view[hidden] { display: none; }
+/* Keep the full-screen document sheet and its Done button accessible. */
+@media (max-width: 699px) { body.pin-drawer-open .self-view { z-index: 49; } }
 .self-view.dragging { cursor: grabbing; box-shadow: 0 16px 36px -10px rgba(0,0,0,.6), 0 0 0 1px var(--border-strong); }
 .self-view.snapping { transition: transform .22s cubic-bezier(.2,.8,.2,1), width .18s ease, height .18s ease; }
 @media (prefers-reduced-motion: reduce) { .self-view.snapping { transition: none; } }
@@ -8202,30 +8175,19 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .self-view.mirrored .self-view-video { transform: scaleX(-1); }
 /* "The agent can see this": a pill on the picture while snapshots go out. */
 .self-view-seen {
-  position: absolute; top: 6px; left: 6px; right: 6px; width: max-content; max-width: calc(100% - 12px);
+  position: absolute; top: 6px; left: 6px; right: 6px; width: max-content; max-width: calc(100% - 28px);
   display: inline-flex; align-items: center; gap: 5px;
   padding: 3px 8px 3px 6px; border-radius: var(--radius-pill);
   background: rgba(0,0,0,.6); color: #fff;
   font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   pointer-events: none;
 }
-.self-view-seen-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); flex: none; }
-.self-view[data-sending="on"] .self-view-seen-dot { animation: live-rec-pulse 1.6s ease-in-out infinite; }
-.self-view[data-sending="off"] .self-view-seen { color: rgba(255,255,255,.75); }
-.self-view[data-sending="off"] .self-view-seen-dot { background: rgba(255,255,255,.55); }
-@media (prefers-reduced-motion: reduce) { .self-view[data-sending="on"] .self-view-seen-dot { animation: none; } }
-/* Controls: two 44 px targets over the picture. Shown on hover / keyboard focus with a
-   mouse; a tap shows them on touch (data-controls="shown"). */
+.self-view-seen-text { overflow: hidden; text-overflow: ellipsis; }
 .self-view-controls {
-  position: absolute; inset: auto 0 0 0;
-  display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-end; gap: 4px;
-  padding: 24px 4px 4px;
-  background: linear-gradient(to top, rgba(0,0,0,.55), rgba(0,0,0,0));
-  opacity: 0; pointer-events: none; transition: opacity .15s;
+  position: absolute; inset: auto 0 0;
+  display: flex; justify-content: center; gap: 2px; padding: 4px;
+  background: linear-gradient(transparent, #0006);
 }
-.self-view[data-controls="shown"] .self-view-controls,
-.self-view:focus-within .self-view-controls { opacity: 1; pointer-events: auto; }
-@media (hover: hover) { .self-view:hover .self-view-controls { opacity: 1; pointer-events: auto; } }
 .self-view-btn {
   width: 44px; height: 44px; flex: none; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
@@ -8237,26 +8199,52 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .self-view-btn svg { width: 20px; height: 20px; }
 @media (hover: hover) { .self-view-btn:hover { background: rgba(255,255,255,.28); } }
 .self-view-btn:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
-.self-view-restore { display: none; }
-/* Minimized: a small disc (camera glyph + the live dot); a tap restores. */
-.self-view.minimized { border-radius: 50%; background: var(--surface-2); color: var(--fg); }
-.self-view.minimized .self-view-video,
-.self-view.minimized .self-view-seen,
-.self-view.minimized .self-view-controls { display: none; }
-.self-view.minimized .self-view-restore {
-  display: flex; position: relative; width: 100%; height: 100%;
-  align-items: center; justify-content: center;
-  border: none; border-radius: 50%; background: none; color: inherit; cursor: pointer; padding: 0;
+.self-view { --signal: var(--primary); outline: 1px solid var(--signal); }
+.self-view[data-content="audio"] { background: var(--surface-2); }
+.self-view[data-content="audio"] :is(.self-view-video, .self-view-seen),
+.self-view[data-content="camera"] .presence-toggle svg,
+.self-view.minimized :is(.self-view-controls, .self-view-seen) { display: none; }
+.self-view.minimized { border-radius: 50%; }
+.self-view[data-state="connecting"] { --signal: var(--muted); }
+.self-view[data-state="working"] { --signal: #b599ff; }
+.self-view[data-state="muted"] { --signal: var(--muted); outline-style: dashed; }
+.self-view[data-state="reconnecting"] { --signal: var(--approval); }
+.self-view[data-state="failed"] { --signal: var(--danger); }
+.self-view[data-state="speaking"] { outline-width: 3px; }
+.presence-toggle {
+  position: absolute; inset: 0; width: 100%; height: 100%; padding: 0 0 44px;
+  display: grid; place-items: center; color: var(--signal); background: transparent;
+  border: none; cursor: inherit;
 }
-.self-view.minimized .self-view-restore svg { width: 22px; height: 22px; }
-.self-view.minimized .self-view-restore .self-view-seen-dot { position: absolute; top: 9px; right: 9px; box-shadow: 0 0 0 2px var(--surface-2); }
-.self-view.minimized[data-sending="on"] .self-view-restore .self-view-seen-dot { animation: live-rec-pulse 1.6s ease-in-out infinite; }
-
+.presence-toggle:focus-visible { outline: 3px solid var(--fg); outline-offset: -4px; border-radius: inherit; }
+.presence-toggle svg { width: 78px; height: 78px; }
+.minimized .presence-toggle { padding: 0; }
+.minimized .presence-toggle svg { width: 36px; height: 36px; }
+.self-view .live-rec-dot {
+  position: absolute; top: 8px; right: 8px; width: 9px; height: 9px;
+  border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 2px var(--surface-2);
+}
+.self-view[data-recording="on"] .live-rec-dot { background: var(--danger); }
+.self-view .live-idle { position: absolute; inset: 0 0 auto; font-size: 12px; }
+.self-view .self-view-btn { flex-shrink: 1; min-width: 0; background: #12171dc9; }
+.self-view[data-content="audio"] .self-view-btn { color: var(--fg); background: var(--surface); }
+.self-view .self-view-btn:hover { background: var(--primary); color: var(--primary-fg); }
+@keyframes presence-idle { 50% { transform: scaleY(.84); opacity: .85; } }
+@keyframes presence-wave { 50% { transform: scaleY(.55); } }
+@media (prefers-reduced-motion: no-preference) {
+  .self-view[data-state="listening"] .presence-toggle svg { animation: presence-idle 4s ease-in-out infinite; }
+  .self-view[data-state="working"] .presence-toggle line,
+  .self-view:is([data-state="connecting"], [data-state="reconnecting"]) .presence-toggle line {
+    animation: turn-status-pulse 1.2s ease-in-out infinite;
+  }
+  .self-view[data-state="speaking"] .presence-toggle svg { transform: scaleY(var(--voice-scale)); }
+  .self-view[data-state="speaking"] .presence-toggle line {
+    transform-origin: center; animation: presence-wave .42s ease-in-out infinite;
+  }
+  .self-view .presence-toggle svg line:nth-child(2n) { animation-delay: -.2s; }
+  .self-view .presence-toggle svg line:nth-child(3n) { animation-delay: -.35s; }
+}
 .line.voice-bubble .bubble .text { display: inline; }
-.call-pill:has(#live-mic-level[hidden]) .call-mic-icon { display: none; }
-.call-pill:has(#live-mic-level:not([hidden])) .call-pill-dot { display: none; }
-.call-mic-icon { color: var(--primary); flex: none; }
-#live-mic-level { width: 42px; height: 12px; flex: none; }
 .line.provisional > .bubble { outline: 1px dotted var(--primary); outline-offset: 1px; }
 .line.agent.voice-bubble > .bubble {
   width: fit-content; max-width: 80%; border-radius: var(--radius-bubble);

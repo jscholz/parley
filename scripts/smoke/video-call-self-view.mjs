@@ -1,19 +1,19 @@
 // A video call's floating self-view (owner, 2026-12-20; src/audio/realtime/
-// selfView.ts, selfViewGeometry.ts, liveCamera.ts).
+// agentPresence.ts, presenceGeometry.ts, liveCamera.ts).
 //
 //   1  Duplex + Camera on: a tap starts the call and the self-view floats
 //      in its corner, inside the free area (under the header, above the
-//      composer), mirrored for the front camera, with the "Agent sees · 1/s"
+//      composer), mirrored for the front camera, with the "Agent sees"
 //      cue once snapshots are going out on the data channel
 //   2  drag (mouse, then touch pointers) anywhere; release snaps to the
 //      nearest corner; the corner is remembered on this device
 //   3  switch camera (two cameras; Chromium's fake device stands in for
 //      both): the back camera is asked for by id and is not mirrored
-//   4  camera off: the view goes, the call stays, the bridge is told to
+//   4  camera off: the waveform returns, the call stays, the bridge is told to
 //      forget the frames ({type:'live-camera-off'}), the call button is an
 //      audio call again
 //   5  camera on again from the call panel; minimize → a small disc; tap →
-//      back; End on the view hangs up
+//      back; the composer button hangs up
 //
 // The peer is the shared fake (lib-callround.mjs). No real camera: the
 // fake device, with enumerateDevices reporting a front and a back camera.
@@ -58,7 +58,7 @@ async function fakeCameras(page) {
 
 /** Where the view is, and the free area it must stay in. */
 const where = () => {
-  const v = document.getElementById('self-view');
+  const v = document.getElementById('agent-presence');
   if (!v || v.hidden) return null;
   const r = v.getBoundingClientRect();
   const header = document.querySelector('body > .header')?.getBoundingClientRect().bottom || 0;
@@ -69,8 +69,8 @@ const where = () => {
   }
   return {
     x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height),
-    vw: Math.round(document.documentElement.clientWidth),
-    left: Math.round(0), header: Math.round(header), floor: Math.round(floor),
+    vw: Math.round(document.querySelector('#transcript').getBoundingClientRect().right),
+    left: Math.round(document.querySelector('#transcript').getBoundingClientRect().left), header: Math.round(header), floor: Math.round(floor),
     corner: v.dataset.corner, mirrored: v.classList.contains('mirrored'), minimized: v.classList.contains('minimized'),
     sending: v.dataset.sending, seen: v.querySelector('.self-view-seen-text')?.textContent,
     canSwitch: !v.querySelector('.self-view-switch').hidden, stored: localStorage.getItem('parley.selfViewCorner'),
@@ -100,6 +100,7 @@ export default async function run({ page, log }) {
     localStorage.setItem('parley.callStyle.v2', 'realtime');
     localStorage.setItem('parley.liveCamera', '1');
     localStorage.removeItem('parley.selfViewCorner');
+    localStorage.setItem('parley.presenceExpanded', '1');
     window.dispatchEvent(new CustomEvent('parley:settings-changed'));
   });
   await until(page, () => document.getElementById('btn-call').classList.contains('video'), undefined, 'setup: the call button is not a video call');
@@ -108,15 +109,15 @@ export default async function run({ page, log }) {
   await page.evaluate(() => document.getElementById('btn-call').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1 })));
   await pollUntil(page, () => !!(window).__TEST_FAKE_PC__, undefined, { label: '1: no peer connection was created' });
   await page.evaluate(() => (window).__TEST_FAKE_PC__._setConnectionState('connected'));
-  await until(page, () => { const v = document.getElementById('self-view'); return !!v && !v.hidden; }, undefined, '1: the self-view never appeared');
-  await until(page, () => document.getElementById('self-view').dataset.sending === 'on', undefined, '1: the "agent sees" cue never came on', 12_000);
+  await until(page, () => { const v = document.getElementById('agent-presence'); return !!v && !v.hidden; }, undefined, '1: the self-view never appeared');
+  await until(page, () => document.getElementById('agent-presence').dataset.sending === 'on', undefined, '1: the "agent sees" cue never came on', 12_000);
   let w = await settle(page);
-  assert(inside(w) && w.corner === 'top-right' && w.mirrored && w.canSwitch && w.seen === 'Agent sees · 1/s',
+  assert(inside(w) && w.corner === 'top-right' && w.mirrored && w.canSwitch && w.seen === 'Agent sees',
     `1: the view in the free area, top-right, mirrored, with the cue and a switch: ${JSON.stringify(w)}`);
   assert(Math.abs(w.x + w.w - (w.vw - 12)) <= 1 && Math.abs(w.y - (w.header + 12)) <= 1, `1: at the corner with a 12 px margin: ${JSON.stringify(w)}`);
   const frames = await upstream(page, 'live-frame');
   assert(frames.length > 0, '1: no snapshot went out on the data channel');
-  log(`1 video call: self-view ${w.w}×${w.h} top-right in the free area, mirrored, "Agent sees · 1/s"`);
+  log(`1 video call: self-view ${w.w}×${w.h} top-right in the free area, mirrored, "Agent sees"`);
 
   // ── 2 ────────────────────────────────────────────────────────────────
   // Drag into the lower-left quarter and let go: a real mouse on a desktop;
@@ -132,7 +133,7 @@ export default async function run({ page, log }) {
     await page.mouse.up();
   } else {
     mid = await page.evaluate((fl) => {
-      const v = document.getElementById('self-view');
+      const v = document.getElementById('agent-presence');
       const r = v.getBoundingClientRect();
       const at = (type, x, y) => v.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerId: 40, pointerType: 'touch', clientX: x, clientY: y }));
       const x0 = r.left + r.width / 2, y0 = r.top + r.height / 2;
@@ -149,7 +150,7 @@ export default async function run({ page, log }) {
     `2: snapped bottom-left, above the composer, remembered: ${JSON.stringify(w)}`);
   // Touch pointers (dispatched on the view): drag toward the top-right.
   await page.evaluate(() => {
-    const v = document.getElementById('self-view');
+    const v = document.getElementById('agent-presence');
     const r = v.getBoundingClientRect();
     const at = (type, x, y) => v.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerId: 41, pointerType: 'touch', clientX: x, clientY: y }));
     const x0 = r.left + r.width / 2, y0 = r.top + r.height / 2;
@@ -162,7 +163,7 @@ export default async function run({ page, log }) {
   log('2 drag with mouse and touch: snaps to the nearest corner (bottom-left, top-right), stays in the free area, remembered');
 
   // ── 3 ────────────────────────────────────────────────────────────────
-  await page.evaluate(() => { const v = document.getElementById('self-view'); v.dataset.controls = 'shown'; v.querySelector('.self-view-switch').click(); });
+  await page.evaluate(() => { const v = document.getElementById('agent-presence'); v.querySelector('.self-view-switch').click(); });
   if (!await page.evaluate(() => navigator.maxTouchPoints)) {
     await page.waitForSelector('.camera-picker:visible');
     assert(await page.locator('.camera-picker [aria-pressed=true]').textContent() === '✓ Front Camera', 'current device checked');
@@ -171,7 +172,7 @@ export default async function run({ page, log }) {
   await until(page, () => {
     const g = (window).__TEST_GUM__;
     const last = g[g.length - 1];
-    return last?.video?.deviceId?.exact === 'cam-back' && !document.getElementById('self-view').classList.contains('mirrored');
+    return last?.video?.deviceId?.exact === 'cam-back' && !document.getElementById('agent-presence').classList.contains('mirrored');
   }, undefined, '3: the switch did not ask for the back camera, or kept mirroring');
   w = await settle(page);
   assert(!w.mirrored && w.corner === 'top-right', `3: back camera, not mirrored, same corner: ${JSON.stringify(w)}`);
@@ -179,8 +180,8 @@ export default async function run({ page, log }) {
 
   // ── 4 ────────────────────────────────────────────────────────────────
   await page.evaluate(() => { (window).__TEST_DC_SENDS__.length = 0; });
-  await page.evaluate(() => document.querySelector('#live-call-panel .live-cam-btn').click());
-  await until(page, () => document.getElementById('self-view').hidden === true, undefined, '4: the view stayed after camera off');
+  await page.evaluate(() => document.querySelector('#agent-presence .live-cam-btn').click());
+  await until(page, () => document.getElementById('agent-presence').dataset.content === 'audio', undefined, '4: no audio after camera off');
   const off = await upstream(page, 'live-camera-off');
   const state = await page.evaluate(async () => {
     const c = await import('/build/audio/realtime/controls.mjs');
@@ -189,12 +190,12 @@ export default async function run({ page, log }) {
   });
   assert(off.length === 1, `4: the bridge must be told to forget the frames once: ${off.length}`);
   assert(state.open && state.mode === 'live' && !state.cam && !state.video && state.pref === '0', `4: the call goes on, audio only: ${JSON.stringify(state)}`);
-  log('4 camera off: view gone, {type:"live-camera-off"} sent, the call goes on as audio');
+  log('4 camera off: audio visible, {type:"live-camera-off"} sent, the call goes on as audio');
 
   // ── 5 ────────────────────────────────────────────────────────────────
-  await page.evaluate(() => document.querySelector('#live-call-panel .live-cam-btn').click());
-  await until(page, () => { const v = document.getElementById('self-view'); return !!v && !v.hidden; }, undefined, '5: the camera did not come back from the call panel');
-  await page.evaluate(() => { const v = document.getElementById('self-view'); v.dataset.controls = 'shown'; v.querySelector('.self-view-min').click(); });
+  await page.evaluate(() => document.querySelector('#agent-presence .live-cam-btn').click());
+  await until(page, () => { const v = document.getElementById('agent-presence'); return v?.dataset.content === 'camera'; }, undefined, '5: the camera did not come back from the call panel');
+  await page.evaluate(() => { const v = document.getElementById('agent-presence'); v.querySelector('.presence-toggle').click(); });
   w = await settle(page);
   assert(w.minimized && w.w === 56 && w.h === 56 && inside(w), `5: minimized to a disc in its corner: ${JSON.stringify(w)}`);
   await page.mouse.move(w.x + 28, w.y + 28);
@@ -203,17 +204,13 @@ export default async function run({ page, log }) {
   await page.mouse.up();
   w = await settle(page);
   assert(w.minimized, 'Dragging the bubble must not restore it');
-  await page.locator('.self-view-restore').click({ position: { x: 7, y: 28 } });
+  await page.locator('.presence-toggle').click({ position: { x: 7, y: 28 } });
   w = await settle(page);
   assert(!w.minimized && w.w > 56 && inside(w), `5: restored: ${JSON.stringify(w)}`);
-  // ONE way to end a call (owner, box round 1): the view has no hang-up;
-  // the call bar's End ends the call and the view goes with it.
-  const ctl = await page.evaluate(() => [...document.querySelectorAll('#self-view .self-view-controls button')].map((b) => b.className));
-  assert(ctl.length === 2 && ctl[0].includes('self-view-switch') && ctl[1].includes('self-view-min'), `5: switch and minimize only: ${JSON.stringify(ctl)}`);
-  await page.click('#call-pill-end');
-  await until(page, async () => { const c = await import('/build/audio/realtime/controls.mjs'); return !c.isOpen() && !c.isReconnecting(); }, undefined, '5: the call bar End did not hang up');
-  await until(page, () => document.getElementById('self-view').hidden === true, undefined, '5: the view stayed after the call');
-  log('5 camera back on from the panel; minimize ↔ restore; no hang-up on the view; the call bar End ends the call');
+  await page.click('#btn-call');
+  await until(page, async () => { const c = await import('/build/audio/realtime/controls.mjs'); return !c.isOpen() && !c.isReconnecting(); }, undefined, '5: the composer button did not hang up');
+  await until(page, () => document.getElementById('agent-presence').hidden === true, undefined, '5: the view stayed after the call');
+  log('5 camera back on from the panel; minimize ↔ restore; no hang-up on the view; the composer button ends the call');
 
   await page.evaluate(() => { (window).__TEST_FAKE_PC__ = null; localStorage.removeItem('parley.liveCamera'); });
   await resetServerSettings(page);

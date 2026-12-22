@@ -127,7 +127,6 @@ import * as browserDictate from './audio/streaming/browserDictate.ts';
 import * as webrtcSuppress from './audio/realtime/suppress.ts';
 import * as callStyle from './audio/realtime/callStyle.ts';
 import { initCallSettings } from './settings/callSettings.ts';
-import { callStatus } from './audio/realtime/liveVoice.ts';
 import * as liveCamera from './audio/realtime/liveCamera.ts';
 import * as liveCallPanel from './audio/realtime/liveCallPanel.ts';
 import * as speechCaps from './speechCapabilities.ts';
@@ -774,9 +773,7 @@ async function boot() {
     onPrev: () => {},
     onNext: () => {},
   });
-  // Pocket lock lives on the live pills (spec A3, 2026-12-16): the call
-  // pill (#call-pill-lock) and the recording pill (#capture-pill-lock) —
-  // it only does anything while one of them is showing anyway.
+  // The presence window creates its lock button lazily.
   const onPocketLock = () => {
     // Pocket-lock only makes sense when audio is actually live —
     // otherwise the user is staring at a locked screen with nothing
@@ -799,7 +796,9 @@ async function boot() {
     try { primeAudio(player); } catch { /* defensive */ }
     fakeLock.show();
   };
-  document.querySelectorAll<HTMLButtonElement>('.pocket-lock-btn').forEach((b) => { b.onclick = onPocketLock; });
+  document.addEventListener('click', e => {
+    if ((e.target as Element).closest?.('.pocket-lock-btn')) onPocketLock();
+  });
 
   const defaultDrawerWidthPx = () => Math.max(320, Math.min(Math.round(window.innerWidth * 0.24), 420));
   // Drag ceiling = a user-tunable % of the window (settings → Display → Panel
@@ -2281,6 +2280,7 @@ async function boot() {
   // composer mic owns the call open/close lifecycle; controls.ts
   // exports toggleCall / openCall / closeIfOpen for the dispatcher
   // to invoke.
+  let liveCall = false;
   webrtcControls.init({
     getSessionId: () => {
       // #2/#3 diag: when this resolves null on a cold-boot-straight-to-call,
@@ -2299,7 +2299,9 @@ async function boot() {
     onStatus: (msg, kind) => status.setStatus(msg, kind ?? null),
     // Wake-lock follows call lifecycle — connected/closing/failed/idle
     // transitions all need re-evaluation. evaluateWakeLock is idempotent.
-    onCallStateChange: (state) => {
+    onCallStateChange: (state, mode) => {
+      liveCall = mode === 'live' && !['closing', 'idle', 'failed'].includes(state);
+      syncVoiceButtonVisuals();
       evaluateWakeLock();
       // A new call attempt supersedes a stale "Call dropped" banner.
       if (state === 'requesting-mic' || state === 'connecting' || state === 'connected') {
@@ -3288,13 +3290,13 @@ async function boot() {
       } else {
         sendOrQueueMessage(sendChatId, userMessageId, text, sendOpts);
       }
-      // Tear down any in-progress capture (dictation, memo, call) BEFORE
+      // Realtime calls never dictate into the field. Stop other captures before
       // we clear the textarea. Otherwise an in-flight STT final lands
       // into the cleared composer and pastes the user's just-sent
       // utterance back in. dictate.stop() marks the in-flight interim as
       // abandoned synchronously so the late-event filter catches anything
       // arriving during the provider-stop await.
-      releaseCaptureIfActive();
+      if (!liveCall) releaseCaptureIfActive();
       attachments.clear();
       playFeedback('send');
       composerInput.value = '';
@@ -3440,7 +3442,7 @@ async function boot() {
         try { backend.sendMessage(cmdText, opts); }
         catch (e: any) {
           slashFail(e);
-          releaseCaptureIfActive();
+          if (!liveCall) releaseCaptureIfActive();
           return;
         }
       }
@@ -4822,7 +4824,11 @@ async function boot() {
     /** Press-down: starts recording immediately (regardless of eventual
      *  tap-vs-hold classification). The release-time duration check
      *  decides whether to keep recording or stop. */
+    btnMic.addEventListener('click', () => {
+      if (liveCall) toggleCallMic();
+    });
     btnMic.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (liveCall) return;
       diagMicState('pointerdown ENTRY');
       // preventDefault + body.ptt-pressing as the very first acts of
       // the handler — kills iOS's native long-press selection-loupe
@@ -5056,13 +5062,9 @@ async function boot() {
       document.body.classList.remove('ptt-pressing');
     }, { capture: true, passive: true });
 
-    // The btnMic.onclick handler is intentionally absent: gestures are
-    // dispatched entirely by the pointerdown / pointerup state machine
-    // above. A click handler here would race with the synthetic click
-    // browsers fire after pointerup and re-stop a just-tap-toggled
-    // recording. Keyboard activation (Enter/Space on focused button)
-    // is handled below with explicit handlers.
+    // During a Realtime call native keyboard clicks toggle mute.
     btnMic.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (liveCall) return;
       if (e.key !== 'Enter' && e.key !== ' ') return;
       e.preventDefault();
       // Keyboard tap = same semantics as a quick tap: toggle.
@@ -5108,6 +5110,10 @@ async function boot() {
   const btnCall = document.getElementById('btn-call') as HTMLButtonElement | null;
   /** A CALL is on (turn-based listen, or a WebRTC call the call button
    *  opened) — not mic dictation, which also opens the WebRTC peer. */
+  function toggleCallMic(): void {
+    webrtcConnection.toggleLiveMute();
+    syncMicIcon();
+  }
   function callInProgress(): boolean {
     return listenActive || (webrtcControls.isOpen() && !dictateActive);
   }
@@ -5178,14 +5184,13 @@ async function boot() {
       // fighting for the mic. capture.ts's single-owner mutex would
       // catch this defensively but doing it here gives a cleaner
       // teardown sequence.
+      if (liveCall) {
+        void webrtcControls.closeIfOpen('composer-hang-up');
+        return;
+      }
       const callOpen = webrtcControls.isOpen() || listenActive;
       if (callOpen) {
-        // ONE way to end a call: the call bar's End (owner, box round 1).
-        // A tap here while the call is on opens the call options
-        // (camera, the style of the next call): the button shows the call
-        // is in progress and gives the controls that apply to it, and a
-        // stray tap on the composer can no longer hang up.
-        log('[call] tap during a call — call options');
+        // Turn-based calls retain End in the bar.
         openCallOptions();
         return;
       }
@@ -5202,14 +5207,7 @@ async function boot() {
     // Keyboard activation (Enter/Space).
     btnCall.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
-      e.preventDefault();
-      const callOpen = webrtcControls.isOpen() || listenActive;
-      if (callOpen) {
-        openCallOptions();   // as a tap: never ends the call (End is in the call bar)
-      } else {
-        if (voiceActive()) void stopVoice();
-        void startCallMode();
-      }
+      if (!e.repeat) callTap(e);
     });
   }
 
@@ -5221,20 +5219,23 @@ async function boot() {
    *  exclude that case. */
   function syncCallButtonVisual(): void {
     if (!btnCall) return;
-    const active = callInProgress();
+    const active = liveCall || callInProgress();
     btnCall.classList.toggle('active', active);
-    // In a call the button says so, and that a tap gives the call's options.
+    btnCall.classList.toggle('hang-up', liveCall);
     btnCall.classList.toggle('in-call', active);
+    const status = document.getElementById('live-call-status');
+    if (status) status.hidden = !liveCall;
+    const input = document.querySelector<HTMLTextAreaElement>('#composer-input');
+    if (input?.placeholder === 'Type / for commands' && liveCall) input.placeholder = 'Message';
+    else if (input?.placeholder === 'Message' && !liveCall) input.placeholder = 'Type / for commands';
     if (active) {
-      if (btnCall.getAttribute('aria-label') !== 'Call in progress: call options') setTooltip(btnCall, 'Call in progress: call options');
-    } else if (btnCall.getAttribute('aria-label') === 'Call in progress: call options') {
-      applyMicModeUi();   // back to the "start a call" label
+      setTooltip(btnCall, liveCall ? 'End the call' : 'Call in progress: call options');
+    } else if (btnCall.getAttribute('aria-label') === 'End the call' || btnCall.getAttribute('aria-label') === 'Call in progress: call options') {
+      applyMicModeUi();
     }
-    syncCallPill(active);
+    syncCallPill(active && !liveCall);
   }
-  /** The live-call pill above the composer (spec A3): pocket lock + End,
-   *  shown exactly while the call button reads active. Mirrors the call
-   *  button's recovery classes so the pill's dot pulses amber with it. */
+  // Only turn-based calls need a separate bar.
   const callPill = document.getElementById('call-pill');
   document.getElementById('call-pill-end')?.addEventListener('click', () => {
     log('[call] call pill End');
@@ -5242,14 +5243,13 @@ async function boot() {
   });
   function syncCallPill(active: boolean): void {
     if (!callPill) return;
+    if (liveCall && callPill.isConnected) callPill.remove();
+    if (!liveCall && !callPill.isConnected) document.querySelector('.composer')?.before(callPill);
     if (callPill.hidden === active) callPill.hidden = !active;
     document.body.classList.toggle('call-pill-shown', active);
     if (!active) return;
     const title = document.getElementById('call-pill-title');
-    const mode = webrtcControls.currentMode();
-    const text = listenActive ? 'Live call · turn-based'
-      : mode === 'live' ? callStatus()
-      : 'Live call · turn-based';
+    const text = 'Live call · turn-based';
     if (title && title.textContent !== text) title.textContent = text;
     for (const c of ['reconnecting', 'link-degraded']) callPill.classList.toggle(c, !!btnCall?.classList.contains(c));
   }
@@ -5261,10 +5261,21 @@ async function boot() {
     const btn = document.getElementById('btn-mic');
     if (!btn) return;
     // In a call the mic shows no stop glyph: it does not end the call.
-    const inCall = callInProgress();
+    const inCall = liveCall || callInProgress();
+    if (liveCall) {
+      const muted = webrtcConnection.isLiveMuted();
+      btn.classList.toggle('active', !muted);
+      btn.classList.toggle('listening', !muted && webrtcControls.isOpen());
+      btn.setAttribute('aria-pressed', String(muted));
+      setTooltip(btn, muted ? 'Unmute microphone' : 'Mute microphone');
+    } else if (btn.hasAttribute('aria-pressed')) {
+      btn.classList.remove('active', 'listening');
+      btn.removeAttribute('aria-pressed');
+      applyMicModeUi();
+    }
     btn.classList.toggle('voice-active', voiceActive() && !inCall);
     btn.classList.toggle('in-call', inCall);
-    if (inCall) btn.setAttribute('aria-disabled', 'true'); else btn.removeAttribute('aria-disabled');
+    if (inCall && !liveCall) btn.setAttribute('aria-disabled', 'true'); else btn.removeAttribute('aria-disabled');
   }
   // Sync on every settings flip + every voice-state transition we know
   // about. Enough coverage: webrtcControls open/close fires through
@@ -5371,13 +5382,12 @@ async function boot() {
       b.setAttribute('aria-checked', st === style ? 'true' : 'false');
       b.classList.toggle('on', st === style);
     });
-    const saves = callModeMenu?.querySelector<HTMLElement>('[data-call-save-group]');
+    const saves = callModeMenu?.querySelector<HTMLElement>('[data-call-save]');
     if (saves) {
       saves.hidden = !rows.camera;
+      saves.title = liveCallPanel.RECORDING_NOTICE;
       const { liveCallSave } = callStyle.liveCallOptions(s.liveCallSave);
-      saves.querySelectorAll<HTMLButtonElement>('[data-call-save]').forEach((button) => {
-        button.setAttribute('aria-checked', String(button.dataset.callSave === liveCallSave));
-      });
+      saves.setAttribute('aria-checked', String(liveCallSave === 'full'));
     }
     const cam = callModeMenu?.querySelector<HTMLButtonElement>('[data-call-camera]');
     if (cam) {
@@ -5461,7 +5471,7 @@ async function boot() {
     // memo  ·  ⌘⇧D"). Override here so user-rebound hotkeys surface
     // correctly. Same hover-only gating as btn-call.
     const btnMicEl = document.getElementById('btn-mic');
-    if (btnMicEl) {
+    if (btnMicEl && !liveCall) {
       const micHk = formatHotkey(s.hotkeyToggleMic || '');
       setTooltip(btnMicEl, micHk
         ? `Tap = dictate, hold = memo  ·  ${micHk}`
@@ -5751,14 +5761,13 @@ async function boot() {
     e.stopPropagation();
     flipCallCamera();
   });
-  callModeMenu?.querySelectorAll<HTMLButtonElement>('[data-call-save]').forEach((button) => {
-    button.addEventListener('click', (e) => {
-      e.stopPropagation();
-      settings.set('liveCallSave', button.dataset.callSave);
-      applyMicModeUi();
-    });
+  const recordAudio = callModeMenu?.querySelector<HTMLButtonElement>('[data-call-save]');
+  recordAudio?.addEventListener('click', e => {
+    e.stopPropagation();
+    settings.set('liveCallSave', recordAudio.getAttribute('aria-checked') === 'true' ? 'text' : 'full');
+    applyMicModeUi();
   });
-  // The camera turned on/off from inside a call (panel, self-view).
+  // Follow camera changes made from the presence window.
   window.addEventListener('parley:call-camera-changed', () => applyMicModeUi());
   // The options menu also opens from a right-click on the call button
   // (spec C3). A long-press can't: the call starts on pointerdown.
@@ -5963,6 +5972,10 @@ async function boot() {
       // Hotkey toggles the CALL — start a call if none active, end any
       // active call (mirrors btn-call's tap behavior). Pre-empts mic
       // mode if running so the call gets a clean mic.
+      if (liveCall) {
+        void webrtcControls.closeIfOpen('composer-hang-up');
+        return;
+      }
       const callOpen = webrtcControls.isOpen() || listenActive;
       log('[hotkey] toggleCall — callOpen=', callOpen);
       if (callOpen) {
@@ -6048,6 +6061,7 @@ async function boot() {
     }
     if (matches(s.hotkeyToggleMic)) {
       claim();
+      if (liveCall) return toggleCallMic();
       // Toggle MIC specifically — startMicMode (memo/dictate). Not
       // btn.click() (the gesture machine listens to pointer events,
       // not clicks). The gesture machine's pointerdown handler has a

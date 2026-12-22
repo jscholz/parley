@@ -182,10 +182,14 @@ export function init(o: ControlsOpts) {
 
   conn.setStateListener((state, mode) => {
     log('[webrtc-controls] state=', state, 'mode=', mode);
-    // The live-call panel lives exactly as long as a live call: up once
-    // connected, kept through a reconnect, gone (camera off) at any end.
-    if (state === 'connected' && mode === 'live') { liveVoice.begin(); liveCallPanel.show(); }
-    else if (state === 'idle' || state === 'closing' || state === 'failed' || mode !== 'live') { liveVoice.end(); liveCallPanel.hide(); }
+    if (state === 'idle' || state === 'closing' || state === 'failed') {
+      liveVoice.end();
+      liveCallPanel.hide();
+    } else if (mode === 'live') {
+      liveCallPanel.show(state === 'connected');
+      liveVoice.connection(state);
+      if (state === 'connected') liveVoice.begin();
+    }
     // Suppression arming source: while a talk call is CONNECTED, only
     // the peer's ordered data channel may arm/extend suppression — the
     // SSE stream channel can deliver a reply's deltas AFTER the

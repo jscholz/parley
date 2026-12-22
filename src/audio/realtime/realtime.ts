@@ -215,6 +215,7 @@ interface LiveDelegationEvent {
 }
 export type DataChannelEvent =
   | { type: 'live-interrupted' }
+  | { type: 'live-playout' }
   | TranscriptEvent
   | LiveStateEvent
   | LiveTranscriptEvent
@@ -348,7 +349,7 @@ function setState(s: CallState) {
       ? 'reconnecting'
       : s;
   if (active) active.state = s;
-  notify(emit, active ? active.mode : null);
+  notify(emit, active?.mode ?? lastOpenArgs?.mode ?? null);
 }
 
 // ── Reconnect helpers ───────────────────────────────────────────────────
@@ -444,6 +445,13 @@ export function isOpen(): boolean {
   return active !== null && active.state === 'connected';
 }
 
+let liveMuted = false;
+export function isLiveMuted(): boolean { return liveMuted; }
+export function toggleLiveMute(): void {
+  liveMuted = !liveMuted;
+  active?.micStream?.getAudioTracks().forEach(track => { track.enabled = !liveMuted; });
+}
+
 export function currentMode(): CallMode | null {
   return active ? active.mode : null;
 }
@@ -466,10 +474,6 @@ export function getMicStream(): MediaStream | null {
 
 export function callChat(): string {
   return lastOpenArgs?.opts.chatId || lastOpenArgs?.opts.sessionId || '';
-}
-
-export function storedItem(id: string): string {
-  return lastOpenArgs?.opts.liveCallSave === 'off' && active?.peerId ? active.peerId + ':' + id : id;
 }
 
 export function remoteStream(): MediaStream | null {
@@ -882,6 +886,7 @@ export async function open(
 
   // Remember the call args so a reconnect can re-open the same chat with
   // the same mode (reused by attemptReopen).
+  if (!reconnecting) liveMuted = false;
   if (mode === 'live') callSave = liveCallOptions(opts?.liveCallSave ?? settings.get().liveCallSave).liveCallSave;
   lastOpenArgs = { mode, opts: { liveCallSave: callSave, sessionId: opts?.sessionId ?? null, chatId: opts?.chatId ?? null } };
 
@@ -1165,6 +1170,7 @@ export async function open(
       return;
     }
     active.micStream = micStream;
+    if (mode === 'live' && liveMuted) micStream.getAudioTracks().forEach(track => { track.enabled = false; });
     try {
       markOpen('mic');
       await audioTransceiver.sender.replaceTrack(micStream.getAudioTracks()[0] ?? null);
@@ -1476,8 +1482,13 @@ export async function close(
   // reconnect teardown passes 'net-failed' + silent, so it won't trip
   // this — only an actual hangup or a give-up, which clears reconnect
   // state itself before calling close.)
+  const cancelled = reason === 'user-hangup' && reconnecting;
   if (reason === 'user-hangup') endReconnect();
-  if (!active) return;
+  if (!active) {
+    // Between recovery attempts the old peer is gone, but its UI is still up.
+    if (cancelled || opts?.source === 'reconnect-giveup') notify('idle', null);
+    return;
+  }
   // Suppress the terminal `idle` notify when we're tearing the dead PC
   // down mid-reconnect — the UI must stay on `reconnecting`, not flash
   // idle between attempts.

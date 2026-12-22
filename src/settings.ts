@@ -548,6 +548,13 @@ function applyPerDevice(): void {
   }
 }
 
+// Older clients still write 'off'. Web calls always keep their transcript.
+function readSetting(key: string, value: any): any {
+  return key === 'liveCallSave' && value === 'off' ? 'text' : value;
+}
+
+let migrateCallSave = false;
+
 /** Apply the last-good synced snapshot (written by revalidate() after each
  *  successful /prefs read) so boot hydrates synced values synchronously
  *  from localStorage instead of blocking on the network. */
@@ -558,7 +565,7 @@ function applyCachedSynced(): void {
     const cached = JSON.parse(raw) as Record<string, any>;
     for (const k of syncedKeys()) {
       if (Object.prototype.hasOwnProperty.call(cached, k)) {
-        (current as any)[k] = cached[k];
+        (current as any)[k] = readSetting(k, cached[k]);
       }
     }
   } catch {}
@@ -621,10 +628,11 @@ async function revalidate(): Promise<void> {
         dbOk = true;
         const j = await r.json() as { settings?: Record<string, any> };
         const s = j?.settings || {};
+        migrateCallSave = s.liveCallSave === 'off';
         for (const k of syncedKeys()) {
           if (Object.prototype.hasOwnProperty.call(s, k)) {
             dbSettings[k] = s[k];
-            (current as any)[k] = s[k];
+            (current as any)[k] = readSetting(k, s[k]);
           }
         }
       }
@@ -651,11 +659,11 @@ async function revalidate(): Promise<void> {
             if (!Object.prototype.hasOwnProperty.call(cfg, k)) continue;
             // A failed prefs read cannot authorize replacing a cached name (even an empty one).
             if (!dbOk && (k === 'agentName' || k === 'meetingAgentSpeak') && supports('user-settings') !== false) continue;
-            (current as any)[k] = cfg[k];
+            (current as any)[k] = readSetting(k, cfg[k]);
             // Backfill the DB once — but only when we KNOW the DB genuinely
             // lacked the key (successful /prefs read). On a failed DB read
             // we apply the YAML value to the UI but leave the DB untouched.
-            if (dbOk) putServerSetting(k, cfg[k]);
+            if (dbOk) putServerSetting(k, readSetting(k, cfg[k]));
           }
           // Legacy-key migrations read the YAML snapshot directly (those
           // keys never move into the DB). Idempotent — no-ops once migrated.
@@ -732,6 +740,7 @@ const sessionOverrides: Record<string, any> = {};
 /** Override a setting for this page load only: no PUT, no localStorage,
  *  no cache. For test hooks and diagnostics; a reload drops it. */
 export function overrideForSession(key: string, value: any): void {
+  value = readSetting(key, value);
   sessionOverrides[key] = value;
   (current as any)[key] = value;
 }
@@ -776,10 +785,15 @@ function putServerSetting(key: string, value: any): void {
 export function set(key: string, value: any) {
   // A real user change ends any page-lifetime override of the same key.
   delete sessionOverrides[key];
+  value = readSetting(key, value);
   (current as any)[key] = value;
   if (PER_DEVICE_KEYS.has(key)) {
     save();
     return;
+  }
+  if (migrateCallSave) {
+    migrateCallSave = false;
+    if (key !== 'liveCallSave') putServerSetting('liveCallSave', 'text');
   }
   putServerSetting(key, value);
   if (key === 'agentName' || key === 'meetingAgentSpeak' || key === 'agentAliases' || key === 'agentAbout') window.dispatchEvent(new Event('parley:agent-profile'));

@@ -11,7 +11,7 @@ import * as caps from '../speechCapabilities.ts';
 import { availableStyles } from '../audio/realtime/callStyle.ts';
 import { joinMeeting } from '../audio/realtime/meetingAgent.ts';
 import * as camera from '../audio/realtime/liveCamera.ts';
-import * as selfView from '../audio/realtime/selfView.ts';
+import * as agentPresence from '../audio/realtime/agentPresence.ts';
 
 export const MEETING_STATUS = 'parley:meeting-status';
 const preference = 'parley.meetingMode';
@@ -115,6 +115,7 @@ export function initMeetingLive(start: () => void): void {
     const text = connectionLost && message === 'Live transcript' ? 'Chat reconnecting…' : message;
     window.dispatchEvent(new CustomEvent(MEETING_STATUS, { detail: { captureId, text } }));
   }
+  let restorePreview: (() => void) | undefined;
   function switchPeer(withAgent: boolean, reason?: string): void {
     peer?.abort();
     joined = withAgent;
@@ -126,13 +127,15 @@ export function initMeetingLive(start: () => void): void {
     status(reason ? `${agentRoleLabel()} unavailable (${reason})`
       : joined ? agentRoleLabel() + ' connecting…' : 'Live transcript');
     if (joined && chat && captureId) {
+      agentPresence.open('meeting', () => setCamera(!useCamera));
+      restorePreview?.();
       joinMeeting(signal, captureId, {
         chat, startedAt, name: agentRoleLabel(), button: voice, refresh,
         onChannel: current => { channel = current; },
         status,
         unavailable: reason => switchPeer(false, reason),
       });
-    }
+    } else agentPresence.hide('meeting');
   }
   invite.onclick = () => switchPeer(!joined);
   window.addEventListener(caps.CHANGED_EVENT, refresh);
@@ -145,7 +148,7 @@ export function initMeetingLive(start: () => void): void {
     refresh();
     if (!on) return;
     videoSession = new AbortController();
-    startVideo(getCaptureState(), videoSession.signal, () => channel, () => {
+    startVideo(getCaptureState(), videoSession.signal, () => channel, restore => { restorePreview = restore; }, () => {
       useCamera = false;
       refresh();
     });
@@ -170,6 +173,7 @@ export function initMeetingLive(start: () => void): void {
       videoSession?.abort();
       peer?.abort();
       session?.abort();
+      agentPresence.hide('meeting');
       voice.hidden = true;
       session = undefined;
       if (!state.active) {
@@ -200,7 +204,7 @@ export function initMeetingLive(start: () => void): void {
 }
 
 function startVideo(state: CaptureUiState, signal: AbortSignal,
-  meetingChannel: () => RTCDataChannel | undefined, disable: () => void): void {
+  meetingChannel: () => RTCDataChannel | undefined, remember: (restore?: () => void) => void, disable: () => void): void {
   const url = apiUrl('/api/parley/captures/' + encodeURIComponent(state.captureId!) + '/frames');
   const actions = {
     switchCamera: (id?: string) => { void camera.switchCamera(id).catch(cameraOff); },
@@ -210,7 +214,7 @@ function startVideo(state: CaptureUiState, signal: AbortSignal,
   }
   let lastSaved = 0;
   let waiting = 'Saving frames…';
-  const timer = setInterval(() => selfView.setSending(camera.isSending(lastSaved, Date.now()), waiting), 1000);
+  const timer = setInterval(() => agentPresence.setSending(camera.isSending(lastSaved, Date.now()), waiting), 1000);
   signal.addEventListener('abort', () => {
     clearInterval(timer);
     camera.stop();
@@ -225,13 +229,21 @@ function startVideo(state: CaptureUiState, signal: AbortSignal,
       }
     },
     onPreview: stream => {
-      if (!stream) return selfView.hide();
+      if (!stream) {
+        remember();
+        return agentPresence.preview(null);
+      }
       const mirrored = camera.mirroredFor(camera.currentFacing());
-      selfView.show(stream, actions, { mirrored, canSwitch: false, meeting: true });
-      selfView.setSending(false);
+      let canSwitch = false;
+      const restore = () => agentPresence.preview(stream, actions, { mirrored, canSwitch });
+      remember(restore);
+      restore();
+      agentPresence.setSending(false);
       void camera.videoInputs().then(ids => {
-        if (stream.active && !signal.aborted && ids.length > 1)
-          selfView.show(stream, actions, { mirrored, canSwitch: true, meeting: true });
+        if (stream.active && !signal.aborted && ids.length > 1) {
+          canSwitch = true;
+          restore();
+        }
       });
     },
     uploadFrame: frameBuffer(async (body, takenAt) => {
@@ -249,7 +261,7 @@ function startVideo(state: CaptureUiState, signal: AbortSignal,
         if (!res.ok) throw new Error('Frame upload failed');
         lastSaved = Date.now();
         waiting = 'Waiting for frames…';
-        selfView.setSending(true);
+        agentPresence.setSending(true);
       } catch (error) {
         // Includes 404 while the uploader is still registering the capture.
         waiting = 'Retrying frames…';

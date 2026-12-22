@@ -93,7 +93,7 @@ export default async function run({ page, mock }) {
   assert.equal(await page.evaluate(() => localStorage.getItem('parley.meetingJoin')), '1');
   const connected = page.waitForResponse(r => r.url().endsWith('/api/rtc/offer') && r.ok());
   await page.click('#empty-chat-record');
-  await page.waitForSelector('#self-view:visible');
+  await page.waitForSelector('#agent-presence[data-content=camera]:visible');
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   await connected;
   const aec = await page.evaluate(async () => {
@@ -152,16 +152,16 @@ export default async function run({ page, mock }) {
   await page.click('#capture-pill-timer');
   await page.waitForSelector('.capture-sheet-row:text-matches("^Mute ")');
   await page.click('.capture-sheet-row:text-is("Turn camera on")');
-  await page.waitForSelector('#self-view:visible');
+  await page.waitForSelector('#agent-presence[data-content=camera]:visible');
   await page.locator('#capture-pill').evaluate(pill => { pill.style.width = ''; });
-  const view = await page.locator('#self-view').boundingBox();
+  const view = await page.locator('#agent-presence').boundingBox();
   await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
   await page.mouse.down();
   await page.mouse.move(10, desktop.height - 10, { steps: 6 });
   await page.mouse.up();
   await page.waitForFunction(() => {
-    const tile = document.querySelector('#self-view').getBoundingClientRect();
-    return Math.round(tile.left) === 12 && tile.bottom < document.querySelector('#capture-pill').getBoundingClientRect().top;
+    const tile = document.querySelector('#agent-presence').getBoundingClientRect();
+    return Math.round(tile.left) === Math.round(document.querySelector('#transcript').getBoundingClientRect().left) + 12 && tile.bottom < document.querySelector('#capture-pill').getBoundingClientRect().top;
   });
   const captureId = offer.capture_id;
   assert.ok(captureId);
@@ -245,7 +245,7 @@ export default async function run({ page, mock }) {
   assert.deepEqual(await page.evaluate(() => window.meetingStatus), { captureId, text: 'Agent unavailable (Meeting speak control unavailable)' });
   push('doc_show', { ...doc, title: 'Rolling (live)', content: '**[+0:00]** Recorder update', displayed_at: Date.now() });
   await page.waitForResponse(r => r.url().includes('/frames?t_ms=') && r.ok(), { timeout: 8000 });
-  await page.waitForSelector('#self-view[data-sending=on] .self-view-seen-text:text("Meeting")');
+  await page.waitForSelector('#agent-presence', { state: 'hidden' });
   const id = await page.evaluate(async () => {
     const recorder = await import('/build/capture/recorder.mjs');
     const mic = await import('/build/audio/shared/capture.mjs');
@@ -262,13 +262,13 @@ export default async function run({ page, mock }) {
   }
   // The meeting's one camera control: off hides the self-view, the recording goes on.
   await page.waitForSelector('#capture-pill #meeting-camera:visible');
-  assert.equal(await page.locator('#self-view .self-view-off').count(), 0);
+  assert.equal(await page.locator('#agent-presence .self-view-off').count(), 0);
   await page.click('#capture-pill #meeting-camera');
-  await page.waitForSelector('#self-view', { state: 'hidden' });
+  await page.waitForSelector('#agent-presence', { state: 'hidden' });
   assert.equal(await page.evaluate(async () => (await import('/build/capture/recorder.mjs')).getEngineHealth().recorder_state), 'recording');
   await page.click('#capture-pill-stop');
   push('doc_show', { ...doc, title: 'Finished', content: '**Speaker 1:** Finished transcript', displayed_at: Date.now() });
   await page.waitForSelector('.doc-drawer-content:has-text("Finished transcript")', { state: 'attached', timeout: 5000 });
-  await page.waitForSelector('#self-view', { state: 'hidden' });
+  await page.waitForSelector('#agent-presence', { state: 'hidden' });
   await page.waitForSelector('#meeting-controls', { state: 'hidden' });
 }

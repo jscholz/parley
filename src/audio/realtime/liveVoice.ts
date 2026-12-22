@@ -1,5 +1,7 @@
+import * as presence from './agentPresence.ts';
+import { notifyMicPeak } from '../shared/micMeter.ts';
 import { getSharedAudioCtx } from '../shared/platform.ts';
-import { agentRoleLabel } from '../../config.ts';
+import { getAgentLabel } from '../../config.ts';
 import { endSpeech, receiveSpeech, tickSpeech } from '../../transcript/store.ts';
 import * as conn from './realtime.ts';
 
@@ -35,33 +37,45 @@ export function levelProbe() {
 const mic = levelProbe();
 const remote = levelProbe();
 let timer: ReturnType<typeof setInterval> | undefined;
-let reconnecting = false;
+let bridge: 'connecting' | 'reconnecting' | 'failed' | null = null;
+let playoutUntil = 0;
 let asking = false;
 let speaking = false;
 let audible = false;
 let chat = '';
 let session = 0;
 
-export function callStatus(): string {
-  if (reconnecting) return 'Reconnecting to the agent…';
-  return asking ? 'Asking the ' + agentRoleLabel().toLowerCase() : speaking ? agentRoleLabel() + ' speaking' : 'Listening';
+let transport = 'connecting';
+export function connection(state: string): void {
+  transport = state;
+  if (state === 'reconnecting') { asking = false; bridge = null; }
+  paint(0);
+}
+
+function paint(level: number): void {
+  const state = transport === 'reconnecting' ? 'reconnecting'
+    : transport !== 'connected' ? 'connecting'
+    : bridge ?? (asking ? 'working' : speaking || audible || Date.now() < playoutUntil ? 'speaking'
+      : conn.isLiveMuted() ? 'muted' : 'listening');
+  presence.update('call', state, level);
+  const status = state === 'speaking' || state === 'working' ? getAgentLabel() + ' ' + state
+    : state === 'muted' ? 'Mic muted' : state[0].toUpperCase() + state.slice(1);
+  const title = document.getElementById('live-call-status');
+  if (title && title.textContent !== status) title.textContent = status;
 }
 
 function refresh(): void {
-  const meter = document.querySelector<HTMLMeterElement>('#live-mic-level');
-  if (meter) meter.value = Math.min(1, mic(conn.getMicStream()) * 8);
-  audible = remote(conn.remoteStream()) > 0.006;
+  notifyMicPeak(conn.isLiveMuted() ? 0 : Math.min(1, mic(conn.getMicStream()) * 8));
+  const level = remote(conn.remoteStream());
+  audible = level > 0.006;
   speaking = tickSpeech(chat, Date.now(), audible);
-  const title = document.getElementById('call-pill-title');
-  if (title && title.textContent !== callStatus()) title.textContent = callStatus();
+  paint(level);
 }
 
 export function begin(): void {
   if (timer != null) return;
   session++;
   chat = conn.callChat();
-  const meter = document.querySelector('#live-mic-level');
-  meter?.removeAttribute('hidden');
   timer = setInterval(refresh, 80);
 }
 
@@ -71,9 +85,10 @@ export function end(): void {
   timer = undefined;
   mic(null);
   remote(null);
-  document.querySelector('#live-mic-level')?.setAttribute('hidden', '');
+  notifyMicPeak(0);
   endSpeech(chat);
-  reconnecting = false;
+  bridge = null;
+  playoutUntil = 0;
   asking = speaking = audible = false;
   chat = '';
 }
@@ -82,15 +97,21 @@ export function onEvent(ev: conn.DataChannelEvent): void {
   if (conn.currentMode() !== 'live') return;
   // The ordered channel can open before the connected state callback.
   if (timer == null && ev.type.startsWith('live-')) begin();
-  if (ev.type === 'live-state' && (ev.state === 'ready' || ev.state === 'reconnecting')) {
-    reconnecting = ev.state === 'reconnecting';
+  // Playout markers cover the gap before audible samples or transcript text.
+  if (ev.type === 'live-playout') playoutUntil = Date.now() + 300;
+  if (ev.type === 'listening' || ev.type === 'live-interrupted') playoutUntil = 0;
+  if (ev.type === 'listening') bridge = null;
+  if (ev.type === 'live-state') {
+    bridge = ev.state === 'ready' ? null
+      : ev.state === 'connecting' || ev.state === 'reconnecting' ? ev.state : 'failed';
+    paint(0);
   }
   if (ev.type === 'live-transcript' && ev.item_id && typeof ev.text === 'string'
       && (ev.role === 'assistant' || ev.role === 'user')) {
     const id = ev.item_id;
     const call = conn.callChat();
     if (call) receiveSpeech(call, 'live_dc_' + session + '_' + ev.role + '_' + id,
-      conn.storedItem(id), ev, Date.now(), audible);
+      id, ev, Date.now(), audible);
   } else if (ev.type === 'live-delegation') asking = ev.state === 'started';
   else if (ev.type === 'live-interrupted' || (ev.type === 'live-state' && ev.state === 'reconnecting')) {
     if (ev.type === 'live-state') asking = false;

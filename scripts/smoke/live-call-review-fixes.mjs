@@ -32,11 +32,11 @@ const callOpen = async () => {
   return c.isOpen() || c.isReconnecting();
 };
 const panel = () => {
-  const p = document.getElementById('live-call-panel');
+  const p = document.getElementById('agent-presence');
   if (!p || p.hidden) return null;
   const idle = p.querySelector('.live-idle');
   return {
-    rec: p.querySelector('.live-rec-text')?.textContent, recording: p.dataset.recording,
+    rec: p.querySelector('.live-rec-dot')?.getAttribute('aria-label'), recording: p.dataset.recording,
     idle: idle && !idle.hidden ? idle.querySelector('.live-idle-text')?.textContent : null,
   };
 };
@@ -77,7 +77,7 @@ export default async function run({ page, log }) {
   await page.waitForTimeout(450);          // held envelopes go out when the mic attaches
   await page.evaluate(() => (window).__TEST_FAKE_PC__._setConnectionState('connected'));
   await until(page, panel, undefined, '2: the live call panel did not show');
-  await until(page, () => document.getElementById('live-call-panel')?.dataset.recording === 'on', undefined,
+  await until(page, () => document.getElementById('agent-presence')?.dataset.recording === 'on', undefined,
     `2: the early recording mark was overwritten`);
   assert((await page.evaluate(panel)).rec === 'Recording', '2: the panel must say Recording');
   log('2 a live-recording that arrives before "connected" is kept: the panel says Recording');
@@ -94,34 +94,33 @@ export default async function run({ page, log }) {
   assert(await page.evaluate(callOpen), '1: Esc on the call options hung up the call');
   assert(await page.evaluate(panel), '1: the call panel went away');
   log('1 right-click (in a call): options open, the call stays up; Esc closes only the options');
-  // One way to end a call (box round 1): a bare Esc does not hang up, a
-  // tap on the call button opens the options, the mic does nothing.
+  // The caret and mic leave a Realtime call up.
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   assert(await page.evaluate(callOpen), '1b: a bare Esc hung up the call');
-  await page.evaluate(() => document.getElementById('btn-call').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, button: 0 })));
-  await until(page, () => !document.getElementById('call-mode-menu').hasAttribute('hidden'), undefined, '1b: a tap on the call button in a call did not open the options');
+  await page.click('#btn-call-mode');
+  await until(page, () => !document.getElementById('call-mode-menu').hasAttribute('hidden'), undefined, '1b: the caret did not open the options');
   assert(await page.evaluate(() => document.getElementById('btn-call').classList.contains('in-call')), '1b: the call button does not say a call is on');
   await page.keyboard.press('Escape');
-  await page.evaluate(() => document.getElementById('btn-mic').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, button: 0 })));
-  await page.waitForTimeout(400);
+  await page.click('#btn-mic');
+  await until(page, () => document.querySelector('#agent-presence')?.dataset.state === 'muted', undefined, 'mic did not mute');
   assert(await page.evaluate(callOpen) && offers.length === 1, '1b: the call button or the mic hung up the call');
-  log('1b in a call: Esc, the call button and the mic leave the call up (End is in the call bar)');
+  log('1b in a call: Esc, the caret and the mic leave the call up');
 
   // ── 3 ────────────────────────────────────────────────────────────────
   await dcRecv(page, { type: 'live-idle-warning', seconds_left: 60 });
-  await until(page, () => /^Call ends in (60|59) s$/.test(document.querySelector('#live-call-panel .live-idle-text')?.textContent || ''),
+  await until(page, () => /^Call ends in (60|59) s$/.test(document.querySelector('#agent-presence .live-idle-text')?.textContent || ''),
     undefined, '3: the idle warning did not show');
-  const keep = await page.$('#live-call-panel .live-idle-keep');
+  const keep = await page.$('#agent-presence .live-idle-keep');
   assert(keep && (await keep.textContent()) === 'Keep going', '3: no Keep going button');
   await keep.click();
   await until(page, () => (window).__TEST_DC_SENDS__.some((s) => s.includes('"live-keepalive"')), undefined, '3: Keep going sent nothing to the bridge');
-  await until(page, () => { const p = document.querySelector('#live-call-panel .live-idle'); return !!p && p.hidden; }, undefined, '3: the warning stayed after Keep going');
+  await until(page, () => { const p = document.querySelector('#agent-presence .live-idle'); return !!p && p.hidden; }, undefined, '3: the warning stayed after Keep going');
   assert((await upstream(page, 'live-keepalive')).length === 1, '3: exactly one keepalive');
   await dcRecv(page, { type: 'live-idle-warning', seconds_left: 30 });
-  await until(page, () => !document.querySelector('#live-call-panel .live-idle').hidden, undefined, '3: a second warning did not show');
+  await until(page, () => !document.querySelector('#agent-presence .live-idle').hidden, undefined, '3: a second warning did not show');
   await dcRecv(page, { type: 'live-idle-cleared' });
-  await until(page, () => document.querySelector('#live-call-panel .live-idle').hidden, undefined, '3: live-idle-cleared did not clear it');
+  await until(page, () => document.querySelector('#agent-presence .live-idle').hidden, undefined, '3: live-idle-cleared did not clear it');
   log('3 idle warning: "Call ends in 60 s" + Keep going → live-keepalive; cleared by the bridge too');
 
   // ── 4 ────────────────────────────────────────────────────────────────
@@ -132,7 +131,7 @@ export default async function run({ page, log }) {
     return c.isOpen() || c.isReconnecting();
   })()), undefined, '4: the server-ended call stayed up');
   await until(page, () => /nobody spoke/i.test(document.getElementById('status-text')?.textContent || ''), undefined, '4: the status does not say why the call ended');
-  await until(page, () => { const p = document.getElementById('live-call-panel'); return !p || p.hidden; }, undefined, '4: the call panel stayed');
+  await until(page, () => { const p = document.getElementById('agent-presence'); return !p || p.hidden; }, undefined, '4: the call panel stayed');
   assert(offers.length === 1, `4: an ended call must not redial: ${offers.length}`);
   log('4 the server ended the call (idle): hung up, no redial, "Call ended: nobody spoke for a while."');
 

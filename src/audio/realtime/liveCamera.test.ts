@@ -79,7 +79,7 @@ describe('frameIndexAt (doc reader scrubber)', () => {
 });
 
 import { facingOf, mirroredFor, nextCameraId, isSending, SENDING_WINDOW_MS, CAMERA_OFF_MESSAGE } from './liveCamera.ts';
-import { SNAPSHOT_NOTE } from './liveCallPanel.ts';
+import { SNAPSHOT_NOTE } from './agentPresence.ts';
 
 describe('camera switch, mirroring and the sending cue', () => {
   it('mirrors a camera facing the user, not one facing away', () => {

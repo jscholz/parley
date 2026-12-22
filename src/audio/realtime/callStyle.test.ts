@@ -167,6 +167,7 @@ test('a live call ended by the server says why, plainly', () => {
 });
 
 test('live offer carries the save choice with the legacy full default', () => {
-  for (const liveCallSave of ['text', 'off', 'full']) assert.deepEqual(liveCallOptions(liveCallSave), { liveCallSave });
+  for (const liveCallSave of ['text', 'full']) assert.deepEqual(liveCallOptions(liveCallSave), { liveCallSave });
+  assert.deepEqual(liveCallOptions('off'), { liveCallSave: 'text' });
   assert.deepEqual(liveCallOptions(undefined), { liveCallSave: 'full' });
 });
