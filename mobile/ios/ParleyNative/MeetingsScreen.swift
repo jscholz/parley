@@ -283,6 +283,9 @@ struct RecordingPill: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, Theme.Space.md)
+            // Full width in every phase: with only the status button in the row ("Sending audio…") the bar
+            // shrank to the text and showed as a grey box under the notch.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.Colors.surfaceRaised)
         }
     }
