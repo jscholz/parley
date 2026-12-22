@@ -269,7 +269,7 @@ async def main(name):
         os.environ[key] = env[key]
     if env.get("PARLEY_LIVE_DECIDER_URL"):
         os.environ.setdefault("PARLEY_LIVE_DECIDER_URL", env["PARLEY_LIVE_DECIDER_URL"])
-    os.environ.setdefault("PARLEY_LIVE_DECIDER_MODEL", "gpt-5.6-luna")
+    os.environ.setdefault("PARLEY_LIVE_DECIDER_MODEL", "gpt-6-sol")
     transport = meeting_socket(SAGE)
     result = await runner.run(case, transport, tts=PiperCommand(cache=root/"tts"))
     folder = root / Path(name).stem
