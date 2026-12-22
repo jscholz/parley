@@ -941,7 +941,7 @@ class LiveSession:
         if kind == proto.S_SAGE_REPLY_DONE and event.get("text"):
             self.dump.record("text", event["text"], event.get("reply_id"))
         if self.config.meeting and kind == proto.S_SAGE_REPLY_DONE:
-            logger.info("[live] reply ended: %s source=%s", event.get("reason"), event.get("source"))
+            logger.info("[live] reply ended: %s cause=%s source=%s", event.get("reason"), event.get("cause"), event.get("source"))
         if self.sage2 and not self._ready and kind == proto.S_ERROR:
             raise ValueError("Sage negotiation failed")
         if self.sage2 and kind == proto.S_SESSION_UPDATED:
