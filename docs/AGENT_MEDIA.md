@@ -7,6 +7,11 @@ chat UI. The lane is deliberately backend-agnostic: the media
 *reference* rides plain reply text, so no per-backend envelope support
 is needed.
 
+Both registration endpoints require a direct loopback connection and a JSON
+body of at most 16 KiB. Use the local proxy port even when the chat UI uses
+a public URL. For Hermes, check `PARLEY_PROXY_ORIGIN` and any legacy
+`SIDECLAW_URL` override. Forwarded requests are refused.
+
 ## Two steps
 
 1. **Register the file** (returns a servable URL):

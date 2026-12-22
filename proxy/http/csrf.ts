@@ -30,12 +30,12 @@
 import type { IncomingMessage } from 'node:http';
 
 /** The old Capacitor/Ionic shells' asset origins (src/apiBase.ts; CAP is gone from
- *  the repo, tag cap-final, but an installed app may still call in). */
+ *  the repo, tag cap-final, but an installed app may still call in).
+ *  Ordinary HTTP(S) localhost pages follow the usual host/trusted-origin
+ *  checks. Native iOS uses URLSession without a shell Origin. */
 export const NATIVE_SHELL_ORIGINS: ReadonlySet<string> = new Set([
   'capacitor://localhost',
   'ionic://localhost',
-  'http://localhost',
-  'https://localhost',
 ]);
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);

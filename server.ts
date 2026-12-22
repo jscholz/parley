@@ -363,32 +363,11 @@ async function handleGenImage(req, res) {
 const linkPreviewCache = new Map();
 const LINK_PREVIEW_TTL_MS = 60 * 60 * 1000;
 
-/**
- * SSRF guard — block requests to private / internal hosts. Used on
- * /link-preview and /screenshot since both fetch arbitrary client-supplied
- * URLs from the server, and are exposed to the public internet whenever
- * Tailscale Funnel is active.
- * Returns null if safe, otherwise a string reason.
- */
-function ssrfReject(target) {
-  let parsed;
-  try { parsed = new URL(target); } catch { return 'bad url'; }
-  if (!/^https?:$/i.test(parsed.protocol)) return 'non-http protocol';
-  const host = parsed.hostname.toLowerCase();
-  // Localhost
-  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0') return 'loopback';
-  // Metadata services (AWS, GCP, Azure)
-  if (host === '169.254.169.254' || host === 'metadata.google.internal') return 'cloud metadata';
-  // RFC1918 private ranges
-  if (/^10\./.test(host)) return 'private 10/8';
-  if (/^192\.168\./.test(host)) return 'private 192.168/16';
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return 'private 172.16/12';
-  // Link-local + CG-NAT
-  if (/^169\.254\./.test(host)) return 'link-local';
-  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)) return 'CG-NAT (tailscale range)';
-  // IPv6 loopback / ULA / link-local
-  if (host.startsWith('[::1]') || host.startsWith('[fc') || host.startsWith('[fd') || host.startsWith('[fe80')) return 'ipv6 private';
-  return null;
+import { BlockedUrl, browserNetworkArgs, interceptPublicRequests, previewResponse, publicTarget } from './proxy/http/public-url.ts';
+
+async function ssrfReject(target: string) {
+  try { await publicTarget(target); return null; }
+  catch (error) { return error instanceof BlockedUrl ? error.message : 'unresolved host'; }
 }
 
 function parseOg(html) {
@@ -417,9 +396,6 @@ async function handleLinkPreview(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const target = url.searchParams.get('url');
   if (!target || !/^https?:\/\//i.test(target)) { res.writeHead(400); res.end('bad url'); return; }
-  const reject = ssrfReject(target);
-  if (reject) { res.writeHead(403); res.end(`blocked: ${reject}`); return; }
-
   // Cache hit
   const cached = linkPreviewCache.get(target);
   if (cached && (Date.now() - cached.at) < LINK_PREVIEW_TTL_MS) {
@@ -429,48 +405,36 @@ async function handleLinkPreview(req, res) {
   }
 
   try {
-    const ctrl = new AbortController();
-    const timeout = setTimeout(() => ctrl.abort(), 6000);
-    const r = await fetch(target, {
-      signal: ctrl.signal,
-      redirect: 'follow',
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; Parley/1.0)',
-        'Accept': 'text/html,application/xhtml+xml',
-      },
-    });
-    clearTimeout(timeout);
-    const ctype = r.headers.get('content-type') || '';
-    if (!ctype.includes('text/html')) {
+    const { response: r, url: finalUrl } = await previewResponse(target, AbortSignal.timeout(6000));
+    if (!r.headers['content-type']?.includes('text/html')) {
+      r.destroy();
       const data = { url: target, title: null, description: null, image: null, siteName: null };
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(data));
       return;
     }
     // Read up to ~256KB of HTML — enough for <head>
-    const reader = r.body.getReader();
     const parts = []; let total = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    for await (const value of r) {
       parts.push(value); total += value.length;
-      if (total > 256 * 1024) { try { reader.cancel(); } catch {} break; }
+      if (total > 256 * 1024) break;
     }
     const html = Buffer.concat(parts).toString('utf-8');
     const og = parseOg(html);
     // Resolve relative image URLs
     if (og.image && !/^https?:\/\//i.test(og.image)) {
-      try { og.image = new URL(og.image, r.url || target).toString(); } catch {}
+      try { og.image = new URL(og.image, finalUrl).toString(); } catch {}
     }
     // Check if the site allows iframe embedding
-    const xfo = (r.headers.get('x-frame-options') || '').toLowerCase();
-    const csp = (r.headers.get('content-security-policy') || '').toLowerCase();
+    const xfo = String(r.headers['x-frame-options'] || '').toLowerCase();
+    const csp = String(r.headers['content-security-policy'] || '').toLowerCase();
     const frameable = !xfo && !csp.includes('frame-ancestors');
     const data = { url: target, ...og, frameable };
     linkPreviewCache.set(target, { at: Date.now(), data });
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' });
     res.end(JSON.stringify(data));
   } catch (e) {
+    if (e instanceof BlockedUrl) { res.writeHead(403); res.end('blocked: ' + e.message); return; }
     console.error('link-preview err:', e.message);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ url: target, title: null, description: null, image: null, siteName: null, error: e.message }));
@@ -523,7 +487,7 @@ async function getBrowser() {
     // Chromium. Hard-coding /usr/bin/chromium breaks on Ubuntu 24.04,
     // where the apt package is a Snap shim and no such binary exists.
     executablePath: process.env.PLAYWRIGHT_CHROMIUM || chromium.executablePath(),
-    args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'],
+    args: [...browserNetworkArgs, '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'],
   });
   console.log('Chromium ready');
   return browser;
@@ -540,7 +504,7 @@ async function handleScreenshot(req, res) {
   if (!target || !/^https?:\/\//i.test(target)) {
     res.writeHead(400); res.end('bad url'); return;
   }
-  const reject = ssrfReject(target);
+  const reject = await ssrfReject(target);
   if (reject) { res.writeHead(403); res.end(`blocked: ${reject}`); return; }
 
   // Cache check
@@ -553,8 +517,9 @@ async function handleScreenshot(req, res) {
 
   try {
     const b = await getBrowser();
-    const page = await b.newPage({ viewport: { width: 1280, height: 800 } });
+    const page = await b.newPage({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
     try {
+      await interceptPublicRequests(page);
       await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 10000 });
       // Brief wait for lazy-loaded images/fonts
       await page.waitForTimeout(1500);
@@ -611,7 +576,7 @@ async function handleRender(req, res) {
   if (!target || !/^https?:\/\//i.test(target)) {
     res.writeHead(400); res.end('bad url'); return;
   }
-  const reject = ssrfReject(target);
+  const reject = await ssrfReject(target);
   if (reject) { res.writeHead(403); res.end(`blocked: ${reject}`); return; }
   const mode = url.searchParams.get('mode') === 'html' ? 'html' : 'text';
   const wait = Math.min(parseInt(url.searchParams.get('wait') || '5000', 10) || 5000, 10000);
@@ -631,8 +596,9 @@ async function handleRender(req, res) {
 
   try {
     const b = await getBrowser();
-    const page = await b.newPage({ viewport: { width: 1280, height: 2000 } });
+    const page = await b.newPage({ serviceWorkers: 'block', viewport: { width: 1280, height: 2000 } });
     try {
+      await interceptPublicRequests(page);
       await page.goto(target, { waitUntil: 'load', timeout: 15000 });
       // Soft-wait for network idle. If the page keeps polling (live
       // dashboards), we don't want to hang — catch the timeout and
@@ -1200,8 +1166,8 @@ function handleRtcProxy(req, res) {
 }
 
 // ── CORS for the Capacitor local-asset shell ────────────────────────────
-// The native iOS shell serves its assets from capacitor://localhost and
-// reaches this proxy cross-origin (see src/apiBase.ts). Browsers gate those
+// The retired Capacitor iOS shell served its assets from capacitor://localhost and
+// reached this proxy cross-origin (see src/apiBase.ts). Browsers gate those
 // calls behind CORS, so we must echo Access-Control-* headers. We do NOT
 // open this up to `*`: the proxy is an authenticated gateway to the agent,
 // and a blanket allow would let any website a user visits script requests to

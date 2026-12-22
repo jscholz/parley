@@ -61,7 +61,8 @@ function fakeReq(method = 'GET', body = ''): any {
   return {
     method,
     headers: {},
-    async *[Symbol.asyncIterator]() { for (const c of chunks) yield c; },
+    socket: { remoteAddress: '127.0.0.1' },
+    async *iterator() { for (const c of chunks) yield c; },
   };
 }
 
@@ -170,4 +171,22 @@ test('safeFilename strips separators, control chars and quotes', () => {
   assert.equal(safeFilename('../../etc/passwd'), 'passwd');
   assert.equal(safeFilename('a"b\u0001c.txt'), 'a_b_c.txt');
   assert.equal(safeFilename(''), 'file');
+});
+
+test('concurrent registrations preserve existing and new IDs on disk', async () => {
+  const paths = await Promise.all(Array.from({ length: 12 }, async (_, i) => {
+    const file = path.join(dir, i + '.txt');
+    await fs.writeFile(file, 'attachment');
+    return file;
+  }));
+  const original = await registerAttachment(paths[0]);
+  __resetAttachmentsForTests();
+  const added = await Promise.all(paths.slice(1).map(registerAttachment));
+  __resetAttachmentsForTests();
+  for (const { id, entry } of [original, ...added]) {
+    const res = fakeRes();
+    await handleAttachmentGet(fakeReq('HEAD'), res, id);
+    assert.equal(res.status, 200, entry.path);
+  }
+  assert.equal((await fs.readdir(dir)).some(name => name.includes('.tmp')), false);
 });

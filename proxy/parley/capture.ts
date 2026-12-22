@@ -27,6 +27,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isLocalCaller } from '../http/local.ts';
 import { readEnv } from '../env.mjs';
 import { dataHome, isLiveDataHome } from '../dataHome.mjs';
 
@@ -2453,15 +2454,6 @@ export async function handleCaptureTranscript(
       started_at: m.started_at,
     });
   } catch (err) { sendError(res, err); }
-}
-
-/** The caller is a process on this machine: a loopback socket and no
- *  forwarding proxy in front (tailscale serve / funnel and any reverse
- *  proxy add X-Forwarded-For). */
-function isLocalCaller(req: IncomingMessage): boolean {
-  const addr = String(req.socket?.remoteAddress || '');
-  const loopback = addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
-  return loopback && !req.headers['x-forwarded-for'] && !req.headers['x-forwarded-host'];
 }
 
 /** POST /api/parley/captures/backfill-artifacts — {apply?, limit?, since?, ids?}.

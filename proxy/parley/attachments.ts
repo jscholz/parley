@@ -28,9 +28,10 @@ import { createReadStream } from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { fileRegistry } from './registry.ts';
 import { readEnv } from '../env.mjs';
 import { dataHome } from '../dataHome.mjs';
-import { MediaError, resolveServablePath } from './media.ts';
+import { MediaError, readRegistration, resolveServablePath } from './media.ts';
 
 function registryFile(): string {
   return readEnv('PARLEY_ATTACHMENT_REGISTRY')
@@ -83,32 +84,7 @@ export type AttachmentEntry = {
   registeredAt: number;
 };
 
-let registry: Map<string, AttachmentEntry> | null = null;
-
-async function loadRegistry(): Promise<Map<string, AttachmentEntry>> {
-  if (registry) return registry;
-  registry = new Map();
-  try {
-    const raw = JSON.parse(await fs.readFile(registryFile(), 'utf8'));
-    for (const [id, e] of Object.entries(raw)) {
-      if (/^[a-f0-9]{16}$/.test(id) && e && typeof (e as any).path === 'string') {
-        registry.set(id, e as AttachmentEntry);
-      }
-    }
-  } catch { /* first run / corrupt file → start empty */ }
-  return registry;
-}
-
-async function persistRegistry(): Promise<void> {
-  if (!registry) return;
-  const obj: Record<string, AttachmentEntry> = {};
-  for (const [id, e] of registry) obj[id] = e;
-  const file = registryFile();
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(obj, null, 2));
-  await fs.rename(tmp, file);
-}
+const { loadRegistry, persistRegistry, reset } = fileRegistry<AttachmentEntry>(registryFile);
 
 /** A filename that is safe in a URL path segment and a Content-Disposition
  *  (no separators, no control chars, bounded length). */
@@ -152,11 +128,7 @@ export async function handleAttachmentRegister(
   req: IncomingMessage, res: ServerResponse,
 ): Promise<void> {
   try {
-    const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(c as Buffer);
-    let body: any = {};
-    try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); }
-    catch { throw new MediaError(400, 'invalid JSON body'); }
+    const body = await readRegistration(req);
     const { id, entry } = await registerAttachment(body?.path);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
@@ -209,5 +181,5 @@ export async function handleAttachmentGet(
 
 /** Test-only: drop the in-memory registry so the next call re-reads the file. */
 export function __resetAttachmentsForTests(): void {
-  registry = null;
+  reset();
 }

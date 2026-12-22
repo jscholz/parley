@@ -37,6 +37,8 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isLocalCaller } from '../http/local.ts';
+import { fileRegistry } from './registry.ts';
 import { readEnv } from '../env.mjs';
 import { dataHome } from '../dataHome.mjs';
 
@@ -71,38 +73,13 @@ type MediaEntry = {
   registeredAt: number;
 };
 
-let registry: Map<string, MediaEntry> | null = null;
-
 function allowedRoots(): string[] {
   const env = readEnv('PARLEY_MEDIA_ROOTS');
   if (env) return env.split(':').map((r) => path.resolve(r)).filter(Boolean);
   return [os.homedir(), '/tmp'];
 }
 
-async function loadRegistry(): Promise<Map<string, MediaEntry>> {
-  if (registry) return registry;
-  registry = new Map();
-  try {
-    const raw = JSON.parse(await fs.readFile(registryFile(), 'utf8'));
-    for (const [id, e] of Object.entries(raw)) {
-      if (/^[a-f0-9]{16}$/.test(id) && e && typeof (e as any).path === 'string') {
-        registry.set(id, e as MediaEntry);
-      }
-    }
-  } catch { /* first run / corrupt file → start empty */ }
-  return registry;
-}
-
-async function persistRegistry(): Promise<void> {
-  if (!registry) return;
-  const obj: Record<string, MediaEntry> = {};
-  for (const [id, e] of registry) obj[id] = e;
-  const file = registryFile();
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(obj, null, 2));
-  await fs.rename(tmp, file);
-}
+const { loadRegistry, persistRegistry, reset } = fileRegistry<MediaEntry>(registryFile);
 
 export class MediaError extends Error {
   status: number;
@@ -172,16 +149,31 @@ export async function registerMedia(rawPath: string): Promise<{ id: string; entr
   return { id, entry };
 }
 
+export async function readRegistration(req: IncomingMessage): Promise<{ path?: string }> {
+  if (!isLocalCaller(req)) throw new MediaError(403, 'registration requires a local caller');
+  const limit = 16 * 1024;
+  const tooLarge = () => new MediaError(413, 'registration body too large');
+  if (Number(req.headers['content-length']) > limit) throw tooLarge();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > limit) {
+      req.resume();
+      throw tooLarge();
+    }
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); }
+  catch { throw new MediaError(400, 'invalid JSON body'); }
+}
+
 /** POST /api/parley/media/register — body {path}. */
 export async function handleMediaRegister(
   req: IncomingMessage, res: ServerResponse,
 ): Promise<void> {
   try {
-    const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(c as Buffer);
-    let body: any = {};
-    try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); }
-    catch { throw new MediaError(400, 'invalid JSON body'); }
+    const body = await readRegistration(req);
     const { id, entry } = await registerMedia(body?.path);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     // The url carries the file's extension (route ignores it; id is
@@ -268,5 +260,5 @@ export async function handleMediaGet(
 
 /** Test seam — reset module state + point the registry elsewhere. */
 export function __resetForTests(): void {
-  registry = null;
+  reset();
 }
