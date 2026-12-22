@@ -15,9 +15,7 @@ final class MeetingAgent {
     private var playing = 0
     private var sentSamples = 0
     private var micEnd = 0.0
-    private var playedMs = 0
-    private var reportPlayback = false
-    private var generation = -1
+    private var reporting: Task<Void, Never>?
     private var capture: String?
     private var chat = ""
     private var api: ParleyAPI?
@@ -25,12 +23,10 @@ final class MeetingAgent {
     private var activated = false
     private var socket: URLSessionWebSocketTask?
     private var token = UUID()
-    private var replies = MeetingReplies()
     private var profileObserver: Task<Void, Never>?
     private var preparing: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var pending = 0
-    private var queuedPlayback = 0
     private var stalledSince: Double?
     private var imagePending = false
     private var cameraOn = false
@@ -115,28 +111,21 @@ final class MeetingAgent {
 
     func toggleMute() {
         muted.toggle()
-        interrupt()
+        relay?.mute(muted || !audible, token: token)
         if connected { control(["type": "meeting-mute", "muted": muted || !audible]) }
     }
 
-    // VERIFY-COMPILE: Check final playback reports on device during mute and reply changes.
-    private func reportPosition(at end: Double, queuedMs: Int) {
-        let sample = sentSamples + Int(((end - micEnd) * 24000).rounded())
-        control(["type": "live-playback", "reply_id": replies.latest, "played_ms": playedMs,
-                 "at_sample": max(0, sample), "queued_ms": queuedMs])
-    }
-
-    private func flushReport() {
-        if reportPlayback && playing > 0 && sentSamples > 0 {
-            reportPosition(at: AVAudioTime.seconds(forHostTime: mach_absolute_time()), queuedMs: 0)
+    private func report(_ positions: [MeetingPlayout.Position], token id: UUID) {
+        guard token == id else { return }
+        playing = positions.reduce(0) { $0 + $1.queued }
+        guard sentSamples > 0 else { return }
+        for p in positions where p.ack && p.played > 0 {
+            // VERIFY-COMPILE: Measure source-to-speaker latency against loopback on device.
+            let end = p.end + (relay?.player.outputPresentationLatency ?? 0)
+            let sample = sentSamples + Int(((end - micEnd) * 24000).rounded())
+            control(["type": "live-playback", "reply_id": p.id, "played_ms": p.played / 24,
+                     "at_sample": max(0, sample), "queued_ms": p.queued / 24])
         }
-    }
-
-    private func interrupt() {
-        flushReport()
-        replies.interrupt()
-        playing = 0
-        if let relay { NativeRecorder.shared.withRelay(relay) { $0.flush() } }
     }
 
     private func disconnect() {
@@ -151,13 +140,12 @@ final class MeetingAgent {
         socket = nil
         connected = false
         pending = 0
-        queuedPlayback = 0
+        reporting?.cancel()
+        relay?.connect(nil)
         stalledSince = nil
         imagePending = false
         cameraOn = false
         sentSamples = 0
-        replies = MeetingReplies()
-        generation = -1
         playing = 0
         if let relay { NativeRecorder.shared.withRelay(relay) { $0.listen(nil) } }
     }
@@ -208,6 +196,7 @@ final class MeetingAgent {
         if let origin = MeetingRecorder.shared.startedAt {
             start["recorder_ms"] = MeetingClock.milliseconds(since: origin, at: Date())
         }
+        start["continuous_pcm"] = true
         control(start)
         watchdog = Task {
             while !Task.isCancelled {
@@ -222,68 +211,63 @@ final class MeetingAgent {
                 }
             }
         }
-        Task {
+        guard let link = relay else { return fail(id) }
+        link.connect(id, muted: muted || !audible)
+        reporting = Task.detached { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                let positions = link.positions(id)
+                await self?.report(positions, token: id)
+            }
+        }
+        Task.detached { [weak self] in
             do {
-                while token == id {
-                    let message = try await ws.receive()
-                    guard token == id else { return }
-                    receive(message, id: id)
+                var ready = false
+                while true {
+                    switch try await ws.receive() {
+                    case .data(let packet):
+                        guard ready else { await self?.fail(id, .invalidReply); return }
+                        link.receive(packet, token: id)
+                    case .string(let json):
+                        guard let event = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+                              let type = event["type"] as? String else {
+                            await self?.fail(id, .invalidReply)
+                            return
+                        }
+                        if type == "ready" { ready = event["speak_control"] as? Bool == true }
+                        link.event(event, token: id)
+                        if !["live-reply", "live-reply-end", "live-interrupted"].contains(type) {
+                            await self?.receive(event, type: type, id: id)
+                        }
+                    @unknown default: await self?.fail(id); return
+                    }
                 }
-            } catch { fail(id) }
+            } catch { await self?.fail(id) }
         }
     }
 
     private var lastPong = Date.distantPast
 
-    private func receive(_ message: URLSessionWebSocketTask.Message, id: UUID) {
-        guard let relay else { return }
-        switch message {
-        case .data(let packet):
-            guard connected, audible, !muted, replies.accepts(packet) else { return }
-            let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-            guard queuedPlayback < 12 else { return }
-            queuedPlayback += 1
-            NativeRecorder.shared.withRelay(relay) { link in
-                link.play(packet, token: id, received: now)
-                Task { @MainActor in
-                    if self.token == id { self.queuedPlayback -= 1 }
-                }
+    private func receive(_ event: [String: Any], type: String, id: UUID) {
+        guard token == id, let relay else { return }
+        switch type {
+        case "ready":
+            guard event["speak_control"] as? Bool == true else { return fail(id, .speakControl) }
+            lastPong = Date()
+            connected = true
+            control(["type": "meeting-mute", "muted": muted || !audible])
+            profileObserver = LiveAgentProfile.observe { [weak self] fields in
+                if let mode = fields["meetingAgentSpeak"] as? String { self?.speakMode = mode }
+                self?.control(fields)
             }
-        case .string(let json):
-            guard let event = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
-                  let type = event["type"] as? String else { return fail(id, .invalidReply) }
-            switch type {
-            case "ready":
-                guard event["speak_control"] as? Bool == true else { return fail(id, .speakControl) }
-                lastPong = Date()
-                connected = true
-                control(["type": "meeting-mute", "muted": muted || !audible])
-                profileObserver = LiveAgentProfile.observe { [weak self] fields in
-                    if let mode = fields["meetingAgentSpeak"] as? String { self?.speakMode = mode }
-                    self?.control(fields)
-                }
-                NativeRecorder.shared.withRelay(relay) { $0.listen(id) }
-            case "live-reply":
-                if let number = event["reply_id"] as? UInt32, number > replies.latest {
-                    flushReport()
-                    _ = replies.begin(number)
-                    reportPlayback = event["playback_ack"] as? Bool == true
-                    playedMs = 0
-                    playing = 0
-                    NativeRecorder.shared.withRelay(relay) { $0.flush() }
-                    if muted || !audible { replies.interrupt() }
-                }
-            case "live-interrupted": interrupt()
-            case "live-state":
-                if let state = event["state"] as? String {
-                    if state == "reconnecting" { interrupt() }
-                    if state == "ready" { sentSamples = 0 }
-                    if state == "ended" || state == "failed" { fail(id, .server) }
-                }
-            case "error": fail(id, .serverError(code: event["code"] as? String))
-            default: break
+            NativeRecorder.shared.withRelay(relay) { $0.listen(id) }
+        case "live-state":
+            if let state = event["state"] as? String {
+                if state == "ready" { sentSamples = 0 }
+                if state == "ended" || state == "failed" { fail(id, .server) }
             }
-        @unknown default: fail(id)
+        case "error": fail(id, .serverError(code: event["code"] as? String))
+        default: break
         }
     }
 
@@ -339,18 +323,4 @@ final class MeetingAgent {
         if cameraOn { control(["type": "camera-off"]); cameraOn = false }
     }
 
-    func scheduled(_ link: MeetingRelay, token id: UUID, generation value: Int) {
-        guard relay === link, token == id, !muted else { return }
-        if generation != value { generation = value; playing = 0 }
-        playing += 1
-    }
-
-    func finished(_ link: MeetingRelay, token id: UUID, generation value: Int, reply: UInt32, end: Double) {
-        guard relay === link, token == id, generation == value, playing > 0, replies.latest == reply else { return }
-        playedMs += 20
-        if reportPlayback && sentSamples > 0 && (playing == 1 || playedMs % 200 == 0) {
-            reportPosition(at: end, queuedMs: (playing - 1) * 20)
-        }
-        playing = max(0, playing - 1)
-    }
 }

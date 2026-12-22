@@ -30,6 +30,10 @@ export function upgradeMeeting(req: IncomingMessage, socket: Duplex, head: Buffe
   }
   invitations.delete(key);
   sockets.handleUpgrade(req, socket, head, client => {
+    const drops = { mic: 0, speaker: 0 };
+    function dropped(direction: keyof typeof drops) {
+      console.warn('meeting binary dropped', direction, ++drops[direction]);
+    }
     let upstream: WebSocket | undefined;
     let started = false, ready = false;
     const fail = (code: string, status = 1011) => {
@@ -44,6 +48,7 @@ export function upgradeMeeting(req: IncomingMessage, socket: Duplex, head: Buffe
       if (started) {
         if (!ready || !upstream || upstream.readyState !== WebSocket.OPEN) return fail('not_ready', 1002);
         if (!binary || upstream.bufferedAmount < 96000) upstream.send(data, { binary });
+        else dropped('mic');
         return;
       }
       started = true;
@@ -60,7 +65,7 @@ export function upgradeMeeting(req: IncomingMessage, socket: Duplex, head: Buffe
       if (client.readyState !== WebSocket.OPEN) return;
       const url = new URL('/v1/rtc/meeting', bridge);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = upstream = new WebSocket(url, { maxPayload: 65536 });
+      const ws = upstream = new WebSocket(url, { maxPayload: 65536, perMessageDeflate: false });
       ws.on('open', () => ws.send(JSON.stringify({ ...start, meeting: label || 'Agent', agentLabel: label })));
       ws.on('error', () => fail('upstream'));
       ws.on('close', code => client.close([1000, 1002, 1008].includes(code) ? code : 1011));
@@ -71,6 +76,7 @@ export function upgradeMeeting(req: IncomingMessage, socket: Duplex, head: Buffe
           if (ready) clearTimeout(timeout);
         }
         if (!binary || (ready && client.bufferedAmount < 96000)) client.send(frame, { binary });
+        else dropped('speaker');
       });
     });
   });

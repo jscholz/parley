@@ -276,6 +276,8 @@ class LiveSession:
         self._muted: Set[str] = set()
         self._audio_item: Optional[str] = None   # item whose audio is being played
         self._audio_item_frames = 0
+        self._socket_track = hasattr(track, "continuous_pcm")
+        self._audio_response = None
         self._tail = bytearray()                 # partial frame awaiting more audio
         self._seen_calls: Set[str] = set()
         self._tool_tasks: Set[asyncio.Task] = set()
@@ -438,7 +440,7 @@ class LiveSession:
 
     async def playback(self, report):
         item = report.get("reply_id")
-        if not item or item not in (self.playout_item, self.previous_item):
+        if not item or (not self._socket_track and item not in (self.playout_item, self.previous_item)):
             return
         fields = {k: report.get(k) for k in ("played_ms", "at_sample", "queued_ms") if k != "queued_ms" or k in report}
         if any(type(v) is not int or v < 0 for v in fields.values()):
@@ -962,6 +964,17 @@ class LiveSession:
             cut = event.get("reason") in ("cancelled", "interrupted", "canceled")
             if cut and item:
                 self._interrupted_items.add(item)
+            if self._socket_track and item:
+                if cut:
+                    if item == self._audio_response:
+                        self._muted.add(item)
+                        self.track.halt(response=item)
+                    else:
+                        self.track.halt(item=item)
+                    if item in (self._audio_item, self._audio_response):
+                        self._tail.clear()
+                elif item in (self._audio_item, self._audio_response):
+                    self._finish_reply()
             # Cancelled replies can lack an audio_transcript.done entirely.
             if cut or ("assistant", item) not in self._final_lines:
                 self._save_meeting_reply(item, event.get("text") or self._assistant_partial.get(item, ""), cut)
@@ -1022,7 +1035,7 @@ class LiveSession:
             self._idle.clear()
         elif kind == proto.S_RESPONSE_DONE:
             await self._on_response_done(event)
-        elif kind == proto.S_AUDIO_DONE:
+        elif kind == proto.S_AUDIO_DONE and not self._socket_track:
             self._end_audio_item()
         elif kind in (proto.S_INPUT_TRANSCRIPT_DELTA, proto.S_INPUT_TRANSCRIPT_DONE):
             if not self.client:
@@ -1036,7 +1049,15 @@ class LiveSession:
         elif kind.startswith("sage."):
             await self._on_sage_event(kind, event)
         if kind == proto.S_PLAYBACK_CLEARED:
-            self._flush_playback()
+            target = event.get("response_id")
+            item = event.get("item_id") or event.get("reply_id")
+            if self._socket_track:
+                if target or item:
+                    self.track.halt(response=target, item=item)
+                    if (not target or target == self._audio_response) and (not item or item == self._audio_item):
+                        self._tail.clear()
+            else:
+                self._flush_playback()
         if self.sage2 and kind != proto.S_FUNCTION_ARGS_DONE:
             return
         if kind in (proto.S_FUNCTION_ARGS_DONE, proto.S_OUTPUT_ITEM_DONE, proto.S_ITEM_DONE, proto.S_RESPONSE_DONE):
@@ -1104,7 +1125,18 @@ class LiveSession:
         rid = str(response.get("id") or "")
         if self.config.meeting and not self.sage2:
             logger.info("[live] reply ended: %s source=response.done", status)
-        if status == proto.STATUS_CANCELLED and rid and rid not in self._muted and (
+        if self._socket_track:
+            if status in ("cancelled", "canceled"):
+                if rid:
+                    self._muted.add(rid)
+                    self.track.halt(response=rid)
+                    if rid == self._audio_response:
+                        self._tail.clear()
+            elif not rid or not self._audio_response or rid == self._audio_response:
+                self._finish_reply()
+            if rid and self._active_response not in (None, rid, "active"):
+                return
+        elif status == proto.STATUS_CANCELLED and rid and rid not in self._muted and (
             self._active_response in (rid, "active")
         ):
             # The server cut its own reply (it heard the user barge in)
@@ -1143,8 +1175,17 @@ class LiveSession:
         pcm = proto.decode_audio(event)
         if not pcm:
             return
+        if self._socket_track:
+            response_id = response_id or self._active_response or ""
+            if response_id != self._audio_response:
+                self._finish_reply()
+                self._audio_response = self.track.response = response_id
+            elif item_id != self._audio_item and self.track.continuous_pcm and self._tail:
+                self.track.feed(bytes(self._tail), item=self._audio_item, continuation=True)
+                self._tail.clear()
         if item_id != self._audio_item:
-            self._end_audio_item()
+            if not self._socket_track:
+                self._end_audio_item()
             self._audio_item = item_id
             self._audio_item_frames = 0
         self._tail.extend(pcm)
@@ -1156,6 +1197,11 @@ class LiveSession:
         if now - self._last_touch >= 5.0:
             self._last_touch = now
             self.peer.touch()
+
+    def _finish_reply(self):
+        self._end_audio_item()
+        self.track.finish()
+        self._reset_playback()
 
     def _end_audio_item(self) -> None:
         """Play out the last partial frame of a finished item."""

@@ -55,6 +55,27 @@ test('meeting upgrade binds a single invitation to the active capture and exact 
   assert.ok(binary && pcm.length === 960);
   socket.send(Buffer.alloc(964));
   assert.equal((await once(client, 'message'))[0].length, 964);
+  // Both directions use the same ws implementation. Override its queue
+  // measurement only for the duration of this isolated connection.
+  const original = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'bufferedAmount')!;
+  let buffered = 95999;
+  Object.defineProperty(WebSocket.prototype, 'bufferedAmount', { configurable: true, get: () => buffered });
+  t.after(() => { Object.defineProperty(WebSocket.prototype, 'bufferedAmount', original); });
+  const warnings = t.mock.method(console, 'warn', () => {});
+  for (const [from, to, size] of [[client, socket, 960], [socket, client, 964]] as const) {
+    const received = once(to, 'message');
+    from.send(Buffer.alloc(100, 7), { fin: false });
+    from.send(Buffer.alloc(size - 100, 7), { fin: true });
+    assert.deepEqual((await received)[0], Buffer.alloc(size, 7));
+  }
+  buffered = 96000;
+  for (const [from, to] of [[client, socket], [socket, client]]) {
+    const received = once(to, 'message');
+    from.send(Buffer.alloc(960));
+    from.send('barrier');
+    assert.equal((await received)[0].toString(), 'barrier');
+  }
+  assert.deepEqual(warnings.mock.calls.map(c => c.arguments.slice(1)), [['mic', 1], ['speaker', 1]]);
   client.close();
   await once(socket, 'close');
 });

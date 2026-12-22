@@ -48,7 +48,7 @@ struct MeetingReplies {
     mutating func interrupt() { active = false }
 
     func accepts(_ packet: Data) -> Bool {
-        active && packet.count == 964 && packet.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) } == latest
+        active && (6...964).contains(packet.count) && packet.count.isMultiple(of: 2) && packet.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) } == latest
     }
 }
 
