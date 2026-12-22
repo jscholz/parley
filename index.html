@@ -1025,13 +1025,16 @@
         <div id="meeting-menu" class="mic-mode-menu call-mode-menu" hidden>
           <div class="call-style-group" role="radiogroup" aria-label="Meeting type">
             <button type="button" class="mic-toggle-row call-style-row" role="radio" aria-checked="true" data-meeting-mode="audio">
+              <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="dictate" data-glyph-size="18"></span></span>
               <span class="mic-toggle-label">Audio</span><span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
             </button>
             <button type="button" class="mic-toggle-row call-style-row" role="radio" aria-checked="false" data-meeting-mode="video">
+              <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="videoCall" data-glyph-size="18"></span></span>
               <span class="mic-toggle-label">Video</span><span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
             </button>
           </div>
           <button type="button" id="meeting-join" class="mic-toggle-row" role="switch" aria-checked="false" hidden>
+            <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="inviteAgent" data-glyph-size="18"></span></span>
             <span class="mic-toggle-label">Include agent</span>
             <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
           </button>
@@ -1082,9 +1085,7 @@
       <div id="meeting-controls" hidden>
         <span class="meeting-status" role="status"></span>
         <button id="meeting-invite" class="capture-pill-btn" type="button" hidden>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <circle cx="9" cy="7" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 9h7"/><path class="invite-plus" d="M19.5 5.5v7"/>
-          </svg>
+          <span data-glyph="inviteAgent" data-glyph-size="18"></span>
         </button>
         <button id="meeting-voice" class="capture-pill-btn" type="button" hidden aria-pressed="false">
           <svg class="voice-waveform" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 8v4m4-7v10m4-13v16m4-13v10m4-7v4"/></svg>

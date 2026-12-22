@@ -160,14 +160,17 @@ struct MeetingStart: View {
             .accessibilityLabel("Meeting options")
             // VERIFY-COMPILE: Check compact popover sizing and switch interaction on iPhone.
             .popover(isPresented: $showingOptions) {
-                VStack(spacing: 0) {
+                VStack(spacing: 2) {
                     modeOption("Audio", icon: "mic", isVideo: false)
                     modeOption("Video", icon: "video", isVideo: true)
                     if MeetingVoicePolicy.available(in: call.styles) {
                         Divider()
-                        Toggle("Include agent", isOn: $invite)
-                            .toggleStyle(.switch)
-                            .frame(minHeight: 52)
+                        Toggle(isOn: $invite) {
+                            optionLabel("Include agent", icon: "person.badge.plus")
+                        }
+                        .toggleStyle(.switch)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .frame(minHeight: 44)
                     }
                 }
                 .font(.body)
@@ -183,16 +186,24 @@ struct MeetingStart: View {
         .overlay(Capsule().strokeBorder(Theme.Colors.accent, lineWidth: 1.5).allowsHitTesting(false))
     }
 
+    private func optionLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).frame(width: 22).accessibilityHidden(true)
+            Text(title)
+        }
+    }
+
     private func modeOption(_ title: String, icon: String, isVideo: Bool) -> some View {
         Button { video = isVideo } label: {
             HStack {
-                Label(title, systemImage: icon)
+                optionLabel(title, icon: icon)
                 Spacer()
                 if video == isVideo {
-                    Image(systemName: "checkmark").foregroundStyle(Theme.Colors.accent)
-                        .accessibilityHidden(true)
+                    Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.Colors.accent)
+                        .frame(width: 22).accessibilityHidden(true)
                 }
             }
+            .padding(.horizontal, 10).padding(.vertical, 7)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }

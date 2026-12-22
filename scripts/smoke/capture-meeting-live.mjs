@@ -69,6 +69,21 @@ export default async function run({ page, mock }) {
   assert.equal(await join.getAttribute('role'), 'switch');
   assert.ok(await join.locator('.mic-toggle-switch').isVisible());
   assert.equal(await join.isChecked(), false);
+  const originalSize = page.viewportSize();
+  const menu = page.locator('#meeting-menu');
+  for (const [layout, width, height] of [['desktop', 1280, 900], ['mobile', 390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.mouse.move(0, 0);
+    await menu.screenshot({ path: `/tmp/menu-icons-${layout}.png`, animations: 'disabled' });
+    const columns = await menu.locator('.mic-toggle-row').evaluateAll(rows => rows.map(row => {
+      const icon = row.querySelector('.mic-menu-icon svg').getBoundingClientRect();
+      const label = row.querySelector('.mic-toggle-label').getBoundingClientRect();
+      return [icon.x + icon.width / 2, label.x, icon.width, icon.height];
+    }));
+    const [center, left] = columns[0];
+    assert.deepEqual(columns, Array(3).fill([center, left, 18, 18]), layout);
+  }
+  await page.setViewportSize(originalSize);
   await join.click();
   assert.ok(await join.isChecked());
   assert.ok(await mode('video').locator('.call-style-check').isVisible());

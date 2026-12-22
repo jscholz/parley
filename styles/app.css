@@ -6503,6 +6503,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 }
 #meeting-options:hover, #meeting-options[aria-expanded="true"] { background: var(--primary-soft); }
 #meeting-menu { min-width: 100%; width: max-content; max-width: 85vw; font-size: 14px; max-height: 40dvh; }
+#meeting-menu .mic-menu-icon svg { width: 18px; height: 18px; color: inherit; }
 #meeting-join { width: 100%; border-top: 1px solid var(--border); min-height: 44px; }
 
 .empty-chat-record {

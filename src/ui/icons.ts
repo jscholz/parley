@@ -151,6 +151,10 @@ export const attach = (o?: GlyphOptions) =>
 
 // ── Composer and live-audio concepts (not in the spec's table, same rules) ──
 
+/** person.badge.plus — the capture pill hides the vertical stroke once joined. */
+export const inviteAgent = (o?: GlyphOptions) =>
+  svg('<circle cx="9" cy="7" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 9h7"/><path class="invite-plus" d="M19.5 5.5v7"/>', o);
+
 /** mic — dictate. */
 export const dictate = (o?: GlyphOptions) =>
   svg('<rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21"/>', o);
@@ -272,7 +276,7 @@ export const done = (o?: GlyphOptions) => svg('<polyline points="19.5 6.5 9.5 16
 export const GLYPHS = {
   drawerToggle, newChat, shelf, more, copy, pin, bookmark, bookmarkFilled, speak, markUnread, fork, rewind,
   openInChat, fullScreen, share, download, close, recordMeeting, document: document_,
-  meetingDoc, webPage, activity, attach, dictate, stop, liveCall, videoCall, cameraSwitch, cameraOff, minimize, send, accept,
+  meetingDoc, webPage, activity, attach, dictate, inviteAgent, stop, liveCall, videoCall, cameraSwitch, cameraOff, minimize, send, accept,
   chevronDown, pocketLock, camera, photosAndFiles, endCall,
   search, chevronRight, chevronUp, back, fullScreenExit, rename, trash, link,
   back15, forward15, mediaPlay, mediaPause, pauseSpeak, done,
