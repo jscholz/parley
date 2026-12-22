@@ -289,7 +289,9 @@ export function initCapturePill(opts: { openChat?: (chatId: string) => void } = 
   // "Transcript ready — tap to open": the whole pill is the target.
   document.getElementById('capture-pill')?.addEventListener('click', (e) => {
     const pill = e.currentTarget as HTMLElement;
-    if (e.composedPath().some(node => node instanceof HTMLButtonElement)) return;
+    // Any control in the pill handles its own click. The "Agent speaks" select was missing here, so
+    // clicking it also opened the sheet over its own menu and no choice could be made (2026-12-22).
+    if (e.composedPath().some(node => node instanceof HTMLButtonElement || node instanceof HTMLSelectElement)) return;
     if (!pill.classList.contains('ready')) {
       if (pill.querySelector('#meeting-controls:not([hidden])')) openPillSheet();
       return;

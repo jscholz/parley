@@ -109,6 +109,10 @@ export default async function run({ page, mock }) {
   assert.equal(offer.agentLabel, '');
   assert.equal(offer.meeting, 'Agent');
   assert.equal(offer.meetingAgentSpeak, 'addressed');
+  // A real click on the select must not open the pill's sheet over it.
+  await page.click('#meeting-speak');
+  assert.equal(await page.locator('.capture-sheet-overlay').count(), 0, 'clicking Agent speaks opens only its own menu');
+  await page.keyboard.press('Escape');
   await page.selectOption('#meeting-speak', 'free');
   assert.equal(await page.evaluate(() => window.meetingControl.meetingAgentSpeak), 'free');
   assert.deepEqual(offer.agentAliases, []);
