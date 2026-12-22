@@ -101,8 +101,8 @@ class MeetingTransport:
 
             async def ask(self, prompt, timeout, *, attachments, live_ask):
                 cid = live_ask["call_id"]
-                if live_ask["kind"] == "check":
-                    return AgentReply(True, "Confirmed")
+                # A check is answered by the scenario's agent like any other request (an unconditional
+                # "Confirmed" here once approved a fabricated answer and hid the failure).
                 owner.pending[cid] = asyncio.get_running_loop().create_future()
                 owner.emit(dict(type="call", call_id=cid, query=live_ask.get("request")))
                 return AgentReply(True, await owner.pending[cid])
