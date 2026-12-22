@@ -141,7 +141,10 @@ final class DocShelfStore {
             Task { await refresh(api: api) }
             return
         }
-        if envelope.type == "doc_shelf_changed" {
+        if envelope.type == "capture_changed", !envelope.isReplay,
+           envelope.string("kind") == "discarded", let id = envelope.capture?["id"]?.string {
+            discardMeeting(id)
+        } else if envelope.type == "doc_shelf_changed" {
             if envelope.string("by") != device { Task { await refresh(api: api) } }
         } else if let shown = DocID.doc(from: envelope) {
             guard !shown.doc.isCall else { return }

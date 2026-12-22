@@ -155,7 +155,7 @@ final class LiveHub {
             if let chat = envelope.chatID { listeners[chat]?(event) }
             if envelope.type == "capture_changed", envelope.string("kind") == "artifact",
                envelope.capture?["kind"]?.string == "live-call" { onAnyActivity?() }
-            if ["reply_final", "user_message", "turn_end", "session_changed", "unread_changed", "notification", "pins_changed", "drafts_changed"].contains(envelope.type) { onAnyActivity?() }
+            if ["reply_final", "user_message", "turn_end", "session_changed", "conversation_deleted", "unread_changed", "notification", "pins_changed", "drafts_changed"].contains(envelope.type) { onAnyActivity?() }
         }
     }
 }

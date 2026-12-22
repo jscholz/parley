@@ -33,7 +33,7 @@ import { dataHome, isLiveDataHome } from '../dataHome.mjs';
 
 import { pushEnvelope } from './stream.ts';
 import { docIdFor } from './docShelf.ts';
-import { lookupArtifacts, syncCaptureArtifact, type CaptureArtifactInput, type CaptureSyncResult } from './artifacts.ts';
+import { clientChatId, lookupArtifacts, syncCaptureArtifact, type CaptureArtifactInput, type CaptureSyncResult } from './artifacts.ts';
 import { setAuditFileResolver, recordCaptureEvent } from './captureAudit.ts';
 
 export interface SegmentMeta {
@@ -1401,7 +1401,8 @@ interface CapturePatch {
 }
 
 export async function patchCapture(id: string, patch: CapturePatch): Promise<CaptureManifest> {
-  const m = await withCaptureLock(id, () => patchCaptureLocked(id, patch));
+  const apply = () => withCaptureLock(id, () => patchCaptureLocked(id, patch));
+  const m = await (patch.linkedChat === undefined ? apply() : withCaptureLock('__create__', apply));
   // Transcript writers may take the capture lock, so release it before awaiting them.
   if (patch.speaker_names) await hooksFor(m)?.onSpeakerRename?.(id);
   else {
@@ -1663,17 +1664,88 @@ export async function handleCapturePurgeAudio(
   catch (err) { sendError(res, err); }
 }
 
+export async function capturesForChats(ids: string[]): Promise<CaptureSummary[]> {
+  const chats = new Set(ids.map(clientChatId));
+  return (await listCaptures({ strict: true })).filter(row =>
+    row.linked_chat && chats.has(clientChatId(row.linked_chat)));
+}
+
+// Serialize membership changes with create, restore and relink. Hold each
+// manifest lock through preflight and rollback so activation or a late
+// segment cannot turn a checked meeting into a recording mid-delete.
+export function deleteChatWithCaptures(chat: string, actor: CaptureActor, remove: () => Promise<void>) {
+  return withCaptureLock('__create__', async () => {
+    const rows = await capturesForChats([chat]);
+    const targets: CaptureManifest[] = [];
+    async function lockNext(index: number): Promise<void> {
+      if (index < rows.length) {
+        const { id } = rows[index];
+        return withCaptureLock(id, async () => {
+          const m = await readManifest(id);
+          if (m.status === 'recording') {
+            throw new CaptureError(409, 'Stop the recording first', 'meeting_recording');
+          }
+          if (m.status !== 'discarded') targets.push(m);
+          return lockNext(index + 1);
+        });
+      }
+      const discarded: string[] = [];
+      try {
+        for (const m of targets) {
+          await discardCaptureLocked(m, actor);
+          discarded.push(m.id);
+        }
+        await remove();
+      } catch (error) {
+        for (const id of discarded) {
+          try { await restoreCaptureLocked(id, { ...actor, reason: 'chat delete failed' }); }
+          catch (e) { console.error('Failed to restore capture', id, e); }
+        }
+        throw error;
+      }
+    }
+    await lockNext(0);
+  });
+}
+
+// Only an explicit meeting deletion can remove a chat. Recorder cancel,
+// retries and the chat cascade itself must never trigger this check.
+function deleteMeeting(id: string, actor: CaptureActor): Promise<CaptureManifest> {
+  return withCaptureLock('__create__', async () => {
+    const { m, changed } = await withCaptureLock(id, async () => {
+      const m = await readManifest(id);
+      const changed = m.status !== 'discarded';
+      if (changed) await discardCaptureLocked(m, actor);
+      return { m, changed };
+    });
+    if (!changed) return m;
+    if (!m.linked_chat || captureKind(m) !== 'meeting') return m;
+    const chat = clientChatId(m.linked_chat);
+    try {
+      if ((await capturesForChats([chat])).length) return m;
+      const { removeEmptyChat } = await import('./sessions.ts');
+      if (await removeEmptyChat(chat)) {
+        await audit(m, 'delete-chat', { actor, reason: 'empty chat removed with its meeting', detail: { chat } });
+      }
+    } catch (error) {
+      // The requested discard succeeded. Keep the chat on uncertain history.
+      console.warn('Could not remove empty meeting chat', chat, error);
+    }
+    return m;
+  });
+}
+
 /** Soft-discard — the SAFE deletion verb (postmortem P0 #2). Tombstones
  *  the capture ('discarded', Recently Deleted): the directory, audio,
  *  and transcripts stay on disk, restorable via /restore, until an
  *  explicit /purge or the retention sweep. This is what cancel and
  *  every UI "delete" map to; nothing automatic ever removes bytes. */
 export function discardCapture(id: string, actor?: CaptureActor): Promise<CaptureManifest> {
-  return withCaptureLock(id, () => discardCaptureLocked(id, actor));
+  return withCaptureLock(id, async () => discardCaptureLocked(await readManifest(id), actor));
 }
 
-async function discardCaptureLocked(id: string, actor?: CaptureActor): Promise<CaptureManifest> {
-  const m = await readManifest(id);
+async function discardCaptureLocked(m: CaptureManifest, actor?: CaptureActor): Promise<CaptureManifest> {
+  const id = m.id;
   if (m.status === 'discarded') return m;   // idempotent (double-tap, retry)
   const prior = m.status;
   void audit(m, 'discard', { actor, priorStatus: prior, newStatus: 'discarded' });
@@ -1692,7 +1764,7 @@ async function discardCaptureLocked(id: string, actor?: CaptureActor): Promise<C
  *  (it has audio: a real meeting) or 'failed' (empty husk), never to a
  *  phantom 'recording'. */
 export function restoreCapture(id: string, actor?: CaptureActor): Promise<CaptureManifest> {
-  return withCaptureLock(id, () => restoreCaptureLocked(id, actor));
+  return withCaptureLock('__create__', () => withCaptureLock(id, () => restoreCaptureLocked(id, actor)));
 }
 
 async function restoreCaptureLocked(id: string, actor?: CaptureActor): Promise<CaptureManifest> {
@@ -1768,7 +1840,7 @@ async function deleteCaptureLocked(id: string, actor?: CaptureActor): Promise<vo
       reason: actor?.reason || 'legacy DELETE on a live/segment-bearing capture',
       detail: { mapped_to: 'discard' },
     });
-    await discardCaptureLocked(id, {
+    await discardCaptureLocked(m, {
       ...actor,
       reason: actor?.reason || 'legacy DELETE mapped to soft-discard (live/segment-bearing capture)',
     });
@@ -1799,11 +1871,12 @@ async function deleteCaptureLocked(id: string, actor?: CaptureActor): Promise<vo
  *  badges, and the one-active check must not see tombstones. Pass
  *  includeDiscarded for the management/Recently-Deleted surfaces and
  *  the index cache. */
-export async function listCaptures(opts?: { includeDiscarded?: boolean }): Promise<CaptureSummary[]> {
+export async function listCaptures(opts?: { includeDiscarded?: boolean; strict?: boolean }): Promise<CaptureSummary[]> {
   let entries: string[] = [];
   try {
     entries = (await fs.readdir(capturesDir())).filter((e) => CAPTURE_ID_RE.test(e));
-  } catch {
+  } catch (e: any) {
+    if (opts?.strict && e.code !== 'ENOENT') throw e;
     return [];   // captures dir not created yet = empty list
   }
   const out: CaptureSummary[] = [];
@@ -1812,7 +1885,10 @@ export async function listCaptures(opts?: { includeDiscarded?: boolean }): Promi
       const row = summarize(await readManifest(id));
       if (row.status === 'discarded' && !opts?.includeDiscarded) continue;
       out.push(row);
-    } catch { /* torn/missing manifest → skip the row, don't 500 the list */ }
+    } catch (e) {
+      // Destructive decisions must not treat unreadable manifests as absent.
+      if (opts?.strict) throw new Error(`Unable to inspect capture ${id}`, { cause: e });
+    }
   }
   out.sort((a, b) => b.started_at - a.started_at);
   return out;
@@ -2061,7 +2137,7 @@ async function readJson(req: IncomingMessage): Promise<any> {
  *  self-identification header the PWA recorder sends; UA + remote are
  *  what the transport knows regardless.
  * */
-function actorFromReq(req: IncomingMessage, reason?: string): CaptureActor {
+export function actorFromReq(req: IncomingMessage, reason?: string): CaptureActor {
   const src = req.headers['x-parley-client'];
   const fwd = req.headers['x-forwarded-for'];
   return {
@@ -2148,7 +2224,10 @@ export async function handleCaptureDiscard(
   try {
     const body = await readJson(req);
     const reason = typeof body.reason === 'string' ? body.reason : undefined;
-    sendJson(res, 200, { capture: await discardCapture(id, actorFromReq(req, reason)) });
+    const actor = actorFromReq(req, reason);
+    const capture = reason === 'user_discard_document'
+      ? await deleteMeeting(id, actor) : await discardCapture(id, actor);
+    sendJson(res, 200, { capture });
   } catch (err) { sendError(res, err); }
 }
 

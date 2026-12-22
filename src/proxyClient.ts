@@ -1018,7 +1018,7 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
       // nit — same "delete means gone" contract as chats). The proxy's
       // notifyChanged carries the lifecycle stage in `kind`
       // (created/patched/stopped/completed/deleted).
-      if (env?.kind === 'deleted') {
+      if (env?.kind === 'deleted' || env?.kind === 'discarded') {
         const capId = typeof env?.capture?.id === 'string' ? env.capture.id
           : (typeof env?.capture_id === 'string' ? env.capture_id : null);
         if (capId) {
@@ -2166,6 +2166,10 @@ export const proxyClientAdapter = {
     //                    local-only delete is the feature, not a bug.
     const r = await fetch(`${apiBase()}/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (!r.ok && ![404, 405, 501].includes(r.status)) {
+      if (r.status === 409) {
+        const body = await r.json().catch(() => null);
+        throw new Error(body?.message || 'Stop the recording first');
+      }
       const errText = await r.text().catch(() => '');
       diag(`proxy-client.deleteSession: proxy returned ${r.status}: ${errText.slice(0, 120)}`);
       throw new Error(`server delete failed (HTTP ${r.status})`);

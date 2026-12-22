@@ -19,6 +19,27 @@
  * selected.
  */
 
+import { apiUrl } from './apiBase.ts';
+
+export async function confirmChatDelete(ids: string[], prompt: string): Promise<boolean> {
+  const query = new URLSearchParams();
+  for (const id of ids) query.append('meeting_count_for', id);
+  try {
+    const response = await fetch(apiUrl('/api/parley/sessions?' + query));
+    if (!response.ok) throw Error();
+    const { meeting_count: count } = await response.json();
+    if (!Number.isInteger(count) || count < 0) throw Error();
+    if (count) {
+      const subject = ids.length === 1 ? 'This chat contains' : 'These chats contain';
+      prompt += `\n\n${subject} ${count} ${count === 1 ? 'meeting. It' : 'meetings. They'} will be deleted too.`;
+    }
+    return window.confirm(prompt);
+  } catch {
+    window.alert('Could not check for meetings. Try again.');
+    return false;
+  }
+}
+
 let getSessionsCb: (() => Array<{ id: string; messageCount?: number; lastMessageAt?: number; source?: string }>) | null = null;
 let deleteOneCb: ((id: string) => Promise<void> | void) | null = null;
 let onClearCb: (() => void) | null = null;
@@ -103,7 +124,7 @@ function unmount(): void {
 }
 
 async function runBulkDelete(ids: string[]): Promise<void> {
-  const ok = window.confirm(`Delete ${ids.length} sessions? This can't be undone.`);
+  const ok = await confirmChatDelete(ids, `Delete ${ids.length} sessions? This can't be undone.`);
   if (!ok) return;
   const fn = deleteOneCb;
   if (!fn) return;

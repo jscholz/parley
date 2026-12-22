@@ -108,15 +108,14 @@ final class ChatListStore {
         return true
     }
 
-    func delete(_ chatID: String, api: ParleyAPI) async -> Bool {
-        guard (try? await api.deleteChat(chatID)) != nil else { return false }
+    func delete(_ chatID: String, api: ParleyAPI) async throws {
+        try await api.deleteChat(chatID)
         chats.removeAll { $0.chatID == chatID }
         if pinned.contains(chatID) {
             pinned.removeAll { $0 == chatID }
             try? await api.setPinnedChats(pinned)
         }
         DiskCache.save(chats, key: "chats")
-        return true
     }
 
     func markSeen(_ chatID: String, api: ParleyAPI) async {

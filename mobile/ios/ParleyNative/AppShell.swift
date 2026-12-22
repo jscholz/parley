@@ -208,12 +208,11 @@ struct AppShell: View {
         }
         .sheet(isPresented: $showPins) { shelfSheet }
         .sheet(item: $infoFor) { chat in
-            ChatInfoSheet(chat: chat, pinned: chats.pinned.contains(chat.chatID)) { title in
+            ChatInfoSheet(chat: chat, api: api, pinned: chats.pinned.contains(chat.chatID)) { title in
                 await chats.rename(chat.chatID, to: title, api: api)
             } delete: {
-                let done = await chats.delete(chat.chatID, api: api)
-                if done, path.last?.chatID == chat.chatID { path = [] }
-                return done
+                try await chats.delete(chat.chatID, api: api)
+                if path.last?.chatID == chat.chatID { path = [] }
             }
         }
         .task {
@@ -753,22 +752,32 @@ struct PinsSheet: View {
 
 /// One chat's details, with the two things worth doing to a chat: rename it and delete it.
 private struct ChatInfoSheet: View {
+    let api: ParleyAPI
+    @State private var meetingCount = 0
     let chat: ChatSummary
     let pinned: Bool
     let rename: (String) async -> Bool
-    let delete: () async -> Bool
+    let delete: () async throws -> Void
     @State private var title: String
     @State private var confirmDelete = false
     @State private var failed: String?
     @State private var busy = false
     @Environment(\.dismiss) private var dismiss
 
-    init(chat: ChatSummary, pinned: Bool, rename: @escaping (String) async -> Bool, delete: @escaping () async -> Bool) {
+    init(chat: ChatSummary, api: ParleyAPI, pinned: Bool, rename: @escaping (String) async -> Bool, delete: @escaping () async throws -> Void) {
+        self.api = api
         self.chat = chat
         self.pinned = pinned
         self.rename = rename
         self.delete = delete
         _title = State(initialValue: chat.displayTitle)
+    }
+
+    private var deleteMessage: String {
+        let base = "The chat and its history are removed from the server. This can't be undone."
+        guard meetingCount > 0 else { return base }
+        let meetings = meetingCount == 1 ? "1 meeting. It" : "\(meetingCount) meetings. They"
+        return base + "\n\nThis chat contains \(meetings) will be deleted too."
     }
 
     private var trimmed: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -788,7 +797,16 @@ private struct ChatInfoSheet: View {
                 }
                 if let failed { Section { Text(failed).foregroundStyle(Theme.Colors.danger) } }
                 Section {
-                    Button("Delete chat", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                    Button("Delete chat", systemImage: "trash", role: .destructive) {
+                        busy = true
+                        Task {
+                            defer { busy = false }
+                            do {
+                                meetingCount = try await api.meetingCount(chat.chatID)
+                                confirmDelete = true
+                            } catch { failed = "Couldn’t check for meetings. Try again." }
+                        }
+                    }
                 }
             }
             .disabled(busy)
@@ -810,11 +828,14 @@ private struct ChatInfoSheet: View {
                 Button("Delete for all devices", role: .destructive) {
                     busy = true
                     Task {
-                        if await delete() { dismiss() } else { failed = "Couldn't delete the chat."; busy = false }
+                        defer { busy = false }
+                        do { try await delete(); dismiss() }
+                        catch ParleyAPI.APIError.badStatus(409) { failed = "Stop the recording first." }
+                        catch { failed = "Couldn't delete the chat." }
                     }
                 }
             } message: {
-                Text("The chat and its history are removed from the server. This can't be undone.")
+                Text(deleteMessage)
             }
         }
         .tint(Theme.Colors.accent)

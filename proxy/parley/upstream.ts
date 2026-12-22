@@ -237,7 +237,7 @@ export interface UpstreamAgent {
   getMessage?(chatId: string, itemId: string): Promise<ConversationItem | null>;
   getMessages(
     chatId: string,
-    opts?: { limit?: number; before?: number; around?: string; after?: number },
+    opts?: { limit?: number; before?: number; around?: string; after?: number; strict?: boolean },
   ): Promise<{ items: ConversationItem[]; first_id: number | null; has_more: boolean; inflight: ParleyEnvelope[]; target_found?: boolean; last_id?: number | null; has_more_newer?: boolean; turn_active?: boolean; turn_lifecycle?: boolean; turn_acks?: Record<string, string> }>;
 
   /** Drawer delete. Cascades upstream (transcript + memory store). */
@@ -437,7 +437,7 @@ export class HTTPAgentUpstream implements UpstreamAgent {
 
   async getMessages(
     chatId: string,
-    opts: { limit?: number; before?: number; around?: string; after?: number } = {},
+    opts: { limit?: number; before?: number; around?: string; after?: number; strict?: boolean } = {},
   ): Promise<{ items: ConversationItem[]; first_id: number | null; has_more: boolean; inflight: ParleyEnvelope[]; target_found?: boolean; last_id?: number | null; has_more_newer?: boolean; turn_active?: boolean; turn_lifecycle?: boolean; turn_acks?: Record<string, string> }> {
     const params = new URLSearchParams();
     if (opts.limit != null) params.set('limit', String(opts.limit));
@@ -449,11 +449,17 @@ export class HTTPAgentUpstream implements UpstreamAgent {
       `${this.url}/v1/conversations/${encodeURIComponent(chatId)}/items${qs ? `?${qs}` : ''}`,
       { headers: this.headers() },
     );
-    if (r.status === 404) {
+    if (r.status === 404 && !opts.strict) {
       return { items: [], first_id: null, has_more: false, inflight: [] };
     }
     if (!r.ok) throw new Error(`upstream getMessages: HTTP ${r.status}`);
     const j: any = await r.json();
+    // Auto-deleting a meeting chat requires positive evidence of empty
+    // history. The normal drawer's permissive fallback isn't safe here.
+    if (opts.strict && (!Array.isArray(j?.data) || typeof j.has_more !== 'boolean'
+        || j.data.some((item: any) => typeof item?.role !== 'string'))) {
+      throw new Error('Incomplete history response');
+    }
     // `inflight` carries live-SSE-shape envelopes from the plugin's
     // TurnBuffer (Crack C, 2026-05-17). The PWA's replayInflight() path
     // pipes them through the same handlers the live SSE stream uses, so

@@ -271,6 +271,7 @@ export async function installMockBackend(page) {
   // GET /api/parley/sessions — canned list from the in-memory map.
   await page.route('**/api/parley/sessions*', async (route) => {
     const url = new URL(route.request().url());
+    if (url.searchParams.has('meeting_count_for')) return route.fulfill({ json: { meeting_count: 0 } });
     if (url.pathname.endsWith('/messages')) {
       // Per-chat history endpoint — handled by the next route.
       return route.fallback();

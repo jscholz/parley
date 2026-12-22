@@ -555,7 +555,7 @@ export function createDocModule(opts: {
       menuItems.push({
         id: 'delete-meeting', label: 'Delete meeting…', icon: 'trash', danger: true,
         run: async () => {
-          if (!window.confirm(`Delete “${doc.title}” including its transcript, recording and camera frames? You can restore the meeting from Recently Deleted.`)) return;
+          if (!window.confirm(`Delete “${doc.title}” including its transcript, recording and camera frames? You can restore the meeting from Recently Deleted. If the chat has no user messages or other meetings, it will also be deleted.`)) return;
           const captureId = doc.captureId!;
           try {
             const res = await fetch(apiUrl(`/api/parley/captures/${encodeURIComponent(captureId)}/discard`), {

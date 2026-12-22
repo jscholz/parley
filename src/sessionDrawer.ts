@@ -29,7 +29,7 @@ import { shortAge, workSummary } from './drawerRowMeta.ts';
 import { icon } from './ui/icons.ts';
 import { meetingCountFor, hasMeetings } from './capture/meetingsIndex.ts';
 import { clearFilter as clearStoredFilter } from './util/filterStore.ts';
-import { deleteSelected as bulkDeleteSelected } from './multiSelect.ts';
+import { confirmChatDelete, deleteSelected as bulkDeleteSelected } from './multiSelect.ts';
 import { markRecentlyDeleted, unmarkRecentlyDeleted, isRecentlyDeleted, recentlyDeletedSize, markPendingRename, unmarkPendingRename, overlayPendingRenames } from './sessionOps.ts';
 import * as badge from './notifications/badge.ts';
 import * as composerDrafts from './composerDrafts.ts';
@@ -2314,7 +2314,7 @@ export function deleteSessionFromUI(id: string): Promise<void> {
 
 async function promptDelete(s: any) {
   const label = s.title || s.snippet?.slice(0, 40) || s.id;
-  if (!confirm(`Delete session "${label}"? This cannot be undone.`)) return;
+  if (!await confirmChatDelete([s.id], `Delete session "${label}"? This cannot be undone.`)) return;
   try {
     await deleteSessionAtomic(s.id);
   } catch (e: any) {

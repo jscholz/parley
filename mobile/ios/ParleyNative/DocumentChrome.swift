@@ -59,7 +59,7 @@ struct DocumentChrome: ViewModifier {
             } message: { Text("The meeting's chat is renamed too.") }
             .confirmationDialog("Delete this meeting?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete meeting", role: .destructive) { deleteMeeting() }
-            } message: { Text("The recording and transcript move to Recently Deleted. You can restore the meeting there.") }
+            } message: { Text("The recording and transcript move to Recently Deleted. You can restore the meeting there. If the chat has no user messages or other meetings, it will also be deleted.") }
             .sheet(item: $download) { file in
                 RecordingExport(url: file.id).onDisappear { try? FileManager.default.removeItem(at: file.id) }
             }
@@ -83,7 +83,7 @@ struct DocumentChrome: ViewModifier {
     private func deleteMeeting() {
         guard let meeting else { return }
         Task {
-            if await meeting.api.captureDiscard(meeting.capture) {
+            if await meeting.api.captureDiscard(meeting.capture, reason: "user_discard_document") {
                 if MeetingAudio.shared.captureID == meeting.capture { MeetingAudio.shared.stop() }
                 NotificationCenter.default.post(name: .meetingDeleted, object: meeting.capture)
                 dismiss()

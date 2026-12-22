@@ -181,8 +181,8 @@ extension ParleyAPI {
         _ = await raw("POST", "captures/\(id)/abort-start", json: ["reason": reason], headers: ["x-parley-client": "native-recorder"])
     }
 
-    func captureDiscard(_ id: String) async -> Bool {
-        let status = await raw("POST", "captures/\(id)/discard", json: ["reason": "user_discard_native"], headers: ["x-parley-client": "native-recorder"]).status
+    func captureDiscard(_ id: String, reason: String = "user_discard_native") async -> Bool {
+        let status = await raw("POST", "captures/\(id)/discard", json: ["reason": reason], headers: ["x-parley-client": "native-recorder"]).status
         return (200..<300).contains(status)
     }
 

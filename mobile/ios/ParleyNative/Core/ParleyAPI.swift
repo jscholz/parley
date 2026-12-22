@@ -463,6 +463,12 @@ struct ParleyAPI {
         _ = try await call("PATCH", chatPath(chat), json: ["title": title])
     }
 
+    func meetingCount(_ chat: String) async throws -> Int {
+        struct Count: Decodable { let meeting_count: Int }
+        let url = endpoint("sessions", query: [URLQueryItem(name: "meeting_count_for", value: chat)])
+        return try await get(Count.self, url).meeting_count
+    }
+
     /// Deletes the chat on the server for every device. Cannot be undone.
     func deleteChat(_ chat: String) async throws {
         _ = try await call("DELETE", chatPath(chat))

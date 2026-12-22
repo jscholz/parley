@@ -22,6 +22,9 @@ import {
   type GatewayConversationSummary,
   type UpstreamAgent,
 } from './upstream.ts';
+import { actorFromReq, capturesForChats, deleteChatWithCaptures, sendError } from './capture.ts';
+import { clientChatId } from './artifacts.ts';
+import { pushEnvelope } from './stream.ts';
 import { markUserTitled } from './userTitles.ts';
 
 interface ParleySessionRow {
@@ -62,13 +65,22 @@ interface ParleySessionRow {
  *  unhelpful disconnected-state toast for what's really an
  *  enrichment endpoint. */
 export async function handleParleySessionsList(req, res) {
+  const url = new URL(req.url, 'http://x');
+  const ids = url.searchParams.getAll('meeting_count_for');
+  if (ids.length) {
+    try {
+      const captures = await capturesForChats(ids);
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ meeting_count: captures.length }));
+    } catch (error) { sendError(res, error); }
+    return;
+  }
   const upstream = getUpstream();
   if (!upstream) {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ sessions: [], unconfigured: true }));
     return;
   }
-  const url = new URL(req.url, 'http://x');
   const limit = Math.max(1, Math.min(200, parseInt(url.searchParams.get('limit') || '50', 10)));
   let rows: ParleySessionRow[] = [];
   try {
@@ -84,6 +96,31 @@ export async function handleParleySessionsList(req, res) {
   }
   res.writeHead(200, { 'content-type': 'application/json' });
   res.end(JSON.stringify({ sessions: rows }));
+}
+
+async function removeChat(upstream: UpstreamAgent, chat: string) {
+  await upstream.deleteConversation(chat);
+  // Some upstreams also echo this idempotent event, others have no events feed.
+  try { pushEnvelope({ type: 'conversation_deleted', chat_id: clientChatId(chat) }); }
+  catch (error) { console.warn('Chat deletion fanout failed', error); }
+}
+
+export async function removeEmptyChat(chat: string): Promise<boolean> {
+  const upstream = getUpstream();
+  if (!upstream || !/^[A-Za-z0-9._@:-]{1,128}$/.test(chat)) return false;
+  const seen = new Set<number>();
+  let before: number | undefined;
+  for (;;) {
+    const page = await upstream.getMessages(chat, { limit: 100, before, strict: true });
+    if (page.items.some(item => item.role === 'user')
+        || page.inflight?.some(event => event.type === 'user_message')) return false;
+    if (!page.has_more) break;
+    if (page.first_id == null || seen.has(page.first_id)) return false;
+    seen.add(page.first_id);
+    before = page.first_id;
+  }
+  await removeChat(upstream, chat);
+  return true;
 }
 
 /** DELETE /api/parley/sessions/<chat_id>
@@ -108,11 +145,12 @@ export async function handleParleySessionDelete(req, res, chatId: string) {
     return;
   }
   try {
-    await upstream.deleteConversation(chatId);
+    await deleteChatWithCaptures(chatId, actorFromReq(req, 'chat deleted'), () => removeChat(upstream, chatId));
   } catch (e: any) {
     console.warn(`[parley] delete failed for ${chatId}:`, e?.message);
-    res.writeHead(500, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: e?.message || 'upstream delete failed' }));
+    // A capture disappearing mid-scan is a failed delete, not a missing chat.
+    if (e?.status === 404) return sendError(res, new Error(e.message));
+    sendError(res, e);
     return;
   }
   res.writeHead(200, { 'content-type': 'application/json' });
