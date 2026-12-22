@@ -1,4 +1,4 @@
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 
 import numpy as np
 
@@ -77,3 +77,61 @@ class Playout:
             self.queued[rid] -= n
             size -= n
             yield rid, pcm[offset:offset+n]
+
+
+class Speaker:
+    """One decoded Opus packet per runner quantum, never before its deadline."""
+    def __init__(self, delay_ms):
+        if not np.isfinite(delay_ms) or delay_ms < 0:
+            raise ValueError("Invalid BENCH_PLAYOUT_MS")
+        self.delay = delay_ms / 1000
+        self.frames = deque()
+        self.pending = Counter()
+        self.sent = {}
+        self.delays = defaultdict(list)
+
+    def mark(self, pts, rid, now):
+        self.sent[pts] = rid, now
+        self.pending[rid] += 1
+
+    def receive(self, pts, pcm, now):
+        rid, sent = self.sent.pop(pts, (None, None))
+        self.frames.append((now + self.delay, rid, sent, pcm))
+
+    def pull(self, now):
+        if self.frames and self.frames[0][0] <= now:
+            _, rid, sent, pcm = self.frames.popleft()
+            if rid is not None:
+                self.pending[rid] -= 1
+                self.delays[rid].append((now - sent) * 1000)
+            return rid, pcm
+
+
+class BrowserProgress:
+    """playback.ts watchPlayback with a continuously running audio element.
+
+    aiortc lacks jitterBufferEmittedCount, so use the same zero-stats fallback.
+    This estimate must remain independent of the simulated speaker delay.
+    """
+    reply = None
+
+    def mark(self, event, now):
+        self.marked = now
+        self.sample, self.sent_ms = event["at_sample"], event["sent_ms"]
+        if self.reply != event["reply_id"]:
+            self.reply = event["reply_id"]
+            self.origin = now - (self.sent_ms - 20)/1000
+            self.last = 0
+
+    def progress(self, now, drained=False, interrupted=False):
+        played = max(self.last, min(self.sent_ms, round((now-self.origin)*1000)))
+        queued = self.sent_ms - played
+        report = retry = None
+        if interrupted or played > self.last:
+            report = dict(type="live-playback", reply_id=self.reply, played_ms=played,
+                          queued_ms=0 if interrupted else queued,
+                          at_sample=self.sample + round((now-self.marked)*24000))
+            self.last = played
+        if queued and not drained and not interrupted:
+            retry = (queued+20)/1000
+        return report, retry

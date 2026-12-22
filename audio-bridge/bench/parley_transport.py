@@ -34,6 +34,8 @@ SAGE = "ws://127.0.0.1:18080/v1/realtime"
 
 
 class MeetingTransport:
+    agent_module = bridge
+
     def __init__(self, url):
         if url != SAGE:
             raise ValueError("Only the health-checked local Sage instance is supported")
@@ -110,7 +112,7 @@ class MeetingTransport:
                 return AgentReply(True, await owner.pending[cid])
 
         for obj, key, value in [(LiveSession, "_on_event", observe), (BridgeLink, "log", assist),
-                                (bridge, "AgentTurns", lambda *_: Agent())]:
+                                (self.agent_module, "AgentTurns", lambda *_: Agent())]:
             self.stack.enter_context(patch.object(obj, key, value))
 
     async def connect(self, settings):
@@ -120,15 +122,9 @@ class MeetingTransport:
         self.stack.enter_context(patch.object(runner, "BLOCK", FRAME))
         self.stack.enter_context(patch.dict(os.environ, PARLEY_LIVE_URL=SAGE, PARLEY_LIVE_ASSISTS="client"))
         self.instrument()
-        # One unguessable invitation on loopback. Capture writes land on a local 404.
         path = "/" + secrets.token_hex(20)
-        spec = voice_config_from_env().stt
-
-        async def invite(request):
-            return await bridge.handle(request, base, spec)
-
         app = web.Application()
-        app.router.add_get(path, invite)
+        self.routes(app, path)
         self.server = web.AppRunner(app)
         await self.server.setup()
         await web.TCPSite(self.server, "127.0.0.1", 0).start()
@@ -139,23 +135,35 @@ class MeetingTransport:
                 health = await response.json()
                 if response.status != 200 or health.get("busy") is not False or health.get("conversations") != 0:
                     raise RuntimeError("Sage not idle, skipped")
-            self.ws = await self.client.ws_connect(base + path)
-            names = settings.get("names") or ["assistant"]
-            await self.ws.send_json(dict(type="start", mode="live", meeting=names[0], agentLabel=names[0],
-                                         agentAliases=names[1:], chat_id="bench", capture_id="cap_1_abcdef",
-                                         liveCallSave="off", muted=False, continuous_pcm=True,
-                                         meetingAgentSpeak="free" if settings["speak"] == "always" else "addressed"))
-            hello = await self.ws.receive_json(timeout=16)
-            if hello.get("type") != "ready":
-                raise RuntimeError("Private meeting handshake failed")
+            await self.handshake(base, path, settings)
             if "attention_s" in settings:
                 self.session.link.assist.attention_s = settings["attention_s"]
             self.start = time.monotonic()
-            self.reader = asyncio.create_task(self.read())
-            self.reader.add_done_callback(lambda task: self.queue.put_nowait(task))
         except BaseException:
             await self.close()
             raise
+
+    def routes(self, app, path):
+        spec = voice_config_from_env().stt
+
+        async def invite(request):
+            return await bridge.handle(request, self.base, spec)
+
+        app.router.add_get(path, invite)
+
+    async def handshake(self, base, path, settings):
+        self.base = base
+        self.ws = await self.client.ws_connect(base + path)
+        names = settings.get("names") or ["assistant"]
+        await self.ws.send_json(dict(type="start", mode="live", meeting=names[0], agentLabel=names[0],
+                                     agentAliases=names[1:], chat_id="bench", capture_id="cap_1_abcdef",
+                                     liveCallSave="off", muted=False, continuous_pcm=True,
+                                     meetingAgentSpeak="free" if settings["speak"] == "always" else "addressed"))
+        hello = await self.ws.receive_json(timeout=16)
+        if hello.get("type") != "ready":
+            raise RuntimeError("Private meeting handshake failed")
+        self.reader = asyncio.create_task(self.read())
+        self.reader.add_done_callback(lambda task: self.queue.put_nowait(task))
 
     async def read(self):
         async for msg in self.ws:
@@ -254,7 +262,7 @@ def meeting_socket(url):
     return MeetingTransport(url)
 
 
-async def main(name):
+async def main(name, route="socket"):
     from dotenv import dotenv_values
     root = Path("/tmp/parley-bench")
     case = load(name)
@@ -262,7 +270,8 @@ async def main(name):
     # Results are admitted at the model's 1 s step boundaries: 1.2 s typical, ~2.3 s worst.
     if "handover_spoken_within_s" in case.get("expect", {}):
         case["expect"]["handover_spoken_within_s"] = 2.5
-    case["acoustics"].update(mode="measured", path=os.environ["BENCH_IR"], delay=0, gain=1)
+    if ir := os.getenv("BENCH_IR"):
+        case["acoustics"].update(mode="measured", path=ir, delay=0, gain=1)
     logging.disable(logging.CRITICAL)
     env = dotenv_values("/home/jredacted/code/parley/.env")
     for key in ("PARLEY_PLATFORM_URL", "PARLEY_PLATFORM_TOKEN", "DEEPGRAM_API_KEY"):
@@ -270,8 +279,16 @@ async def main(name):
     if env.get("PARLEY_LIVE_DECIDER_URL"):
         os.environ.setdefault("PARLEY_LIVE_DECIDER_URL", env["PARLEY_LIVE_DECIDER_URL"])
     os.environ.setdefault("PARLEY_LIVE_DECIDER_MODEL", "gpt-6-sol")
-    transport = meeting_socket(SAGE)
+    if route == "socket":
+        transport = meeting_socket(SAGE)
+    else:
+        from bench.webrtc_transport import WebRTCTransport
+        transport = WebRTCTransport(SAGE, route.removeprefix("webrtc-"))
+
     result = await runner.run(case, transport, tts=PiperCommand(cache=root/"tts"))
+    if route != "socket":
+        root /= route
+        transport.annotate(result)
     folder = root / Path(name).stem
     folder.mkdir(exist_ok=True, parents=True)
     for i, (rid, r) in enumerate(result["reply_completeness"].items()):
@@ -297,4 +314,4 @@ async def main(name):
 
 
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main(sys.argv[1])))
+    raise SystemExit(asyncio.run(main(*sys.argv[1:])))
