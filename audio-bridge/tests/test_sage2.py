@@ -391,7 +391,8 @@ async def test_meeting_socket(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_relay_and_agent_check_share_utterance(monkeypatch):
+@pytest.mark.parametrize("custom", [False, True])
+async def test_relay_and_agent_check_share_utterance(monkeypatch, custom):
     from aiohttp import web
 
     requests = []
@@ -402,12 +403,14 @@ async def test_relay_and_agent_check_share_utterance(monkeypatch):
         return web.json_response(dict(choices=[dict(message=dict(content=decision))]))
 
     def routes(app):
-        app.router.add_post("/v1/llm/chat/completions", relay)
+        app.router.add_post(("/custom" if custom else "/v1/llm") + "/chat/completions", relay)
 
     proxy = FakeProxy()
     server = server_for(ROOT / "traces/later_reply.realtime.jsonl")
     async with serve(routes) as url:
         monkeypatch.setenv("PARLEY_PLATFORM_URL", url)
+        monkeypatch.setenv("PARLEY_LIVE_DECIDER_URL", url + "/custom" if custom else "")
+        monkeypatch.setenv("PARLEY_LIVE_DECIDER_MODEL", "bench" if custom else "")
         monkeypatch.setenv("PARLEY_PLATFORM_TOKEN", "test")
         monkeypatch.delenv("PARLEY_AGENT_LABEL", raising=False)
         async with live_call(server, proxy) as call:
@@ -419,6 +422,8 @@ async def test_relay_and_agent_check_share_utterance(monkeypatch):
             await until(lambda: requests)
             auth, body = requests[0]
             assert auth == "Bearer test" and body["reasoning_effort"] == "none"
+            assert body["model"] == ("bench" if custom else "hermes")
+            assert body["timeout"] > 0
             assert body["response_format"]["type"] == "json_schema"
             await s._on_event(dict(server.trace[16], text="Your calendar has a meeting at noon."))
             await until(lambda: proxy.posts)

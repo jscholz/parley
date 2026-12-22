@@ -957,6 +957,9 @@ class LiveSession:
             if event["seq"] <= self._last_seq:
                 return
             self._last_seq = event["seq"]
+        if kind == proto.S_SAGE_REPLY_DONE and event.get("reason") in ("interrupted", "cancelled", "canceled"):
+            logger.info("[live] sage.reply.done id=%s cause=%s evidence=%s",
+                        event.get("reply_id"), event.get("cause"), event.get("evidence"))
         if kind == proto.S_SAGE_REPLY_DONE and event.get("text"):
             self.dump.record("text", event["text"], event.get("reply_id"))
         if self.config.meeting and kind == proto.S_SAGE_REPLY_DONE:

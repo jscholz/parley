@@ -151,10 +151,14 @@ def plan_call(body: Any) -> Dict[str, Any]:
         reasoning = {"enabled": False}
     elif effort in _EFFORTS:
         reasoning = {"enabled": True, "effort": effort}
+    cap_seconds = _int_env("PARLEY_LLM_RELAY_TIMEOUT", 300, 1)
+    timeout = body.get("timeout", cap_seconds)
+    if type(timeout) not in (float, int) or not 0 < timeout < float("inf"):
+        raise RelayError(400, "invalid_request_error", "timeout must be positive seconds")
     return dict(task=None, **({"model": model_override} if model_override else {}),
                 messages=[dict(m) for m in messages], temperature=temperature,
                 max_tokens=max_tokens, tools=tools, extra_body=extra or None, reasoning_config=reasoning,
-                timeout=float(_int_env("PARLEY_LLM_RELAY_TIMEOUT", 300, 10)))
+                timeout=float(min(timeout, cap_seconds)))
 
 
 def _get(obj: Any, key: str, default: Any = None) -> Any:
@@ -382,12 +386,15 @@ async def complete(body: Any) -> Dict[str, Any]:
         raise RelayError(503, "no_model", "no model connected yet (Settings > Agent); memory is idle until one is")
     started = time.monotonic()
     try:
-        async with _gate():
+        async with asyncio.timeout(kwargs["timeout"]), _gate():
             fallback = model["model"] or "hermes"
             if schema is None:
                 out = completion_to_dict(await _call(kwargs), fallback)
             else:
                 out = await _structured_completion(kwargs, fallback, schema)
+    except asyncio.TimeoutError:
+        _record(False, "upstream timeout", model)
+        raise RelayError(504, "upstream_timeout", "upstream completion timed out")
     except RelayError as e:
         _record(False, e.message, model)
         raise

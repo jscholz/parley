@@ -76,7 +76,9 @@ class BridgeLink:
         self.requests = {}
         url = os.getenv("PARLEY_PLATFORM_URL", "").rstrip("/")
         token = os.getenv("PARLEY_PLATFORM_TOKEN")
-        self.relay = OpenAICompatibleDecider(url + "/v1/llm", "hermes", token, {"reasoning_effort": "none"})
+        url = os.getenv("PARLEY_LIVE_DECIDER_URL") or (url + "/v1/llm" if url else "")
+        model = os.getenv("PARLEY_LIVE_DECIDER_MODEL") or "hermes"
+        self.relay = OpenAICompatibleDecider(url, model, token, {"reasoning_effort": "none"})
         p = profile(session)
         names = None if session.config.meeting else ()
         if session.config.meeting and not p:
@@ -171,6 +173,8 @@ class BridgeLink:
             answer = await self.dispatch(prompt, meta)
             check["result"] = meta, answer
             return Completion(answer)
+        if kwargs.get("timeout_s") is not None:
+            kwargs["options"] = {**(kwargs.get("options") or {}), "timeout": kwargs["timeout_s"]}
         return await self.relay.complete(messages, **kwargs)
 
 

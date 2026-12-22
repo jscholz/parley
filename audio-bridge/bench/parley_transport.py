@@ -1,0 +1,293 @@
+"""Single-session private bridge for sage_bench. No production listener or proxy."""
+import asyncio
+import json
+import logging
+import os
+import secrets
+import sys
+import time
+from collections import Counter, defaultdict
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
+
+import aiohttp
+import numpy as np
+from aiohttp import web
+from scipy.io import wavfile
+
+import meeting_socket as bridge
+from agent_turn import AgentReply
+from bench.playout import Playout
+from config import voice_config_from_env
+from live_assist import BridgeLink
+from live_voice import LiveSession
+from sage_bench import runner
+from sage_bench.metrics import failures
+from sage_bench.scenario import load
+from sage_bench.speech import RATE
+from sage_bench.transport import normalize
+from sage_bench.tts import PiperCommand
+
+FRAME = RATE // 50
+SAGE = "ws://127.0.0.1:18080/v1/realtime"
+
+
+class MeetingTransport:
+    def __init__(self, url):
+        if url != SAGE:
+            raise ValueError("Only the health-checked local Sage instance is supported")
+        self.fifo = Playout()
+        self.queue = asyncio.Queue()
+        self.pending = {}
+        self.generated = Counter()
+        self.done = {}
+        self.ids = {}
+        self.ack = set()
+        self.reported = defaultdict(lambda: -1)
+        self.audio = defaultdict(bytearray)
+        self.trace = []
+        self.stack = ExitStack()
+
+    def emit(self, event):
+        self.trace.append(dict(t=round(time.monotonic()-self.start, 4), **event))
+        self.queue.put_nowait(event)
+
+    def observe(self, raw):
+        kind = raw["type"]
+        if kind == "error":
+            self.emit(dict(type="upstream_error", code=(raw.get("error") or {}).get("code")))
+            return
+        if kind == "response.function_call_arguments.done":
+            return  # Only actual AgentTurns requests should launch answer timers.
+        event = normalize(raw)
+        if not event:
+            return
+        if event["type"] == "audio":
+            self.generated[event["reply_id"]] += len(event["pcm"])
+        elif event["type"] == "done":
+            self.trace.append(dict(raw, t=time.monotonic()-self.start))
+            self.done[event["reply_id"]] = event
+        elif event["type"] == "cleared":
+            self.trace.append(dict(t=time.monotonic()-self.start, **raw))
+        else:
+            self.emit(event)
+
+    def instrument(self):
+        owner = self
+        original = LiveSession._on_event
+        log = BridgeLink.log
+
+        async def observe(session, event):
+            owner.session = session
+            owner.observe(event)
+            await original(session, event)
+
+        def assist(link, event):
+            if event["type"] == "assist.transcript":
+                owner.emit(dict(event, type="submitted"))
+            elif event["type"] == "assist.decision":
+                owner.observe(event)
+            elif event["type"] == "assist.error":
+                owner.emit(dict(type="assist_error", utterance_id=event.get("utterance_id")))
+            log(link, event)
+
+        class Agent:
+            async def run(self):
+                await asyncio.Future()
+
+            async def append_spoken(self, *args):
+                pass
+
+            async def ask(self, prompt, timeout, *, attachments, live_ask):
+                cid = live_ask["call_id"]
+                if live_ask["kind"] == "check":
+                    return AgentReply(True, "Confirmed")
+                owner.pending[cid] = asyncio.get_running_loop().create_future()
+                owner.emit(dict(type="call", call_id=cid, query=live_ask.get("request")))
+                return AgentReply(True, await owner.pending[cid])
+
+        for obj, key, value in [(LiveSession, "_on_event", observe), (BridgeLink, "log", assist),
+                                (bridge, "AgentTurns", lambda *_: Agent())]:
+            self.stack.enter_context(patch.object(obj, key, value))
+
+    async def connect(self, settings):
+        if settings["input"]["echo"] != "raw":
+            raise ValueError("meeting_socket requires raw echo")
+        self.start = time.monotonic()
+        self.stack.enter_context(patch.object(runner, "BLOCK", FRAME))
+        self.stack.enter_context(patch.dict(os.environ, PARLEY_LIVE_URL=SAGE, PARLEY_LIVE_ASSISTS="client"))
+        self.instrument()
+        # One unguessable invitation on loopback. Capture writes land on a local 404.
+        path = "/" + secrets.token_hex(20)
+        spec = voice_config_from_env().stt
+
+        async def invite(request):
+            return await bridge.handle(request, base, spec)
+
+        app = web.Application()
+        app.router.add_get(path, invite)
+        self.server = web.AppRunner(app)
+        await self.server.setup()
+        await web.TCPSite(self.server, "127.0.0.1", 0).start()
+        base = f"http://127.0.0.1:{self.server.addresses[0][1]}"
+        self.client = aiohttp.ClientSession()
+        try:
+            async with self.client.get("http://127.0.0.1:18080/api/health", timeout=4) as response:
+                health = await response.json()
+                if response.status != 200 or health.get("busy") is not False or health.get("conversations") != 0:
+                    raise RuntimeError("Sage not idle, skipped")
+            self.ws = await self.client.ws_connect(base + path)
+            names = settings.get("names") or ["assistant"]
+            await self.ws.send_json(dict(type="start", mode="live", meeting=names[0], agentLabel=names[0],
+                                         agentAliases=names[1:], chat_id="bench", capture_id="cap_1_abcdef",
+                                         liveCallSave="off", muted=False, continuous_pcm=True,
+                                         meetingAgentSpeak="free" if settings["speak"] == "always" else "addressed"))
+            hello = await self.ws.receive_json(timeout=16)
+            if hello.get("type") != "ready":
+                raise RuntimeError("Private meeting handshake failed")
+            if "attention_s" in settings:
+                self.session.link.assist.attention_s = settings["attention_s"]
+            self.start = time.monotonic()
+            self.reader = asyncio.create_task(self.read())
+            self.reader.add_done_callback(lambda task: self.queue.put_nowait(task))
+        except BaseException:
+            await self.close()
+            raise
+
+    async def read(self):
+        async for msg in self.ws:
+            if msg.type == aiohttp.WSMsgType.BINARY:
+                self.fifo.append(msg.data)
+                continue
+            e = msg.json()
+            kind, rid = e["type"], e.get("reply_id")
+            if kind == "live-reply":
+                self.fifo.begin(rid)
+                self.ids[rid] = self.session.peer.reply_items[rid]
+                if e.get("playback_ack"):
+                    self.ack.add(rid)
+                self.emit(dict(type="reply_start", reply_id=self.ids[rid]))
+            elif kind == "live-reply-end":
+                self.fifo.finish(rid)
+            elif kind == "live-interrupted":
+                self.fifo.cut(rid)
+                item = self.ids.get(rid)
+                self.emit(dict(type="cleared", reply_id=item, reason=self.done.get(item, {}).get("cause")))
+            elif kind == "error" or e.get("state") in ("failed", "reconnecting", "ended"):
+                raise ConnectionError("Meeting failed or reconnected")
+
+    async def events(self):
+        while True:
+            event = await self.queue.get()
+            if isinstance(event, asyncio.Task):
+                await event
+                raise ConnectionError("Meeting closed")
+            if isinstance(event, asyncio.Future):
+                event.set_result(None)
+            else:
+                yield event
+
+    async def send_audio(self, pcm_int16, rate):
+        if rate != RATE or len(pcm_int16) % FRAME:
+            raise ValueError("Expected whole 20 ms frames at 24 kHz")
+        for frame in pcm_int16.reshape(-1, FRAME):
+            await self.ws.send_bytes(frame.astype("<i2", copy=False).tobytes())
+        # Hand the bench only the next render quantum. Its queue drains before
+        # another cut can arrive. Never expose upstream PCM as speaker audio.
+        for rid, pcm in self.fifo.pull(len(pcm_int16)):
+            item = self.ids[rid]
+            self.audio[item].extend(pcm.tobytes())
+            self.queue.put_nowait(dict(type="audio", reply_id=item, pcm=pcm))
+        # Sage can finish generating seconds before the socket drains.
+        # Delay bench after_reply scheduling until the phone has drained too.
+        for item in list(self.done):
+            in_flight = any(name == item for _, name in self.session.peer.groups.values())
+            if in_flight and item not in self.ids.values():
+                continue
+            if item != self.session.peer.item and not any(
+                    name == item and (self.fifo.current == rid or self.fifo.queued[rid])
+                    for rid, name in self.ids.items()):
+                self.emit(self.done.pop(item))
+        barrier = asyncio.get_running_loop().create_future()
+        self.queue.put_nowait(barrier)
+        await barrier
+
+    async def send_playback(self, reply_id, played_ms, at_sample, queued_ms):
+        rid = next(i for i, name in self.ids.items() if name == reply_id)
+        played = round(played_ms*24)
+        queued = self.fifo.queued[rid]
+        if rid in self.ack and played != self.reported[rid] and (not queued or played-self.reported[rid] >= 4800):
+            await self.ws.send_json(dict(type="live-playback", reply_id=rid, played_ms=played//24,
+                                         queued_ms=queued//24, at_sample=at_sample))
+            self.reported[rid] = played
+
+    async def answer_call(self, call_id, text):
+        self.pending.pop(call_id).set_result(text)
+        self.emit(dict(type="delegation_end", call_id=call_id))
+
+    async def send_control(self, event):
+        if event["type"] == "sage.inject":
+            await self.session.command("sage.inject", query=event["query"], content=event["content"])
+            return
+        if event["type"] == "sage.mute":
+            event = dict(type="meeting-mute", muted=event["on"])
+        if event["type"] == "meeting-mute" and event["muted"]:
+            self.fifo.cut()
+        await self.ws.send_json(event)
+
+    async def close(self):
+        try:
+            if hasattr(self, "ws"):
+                await self.ws.close()
+            await self.client.close()
+            await self.server.cleanup()
+        finally:
+            self.stack.close()
+
+
+def meeting_socket(url):
+    return MeetingTransport(url)
+
+
+async def main(name):
+    from dotenv import dotenv_values
+    root = Path("/tmp/parley-bench")
+    case = load(name)
+    case["settings"]["input"]["echo"] = "raw"
+    case["acoustics"].update(mode="measured", path=os.environ["BENCH_IR"], delay=0, gain=1)
+    logging.disable(logging.CRITICAL)
+    env = dotenv_values("/home/jredacted/code/parley/.env")
+    for key in ("PARLEY_PLATFORM_URL", "PARLEY_PLATFORM_TOKEN", "DEEPGRAM_API_KEY"):
+        os.environ[key] = env[key]
+    if env.get("PARLEY_LIVE_DECIDER_URL"):
+        os.environ.setdefault("PARLEY_LIVE_DECIDER_URL", env["PARLEY_LIVE_DECIDER_URL"])
+    os.environ.setdefault("PARLEY_LIVE_DECIDER_MODEL", "gpt-5.6-luna")
+    transport = meeting_socket(SAGE)
+    result = await runner.run(case, transport, tts=PiperCommand(cache=root/"tts"))
+    folder = root / Path(name).stem
+    folder.mkdir(exist_ok=True, parents=True)
+    for i, (rid, r) in enumerate(result["reply_completeness"].items()):
+        n = transport.generated[rid]
+        r["generated_seconds"] = n/RATE
+        played = round(r["played_seconds"] * RATE)
+        r["ratio"] = played/n if n else None
+        r["wav"] = f"reply-{i+1}.wav"
+        wavfile.write(folder/r["wav"], RATE, np.frombuffer(transport.audio[rid], "<i2", count=played))
+    result.update(events=transport.trace, drops=transport.fifo.drops, underruns=transport.fifo.underruns,
+                  failures=failures(result, case.get("expect", {})))
+    (folder/"result.json").write_text(json.dumps(result, indent=2))
+    durations = ", ".join(f"{r['played_seconds']:.2f}/{r['generated_seconds']:.2f}"
+                          for r in result["reply_completeness"].values())
+    latency = ", ".join(f"{t:.2f}" for t in result["decision_latency"])
+    spoken = ", ".join("missing" if t is None else f"{t:.2f}" for t in result["handover_to_spoken"].values())
+    print(name, "FAIL" if result["failures"] else "PASS", result["false_interrupts"],
+          f"{result['barge_ins_caught']}/{result['barge_ins_attempted']}", durations or "-",
+          spoken or "-", latency or "-", sep=" | ", flush=True)
+    for error in result["failures"]:
+        print(name, error, file=sys.stderr)
+    return int(bool(result["failures"]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main(sys.argv[1])))

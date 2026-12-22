@@ -269,3 +269,27 @@ def test_unstructured_reply_untouched(monkeypatch):
     assert calls[0]["messages"] == [{"role": "user", "content": "Extract facts"}]
     assert _body(resp)["choices"][0]["message"]["content"] == reply
     assert rl.status()["json_enforced"] == 0
+
+
+def test_request_timeout_bounds_hung_caller(monkeypatch):
+    monkeypatch.setenv("PARLEY_LLM_RELAY_TIMEOUT", "3")
+    body = {"messages": [{"role": "user", "content": "hi"}]}
+    assert rl.plan_call(body)["timeout"] == 3
+    assert rl.plan_call(dict(body, timeout=30))["timeout"] == 3
+    for value in [0, -1, "1", True, float("nan"), float("inf")]:
+        with pytest.raises(rl.RelayError, match="timeout"):
+            rl.plan_call(dict(body, timeout=value))
+
+    cancelled = []
+
+    async def hung(**kwargs):
+        assert kwargs["timeout"] == .02
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.append(True)
+
+    monkeypatch.setattr(rl, "_caller", hung)
+    with pytest.raises(rl.RelayError) as exc:
+        _run(asyncio.wait_for(rl.complete(dict(body, timeout=.02)), 1))
+    assert exc.value.status == 504 and cancelled

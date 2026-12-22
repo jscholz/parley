@@ -32,6 +32,8 @@ Environment of the audio bridge, read once at boot:
 | Variable | Required | Meaning |
 |---|---|---|
 | `PARLEY_LIVE_URL` | yes | WebSocket URL of the server. `wss://api.openai.com/v1/realtime` for OpenAI, `ws://127.0.0.1:8000/v1/realtime` for a local one. `http(s)://` is read as `ws(s)://`. Unset = live voice off. |
+| `PARLEY_LIVE_DECIDER_URL` | no | OpenAI-compatible base URL, defaults to `$PARLEY_PLATFORM_URL/v1/llm`. The bridge appends `/chat/completions` and sends the platform bearer token. Use only a trusted endpoint. |
+| `PARLEY_LIVE_DECIDER_MODEL` | no | Requested model, default `hermes`. The Hermes relay always uses the connected model. |
 | `PARLEY_LIVE_ASSISTS` | no | `client` (default on sage.2, uses Deepgram and the Hermes relay) or `server` (hosted). See §11. |
 | `PARLEY_LIVE_API_KEY` | no | Sent as `Authorization: Bearer <key>`. |
 | `PARLEY_LIVE_MODEL` | no | Sent as the `model` query parameter (OpenAI: `gpt-realtime-2.1`). |
@@ -621,6 +623,12 @@ Explicit `client` requires sage.2.
 
 Configure Deepgram STT and supply `PARLEY_PLATFORM_URL` and
 `PARLEY_PLATFORM_TOKEN` for the Hermes `/v1/llm/chat/completions` relay.
+The bridge passes the decider deadline as `timeout` in seconds. The Hermes
+relay accepts positive numbers and caps the whole queued completion, including
+JSON repair, at `PARLEY_LLM_RELAY_TIMEOUT` (default 300 seconds). A timeout
+returns HTTP 504. Interrupted `sage.reply.done` log entries include the reply
+ID, cause and Sage's acoustic evidence.
+
 Microphone audio goes to Deepgram. Selected text goes to the relay for
 decisions with `reasoning_effort=none`. When Sage requests an answer
 check, the bridge sends its question through the same agent turn path
@@ -765,3 +773,39 @@ cancellation and `raw` otherwise. The bridge checks the selected mode before
 sending audio. With `playback_ack`, it reports playout against the server
 item ID and the 24 kHz microphone clock. Sage handles echo cancellation and
 Assist filters self-speech from raw microphone transcripts.
+
+### Private simulated phone bench
+
+From this checkout, run `scripts/audio-bench.sh` for the five raw meeting
+scenarios, or pass names such as `scripts/audio-bench.sh meeting_handover`.
+Each scenario gets a separate Python process. The script uses the pinned
+Python environment, the adjacent Sage checkout, cached Amy Piper voice and
+private iPhone impulse response at the paths in the script. Install SciPy
+and python-dotenv in that environment or in `/tmp/parley-bench/deps`.
+The latter works with a read-only venv using
+`uv --no-cache pip install --python /tmp/parley-worktrees/vp-venv-pinned/bin/python --target /tmp/parley-bench/deps --no-deps scipy python-dotenv`.
+
+The runner reads Deepgram and relay credentials from the live Parley
+`.env` in process. It requests `gpt-5.6-luna` by default. It checks Sage
+on port 18080 immediately before each invitation and skips a non-idle
+server. It binds a random loopback port with a private invitation path.
+Only the local meeting handler receives the start message. The capture
+URL stays on that listener. AgentTurns waits for the bench's delayed
+answer for delegations and returns Confirmed for answer checks.
+Scenario injections use LiveSession.command. No production proxy,
+bridge listener or synthetic STT submissions are involved.
+
+The transport observes upstream metadata in process and counts generated
+samples before bridge buffering. Only websocket PCM enters the 24 kHz
+FIFO. The bench renders in 20 ms blocks with the Swift prefill, timeout,
+frame limit and per-ID cuts. Its microphone simulation, timing jitter,
+playback counters and expectation checks remain active. It cannot model
+iOS audio thread contention or hardware latency.
+
+Inspect `/tmp/parley-bench/<scenario>/result.json` and its per-reply
+`reply-*.wav` files. WAVs contain the samples played for each reply,
+excluding idle time. Decision latency starts at the bridge transcript
+and can include answer checks. Hand-over latency starts when the bench
+supplies the answer. A scenario can pass its expectations with an
+unfinished reply at the time limit. Check the individual durations,
+termination reasons, cuts and evidence.
