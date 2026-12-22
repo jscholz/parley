@@ -94,6 +94,11 @@ class FakeTextarea {
   }
   setRangeText(text: string, start: number, end: number, _mode: string) {
     this.value = this.value.slice(0, start) + text + this.value.slice(end);
+    // HTML spec 'preserve' (the fake used to leave the selection untouched).
+    const delta = text.length - (end - start);
+    const s = this.selectionStart, e = this.selectionEnd;
+    this.selectionStart = s > end ? s + delta : s > start ? start : s;
+    this.selectionEnd = e > end ? e + delta : e > start ? start + text.length : e;
   }
   setSelectionRange(start: number, end: number) {
     this.selectionStart = start;
@@ -221,8 +226,8 @@ describe('dictate — late final after user-driven reset', () => {
     // The user's caret must not be yanked back to the utterance.
     assert.equal(
       textarea.selectionStart,
-      newCursor,
-      'user caret must stay where the user put it',
+      textarea.value.length,
+      'user caret must stay where the user put it (the end of the text, which got shorter)',
     );
   });
 
@@ -280,7 +285,7 @@ describe('dictate — late final after user-driven reset', () => {
     );
     assert.equal(countOccurrences(textarea.value, 'First utterance partial'), 1);
     // Caret must not be yanked to the end of the revised interim.
-    assert.equal(textarea.selectionStart, newCursor);
+    assert.equal(textarea.selectionStart, textarea.value.length);   // same place in the text; the index moved with the revision
   });
 
   it('caret move AT REST (all speech baked) closes the utterance; the NEXT speech anchors there', () => {

@@ -36,9 +36,13 @@ class FakeTextarea {
   setRangeText(text: string, start: number, end: number, _mode: string) {
     this.value = this.value.slice(0, start) + text + this.value.slice(end);
     const delta = text.length - (end - start);
-    const fix = (p: number) => (p > end ? p + delta : p > start ? start : p);
-    this.selectionStart = fix(this.selectionStart);
-    this.selectionEnd = fix(this.selectionEnd);
+    // HTML spec, 'preserve': a point inside (start, end] goes to `start` when
+    // it is the selection's start and to the NEW end when it is its end — so a
+    // caret at the end of the replaced range becomes a selection of the text.
+    const newEnd = start + text.length;
+    const s = this.selectionStart, e = this.selectionEnd;
+    this.selectionStart = s > end ? s + delta : s > start ? start : s;
+    this.selectionEnd = e > end ? e + delta : e > start ? newEnd : e;
   }
   setSelectionRange(a: number, b: number) { this.selectionStart = a; this.selectionEnd = b; }
   dispatchEvent(ev: any) { for (const fn of this.listeners[ev.type] || []) fn(ev); }
@@ -100,6 +104,30 @@ describe('live dictation — fitting, join rule, cancel, two-pass', () => {
     p.final('At the bottom.');
     assert.equal(ta.value, 'Can you add a section at the bottom about where we landed');
     assert.equal(ta.selectionStart, 'Can you add a section at the bottom'.length);
+  });
+
+  it('back from another window mid-phrase: the unfinished words are never left selected', async () => {
+    await begin('Note: ');
+    p.interim('call the');
+    assert.equal(ta.selectionStart, ta.selectionEnd);
+    // Returning to the window focuses the composer, which detaches the caret.
+    ta.dispatchEvent({ type: 'focus' });
+    p.interim('call the plumber');
+    assert.equal(ta.value, 'Note: call the plumber');
+    assert.equal(ta.selectionStart, ta.selectionEnd, 'no selection over the interim');
+    assert.equal(ta.selectionEnd, ta.value.length, 'caret follows the end of the phrase');
+    p.final('Call the plumber tomorrow.');
+    assert.equal(ta.selectionStart, ta.selectionEnd);
+    assert.equal(ta.value.slice(0, ta.selectionEnd).trimEnd(), 'Note: call the plumber tomorrow.');
+  });
+
+  it('a caret the user parked before the phrase stays put while it streams', async () => {
+    await begin('Note: ');
+    p.interim('call the');
+    ta.dispatchEvent({ type: 'focus' });
+    ta.selectionStart = ta.selectionEnd = 2;
+    p.interim('call the plumber');
+    assert.deepEqual([ta.selectionStart, ta.selectionEnd], [2, 2]);
   });
 
   it('join rule across a pause: "to." + "Go home." → "to go home."', async () => {

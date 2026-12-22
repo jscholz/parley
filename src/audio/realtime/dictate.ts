@@ -1002,7 +1002,28 @@ function writeRange(start: number, end: number, text: string): void {
     // didn't auto-grow.
     // Our own onUserInput sees this event but `updating=true` makes
     // it a no-op for the state machine.
+    const selStart = composerInput.selectionStart ?? 0;
+    const selEnd = composerInput.selectionEnd ?? selStart;
     composerInput.setRangeText(text, start, end, 'preserve');
+    // 'preserve' turns a caret that sat inside or at the end of the replaced
+    // range into a SELECTION of the whole new text (start stays at `start`,
+    // end moves to the new end). setCursor() collapses it again while the
+    // caret follows the speech, but not once the caret is detached — and
+    // coming back to the window focuses the composer, which detaches it. The
+    // unfinished phrase then sat selected, and the next thing typed or pasted
+    // replaced it (his 2026-12-22 report). Put the selection back ourselves:
+    // points before the range stay, points after it shift, points inside
+    // follow the end of the new text. Only when the browser got it wrong, so
+    // a caret the user parked elsewhere sees no programmatic selection call.
+    const delta = text.length - (end - start);
+    const newEnd = start + text.length;
+    const fix = (p: number) => (p <= start ? p : p >= end ? p + delta : Math.min(p, newEnd));
+    const wantStart = fix(selStart);
+    const wantEnd = selStart === selEnd ? wantStart : fix(selEnd);
+    if (composerInput.selectionStart !== wantStart || composerInput.selectionEnd !== wantEnd) {
+      composerInput.setSelectionRange(wantStart, wantEnd);
+      lastSetCursor = wantStart;
+    }
     composerInput.dispatchEvent(new Event('input', { bubbles: true }));
   } finally {
     updating = false;
