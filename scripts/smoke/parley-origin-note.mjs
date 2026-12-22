@@ -1,5 +1,5 @@
 // A turn Parley itself sent the agent (origin "parley": the meeting hand-off)
-// shows as a quiet collapsed line "Transcript sent to <agent> for summary",
+// shows as a quiet collapsed line "Transcript sent to the agent for summary",
 // not as the user's own bubble; opening it shows the full instruction
 // (2026-12-15). A normal user turn in the same chat is still a bubble.
 
@@ -44,7 +44,7 @@ export default async function run({ page, log }) {
       ownBubble: bubbles.some((t) => t.includes('ORIG-SEED')),
     };
   });
-  assert(/^Transcript sent to .+ for summary$/.test(state.summary), `summary: ${JSON.stringify(state.summary)}`);
+  assert(/^Transcript sent to the agent for summary$/.test(state.summary), `summary: ${JSON.stringify(state.summary)}`);
   assert(state.open === false, 'collapsed by default');
   assert(!state.bubbleHasHandoff, 'the hand-off must not be a user bubble');
   assert(state.ownBubble, 'the user\'s own turn is still a bubble');

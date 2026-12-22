@@ -12,6 +12,18 @@ struct DocumentView: View {
     /// The line under the title: kind and when ("Meeting · 15 Dec 11:54 · 20:00").
     var meta: String? = nil
     var liveMeeting = false
+    @State private var rows: [MeetingBubble] = []
+    @State private var started: Date?
+    @State private var editing: String?
+    @State private var newName = ""
+    @State private var renamed: [String: String] = [:]
+    @State private var failed = false
+    private var live: Bool {
+        guard let meeting else { return false }
+        if text.contains("_Recorded ") { return false }
+        return liveMeeting || text.contains("_Live transcript —") || MeetingRecorder.shared.captureID == meeting.capture
+    }
+
     @State private var following = true
     @State private var chunks: [String] = []
 
@@ -22,7 +34,7 @@ struct DocumentView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Theme.Space.lg).padding(.vertical, Theme.Space.xs)
             }
-            if let meeting, !MeetingRecorder.shared.isRecording {
+            if let meeting, !live, !MeetingRecorder.shared.isRecording {
                 MeetingAudioBar(audio: MeetingAudio.shared)
                     .onAppear { MeetingAudio.shared.load(capture: meeting.capture, title: title, api: meeting.api, durationHint: meeting.duration) }
             }
@@ -30,7 +42,7 @@ struct DocumentView: View {
         }
         .environment(\.openURL, OpenURLAction { url in
             guard url.scheme == TranscriptSeek.scheme, let s = Double(url.host() ?? "") else { return .systemAction }
-            guard !MeetingRecorder.shared.isRecording else { return .handled }
+            guard !live, !MeetingRecorder.shared.isRecording else { return .handled }
             MeetingAudio.shared.seek(to: s, play: true)
             return .handled
         })
@@ -40,7 +52,9 @@ struct DocumentView: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Theme.Space.md) {
-                    if markdown {
+                    if meeting != nil {
+                        ForEach(rows) { bubble($0) }
+                    } else if markdown {
                         ForEach(Array(chunks.enumerated()), id: \.offset) { _, chunk in
                             Markdown(chunk).markdownTheme(.parley).textSelection(.enabled)
                         }
@@ -57,10 +71,72 @@ struct DocumentView: View {
                 .padding(Theme.Space.lg)
             }
             .background(Theme.Colors.bg)
+            .task(id: live) {
+                guard let meeting, live else { started = nil; return }
+                if MeetingRecorder.shared.captureID == meeting.capture { started = MeetingRecorder.shared.startedAt }
+                else if let date = await meeting.api.meetingStart(meeting.capture), !Task.isCancelled { started = date }
+            }
+            .onChange(of: started) { _, date in rows = MeetingBubble.parse(text, start: date) }
             .onChange(of: text, initial: true) { _, value in
-                let follow = meeting != nil && following && (liveMeeting || MeetingRecorder.shared.captureID == meeting?.capture)
-                chunks = MarkdownChunks.split(meeting == nil ? value : TranscriptSeek.linkify(value))
-                if follow { Task { @MainActor in reader.scrollTo("end", anchor: .bottom) } }
+                guard meeting != nil else { chunks = MarkdownChunks.split(value); return }
+                rows = MeetingBubble.parse(value, start: started)
+                for row in rows {
+                    if let key = row.speaker, renamed[key] == (row.name ?? "") { renamed[key] = nil }
+                }
+                if following && live { Task { @MainActor in reader.scrollTo("end", anchor: .bottom) } }
+            }
+            .alert("Rename speaker", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+                TextField("Clear to reset", text: $newName)
+                Button("Save") {
+                    guard let meeting, let id = editing else { return }
+                    let value = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Task {
+                        do {
+                            try await meeting.api.renameSpeaker(meeting.capture, speaker: id, name: value)
+                            renamed[id] = value
+                        } catch { failed = true }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("Couldn’t rename speaker. Try a short name without special characters.", isPresented: $failed) {}
+        }
+    }
+
+    @ViewBuilder private func bubble(_ row: MeetingBubble) -> some View {
+        if row.note {
+            Markdown(TranscriptSeek.linkify(row.text)).markdownTheme(.parley)
+        } else {
+            let name = row.speaker.flatMap { renamed[$0] } ?? row.name ?? ""
+            let color = name.isEmpty ? Theme.Colors.textSecondary : Theme.Colors.accent
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+                Group {
+                    if let time = row.timestamp {
+                        Button {
+                            MeetingAudio.shared.seek(to: Double(time), play: true)
+                        } label: {
+                            if live, let started {
+                                Text(started.addingTimeInterval(Double(time)), format: .dateTime.hour().minute())
+                            } else { Text(MeetingAudioBar.clock(Double(time))) }
+                        }
+                        .disabled(live || MeetingRecorder.shared.isRecording)
+                    } else { Color.clear.frame(height: 1) }
+                }
+                .font(.caption2.monospacedDigit()).foregroundStyle(Theme.Colors.textSecondary).frame(width: 60)
+                VStack(alignment: .leading, spacing: 4) {
+                    if row.header {
+                        Button(name.isEmpty ? row.unnamedLabel : name) {
+                            newName = name
+                            editing = row.speaker
+                        }
+                        .disabled(row.speaker == nil).buttonStyle(.plain).font(.caption.bold()).foregroundStyle(color)
+                    }
+                    Text(verbatim: row.text).textSelection(.enabled)
+                        .padding(Theme.Space.sm)
+                        .background(name.isEmpty ? Theme.Colors.surfaceRaised : Theme.Colors.accentSoft,
+                                    in: RoundedRectangle(cornerRadius: 15))
+                        .opacity(row.draft && live ? 0.7 : 1)
+                }
             }
         }
     }
@@ -77,7 +153,6 @@ struct CallPlayer: View {
     let api: ParleyAPI
     let call: CallSession
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("agentLabel") private var agentLabel = "Parley"
     @State private var details: CallRecording?
     @State private var frames: FrameTimeline?
     @State private var loaded = false
@@ -149,7 +224,7 @@ struct CallPlayer: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .task(id: recording.id) {
                 repeat {
-                    let next = await api.callRecording(recording.id, agent: agentLabel)
+                    let next = await api.callRecording(recording.id)
                     guard !Task.isCancelled else { return }
                     if let next { details = next }
                     if !textOnly { frames = await api.callFrames(recording.id) }

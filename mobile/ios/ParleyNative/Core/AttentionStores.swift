@@ -161,6 +161,16 @@ final class DocShelfStore {
         }
     }
 
+    func discardMeeting(_ id: String) {
+        if fresh?.captureId == id { fresh = nil }
+        if let doc = meetingDocs.removeValue(forKey: id) { contents[doc.id] = nil }
+        for doc in shelf.open where doc.captureId == id {
+            contents[doc.id] = nil
+            shelf = shelf.removing(doc.id)
+        }
+        shelf.closed.removeAll { $0.captureId == id }
+    }
+
     func dismissFresh() { fresh = nil }
 
     func content(for doc: ShelfDoc, api: ParleyAPI) async -> DocContent? {

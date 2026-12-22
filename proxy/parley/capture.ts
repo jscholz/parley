@@ -579,8 +579,8 @@ export function stallWarningText(m: CaptureManifest, silentForMs: number, lastHe
   const got = m.segments.length;
   if (lastHealth && lastHealth.recorder_state === 'recording') {
     return {
-      title: `"${m.title}": no contact with your phone for ${mins}m`,
-      body: `${got ? `${got} segment${got === 1 ? '' : 's'} received so far. ` : ''}If the phone is only offline it keeps recording and uploads when it reconnects. If it shows no orange mic dot, open Parley.`,
+      title: `"${m.title}": no contact with your device for ${mins}m`,
+      body: `${got ? `${got} segment${got === 1 ? '' : 's'} received so far. ` : ''}If the device is only offline it keeps recording and uploads when it reconnects. If the microphone indicator is off, open Parley.`,
     };
   }
   return {
@@ -680,7 +680,7 @@ async function sweepLocked(opts?: { supersedePending?: boolean }): Promise<void>
               healDeferredAudited.add(`${m.id}:silent`);
               void audit(m, 'heal-deferred', {
                 actor: { source: 'sweep' },
-                reason: `no contact, but the phone's last report said it was recording — waiting up to ${Math.round(PHONE_SILENT_HEAL_MS / 3600000)}h before finalising`,
+                reason: `no contact, but the device's last report said it was recording — waiting up to ${Math.round(PHONE_SILENT_HEAL_MS / 3600000)}h before finalising`,
               });
             }
             return;

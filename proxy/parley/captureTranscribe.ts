@@ -559,11 +559,11 @@ function renderDiarized(
       lines.push(`**[MARK ${fmtOffset(marks[markIdx].t_ms)}]**`, '');
       markIdx += 1;
     }
-    if (u.speaker !== curSpeaker) {
+    if (u.speaker !== curSpeaker || turn.length >= 3 || Math.floor(u.start / 60) !== Math.floor(turnStart / 60)) {
       flush();
       curSpeaker = u.speaker;
-      turnStart = u.start;
     }
+    if (!turn.length) turnStart = u.start;
     turn.push(u.text);
   }
   flush();
@@ -720,7 +720,7 @@ async function reingestIfGrown(done: CaptureManifest): Promise<void> {
   const sent = (cfg?.dispatchFn ?? dispatchInternalMessage)(
     done.linked_chat,
     `📼 Recording "${done.title}" has now finished for real (${fmtOffset(nowDur)}, ${segs(done.segments.length)}). `
-    + `The earlier "finished" at ${fmtOffset(beforeDur)} / ${segs(before)} was partial — my phone was offline and `
+    + `The earlier "finished" at ${fmtOffset(beforeDur)} / ${segs(before)} was partial — my device was offline and `
     + 'uploaded the rest of the meeting afterwards. The transcript was rebuilt over the whole meeting with speaker '
     + `labels: ${transcriptPath(done)}\n\n`
     + 'Re-ingest it following the meeting-transcript-ingest skill if available; otherwise read it and update your '

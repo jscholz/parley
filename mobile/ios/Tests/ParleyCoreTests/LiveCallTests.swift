@@ -157,7 +157,7 @@ final class DuplexEnvelopeTests: XCTestCase {
     }
 
     func testFailureTerminatesAndBusyIsDistinct() {
-        XCTAssertEqual(receive(#"{"type":"live-state","state":"failed","detail":"busy with other calls"}"#), "Live voice unavailable: busy with other calls")
+        XCTAssertEqual(receive(#"{"type":"live-state","state":"failed","detail":"busy with other calls"}"#), "Agent unavailable: busy with other calls")
         XCTAssertTrue(LiveCallState.offerError(503, detail: nil).contains("busy"))
         XCTAssertTrue(LiveCallState.offerError(0, detail: nil).contains("reached"))
         XCTAssertTrue(LiveCallState.offerError(501, detail: nil).contains("configured"))
@@ -184,7 +184,7 @@ final class DuplexEnvelopeTests: XCTestCase {
         state.showNote("Camera interrupted", now: now)
         _ = state.receive(Data(#"{"type":"live-delegation","state":"failed"}"#.utf8), now: now + 5)
         state.tick(now + 9)
-        XCTAssertEqual(state.note, "Your agent did not answer.")
+        XCTAssertEqual(state.note, "The agent did not answer.")
         state.tick(now + 16)
         XCTAssertNil(state.note)
         XCTAssertEqual(state.recording, .unknown)
@@ -563,8 +563,7 @@ final class CallHistoryTests: XCTestCase {
         let plain = LiveAsk("book it")
         XCTAssertEqual(plain.request, "book it")
         XCTAssertTrue(plain.context.isEmpty)
-        XCTAssertEqual(plain.summary(agent: "redacted"), "Asked redacted: book it")
-        XCTAssertEqual(plain.summary(agent: ""), "Asked your agent: book it")
+        XCTAssertEqual(plain.summary(), "Asked the agent: book it")
     }
 
     private func callRow(_ id: Int, _ role: String, _ text: String, origin: String = "live") -> MessageRow {
@@ -647,7 +646,7 @@ final class CallHistoryTests: XCTestCase {
               case .liveAsk(4, let ask) = items[2], case .spoken(let other, _) = items[3],
               case .spoken(let later, _) = items[4] else { return XCTFail() }
         XCTAssertEqual(ask.request, "Can you see me?")
-        XCTAssertEqual(ask.summary(agent: "redacted"), "redacted checked: Can you see me?")
+        XCTAssertEqual(ask.summary(), "Agent checked: Can you see me?")
         XCTAssertEqual(ask.context, ["User: Can you see me?", "Voice: Yes, I can see you."])
         XCTAssertEqual(ask.pictures, 2)
         XCTAssertEqual(ask.reply, "Yes, you're visible.")
@@ -680,7 +679,7 @@ final class CallHistoryTests: XCTestCase {
         ])
         guard items.count == 2, case .liveAsk(_, let ask) = items[0],
               case .assistant(let reply) = items[1] else { return XCTFail() }
-        XCTAssertEqual(ask.summary(agent: "redacted"), "Asked redacted: What's on my calendar?")
+        XCTAssertEqual(ask.summary(), "Asked the agent: What's on my calendar?")
         XCTAssertEqual(ask.reply, reply.text)
         XCTAssertEqual(reply.text, "Lunch at noon.")
     }
@@ -705,12 +704,12 @@ final class CallHistoryTests: XCTestCase {
             {"item_id":"b","role":"assistant","text":"Hi","t_ms":64000,"interrupted":true}
         ]}
         """#
-        let recording = try CallRecording(metadata: Data(metadata.utf8), lines: Data(lines.utf8), agent: "redacted")
+        let recording = try CallRecording(metadata: Data(metadata.utf8), lines: Data(lines.utf8))
         XCTAssertTrue(recording.live)
         XCTAssertEqual(recording.duration, 84.5)
         XCTAssertEqual(recording.lines, [
             .init(seconds: 62, speaker: "You", text: "Hello\n\nAnother paragraph."),
-            .init(seconds: 64, speaker: "redacted", text: "Hi (cut off)"),
+            .init(seconds: 64, speaker: "Agent", text: "Hi (cut off)"),
         ])
     }
 
@@ -718,7 +717,7 @@ final class CallHistoryTests: XCTestCase {
         let lines = Data(#"{"capture_id":"cap","lines":[]}"#.utf8)
         for status in ["pending", "transcribing", "complete"] {
             let metadata = #"{"capture":{"id":"cap","status":"\#(status)"}}"#
-            let recording = try CallRecording(metadata: Data(metadata.utf8), lines: lines, agent: "redacted")
+            let recording = try CallRecording(metadata: Data(metadata.utf8), lines: lines)
             XCTAssertEqual(recording.live, status != "complete")
             XCTAssertNil(recording.duration)
             XCTAssertTrue(recording.lines.isEmpty)
@@ -755,7 +754,7 @@ final class LiveCallSaveTests: XCTestCase {
         XCTAssertEqual(card.callSubtitle, "Live call · 1:05 · text only")
         let recording = try CallRecording(
             metadata: Data(#"{"capture":{"id":"cap","status":"complete","text_only":true}}"#.utf8),
-            lines: Data(#"{"lines":[{"role":"user","text":"Hello","t_ms":1000}]}"#.utf8), agent: "Agent")
+            lines: Data(#"{"lines":[{"role":"user","text":"Hello","t_ms":1000}]}"#.utf8))
         XCTAssertTrue(recording.textOnly)
         XCTAssertEqual(recording.lines.first?.text, "Hello")
     }

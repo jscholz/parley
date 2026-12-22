@@ -282,13 +282,13 @@ function watchTrack(s: MediaStream, track: MediaStreamTrack, my: number): void {
  *  the frame clock; false when there is no other camera or it would not
  *  start. When neither the next camera nor the default one starts, the
  *  camera is OFF — said to the user, the self-view and the bridge. */
-export function switchCamera(): Promise<boolean> {
+export function switchCamera(requested?: string): Promise<boolean> {
   const my = gen;
   return serial(async () => {
     if (my !== gen || !stream) return false;
     const ids = await videoInputs();
     if (my !== gen || !stream) return false;     // stopped while enumerating
-    const next = nextCameraId(ids, deviceId);
+    const next = requested ? (ids.includes(requested) ? requested : null) : nextCameraId(ids, deviceId);
     if (!next) return false;
     release();                                   // the device changes; the camera stays "on"
     if (await acquire(my, { deviceId: next }, false)) return true;
@@ -379,7 +379,7 @@ async function tick(): Promise<void> {
             for (const piece of framePieces(nextId++, String(reader.result).split(',')[1])) {
               channel.send(JSON.stringify(piece));
             }
-            noteSending();
+            // Only capture acknowledgements drive the meeting indicator.
           } catch { stats.failed += 1; }
         };
         reader.readAsDataURL(jpeg);
@@ -401,7 +401,7 @@ async function tick(): Promise<void> {
       }
     }
     stats.sent += 1;
-    noteSending();
+    if (!hooks.uploadFrame) noteSending();
   } catch {
     stats.failed += 1;
   } finally {

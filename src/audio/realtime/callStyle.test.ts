@@ -162,8 +162,8 @@ test('duplex #7: only a primary press places or ends a call; right-click and ctr
 test('a live call ended by the server says why, plainly', () => {
   assert.match(liveEndMessage('ended', 'idle'), /nobody spoke/);
   assert.match(liveEndMessage('ended', 'max_seconds'), /time limit/);
-  assert.equal(liveEndMessage('failed', 'the live voice server is busy with other calls'), 'Live voice unavailable: the live voice server is busy with other calls');
-  assert.equal(liveEndMessage('failed'), 'Live voice unavailable: server not reachable');
+  assert.equal(liveEndMessage('failed', 'the live voice server is busy with other calls'), 'Agent unavailable: the live voice server is busy with other calls');
+  assert.equal(liveEndMessage('failed'), 'Agent unavailable: server not reachable');
 });
 
 test('live offer carries the save choice with the legacy full default', () => {

@@ -954,6 +954,7 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
           // title emoji; captureId powers the reader's player strip.
           source: typeof env.source === 'string' ? env.source : undefined,
           captureId: typeof env.capture_id === 'string' ? env.capture_id : undefined,
+          startedAt: typeof env.started_at === 'number' ? env.started_at : undefined,
           durationMs: typeof env.duration_ms === 'number' ? env.duration_ms : undefined,
           // Where this showing sits in the conversation ("Show in chat").
           artifactId: typeof env.artifact_id === 'string' ? env.artifact_id : undefined,

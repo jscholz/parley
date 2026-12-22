@@ -3,7 +3,7 @@
 // there was any locally buffered content … couldn't see that it was
 // pushing it … couldn't see that it was processing"). With no live
 // recording the pill must still account for the audio:
-//   1. stopped offline → "Saved on this phone — waiting for network"
+//   1. stopped offline → "Saved on this device — waiting for network"
 //      (and it survives a reload: the buffer is on the device);
 //   2. network back → "Uploading k of N" while the backlog drains;
 //   3. deferred stop lands → "Transcribing…" while the server works;
@@ -67,16 +67,16 @@ export default async function run({ page, log, mock }) {
   const saved = await until(page, (s) => s.classes.includes('syncing'), 25_000);
   assert(!saved.hidden && saved.classes.includes('syncing') && saved.classes.includes('waiting'),
     `after an offline stop the pill must show the buffered audio: ${JSON.stringify(saved)}`);
-  assert(/Saved on this phone/.test(saved.chip), `chip should say the audio is saved locally: ${JSON.stringify(saved)}`);
+  assert(/Saved on this device/.test(saved.chip), `chip should say the audio is saved locally: ${JSON.stringify(saved)}`);
   assert(/Meeting/.test(saved.title), `title names the meeting: ${JSON.stringify(saved)}`);
-  log('offline stop → "Saved on this phone — waiting for network" ✓');
+  log('offline stop → "Saved on this device — waiting for network" ✓');
 
   // Reload with no network: the buffer is on the device, so the pill
   // must say so again from boot.
   await page.reload({ waitUntil: 'domcontentloaded' });
   await waitForReady(page);
   const afterReload = await until(page, (s) => !s.hidden && s.classes.includes('syncing'), 10_000);
-  assert(!afterReload.hidden && /Saved on this phone|Uploading/.test(afterReload.chip),
+  assert(!afterReload.hidden && /Saved on this device|Uploading/.test(afterReload.chip),
     `the buffered audio must be visible right after a reload: ${JSON.stringify(afterReload)}`);
   log('reload offline → pill still reports the buffer ✓');
 

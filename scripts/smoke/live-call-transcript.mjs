@@ -57,7 +57,7 @@ export default async function run({ page, log }) {
       confirmedBubble: /CONFIRMED/.test(Array.from(tr.querySelectorAll('.line:not(.live-ask)')).map((l) => l.innerText).join('\n')),
       handovers: tr.querySelectorAll('.live-ask').length,
       user1: cls(bubbleOf('How do you describe those tiles?')),
-      wave: !!bubbleOf('They are light beige')?.querySelector('.bubble .voice-waveform'),
+      wave: !!bubbleOf('They are light beige')?.querySelector('.bubble .voice-waveform[aria-label="Agent"]'),
       plain: !!tr.querySelector('.line.agent:not(.voice-bubble)[data-key="msg_d1"]'),
       voice1: cls(bubbleOf('They are light beige')),
       v1: bubbleOf('They are light beige')?.querySelector('.live-verdict')?.getAttribute('data-verdict') || null,

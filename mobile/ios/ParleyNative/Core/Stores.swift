@@ -550,11 +550,12 @@ final class TranscriptStore {
                 if let at = all.firstIndex(where: { item in
                     if case .liveAsk(_, let ask) = item { return meta.sameTurn(ask.metadata) }
                     return false
-                }), case .liveAsk(let id, var ask) = all[at], ask.reply == nil {
-                    ask.readDelegation(text)
+                }), case .liveAsk(let id, var ask) = all[at] {
+                    if ask.metadata?.answer == nil { ask.readDelegation(text) }
                     all[at] = .liveAsk(id: id, ask: ask)
+                    if ask.meeting || ask.metadata?.kind == "check" { continue }
                 }
-                if meta.kind == "check" { continue }
+                if meta.kind == "check" || meta.meeting == true { continue }
             } else {
                 if saved.contains(text) { continue }
                 if TranscriptItem.foldVerification(text, into: &all) { continue }

@@ -2976,7 +2976,7 @@
     font-family: inherit;
     background: var(--bg); color: var(--fg); border: 1px solid var(--primary); border-radius: 6px; padding: 2px 6px;
   }
-  /* The ⋯ menu: Download / Share, Rename and Delete audio (meetings). */
+  /* The ⋯ menu: Download / Share, Rename and Delete meeting (meetings). */
   /* Not positioned: the menu hangs off the sticky head (doc.ts sets its top). */
   .doc-drawer-morewrap { display: inline-flex; flex: none; }
   /* [hidden] loses to any author `display` — the UA's display:none is
@@ -6905,7 +6905,7 @@ body.doc-fullscreen-open { overflow: hidden; }
    header, so it sticks with it —
      [▶ accent circle] [−15] [scrubber over elapsed · loaded · total] [+15] [1×]
    No wash or frame of its own: the sticky head is the band, its bottom
-   rule the edge. Download / Delete audio live in the head's ⋯ menu. */
+   rule the edge. Download recording / Delete meeting live in the head's ⋯ menu. */
 .doc-player-strip {
   display: flex; flex-direction: column; gap: 2px;
   margin: 6px 0 0; padding: 0;
@@ -8309,9 +8309,31 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   background: color-mix(in srgb, var(--approval) 15%, transparent);
 }
 
-.doc-drawer-content.meeting-transcript { max-width: 68ch; margin-inline: auto; line-height: 1.6; }
-.meeting-transcript .meeting-speaker { display: flex; align-items: baseline; gap: .75em; margin: 1.4em 0 .35em; font-weight: 600; }
-.meeting-transcript .meeting-speaker time { font-size: .83em; opacity: .65; font-weight: 400; font-variant-numeric: tabular-nums; }
-.meeting-transcript button.doc-speaker { font: inherit; color: var(--accent); background: none; padding: 0; border: none; cursor: pointer; }
+.doc-drawer-content.meeting-transcript { --gutter: 4.4rem; max-width: 68ch; margin-inline: auto; line-height: 1.5; }
+.meeting-transcript .meeting-speaker { margin: 1.2em 0 .25em var(--gutter); color: var(--muted); font-size: .88em; font-weight: 600; }
+.meeting-transcript .meeting-speaker.named { color: var(--accent); }
+.meeting-transcript button.doc-speaker { font: inherit; color: inherit; background: none; padding: 0; border: none; cursor: pointer; }
 .meeting-transcript button.doc-speaker:hover { text-decoration: underline; }
-.doc-drawer-content.meeting-transcript p { margin: .3em 0; }
+.meeting-row { display: grid; grid-template-columns: var(--gutter) minmax(0, 1fr); align-items: start; margin-bottom: 5px; }
+.meeting-time { font: inherit; font-size: .8rem; font-variant-numeric: tabular-nums; padding: .7rem 0; text-align: left; color: var(--muted); border: 0; background: none; }
+.meeting-time:enabled { cursor: pointer; }
+.meeting-time:enabled:hover { color: var(--accent); }
+.doc-drawer-content .meeting-row p.meeting-bubble {
+  grid-column: 2; justify-self: start; margin: 0; padding: .55em .85em; border-radius: 16px;
+  overflow-wrap: anywhere; background: var(--surface-2);
+}
+.meeting-row p.meeting-bubble.named { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.meeting-bubble.pending { opacity: .7; }
+.camera-picker {
+  position: fixed; inset: auto; margin: 0; background: var(--surface); color: var(--fg);
+  border: 1px solid var(--border); padding: 5px; border-radius: 12px; box-shadow: 0 5px 24px #0003;
+  max-width: min(300px, 90vw); max-height: 40vh; overflow: auto;
+}
+.camera-picker button { display: block; text-align: left; width: 100%; border: none; background: none; color: inherit; font: inherit; padding: 10px; cursor: pointer; }
+.camera-picker button:hover, .camera-picker button[aria-pressed=true] { background: var(--surface-2); color: var(--accent); }
+#meeting-controls:not([hidden]):has(.meeting-status[data-live=false]) { display: flex; flex: 1; min-width: 0; }
+.capture-pill:has(#meeting-controls:not([hidden]) .meeting-status[data-live=false]) .capture-pill-title { display: none; }
+.meeting-status[data-live=false] {
+  border-radius: 0; width: auto; height: auto; background: none; font-size: 12px;
+  white-space: nowrap; text-overflow: ellipsis; min-width: 0; color: inherit;
+}

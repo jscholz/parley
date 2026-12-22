@@ -111,7 +111,7 @@ function render(state: CaptureUiState, sync: CaptureSyncState = getSyncState()):
     if (timerInterval != null) { window.clearInterval(timerInterval); timerInterval = null; }
     const stateEl = document.getElementById('capture-pill-state');
     const word = mode === 'syncing'
-      ? (sync.online === false ? 'Saved on this phone — waiting for network' : uploadingWord(sync))
+      ? (sync.online === false ? 'Saved on this device — waiting for network' : uploadingWord(sync))
       : mode === 'processing' ? 'Transcribing…'
         : 'Transcript ready';
     if (stateEl) { stateEl.textContent = word; stateEl.hidden = false; }

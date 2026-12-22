@@ -221,10 +221,10 @@ export function dropEngine(captureId: string): void {
   engines.delete(captureId);
 }
 
-// ── Audio purge (header ⋯ › Delete audio) ──────────────────────────────
+// ── Audio purge (storage management) ──────────────────────────────
 
 /** Captures whose audio was deleted in this page's lifetime. The reader
- *  re-renders after a purge; without this the strip (and Download audio)
+ *  re-renders after a purge; without this the strip (and Download recording)
  *  would come back offering a recording that is gone. */
 const purgedAudio = new Set<string>();
 
@@ -277,7 +277,7 @@ export function buildPlayerStrip(doc: DocState): HTMLElement {
 
   // Layout (spec 2026-12-16, F1 — the iPhone's player): ONE transport row
   //   [▶ filled accent circle] [−15] [scrubber / elapsed · loaded · total] [+15] [1×]
-  // Download and Delete audio live in the document header's ⋯ menu.
+  // Download recording and Delete meeting live in the document header's ⋯ menu.
   const strip = document.createElement('div');
   strip.className = 'doc-player-strip';
   // The element must be in the DOM for wireTapToSeek's lookup; it is

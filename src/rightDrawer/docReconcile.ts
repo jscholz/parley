@@ -124,6 +124,7 @@ async function reconcileOne(doc: DocState): Promise<void> {
       chatId: doc.chatId,
       source: 'capture',
       captureId: doc.captureId,
+      startedAt: typeof data.started_at === 'number' ? data.started_at : undefined,
       durationMs: typeof data.duration_ms === 'number' ? data.duration_ms : doc.durationMs,
     }, { autoOpen: false });
   } catch { /* network failure — keep the doc; the next open retries */ }

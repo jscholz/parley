@@ -1,0 +1,31 @@
+# iPhone meeting voice
+
+This is the proposed contract for the parallel bridge and proxy implementation. The iPhone client uses it only with realtime capability and the device rollout flag. For device testing, launch with `-parley.meetingVoice YES`. Leave it off for release. The landing menu saves the separate “joins” choice in `parley.meetingJoin`. In-chat starts require a manual invitation.
+
+## Connection and policy
+
+Upgrade `GET /api/rtc/meeting` on the configured proxy origin over WSS (WS for local HTTP development). Use the normal authenticated session, including the proxy cookies. No query credentials or subprotocol. Authenticate before upgrade, returning HTTP 401 or 403 on failure. One socket represents one invitation on one recorder graph. No SDP, ICE, second recording, or audio backfill.
+
+The first client message is UTF-8 JSON text. All fields are required.
+
+```json
+{"type":"start","mode":"live","capture_id":"cap_123_abcdef","chat_id":"parley:example","meeting":"Atlas","liveCallSave":"off","muted":false}
+```
+
+Validate access to both resources, the active meeting capture, and its exact linked chat. Resolve the configured agent label server-side, with Agent as fallback. Use the existing live meeting policy, including address gating, private hand-overs, and forced saving off. Never speak private lines. Persist final assistant lines and hand-over metadata in the linked chat through normal history and SSE. The client uses that stream for text. Do not copy mic lines into chat or agent audio into the capture.
+
+Require upstream speak_control. Within 15 seconds acknowledge with `{"type":"ready","speak_control":true}` or send `{"type":"error","code":"forbidden"}` (or another stable code) and close. Use 1008 for policy failures, 1002 for protocol errors, 1011 for upstream failures. No audio before ready. Respond to standard WebSocket pings. Server text messages must fit in 65536 bytes.
+
+## Media and controls
+
+* Client binary messages contain exactly 960 bytes of signed PCM16 little-endian, 24 kHz mono, 480 samples per message. Feed these to the live session in order. Recorder taps deliver bursts. Drop overload and never retransmit.
+* Before each audible reply send `{"type":"live-reply","reply_id":1}`. IDs are strictly increasing positive UInt32 numbers per socket, including after upstream reconnects. Send paced binary messages of exactly 964 bytes, consisting of the ID as four **big-endian** bytes followed by one 960-byte PCM frame as above. Pad the final frame with silence. No end marker is required. A new ID supersedes previous audio.
+* Server `{"type":"live-interrupted"}` cancels the current ID immediately. Client `{"type":"meeting-mute","muted":true}` flushes locally and requires remote cancellation, suppression of spoken output and continued listening. False permits only new replies. Honor the initial muted field before processing any input. Routes other than the built-in speaker use listening only.
+* Optional client `{"type":"camera-frame","jpeg":"..."}` carries standard base64 JPEG without a URL prefix, at most 262144 decoded bytes and one frame per second. Accept client text messages up to 350000 bytes. Drop camera context on `{"type":"camera-off"}` or disconnect.
+* Server `{"type":"live-state","state":"reconnecting"}` flushes local output. Preserve mute and numbering on recovery. States `failed` and `ended`, any error, or socket closure end participation. On close cancel upstream work, purge queued media, and release the peer without stopping the meeting. Normal client close uses 1000. A replacement graph requires a new handshake after fresh recorder data.
+
+## Hardware gate
+
+Compare the stock input-only graph with the enabled silent graph and an invited run. Record a continuous external timecode on a locked phone for 20 minutes. Address the agent at minutes 3, 10 and 17. Require three audible replies, no recursive or unsolicited turns, intelligible distant speech and zero gaps in tap sample times, acknowledged segments and decoded AAC markers. Check debug logs for graph generation, sample time, host time and frame count. The software echo estimate is experimental. Verify loudspeaker bleed and simultaneous speech.
+
+Exercise invite, mute mid-answer, removal, camera backgrounding, a stalled socket, offline uploads, A2DP, cable removal, and declined and answered calls. Check automatic recovery after actual OS microphone withdrawal separately and report lost samples. Never count an interrupted run as a zero-gap pass.

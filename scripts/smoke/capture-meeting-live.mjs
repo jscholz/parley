@@ -62,6 +62,7 @@ export default async function run({ page, mock }) {
   assert.equal(await page.textContent('#meeting-start-label'), 'Record a video meeting');
   assert.ok(await page.isVisible('#meeting-video-icon'));
   const join = page.locator('#meeting-join');
+  assert.equal((await join.textContent()).trim(), 'Agent joins');
   assert.equal(await join.isChecked(), false);
   await join.click();
   await page.keyboard.press('Escape');
@@ -150,11 +151,13 @@ export default async function run({ page, mock }) {
     }
     assert.equal(await reader.locator('.meeting-speaker').count(), 2);
     assert.equal(await reader.locator('button.doc-speaker').count(), 1);
-    assert.equal(await reader.locator('.meeting-speaker time').first().textContent(), '0:01');
+    assert.equal(await reader.locator('.meeting-time').first().getAttribute('data-seek'), '0:01');
     assert.equal(await reader.locator('p[data-seek="0:03"]').textContent(), 'Again');
   } finally { await context.close(); }
+  assert.equal(await page.getAttribute('#meeting-voice', 'aria-label'), 'Mute agent');
   await page.click('#meeting-voice');
   assert.deepEqual(await page.evaluate(() => window.meetingControl), { type: 'meeting-mute', muted: true });
+  assert.equal(await page.getAttribute('#meeting-voice', 'aria-label'), 'Unmute agent');
   await page.click('#meeting-voice');
   assert.deepEqual(await page.evaluate(() => window.meetingControl), { type: 'meeting-mute', muted: false });
   const chat_id = offer.chat_id;
@@ -169,23 +172,31 @@ export default async function run({ page, mock }) {
   await page.click('#transcript .live-ask .activity-row-summary');
   await page.waitForSelector('#transcript .live-ask .private-note:text("Clinic")');
   assert.equal(await page.locator('#transcript .agent .private-note').count(), 0);
+  assert.equal(await page.getAttribute('#meeting-invite', 'aria-label'), 'Remove agent');
   await page.click('#meeting-invite');
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   assert.equal(offer.mode, 'live');
   const rejoined = page.waitForResponse(r => r.url().endsWith('/api/rtc/offer') && r.ok());
+  assert.equal(await page.getAttribute('#meeting-invite', 'aria-label'), 'Invite agent');
   await page.click('#meeting-invite');
   await rejoined;
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   assert.equal(offer.mode, 'live');
   await waitFrame();
+  await page.evaluate(async () => (await import('/build/status.mjs')).setState('reconnecting'));
+  await event({ type: 'live-state', state: 'reconnecting' });
+  await page.waitForSelector('.meeting-status:text("Agent reconnecting")');
   await event({ type: 'live-state', state: 'ended', detail: 'Meeting speak control unavailable' });
-  await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
+  await page.waitForSelector('#capture-pill .meeting-status:text("Agent unavailable")');
   assert.equal(await page.isVisible('#meeting-voice'), false);
+  assert.equal(await page.locator('#status.shown').count(), 0);
+  await page.evaluate(async () => (await import('/build/status.mjs')).setState('connected'));
   assert.deepEqual(modes, ['live', 'live']);
   assert.match(await reader.textContent(), /Corrected greeting/);
-  assert.deepEqual(await page.evaluate(() => window.meetingStatus), { captureId, text: 'Live transcript' });
+  assert.deepEqual(await page.evaluate(() => window.meetingStatus), { captureId, text: 'Agent unavailable (Meeting speak control unavailable)' });
   push('doc_show', { ...doc, title: 'Rolling (live)', content: '**[+0:00]** Recorder update', displayed_at: Date.now() });
   await page.waitForResponse(r => r.url().includes('/frames?t_ms=') && r.ok(), { timeout: 8000 });
+  await page.waitForSelector('#self-view[data-sending=on] .self-view-seen-text:text("Meeting")');
   const id = await page.evaluate(async () => {
     const recorder = await import('/build/capture/recorder.mjs');
     const mic = await import('/build/audio/shared/capture.mjs');

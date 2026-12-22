@@ -1,5 +1,5 @@
 import { getSharedAudioCtx } from '../shared/platform.ts';
-import { getAgentLabel } from '../../config.ts';
+import { agentRoleLabel } from '../../config.ts';
 import { endSpeech, receiveSpeech, tickSpeech } from '../../transcript/store.ts';
 import * as conn from './realtime.ts';
 
@@ -43,8 +43,8 @@ let chat = '';
 let session = 0;
 
 export function callStatus(): string {
-  if (reconnecting) return 'Reconnecting to the voice…';
-  return asking ? 'Asking ' + (getAgentLabel() || 'your agent') : speaking ? 'Voice speaking' : 'Listening';
+  if (reconnecting) return 'Reconnecting to the agent…';
+  return asking ? 'Asking the ' + agentRoleLabel().toLowerCase() : speaking ? agentRoleLabel() + ' speaking' : 'Listening';
 }
 
 function refresh(): void {

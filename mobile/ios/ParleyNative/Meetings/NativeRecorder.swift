@@ -1,5 +1,6 @@
 // Originally the Capacitor app's recorder; the Capacitor app is gone (tag cap-final), this is the only copy.
 import Foundation
+import os
 import AVFoundation
 import CryptoKit
 import UIKit
@@ -119,6 +120,16 @@ final class NativeRecorder {
     private let queue = DispatchQueue(label: "ai.parley.recorder", qos: .userInitiated)
 
     private var engine: AVAudioEngine?
+    private var relay: MeetingRelay?
+    private var allowRelay = false
+    private var generation = 0
+
+    func withRelay(_ expected: MeetingRelay, _ action: @escaping (MeetingRelay) -> Void) {
+        queue.async { [self] in
+            guard relay === expected else { return }
+            action(expected)
+        }
+    }
     private var file: AVAudioFile?
     private var fileFrames: AVAudioFrameCount = 0
     private var segmentFrames: AVAudioFrameCount = 0
@@ -183,10 +194,11 @@ final class NativeRecorder {
 
     // MARK: - Public API (any thread)
 
-    func start(captureId: String, segmentMs: Int, startedAtMs: Int64, uploadBase: String, client: String) throws {
+    func start(captureId: String, segmentMs: Int, startedAtMs: Int64, uploadBase: String, client: String, meetingVoice: Bool = false) throws {
         try queue.sync {
             guard state == .stopped else { throw RecorderError.busy }
             self.captureId = captureId
+            allowRelay = meetingVoice
             self.segmentMs = max(5_000, segmentMs)
             self.startedAtMs = startedAtMs
             self.uploadBase = uploadBase
@@ -299,7 +311,7 @@ final class NativeRecorder {
         let session = AVAudioSession.sharedInstance()
         AudioSessionController.shared.noteCapture(active: true)
         let want = mixableFallback ? AudioSessionController.captureOptions.union(.mixWithOthers) : AudioSessionController.captureOptions
-        if session.category != .playAndRecord || session.categoryOptions != want {
+        if session.category != .playAndRecord || session.mode != .default || session.categoryOptions != want {
             try session.setCategory(.playAndRecord, mode: .default, options: want)
         }
         // A ringing call (or any system alert) must not take the microphone; only an answered call should.
@@ -310,6 +322,23 @@ final class NativeRecorder {
     }
 
     private func startEngineLocked() throws {
+        do { try buildEngineLocked() }
+        catch {
+            guard allowRelay else { throw error }
+            disableRelayLocked()
+            try configureSessionLocked()
+            try buildEngineLocked()
+        }
+    }
+
+    private func disableRelayLocked() {
+        allowRelay = false
+        journalLocked("meeting voice unavailable; input only")
+        let id = captureId
+        Task { @MainActor in MeetingRecorder.shared.agent.unavailable(id) }
+    }
+
+    private func buildEngineLocked() throws {
         let session = AVAudioSession.sharedInstance()
         guard session.category == .playAndRecord || session.category == .record else {
             throw RecorderError.notRecordCategory(session.category.rawValue)
@@ -322,14 +351,27 @@ final class NativeRecorder {
         sampleRate = format.sampleRate
         channels = format.channelCount
         segmentFrames = AVAudioFrameCount(Double(segmentMs) / 1000.0 * sampleRate)
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
-            self?.handleBuffer(buffer)
+        var output: MeetingRelay?
+        if allowRelay {
+            if format.commonFormat == .pcmFormatFloat32, !format.isInterleaved,
+               engine.outputNode.inputFormat(forBus: 0).channelCount > 0 {
+                let link = MeetingRelay()
+                engine.attach(link.player)
+                engine.connect(link.player, to: engine.mainMixerNode, format: MeetingRelay.format)
+                output = link
+            } else { disableRelayLocked() }
+        }
+        generation += 1
+        let graph = generation
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, time in
+            self?.handleBuffer(buffer, time: time, graph: graph)
         }
         engine.prepare()
         do { try engine.start() } catch {
             input.removeTap(onBus: 0)
             throw error
         }
+        relay = output
         self.engine = engine
         // The watchdog measures from HERE: an engine that starts and never
         // delivers a buffer is as dead as one that stopped.
@@ -337,6 +379,9 @@ final class NativeRecorder {
     }
 
     private func stopEngineLocked() {
+        generation += 1
+        relay?.invalidate()
+        relay = nil
         if let engine = engine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -356,12 +401,11 @@ final class NativeRecorder {
         journalURL = nil
     }
 
-    /// The tap: write the buffer into the open segment file, rotate when
-    /// the segment is full. Runs on the audio thread; the file write is the
-    /// only work done there (Apple's own samples write from the tap).
-    private func handleBuffer(_ buffer: AVAudioPCMBuffer) {
+    /// Transfer the tap buffer to the recorder queue. Only a successful
+    /// archive write may offer audio to the optional nonblocking relay.
+    private func handleBuffer(_ buffer: AVAudioPCMBuffer, time: AVAudioTime, graph: Int) {
         queue.async { [self] in
-            guard state == .recording else { return }
+            guard graph == generation, state == .recording else { return }
             // The write holds its own reference to the file for the duration
             // of THIS scope only. Rotation happens after the scope ends: an
             // AVAudioFile finalizes its container when the LAST reference
@@ -381,6 +425,11 @@ final class NativeRecorder {
                 return
             }
             guard wrote else { return }
+            if let relay, let captureId {
+                relay.offer(buffer, time: time, capture: captureId)
+                let trace = "graph=\(graph) sample=\(time.sampleTime) host=\(time.hostTime) frames=\(buffer.frameLength)"
+                os_log("%{public}@", type: .debug, trace)
+            }
             buffers += 1
             lastBufferAt = Date()
             fileFrames += buffer.frameLength
@@ -616,7 +665,7 @@ final class NativeRecorder {
         let session = AVAudioSession.sharedInstance()
         let ins = session.currentRoute.inputs.map { $0.portType.rawValue }.joined(separator: ",")
         let outs = session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
-        let line = "\(NativeRecorder.isoFormatter.string(from: now)) +\(rel)ms \(message) | cat=\(session.category.rawValue) opts=\(session.categoryOptions.rawValue) in=\(ins.isEmpty ? "none" : ins) out=\(outs.isEmpty ? "none" : outs) app=\(appState)"
+        let line = "\(NativeRecorder.isoFormatter.string(from: now)) +\(rel)ms \(message) | cat=\(session.category.rawValue) mode=\(session.mode.rawValue) opts=\(session.categoryOptions.rawValue) in=\(ins.isEmpty ? "none" : ins) out=\(outs.isEmpty ? "none" : outs) app=\(appState)"
         NSLog("[Parley] recorder: \(line)")
         journalLines.append(line)
         if journalLines.count > 80 { journalLines.removeFirst(journalLines.count - 80) }
@@ -743,6 +792,7 @@ final class NativeRecorder {
             // Our own setCategory echoes back as categoryChange on every
             // retry: only worth a line when the category is no longer ours.
             if raw != AVAudioSession.RouteChangeReason.categoryChange.rawValue || !recordCapable {
+                relay?.invalidate()
                 journalLocked("route change reason=\(NativeRecorder.routeReason(raw))")
             }
             if state == .recording, !recordCapable {

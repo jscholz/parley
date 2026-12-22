@@ -5,6 +5,7 @@
  * the unit test pins them.
  */
 
+import { agentRoleLabel } from '../config.ts';
 import type { LiveMeta } from '../../proxy/parley/contract/envelopes.ts';
 export type { LiveMeta };
 
@@ -30,8 +31,8 @@ export function callCardSubtitle(spec: { live?: boolean; durationMs?: number; vi
 }
 
 /** Who said a line of a live call, as its row labels it. */
-export function liveLineLabel(role: 'user' | 'assistant', agent: string): string {
-  return role === 'user' ? 'You' : agent;
+export function liveLineLabel(role: 'user' | 'assistant'): string {
+  return role === 'user' ? 'You' : agentRoleLabel();
 }
 
 /** The origin of a turn a live call put to the agent (audio-bridge
@@ -102,9 +103,9 @@ export function spokenTextKey(text: string): string {
   return text.replace(/[“”"]/g, '').replace(/[‘’]/g, "'").replace(/^'|'$/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-export function liveAskSummary(ask: LiveAsk, agent: string): string {
-  const name = agent || 'your agent';
-  return ask.voicedAnswer ? `${name} checked: ${ask.request}` : `Asked ${name}: ${ask.request}`;
+export function liveAskSummary(ask: LiveAsk): string {
+  const name = agentRoleLabel();
+  return ask.voicedAnswer ? `${name} checked: ${ask.request}` : `Asked the ${name.toLowerCase()}: ${ask.request}`;
 }
 
 /** WebRTC supplies a continuous track with no item timestamps. Start at

@@ -36,12 +36,12 @@
 
 import type { RightDrawerModule, RightDrawerModuleContext } from '../host.ts';
 import { apiUrl } from '../../apiBase.ts';
-import { buildPlayerStrip, purgeCaptureAudio, isAudioPurged, audioUrlFor, fmtClock } from '../capturePlayer.ts';
+import { buildPlayerStrip, dropEngine, isAudioPurged, audioUrlFor, fmtClock } from '../capturePlayer.ts';
 import { buildFrameStrip } from '../captureFrames.ts';
 import { icon, docKindIcon, docKindLabel, type GlyphName } from '../../ui/icons.ts';
 import { miniMarkdown } from '../../util/markdown.ts';
 import { stripLeadingTitleHeading } from '../docTitleDedupe.ts';
-import { currentDoc, tabOrderDocs, selectDoc, removeDoc, clearDocs, setTabOrder, snapshotDocs, restoreDocs, type DocState, setDoc, listDocs, listGroup, setListGroup, docCount } from '../docStore.ts';
+import { currentDoc, tabOrderDocs, selectDoc, removeDocsFor, removeDoc, clearDocs, setTabOrder, snapshotDocs, restoreDocs, type DocState, setDoc, listDocs, listGroup, setListGroup, docCount } from '../docStore.ts';
 import { toggleDocFullscreen, syncExpandButtons } from '../docFullscreen.ts';
 import { loadSortable } from '../sortableLoader.ts';
 import { formatRelativeTime } from './common.ts';
@@ -194,10 +194,24 @@ export function createDocModule(opts: {
     }
     // Follow a growing shared transcript only for readers already at its tail.
     const reader = scroller();
-    const follow = !!doc && doc.id === shownDocId && doc.source === 'capture'
-      && isLiveCaptureDoc(doc) && reader.clientHeight > 0
-      && reader.scrollHeight - reader.clientHeight - reader.scrollTop < 32;
+    const follow = !!doc && doc.source === 'capture'
+      && isLiveCaptureDoc(doc) && (doc.id !== shownDocId && !scrollPos.has(doc.id)
+        || (doc.id === shownDocId && reader.clientHeight > 0
+          && reader.scrollHeight - reader.clientHeight - reader.scrollTop < 32));
     rememberScroll();
+    const transcript = opts.body.querySelector<HTMLElement>('.meeting-transcript');
+    if (doc && view === 'reader' && doc.id === shownDocId && doc.captureId && isLiveCaptureDoc(doc)
+        && transcript?.dataset.liveTitle === doc.title && doc.format === 'markdown') {
+      const { rest, meta } = splitLeadingMetaLine(doc.content, doc.format);
+      renderMeeting(transcript, stripLeadingTitleHeading(rest, doc.title), doc.captureId, true, doc.startedAt);
+      const subtitle = opts.body.querySelector('.doc-drawer-subtitle');
+      if (subtitle && meta) subtitle.textContent = meta;
+      const info = opts.body.querySelector<HTMLElement>('.doc-drawer-metaline')!;
+      info.replaceChildren();
+      renderMetaLine(info, doc, { recordedMeta: null, live: true, speakers: countSpeakers(transcript) });
+      restoreScroll(doc.id, follow);
+      return;
+    }
     opts.body.innerHTML = '';
     if (!doc) {
       shownDocId = null;
@@ -524,27 +538,34 @@ export function createDocModule(opts: {
     exp.onclick = () => { toggleDocFullscreen(); };
     actions.appendChild(exp);
 
-    // ⋯ — everything that is not reading: Download / Share, and for
-    // meetings Rename and Delete audio (they used to be a ✎ in the title
-    // row and a trash + download menu in the player strip).
     const rename = () => startRename(titleEl, titleText, doc);
     const menuItems: MenuItem[] = [];
     if (isMeeting) {
       menuItems.push({ id: 'download', label: 'Download transcript', icon: 'download', run: () => downloadDoc(doc) });
-      if (hasAudio) menuItems.push({ id: 'download-audio', label: 'Download audio', icon: 'download', run: () => downloadCaptureAudio(doc) });
+      if (hasAudio) menuItems.push({ id: 'download-recording', label: 'Download recording', icon: 'download', run: () => {
+        if (opts.body.querySelector('.doc-frames:not([hidden])')) toast('Audio only. Camera frames stay in the meeting.');
+        downloadCaptureAudio(doc);
+      } });
     } else {
       menuItems.push({ id: 'download', label: 'Download', icon: 'download', run: () => downloadDoc(doc) });
     }
     if (canShareDocs()) menuItems.push({ id: 'share', label: 'Share…', icon: 'share', run: () => { void shareDoc(doc); } });
     if (isMeeting) menuItems.push({ id: 'rename', label: 'Rename…', icon: 'rename', run: rename });
-    if (hasAudio) {
+    if (isMeeting && !live) {
       menuItems.push({
-        id: 'delete-audio', label: 'Delete audio…', icon: 'trash', danger: true,
-        run: () => {
-          void purgeCaptureAudio(doc.captureId!).then((ok) => {
-            if (ok) rerender(ctx);
-            else window.dispatchEvent(new CustomEvent('parley:pin-error', { detail: { message: 'Could not delete the audio — try again.' } }));
-          });
+        id: 'delete-meeting', label: 'Delete meeting…', icon: 'trash', danger: true,
+        run: async () => {
+          if (!window.confirm(`Delete “${doc.title}” including its transcript, recording and camera frames? You can restore the meeting from Recently Deleted.`)) return;
+          const captureId = doc.captureId!;
+          try {
+            const res = await fetch(apiUrl(`/api/parley/captures/${encodeURIComponent(captureId)}/discard`), {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ reason: 'user_discard_document' }),
+            });
+            if (!res.ok) throw Error();
+            dropEngine(captureId);
+            removeDocsFor({ captureId });
+          } catch { toast('Could not delete the meeting. Try again.'); }
         },
       });
     }
@@ -643,7 +664,10 @@ export function createDocModule(opts: {
       // opens with `# <same title>` would print it twice (design pass
       // 2026-11-06). Presentation-only — downloadDoc writes doc.content.
       const body = stripLeadingTitleHeading(docBody, doc.title);
-      if (isMeeting && /^(?:\*\*\[\+|\*\*[^*]*Speaker \d+)/m.test(body)) renderMeeting(md, body, doc.captureId!);
+      if (isMeeting && meetingBlocks(body).some(block => block.name)) {
+        if (live) md.dataset.liveTitle = doc.title;
+        renderMeeting(md, body, doc.captureId!, live, doc.startedAt);
+      }
       else md.innerHTML = miniMarkdown(body);
       // Off-origin links leave the app in a NEW window (2026-10-26: a link
       // in a doc navigated the installed PWA away with no way back). The
@@ -839,42 +863,54 @@ export function parseTsToken(text: string): number | null {
 /** The stored markdown retains every offset for seek, export and ingest. */
 export function meetingBlocks(body: string) {
   const blocks: { id?: string; name?: string; lines: { time?: string; text: string }[] }[] = [];
-  for (const text of body.split(/\n{2,}/)) {
+  for (const text of body.trim().split(/\r?\n(?:\s*\r?\n|(?=\*{0,2}(?:Speaker \d+|\[\+)))/)) {
     if (!text.trim()) continue;
-    const turn = /^\*\*(?:([^*\n]+) \()?Speaker (\d+)\)?\*\* \[([\d:]+)\]:\s*([\s\S]*)$/.exec(text);
+    const turn = /^(?:\*\*)?(?:([^*\n]+) \()?Speaker (\d+)\)?(?:\*\*)? \[([\d:]+)\]:\s*([\s\S]*)$/.exec(text);
+    const owner = /^(?:\*\*)?You(?:\*\*)? \[([\d:]+)\]:\s*([\s\S]*)$/.exec(text);
     const draft = /^\*\*\[\+([\d:]+)\]\*\*\s*([\s\S]*)$/.exec(text);
     const last = blocks.at(-1);
-    if (!turn && !draft) {
+    if (!turn && !owner && !draft) {
       if (last?.name === '…' && !text.startsWith('**[MARK ')) last.lines.push({ text });
       else blocks.push({ lines: [{ text }] });
       continue;
     }
     const id = turn?.[2];
-    const name = turn ? turn[1] || `Speaker ${id}` : '…';
-    const line = { time: turn?.[3] ?? draft![1], text: turn?.[4] ?? draft![2] };
+    const name = turn ? turn[1] || `Speaker ${id}` : owner ? 'You' : '…';
+    const line = { time: turn?.[3] ?? owner?.[1] ?? draft![1], text: turn?.[4] ?? owner?.[2] ?? draft![2] };
     if (last?.name === name && last.id === id) last.lines.push(line);
     else blocks.push({ id, name, lines: [line] });
   }
   return blocks;
 }
 
-function renderMeeting(md: HTMLElement, body: string, capture: string) {
+function renderMeeting(md: HTMLElement, body: string, capture: string, live: boolean, startedAt?: number) {
+  // Keep existing bubble nodes through pass-two corrections and append at the tail.
+  const bubbles = Array.from(md.querySelectorAll<HTMLParagraphElement>('p.meeting-bubble'));
+  let index = 0;
+  let minute = -1;
+  const epoch = live ? startedAt ?? Number(/^cap_(\d{13})_/.exec(capture)?.[1] || 0) : 0;
+  const nodes: Element[] = [];
   md.classList.add('meeting-transcript');
   for (const { id, name, lines } of meetingBlocks(body)) {
     if (!name) {
-      md.insertAdjacentHTML('beforeend', miniMarkdown(lines[0].text));
+      const note = document.createElement('div');
+      note.innerHTML = miniMarkdown(lines[0].text);
+      nodes.push(note);
       continue;
     }
     const header = document.createElement('div');
     header.className = 'meeting-speaker';
+    const named = name === 'You' || !!id && name !== `Speaker ${id}`;
+    header.classList.toggle('named', named);
     if (id) {
       const button = document.createElement('button');
       button.className = 'doc-speaker';
+      button.dataset.speaker = id;
       button.textContent = name;
-      button.title = 'Rename speaker';
+      button.title = `Rename speaker ${id}`;
       button.onclick = async event => {
         event.stopPropagation();
-        const value = window.prompt('Speaker name (clear to reset)', name);
+        const value = window.prompt('Speaker name (clear to reset)', named ? name : '');
         if (value == null || value === name) return;
         try {
           const res = await fetch(apiUrl(`/api/parley/captures/${encodeURIComponent(capture)}`), {
@@ -885,18 +921,52 @@ function renderMeeting(md: HTMLElement, body: string, capture: string) {
         } catch { toast('Could not rename speaker. Try a short name without special characters.'); }
       };
       header.append(button);
-    } else header.append(name);
-    const stamp = document.createElement('time');
-    stamp.textContent = lines[0].time!;
-    header.dataset.seek = stamp.textContent;
-    header.append(stamp);
-    md.append(header);
+    } else header.append(named ? name : 'Unknown speaker');
+    nodes.push(header);
     for (const line of lines) {
-      const p = document.createElement('p');
-      p.textContent = line.text;
-      if (line.time) p.dataset.seek = line.time;
-      md.append(p);
+      const sentences = line.text.split(/(?<=[.!?。！？])\s+/);
+      for (let i = 0; i < sentences.length; i += 3) {
+        const p = bubbles[index++] ?? document.createElement('p');
+        p.className = 'meeting-bubble';
+        p.classList.toggle('named', named);
+        p.classList.toggle('pending', live && !id && !named);
+        const text = sentences.slice(i, i + 3).join(' ');
+        if (p.textContent !== text) p.textContent = text;
+        if (line.time) p.dataset.seek = line.time;
+        else delete p.dataset.seek;
+        const row = p.parentElement ?? document.createElement('div');
+        row.className = 'meeting-row';
+        if (!p.parentElement) row.append(p);
+        row.querySelector('button')?.remove();
+        if (line.time && !i) {
+          const ms = epoch + (parseTsToken(`[${line.time}]`) ?? 0) * 1000;
+          if (minute !== Math.floor(ms / 60000)) {
+            minute = Math.floor(ms / 60000);
+            const stamp = document.createElement('button');
+            stamp.className = 'meeting-time';
+            stamp.dataset.seek = line.time;
+            stamp.textContent = epoch ? new Date(ms).toTimeString().slice(0, 5) : line.time;
+            stamp.disabled = live;
+            row.prepend(stamp);
+          }
+        }
+        nodes.push(row);
+      }
     }
+  }
+  // Leave the rows connected when labels change.
+  for (const child of Array.from(md.children)) {
+    if (!child.classList.contains('meeting-row')) child.remove();
+  }
+  let cursor = md.firstElementChild;
+  for (const node of nodes) {
+    if (node === cursor) cursor = cursor.nextElementSibling;
+    else md.insertBefore(node, cursor);
+  }
+  while (cursor) {
+    const next = cursor.nextElementSibling;
+    cursor.remove();
+    cursor = next;
   }
 }
 
@@ -933,7 +1003,7 @@ export function wireTapToSeek(md: HTMLElement): void {
     const audio = md.closest('#doc-drawer-body, .pin-drawer-content')
       ?.querySelector('.doc-player-audio') as HTMLAudioElement | null;
     if (!audio) return;
-    let node: HTMLElement | null = (ev.target as HTMLElement).closest('p, li, h1, h2, h3, div');
+    let node: HTMLElement | null = (ev.target as HTMLElement).closest('button[data-seek], p, li, h1, h2, h3, div');
     while (node && node !== md) {
       const t = parseTsToken(node.dataset?.seek ? `[${node.dataset.seek}]` : node.textContent || '');
       if (t !== null) {
@@ -1195,7 +1265,7 @@ async function shareDoc(doc: DocState): Promise<void> {
 export function countSpeakers(root: HTMLElement): number {
   const names = new Set<string>();
   for (const el of Array.from(root.querySelectorAll('.doc-speaker'))) {
-    const name = speakerName(el.textContent || '');
+    const name = el.getAttribute('data-speaker') || speakerName(el.textContent || '');
     if (name) names.add(name.toLowerCase());
   }
   return names.size;

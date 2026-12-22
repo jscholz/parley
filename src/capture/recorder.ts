@@ -528,7 +528,7 @@ export async function startMeetingCapture(
     ...IDLE_STATE,
     active: true, captureId: capture.id, title: capture.title,
     chatId: capture.linked_chat, startedAt, phase: 'recording',
-    segmentStartedAt: Date.now(), offline: state.offline, engine: eng.kind,
+    segmentStartedAt: Date.now(), registered: state.registered, offline: state.offline, engine: eng.kind,
   };
   // The server learns about it from the uploader (create → activate),
   // on whatever connection the room has; nothing here waits on the

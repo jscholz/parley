@@ -758,17 +758,17 @@ final class ArtifactRowTests: XCTestCase {
 
 final class RecordingOverlayTests: XCTestCase {
     func testAMeetingShowsItsLineAndCardAtOnceAndStepsAsideForTheServersCard() {
-        let overlay = TranscriptItem.recordingOverlay(items: [], captureID: "cap_1", title: "Meeting 2026-12-14", agent: "redacted")
+        let overlay = TranscriptItem.recordingOverlay(items: [], captureID: "cap_1", title: "Meeting 2026-12-14")
         XCTAssertEqual(overlay.count, 2)
         guard case .note(_, let text) = overlay[0], case .artifact(_, _, let card, _) = overlay[1] else { return XCTFail("a line, then the card") }
-        XCTAssertTrue(text.contains("redacted"))
+        XCTAssertTrue(text.contains("messaging the agent"))
         XCTAssertTrue(card.live && card.isMeeting)
         XCTAssertEqual(card.captureID, "cap_1")
         XCTAssertNotEqual(overlay[0].id, overlay[1].id)
         // Once the server's card for this recording is in the chat, nothing is added.
         let served: [TranscriptItem] = [.artifact(id: 5, key: "art_x", artifact: card, date: nil)]
-        XCTAssertTrue(TranscriptItem.recordingOverlay(items: served, captureID: "cap_1", title: "t", agent: "a").isEmpty)
-        XCTAssertTrue(TranscriptItem.recordingOverlay(items: [], captureID: nil, title: "t", agent: "a").isEmpty, "no recording, no overlay")
+        XCTAssertTrue(TranscriptItem.recordingOverlay(items: served, captureID: "cap_1", title: "t").isEmpty)
+        XCTAssertTrue(TranscriptItem.recordingOverlay(items: [], captureID: nil, title: "t").isEmpty, "no recording, no overlay")
     }
 }
 
@@ -936,9 +936,9 @@ final class DictationInsertTests: XCTestCase {
                        "Done with that. Another point. Next thing.")
         XCTAssertEqual(ComposerMarkdown.insertDictation("A test.", into: "We should add, then ship", at: 13).text,
                        "We should add a test, then ship")
-        let vocab: Set<String> = ["redacted", "Raspberry Pi"]
+        let vocab: Set<String> = ["Atlas", "Raspberry Pi"]
         for (said, kept) in [("I think so.", "I think so"), ("MRI results.", "MRI results"), ("iPhone app.", "iPhone app"),
-                             ("redacted said.", "redacted said"), ("Raspberry Pi board.", "Raspberry Pi board"), ("The plan.", "the plan")] {
+                             ("Atlas said.", "Atlas said"), ("Raspberry Pi board.", "Raspberry Pi board"), ("The plan.", "the plan")] {
             XCTAssertEqual(ComposerMarkdown.fitDictation(said, before: "see ", after: " more", vocabulary: vocab), kept)
         }
     }

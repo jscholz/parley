@@ -342,7 +342,7 @@ private struct NotificationsSettings: View {
                             }
                         }
                     }
-                } header: { Text("Categories") } footer: { Text("Which events send a push. Shared with the web app.") }
+                } header: { Text("Categories") } footer: { Text("Which events send a push. Synced across devices.") }
                 Section {
                     Button(marking ? "Marking…" : "Mark all read") {
                         marking = true
@@ -442,7 +442,7 @@ private struct VoiceSettings: View {
                     slider("Send word delay", value: $delay, range: 0...4, step: 0.5, unit: "s") { model.setPref("commitDelaySec", delay) }
                     slider("Auto-send after silence", value: $silence, range: 0...60, step: 1, unit: "s", zero: "Off") { model.setPref("silenceSec", silence) }
                 } header: { Text("Hands-free") } footer: {
-                    Text("Saying the send word sends what you've said; so does a pause this long. Shared with the web app.")
+                    Text("Saying the send word sends what you've said; so does a pause this long. Synced across devices.")
                 }
             }
         }
@@ -493,7 +493,7 @@ private struct VocabularySettings: View {
                     Button("Add", action: add).disabled(model.termsLoad != .loaded || newTerm.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             } footer: {
-                Text("Names and terms the transcriber should get right. Shared with the web app. Swipe to remove.")
+                Text("Names and terms the transcriber should get right. Synced across devices. Swipe to remove.")
             }
             switch model.termsLoad {
             case .loading:

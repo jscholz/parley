@@ -41,10 +41,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     private(set) var offline = false
     private(set) var error: String?
 
-    // TODO(meeting agent): CallSession installs a second mic and configures WebRTC
-    // for voiceChat + Bluetooth HFP. Joining safely needs an audio device fed by
-    // NativeRecorder's tap, with playback and teardown that never reconfigure,
-    // deactivate or restart its default-mode, A2DP-only Bluetooth session.
+    let agent = MeetingAgent()
     let camera = LiveCamera(meeting: true)
     private var frames = MeetingFrames()
     private var drain: Task<Void, Never>?
@@ -94,7 +91,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
 
     /// `linkedChat`: the chat the transcript is filed in; nil gives the meeting a chat of its own. `newChat`: that
     /// chat does not exist on the server yet (a fresh, unsent chat), so the server creates it.
-    func start(title: String? = nil, linkedChat: String? = nil, newChat: Bool = false) async {
+    func start(title: String? = nil, linkedChat: String? = nil, newChat: Bool = false, realtime: Bool = false, landing: Bool = false) async {
         guard phase == .idle, let api else { return }
         error = nil
         let video = UserDefaults.standard.bool(forKey: "parley.videoMeeting")
@@ -111,6 +108,8 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
                                 title: title?.trimmingCharacters(in: .whitespaces).nilIfEmpty ?? MeetingLedger.defaultTitle(now: now),
                                 linkedChat: linkedChat ?? MeetingLedger.mintChatID(), mintedSession: linkedChat == nil || newChat,
                                 createdAt: now.timeIntervalSince1970 * 1000)
+        let voice = realtime && MeetingAgent.enabled
+        agent.prepare(entry, api: api, enabled: voice, autoInvite: landing)
         ledger.append(entry)
         save()
         let base = api.base.absoluteString.hasSuffix("/") ? String(api.base.absoluteString.dropLast()) : api.base.absoluteString
@@ -119,9 +118,10 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
             try await Task.detached(priority: .userInitiated) {
                 // VERIFY-COMPILE: retain the existing file rotation and uploader, now every five seconds.
                 try NativeRecorder.shared.start(captureId: entry.id, segmentMs: 5_000, startedAtMs: Int64(entry.createdAt),
-                                                uploadBase: base, client: "native-recorder")
+                                                uploadBase: base, client: "native-recorder", meetingVoice: voice)
             }.value
         } catch {
+            agent.end()
             ledger.removeAll { $0.id == entry.id }
             save()
             phase = .idle
@@ -164,6 +164,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     }
 
     private func suspendCamera() {
+        agent.cameraOff()
         camera.stop()
         drain?.cancel()
         drain = nil
@@ -171,6 +172,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     }
 
     private func endVideo() {
+        agent.end()
         suspendCamera()
         camera.snapshot = nil
         camera.wanted = false
@@ -181,6 +183,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
 
     private func enqueue(_ jpeg: Data, taken: Date) {
         guard phase == .recording, let api, let id = captureID, let startedAt else { return }
+        agent.image(jpeg, at: taken)
         frames.append(jpeg, milliseconds: MeetingClock.milliseconds(since: startedAt, at: taken))
         guard drain == nil, ledger.contains(where: { $0.id == id && $0.registered }) else { return }
         drain = Task {
@@ -198,7 +201,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         changingPause = true
         defer { changingPause = false }
         let resume = phase == .paused
-        if !resume { suspendCamera() } else { error = nil }
+        if !resume { agent.remove(); suspendCamera() } else { error = nil }
         do {
             try await Task.detached(priority: .userInitiated) {
                 if resume { try NativeRecorder.shared.resume() }
@@ -307,7 +310,9 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
                     clearCurrent()
                     error = "The server refused this recording (HTTP \(status)). Nothing was saved."
                 }
-            case (.activate, .advance): ledger[i].activated = true
+            case (.activate, .advance):
+                ledger[i].activated = true
+                agent.activate(entry.id)
             case (.stop, .advance):
                 ledger.remove(at: i)
                 if entry.id == captureID {

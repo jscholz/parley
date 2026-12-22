@@ -41,7 +41,8 @@ struct AppShell: View {
     @State private var readingDoc: ShelfDoc?
     /// A pinned message to scroll to once its chat is on screen.
     @State private var jumpKey: String?
-    @AppStorage("agentLabel") private var agentLabel = "Parley"
+    @AppStorage("agentLabel") private var configuredAgent = ""
+    private var agentLabel: String { agentName(configuredAgent) }
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -224,7 +225,7 @@ struct AppShell: View {
             }
             Task { await attention.recover(api: api) }
             Task { await docs.refresh(api: api) }
-            if let label = await api.agentLabel() { agentLabel = label }
+            if let label = await api.agentLabel() { configuredAgent = label }
             // Not awaited: the permission question must not hold up loading the chats behind it.
             if !UserDefaults.standard.bool(forKey: "skipPush") { Task { await PushRouter.shared.enable() } }
             await audio.loadSettings(api: api)
@@ -251,6 +252,9 @@ struct AppShell: View {
             MeetingLock(recorder: MeetingRecorder.shared)
         }
         .environment(docs)
+        .onReceive(NotificationCenter.default.publisher(for: .meetingDeleted)) { event in
+            if let id = event.object as? String { docs.discardMeeting(id) }
+        }
         .environment(audio.call)
     }
 
@@ -712,7 +716,7 @@ struct PinsSheet: View {
             .overlay {
                 if pins.isEmpty {
                     ContentUnavailableView("No saved messages", systemImage: "bookmark",
-                                           description: Text("Save a message with the bookmark under it. Saved messages are shared with the web app."))
+                                           description: Text("Save a message with the bookmark under it. Saved messages sync across devices."))
                 }
             }
             .navigationTitle("Saved messages")

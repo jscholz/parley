@@ -112,6 +112,7 @@ async function fetchContent(meta: any): Promise<Parameters<typeof setDoc>[0] | n
           path: typeof d.path === 'string' ? d.path : meta.path, chatId: d.chat_id || meta.chatId,
           source: d.source || meta.source, captureId: d.capture_id || meta.captureId,
           displayedAt: typeof d.displayed_at === 'number' ? d.displayed_at : undefined,
+          startedAt: typeof d.started_at === 'number' ? d.started_at : undefined,
           durationMs: typeof d.duration_ms === 'number' ? d.duration_ms : undefined,
           ...(typeof d.artifact_id === 'string' && d.artifact_id
             ? { artifactId: d.artifact_id, artifactChatId: typeof d.artifact_chat_id === 'string' ? d.artifact_chat_id : (d.chat_id || meta.chatId) }
@@ -132,6 +133,7 @@ async function fetchContent(meta: any): Promise<Parameters<typeof setDoc>[0] | n
             format: typeof d.format === 'string' && d.format ? d.format : 'markdown',
             path: typeof d.path === 'string' ? d.path : meta.path, chatId: typeof d.chat_id === 'string' ? d.chat_id : meta.chatId,
             source: 'capture', captureId: meta.captureId,
+            startedAt: typeof d.started_at === 'number' ? d.started_at : undefined,
             durationMs: typeof d.duration_ms === 'number' ? d.duration_ms : undefined,
           };
         }

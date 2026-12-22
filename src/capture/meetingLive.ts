@@ -1,10 +1,11 @@
 // Observe the recorder. Nothing in the recording path awaits these extras.
 import { frameBuffer } from './frameBuffer.ts';
 import { getCaptureState, type CaptureUiState } from './recorder.ts';
+import { routeMeetingReconnect } from '../status.ts';
 import { toast } from '../toast.ts';
 import { icon } from '../ui/icons.ts';
 import { apiUrl } from '../apiBase.ts';
-import { getAgentLabel } from '../config.ts';
+import { agentRoleLabel } from '../config.ts';
 import * as caps from '../speechCapabilities.ts';
 import { availableStyles } from '../audio/realtime/callStyle.ts';
 import { joinMeeting } from '../audio/realtime/meetingAgent.ts';
@@ -82,12 +83,12 @@ export function initMeetingLive(start: () => void): void {
   let peer: AbortController | undefined;
   const refresh = () => {
     join.hidden = !available();
-    join.querySelector('span')!.textContent = getAgentLabel() + ' joins';
+    join.querySelector('span')!.textContent = agentRoleLabel() + ' joins';
     invite.hidden = !chat || (!joined && !available());
     invite.setAttribute('aria-pressed', String(joined));
-    invite.title = (joined ? 'Remove ' : 'Invite ') + getAgentLabel();
+    invite.title = (joined ? 'Remove ' : 'Invite ') + agentRoleLabel().toLowerCase();
     voice.hidden = !joined || !session || !chat;
-    voice.title = (voice.getAttribute('aria-pressed') === 'true' ? 'Unmute ' : 'Mute ') + getAgentLabel();
+    voice.title = (voice.getAttribute('aria-pressed') === 'true' ? 'Unmute ' : 'Mute ') + agentRoleLabel().toLowerCase();
     cameraButton.title = useCamera ? 'Turn camera off' : 'Turn camera on';
     if (cameraButton.getAttribute('aria-pressed') !== String(useCamera)) {
       cameraButton.setAttribute('aria-pressed', String(useCamera));
@@ -102,7 +103,14 @@ export function initMeetingLive(start: () => void): void {
     join.setAttribute('aria-checked', String(inviteAgent));
     try { localStorage.setItem('parley.meetingJoin', inviteAgent ? '1' : '0'); } catch { /* session only */ }
   };
-  function switchPeer(withAgent: boolean): void {
+  let connectionLost = false;
+  let agentStatus = 'Live transcript';
+  function status(message: string): void {
+    agentStatus = message;
+    const text = connectionLost && message === 'Live transcript' ? 'Chat reconnecting…' : message;
+    window.dispatchEvent(new CustomEvent(MEETING_STATUS, { detail: { captureId, text } }));
+  }
+  function switchPeer(withAgent: boolean, reason?: string): void {
     peer?.abort();
     joined = withAgent;
     if (!joined) voice.setAttribute('aria-pressed', 'false');
@@ -110,15 +118,14 @@ export function initMeetingLive(start: () => void): void {
     if (!session) return;
     peer = new AbortController();
     const signal = peer.signal;
-    window.dispatchEvent(new CustomEvent(MEETING_STATUS, { detail: { captureId, text: 'Live transcript' } }));
+    status(reason ? `${agentRoleLabel()} unavailable (${reason})`
+      : joined ? agentRoleLabel() + ' connecting…' : 'Live transcript');
     if (joined && chat && captureId) {
       joinMeeting(signal, captureId, {
-        chat, name: getAgentLabel(), button: voice, refresh,
+        chat, name: agentRoleLabel(), button: voice, refresh,
         onChannel: current => { channel = current; },
-        unavailable: () => {
-          switchPeer(false);
-          toast(getAgentLabel() + ' unavailable', 'err');
-        },
+        status,
+        unavailable: reason => switchPeer(false, reason),
       });
     }
   }
@@ -151,6 +158,7 @@ export function initMeetingLive(start: () => void): void {
   window.addEventListener('parley:capture-state', event => {
     const state = (event as CustomEvent<CaptureUiState>).detail;
     if (!state.active || state.engine !== 'web' || state.phase !== 'recording') {
+      if (session) routeMeetingReconnect();
       controls.hidden = true;
       videoSession?.abort();
       peer?.abort();
@@ -176,6 +184,7 @@ export function initMeetingLive(start: () => void): void {
     queueMicrotask(() => {
       if (signal.aborted) return;
       controls.hidden = false;
+      routeMeetingReconnect(lost => { connectionLost = lost; status(agentStatus); });
       switchPeer(joined);
       if (useCamera) setCamera(true);
     });
@@ -186,12 +195,14 @@ function startVideo(state: CaptureUiState, signal: AbortSignal,
   meetingChannel: () => RTCDataChannel | undefined, disable: () => void): void {
   const url = apiUrl('/api/parley/captures/' + encodeURIComponent(state.captureId!) + '/frames');
   const actions = {
-    switchCamera: () => { void camera.switchCamera().catch(cameraOff); },
+    switchCamera: (id?: string) => { void camera.switchCamera(id).catch(cameraOff); },
   };
   function cameraOff(): void {
     if (!signal.aborted) camera.stop();
   }
-  const timer = setInterval(() => selfView.setSending(camera.isSending(camera.lastFrameSentAt(), Date.now())), 1000);
+  let lastSaved = 0;
+  let waiting = 'Saving frames…';
+  const timer = setInterval(() => selfView.setSending(camera.isSending(lastSaved, Date.now()), waiting), 1000);
   signal.addEventListener('abort', () => {
     clearInterval(timer);
     camera.stop();
@@ -215,15 +226,27 @@ function startVideo(state: CaptureUiState, signal: AbortSignal,
           selfView.show(stream, actions, { mirrored, canSwitch: true, meeting: true });
       });
     },
-    onFrameSent: () => selfView.setSending(true),
     uploadFrame: frameBuffer(async (body, takenAt) => {
-      if (!getCaptureState().registered) throw new Error('Waiting for capture registration');
       // Same wall-relative clock as segment t0 and marks.
       const t = Math.max(0, takenAt - state.startedAt);
-      const res = await fetch(url + '?t_ms=' + t, {
-        method: 'POST', body, signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-      });
-      if (!res.ok && ![400, 409, 413, 415].includes(res.status)) throw new Error('Frame upload failed');
+      try {
+        const res = await fetch(url + '?t_ms=' + t, {
+          method: 'POST', body, signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+        });
+        if (signal.aborted) return;
+        if ([400, 409, 413, 415].includes(res.status)) {
+          waiting = 'Frame rejected';
+          return; // Skip this frame so the queue can advance.
+        }
+        if (!res.ok) throw new Error('Frame upload failed');
+        lastSaved = Date.now();
+        waiting = 'Waiting for frames…';
+        selfView.setSending(true);
+      } catch (error) {
+        // Includes 404 while the uploader is still registering the capture.
+        waiting = 'Retrying frames…';
+        throw error;
+      }
     }),
   }).catch(cameraOff);
 }

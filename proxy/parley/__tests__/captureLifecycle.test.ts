@@ -450,7 +450,7 @@ test('stall warning says "no contact" when the phone last reported recording, an
   const { stallWarningText } = await import('../capture.ts');
   const m = { title: 'Factory tour', segments: [{}, {}] } as unknown as CaptureManifest;
   const offline = stallWarningText(m, 3 * 60 * 1000, { recorder_state: 'recording' });
-  assert.match(offline.title, /no contact with your phone for 3m/);
+  assert.match(offline.title, /no contact with your device for 3m/);
   assert.doesNotMatch(offline.title + offline.body, /may not be recording/);
   assert.match(offline.body, /2 segments received/);
   const unknown = stallWarningText(m, 3 * 60 * 1000, null);

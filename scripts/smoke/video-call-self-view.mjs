@@ -40,6 +40,7 @@ async function fakeCameras(page) {
       const real = await realEnum();
       return [...real.filter((d) => d.kind !== 'videoinput'),
         { kind: 'videoinput', deviceId: 'cam-front', label: 'Front Camera', groupId: 'g' },
+        ...(navigator.maxTouchPoints ? [] : [{ kind: 'videoinput', deviceId: 'external', label: 'USB', groupId: 'g' }]),
         { kind: 'videoinput', deviceId: 'cam-back', label: 'Back Camera', groupId: 'g' }];
     };
     md.getUserMedia = async (c) => {
@@ -162,6 +163,11 @@ export default async function run({ page, log }) {
 
   // ── 3 ────────────────────────────────────────────────────────────────
   await page.evaluate(() => { const v = document.getElementById('self-view'); v.dataset.controls = 'shown'; v.querySelector('.self-view-switch').click(); });
+  if (!await page.evaluate(() => navigator.maxTouchPoints)) {
+    await page.waitForSelector('.camera-picker:visible');
+    assert(await page.locator('.camera-picker [aria-pressed=true]').textContent() === '✓ Front Camera', 'current device checked');
+    await page.locator('.camera-picker button:text("Back Camera")').click();
+  }
   await until(page, () => {
     const g = (window).__TEST_GUM__;
     const last = g[g.length - 1];

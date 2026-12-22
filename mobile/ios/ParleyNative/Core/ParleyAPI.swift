@@ -37,7 +37,7 @@ struct ParleyAPI {
         parts.percentEncodedPath = root + "/config"
         guard let url = parts.url, let (data, _) = try? await session.data(from: url),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return object["agentLabel"] as? String
+        return agentName(object["agentLabel"] as? String)
     }
 
     /// Files up to this size travel inside the message; larger ones are uploaded first.
@@ -344,11 +344,11 @@ struct ParleyAPI {
         _ = await raw("POST", "health/flows/\(pathPart(flowID))/cancel")
     }
 
-    func callRecording(_ id: String, agent: String) async -> CallRecording? {
+    func callRecording(_ id: String) async -> CallRecording? {
         let path = "captures/\(pathPart(id))"
         async let metadata = call("GET", path)
         async let lines = call("GET", "\(path)/lines")
-        return try? await CallRecording(metadata: metadata, lines: lines, agent: agent)
+        return try? await CallRecording(metadata: metadata, lines: lines)
     }
 
     func callFrames(_ id: String) async -> FrameTimeline? {

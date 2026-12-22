@@ -18,7 +18,6 @@
  */
 
 import { apiUrl } from '../apiBase.ts';
-import { getAgentLabel } from '../config.ts';
 import { buildPlayerStrip, seekEngine, fmtClock, engineFor } from '../rightDrawer/capturePlayer.ts';
 import { buildFrameStrip } from '../rightDrawer/captureFrames.ts';
 import type { DocState } from '../rightDrawer/docStore.ts';
@@ -131,7 +130,6 @@ export async function openCallPlayer(captureId: string, title: string): Promise<
   } else if (view.subtitle.includes('recording')) {
     media.appendChild(note('The call is still going. Its recording plays here once it ends.'));
   }
-  const agent = (() => { try { return getAgentLabel() || 'Agent'; } catch { return 'Agent'; } })();
   if (!lines.length) {
     const li = document.createElement('li');
     li.className = 'call-player-empty';
@@ -155,7 +153,7 @@ export async function openCallPlayer(captureId: string, title: string): Promise<
     });
     const who = document.createElement('span');
     who.className = 'call-player-who';
-    who.textContent = liveLineLabel(l.role, agent);
+    who.textContent = liveLineLabel(l.role);
     const said = document.createElement('span');
     said.className = 'call-player-said';
     said.textContent = l.text + (l.interrupted ? ' (cut off)' : '');

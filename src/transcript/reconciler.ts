@@ -28,7 +28,7 @@ import { formatRelative } from '../util/relativeTime.ts';
 import { miniMarkdown, renderAgentReply, renderUserText, linkifyCaptureDocs } from '../util/markdown.ts';
 import { escapeHtml } from '../util/dom.ts';
 import * as settings from '../settings.ts';
-import { getAgentLabel } from '../config.ts';
+import { agentRoleLabel, getAgentLabel } from '../config.ts';
 import { applyBubbleState as applyReplyPlayerState } from '../audio/turn-based/replyPlayer.ts';
 import { rehydrateCards, ensureHistoricalCards } from '../cards/attach.ts';
 import * as memoCardMod from '../memoCard.ts';
@@ -278,7 +278,7 @@ function applyArtifactCard(row: HTMLElement, spec: ArtifactCardSpec): void {
   // text, not a stored row; gone the moment the recording finishes.
   let note = row.querySelector(':scope > .artifact-note') as HTMLElement | null;
   if (live) {
-    const text = `Recording started. The transcript builds as you talk, and you can keep messaging ${getAgentSpeaker()} while it records.`;
+    const text = 'Recording started. The transcript builds as you talk, and you can keep messaging the agent while it records.';
     if (!note) {
       note = document.createElement('div');
       note.className = 'artifact-note';
@@ -296,7 +296,7 @@ const LIVE_LINE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColo
 function createLiveLine(spec: LiveLineSpec): HTMLElement | null {
   if (!spec.text.trim()) return null;
   const user = spec.role === 'user';
-  const row = chat.addLine(user ? 'You' : getAgentSpeaker(), spec.text, user ? 's0' : 'agent', {
+  const row = chat.addLine(user ? 'You' : agentRoleLabel(), spec.text, user ? 's0' : 'agent', {
     markdown: false, timestamp: spec.timestamp, detached: true,
   });
   if (!row) return null;
@@ -304,7 +304,7 @@ function createLiveLine(spec: LiveLineSpec): HTMLElement | null {
     row.classList.add('voice-bubble');
     const bubble = document.createElement('div');
     bubble.className = 'bubble';
-    bubble.innerHTML = '<svg class="voice-waveform" viewBox="0 0 20 20" role="img" aria-label="Voice"><path d="M2 8v4m4-7v10m4-13v16m4-13v10m4-7v4"/></svg>';
+    bubble.innerHTML = `<svg class="voice-waveform" viewBox="0 0 20 20" role="img" aria-label="${agentRoleLabel()}"><path d="M2 8v4m4-7v10m4-13v16m4-13v10m4-7v4"/></svg>`;
     const text = row.querySelector('.text')!;
     text.before(bubble);
     bubble.append(text);
@@ -404,8 +404,8 @@ function createSystemLine(spec: SystemLineSpec): HTMLElement {
 
 /** One line for a turn Parley itself sent the agent: what it was for, and the
  *  full instruction behind a disclosure. Not a bubble: the user did not write it. */
-export function parleyNoteSummary(text: string, agent: string): string {
-  return /^📼 Recording /.test(text) ? `Transcript sent to ${agent} for summary` : `Parley sent ${agent} an instruction`;
+export function parleyNoteSummary(text: string): string {
+  return /^📼 Recording /.test(text) ? 'Transcript sent to the agent for summary' : 'Parley sent the agent an instruction';
 }
 
 function createParleyNote(spec: UserBubbleSpec, batch: boolean): HTMLElement | null {
@@ -417,7 +417,7 @@ function createParleyNote(spec: UserBubbleSpec, batch: boolean): HTMLElement | n
   if (span) {
     const details = document.createElement('details');
     const summary = document.createElement('summary');
-    summary.textContent = spec.displayText || parleyNoteSummary(spec.text, getAgentLabel());
+    summary.textContent = spec.displayText || parleyNoteSummary(spec.text);
     const body = document.createElement('div');
     body.className = 'parley-note-body';
     body.textContent = spec.text;
@@ -556,7 +556,7 @@ function applyUserNotices(el: HTMLElement, spec: UserBubbleSpec): void {
 function createAssistant(spec: AssistantBubbleSpec, batch: boolean): HTMLElement | null {
   const cls = ['agent'];
   if (spec.streaming) cls.push('streaming');
-  const el = chat.addLine(getAgentSpeaker(), spec.text, cls.join(' '), {
+  const el = chat.addLine(getAgentLabel(), spec.text, cls.join(' '), {
     markdown: true,
     timestamp: spec.timestamp,
     messageId: spec.key,
@@ -1144,7 +1144,7 @@ function renderLiveAsk(summary: HTMLElement, full: HTMLElement, ask: LiveAsk, st
   const mark = verdict
     ? `<span class="live-verdict" data-verdict="${verdict.kind}" aria-label="${verdict.kind}">${verdict.kind === 'confirmed' ? '✓' : '✗'}</span>`
     : LIVE_LINE_ICON;
-  summary.innerHTML = mark + `<span class="ar-summary-label">${escapeHtml(liveAskSummary(ask, getAgentLabel()))}</span>`;
+  summary.innerHTML = mark + `<span class="ar-summary-label">${escapeHtml(liveAskSummary(ask))}</span>`;
   const lines = [ask.request];
   if (ask.pictures) lines.push(`${ask.pictures} camera picture${ask.pictures === 1 ? '' : 's'}`);
   // Keep tool and context disclosures mounted while the answer streams.
@@ -1559,13 +1559,5 @@ function ensureThinkingDots(el: HTMLElement, label?: string): void {
     if (lbl.textContent !== label) lbl.textContent = label;
   } else {
     lbl?.remove();
-  }
-}
-
-function getAgentSpeaker(): string {
-  try {
-    return getAgentLabel() || 'Agent';
-  } catch {
-    return 'Agent';
   }
 }

@@ -96,6 +96,7 @@ export async function openCaptureTranscript(captureId: string): Promise<boolean>
       chatId: typeof data.chat_id === 'string' ? data.chat_id : undefined,
       source: 'capture',
       captureId,
+      startedAt: typeof data.started_at === 'number' ? data.started_at : undefined,
       durationMs: typeof data.duration_ms === 'number' ? data.duration_ms : undefined,
     }, { autoOpen: true });   // the doc-changed autoOpen handler opens the reader
     // …except a live meeting on a phone, which that handler leaves on the

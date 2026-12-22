@@ -329,7 +329,7 @@ struct LiveCallState {
             if next == .error { showNote(detail ?? "Live voice error", now: now); return nil }
             link = next
             if next == .ready, recordingDeadline == nil { recordingDeadline = now.addingTimeInterval(15) }
-            if next == .failed { return "Live voice unavailable: " + (detail ?? "server not reachable") }
+            if next == .failed { return agentRoleLabel() + " unavailable: " + (detail ?? "server not reachable") }
             if next == .ended {
                 switch detail {
                 case "idle": return "Call ended because nobody spoke for a while."
@@ -345,7 +345,7 @@ struct LiveCallState {
         case "live-delegation":
             guard let step = Delegation(rawValue: state) else { return nil }
             asking = step == .started
-            if step == .failed { showNote(detail ?? "Your agent did not answer.", now: now) }
+            if step == .failed { showNote(detail ?? "The agent did not answer.", now: now) }
         case "live-transcript":
             var meta: LiveMetadata?
             if let object = event["live_ask"] as? [String: Any],
@@ -373,7 +373,7 @@ struct LiveCallState {
             recordingDetail = detail
         case "link-quality": poorLink = state == "degraded"
         case "live-camera" where state == "dropped":
-            showNote("The voice skipped some snapshots.", now: now)
+            showNote("The agent skipped some camera snapshots.", now: now)
         default: break
         }
         return nil

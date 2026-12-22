@@ -63,7 +63,7 @@ export interface UploaderOpts {
   onStopped?: (captureId: string, title: string) => void;
   /** Queue depth after every listing and every ack, with the captures
    *  that still have audio buffered — the pill's "Uploading k of N" /
-   *  "saved on this phone" feed (sync transparency, 2026-10-23). */
+   *  "saved on this device" feed (sync transparency, 2026-10-23). */
   onProgress?: (info: { pending: number; captureIds: string[] }) => void;
   /** Network reachability as observed by the last request: false after a
    *  fetch that threw, true after any HTTP answer. Drives the pill's

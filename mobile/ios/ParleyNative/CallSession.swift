@@ -364,7 +364,7 @@ final class CallSession {
         phase = .speaking
         reading = player
         player.toggle(Message(id: -3, key: envelope.messageID, text: text, date: nil),
-                      chat: chatID, api: api, voice: voice, title: "Parley")
+                      chat: chatID, api: api, voice: voice, title: agentRoleLabel())
         if player.playingID == nil { playbackEnded() }
     }
 
@@ -770,7 +770,6 @@ extension ParleyAPI {
 /// Call controls and connection status.
 struct CallBar: View {
     let call: CallSession
-    var agent = "your agent"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -884,11 +883,11 @@ struct CallBar: View {
         case .idle: return ""
         case .connecting: return "Connecting…"
         case .listening:
-            if call.transport == .duplex && call.live.speaking { return "Voice speaking" }
+            if call.transport == .duplex && call.live.speaking { return "\(agentRoleLabel()) speaking" }
             return call.muted ? "Muted" : "Listening"
-        case .thinking: return call.transport == .duplex ? "Asking \(agent)" : "Working…"
+        case .thinking: return call.transport == .duplex ? "Asking the agent" : "Working…"
         case .speaking: return "Speaking"
-        case .reconnecting: return call.transport == .duplex ? "Reconnecting to the voice…" : "Reconnecting…"
+        case .reconnecting: return call.transport == .duplex ? "Reconnecting to the agent…" : "Reconnecting…"
         }
     }
 
@@ -962,8 +961,8 @@ struct CallButton: View {
                     .padding(.horizontal, 10)
                 ForEach(call.styles, id: \.self) { style in
                     option(style.label, icon: style == .realtime ? "waveform" : "bubble.left.and.bubble.right",
-                           detail: style == .realtime ? "A voice model talks with you and asks your agent"
-                                                     : "Your agent answers after you finish speaking, read aloud",
+                           detail: style == .realtime ? "A voice model talks with you and asks the agent"
+                                                     : "The agent answers after you finish speaking, read aloud",
                            checked: call.selection == style, highlight: true) { call.selection = style }
                 }
             }

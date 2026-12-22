@@ -1,3 +1,4 @@
+import { getAgentLabel } from '../../config.ts';
 import type { RightDrawerModule, RightDrawerModuleContext } from '../host.ts';
 import { miniMarkdown } from '../../util/markdown.ts';
 import { listAllPins, clearAllPins, unpinMessage, totalPinCount, type PinnedItem } from '../../pins/store.ts';
@@ -107,7 +108,7 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
   captionText.className = 'pin-item-caption-text';
   const role = document.createElement('span');
   role.className = 'pin-item-role';
-  role.textContent = item.role === 'assistant' ? 'Agent' : item.role === 'system' ? 'System' : 'You';
+  role.textContent = item.role === 'assistant' ? getAgentLabel() : item.role === 'system' ? 'System' : 'You';
   const chat = document.createElement('span');
   chat.className = 'pin-item-chat';
   // Caption names the source CHAT by title ("Launch plan"), not the raw

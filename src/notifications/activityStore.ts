@@ -1,3 +1,4 @@
+import { getAgentLabel } from '../config.ts';
 import { log } from '../util/log.ts';
 import { apiUrl } from '../apiBase.ts';
 import { isProgressHeartbeatText } from '../util/progressHeartbeat.ts';
@@ -193,7 +194,7 @@ function normalizeResolution(x: unknown): ActivityResolution | undefined {
 function titleFor(kind: ActivityKind, chatLabel?: string): string {
   if (kind === 'approval') return chatLabel ? `Approval required · ${chatLabel}` : 'Approval required';
   if (kind === 'cron') return chatLabel ? `Cron · ${chatLabel}` : 'Cron';
-  if (kind === 'agent_reply') return chatLabel ? `Reply · ${chatLabel}` : 'Agent reply';
+  if (kind === 'agent_reply') return chatLabel ? `Reply · ${chatLabel}` : getAgentLabel() + ' reply';
   return chatLabel || 'Notification';
 }
 

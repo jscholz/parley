@@ -43,6 +43,7 @@ export interface DocPayload {
   /** For capture docs: meeting length in ms from the capture manifest
    *  — shown before any audio loads (field 2026-09-19). */
   durationMs?: number;
+  startedAt?: number;
   /** The document's most recent transcript card and the chat it is in
    *  (docs/ARTIFACTS.md → "Jumping back from a document"), as last told:
    *  by the doc_show that pushed it, the shelf, or GET /docs/{id}. */
@@ -265,6 +266,7 @@ export function setDoc(payload: DocPayload, opts?: { autoOpen?: boolean;
     chatId: payload.chatId,
     source: payload.source ?? existing?.source,
     captureId: payload.captureId ?? existing?.captureId,
+    startedAt: payload.startedAt ?? existing?.startedAt,
     durationMs: payload.durationMs ?? existing?.durationMs,
     ...((payload.artifactId ?? existing?.artifactId)
       ? { artifactId: payload.artifactId ?? existing?.artifactId,

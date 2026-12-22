@@ -294,9 +294,10 @@ final class ReplyPlayer {
     private func start(_ message: Message, chat: String, api: ParleyAPI, voice: String, title: String) {
         stop()
         if MeetingAudio.shared.playing { MeetingAudio.shared.toggle() }
-        let cleaned = SpeechText.clean(message.text)
+        let parts = ReplyPart.split(message.text)
+        let cleaned = SpeechText.clean(parts.filter { !$0.locked }.map(\.text).joined(separator: "\n"))
         // A saved message is prepared and read by the server as one stream; anything else is cut up here.
-        let saved = message.key.flatMap { $0.hasPrefix("msg_") ? api.savedSpeechRequest(chat: chat, message: $0, voice: voice) : nil }
+        let saved = parts.contains(where: { $0.locked }) ? nil : message.key.flatMap { $0.hasPrefix("msg_") ? api.savedSpeechRequest(chat: chat, message: $0, voice: voice) : nil }
         let pieces = saved != nil ? [cleaned] : SpeechText.chunks(cleaned)
         guard !pieces.isEmpty, !cleaned.isEmpty else { return }
         self.pieces = pieces

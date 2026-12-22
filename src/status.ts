@@ -108,10 +108,21 @@ export function isBannerShown(): boolean {
   return gatewayLost || networkLost || transientErr;
 }
 
+// Route reconnect notices into the meeting pill while recording. Keep
+// unrelated errors and outbox warnings visible in the normal banner.
+let meetingNotice: ((lost: boolean) => void) | undefined;
+export function routeMeetingReconnect(notify?: (lost: boolean) => void): void {
+  meetingNotice = notify;
+  syncBanner();
+}
+
 function syncBanner(): void {
   if (!statusEl) return;
-  statusEl.classList.toggle('shown', isBannerShown());
-  try { document.body.classList.toggle('conn-banner-shown', isBannerShown()); } catch { /* non-browser */ }
+  const reconnect = isBannerShown() && !transientErr && /reconnecting/i.test(textEl?.textContent || '');
+  meetingNotice?.(reconnect);
+  const shown = isBannerShown() && !(meetingNotice && reconnect);
+  statusEl.classList.toggle('shown', shown);
+  try { document.body.classList.toggle('conn-banner-shown', shown); } catch { /* non-browser */ }
 }
 
 /** The gateway's live stream went down (true) or came back (false).

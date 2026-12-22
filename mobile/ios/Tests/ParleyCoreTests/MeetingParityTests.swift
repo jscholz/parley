@@ -1,0 +1,112 @@
+import XCTest
+@testable import ParleyCore
+
+final class MeetingParityTests: XCTestCase {
+    func testDraftToDiarizedKeepsSlotAndMinute() {
+        let draft = MeetingBubble.parse("**[+0:12]** Rough words.\n\nMore words.")
+        let final = MeetingBubble.parse("""
+        **Lee (Speaker 0)** [0:12]: One. Two? Three!
+
+        **Lee (Speaker 0)** [0:59]: Next.
+
+        **Speaker 1** [1:02]: New voice.
+
+        **You** [1:15]: Thanks.
+        """)
+        XCTAssertEqual(draft.map(\.id), Array(final.prefix(2)).map(\.id))
+        XCTAssertTrue(draft.allSatisfy { $0.name == nil && $0.draft })
+        XCTAssertEqual(final.map(\.header), [true, false, false, true, true])
+        XCTAssertEqual(final.map(\.speaker), ["0", "0", "0", "1", nil])
+        XCTAssertEqual(final.map(\.name), ["Lee", "Lee", "Lee", nil, "You"])
+        XCTAssertEqual(final.map(\.timestamp), [12, nil, nil, 62, nil])
+        XCTAssertEqual(draft.first?.unnamedLabel, "Unknown speaker")
+        XCTAssertEqual(final[3].unnamedLabel, "Speaker 1")
+        XCTAssertEqual(final.first?.text, "One. Two?")
+    }
+
+    func testLiveMinutesAndFlags() {
+        let start = Date(timeIntervalSince1970: 55)
+        let rows = MeetingBubble.parse("**[+0:01]** A\n\n**[MARK 0:02]**\n\n**[+0:06]** B", start: start)
+        XCTAssertEqual(rows.map(\.timestamp), [1, nil, 6])
+        XCTAssertEqual(rows.map(\.note), [false, true, false])
+    }
+
+    func testPrivateSuffixIsInertAndEndsAtNewline() {
+        XCTAssertEqual(ReplyPart.split("Public. PRIVATE: <img>\r\nprivate: phone\nMore UNPRIVATE: ok"), [
+            ReplyPart(text: "Public.", locked: false), ReplyPart(text: "<img>", locked: true),
+            ReplyPart(text: "phone", locked: true), ReplyPart(text: "More UNPRIVATE: ok", locked: false)
+        ])
+        XCTAssertEqual(agentName(nil), "Agent")
+        XCTAssertEqual(agentName("  "), "Agent")
+        XCTAssertEqual(agentName(" Atlas "), "Atlas")
+    }
+
+    func testLegacyMeetingFoldsOnlyFirstReply() {
+        var row = MessageRow(id: 1, role: "user", content: "[voice] [Meeting with other people present.]\n[Request from the meeting]\nBook it")
+        row.origin = "live_ask"
+        let items = TranscriptItem.fold([row, MessageRow(id: 2, role: "assistant", content: "Done"),
+                                        MessageRow(id: 3, role: "assistant", content: "Next")])
+        XCTAssertEqual(items.count, 2)
+        guard case .liveAsk(_, let ask) = items.first else { return XCTFail() }
+        XCTAssertEqual(ask.summary(), "Asked the agent: Book it")
+        XCTAssertEqual(ask.reply, "Done")
+    }
+
+    func testScopedMeetingPairsOutOfOrderAndRejectsOtherGeneration() {
+        var meta = LiveMetadata(version: 1, live_call: "peer", generation: 2, kind: "ask")
+        meta.call_id = "a"
+        meta.meeting = true
+        meta.request = "Where?"
+        var ask = MessageRow(id: 3, role: "user", content: "opaque")
+        ask.origin = "live_ask"
+        ask.liveMetadata = meta
+        var reply = MessageRow(id: 1, role: "assistant", content: "Paris. PRIVATE: hotel")
+        reply.liveMetadata = meta
+        var other = MessageRow(id: 2, role: "assistant", content: "Madrid")
+        other.liveMetadata = LiveMetadata(version: 1, live_call: "peer", generation: 1, kind: "ask", call_id: "a")
+        let items = TranscriptItem.fold([reply, other, ask])
+        XCTAssertEqual(items.count, 2)
+        guard case .liveAsk(_, let folded) = items.last else { return XCTFail() }
+        XCTAssertEqual(folded.reply, reply.content)
+    }
+
+    func testPCMAcrossTapBoundariesAndGaps() {
+        for rate in [44100, 48000] {
+            var pcm = MeetingPCM()
+            let samples = [Float](repeating: -0.5, count: rate / 100)
+            func push(_ time: Double) -> [Data] {
+                samples.withUnsafeBufferPointer { pcm.push($0, rate: Double(rate), at: time) }
+            }
+            XCTAssertTrue(push(10).isEmpty)
+            XCTAssertTrue(push(20).isEmpty)
+            let packets = push(20.01)
+            XCTAssertEqual(packets.count, 1)
+            XCTAssertEqual(packets.first?.count, 960)
+            XCTAssertEqual(packets.first.map { Array($0.prefix(2)) }, [0, 192])
+        }
+    }
+
+    func testEchoReferenceIsAppliedOnlyDuringPlayout() {
+        var pcm = MeetingPCM()
+        let samples = [Float](repeating: 0.25, count: 480)
+        pcm.rendered(samples, at: 10)
+        let echo = samples.withUnsafeBufferPointer { pcm.push($0, rate: 24000, at: 10) }
+        XCTAssertEqual(echo, [Data(count: 960)])
+        let later = samples.withUnsafeBufferPointer { pcm.push($0, rate: 24000, at: 12) }
+        XCTAssertNotEqual(later, echo)
+    }
+
+    func testOldRepliesCannotResumeAfterMute() {
+        var replies = MeetingReplies()
+        let packet = Data([0, 0, 1, 2]) + Data(count: 960)
+        XCTAssertFalse(replies.accepts(packet))
+        XCTAssertTrue(replies.begin(258))
+        XCTAssertTrue(replies.accepts(packet))
+        XCTAssertFalse(replies.accepts(Data(packet.dropLast())))
+        replies.interrupt()
+        XCTAssertFalse(replies.begin(258))
+        XCTAssertFalse(replies.accepts(packet))
+        XCTAssertTrue(replies.begin(259))
+        XCTAssertFalse(replies.accepts(packet))
+    }
+}

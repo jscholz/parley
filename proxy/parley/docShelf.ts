@@ -70,6 +70,7 @@ export interface CachedDoc {
   source?: string;
   capture_id?: string;
   displayed_at?: number;
+  started_at?: number;
   duration_ms?: number;
   /** As on ShelfDoc.artifactId; `artifact_chat_id` is the chat it is in. */
   artifact_id?: string;
@@ -280,6 +281,7 @@ export function cacheDocShow(env: any): void {
     ...(typeof env.source === 'string' ? { source: env.source } : {}),
     ...(typeof env.capture_id === 'string' ? { capture_id: env.capture_id } : {}),
     ...(typeof env.displayed_at === 'number' ? { displayed_at: env.displayed_at } : {}),
+    ...(typeof env.started_at === 'number' ? { started_at: env.started_at } : {}),
     ...(typeof env.duration_ms === 'number' ? { duration_ms: env.duration_ms } : {}),
     ...(typeof env.artifact_id === 'string' && ARTIFACT_ID_RE.test(env.artifact_id)
       ? { artifact_id: env.artifact_id, ...(typeof env.chat_id === 'string' ? { artifact_chat_id: env.chat_id } : {}) } : {}),

@@ -11,7 +11,7 @@
 // the server — so the pill can keep saying something true while no
 // recording is live:
 //
-//   pending > 0, online === false  →  "Saved on this phone — waiting for network"
+//   pending > 0, online === false  →  "Saved on this device — waiting for network"
 //   pending > 0, online            →  "Uploading k of N"
 //   processing                     →  "Transcribing…"   (server status 'transcribing')
 //   ready                          →  "Transcript ready — tap to open"

@@ -43,7 +43,7 @@ struct ChatScreen: View {
         var items = store.items
         let recorder = MeetingRecorder.shared
         if recorder.isBusy, recorder.chatID == chatID {
-            items += TranscriptItem.recordingOverlay(items: store.items, captureID: recorder.captureID, title: recorder.title, agent: agentLabel)
+            items += TranscriptItem.recordingOverlay(items: store.items, captureID: recorder.captureID, title: recorder.title)
         }
         if !store.hasNewer, audio.call.speechChat == chatID {
             audio.call.live.overlay(&items)
@@ -94,7 +94,7 @@ struct ChatScreen: View {
                             if !MeetingRecorder.shared.isBusy && !audio.call.isActive && !audio.live.isActive && audio.dictation.state == .idle {
                                 MeetingStart {
                                     audio.player.stop()
-                                    Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: true) }
+                                    Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: true, realtime: audio.call.styles.contains(.realtime), landing: true) }
                                 }
                             }
                         }
@@ -136,13 +136,13 @@ struct ChatScreen: View {
                     .padding(.bottom, composerHeight + Theme.Space.sm)
                 }
             }
-            ComposerBar(chatID: chatID, agent: agentLabel, placeholder: "Message \(agentLabel)", error: store.sendError ?? store.notice, api: api, audio: audio,
+            ComposerBar(chatID: chatID, placeholder: "Message \(agentLabel)", error: store.sendError ?? store.notice, api: api, audio: audio,
                         restoredText: $restoredText, quoteInsertion: $quoteInsertion, sharedDraft: chats.drafts[chatID],
                         onDraftChange: { text in Task { await chats.noteDraft(chatID, text: text, api: api) } },
                         onRecordMeeting: {
                             audio.player.stop()
                             // The transcript is filed in this chat; a chat with nothing in it yet is created for it.
-                            Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: store.items.isEmpty) }
+                            Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: store.items.isEmpty, realtime: audio.call.styles.contains(.realtime)) }
                         }) { text, files, voice in
                 if title.isEmpty { title = text.isEmpty ? "Attachment" : text }
                 return await store.send(text, attachments: files, voice: voice, api: api)
@@ -195,7 +195,6 @@ struct ChatScreen: View {
             actions.showCall = { playback = $0 }
             actions.showTools = { toolSteps = $0 }
             actions.rewind = { rewindTarget = $0 }
-            actions.agentLabel = agentLabel
             actions.quote = { message in quoteInsertion = message.text.trimmingCharacters(in: .whitespacesAndNewlines) }
             actions.quoteText = { quoteInsertion = $0 }
             actions.pendingApproval = { [attention] key in attention.approval(id: key) }
@@ -323,7 +322,7 @@ struct TranscriptItemView: View {
             let user = role == "user"
             VStack(alignment: user ? .trailing : .leading, spacing: Theme.Space.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
-                    if !user { Image(systemName: "waveform").font(.caption).foregroundStyle(Theme.Colors.textSecondary) }
+                    if !user { Image(systemName: "waveform").font(.caption).foregroundStyle(Theme.Colors.textSecondary).accessibilityLabel(agentRoleLabel()) }
                     MessageText(markdown: message.text, plain: true) { actions.quoteText($0) }
                     if let verdict = message.verdict { VerdictMark(verdict: verdict) }
                     if message.interrupted { Text("cut off").font(.caption2).foregroundStyle(Theme.Colors.textSecondary) }
@@ -357,7 +356,7 @@ struct TranscriptItemView: View {
                     Label("Scheduled", systemImage: "clock").font(.caption2.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
                         .textCase(.uppercase)
                     Text(job).font(Theme.Fonts.small.weight(.semibold)).foregroundStyle(Theme.Colors.text)
-                    MessageText(markdown: message.text) { actions.quoteText($0) }
+                    AgentReply(text: message.text) { actions.quoteText($0) }
                     MessageActions(message: message, role: "assistant")
                 }
                 .padding(Theme.Space.md)
@@ -368,7 +367,7 @@ struct TranscriptItemView: View {
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
             } else {
                 VStack(alignment: .leading, spacing: Theme.Space.sm) {
-                    MessageText(markdown: message.text) { actions.quoteText($0) }
+                    AgentReply(text: message.text) { actions.quoteText($0) }
                     if !message.pending { MessageActions(message: message, role: "assistant") }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -393,9 +392,9 @@ struct TranscriptItemView: View {
             .padding(.leading, 48)
             .padding(.vertical, Theme.Space.xs)
         case .liveAsk(_, let ask):
-            LiveAskView(ask: ask, agent: actions.agentLabel)
+            LiveAskView(ask: ask)
         case .parleyNote(_, let text, let label, _):
-            ParleyNote(text: text, agent: actions.agentLabel, label: label)
+            ParleyNote(text: text, label: label)
         case .note(_, let text):
             Text(text).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Space.xs)
@@ -685,12 +684,11 @@ private struct VerdictMark: View {
 
 private struct LiveAskView: View {
     let ask: LiveAsk
-    let agent: String
     @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
-            ToolActivityRow(summary: ask.summary(agent: agent), verdict: ask.verdict, expanded: expanded) {
+            ToolActivityRow(summary: ask.summary(), verdict: ask.verdict, expanded: expanded) {
                 withAnimation(.snappy) { expanded.toggle() }
             }
             if expanded {
@@ -704,7 +702,7 @@ private struct LiveAskView: View {
                         ToolStepDetail(index: index, step: step)
                     }
                     if let reply = ask.reply, !reply.isEmpty {
-                        Text(reply).textSelection(.enabled)
+                        AgentReply(text: reply)
                     }
                     if let verdict = ask.verdict {
                         HStack(alignment: .firstTextBaseline) {
@@ -716,7 +714,7 @@ private struct LiveAskView: View {
                         }
                     }
                     if !ask.context.isEmpty {
-                        ParleyNote(text: ask.context.joined(separator: "\n"), agent: agent, label: "Call context")
+                        ParleyNote(text: ask.context.joined(separator: "\n"), label: "Call context")
                     }
                 }
                 .font(Theme.Fonts.small)
@@ -861,7 +859,6 @@ extension MarkdownUI.Theme {
 /// there, grey until there is something to send.
 private struct ComposerBar: View {
     let chatID: String
-    let agent: String
     let placeholder: String
     let error: String?
     let api: ParleyAPI
@@ -915,7 +912,7 @@ private struct ComposerBar: View {
                 Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
             }
             if audio.call.isActive && audio.call.chatID == chatID {
-                CallBar(call: audio.call, agent: agent).floatingGlass(cornerRadius: Theme.Radius.composer)
+                CallBar(call: audio.call).floatingGlass(cornerRadius: Theme.Radius.composer)
             }
             if !audio.call.isActive || audio.call.chatID != chatID || audio.call.transport == .duplex {
             VStack(alignment: .leading, spacing: 0) {
@@ -1383,13 +1380,12 @@ private struct InlineApproval: View {
 /// shows the full instruction. Not a bubble — the user did not write it.
 private struct ParleyNote: View {
     let text: String
-    let agent: String
     var label: String? = nil
     @State private var open = false
 
     private var summary: String {
         if let label, !label.isEmpty { return label }
-        return text.hasPrefix("📼 Recording ") ? "Transcript sent to \(agent) for summary" : "Parley sent \(agent) an instruction"
+        return text.hasPrefix("📼 Recording ") ? "Transcript sent to the agent for summary" : "Parley sent the agent an instruction"
     }
 
     var body: some View {
@@ -1410,5 +1406,27 @@ private struct ParleyNote: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, Theme.Space.xs)
+    }
+}
+
+private struct AgentReply: View {
+    let text: String
+    var quote: ((String) -> Void)? = nil
+
+    var body: some View {
+        ForEach(Array(ReplyPart.split(text).enumerated()), id: \.offset) { _, part in
+            if part.locked {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Only you", systemImage: "lock.fill").font(.caption.bold())
+                    Text(verbatim: part.text).textSelection(.enabled)
+                }
+                .padding(Theme.Space.sm)
+                .background(Theme.Colors.accentSoft, in: RoundedRectangle(cornerRadius: 10))
+            } else if let quote {
+                MessageText(markdown: part.text, onQuote: quote)
+            } else {
+                Markdown(part.text).markdownTheme(.parley).textSelection(.enabled)
+            }
+        }
     }
 }

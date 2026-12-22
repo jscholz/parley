@@ -11,7 +11,8 @@ export interface MeetingAgent {
   button: HTMLButtonElement;
   onChannel: (channel?: RTCDataChannel) => void;
   refresh: () => void;
-  unavailable: () => void;
+  status: (text: string) => void;
+  unavailable: (reason: string) => void;
 }
 
 // Chromium can share a processed source with the recorder even when
@@ -51,7 +52,7 @@ export function joinMeeting(
   let held: ReturnType<typeof setTimeout> | undefined;
   const probe = levelProbe();
   let audible = false;
-  const timeout = setTimeout(fail, 15_000);
+  const timeout = setTimeout(() => fail("connection timed out"), 15_000);
   const pending: RTCIceCandidate[] = [];
   const headers = { 'Content-Type': 'application/json' };
 
@@ -76,10 +77,10 @@ export function joinMeeting(
     pc?.close();
     if (peerId) releasePeer(peerId);
   }
-  function fail(): void {
+  function fail(reason = "microphone unavailable"): void {
     if (closed) return;
     close();
-    agent.unavailable();
+    agent.unavailable(reason);
   }
   lifetime.addEventListener('abort', close, { once: true });
 
@@ -93,7 +94,7 @@ export function joinMeeting(
     if (mic.currentOwner() !== 'meeting' || raw.readyState !== 'live') return fail();
     let silentUntil = 0;
     let lastTranscript = 0;
-    input.onended = fail;
+    input.onended = () => fail('microphone disconnected');
     pc = new RTCPeerConnection({ iceServers: [] });
     pc.addTransceiver(input, { direction: 'sendrecv' });
     const channel = pc.createDataChannel('events', { ordered: true });
@@ -103,7 +104,7 @@ export function joinMeeting(
     pc.ontrack = ({ track }) => {
       if (closed || !audio) return;
       audio.srcObject = new MediaStream([track]);
-      void audio.play().catch(fail);
+      void audio.play().catch(() => fail('playback blocked'));
     };
     button.onclick = () => {
       if (!audio) return;
@@ -128,15 +129,17 @@ export function joinMeeting(
     channel.onopen = () => {
       if (closed) return;
       agent.onChannel(channel);
+      agent.status('Live transcript');
       if (audio?.muted) channel.send(JSON.stringify({ type: 'meeting-mute', muted: true }));
       clearTimeout(timeout);
     };
-    channel.onerror = channel.onclose = fail;
+    channel.onerror = channel.onclose = () => fail('connection closed');
     channel.onmessage = ({ data }) => {
       if (closed) return;
       let ev;
       try { ev = JSON.parse(data); } catch { return; }
-      if (ev?.type === 'live-state' && ['failed', 'ended'].includes(ev.state)) return fail();
+      if (ev?.type === 'live-state' && ['failed', 'ended'].includes(ev.state)) return fail(typeof ev.detail === 'string' && ev.detail.trim() ? ev.detail.slice(0, 100) : 'session ended');
+      if (ev?.type === 'live-state') agent.status(ev.state === 'reconnecting' ? agent.name + ' reconnecting…' : 'Live transcript');
       if (ev?.type === 'live-state' && ev.state === 'reconnecting') {
         tickSpeech(agent.chat, Date.now(), false, true);
       }
@@ -158,7 +161,11 @@ export function joinMeeting(
       }
     };
     pc.onconnectionstatechange = () => {
-      if (['failed', 'closed', 'disconnected'].includes(pc!.connectionState)) fail();
+      if (closed) return;
+      const state = pc!.connectionState;
+      if (state === 'disconnected') agent.status(agent.name + ' reconnecting…');
+      if (state === 'connected' && channel.readyState === 'open') agent.status('Live transcript');
+      if (['failed', 'closed'].includes(state)) fail('connection lost');
     };
     pc.onicecandidate = ({ candidate }) => {
       if (!candidate || closed) return;
@@ -173,12 +180,12 @@ export function joinMeeting(
         sdp: pc.localDescription?.sdp, mode: 'live', meeting: agent.name,
         chat_id: agent.chat, liveCallSave: 'off' }),
     });
-    if (!res.ok) return fail();
+    if (!res.ok) return fail(`voice server ${res.status}`);
     const answer = await res.json();
     if (closed) return releasePeer(answer.peer_id);
     peerId = answer.peer_id;
     await pc.setRemoteDescription({ type: answer.type, sdp: answer.sdp });
     if (!closed) for (const c of pending.splice(0)) void postIce(answer.peer_id, c);
   }
-  void connect().catch(fail);
+  void connect().catch(() => fail('connection failed'));
 }

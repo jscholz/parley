@@ -308,12 +308,12 @@ enum TranscriptItem: Identifiable, Hashable {
 
     /// What to add to a chat's items while a meeting is being recorded into it: a line saying so and the meeting's
     /// card, straight away, before the server has anything to show. Nothing once the server's own card is there.
-    static func recordingOverlay(items: [TranscriptItem], captureID: String?, title: String, agent: String) -> [TranscriptItem] {
+    static func recordingOverlay(items: [TranscriptItem], captureID: String?, title: String) -> [TranscriptItem] {
         guard let captureID else { return [] }
         let known = items.contains { if case .artifact(_, _, let a, _) = $0 { return a.captureID == captureID } else { return false } }
         if known { return [] }
         return [
-            .note(id: Int.max - 11, text: "Recording started. The transcript builds as you talk, and you can keep messaging \(agent) while it records."),
+            .note(id: Int.max - 11, text: "Recording started. The transcript builds as you talk, and you can keep messaging the agent while it records."),
             .artifact(id: Int.max - 10, key: nil,
                       artifact: MessageRow.Artifact(docID: "", title: title, format: "markdown", source: "capture", captureID: captureID, live: true), date: nil),
         ]
@@ -353,7 +353,7 @@ enum TranscriptItem: Identifiable, Hashable {
                 guard ask.voicedAnswer != nil else {
                     ask.readDelegation(text)
                     items[index] = .liveAsk(id: id, ask: ask)
-                    return false
+                    return ask.meeting
                 }
                 ask.readVerification(text)
                 items[index] = .liveAsk(id: id, ask: ask)
@@ -367,6 +367,20 @@ enum TranscriptItem: Identifiable, Hashable {
 
     /// Rows must be in display order. Empty assistant rows (pure tool-call carriers) and bookkeeping roles are dropped.
     static func fold(_ rows: [MessageRow]) -> [TranscriptItem] {
+        // A durable reply can sort before its request. Pair by call,
+        // generation and turn before projecting either row.
+        var asks: [LiveMetadata.Turn: LiveAsk] = [:]
+        for row in rows where row.role == "user" && row.origin == "live_ask" {
+            guard let turn = row.liveMetadata?.turn else { continue }
+            asks[turn] = LiveAsk(row.content, attachments: row.attachments.count, metadata: row.liveMetadata)
+        }
+        if !asks.isEmpty {
+            for row in rows where row.role == "assistant" && !row.spoken {
+                guard let turn = row.liveMetadata?.turn, var ask = asks[turn], ask.metadata?.answer == nil else { continue }
+                let value = row.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty { ask.readDelegation(value); asks[turn] = ask }
+            }
+        }
         var out: [TranscriptItem] = []
         var run: [ToolStep] = []
         var runID = 0
@@ -379,7 +393,9 @@ enum TranscriptItem: Identifiable, Hashable {
         for row in rows {
             if row.role == "user", row.origin == "live_ask" {
                 flush()
-                out.append(.liveAsk(id: row.id, ask: LiveAsk(row.content, attachments: row.attachments.count, metadata: row.liveMetadata)))
+                let ask = row.liveMetadata?.turn.flatMap { asks[$0] }
+                    ?? LiveAsk(row.content, attachments: row.attachments.count, metadata: row.liveMetadata)
+                out.append(.liveAsk(id: row.id, ask: ask))
                 continue
             }
             if row.spoken {
@@ -412,14 +428,8 @@ enum TranscriptItem: Identifiable, Hashable {
                 if text.isEmpty { continue }
                 flush()
                 if let meta = row.liveMetadata {
-                    if let index = out.firstIndex(where: { item in
-                        if case .liveAsk(_, let ask) = item { return meta.sameTurn(ask.metadata) }
-                        return false
-                    }), case .liveAsk(let id, var ask) = out[index] {
-                        if ask.reply == nil { ask.readDelegation(text) }
-                        out[index] = .liveAsk(id: id, ask: ask)
-                    }
-                    if meta.kind == "check" { continue }
+                    let ask = meta.turn.flatMap { asks[$0] }
+                    if meta.kind == "check" || ask?.metadata?.kind == "check" || ask?.meeting == true { continue }
                     out.append(.assistant(Message(id: row.id, key: row.parleyID, text: text, date: row.date)))
                 } else if row.kind == "approval" {
                     out.append(.approval(id: row.id, key: row.parleyID, text: text, date: row.date))

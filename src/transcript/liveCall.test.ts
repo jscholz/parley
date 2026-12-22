@@ -133,8 +133,8 @@ describe('a live call card', () => {
     assert.equal(callCardSubtitle({ durationMs: 3_725_000, video: false }), 'Live call · 1:02:05');
     assert.equal(callCardSubtitle({}), 'Live call');
     assert.equal(fmtCallDuration(0), '0:00');
-    assert.equal(liveLineLabel('user', 'redacted'), 'You');
-    assert.equal(liveLineLabel('assistant', 'redacted'), 'redacted');
+    assert.equal(liveLineLabel('user'), 'You');
+    assert.equal(liveLineLabel('assistant'), 'Agent');
   });
 
   it('a capture_changed card report carries kind, duration and video into the spec', () => {
@@ -237,8 +237,7 @@ describe('a live call asking the agent (origin live_ask)', () => {
     assert.deepEqual(liveAskView('[voice] [Live call, the last things said]\nUser: x\n\n[Request from the live call]\nbook it'), { request: 'book it', context: ['User: x'] },
       'an older turn tagged [voice] reads the same');
     assert.deepEqual(liveAskView('book it'), { request: 'book it', context: [] }, 'no digest: all request');
-    assert.equal(liveAskSummary(liveAskView('book it'), 'redacted'), 'Asked redacted: book it');
-    assert.equal(liveAskSummary(liveAskView('book it'), ''), 'Asked your agent: book it');
+    assert.equal(liveAskSummary(liveAskView('book it')), 'Asked the agent: book it');
   });
 });
 
@@ -269,7 +268,7 @@ describe('live call verification', () => {
     const view = liveAskView(prompt);
     assert.deepEqual(view, { request: question, context: ['User: Can you see me?', 'Voice: Yes, I can see you.'],
       pictures: 2, voicedAnswer: 'They are white.' });
-    assert.equal(liveAskSummary(view, 'redacted'), 'redacted checked: ' + question);
+    assert.equal(liveAskSummary(view), 'Agent checked: ' + question);
   });
 
   it('folds a confirmation into the activity and marks the matching earlier voice', () => {

@@ -1,7 +1,7 @@
 /**
  * Capture playback endpoint — GET /api/parley/captures/{id}/audio
  * (capture plan §3.6: the player strip's backend, and the artifact
- * "Download audio" serves).
+ * "Download recording" serves).
  *
  * Lazily stitches the capture's sealed segments into ONE mono m4a on
  * first request (cached on disk as audio.play.m4a — ~10× smaller than

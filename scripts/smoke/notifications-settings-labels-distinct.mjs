@@ -74,7 +74,7 @@ export default async function run({ page, log }) {
     `master push toggle label (for="set-push") not found`);
   log(`master toggle label: "${masterAnchor.text}" ✓`);
 
-  for (const expected of ['Agent replies', 'Cron output', 'Approvals']) {
+  for (const expected of ['redacted replies', 'Cron output', 'Approvals']) {
     const found = labelData.labels.find((l) => l.text.includes(expected));
     assert(found, `per-kind label ${JSON.stringify(expected)} not found`);
     assert(found.text !== masterAnchor.text,

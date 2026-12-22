@@ -56,5 +56,7 @@ final class MeetingLiveTests: XCTestCase {
         XCTAssertEqual(store.transcript("cap_1")?.title, "Notes")
         XCTAssertNil(store.transcript("cap_2"))
         XCTAssertNil(store.fresh)
+        store.discardMeeting("cap_1")
+        XCTAssertNil(store.transcript("cap_1"))
     }
 }

@@ -149,10 +149,15 @@ extension ParleyAPI {
         guard (200..<300).contains(status) else { throw APIError.badStatus(status) }
     }
 
-    /// Delete a meeting's audio, keeping its transcript.
-    func purgeCaptureAudio(_ id: String) async throws {
-        let (_, status) = await raw("POST", "captures/\(id)/purge-audio", timeout: 60)
+    func renameSpeaker(_ capture: String, speaker: String, name: String) async throws {
+        let (_, status) = await raw("PATCH", "captures/\(capture)", json: ["speaker_names": [speaker: name]])
         guard (200..<300).contains(status) else { throw APIError.badStatus(status) }
+    }
+
+    func meetingStart(_ id: String) async -> Date? {
+        struct Response: Decodable { let capture: Capture }
+        let result = await raw("GET", "captures/\(id)")
+        return try? JSONDecoder().decode(Response.self, from: result.data).capture.started
     }
 
     func captureAbortStart(_ id: String, reason: String) async {

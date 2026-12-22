@@ -219,3 +219,8 @@ test('meeting blocks group adjacent speakers and pending lines while retaining s
     ['Alex', '2', ['0:01', '0:04']], ['…', undefined, ['0:05', '0:09']], ['Speaker 1', '1', ['0:12']],
   ]);
 });
+
+test('meeting blocks accept plain final turns and explicit owner labels without guessing an owner from speaker numbers', () => {
+  const blocks = meetingBlocks('Speaker 0 [0:12]: Hello.\nSpeaker 0 [0:19]: Again.\n\n**You** [1:45]: Thanks.');
+  assert.deepEqual(blocks.map(b => [b.name, b.lines.length]), [['Speaker 0', 2], ['You', 1]]);
+});

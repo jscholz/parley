@@ -3,14 +3,14 @@
  *
  * Two styles (owner, box round 1 — "we only need turn-based vs realtime"):
  *
- *   turn-based  your agent answers after you finish speaking, read aloud.
+ *   turn-based  the agent answers after you finish speaking, read aloud.
  *               HOW your speech becomes text is the one "Live transcription"
  *               switch (the synced `dictateRealtime` key, Advanced), shared
  *               with the mic button: on (default) = transcribed while you
  *               speak (the WebRTC call, `talk` / `stream`, with the
  *               two-pass final); off = recorded whole and transcribed when
  *               you stop (the Listen path).
- *   realtime    a speech-to-speech model holds the call and asks your agent
+ *   realtime    a speech-to-speech model holds the call and asks the agent
  *               for real work (call mode `live`, docs/LIVE_VOICE.md).
  *
  * The old three-way picker (turn-based / streaming / duplex) folded
@@ -30,6 +30,7 @@
  * functions + the storage accessors; strip-only TS.
  */
 
+import { agentRoleLabel } from '../../config.ts';
 import * as speechCaps from '../../speechCapabilities.ts';
 import type { SpeechEffective } from '../../speechCapabilities.ts';
 
@@ -44,8 +45,8 @@ export const CALL_STYLES: readonly CallStyle[] = ['turn-based', 'realtime'];
 
 /** The words the picker shows: a name and one line of what it is. */
 export const STYLE_TEXT: Record<CallStyle, { label: string; sub: string }> = {
-  'turn-based': { label: 'Turn-based', sub: 'Your agent answers after you finish speaking, read aloud' },
-  realtime: { label: 'Realtime', sub: 'A voice model talks with you and asks your agent' },
+  'turn-based': { label: 'Turn-based', sub: 'The agent answers after you finish speaking, read aloud' },
+  realtime: { label: 'Realtime', sub: 'A voice model talks with you and asks the agent' },
 };
 
 const STYLE_KEY = 'parley.callStyle.v2';
@@ -227,5 +228,5 @@ export function liveEndMessage(state: string, detail?: string): string {
     if (detail === 'max_seconds') return 'Call ended: it reached the live voice server’s time limit.';
     return `Call ended${detail ? `: ${detail}` : ''}.`;
   }
-  return `Live voice unavailable: ${detail || 'server not reachable'}`;
+  return `${agentRoleLabel()} unavailable: ${detail || 'server not reachable'}`;
 }

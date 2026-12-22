@@ -2676,7 +2676,7 @@ async function boot() {
       // Live voice: where the session with the model server stands.
       // `ready` needs no words (the listening cue plays); the rest do.
       log('[live] state', ev.state, ev.detail || '');
-      if (ev.state === 'reconnecting') status.setStatus('Reconnecting to the voice…', 'live');
+      if (ev.state === 'reconnecting') status.setStatus('Reconnecting to the agent…', 'live');
       else if (ev.state === 'failed' || ev.state === 'ended') {
         // Terminal: the bridge will not reconnect (server gone or busy
         // for good, or it closed the session — idle, time limit). Hang
@@ -2690,8 +2690,8 @@ async function boot() {
       return;
     }
     if (ev.type === 'live-delegation') {
-      if (ev.state === 'started') status.setStatus('Asking your agent…', 'live');
-      else if (ev.state === 'failed') status.setStatus(`Your agent did not answer: ${ev.detail || 'unknown reason'}`, 'err');
+      if (ev.state === 'started') status.setStatus('Asking the agent…', 'live');
+      else if (ev.state === 'failed') status.setStatus(`The agent did not answer: ${ev.detail || 'unknown reason'}`, 'err');
       else status.setStatus('On call · realtime', 'ok');
       return;
     }

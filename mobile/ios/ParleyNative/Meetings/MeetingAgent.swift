@@ -1,0 +1,275 @@
+import AVFoundation
+import Observation
+
+/// An invitation lasts at most one recording. Each fresh recorder graph
+/// gets a fresh socket, with no replay of either input or spoken replies.
+@MainActor @Observable
+final class MeetingAgent {
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: "parley.meetingVoice") }
+
+    private(set) var invited = false
+    private(set) var muted = false
+    private(set) var audible = false
+    private(set) var connected = false
+    private(set) var failure: String?
+    private(set) var available = false
+    var speaking: Bool { playing > 0 && !muted }
+    private var playing = 0
+    private var generation = -1
+    private var capture: String?
+    private var chat = ""
+    private var api: ParleyAPI?
+    private var relay: MeetingRelay?
+    private var activated = false
+    private var socket: URLSessionWebSocketTask?
+    private var token = UUID()
+    private var replies = MeetingReplies()
+    private var watchdog: Task<Void, Never>?
+    private var pending = 0
+    private var queuedPlayback = 0
+    private var stalledSince: Double?
+    private var imagePending = false
+    private var cameraOn = false
+    private var lastImage = Date.distantPast
+
+    func prepare(_ entry: LedgerEntry, api: ParleyAPI, enabled: Bool, autoInvite: Bool) {
+        end()
+        guard enabled else { return }
+        self.api = api
+        capture = entry.id
+        chat = entry.linkedChat
+        available = true
+        invited = autoInvite && UserDefaults.standard.bool(forKey: "parley.meetingJoin")
+    }
+
+    func end() {
+        remove()
+        capture = nil
+        relay = nil
+        activated = false
+        available = false
+        api = nil
+    }
+
+    func activate(_ id: String) {
+        guard capture == id else { return }
+        activated = true
+        connect()
+    }
+
+    func ready(_ link: MeetingRelay, capture id: String, audible: Bool) {
+        guard capture == id, available else { return }
+        if relay !== link { disconnect() }
+        relay = link
+        self.audible = audible
+        connect()
+    }
+
+    func lost(_ link: MeetingRelay) {
+        guard relay === link else { return }
+        disconnect()
+        relay = nil
+    }
+
+    func unavailable(_ id: String?) {
+        guard let id, capture == id else { return }
+        end()
+        failure = "\(agentRoleLabel()) unavailable. Recording continues."
+    }
+
+    func invite() {
+        guard available else { return }
+        failure = nil
+        invited = true
+        connect()
+    }
+
+    func remove() {
+        invited = false
+        disconnect()
+        muted = false
+        failure = nil
+    }
+
+    func toggleMute() {
+        muted.toggle()
+        interrupt()
+        control(["type": "meeting-mute", "muted": muted || !audible])
+    }
+
+    private func interrupt() {
+        replies.interrupt()
+        playing = 0
+        if let relay { NativeRecorder.shared.withRelay(relay) { $0.flush() } }
+    }
+
+    private func disconnect() {
+        token = UUID()
+        watchdog?.cancel()
+        watchdog = nil
+        socket?.cancel(with: .normalClosure, reason: nil)
+        socket = nil
+        connected = false
+        pending = 0
+        queuedPlayback = 0
+        stalledSince = nil
+        imagePending = false
+        cameraOn = false
+        replies = MeetingReplies()
+        generation = -1
+        playing = 0
+        if let relay { NativeRecorder.shared.withRelay(relay) { $0.listen(nil) } }
+    }
+
+    private func fail(_ id: UUID) {
+        guard token == id else { return }
+        remove()
+        failure = "\(agentRoleLabel()) unavailable. Recording continues."
+    }
+
+    private func connect() {
+        guard invited, activated, socket == nil, relay != nil, let api, let capture else { return }
+        let id = token
+        guard let endpoint = api.absolute("/api/rtc/meeting"),
+              var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else { return fail(id) }
+        parts.scheme = parts.scheme == "https" ? "wss" : "ws"
+        guard let url = parts.url else { return fail(id) }
+        // VERIFY-COMPILE: Check URLSession websocket callback overloads and MainActor hops in Xcode.
+        var request = URLRequest(url: url)
+        if let cookies = api.session.configuration.httpCookieStorage?.cookies(for: endpoint) {
+            request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookies)
+        }
+        let ws = api.session.webSocketTask(with: request)
+        socket = ws
+        ws.maximumMessageSize = 65536
+        ws.resume()
+        control(["type": "start", "mode": "live", "meeting": agentRoleLabel(), "capture_id": capture,
+                 "chat_id": chat, "liveCallSave": "off", "muted": muted || !audible])
+        watchdog = Task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard token == id, connected else { return fail(id) }
+                if Date().timeIntervalSince(lastPong) > 30 { return fail(id) }
+                ws.sendPing { error in
+                    Task { @MainActor in
+                        guard self.token == id else { return }
+                        if error != nil { self.fail(id) } else { self.lastPong = Date() }
+                    }
+                }
+            }
+        }
+        Task {
+            do {
+                while token == id {
+                    let message = try await ws.receive()
+                    guard token == id else { return }
+                    receive(message, id: id)
+                }
+            } catch { fail(id) }
+        }
+    }
+
+    private var lastPong = Date.distantPast
+
+    private func receive(_ message: URLSessionWebSocketTask.Message, id: UUID) {
+        guard let relay else { return }
+        switch message {
+        case .data(let packet):
+            guard connected, audible, !muted, replies.accepts(packet) else { return }
+            let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+            guard queuedPlayback < 12 else { return }
+            queuedPlayback += 1
+            NativeRecorder.shared.withRelay(relay) { link in
+                link.play(packet, token: id, received: now)
+                Task { @MainActor in
+                    if self.token == id { self.queuedPlayback -= 1 }
+                }
+            }
+        case .string(let json):
+            guard let event = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+                  let type = event["type"] as? String else { return fail(id) }
+            switch type {
+            case "ready":
+                guard event["speak_control"] as? Bool == true else { return fail(id) }
+                lastPong = Date()
+                connected = true
+                NativeRecorder.shared.withRelay(relay) { $0.listen(id) }
+            case "live-reply":
+                if let number = event["reply_id"] as? UInt32, replies.begin(number) {
+                    playing = 0
+                    NativeRecorder.shared.withRelay(relay) { $0.flush() }
+                    if muted || !audible { replies.interrupt() }
+                }
+            case "live-interrupted": interrupt()
+            case "live-state":
+                if let state = event["state"] as? String {
+                    if state == "reconnecting" { interrupt() }
+                    if state == "ended" || state == "failed" { fail(id) }
+                }
+            case "error": fail(id)
+            default: break
+            }
+        @unknown default: fail(id)
+        }
+    }
+
+    private func control(_ object: [String: Any]) {
+        guard let socket, let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        let id = token
+        socket.send(.string(String(decoding: data, as: UTF8.self))) { error in
+            if error != nil { Task { @MainActor in self.fail(id) } }
+        }
+    }
+
+    func send(_ packets: [Data], token id: UUID, end: Double) {
+        guard token == id, connected, let socket,
+              AVAudioTime.seconds(forHostTime: mach_absolute_time()) - end < 0.25 else { return }
+        if pending >= 12 {
+            if let stalledSince, end - stalledSince > 1 { fail(id) }
+            else if stalledSince == nil { stalledSince = end }
+            return
+        }
+        stalledSince = nil
+        for packet in packets.prefix(12 - pending) {
+            pending += 1
+            socket.send(.data(packet)) { error in
+                Task { @MainActor in
+                    guard self.token == id else { return }
+                    self.pending -= 1
+                    if error != nil { self.fail(id) }
+                }
+            }
+        }
+    }
+
+    func image(_ jpeg: Data, at date: Date) {
+        guard connected, let socket, !imagePending, jpeg.count <= 262144,
+              date.timeIntervalSince(lastImage) >= 1 else { return }
+        lastImage = date
+        imagePending = true
+        cameraOn = true
+        let id = token
+        socket.send(.string("{\"type\":\"camera-frame\",\"jpeg\":\"\(jpeg.base64EncodedString())\"}")) { error in
+            Task { @MainActor in
+                guard self.token == id else { return }
+                self.imagePending = false
+                if error != nil { self.fail(id) }
+            }
+        }
+    }
+
+    func cameraOff() {
+        if cameraOn { control(["type": "camera-off"]); cameraOn = false }
+    }
+
+    func scheduled(_ link: MeetingRelay, token id: UUID, generation value: Int) {
+        guard relay === link, token == id, !muted else { return }
+        if generation != value { generation = value; playing = 0 }
+        playing += 1
+    }
+
+    func finished(_ link: MeetingRelay, token id: UUID, generation value: Int) {
+        guard relay === link, token == id, generation == value else { return }
+        playing = max(0, playing - 1)
+    }
+}

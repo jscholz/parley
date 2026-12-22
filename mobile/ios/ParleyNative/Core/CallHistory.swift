@@ -29,14 +29,26 @@ struct LiveMetadata: Codable, Hashable {
     var context: [String]?
     var pictures: Int?
     var validated: Bool?
+    var meeting: Bool?
     var verdict: Verdict?
+
+    struct Turn: Hashable {
+        let call: String
+        let generation: Int
+        let id: String
+    }
+
+    var turn: Turn? {
+        guard !live_call.isEmpty, let call_id, !call_id.isEmpty else { return nil }
+        return Turn(call: live_call, generation: generation, id: call_id)
+    }
 
     func sameCall(_ other: LiveMetadata?) -> Bool {
         !live_call.isEmpty && other?.live_call == live_call && other?.generation == generation
     }
 
     func sameTurn(_ other: LiveMetadata?) -> Bool {
-        sameCall(other) && call_id != nil && other?.call_id == call_id
+        turn != nil && turn == other?.turn
     }
 }
 
@@ -175,8 +187,10 @@ struct LiveAsk: Hashable {
     private(set) var verdict: LiveVerdict?
 
     var metadata: LiveMetadata?
+    let meeting: Bool
 
     init(_ text: String, attachments: Int = 0, metadata: LiveMetadata? = nil) {
+        meeting = metadata?.meeting == true || text.contains("[Meeting with other people present.")
         if let m = metadata {
             self.metadata = m
             request = m.request ?? ""
@@ -192,7 +206,8 @@ struct LiveAsk: Hashable {
             return
         }
         let body = text.replacingOccurrences(of: #"^\s*\[voice\]\s*"#, with: "", options: .regularExpression)
-        let marker = body.range(of: "[Request from the live call]")
+        let marker = (meeting ? body.range(of: "[Request from the meeting]", options: .backwards) : nil)
+            ?? body.range(of: "[Request from the live call]", options: .backwards)
         let digest = marker.map { String(body[..<$0.lowerBound]) } ?? ""
         context = digest.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -250,9 +265,8 @@ struct LiveAsk: Hashable {
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
-    func summary(agent: String) -> String {
-        let name = agent.isEmpty ? "your agent" : agent
-        return voicedAnswer == nil ? "Asked \(name): \(request)" : "\(name) checked: \(request)"
+    func summary() -> String {
+        return voicedAnswer == nil ? "Asked the agent: \(request)" : "\(agentRoleLabel()) checked: \(request)"
     }
 }
 
@@ -268,7 +282,7 @@ struct CallRecording {
     let textOnly: Bool
     let duration: Double?
 
-    init(metadata: Data, lines: Data, agent: String) throws {
+    init(metadata: Data, lines: Data) throws {
         struct Metadata: Decodable { let capture: Capture }
         struct Speech: Decodable {
             enum Role: String, Decodable { case user, assistant }
@@ -285,7 +299,7 @@ struct CallRecording {
         textOnly = capture.textOnly == true
         duration = capture.durationMs.map { $0 / 1000 }
         self.lines = try decoder.decode(Response.self, from: lines).lines.map { line in
-            Line(seconds: line.t_ms / 1000, speaker: line.role == .user ? "You" : agent,
+            Line(seconds: line.t_ms / 1000, speaker: line.role == .user ? "You" : agentRoleLabel(),
                  text: line.text + (line.interrupted == true ? " (cut off)" : ""))
         }
     }

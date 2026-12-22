@@ -122,7 +122,12 @@ export function gwWsUrl() {
  *  and used to strip the matching [bracket] prefix the agent emits). Falls
  *  back to a generic label when config isn't loaded yet. */
 export function getAgentLabel() {
-  return cfg?.agentLabel || 'Agent';
+  return cfg?.agentLabel?.trim() || agentRoleLabel();
+}
+
+/** Fixed role for call controls and system messages, independent of chat identity. */
+export function agentRoleLabel() {
+  return 'Agent';
 }
 
 /** App name (title bar, MediaSession app name, browser tab title). */
@@ -150,6 +155,8 @@ export function applySkinning() {
   const subtitle = getAppSubtitle();
 
   document.title = name;
+  const replies = document.querySelector('label[for="set-push-kind-agent_reply"]');
+  if (replies) replies.textContent = getAgentLabel() + ' replies';
 
   // Wordmark: mark-as-icon + full name, for every branding. The old
   // glyph-as-first-letter split ("[S]idekick" → "[P]arley") died with

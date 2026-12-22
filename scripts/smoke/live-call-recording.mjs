@@ -136,7 +136,7 @@ export default async function run({ page, log, mock }) {
       leaked: userBubbles.some((b) => /\[Live call|\[voice\]|LC-ASK-MARK/.test(b)),
     };
   });
-  assert(/^Asked .+: LC-ASK-MARK What is the user holding\?$/.test(ask.line || '') && !ask.expanded
+  assert(/^Asked the agent: LC-ASK-MARK What is the user holding\?$/.test(ask.line || '') && !ask.expanded
     && /What am I holding\?/.test(ask.context || '') && !ask.leaked, `R1 the hand-over is one collapsed tool-style row, the digest inside it: ${JSON.stringify(ask)}`);
   log('R1 live lines render as call rows in order; the card says Live call · 1:35 · with video; the hand-over is one line');
 
@@ -197,7 +197,7 @@ export default async function run({ page, log, mock }) {
     shelf: JSON.parse(localStorage.getItem('parley.docs.v2') || '{"docs":[]}').docs?.length ?? 0,
   }));
   assert(pl.sub === 'Live call · 1:35 · with video' && pl.strip, `R3 player head + audio strip: ${JSON.stringify(pl)}`);
-  assert(pl.lines[0] === '+0:01|You|LC-PLAYER-MARK What am I holding?' && /\|Let me ask your agent\.$/.test(pl.lines[1]), `R3 lines: ${JSON.stringify(pl.lines)}`);
+  assert(pl.lines[0] === '+0:01|You|LC-PLAYER-MARK What am I holding?' && /\|Agent\|Let me ask your agent\.$/.test(pl.lines[1]), `R3 lines: ${JSON.stringify(pl.lines)}`);
   assert(!pl.transcriptDoc && !pl.drawerDoc && pl.shelf === 0, `R3: no document opened for the call: ${JSON.stringify(pl)}`);
   await pollUntil(page, () => {
     const s = document.querySelector('.call-player .doc-frames');
@@ -277,7 +277,7 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, () => document.querySelector('.voice-bubble.provisional .text')?.textContent.startsWith('Paced'));
   assert(await page.evaluate(() => {
     const bar = document.querySelector('#call-pill').textContent;
-    return /Voice speaking/.test(bar) && !/Voice:|Paced|Provisional marker/.test(bar)
+    return /Agent speaking/.test(bar) && !/Voice:|Paced|Provisional marker/.test(bar)
       && !document.querySelector('.voice-bubble.provisional .text').textContent.includes('remainder');
   }), 'Status only while voice is playing');
   await dcRecv(page, { type: 'live-interrupted' });

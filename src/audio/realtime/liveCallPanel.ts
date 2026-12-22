@@ -18,7 +18,7 @@ import { log } from '../../util/log.ts';
 const NOTICE_KEY = 'parley.liveRecordingNoticeSeen';
 export const RECORDING_NOTICE = 'Live calls are recorded: both voices, what is said, and the camera while it is on are kept with this chat.';
 /** Said when the camera turns on in a call: what the agent actually gets. */
-export const SNAPSHOT_NOTE = 'The voice sees one snapshot a second from your camera, not video. Your agent gets the last few when it is asked something.';
+export const SNAPSHOT_NOTE = 'The voice model sees one snapshot a second from your camera, not video. The agent gets the last few when it is asked something.';
 
 const CAMERA_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h9A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 16.5z"/><path d="M15 10.5l6-3.5v10l-6-3.5"/></svg>';
 
@@ -95,7 +95,7 @@ function paint(): void {
   const on = camera.isOn();
   btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   btn.classList.toggle('on', on);
-  btn.title = on ? 'Turn the camera off' : 'Turn the camera on (one picture a second goes to the voice)';
+  btn.title = on ? 'Turn the camera off' : 'Turn the camera on (one picture a second goes to the voice model)';
   (panel.querySelector('.live-cam-label') as HTMLElement).textContent = on ? 'Camera on' : 'Camera';
   const idle = panel.querySelector('.live-idle') as HTMLElement;
   idle.hidden = !idleEndsAt;
@@ -137,7 +137,7 @@ function paintSending(): void {
 }
 
 const selfViewActions: selfView.SelfViewActions = {
-  switchCamera: () => { void camera.switchCamera().then(() => paint()); },
+  switchCamera: id => { void camera.switchCamera(id).then(() => paint()); },
 };
 
 function setPreview(stream: MediaStream | null): void {
@@ -238,7 +238,7 @@ export function onEnvelope(ev: any): void {
   } else if (ev.type === 'live-idle-cleared') {
     setIdleWarning(null);
   } else if (ev.type === 'live-camera' && ev.state === 'dropped') {
-    showNote('The voice is not keeping up with the camera; some pictures were skipped.');
+    showNote('The agent skipped some camera snapshots.');
   }
 }
 

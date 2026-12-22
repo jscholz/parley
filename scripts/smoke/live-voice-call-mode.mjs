@@ -113,13 +113,13 @@ export default async function run({ page, log, mock }) {
   await dcRecv(page, { type: 'listening' });
   await waitStatus(/on call · realtime/i, 'a ready live call does not say it is one');
   await dcRecv(page, { type: 'live-delegation', state: 'started', request: 'check my calendar' });
-  await waitStatus(/asking your agent/i, 'delegation to the agent is not shown');
+  await waitStatus(/asking the agent/i, 'delegation to the agent is not shown');
   await dcRecv(page, { type: 'live-delegation', state: 'finished' });
   await waitStatus(/on call · realtime/i, 'the status did not return after the agent answered');
   await dcRecv(page, { type: 'live-delegation', state: 'failed', detail: 'the agent could not be reached (HTTP 503)' });
   await waitStatus(/did not answer.*could not be reached/i, 'a failed delegation does not say why');
   await dcRecv(page, { type: 'live-state', state: 'reconnecting', detail: 'retrying in 0.5s' });
-  await waitStatus(/reconnecting/i, 'a reconnecting live session is not shown');
+  await waitStatus(/reconnecting to the agent/i, 'a reconnecting live session is not shown');
   log('live-state / live-delegation envelopes reach the status line');
 
   // Spoken words arrive as live-transcript, never as `transcript`: the

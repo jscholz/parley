@@ -42,10 +42,12 @@ final class LiveCamera {
         switch action {
         case .none: break
         case .pause:
+            if meeting { MeetingRecorder.shared.agent.cameraOff() }
             // Keep the session and its end observer until recovery or teardown.
             pauseReason = .interruption
             lastSent = .distantPast
         case .suspend:
+            if meeting { MeetingRecorder.shared.agent.cameraOff() }
             stop()
             pauseReason = .background
         case .resume:

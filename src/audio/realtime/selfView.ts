@@ -16,6 +16,7 @@
  * (the `actions` it is given). Strip-only TS.
  */
 
+import { agentRoleLabel } from '../../config.ts';
 import { icon } from '../../ui/icons.ts';
 import * as geo from './selfViewGeometry.ts';
 import type { Corner, Point, Size } from './selfViewGeometry.ts';
@@ -24,11 +25,10 @@ const CORNER_KEY = 'parley.selfViewCorner';
 const DRAG_SLOP_PX = 5;
 const CONTROLS_FADE_MS = 4000;
 
-export const SEEN_LABEL = 'Agent sees · 1/s';
-export const SEEN_TITLE = 'One snapshot a second goes to the voice model, and the last few go to your agent when it is asked something. Not video.';
+export const SEEN_TITLE = 'One snapshot a second goes to the voice model, and the last few go to the agent when it is asked something. Not video.';
 
 export interface SelfViewActions {
-  switchCamera: () => void;
+  switchCamera: (deviceId?: string) => void;
 }
 
 let root: HTMLElement | null = null;
@@ -86,7 +86,12 @@ function btn(cls: string, label: string, glyph: Parameters<typeof icon>[0]): HTM
   return b;
 }
 
+let picker: HTMLElement;
 function build(): HTMLElement {
+  picker = document.createElement('div');
+  picker.className = 'camera-picker';
+  picker.popover = 'auto';
+  document.body.append(picker);
   const el = document.createElement('div');
   el.id = 'self-view';
   el.className = 'self-view';
@@ -109,7 +114,35 @@ function build(): HTMLElement {
   const sw = btn('self-view-switch', 'Switch camera', 'cameraSwitch');
   sw.hidden = true;
   const min = btn('self-view-min', 'Minimize', 'minimize');
-  sw.addEventListener('click', (e) => { e.stopPropagation(); actions?.switchCamera(); });
+  sw.addEventListener('click', async e => {
+    e.stopPropagation();
+    if (picker.matches(':popover-open')) return picker.hidePopover();
+    const stream = videoEl?.srcObject as MediaStream | null;
+    const cameras = (await navigator.mediaDevices.enumerateDevices().catch(() => []))
+      .filter(d => d.kind === 'videoinput' && d.deviceId);
+    if (!stream?.active || stream !== videoEl?.srcObject) return;
+    if (navigator.maxTouchPoints && cameras.length <= 2) return actions?.switchCamera();
+    const current = stream.getVideoTracks()[0].getSettings().deviceId;
+    picker.replaceChildren();
+    cameras.forEach((camera, i) => {
+      const option = document.createElement('button');
+      option.type = 'button';
+      const selected = current === camera.deviceId;
+      option.setAttribute('aria-pressed', String(selected));
+      option.textContent = (selected ? '✓ ' : '') + (camera.label || `Camera ${i + 1}`);
+      option.onclick = () => {
+        picker.hidePopover();
+        if (!selected) actions?.switchCamera(camera.deviceId);
+      };
+      picker.append(option);
+    });
+    if (!cameras.length) return;
+    picker.showPopover();
+    const rect = sw.getBoundingClientRect();
+    picker.style.left = Math.max(8, Math.min(rect.left, innerWidth - picker.offsetWidth - 8)) + 'px';
+    picker.style.top = (rect.top > picker.offsetHeight + 8 ? rect.top - picker.offsetHeight - 4 : rect.bottom + 4) + 'px';
+    picker.querySelector('button')?.focus();
+  });
   min.addEventListener('click', (e) => { e.stopPropagation(); setMinimized(true); });
   controls.append(sw, min);
   // Minimized: a small disc that says the camera is on; a tap restores.
@@ -268,20 +301,21 @@ export function show(stream: MediaStream, a: SelfViewActions, opts: { mirrored: 
 }
 
 /** The cue: frames are (or are not) going out right now. */
-export function setSending(sending: boolean): void {
+export function setSending(sending: boolean, waiting = 'Saving frames…'): void {
   if (!root) return;
   root.dataset.sending = sending ? 'on' : 'off';
   const t = root.querySelector('.self-view-seen-text') as HTMLElement;
   const meeting = root.dataset.meeting === 'true';
-  const text = sending ? (meeting ? 'Meeting · 1/s' : SEEN_LABEL) : 'Not sending';
+  const text = sending ? (meeting ? 'Meeting · 1/s' : agentRoleLabel() + ' sees · 1/s') : meeting ? waiting : 'Not sending';
   if (t.textContent !== text) t.textContent = text;
   const s = root.querySelector('.self-view-seen') as HTMLElement;
   s.title = meeting ? 'One snapshot per second goes to the meeting and, when present, the invited agent.' : SEEN_TITLE;
-  s.setAttribute('aria-label', sending ? s.title : 'The camera is on, but no snapshot is going out right now.');
+  s.setAttribute('aria-label', sending ? s.title : meeting ? waiting : 'The camera is on, but no snapshot is going out right now.');
 }
 
 export function hide(): void {
   if (!root) return;
+  picker.hidePopover();
   root.hidden = true;
   listen(false);
   if (videoEl) videoEl.srcObject = null;

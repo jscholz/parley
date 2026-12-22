@@ -9,6 +9,7 @@ struct MeetingsScreen: View {
     @State private var loaded = false
     @State private var failure: String?
     @State private var confirmDiscard = false
+    @Environment(CallSession.self) private var call
     private var recorder: MeetingRecorder { MeetingRecorder.shared }
 
     var body: some View {
@@ -17,7 +18,7 @@ struct MeetingsScreen: View {
                 if recorder.isBusy {
                     RecordingCard(recorder: recorder, confirmDiscard: $confirmDiscard)
                 } else {
-                    MeetingStart { Task { await recorder.start() } }
+                    MeetingStart { Task { await recorder.start(realtime: call.styles.contains(.realtime), landing: true) } }
                 }
                 if let error = recorder.error { Text(error).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger) }
                 if !recorder.isBusy, recorder.pendingUploads > 0 {
@@ -45,6 +46,9 @@ struct MeetingsScreen: View {
         .navigationTitle("Meetings")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .meetingDeleted)) { event in
+            captures.removeAll { $0.id == (event.object as? String) }
+        }
         .refreshable { await load() }
         .onChange(of: recorder.phase) { _, phase in if phase == .idle { Task { await load() } } }
         .confirmationDialog("Discard this recording?", isPresented: $confirmDiscard, titleVisibility: .visible) {
@@ -90,6 +94,7 @@ struct RecordingCard: View {
                 }
             }
             if !recorder.title.isEmpty { Text(recorder.title).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.textSecondary) }
+            if recorder.phase == .recording { MeetingVoiceControls(agent: recorder.agent) }
             if let detail { Text(detail).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary) }
             if recorder.isRecording && recorder.captureID != nil {
                 HStack {
@@ -136,8 +141,8 @@ private struct RecordingTime: View {
 
 struct MeetingStart: View {
     let start: () -> Void
+    @AppStorage("parley.meetingJoin") private var invite = false
     @AppStorage("parley.videoMeeting") private var video = false
-    @AppStorage("agentLabel") private var agentLabel = "Parley"
     @Environment(CallSession.self) private var call
 
     var body: some View {
@@ -155,9 +160,10 @@ struct MeetingStart: View {
                 }
                 .pickerStyle(.inline)
                 if call.styles.contains(.realtime) {
-                    // See MeetingRecorder's meeting agent TODO. Never start a call from here.
-                    Section("Unavailable while the recorder owns the microphone") {
-                        Toggle("\(agentLabel) joins", isOn: .constant(false)).disabled(true)
+                    if MeetingAgent.enabled {
+                        Toggle("\(agentRoleLabel()) joins", isOn: $invite)
+                    } else {
+                        Label("Meeting voice is off on this device", systemImage: "speaker.slash")
                     }
                 }
             } label: {
@@ -233,6 +239,10 @@ struct RecordingPill: View {
                         control("Pocket lock", "lock.fill") { recorder.locked = true }
                         control("Stop recording", "stop.fill") { Task { await recorder.stop() } }
                             .foregroundStyle(Theme.Colors.danger)
+                    }
+                    if recorder.phase == .recording {
+                        MeetingVoiceControls(agent: recorder.agent)
+                            .disabled(recorder.changingPause)
                     }
                     if let flag = recorder.flagStatus { Text(flag).font(.caption) }
                 }
@@ -376,10 +386,47 @@ struct MeetingsLibrary: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .meetingDeleted)) { event in
+            captures?.removeAll { $0.id == (event.object as? String) }
+        }
         .task(id: expanded) {
             guard expanded else { return }
             if let fresh = try? await api.captures() { captures = fresh } else if captures == nil { captures = [] }
         }
         .onChange(of: query) { _, _ in shown = 20 }
+    }
+}
+
+private struct MeetingVoiceControls: View {
+    let agent: MeetingAgent
+
+    var body: some View {
+        let name = agentRoleLabel()
+        let role = name.lowercased()
+        HStack {
+            if let failure = agent.failure { Text(failure).foregroundStyle(Theme.Colors.textSecondary) }
+            if agent.invited {
+                if !agent.connected {
+                    Text("\(name) connecting…")
+                } else if !agent.audible {
+                    Text("\(name) · Listening only on this output")
+                } else {
+                    Button { agent.toggleMute() } label: {
+                        Label(agent.muted ? "Unmute \(role)" : "Mute \(role)",
+                              systemImage: agent.muted ? "speaker.slash.fill" : agent.speaking ? "waveform" : "speaker.wave.2")
+                            .foregroundStyle(agent.speaking ? Theme.Colors.accent : Theme.Colors.text)
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityValue(agent.speaking ? "Speaking" : "")
+                }
+                Spacer()
+                Button("Remove \(role)") { agent.remove() }.frame(minHeight: 44)
+            } else if agent.available {
+                Button("Invite \(role)", systemImage: "person.badge.plus") { agent.invite() }
+                    .frame(minHeight: 44)
+            }
+        }
+        .font(Theme.Fonts.caption.weight(.semibold))
+        .buttonStyle(.plain)
     }
 }
