@@ -98,6 +98,10 @@ final class SettingsModel {
         Task {
             do { try await api.setPref(key, value) } catch {
                 prefs[key] = before
+                if key == "agentName" { UserDefaults.standard.set(before, forKey: key) }
+                if ["agentName", "agentAliases", "agentAbout", "meetingAgentSpeak"].contains(key) {
+                    NotificationCenter.default.post(name: LiveAgentProfile.changed, object: LiveAgentProfile.fields(prefs))
+                }
                 note = "Couldn't save that setting: \(error.localizedDescription)"
             }
         }
@@ -402,6 +406,7 @@ private struct DisplaySettings: View {
 private struct VoiceSettings: View {
     let model: SettingsModel
     @AppStorage(AdvancedSettings.key) private var advanced = false
+    @State private var profileName = ""
     @State private var aliases = ""
     @State private var about = ""
     @State private var sendWord = ""
@@ -418,10 +423,23 @@ private struct VoiceSettings: View {
         List {
             // VERIFY-COMPILE: Check multiline profile fields and Save in the Voice list.
             Section("Agent profile") {
-                TextField("Aliases, separated by commas", text: $aliases)
+                TextField("Name", text: $profileName)
+                Text("Leave blank to display “Agent” with no wake name. In When addressed mode, include the agent and address it generically.")
+                    .font(.caption).foregroundStyle(.secondary)
+                TextField("Also answers to", text: $aliases, prompt: Text("Also answers to (comma-separated)"))
                 TextField("About the agent", text: $about, axis: .vertical)
                     .lineLimit(2...6)
+                Picker("Agent speaks", selection: Binding(get: { model.string("meetingAgentSpeak", "addressed") }, set: { mode in
+                    model.setPref("meetingAgentSpeak", mode)
+                    NotificationCenter.default.post(name: LiveAgentProfile.changed, object: ["meetingAgentSpeak": mode])
+                })) {
+                    Text("When addressed").tag("addressed")
+                    Text("Freely").tag("free")
+                }
                 Button("Save profile") {
+                    profileName = String(profileName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
+                    model.setPref("agentName", profileName)
+                    UserDefaults.standard.set(profileName, forKey: "agentName")
                     let names = aliases.split(separator: ",").map {
                         String(String($0).trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
                     }.filter { !$0.isEmpty }
@@ -480,6 +498,7 @@ private struct VoiceSettings: View {
     }
 
     private func sync() {
+        profileName = model.string("agentName", "")
         aliases = (model.prefs["agentAliases"] as? [String] ?? []).joined(separator: ", ")
         about = model.string("agentAbout", "")
         sendWord = model.string("commitPhrase", "over")

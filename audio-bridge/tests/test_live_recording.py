@@ -649,3 +649,20 @@ async def test_off_posts_only_final_chat_rows_without_capture(caplog):
         await until(lambda: len(rows) == 1)
         assert rows[0]["text"] == "Final words" and "capture_id" not in rows[0]
         assert "Final words" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_throttled_lifecycle_and_segment_conflicts(monkeypatch):
+    rec = LiveRecorder("http://test", "chat")
+    monkeypatch.setattr(live_recording, "LIFECYCLE_RETRY_BASE_S", 0)
+    replies = iter([(429, None), (200, {}), (409, {"code": "sha_mismatch"}),
+                    (409, {"error": "sha256 mismatch"})])
+
+    async def request(*args, **kwargs):
+        return next(replies)
+
+    monkeypatch.setattr(rec, "_request", request)
+    assert await rec._lifecycle("/stop", {}) == 200
+    segment = live_recording._Upload("segment", "/segments/0", b"audio")
+    assert await rec._deliver(segment) == "retry"
+    assert await rec._deliver(segment) == "terminal: 409"

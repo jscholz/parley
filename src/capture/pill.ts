@@ -34,7 +34,7 @@ let timerInterval: number | null = null;
 type SyncMode = 'syncing' | 'processing' | 'ready' | null;
 
 function syncMode(sync: CaptureSyncState): SyncMode {
-  if (sync.pending > 0) return 'syncing';
+  if (sync.blocked || sync.pending > 0) return 'syncing';
   if (sync.processing) return 'processing';
   if (sync.ready) return 'ready';
   return null;
@@ -111,13 +111,13 @@ function render(state: CaptureUiState, sync: CaptureSyncState = getSyncState()):
     if (timerInterval != null) { window.clearInterval(timerInterval); timerInterval = null; }
     const stateEl = document.getElementById('capture-pill-state');
     const word = mode === 'syncing'
-      ? (sync.online === false ? 'Saved on this device — waiting for network' : uploadingWord(sync))
+      ? sync.blocked ? 'Sync paused — reload to retry' : (sync.online === false ? 'Saved on this device — waiting for network' : uploadingWord(sync))
       : mode === 'processing' ? 'Transcribing…'
         : 'Transcript ready';
     if (stateEl) { stateEl.textContent = word; stateEl.hidden = false; }
     if (title) {
       title.textContent = mode === 'syncing'
-        ? (sync.titles.length ? sync.titles.join(' · ') : `${sync.pending} segment${sync.pending === 1 ? '' : 's'} buffered`)
+        ? sync.blocked || (sync.titles.length ? sync.titles.join(' · ') : `${sync.pending} segment${sync.pending === 1 ? '' : 's'} buffered`)
         : mode === 'processing' ? (sync.processing?.title || 'Meeting')
           : `${sync.ready?.title || 'Meeting'} — tap to open`;
     }

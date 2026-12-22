@@ -674,9 +674,10 @@ def ensure_run_watcher(adapter):
         target = chat_id or _job_chat_id({"deliver": "origin", "origin": job.get("origin")})
         if not target:
             return
-        body = parley_job_runs.run_finished_notice(job, run)
+        result = parley_job_runs.run_finished_notice(job, run)
+        body = result["body"]
         await emit_env({
-            "type": "notification", "chat_id": target, "kind": "cron", "content": body, "text": body,
+            "type": "notification", "chat_id": target, "kind": "cron", "job": result, "content": body, "text": body,
         })
 
     _watcher = parley_job_runs.RunWatcher(

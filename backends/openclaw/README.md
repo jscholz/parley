@@ -89,7 +89,7 @@ changes.
 |---|---|---|
 | `src/turn-buffer.js` | `byRunId` Map | Active turns in flight (runId → {chatId, userMessage, toolCalls, toolResults, assistantText, startedAt}). Cleared on `lifecycle:end`. |
 | `src/turn-buffer.js` | `byChatId` Map | Reverse lookup chatId → Set<runId> for items-merge. |
-| `src/push-dispatch.js` | `EngagementState.lastSeenAt` | PWA visibility heartbeat per chat (chat_id → ms timestamp). 2s push-eligibility window. |
+| `src/push-dispatch.js` | `EngagementState.leases` | One chat and heartbeat timestamp per viewer. Leases expire after 12s. |
 | `src/push-dispatch.js` | `TurnTextAccumulator.byRunId` | Accumulated message + narration text per turn for push payload (finalized on `lifecycle:end`). |
 
 ### Env vars + config

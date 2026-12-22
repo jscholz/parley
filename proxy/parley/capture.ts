@@ -156,9 +156,11 @@ export interface CaptureManifest {
  *  typed error instead of a raw res write. */
 export class CaptureError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  readonly code: string;
+  constructor(status: number, message: string, code = 'capture_error') {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -952,12 +954,14 @@ async function putSegmentLocked(
   actor?: CaptureActor,
 ): Promise<{ manifest: CaptureManifest; duplicate: boolean }> {
   const m = await readManifest(id);
-  if (m.text_only) throw new CaptureError(409, 'Text-only calls cannot store media');
+  if (m.text_only) throw new CaptureError(409, 'Text-only calls cannot store media', 'text_only');
+  if (m.audio_purged || m.status === 'discarded' || (m.status === 'failed' && !m.healed_by_sweep)) {
+    throw new CaptureError(409, `capture ${id} is ${m.status}; segments are frozen`, 'frozen');
+  }
   // Segments are accepted while recording AND after stop (the client
   // uploader is resumable by design — an outage during the meeting
   // means the tail segments arrive after /stop). Only terminal states
-  // refuse. 'frozen' in the message is load-bearing: the client
-  // uploader parks (keeps its durable IDB copy) on /frozen/i.
+  // refuse. Keep legacy wording for installed clients.
   //
   // One terminal state is provisional: a capture the stale SWEEP
   // completed (no client ever said /stop). Audio arriving for it means
@@ -971,14 +975,11 @@ async function putSegmentLocked(
     delete m.failed_reason;
     reopened = true;
   }
-  if (m.status === 'complete' || m.status === 'failed' || m.status === 'discarded') {
-    throw new CaptureError(409, `capture ${id} is ${m.status}; segments are frozen`);
-  }
   if (!Number.isInteger(seq) || seq < 0) throw new CaptureError(400, `invalid seq: ${seq}`);
   if (!body.length) throw new CaptureError(400, 'empty segment body');
   const sha = crypto.createHash('sha256').update(body).digest('hex');
   if (meta.sha256 && meta.sha256.toLowerCase() !== sha) {
-    throw new CaptureError(409, `sha256 mismatch on segment ${seq} (corrupt upload — retry)`);
+    throw new CaptureError(409, `sha256 mismatch on segment ${seq} (corrupt upload — retry)`, 'sha_mismatch');
   }
   const existing = m.segments.find((s) => s.seq === seq);
   if (existing) {
@@ -986,7 +987,10 @@ async function putSegmentLocked(
     // ack, so a lost ack means the same bytes come again. Same sha →
     // ack again silently; different sha → the client has diverged.
     if (existing.sha256 === sha) return { manifest: m, duplicate: true };
-    throw new CaptureError(409, `segment ${seq} already stored with different content`);
+    throw new CaptureError(409, `segment ${seq} already stored with different content`, 'sequence_conflict');
+  }
+  if (m.status === 'complete' || m.status === 'failed') {
+    throw new CaptureError(409, `capture ${id} is ${m.status}; segments are frozen`, 'frozen');
   }
   const seg: SegmentMeta = {
     seq,
@@ -1047,8 +1051,10 @@ export function addMark(id: string, tMs: number): Promise<CaptureManifest> {
 
 async function addMarkLocked(id: string, tMs: number): Promise<CaptureManifest> {
   const m = await readManifest(id);
+  const t_ms = Math.max(0, Math.floor(tMs || 0));
+  if (m.marks.some(mark => mark.t_ms === t_ms)) return m;
   if (m.status !== 'recording') throw new CaptureError(409, `capture ${id} is not recording`);
-  m.marks.push({ t_ms: Math.max(0, Math.floor(tMs || 0)) });
+  m.marks.push({ t_ms });
   await saveManifest(m);
   return m;
 }
@@ -1095,7 +1101,7 @@ export function parseFrameTime(raw: string | null): number {
 
 async function putFrameLocked(id: string, tMs: number, body: Buffer): Promise<{ t_ms: number; duplicate: boolean }> {
   const m = await readManifest(id);
-  if (m.text_only) throw new CaptureError(409, 'Text-only calls cannot store media');
+  if (m.text_only) throw new CaptureError(409, 'Text-only calls cannot store media', 'text_only');
   if (m.audio_purged) throw new CaptureError(409, 'Capture media was purged');
   if (m.status !== 'recording' && m.status !== 'transcribing' && m.status !== 'pending') {
     throw new CaptureError(409, `capture ${id} is ${m.status}; frames are frozen`);
@@ -1580,18 +1586,35 @@ async function stopCaptureLocked(id: string, actor?: CaptureActor): Promise<Capt
 
 /** Pipeline hand-back: the onStopRequested claimant calls this when
  *  transcription (and, when enabled, the diarize pass) is done. */
-export function finalizeCapture(id: string, opts?: { failed?: boolean }): Promise<CaptureManifest> {
+export function finalizeCapture(id: string, opts?: { failed?: boolean }): Promise<boolean> {
   return withCaptureLock(id, () => finalizeCaptureLocked(id, opts));
 }
 
-async function finalizeCaptureLocked(id: string, opts?: { failed?: boolean }): Promise<CaptureManifest> {
+async function finalizeCaptureLocked(id: string, opts?: { failed?: boolean }): Promise<boolean> {
   const m = await readManifest(id);
-  if (m.status === 'complete' || m.status === 'failed') return m;
+  if (m.status !== 'transcribing') return false;
   m.status = opts?.failed ? 'failed' : 'complete';
   if (!m.ended_at) m.ended_at = Date.now();
   await saveManifest(m);
   notifyChanged(m, 'completed');
-  return m;
+  return true;
+}
+
+// Keep the status check, transcript replacement and diarization stamp
+// together. Callers do all remote work before taking this lock.
+export function commitTranscript(id: string, expected: CaptureManifest['status'],
+  write: () => Promise<void>, diarized = false): Promise<boolean> {
+  return withCaptureLock(id, async () => {
+    const m = await readManifest(id);
+    if (m.status !== expected || m.status === 'discarded' || m.status === 'failed') return false;
+    if (!diarized && m.diarized_at) return false;
+    await write();
+    if (diarized) {
+      m.diarized_at = Date.now();
+      await saveManifest(m);
+    }
+    return true;
+  });
 }
 
 export async function getCapture(id: string): Promise<CaptureManifest> {
@@ -1995,7 +2018,7 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
 }
 
 export function sendError(res: ServerResponse, err: unknown): void {
-  if (err instanceof CaptureError) return sendJson(res, err.status, { error: err.message });
+  if (err instanceof CaptureError) return sendJson(res, err.status, { error: err.message, message: err.message, code: err.code });
   sendJson(res, 500, { error: String((err as Error)?.message || err) });
 }
 
@@ -2166,7 +2189,7 @@ export async function handleCaptureSegment(
       sha256: typeof req.headers['x-parley-sha256'] === 'string'
         ? req.headers['x-parley-sha256'] : undefined,
     }, actorFromReq(req));
-    sendJson(res, 200, { ok: true, seq, duplicate });
+    sendJson(res, 200, { ok: true, seq, duplicate, code: duplicate ? 'duplicate' : 'stored' });
   } catch (err) { sendError(res, err); }
 }
 

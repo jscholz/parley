@@ -68,7 +68,8 @@ async def _until(predicate, timeout=15.0):
 async def test_live_call_over_a_real_webrtc_peer(monkeypatch):
     for name in ("_VOICE_CONFIG", "_API_SERVER_REF", "_PROXY_URL", "_BACKEND"):
         monkeypatch.setattr(signaling, name, getattr(signaling, name))
-    server = FakeRealtimeServer()
+    server = FakeRealtimeServer(sage=True)
+    server.SAGE_CAPABILITIES = ["echo_cancel", "playback_ack"]
 
     def bridge_routes(app):
         signaling.register_routes(app, voice_config=VoiceConfig.defaults(), proxy_url="http://127.0.0.1:9")
@@ -103,7 +104,7 @@ async def test_live_call_over_a_real_webrtc_peer(monkeypatch):
         async with aiohttp.ClientSession() as http:
             try:
                 await pc.setLocalDescription(await pc.createOffer())
-                offer = {"sdp": pc.localDescription.sdp, "type": "offer", "mode": "live", "chat_id": "chat-1"}
+                offer = {"sdp": pc.localDescription.sdp, "type": "offer", "mode": "live", "echoCancelled": True, "chat_id": "chat-1"}
                 async with http.post(f"{bridge}/v1/rtc/offer", json=offer) as resp:
                     answer = await resp.json()
                     assert resp.status == 200, answer
@@ -116,6 +117,8 @@ async def test_live_call_over_a_real_webrtc_peer(monkeypatch):
                 assert [e["state"] for e in events if e["type"] == "live-state"][-1] == "ready"
                 assert server.connections[0]["query"] == {}      # no model configured: none sent
                 assert "Authorization" not in server.connections[0]["headers"]
+
+                assert server.sent("session.update")[0]["session"]["sage"]["input"]["echo"] == "cancelled"
 
                 # Mic → server: the tone arrives as 24 kHz PCM.
                 await _until(lambda: len(server.audio) >= 24000 * 2 * 2)
@@ -130,6 +133,14 @@ async def test_live_call_over_a_real_webrtc_peer(monkeypatch):
                 await asyncio.sleep(0.6)
                 recent = bytes(heard[-48000:])                   # the last half second, at 48 kHz
                 assert abs(dominant_hz(recent, 48000) - 660.0) <= 10.0
+
+                marker = next(e for e in events if e["type"] == "live-playout")
+                assert marker["sent_ms"] == 20
+                channel.send(json.dumps(dict(type="live-playback", reply_id=marker["reply_id"],
+                                             played_ms=500, at_sample=60000, queued_ms=100)))
+                await _until(lambda: server.sent("sage.playback"))
+                assert server.sent("sage.playback") == [dict(type="sage.playback", reply_id="item_asst_1",
+                                                            played_ms=500, at_sample=60000, queued_ms=100)]
 
                 # The user talks over it: the track goes quiet, the server is told.
                 await server.send("input_audio_buffer.speech_started", item_id="item_u", audio_start_ms=1)

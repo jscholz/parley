@@ -381,6 +381,7 @@ def test_send_classifies_background_cron_delivery_as_notification(plugin):
         "kind": "cron",
         "content": content,
         "text": content,
+        "job": {"task_name": "morning brief", "job_id": "job-123", "body": "Cron body"},
         "parley_id": "notif_test_cron",
     }]
 
@@ -770,7 +771,7 @@ def test_structured_exec_approval_prompt_becomes_an_approval_card(plugin):
     assert "approval-chat" in adapter._known_chat_ids
 
 
-def test_cron_delivery_is_shown_once_and_reaches_the_agent_once(plugin, tmp_path):
+def test_cron_delivery_is_shown_once_and_reaches_the_agent_once(plugin, tmp_path, monkeypatch):
     """2026-12-14: a scheduled job's output appeared twice — Parley wrote it
     into hermes' history as an assistant row AND hermes' delivery mirror wrote
     it as a "[Cron delivery: …]" user turn. Now hermes' mirror is the agent's
@@ -783,6 +784,8 @@ def test_cron_delivery_is_shown_once_and_reaches_the_agent_once(plugin, tmp_path
 
     chat_id = "cron-once"
     adapter = _make_envelope_routing_adapter(plugin)
+    adapter._push_dispatcher = _FakePushDispatcher()
+    monkeypatch.setenv("PARLEY_PUSH_OWNED_BY_PLUGIN", "true")
     adapter._state_db_path = _make_current_schema_state_db(tmp_path / "state.db", chat_id=chat_id)
     adapter._parley_db = db_mod.ParleyDB(tmp_path / "parley.db")
     adapter._event_subscribers.add(asyncio.Queue())   # a connected client, as in production
@@ -805,6 +808,11 @@ def test_cron_delivery_is_shown_once_and_reaches_the_agent_once(plugin, tmp_path
 
     history = state.list_messages_for_chat_with_state_db_source(adapter._parley_db, adapter._state_db_path, chat_id, "parley")
     shown = [(i.get("role"), i.get("kind")) for i in history["items"]]
+    expected = {"task_name": "Knee follow-up", "job_id": "83843fb19f7f",
+                "body": "**MyChart has new appointment information.**"}
+    assert history["items"][0]["job"] == expected
+    assert history["items"][0]["content"] == content
+    assert state.list_activity_items(adapter._parley_db)[0]["job"] == expected
     assert shown == [("assistant", "cron")], f"one cron card and nothing else: {shown}"
 
     adapter._parley_db.close()

@@ -309,7 +309,7 @@ describe('live call verification', () => {
     assert.deepEqual(keys(), [handover]);
     store.noteTurnStart(chat, 'turn1', echo.message_id);
     store.insertLiveRows(chat, [spoken]);
-    store.setInflight(chat, [echo]); // the turn buffer lacks origin
+    store.mergeTurnSnapshot(chat, [echo]); // the turn buffer lacks origin
     assert.deepEqual(keys(), [['liveLine', 'live_a'], handover]);
     store.appendInflight(chat, { type: 'reply_final', chat_id: chat, message_id: 'msg_check' });
     const reply = a('msg_check', 'White.\nCONFIRMED', T0 + 3000);

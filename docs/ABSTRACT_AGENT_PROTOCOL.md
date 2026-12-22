@@ -758,6 +758,24 @@ previous `next_after` to receive only new lines; poll while `done` is
 false. Ephemeral by design: the client renders and discards, the agent
 serves from records it already keeps.
 
+### Scheduled output
+
+A `notification` with `kind: "cron"` may carry
+`"job": {"job_id":"j1","task_name":"Morning brief","body":"First line\nSecond line"}`.
+Use the same object on message and activity rows. Keep the original
+`content` (activity `body`) for compatibility. Clients use the job name
+and clean body when present. Legacy wrapper detection applies only to
+output, never user messages.
+
+### Push visibility
+
+`POST /v1/push/visibility` takes `{"state":"visible","viewer_id":"v1","chat_id":"parley:c1"}`.
+A tab or native view keeps one ID for its lifetime and refreshes every
+eight seconds. A new chat replaces that viewer's previous lease.
+`{"state":"hidden","viewer_id":"v1"}` releases it immediately, even
+without a chat ID. Suppress push while any fresh lease covers the chat.
+Reports without a viewer ID share one legacy slot.
+
 ### Stream envelope `job_run`
 
 When it tracks runs, the agent pushes `{"type": "job_run", "chat_id",

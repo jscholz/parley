@@ -80,6 +80,7 @@ export function shapeHistoryItem(it: any): Record<string, unknown> {
     ...(it.tool_calls ? { tool_calls: it.tool_calls } : {}),
     ...(it.parley_id ? { parley_id: it.parley_id } : {}),
     ...(Array.isArray(it.attachments) && it.attachments.length ? { attachments: it.attachments } : {}),
+    ...(it.job ? { job: it.job } : {}),
     ...(it.kind ? { kind: it.kind } : {}),
     ...(typeof it.origin === 'string' && it.origin ? { origin: it.origin } : {}),
     ...(it.live_ask?.version === 1 ? { live_ask: it.live_ask } : {}),

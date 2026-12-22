@@ -162,3 +162,21 @@ def test_system_push_route_forwards_verbatim_and_validates():
         resp = asyncio.run(handle_system_push(ctx, FakeRequest(bad)))
         assert resp.status == 400, bad
     assert len(dispatcher.payloads) == 1
+
+
+def test_visibility_releases_chatless_viewer_without_disturbing_another():
+    from ..parley_dispatcher import EngagementState
+    from ..parley_routes import handle_visibility
+    leases = EngagementState()
+    ctx = SimpleNamespace(dispatcher=SimpleNamespace(engagement=leases))
+
+    def report(**fields):
+        return asyncio.run(handle_visibility(ctx, FakeRequest(fields))).status
+
+    assert report(state="visible", viewer_id="phone") == 400
+    for viewer in ("phone", "tab"):
+        assert report(state="visible", viewer_id=viewer, chat_id="parley:abc") == 200
+    assert report(state="hidden", viewer_id="phone") == 200
+    assert leases.is_engaged("abc")
+    assert report(state="hidden", viewer_id="tab") == 200
+    assert not leases.is_engaged("abc")

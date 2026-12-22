@@ -381,49 +381,7 @@ export function replaySessionMessages(
   // cache path, which passes no such field). `false` clears the
   // indicator bookkeeping outright — the server knows the turn is over.
   turnIndicator.applyServerTurnState(id, (pagination as any)?.turnActive);
-  // Only clobber inflight when the caller explicitly passed an array.
-  // The cache-render path in sessionDrawer.resume passes undefined so
-  // the live inflight envelopes (user_message echo + reply_delta
-  // accumulated while a SEPARATE chat was viewed) survive switch-back.
-  // Without this guard, a cached resume's setInflight([]) would wipe
-  // in-flight envelopes (user_message echo + reply_delta) accumulated
-  // while a separate chat was viewed — the user bubble + agent reply
-  // would vanish on switch-back. The full server-fetch re-render
-  // normally repopulates, but the cache-match optimization doesn't
-  // always re-paint cleanly.
-  // Staleness guard: a server fetch races the live SSE stream — its
-  // inflight snapshot reflects REQUEST time, and by the time the
-  // response lands the stream may already have delivered reply_final
-  // for the turn. Applying such a snapshot wipes the final from the
-  // store: the reply bubble vanishes and the turn's tool activity row
-  // regresses from 'complete' back to an in-progress spinner until the
-  // post-final durable refresh repairs it (~1s of visible rollback;
-  // deterministic flake in mid-turn-switch-tools-survive). If the
-  // incoming snapshot would LOSE a reply_final the store currently
-  // holds, it's provably stale — keep the newer live state. An empty
-  // incoming inflight still applies when we hold no reply_final (the
-  // reconnect-after-gap drain path relies on that).
-  if (Array.isArray(inflight)) {
-    const incomingFinals = new Set(
-      inflight
-        .filter((e: any) => e?.type === 'reply_final')
-        .map((e: any) => e.message_id),
-    );
-    const losesFinal = transcriptStore.getState(id).inflight.some(
-      (e: any) =>
-        e.type === 'reply_final' &&
-        (e as { message_id?: string }).message_id &&
-        !incomingFinals.has((e as { message_id?: string }).message_id),
-    );
-    if (losesFinal) {
-      diag(
-        `[chat-resume] skipping stale inflight snapshot chat=${id} ` +
-        `incoming=${inflight.length} (would drop a live reply_final)`,
-      );
-    } else {
-      transcriptStore.setInflight(id, inflight);
-    }
-  }
+  transcriptStore.mergeTurnSnapshot(id, inflight);
 
   // Force a render — setViewed may have flipped during a notify pass
   // and the subscriber's last call landed on the old chat. rerenderActive
@@ -1352,7 +1310,7 @@ async function ensureTailAfterDrill(chatId: string): Promise<void> {
       hasMoreNewer: false,
     };
     const outcome = transcriptStore.spliceWindow(chatId, tail, tailPagination);
-    if (Array.isArray(result.inflight)) transcriptStore.setInflight(chatId, result.inflight);
+    transcriptStore.mergeTurnSnapshot(chatId, result.inflight);
     const sp = transcriptStore.getState(chatId).pagination;
     chat.setPaginationState(sp.firstId, sp.hasMore, sp.lastId, sp.hasMoreNewer);
     rerenderActive();
@@ -1529,7 +1487,7 @@ export async function jumpToLatest(): Promise<void> {
       firstId: result.firstId ?? null,
       hasMore: !!result.hasMore,
     });
-    if (Array.isArray(result.inflight)) transcriptStore.setInflight(id, result.inflight);
+    transcriptStore.mergeTurnSnapshot(id, result.inflight);
     rerenderActive();
     chat.setPaginationState(result.firstId ?? null, !!result.hasMore);
     persistGrownTranscript(id);

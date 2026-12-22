@@ -265,3 +265,48 @@ async def test_recovery_reaches_the_on_transcript_hook_once(monkeypatch):
         pump.cancel()
 
     assert seen == [("gratitudes", False), ("gratitudes", True), ("", True)], seen
+
+
+@pytest.mark.asyncio
+async def test_delayed_boundary_does_not_duplicate_next_interim(monkeypatch):
+    """Continuous dictation replay, reduced to the Dec 22 boundary race."""
+    from types import SimpleNamespace
+    from providers.deepgram import DeepgramSTT
+
+    def result(text, start, end, final=False):
+        return json.dumps({
+            "type": "Results", "is_final": final,
+            "channel": {"alternatives": [{
+                "transcript": text, "words": [{"start": start, "end": end}],
+            }]},
+        })
+
+    sentence = "We did, but redacted sent me a cancellation just before lunch."
+
+    class Replay:
+        async def __aiter__(self):
+            yield result("We did.", 13.30, 13.86)
+            # This belongs to the previous sentence. Forwarding an empty
+            # final here would commit "We did." before the full sentence.
+            yield json.dumps({"type": "UtteranceEnd", "last_word_end": 11.75})
+            yield result(sentence, 13.30, 16.82, final=True)
+            # A current boundary must still recover an orphaned interim.
+            yield result("Next.", 17.0, 17.5)
+            yield json.dumps({"type": "UtteranceEnd", "last_word_end": 17.5})
+
+        async def close(self):
+            pass
+
+    async def connect(*args, **kwargs):
+        return Replay()
+
+    async def pcm():
+        yield REAL
+
+    monkeypatch.setitem(sys.modules, "websockets", SimpleNamespace(connect=connect))
+    stt = DeepgramSTT(SimpleNamespace(options={}, get_api_key=lambda: "fake"))
+    peer = _FakePeer(_FakeTtsTrack())
+    async for tx in stt.stream(pcm()):
+        await stt_bridge._handle_transcript(peer, tx)
+
+    assert _user_finals(peer) == [sentence, "Next."]

@@ -65,7 +65,7 @@ export type ParleyEnvelope =
   /** Out-of-turn agent output (cron, reminders, approvals, background
    *  tasks). `kind` discriminates; approvals also carry the parsed
    *  `command` / `reason` so no layer has to re-parse the prose. */
-  | { type: 'notification'; chat_id: string; kind: string; content: string; text?: string;
+  | { type: 'notification'; job?: import('../../../src/notifications/job.ts').JobResult; chat_id: string; kind: string; content: string; text?: string;
       parley_id?: string; command?: string; reason?: string; title?: string; should_push?: boolean }
   | { type: 'session_changed'; chat_id: string; session_id: string; title: string }
   // Cross-device user-message broadcast. Emitted by the upstream as

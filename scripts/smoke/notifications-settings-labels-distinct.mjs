@@ -23,7 +23,7 @@ export const DESCRIPTION = 'Settings → Notifications panel: every toggle label
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
-export function MOCK_SETUP(_mock) { /* defaults */ }
+export function MOCK_SETUP(mock) { mock.seedUserSetting('agentName', 'redacted'); }
 
 export default async function run({ page, log }) {
   await waitForReady(page);

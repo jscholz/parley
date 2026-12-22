@@ -141,6 +141,7 @@ private struct RecordingTime: View {
 
 struct MeetingStart: View {
     let start: () -> Void
+    @State private var showingOptions = false
     @AppStorage(MeetingVoicePolicy.joinKey) private var invite = false
     @AppStorage("parley.videoMeeting") private var video = false
     @Environment(CallSession.self) private var call
@@ -153,28 +154,50 @@ struct MeetingStart: View {
                     .padding(.horizontal, Theme.Space.md).frame(minHeight: 52)
             }
             Divider().frame(height: 24)
-            Menu {
-                Picker("Meeting type", selection: $video) {
-                    Label("Audio", systemImage: "mic").tag(false)
-                    Label("Video · 1 photo/sec", systemImage: "video").tag(true)
-                }
-                .pickerStyle(.inline)
-                if MeetingVoicePolicy.available(in: call.styles) {
-                    // VERIFY-COMPILE: Check the native menu presents the second Text as a subtitle on device.
-                    Toggle(isOn: $invite) {
-                        Text("Agent joins")
-                        Text("Experimental").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            } label: {
-                Image(systemName: "chevron.down").frame(width: 48, height: 52)
+            Button { showingOptions = true } label: {
+                Image(systemName: "chevron.down").frame(width: 48, height: 52).contentShape(Rectangle())
             }
             .accessibilityLabel("Meeting options")
+            // VERIFY-COMPILE: Check compact popover sizing and switch interaction on iPhone.
+            .popover(isPresented: $showingOptions) {
+                VStack(spacing: 0) {
+                    modeOption("Audio", icon: "mic", isVideo: false)
+                    modeOption("Video", icon: "video", isVideo: true)
+                    if MeetingVoicePolicy.available(in: call.styles) {
+                        Divider()
+                        Toggle("Include agent", isOn: $invite)
+                            .toggleStyle(.switch)
+                            .frame(minHeight: 52)
+                    }
+                }
+                .font(.body)
+                .foregroundStyle(.primary)
+                .padding()
+                .frame(idealWidth: 280, maxWidth: 280)
+                .presentationCompactAdaptation(.popover)
+            }
         }
         .buttonStyle(.plain)
         .font(Theme.Fonts.body.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
         .background(Theme.Colors.accentSoft, in: Capsule())
         .overlay(Capsule().strokeBorder(Theme.Colors.accent, lineWidth: 1.5).allowsHitTesting(false))
+    }
+
+    private func modeOption(_ title: String, icon: String, isVideo: Bool) -> some View {
+        Button { video = isVideo } label: {
+            HStack {
+                Label(title, systemImage: icon)
+                Spacer()
+                if video == isVideo {
+                    Image(systemName: "checkmark").foregroundStyle(Theme.Colors.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(video == isVideo ? .isSelected : [])
     }
 }
 
@@ -425,11 +448,23 @@ private struct MeetingVoiceControls: View {
                                 .frame(minHeight: 44)
                         }
                         .accessibilityValue(agent.speaking ? "Speaking" : "")
+                        // VERIFY-COMPILE: Check menu label compression on narrow screens.
+                        Menu {
+                            Picker("Agent speaks", selection: Binding(get: { agent.speakMode }, set: { agent.setSpeakMode($0) })) {
+                                Text("When addressed").tag("addressed")
+                                Text("Freely").tag("free")
+                            }
+                        } label: {
+                            VStack {
+                                Text("Agent speaks")
+                                Text(agent.speakMode == "free" ? "Freely" : "When addressed")
+                            }.frame(minHeight: 44)
+                        }
                     }
                     Spacer()
                     Button("Remove \(role)") { agent.remove() }.frame(minHeight: 44)
                 } else {
-                    Button("Invite \(role)", systemImage: "person.badge.plus") { agent.invite() }
+                    Button("Include \(role)", systemImage: "person.badge.plus") { agent.invite() }
                         .frame(minHeight: 44)
                 }
             }

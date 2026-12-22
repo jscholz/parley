@@ -29,44 +29,37 @@
 
 const ENGAGED_WINDOW_MS = 10000;
 
-/** Per-chat last visibility-visible timestamp. Updated on every
- *  POST /api/parley/notifications/visibility with state='visible'.
- *  Read by the dispatch gate via isUserEngaged. */
-const lastVisibleAt = new Map<string, number>();
+const leases = new Map<string, { chatId: string; ts: number }>();
 
-/** Record a visibility transition. `chatId` is the chat the user is
- *  ACTUALLY viewing at the moment of the report. Hidden includes browser
- *  blur on desktop, so clear immediately rather than waiting out the 2s
- *  engagement window and risking a missed blocking approval push. */
-export function recordVisibility(state: 'visible' | 'hidden', chatId: string): void {
-  if (!chatId) return;
-  if (state === 'visible') {
-    lastVisibleAt.set(chatId, Date.now());
-  } else {
-    lastVisibleAt.delete(chatId);
+function expire(now: number): void {
+  for (const [viewer, lease] of leases) {
+    if (now - lease.ts >= ENGAGED_WINDOW_MS) leases.delete(viewer);
   }
 }
 
-/** True if a PWA reported visibility=visible for `chatId` within
- *  the last ENGAGED_WINDOW_MS milliseconds. The push gate skips
- *  dispatch when this returns true — the user is actively looking. */
+export function recordVisibility(state: 'visible' | 'hidden', chatId: string, viewer = ''): void {
+  const ts = Date.now();
+  expire(ts);
+  if (state === 'hidden') leases.delete(viewer);
+  else if (chatId) leases.set(viewer, { chatId, ts });
+}
+
 export function isUserEngaged(chatId: string): boolean {
-  if (!chatId) return false;
-  const last = lastVisibleAt.get(chatId);
-  if (!last) return false;
-  return (Date.now() - last) < ENGAGED_WINDOW_MS;
+  expire(Date.now());
+  for (const lease of leases.values()) if (lease.chatId === chatId) return true;
+  return false;
 }
 
 /** Test-only seam. Clears in-process state so cases don't leak. */
 export function __resetVisibilityForTest(): void {
-  lastVisibleAt.clear();
+  leases.clear();
 }
 
 /** Test-only seam. Backdates the engagement timestamp for a chat so
  *  tests can exercise the "engaged but stale" boundary without sleeping
  *  ENGAGED_WINDOW_MS in real time. */
 export function __backdateVisibilityForTest(chatId: string, msAgo: number): void {
-  lastVisibleAt.set(chatId, Date.now() - msAgo);
+  for (const lease of leases.values()) if (lease.chatId === chatId) lease.ts = Date.now() - msAgo;
 }
 
 /** Read accessor for diagnostics + tests. */

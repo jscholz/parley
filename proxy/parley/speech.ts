@@ -124,7 +124,7 @@ export async function handleParleySpeech(req: any, res: any, chatId: string, ite
     return json(res, 502, { error: 'upstream error' });
   }
   if (!item) return json(res, 404, { error: 'not found' });
-  const prepared = cleanForSpeech(typeof item.content === 'string' ? item.content : '');
+  const prepared = cleanForSpeech(typeof item.content === 'string' ? item.content : '', item.job, item.role);
   const pieces = chunkForSpeech(prepared);
   if (!pieces.length) return json(res, 422, { error: 'nothing to read' });
 

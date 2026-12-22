@@ -156,13 +156,6 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8645
 PROTOCOL_VERSION = 1
 
-_CRON_RESPONSE_RE = re.compile(
-    r"^Cronjob Response:\s*.+?\s*\n"
-    r"\(job_id:\s*[^)]+\)\s*\n"
-    r"-+\s*\n+",
-    re.DOTALL,
-)
-
 # ── PDF rasterization knobs ───────────────────────────────────────────
 # When the PWA uploads a PDF via /api/parley/messages, we shell out to
 # `pdftoppm` (poppler-utils) and replace the PDF tempfile with one PNG
@@ -2346,6 +2339,7 @@ class ParleyAdapter(BasePlatformAdapter):
                 kind=kind,
                 title=title,
                 body=body,
+                job=env.get("job"),
                 created_at=created_at,
                 urgent=urgent,
                 read=read,
@@ -2565,6 +2559,7 @@ class ParleyAdapter(BasePlatformAdapter):
         UI bubble on.
         """
         from .parley_dispatcher import is_approval_prompt
+        from .parley_job_result import parse_job
         from .parley_route_conversations import is_chat_deleted
 
         # Late output for a chat the user DELETED mid-turn: drop it.
@@ -2602,13 +2597,14 @@ class ParleyAdapter(BasePlatformAdapter):
         # category instead of a normal agent reply. During an active user
         # turn, preserve the reply_delta/reply_final contract even if the
         # model happens to print the wrapper text.
-        if chat_id not in self._turn_queues and _CRON_RESPONSE_RE.match(content or ""):
+        if chat_id not in self._turn_queues and (job := parse_job(content)):
             if chat_id not in self._known_chat_ids:
                 self._known_chat_ids.add(chat_id)
             env = {
                 "type": "notification",
                 "chat_id": chat_id,
                 "kind": "cron",
+                "job": job,
                 "content": content,
                 "text": content,
             }

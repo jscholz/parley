@@ -131,6 +131,32 @@ final class TranscriptFoldTests: XCTestCase {
         XCTAssertEqual(message.date, Date(timeIntervalSince1970: 1797176566))
     }
 
+    func testBackgroundReleasesTheSameViewerWithoutAChat() {
+        let active = ParleyAPI.visibilityBody(viewerID: "phone", visible: true, chat: "c")
+        XCTAssertEqual(active, ["viewer_id": "phone", "state": "visible", "chat_id": "c"])
+        let hidden = ParleyAPI.visibilityBody(viewerID: "phone", visible: false, chat: nil)
+        XCTAssertEqual(hidden, ["viewer_id": "phone", "state": "hidden"])
+    }
+
+    func testStructuredActivityJob() throws {
+        let json = #"{"id":"n","kind":"cron","body":"raw","job":{"job_id":"j","task_name":"Daily","body":"result"}}"#
+        let item = try JSONDecoder().decode(ActivityItem.self, from: Data(json.utf8))
+        XCTAssertEqual(item.title, "Daily")
+        XCTAssertEqual(item.body, "result")
+    }
+
+    func testStructuredJobWinsAndUserQuotesStayLiteral() throws {
+        let json = #"{"id":1,"role":"assistant","kind":"cron","content":"changed format","job":{"job_id":"abc","task_name":"Daily","body":"one\ntwo"}}"#
+        let row = try JSONDecoder().decode(MessageRow.self, from: Data(json.utf8))
+        guard case .assistant(let message) = TranscriptItem.fold([row])[0] else { return XCTFail("expected reply") }
+        XCTAssertEqual(message.cronJob, "Daily")
+        XCTAssertEqual(message.text, "one\ntwo")
+        let quote = "Cronjob Response: Daily\n(job_id: abc)\n-----\n\none"
+        guard case .user(let user) = TranscriptItem.fold([MessageRow(id: 2, role: "user", content: quote)])[0]
+        else { return XCTFail("expected user") }
+        XCTAssertEqual(user.text, quote)
+    }
+
     func testACronResultIsSplitIntoJobNameAndOutput() {
         let text = "Cronjob Response: redacted — morning and evening briefing\n(job_id: redacted)\n-------------\n\nredacted — Fri 11 Dec\n\n**Actionables**\n- one\n\nTo stop or manage this job, send me a new message (e.g. \"stop reminder redacted\")."
         let items = TranscriptItem.fold([MessageRow(id: 1, role: "assistant", content: text)])
@@ -542,17 +568,33 @@ final class MeetingLedgerTests: XCTestCase {
     func testStatusCodesAreReadLikeTheWebRecorder() {
         XCTAssertEqual(MeetingLedger.outcome(of: .register, status: 201), .advance)
         for status in [0, 409, 429, 500, 503] { XCTAssertEqual(MeetingLedger.outcome(of: .register, status: status), .retry, "\(status)") }
-        XCTAssertEqual(MeetingLedger.outcome(of: .register, status: 400), .giveUp)
-        XCTAssertEqual(MeetingLedger.outcome(of: .activate, status: 409), .advance)
+        XCTAssertEqual(MeetingLedger.outcome(of: .register, status: 400), .terminal("HTTP 400"))
+        XCTAssertEqual(MeetingLedger.outcome(of: .activate, status: 409), .terminal("HTTP 409"))
         XCTAssertEqual(MeetingLedger.outcome(of: .activate, status: 0), .retry)
-        XCTAssertEqual(MeetingLedger.outcome(of: .stop, status: 404), .advance)
+        XCTAssertEqual(MeetingLedger.outcome(of: .stop, status: 404), .terminal("HTTP 404"))
         XCTAssertEqual(MeetingLedger.outcome(of: .stop, status: 502), .retry)
+    }
+
+    func testCaptureRetriesAndQuarantine() {
+        for status in [401, 403, 408, 429, 503] {
+            for step in [MeetingLedger.Step.activate, .mark(42), .stop] {
+                XCTAssertEqual(MeetingLedger.outcome(of: step, status: status), .retry)
+            }
+            XCTAssertEqual(MeetingLedger.segmentOutcome(status: status, body: nil, rehashes: 0), .retry)
+        }
+        let mismatch = Data(#"{"code":"sha_mismatch","message":"changed"}"#.utf8)
+        XCTAssertEqual(MeetingLedger.segmentOutcome(status: 409, body: mismatch, rehashes: 0), .rehash)
+        XCTAssertEqual(MeetingLedger.segmentOutcome(status: 409, body: mismatch, rehashes: 3), .park("sha_mismatch"))
+        XCTAssertEqual(MeetingLedger.segmentOutcome(status: 409, body: nil, rehashes: 0), .park("unknown_conflict"))
+        XCTAssertEqual(MeetingLedger.segmentOutcome(status: 200, body: nil, rehashes: 0), .ack)
     }
 
     func testLedgerSurvivesARestart() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString)/ledger.json")
         XCTAssertEqual(MeetingLedger.load(from: url), [])
-        let entries = [entry(registered: true), entry(registered: true, activated: true, stop: true)]
+        var entries = [entry(registered: true), entry(registered: true, activated: true, stop: true)]
+        entries[1].marks = [42]
+        XCTAssertEqual(MeetingLedger.nextStep(entries[1], recording: false, pendingSegments: 0), .mark(42))
         MeetingLedger.save(entries, to: url)
         XCTAssertEqual(MeetingLedger.load(from: url), entries)
     }

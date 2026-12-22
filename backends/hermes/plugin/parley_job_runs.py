@@ -480,11 +480,8 @@ class RunWatcher:
                 await asyncio.wait_for(self._wake.wait(), timeout=interval)
 
 
-def run_finished_notice(job: Dict[str, Any], run: Dict[str, Any]) -> str:
-    """Body for the cron-kind notification sent when a MANUAL run reaches a
-    terminal state and did not deliver anywhere Parley can see. Uses the
-    same header shape hermes' own cron deliveries use, so the PWA's banner
-    parser and the ⏰ notification row treat it as one of them."""
+def run_finished_notice(job: Dict[str, Any], run: Dict[str, Any]) -> Dict[str, str]:
+    """Structured result for a manual run without a Parley delivery."""
     name = str(job.get("name") or run.get("job_id") or "cron job")
     dur = run.get("duration_ms")
     took = f" in {int(dur // 1000)}s" if isinstance(dur, (int, float)) and dur is not None else ""
@@ -494,4 +491,4 @@ def run_finished_notice(job: Dict[str, Any], run: Dict[str, Any]) -> str:
             body += f" Delivery failed: {run['delivery'].get('error') or 'unknown error'}"
     else:
         body = f"❌ Manual run {run.get('status')}{took}: {run.get('error') or 'no error recorded'}"
-    return f"Cronjob Response: {name}\n(job_id: {run.get('job_id')})\n-------------\n\n{body}"
+    return {"task_name": name, "job_id": str(run.get("job_id") or job.get("id") or ""), "body": body}

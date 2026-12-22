@@ -215,7 +215,7 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_meeting_waits_for_measured_barge(monkeypatch):
+async def test_meeting_leaves_interruption_to_sage(monkeypatch):
     monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
     async with live_call(server, meeting="redacted") as call:
@@ -226,8 +226,8 @@ async def test_meeting_waits_for_measured_barge(monkeypatch):
             await s._on_event(dict(type="input_audio_buffer.speech_started", item_id=uid))
             assert call.track.queued_frames()
             await s._on_event(dict(server.trace[4], n=i+1, seq=5+i, utterance_id=uid, voice_ms=ms))
-        assert not call.track.queued_frames()
-        assert len(call.of("live-interrupted")) == 1
+        assert call.track.queued_frames()
+        assert not call.of("live-interrupted")
 
 
 
@@ -276,6 +276,7 @@ async def test_meeting_socket(monkeypatch):
     import base64
     import signaling
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
+    server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "playback_ack"])
     proxy = FakeProxy()
 
     def routes(app):
@@ -296,10 +297,15 @@ async def test_meeting_socket(monkeypatch):
             await ws.send_json(dict(type="camera-off"))
             await until(lambda: server.sent("sage.frames.clear"))
             await server.say("Hi", bytes([42])*962)
-            assert await ws.receive_json(timeout=2) == dict(type="live-reply", reply_id=1)
+            assert await ws.receive_json(timeout=2) == dict(type="live-reply", playback_ack=True, reply_id=1)
             prefix = (1).to_bytes(4, "big")
             assert await ws.receive_bytes(timeout=2) == prefix + bytes([42])*960
             assert await ws.receive_bytes(timeout=2) == prefix + bytes([42])*2 + bytes(958)
+            assert server.events[0]["session"]["sage"]["input"] == {"echo": "raw"}
+            await ws.send_json(dict(type="live-playback", reply_id=1, at_sample=480, played_ms=20))
+            await until(lambda: server.sent("sage.playback"))
+            assert server.sent("sage.playback") == [
+                dict(type="sage.playback", reply_id="item_asst_1", at_sample=480, played_ms=20)]
             await until(lambda: proxy.live_rows)
             assert proxy.live_rows[0]["role"] == "assistant"
             await ws.send_json(dict(type="meeting-mute", muted=True))
@@ -316,7 +322,7 @@ async def test_meeting_socket(monkeypatch):
             await ws.send_json(dict(type="meeting-mute", muted=False))
             await until(lambda: len(server.sent("session.update")) == 4)
             await server.say("Back", bytes(960), response_id="resp_2", item_id="item_2")
-            assert await ws.receive_json(timeout=2) == dict(type="live-reply", reply_id=2)
+            assert await ws.receive_json(timeout=2) == dict(type="live-reply", playback_ack=True, reply_id=2)
             assert await ws.receive_bytes(timeout=2) == (2).to_bytes(4, "big") + bytes(960)
             await ws.send_bytes(b"bad")
             assert (await ws.receive_json(timeout=2))["code"] == "protocol"
@@ -366,3 +372,57 @@ async def test_relay_and_agent_check_share_utterance(monkeypatch):
             inject = server.sent("sage.inject")[0]
             assert inject["correction_of"] == "item_2"
             assert "Jane" not in inject["content"] and "three" in inject["content"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owner,addressed", [("client", "never"), ("server", "when_addressed")])
+async def test_meeting_speech_mode_echo_without_local_cut(monkeypatch, owner, addressed, caplog):
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", owner)
+    monkeypatch.setenv("PARLEY_AGENT_LABEL", "Ignored")
+    caplog.set_level("INFO")
+    server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
+    echo = server.trace[1]["session"]["sage"]
+    echo.update(assists=owner, speak=addressed)
+    async with live_call(server, meeting="Atlas") as call:
+        s = call.session
+        for seq, (mode, expected) in enumerate([("free", "always"), ("addressed", addressed)], 3):
+            await live_assist.update_profile(s, dict(meetingAgentSpeak=mode))
+            await until(lambda: len(server.sent("session.update")) == seq - 1)
+            assert server.sent("session.update")[-1]["session"]["sage"]["speak"] == expected
+            await s._on_event(dict(type="session.updated", seq=seq, session=dict(sage=dict(echo, speak=expected))))
+            assert s.effective["speak"] == expected
+        call.track.feed(bytes(960))
+        for i, (measured, ms) in enumerate([(True, 800), (False, 400), (True, 349), (True, 350)]):
+            await s._on_event(dict(type="input_audio_buffer.speech_started", item_id=f"u{i}"))
+            assert call.track.queued_frames()
+            await s._on_event(dict(server.trace[4], n=i+1, seq=5+i, utterance_id=f"u{i}",
+                                   voice_measured=measured, voice_ms=ms))
+        assert call.track.queued_frames()
+        await s._on_event(dict(type="sage.reply.done", reply_id="r", reason="complete", source="model", seq=9))
+        assert "[live] reply ended: complete source=model" in caplog.text
+        await live_assist.update_profile(s, dict(agentLabel="", agentAliases=["Old"]))
+        assert live_assist.profile(s) is None
+        if s.link:
+            assert s.link.assist.names == ("Agent",)
+            assert not s.link.assist.profile
+
+
+@pytest.mark.asyncio
+async def test_free_meeting_start_and_rapid_switch(monkeypatch):
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
+    server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
+    echo = server.trace[1]["session"]["sage"]
+    echo.update(speak="always")
+    async with live_call(server, meeting="Agent", wait_ready=False) as call:
+        s = call.session
+        live_assist.configure_profile(s.peer, dict(agentLabel="", meetingAgentSpeak="free"))
+        await until(lambda: s._ready)
+        initial = server.sent("session.update")[0]["session"]["sage"]
+        assert initial["speak"] == "always" and "profile" not in initial
+        assert s.link.stt.names == []
+        await live_assist.update_profile(s, dict(meetingAgentSpeak="addressed"))
+        await live_assist.update_profile(s, dict(meetingAgentSpeak="free"))
+        for seq, mode in enumerate(["never", "always"], 3):
+            await s._on_event(dict(type="session.updated", seq=seq, session=dict(sage=dict(echo, speak=mode))))
+            assert s.effective["speak"] == mode
+        await until(lambda: not s.link.assist.wake_enabled)

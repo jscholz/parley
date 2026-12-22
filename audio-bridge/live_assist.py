@@ -36,8 +36,8 @@ async def complete(agent, meta, answer, verdict=None, correction=""):
 
 def profile(session):
     extra = session.peer.extra
-    name = extra.get("agent_label") or session.config.meeting or os.getenv("PARLEY_AGENT_LABEL", "")
-    if not name.strip() or name == "Agent":
+    name = extra.get("agent_label", session.config.meeting or "")
+    if not name.strip():
         return None
     owner = os.getenv("PARLEY_OWNER_LABEL", "").strip()
     return Profile(agent=dict(name=name[:64], aliases=extra.get("agentAliases", [])),
@@ -81,7 +81,7 @@ class BridgeLink:
         names = None if session.config.meeting else ()
         if session.config.meeting and not p:
             names = ("Agent",)
-        self.stt = Transcriber(self, session.stt_spec, list(p.names if p else names))
+        self.stt = Transcriber(self, session.stt_spec, list(p.names if p else ()))
         self.assist = Assist(
             self, self.source, self if url and token else None, profile=p, names=names,
             check_options={"parley_check": True}, agent=self.ask, result_filter=public_result,
@@ -92,8 +92,12 @@ class BridgeLink:
         self.reader = asyncio.create_task(self.assist.run())
 
     async def sync_names(self, event):
-        if event["type"] == "session.updated" and self.assist.profile:
-            names = list(self.assist.profile.names)
+        if event["type"] == "session.updated":
+            self.assist.wake_enabled = self.assist.speak != "always"
+            p = self.assist.profile
+            names = list(p.names) if p else []
+            if self.session.config.meeting:
+                self.assist.names = tuple(names) or ("Agent",)
             if names != self.stt.names and self.stt.task:
                 self.stt.restart(names)
 
@@ -171,6 +175,8 @@ class BridgeLink:
 
 
 def configure_profile(peer, payload):
+    if payload.get("meetingAgentSpeak") in ("free", "addressed"):
+        peer.extra["meetingAgentSpeak"] = payload["meetingAgentSpeak"]
     name = payload.get("agentLabel")
     if isinstance(name, str):
         peer.extra["agent_label"] = name.strip()[:64]
@@ -183,11 +189,32 @@ def configure_profile(peer, payload):
 
 
 async def update_profile(session, payload):
+    old = profile(session)
+    mode = session.peer.extra.get("meetingAgentSpeak", "addressed")
     configure_profile(session.peer, payload)
     p = profile(session)
-    if session.link and p:
+    if session.config.meeting and (not session.sage2 or mode != session.peer.extra.get("meetingAgentSpeak", "addressed")):
+        options = session._meeting_options()
+        if session.sage2 and session.client:
+            options = {"speak": session.meeting_speak()}
+        await session._send(dict(type="session.update", session=dict(sage=options)))
+    if old == p:
+        return
+    if not p:
+        if session.link:
+            session.link.assist.profile = None
+            session.link.assist.names = ("Agent",) if session.config.meeting else ()
+            if session.link.stt.task:
+                session.link.stt.restart([])
+        sage = {"profile": None}
+        if session.config.meeting and not session.client:
+            sage["names"] = ["Agent"]
+        if session.sage2:
+            await session._send(dict(type="session.update", session=dict(sage=sage)))
+        return
+    if session.link:
         await session.link.assist.update_profile(p)
-    elif session.sage2 and p:
+    elif session.sage2:
         from dataclasses import asdict
         sage = {"profile": asdict(p)}
         if session.config.meeting:

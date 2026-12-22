@@ -278,6 +278,7 @@ async def handle_offer(request: "web.Request") -> "web.Response":
     if mode == "live":
         import live_voice
         from live_assist import configure_profile
+        peer.extra["echo_cancelled"] = payload.get("echoCancelled") is True
         configure_profile(peer, payload)
         live_voice.attach(peer, live_config, proxy_url=_PROXY_URL, stt_spec=getattr(_VOICE_CONFIG, "stt", None))
     else:

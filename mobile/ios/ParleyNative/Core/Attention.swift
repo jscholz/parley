@@ -103,15 +103,18 @@ struct ActivityItem: Decodable, Identifiable, Hashable {
         id = try c.decode(String.self, forKey: .id)
         chatId = try? c.decode(String.self, forKey: .chatId)
         kind = (try? c.decode(String.self, forKey: .kind)) ?? "notification"
-        title = (try? c.decode(String.self, forKey: .title)) ?? ""
-        body = (try? c.decode(String.self, forKey: .body)) ?? ""
+        let raw = (try? c.decode(String.self, forKey: .body)) ?? ""
+        let job = try? c.decode(JobResult.self, forKey: .job)
+        let result = kind == "cron" ? Message.splitCron(raw, result: job) : nil
+        title = result?.job ?? (try? c.decode(String.self, forKey: .title)) ?? ""
+        body = result?.body ?? raw
         createdAt = (try? c.decode(Double.self, forKey: .createdAt)) ?? 0
         urgent = (try? c.decode(Bool.self, forKey: .urgent)) ?? false
         read = (try? c.decode(Bool.self, forKey: .read)) ?? false
         resolved = try? c.decode(String.self, forKey: .resolved)
     }
 
-    enum CodingKeys: String, CodingKey { case id, chatId, kind, title, body, createdAt, urgent, read, resolved }
+    enum CodingKeys: String, CodingKey { case id, chatId, kind, title, body, job, createdAt, urgent, read, resolved }
 
     /// The server sends seconds; older rows may hold milliseconds.
     var created: Date { Date(timeIntervalSince1970: createdAt < 1e10 ? createdAt : createdAt / 1000) }

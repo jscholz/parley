@@ -30,16 +30,6 @@ struct ParleyAPI {
         return try await get(MessagePage.self, endpoint("sessions/\(segment)/messages", query: query))
     }
 
-    /// The agent's display name, from the server's `/config`.
-    func agentLabel() async -> String? {
-        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        let root = parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath
-        parts.percentEncodedPath = root + "/config"
-        guard let url = parts.url, let (data, _) = try? await session.data(from: url),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return agentName(object["agentLabel"] as? String)
-    }
-
     /// Files up to this size travel inside the message; larger ones are uploaded first.
     static let inlineLimit = 5 * 1024 * 1024
 
@@ -154,6 +144,10 @@ struct ParleyAPI {
     /// nil when the server could not be read.
     func audioSettings() async -> (voice: String, keyterms: [String], transcription: Bool, twoPass: Bool, legacyStyle: CallStyle, serverVoice: Bool, sensitivity: Int, voices: [String: String])? {
         guard let settings = try? await prefs() else { return nil }
+        // AppShell observes this display cache on launch, foreground and settings dismissal.
+        if let name = settings["agentName"] as? String {
+            UserDefaults.standard.set(name, forKey: "agentName")
+        }
         let voice = (settings["voice"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "aura-2-thalia-en"
         let threshold = settings["bargeVadThreshold"] as? Double ?? 0.5
         let sensitivity = settings["bargeIn"] as? Bool == false ? 0 : Int(((1 - min(1, max(0, threshold))) * 20).rounded()) * 5
@@ -372,7 +366,16 @@ struct ParleyAPI {
     /// The synced settings (parley.db user_settings, shared with the web app), one value per key.
     func prefs() async throws -> [String: Any] {
         let data = try await call("GET", "prefs")
-        return (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["settings"] as? [String: Any] ?? [:]
+        guard var settings = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["settings"] as? [String: Any] else {
+            throw URLError(.cannotParseResponse)
+        }
+        if settings["agentName"] == nil, let config = try? await call("GET", "config"),
+           let object = try? JSONSerialization.jsonObject(with: config) as? [String: Any],
+           let seed = (object["settings"] as? [String: Any])?["agentName"] as? String {
+            settings["agentName"] = seed
+            try? await setPref("agentName", seed)
+        }
+        return settings
     }
 
     /// Write one synced setting, last write wins (as the web app does for these keys).
@@ -439,9 +442,15 @@ struct ParleyAPI {
 
     /// Tell the server which chat is on screen, so it does not also push a notification for it. The server forgets
     /// after 10 s, so this is repeated while a chat stays in view.
-    func reportVisibility(visible: Bool, chat: String?) async {
-        var body: [String: Any] = ["state": visible ? "visible" : "hidden"]
+    // VERIFY-COMPILE: background reports release the same viewer without a chat ID.
+    static func visibilityBody(viewerID: String, visible: Bool, chat: String?) -> [String: String] {
+        var body = ["viewer_id": viewerID, "state": visible ? "visible" : "hidden"]
         if let chat { body["chat_id"] = chat }
+        return body
+    }
+
+    func reportVisibility(viewerID: String, visible: Bool, chat: String?) async {
+        let body = Self.visibilityBody(viewerID: viewerID, visible: visible, chat: chat)
         _ = try? await call("POST", "notifications/visibility", json: body)
     }
 

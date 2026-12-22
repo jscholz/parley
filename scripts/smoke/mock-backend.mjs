@@ -1514,7 +1514,6 @@ export async function installMockBackend(page) {
         gwToken: 'mock-token',
         appName: 'Parley',
         appSubtitle: 'Agent Portal',
-        agentLabel: 'redacted',
         themePrimary: '',
         backend: 'proxy-client',
         agent: { capabilities },

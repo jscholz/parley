@@ -51,6 +51,8 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     var locked = false
 
     private var api: ParleyAPI?
+    // VERIFY-COMPILE: a relaunch retries refused commands from the intact ledger.
+    private var blocked = Set<String>()
     private var ledger: [LedgerEntry]
     private var syncing = false
     private var loop: Task<Void, Never>?
@@ -213,22 +215,14 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     }
 
     func flag() async {
-        guard phase == .recording, let api, let id = captureID, let startedAt else { return }
+        guard phase == .recording, let id = captureID, let startedAt,
+              let i = ledger.firstIndex(where: { $0.id == id }) else { return }
         let time = MeetingClock.milliseconds(since: startedAt, at: Date())
         latestFlag = time
         flagStatus = "Saving flag…"
-        // Marks require activation. A tap during startup keeps its original time.
-        while captureID == id, isRecording, ledger.contains(where: { $0.id == id && !$0.activated }) {
-            try? await Task.sleep(for: .seconds(1))
-            if Task.isCancelled { return }
-        }
-        guard captureID == id, isRecording else { return }
-        let result = await api.raw("POST", "captures/\(id)/marks", json: ["t_ms": time])
-        guard captureID == id, isRecording else { return }
-        guard latestFlag == time else { return }
-        flagStatus = (200..<300).contains(result.status) ? "Flag saved" : "Couldn’t save flag"
-        try? await Task.sleep(for: .seconds(3))
-        if captureID == id && latestFlag == time { flagStatus = nil }
+        ledger[i].marks = (ledger[i].marks ?? []) + [time]
+        save()
+        await syncOnce()
     }
 
     /// Stop recording. The last audio file is sealed here; the server is told the meeting is over once all of the
@@ -291,6 +285,10 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         defer { syncing = false }
         pendingUploads = await Self.pendingCount(nil)
         for entry in ledger {
+            if blocked.contains(entry.id) {
+                if entry.id == captureID && entry.stopRequested { clearCurrent() }
+                continue
+            }
             let recording = entry.id == captureID && isRecording
             let pending = await Self.pendingCount(entry.id)
             let step = MeetingLedger.nextStep(entry, recording: recording, pendingSegments: pending)
@@ -300,15 +298,18 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
             guard let i = ledger.firstIndex(where: { $0.id == entry.id }) else { continue }
             switch (step, MeetingLedger.outcome(of: step, status: status)) {
             case (.register, .advance): ledger[i].registered = true; SegmentUploader.shared.kick()
-            case (.register, .giveUp):
-                // The server will not take this meeting at all. Stop recording into the void and say so.
-                ledger.remove(at: i)
-                if entry.id == captureID {
-                    endVideo()
-                    await Task.detached { NativeRecorder.shared.cancel() }.value
-                    UIApplication.shared.isIdleTimerDisabled = false
-                    clearCurrent()
-                    error = "The server refused this recording (HTTP \(status)). Nothing was saved."
+            case (_, .terminal(let reason)):
+                blocked.insert(entry.id)
+                error = "Meeting sync paused (\(reason)). Reopen Parley to retry. Local files are kept."
+                if entry.id == captureID && ledger[i].stopRequested { clearCurrent() }
+            case (.mark(let time), .advance):
+                ledger[i].marks?.removeAll { $0 == time }
+                if entry.id == captureID && latestFlag == time {
+                    flagStatus = "Flag saved"
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(3))
+                        if self.captureID == entry.id && self.latestFlag == time { self.flagStatus = nil }
+                    }
                 }
             case (.activate, .advance):
                 ledger[i].activated = true
@@ -422,7 +423,13 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     }
 
     nonisolated func uploader(_ u: SegmentUploader, didFail captureId: String, seq: Int, status: Int, parked: Bool, error: String?) {
-        Task { @MainActor in self.refreshPending() }
+        Task { @MainActor in
+            self.refreshPending()
+            if parked {
+                self.blocked.insert(captureId)
+                self.error = "Audio kept on this phone (HTTP \(status)). Reopen Parley to retry."
+            }
+        }
     }
 
     nonisolated func uploader(_ u: SegmentUploader, networkOnline online: Bool) {

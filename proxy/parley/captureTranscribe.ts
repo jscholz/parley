@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import {
-  getCapture, finalizeCapture, segmentPath, setCaptureHooks, captureDirPath, captureDurationMs,
+  getCapture, commitTranscript, finalizeCapture, segmentPath, setCaptureHooks, captureDirPath, captureDurationMs,
   transcriptFilePath, sendJson, sendError, patchCapture, displayTitle, markCapture,
   type CaptureManifest, type SegmentMeta,
   captureCoverage, readJournal, captureKind, CaptureError,
@@ -291,8 +291,10 @@ async function renderTranscript(id: string): Promise<string> {
   const body = lines.join('\n');
   const file = transcriptPath(m);
   const tmp = `${file}.tmp-${process.pid}-${tmpCounter++}`;
-  await fs.writeFile(tmp, body);
-  await fs.rename(tmp, file);
+  await commitTranscript(id, m.status, async () => {
+    await fs.writeFile(tmp, body);
+    await fs.rename(tmp, file);
+  });
   return body;
 }
 
@@ -320,6 +322,7 @@ async function pushDoc(id: string, opts?: { immediate?: boolean }): Promise<void
   j.lastPushAt = Date.now();
   try {
     const m = await getCapture(id);
+    if (m.status === 'discarded' || m.status === 'failed') return;
     const content = await fs.readFile(transcriptPath(m), 'utf8');
     const live = m.status === 'recording' || m.status === 'transcribing';
     (cfg.pushFn ?? pushEnvelope)({
@@ -574,10 +577,10 @@ function renderDiarized(
   return lines.join('\n');
 }
 
-async function runDiarizePass(id: string): Promise<boolean> {
+async function runDiarizePass(id: string, expected: 'complete' | 'transcribing' = 'transcribing'): Promise<boolean> {
   if (!cfg) return false;
   const m = await getCapture(id);
-  if (!m.segments.length) return false;
+  if (m.status !== expected || !m.segments.length) return false;
   try {
     const stitch = cfg.stitchFn ?? ffmpegStitch;
     // m4a, not wav (audit 2026-07-09 #5): 16k mono wav is ~115MB/hour
@@ -615,18 +618,18 @@ async function runDiarizePass(id: string): Promise<boolean> {
     // Preserve the stitched plain version, then make the diarized
     // render THE transcript (same path = same shelf entry, same path
     // the start-message promised the agent).
-    await serializeTranscript(id, async () => {
+    return await serializeTranscript(id, async () => {
       const file = transcriptPath(m);
-      await fs.copyFile(file, path.join(captureDirPath(m.id), 'transcript.plain.md')).catch(() => { /* first render may not exist */ });
-      await markCapture(m.id, { diarized_at: Date.now() }).catch(() => { /* bookkeeping only */ });
       const labels = speakerLabels(utterances, await meetingLines(id), 0, Infinity);
       const body = renderDiarized(await getCapture(id), utterances.map((u: Turn) =>
         ({ ...u, speaker: labels.get(u.speaker) ?? u.speaker })));
       const tmp = `${file}.tmp-${process.pid}-${tmpCounter++}`;
-      await fs.writeFile(tmp, body);
-      await fs.rename(tmp, file);
+      return commitTranscript(id, expected, async () => {
+        await fs.copyFile(file, path.join(captureDirPath(m.id), 'transcript.plain.md')).catch(() => { /* first render may not exist */ });
+        await fs.writeFile(tmp, body);
+        await fs.rename(tmp, file);
+      }, true);
     });
-    return true;
   } catch (e) {
     console.error(`[capture-transcribe] diarize pass failed for ${id} — completing with the stitched transcript: ${String(e)}`);
     return false;
@@ -652,11 +655,11 @@ async function finalize(id: string): Promise<void> {
 
 async function finalizeInner(id: string): Promise<void> {
   const m = await getCapture(id);
-  if (m.status === 'complete' || m.status === 'failed') return;
+  if (m.status !== 'transcribing') return;
   await rebuildTranscript(id);
   let diarized = false;
   if (m.diarize && m.segments.length) diarized = await runDiarizePass(id);
-  await finalizeCapture(id);
+  if (!await finalizeCapture(id)) return;
   // Final-header re-render — ONLY for the stitched path: a diarized
   // pass already replaced transcript.md and a rebuild here would
   // clobber it back to the plain version.
@@ -823,7 +826,7 @@ export async function retroDiarize(id: string): Promise<boolean> {
   const m = await getCapture(id);
   if (captureKind(m) === 'live-call') throw new CaptureError(409, `capture ${id} is a live call; its transcript comes from the call, not from speaker detection`);
   if (m.status !== 'complete') throw new Error(`capture ${id} is ${m.status}; retro-diarize needs a finished capture`);
-  const ok = await runDiarizePass(id);
+  const ok = await runDiarizePass(id, 'complete');
   if (ok) await pushDoc(id, { immediate: true });
   return ok;
 }

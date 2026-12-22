@@ -436,6 +436,13 @@ export async function delegateActivityDelete(
 // plugin's 409-conflict body through untouched. All additive — old
 // clients that only read `value` / send no base see LWW as before.
 
+export async function meetingAgentName(seed: string): Promise<string> {
+  const r = await forwardRaw('/v1/user-settings', 'GET', null);
+  const settings = (r.body as any)?.settings;
+  if (r.status !== 200 || !settings) throw new Error('Cannot read agent profile');
+  return settings.agentName ?? seed;
+}
+
 export async function delegateUserSettingsList(
   _req: http.IncomingMessage, res: http.ServerResponse,
 ) {
@@ -481,7 +488,7 @@ export async function delegateUserSettingSet(
   try { body = await readBody(req); }
   catch (e: any) { return sendJson(res, 400, { error: 'bad_body', detail: e?.message }); }
   try {
-    if (key === 'agentAbout' || key === 'agentAliases') {
+    if (key === 'agentName' || key === 'meetingAgentSpeak' || key === 'agentAbout' || key === 'agentAliases') {
       try { body.value = coerceValue(key, body?.value); }
       catch { return sendJson(res, 400, { error: 'invalid_profile' }); }
     }

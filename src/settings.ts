@@ -2,6 +2,7 @@
  * @fileoverview Settings — persist, hydrate, apply. One source of truth.
  */
 
+import { bindAgentProfile } from './config.ts';
 import { icon } from './ui/icons.ts';
 import { applySearch } from './settings/search.ts';
 import * as backend from './backend.ts';
@@ -349,6 +350,8 @@ const DEFAULTS = {
   // speech-to-speech call (`live` mode) instead of talk/stream. OFF by
   // default: calls stay what they were.
   liveVoice: false,
+  agentName: '',
+  meetingAgentSpeak: 'addressed',
   agentAliases: [],
   agentAbout: '',
   liveCallSave: 'full',
@@ -421,7 +424,8 @@ function syncedKeys(): string[] {
   return Object.keys(DEFAULTS).filter(k => !PER_DEVICE_KEYS.has(k));
 }
 
-let current = { ...DEFAULTS };
+const current = { ...DEFAULTS };
+bindAgentProfile(current);
 
 // Barge sensitivity slider ↔ Silero positiveSpeechThreshold mapping.
 // User-facing label is "sensitivity %" (higher = more sensitive,
@@ -645,6 +649,8 @@ async function revalidate(): Promise<void> {
           const cfg = j?.settings || {};
           for (const k of missing) {
             if (!Object.prototype.hasOwnProperty.call(cfg, k)) continue;
+            // A failed prefs read cannot authorize replacing a cached name (even an empty one).
+            if (!dbOk && (k === 'agentName' || k === 'meetingAgentSpeak') && supports('user-settings') !== false) continue;
             (current as any)[k] = cfg[k];
             // Backfill the DB once — but only when we KNOW the DB genuinely
             // lacked the key (successful /prefs read). On a failed DB read
@@ -776,7 +782,7 @@ export function set(key: string, value: any) {
     return;
   }
   putServerSetting(key, value);
-  if (key === 'agentAliases' || key === 'agentAbout') window.dispatchEvent(new Event('parley:agent-profile'));
+  if (key === 'agentName' || key === 'meetingAgentSpeak' || key === 'agentAliases' || key === 'agentAbout') window.dispatchEvent(new Event('parley:agent-profile'));
 }
 
 /** Apply visual settings that need immediate DOM effects. */
@@ -846,6 +852,13 @@ export function hydrate(handlers: {
   const setTtsEngine = $sel('set-tts-engine');
   const setVoice = $sel('set-voice');
   const setWake = $inp('set-wake');
+  const name = $inp('set-agent-name');
+  const speak = $sel('set-meeting-agent-speak');
+  if (name) name.onchange = () => set('agentName', name.value.trim());
+  if (speak) {
+    speak.onchange = () => set('meetingAgentSpeak', speak.value);
+    window.addEventListener('parley:agent-profile', () => { speak.value = current.meetingAgentSpeak; });
+  }
   const aliases = $inp('set-agent-aliases');
   const about = $inp('set-agent-about');
   if (aliases) aliases.onchange = () => {
@@ -930,6 +943,8 @@ export function hydrate(handlers: {
       setDev.checked = isDevMode();
       setDev.onchange = () => { setDevMode(setDev.checked); window.location.reload(); };
     }
+    if (name) name.value = current.agentName;
+    if (speak) speak.value = current.meetingAgentSpeak;
     if (aliases) aliases.value = current.agentAliases.join(', ');
     if (about) about.value = current.agentAbout;
     if (setCommitPhrase) setCommitPhrase.value = current.commitPhrase;

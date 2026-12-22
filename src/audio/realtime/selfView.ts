@@ -238,8 +238,10 @@ function listen(on: boolean): void {
     window.addEventListener('resize', fn);
     window.visualViewport?.addEventListener('resize', fn);
     window.visualViewport?.addEventListener('scroll', fn);
-    const composer = document.querySelector('.composer');
-    if (composer && typeof ResizeObserver !== 'undefined') { ro = new ResizeObserver(fn); ro.observe(composer); }
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(fn);
+      for (const el of document.querySelectorAll('.composer, #capture-pill')) ro.observe(el);
+    }
     (listen as any).fn = fn;
   } else {
     const f = (listen as any).fn as (() => void) | undefined;

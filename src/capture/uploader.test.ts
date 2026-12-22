@@ -1,5 +1,5 @@
 // Uploader contract tests (capture plan §Phase 1): exactly-once ack,
-// outage survival via backoff, poison-segment drop, boot resume from
+// outage survival via backoff, poison-segment quarantine, boot resume from
 // the durable store. Memory backend + stub fetch — no IDB, no network.
 // Strip-only TS: no enums / parameter properties anywhere in the file.
 import { test, beforeEach } from 'node:test';
@@ -61,7 +61,7 @@ test('network throw is transient — retries until success', async () => {
   assert.equal((await listPending()).length, 0);
 });
 
-test('permanent 4xx drops the poison segment and keeps draining', async () => {
+test('permanent 4xx parks the poison segment and keeps draining', async () => {
   await putSegment({ captureId: 'cap_4_dddddd', seq: 0, t0Ms: 0, mime: 'audio/mp4', blob: blobOf('poison') });
   await putSegment({ captureId: 'cap_4_dddddd', seq: 1, t0Ms: 45_000, mime: 'audio/mp4', blob: blobOf('fine') });
   const dropped: number[] = [];
@@ -73,19 +73,24 @@ test('permanent 4xx drops the poison segment and keeps draining', async () => {
   await up.drained();
   assert.deepEqual(dropped, [0]);
   assert.equal(calls.filter((c) => c.seq === 1).length, 1);
-  assert.equal((await listPending()).length, 0);
+  assert.deepEqual((await listPending()).map(s => s.seq), [0]);
 });
 
-test('409 retries a few times (corrupt-upload sha mismatch) then drops (divergent)', async () => {
+test('coded sha mismatch retries three times then parks', async () => {
   await putSegment({ captureId: 'cap_5_eeeeee', seq: 0, t0Ms: 0, mime: 'audio/mp4', blob: blobOf('q') });
   const dropped: number[] = [];
-  const { fn, calls } = stubFetch(() => 409);
+  let attempts = 0;
+  const fn = async () => {
+    attempts++;
+    return Response.json({ code: 'sha_mismatch', message: 'frozen' }, { status: 409 });
+  };
   const up = createUploader({
     fetchFn: fn, baseDelayMs: 1, maxDelayMs: 2,
     onDropped: (seg) => dropped.push(seg.seq),
   });
   await up.drained();
-  assert.equal(calls.length, 3);          // MAX_409_ATTEMPTS
+  assert.equal(attempts, 3);
+  assert.equal(up.pendingCount(), 1);
   assert.deepEqual(dropped, [0]);
 });
 
@@ -109,7 +114,7 @@ test('frozen-capture 409 PARKS the segment — durable copy kept, queue drains (
     n += 1;
     const seq = Number(String(url).match(/segments\/(\d+)$/)?.[1] ?? -1);
     if (seq === 0) {
-      return new Response(JSON.stringify({ error: 'capture cap_7_aaaaaa is complete; segments are frozen' }), { status: 409 });
+      return new Response(JSON.stringify({ code: 'frozen', error: 'changed wording' }), { status: 409 });
     }
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   }) as unknown as typeof fetch;
@@ -204,13 +209,14 @@ test('segment 404 on a ledgered capture re-registers instead of dropping (lost c
   assert.equal((await listPending()).length, 0);
 });
 
-test('segment 404 on a capture with NO ledger row is still a permanent drop (pre-ledger client)', async () => {
+test('segment 404 on a capture with NO ledger row keeps the bytes (pre-ledger client)', async () => {
   await putSegment({ captureId: 'cap_13_dddddd', seq: 0, t0Ms: 0, mime: 'audio/mp4', blob: blobOf('a') });
   const dropped: string[] = [];
   const { fn } = stubApi(() => 404);
   const up = createUploader({ fetchFn: fn, baseDelayMs: 1, onDropped: (s, r) => dropped.push(`${s.key}:${r}`) });
   await up.drained();
   assert.deepEqual(dropped, ['cap_13_dddddd:0:permanent']);
+  assert.equal(up.pendingCount(), 1);
 });
 
 test('deferred stop: POST /stop fires only after the last segment is acked, then the ledger row goes', async () => {
@@ -330,4 +336,88 @@ test('a thirty second backlog retains each five-second file and recorder clock a
   } });
   await up.drained();
   assert.deepEqual(requests, [0, 0, 1, 2, 3, 4, 5].map(i => ['unit' + i, 83 + i * 5000]));
+});
+
+for (const code of [undefined, 'sequence_conflict', 'future_code']) {
+  test(`conflict ${code} keeps audio and blocks stop until a successful replay`, async () => {
+    const id = 'cap_20_aaaaaa';
+    await ledgerRow(id, { registered: true, activated: true, stopRequested: true });
+    await putSegment({ captureId: id, seq: 0, t0Ms: 0, mime: 'audio/mp4', blob: blobOf('only copy') });
+    const urls: string[] = [];
+    const up = createUploader({ fetchFn: async url => {
+      urls.push(String(url));
+      return Response.json({ code, error: 'sha256 mismatch' }, { status: 409 });
+    } });
+    await up.drained();
+    assert.equal(urls.length, 1);
+    assert.equal(up.pendingCount(), 1);
+    assert.equal(await (await listPending())[0].blob.text(), 'only copy');
+    assert.ok((await getLedger(id))?.stopRequested);
+    const { fn, calls } = stubApi(() => 200);
+    await createUploader({ fetchFn: fn }).drained();
+    assert.deepEqual(calls.map(c => c.path.split('/').pop()), ['0', 'stop']);
+  });
+}
+
+test('throttled commands retain title and mark, auth failures keep audio and stop retries once', async () => {
+  const id = 'cap_22_aaaaaa';
+  await ledgerRow(id, { stopRequested: true, titleDirty: true, marks: [45] });
+  await putSegment({ captureId: id, seq: 0, t0Ms: 0, mime: 'audio/mp4', blob: blobOf('audio') });
+  let stopped = 0;
+  const seen = new Set<string>();
+  const { fn, calls } = stubApi(({ path }) => {
+    if (seen.has(path)) return 200;
+    seen.add(path);
+    return path.endsWith('/0') ? 403 : 429;
+  });
+  await createUploader({ fetchFn: fn, baseDelayMs: 1, onStopped: () => stopped++ }).drained();
+  assert.equal(stopped, 1);
+  assert.equal(calls.length, 12);
+  assert.deepEqual(calls.slice(-6).map(c => c.body?.title ?? c.body?.t_ms ?? c.path.split('/').pop()),
+    ['Board sync', 'Board sync', 45, 45, 'stop', 'stop']);
+  assert.equal(await getLedger(id), null);
+});
+
+test('refused mark survives restart and a failed stop never fires onStopped', async () => {
+  const id = 'cap_23_aaaaaa';
+  await ledgerRow(id, { registered: true, activated: true, stopRequested: true, marks: [123] });
+  let stopped = 0;
+  for (const status of [400, 409, 200]) {
+    const { fn } = stubApi(({ path }) => path.endsWith('/marks') && status !== 400 ? 200 : status);
+    await createUploader({ fetchFn: fn, onStopped: () => stopped++ }).drained();
+    assert.equal(stopped, status === 200 ? 1 : 0);
+    if (status !== 200) assert.deepEqual((await getLedger(id))?.marks, status === 400 ? [123] : []);
+  }
+});
+
+test('expiry only removes explicitly discarded audio and preserves unresolved commands', async () => {
+  const { clearExpired } = await import('./segmentStore.ts');
+  for (const id of ['keep', 'discard']) {
+    await ledgerRow(id, { createdAt: 1, discardedAt: id === 'discard' ? 2 : undefined, marks: [33] });
+    await putSegment({ captureId: id, seq: 0, t0Ms: 0, mime: 'audio/mp4', blob: blobOf('audio') });
+  }
+  assert.equal(await clearExpired(1), 1);
+  assert.deepEqual((await listPending()).map(s => s.captureId), ['keep']);
+  assert.deepEqual((await getLedger('keep'))?.marks, [33]);
+});
+
+test('a late PATCH acknowledgement cannot clear a newer title or a concurrent mark and stop', async () => {
+  const { updateLedger } = await import('./segmentStore.ts');
+  const id = 'cap_24_aaaaaa';
+  await ledgerRow(id, { registered: true, activated: true, titleDirty: true });
+  const sent: string[] = [];
+  const up = createUploader({ fetchFn: async (url, init) => {
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    sent.push(body.title ?? body.t_ms ?? String(url).split('/').pop());
+    if (sent.length === 1) {
+      await Promise.all([
+        updateLedger(id, { title: 'Final', titleDirty: true }),
+        updateLedger(id, e => { e.marks.push(10); }),
+        updateLedger(id, { stopRequested: true }),
+      ]);
+    }
+    return Response.json({ ok: true });
+  } });
+  await up.drained();
+  assert.deepEqual(sent, ['Board sync', 'Final', 10, 'stop']);
 });

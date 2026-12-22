@@ -183,6 +183,7 @@ export interface ConversationItem {
   /** Notification discriminator (cron / reminder / approval). Surfaces
    *  the appropriate emoji + label in the projection. */
   kind?: string;
+  job?: import('../notifications/job.ts').JobResult;
   /** Artifact card rows (role 'notification', kind 'artifact' —
    *  docs/ARTIFACTS.md): the document or meeting the card opens. */
   artifact?: ArtifactRef;

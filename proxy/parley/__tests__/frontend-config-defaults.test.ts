@@ -69,3 +69,14 @@ test('voice profile settings validate lists and text limits', () => {
   assert.equal(coerceValue('agentAbout', 'a'.repeat(1000)), 'a'.repeat(1000));
   assert.throws(() => coerceValue('agentAbout', 'a'.repeat(1001)));
 });
+
+test('explicitly empty profile wins over deployment seed and speech mode is validated', () => {
+  const cfg = { app: { agent_label: 'Atlas' } };
+  assert.equal(readAllFrontend(cfg).agentName, (process.env.PARLEY_AGENT_LABEL || 'Atlas').trim().slice(0, 64));
+  assert.equal(readAllFrontend({ ...cfg, frontend: { streaming: { agentName: '' } } }).agentName, '');
+  assert.equal(coerceValue('agentName', ' Nova '), 'Nova');
+  assert.throws(() => coerceValue('agentName', 'x'.repeat(65)));
+  assert.equal(readAllFrontend({}).meetingAgentSpeak, 'addressed');
+  assert.equal(coerceValue('meetingAgentSpeak', 'free'), 'free');
+  assert.throws(() => coerceValue('meetingAgentSpeak', 'always'));
+});

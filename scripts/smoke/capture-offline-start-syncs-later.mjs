@@ -87,6 +87,11 @@ export default async function run({ page, log, mock }) {
 
   // Back in coverage. The uploader's backoff retry (or the `online`
   // event — fire it, as a real device would) syncs everything.
+  let stops = 0;
+  await page.route('**/api/parley/captures/*/stop', route => {
+    if (++stops === 1) return route.fulfill({ status: 429, json: { error: 'busy' } });
+    return route.fallback();
+  });
   mock.setCaptureOffline(false);
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await pollUntil(page, async () => {
@@ -97,6 +102,7 @@ export default async function run({ page, log, mock }) {
   const ts = Date.now();
   while (Date.now() - ts < 5000 && mock.getCaptures()[0]?.status !== 'complete') await new Promise((r) => setTimeout(r, 100));
 
+  if (stops !== 2) throw new Error(`expected a throttled stop and one retry, saw ${stops}`);
   const caps = mock.getCaptures();
   if (caps.length !== 1) throw new Error(`expected exactly one server capture, got ${caps.length}`);
   const cap = caps[0];

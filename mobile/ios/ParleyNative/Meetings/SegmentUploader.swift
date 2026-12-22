@@ -35,12 +35,8 @@ protocol SegmentUploaderDelegate: AnyObject {
 /// Durability: the segment file and its sidecar JSON stay on disk until the
 /// server has acknowledged the segment. Outcomes mirror the web uploader:
 ///   2xx            → acked, files deleted, `uploaded`
-///   409 "frozen"   → the capture was finalized before this landed: PARK
-///                    (keep the file for the retention window, stop retrying)
-///   404            → the capture is not registered yet (JS does that):
-///                    retry with backoff
-///   429 / 5xx / no network → retry with backoff
-///   other 4xx      → permanent, dropped
+///   Retry network, authentication and registration failures with backoff.
+///   Rehash only on coded checksum failures. Park other refusals on disk.
 /// Every failure is reported with its status and error text so the JS
 /// health ping carries it to the server's audit.
 final class SegmentUploader: NSObject {
@@ -54,7 +50,7 @@ final class SegmentUploader: NSObject {
 
     static let sessionIdentifier = "ai.parley.capture-uploads"
     private let maxConcurrent = 2
-    private let retentionDays = 7.0
+    private var recoveredParked = false
     private let queue = DispatchQueue(label: "ai.parley.uploader")
     private var inFlight = Set<String>()         // meta paths with a task running (either lane)
     private var bgBodies = [Int: Data]()         // background task id → response body
@@ -230,11 +226,11 @@ final class SegmentUploader: NSObject {
         queue.async { [self] in kickLocked(reason: "kick") }
     }
 
-    /// Sealed segments not yet acknowledged (parked ones excluded), plus
+    /// Sealed segments not yet acknowledged (including parked files), plus
     /// the raw counts for diagnosis.
     func pending(captureId: String?) -> (count: Int, captureIds: [String]) {
         return queue.sync {
-            let rows = pendingRowsLocked().filter { !$0.parked && (captureId == nil || $0.captureId == captureId!) }
+            let rows = pendingRowsLocked().filter { captureId == nil || $0.captureId == captureId }
             return (rows.count, Array(Set(rows.map { $0.captureId })).sorted())
         }
     }
@@ -309,7 +305,16 @@ final class SegmentUploader: NSObject {
     }
 
     private func kickLocked(reason: String) {
-        purgeOldParkedLocked()
+        // VERIFY-COMPILE: retry quarantined files once per launch, never expire
+        // unacknowledged audio or let its disappearance trigger a false stop.
+        if !recoveredParked {
+            recoveredParked = true
+            for row in pendingRowsLocked() where row.parked {
+                var meta = row.meta
+                meta["parked"] = false
+                writeMeta(meta, to: row.metaURL)
+            }
+        }
         let fg = inProcessLaneNow()
         foregroundActive = fg
         if fg && !bgTaskIds.isEmpty {
@@ -391,17 +396,6 @@ final class SegmentUploader: NSObject {
         NSLog("[Parley] upload started (bg) capture=\(row.captureId) seq=\(row.seq)")
     }
 
-    private func purgeOldParkedLocked() {
-        let cutoff = Date().timeIntervalSince1970 - retentionDays * 86_400
-        for row in pendingRowsLocked() where row.parked {
-            let sealedAt = (row.meta["sealedAt"] as? Double) ?? 0
-            if sealedAt < cutoff {
-                try? FileManager.default.removeItem(at: row.metaURL.deletingPathExtension().appendingPathExtension("m4a"))
-                try? FileManager.default.removeItem(at: row.metaURL)
-            }
-        }
-    }
-
     // MARK: - Outcomes (queue-locked)
 
     private func completeLocked(metaPath: String, status: Int, body: Data?, error: Error?, lane: String) {
@@ -433,7 +427,8 @@ final class SegmentUploader: NSObject {
             return
         }
         delegate?.uploader(self, networkOnline: true)
-        if (200..<300).contains(status) {
+        let outcome = MeetingLedger.segmentOutcome(status: status, body: body, rehashes: (m["rehashes"] as? Int) ?? 0)
+        if outcome == .ack {
             try? FileManager.default.removeItem(at: fileURL)
             try? FileManager.default.removeItem(at: metaURL)
             stats.uploaded += 1
@@ -450,12 +445,8 @@ final class SegmentUploader: NSObject {
         stats.failed += 1
         stats.lastError = "HTTP \(status) \(text.prefix(160))"
         noteFailureLocked(stats.lastError ?? "", code: status, lane: lane)
-        if status == 409 && text.range(of: "sha256 mismatch", options: .caseInsensitive) != nil {
-            // The sidecar's checksum does not match the file the server
-            // received. The file on disk is complete now (the first recorder
-            // build hashed segments before their container was finalized —
-            // 2026-11-18); re-hash it and go again at once. Bounded, so a
-            // file that really is corrupt still ends in the retry/drop path.
+        if outcome == .rehash {
+            // Legacy sidecars sometimes hashed an unfinished container.
             let rehashes = ((m["rehashes"] as? Int) ?? 0) + 1
             if rehashes <= 3, let sha = NativeRecorder.sha256Hex(fileURL) {
                 m["sha256"] = sha
@@ -467,24 +458,16 @@ final class SegmentUploader: NSObject {
                 return
             }
         }
-        if status == 409 && text.range(of: "frozen", options: .caseInsensitive) != nil {
-            m["parked"] = true
-            writeMeta(m, to: metaURL)
-            delegate?.uploader(self, didFail: captureId, seq: seq, status: status, parked: true, error: stats.lastError)
-            NSLog("[Parley] upload parked (capture frozen) capture=\(captureId) seq=\(seq)")
-            return
-        }
-        if status == 404 || status == 409 || status == 429 || status >= 500 {
+        if outcome == .retry {
             scheduleRetryLocked(m: &m, at: metaURL)
             delegate?.uploader(self, didFail: captureId, seq: seq, status: status, parked: false, error: stats.lastError)
             NSLog("[Parley] upload failed (\(lane)) capture=\(captureId) seq=\(seq): HTTP \(status) \(text.prefix(120))")
             return
         }
-        // Other 4xx: permanent. Drop, like the web uploader.
-        try? FileManager.default.removeItem(at: fileURL)
-        try? FileManager.default.removeItem(at: metaURL)
-        delegate?.uploader(self, didFail: captureId, seq: seq, status: status, parked: false, error: stats.lastError)
-        NSLog("[Parley] upload dropped (\(status)) capture=\(captureId) seq=\(seq)")
+        m["parked"] = true
+        if case .park(let reason) = outcome { m["parkReason"] = reason }
+        writeMeta(m, to: metaURL)
+        delegate?.uploader(self, didFail: captureId, seq: seq, status: status, parked: true, error: stats.lastError)
     }
 
     /// Remember a failure (the last 12), with the time and lane.

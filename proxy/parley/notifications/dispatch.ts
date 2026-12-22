@@ -200,42 +200,7 @@ export function isPushEligibleType(envelopeType: string): boolean {
   return PUSH_ELIGIBLE_TYPES.has(envelopeType);
 }
 
-/** The agent's cron scheduler wraps the agent's reply in a fixed boilerplate
- *  shell:
- *
- *      Cronjob Response: {task_name}
- *      (job_id: {job_id})
- *      -------------
- *
- *      {agent body}
- *
- *      To stop or manage this job, send me a new message (e.g. "stop reminder {task_name}").
- *
- *  For a watch-sized push the raw form eats the entire visible band on
- *  boilerplate and never reaches the agent's actual content before
- *  truncation.
- *
- *  Parser splits the wrapper into its parts so we can lead with the
- *  agent's reply and let the title + suffix carry the metadata. */
-export function parseCronContent(raw: string): {
-  taskName: string;
-  jobId: string;
-  body: string;
-} {
-  const headerRe = /^Cronjob Response:\s*(.+?)\s*\n\(job_id:\s*([^)]+)\)\s*\n-+\s*\n+([\s\S]*?)(?:\n+To stop or manage this job[^\n]*\.?\s*)?$/;
-  const m = headerRe.exec(raw);
-  if (!m) {
-    // Not the canonical shape — return raw as body, no metadata
-    // extracted. Defensive: future gateway versions could change the
-    // template; we degrade gracefully to "show the whole content."
-    return { taskName: '', jobId: '', body: raw };
-  }
-  return {
-    taskName: m[1].trim(),
-    jobId: m[2].trim(),
-    body: m[3].trim(),
-  };
-}
+import { jobResult } from '../../../src/notifications/job.ts';
 
 // approvalPreview / stripLeadingMetadata come from the PWA's shared
 // parser (src/notifications/approvalText.ts). The proxy kept its own copy
@@ -299,34 +264,19 @@ export function envelopeToPayload(env: Record<string, any>, bodyOverride?: strin
   let body: string;
   let suffix = '';
 
-  // Detect cron envelopes two ways:
-  //   1. Explicit: env.type === 'notification' && env.kind === 'cron'
-  //      — what the protocol DOCUMENTED, but no production path
-  //      actually emits these. Synthetic tests use this shape, and
-  //      a future emitter could.
-  //   2. Shape-detected: content matches the canonical
-  //      "Cronjob Response: <task>\n(job_id: X)\n-------..."
-  //      wrapper. This is what the agent's cron scheduler ACTUALLY
-  //      produces — and it ships as reply_delta + reply_final via
-  //      the parley adapter's send() method, not as a notification
-  //      envelope. The kind-only gate never fires in production, so
-  //      cron pushes arrived with the full boilerplate filling the
-  //      banner without this shape-detection path.
-  const parsedCron = parseCronContent(raw);
-  const isCronShape = !!parsedCron.taskName;
-  const isCronEnvelope = isCronShape
-    || (env.type === 'notification' && env.kind === 'cron');
+  const parsedCron = jobResult(raw, env.job);
+  const isCronEnvelope = parsedCron || (env.type === 'notification' && env.kind === 'cron');
 
   if (isCronEnvelope) {
     // Lead with the task name + clock emoji. Push the job_id to a
     // body suffix so a watch banner shows the agent's reply text
     // first (the part the user actually wants to read).
-    const taskName = parsedCron.taskName || envTitle || 'Cron';
+    const taskName = parsedCron?.task_name || envTitle || 'Cron';
     title = `⏰ ${taskName}`;
-    body = stripLeadingMetadata(parsedCron.body);
-    if (parsedCron.jobId) {
-      const shortJob = parsedCron.jobId.length > 8
-        ? parsedCron.jobId.slice(0, 8) : parsedCron.jobId;
+    body = stripLeadingMetadata(parsedCron?.body ?? raw);
+    if (parsedCron?.job_id) {
+      const shortJob = parsedCron.job_id.length > 8
+        ? parsedCron.job_id.slice(0, 8) : parsedCron.job_id;
       suffix = ` · ${shortJob}`;
     }
   } else if (env.type === 'reply_final') {

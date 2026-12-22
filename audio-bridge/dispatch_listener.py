@@ -195,6 +195,10 @@ def _handle_inbound(peer, raw) -> None:
         from live_assist import update_profile
         if live := peer.extra.get("live_session"):
             asyncio.create_task(update_profile(live, payload))
+    elif msg_type == "live-playback":
+        import asyncio
+        if live := peer.extra.get("live_session"):
+            asyncio.create_task(live.playback(payload))
     elif msg_type == "meeting-mute":
         import asyncio
         live = peer.extra.get("live_session")

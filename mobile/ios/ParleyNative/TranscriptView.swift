@@ -16,6 +16,8 @@ struct ChatScreen: View {
     /// (the chat forked from, the copy, its title, turns to undo in the copy)
     let onForked: (String, String, String, Int) -> Void
     let onNewChat: () -> Void
+    // VERIFY-COMPILE: one lease per transcript view, stable across scene changes.
+    @State private var viewerID = UUID().uuidString
     @State private var store: TranscriptStore
     @State private var actions: TranscriptActions
     @State private var composerHeight: CGFloat = 64
@@ -107,14 +109,14 @@ struct ChatScreen: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                // The list runs under the navigation bar and under the floating composer; the keyboard still
+                // The list starts below navigation and runs under the floating composer; the keyboard still
                 // shrinks it, and the composer's height is handed over as a bottom inset.
                 TranscriptList(items: shownItems, hasMore: store.hasMore, bottomInset: composerHeight, actions: actions, jumpTo: $jumpTo,
                                hasNewer: store.hasNewer, onReachBottom: { Task { await store.loadNewer(api: api) } },
                                following: $following, returnToBottom: $returnToBottom) {
                     Task { await store.loadOlder(api: api) }
                 }
-                .ignoresSafeArea(.container, edges: [.top, .bottom])
+                .ignoresSafeArea(.container, edges: .bottom)
                 if !store.hasNewer, !following, audio.call.isActive, audio.call.chatID == chatID {
                     // Scrolled up to read during a call: one tap returns to the words being dictated.
                     Button { returnToBottom = true } label: {
@@ -229,13 +231,13 @@ struct ChatScreen: View {
         // the phone does not also get a push for it. The server forgets after 10 s, hence the repeat.
         .task(id: scenePhase) {
             guard scenePhase == .active else {
-                await api.reportVisibility(visible: false, chat: nil)
+                await api.reportVisibility(viewerID: viewerID, visible: false, chat: nil)
                 return
             }
             if !store.items.isEmpty { await store.refresh(api: api) }
             while !Task.isCancelled {
                 if !store.items.isEmpty {
-                    await api.reportVisibility(visible: true, chat: chatID)
+                    await api.reportVisibility(viewerID: viewerID, visible: true, chat: chatID)
                     await chats.markSeen(chatID, api: api)
                 }
                 try? await Task.sleep(for: .seconds(8))
@@ -244,7 +246,7 @@ struct ChatScreen: View {
         .onDisappear {
             audio.dictation.cancel()
             hub.stopListening(chat: chatID)
-            Task { await api.reportVisibility(visible: false, chat: nil) }
+            Task { await api.reportVisibility(viewerID: viewerID, visible: false, chat: nil) }
         }
     }
 
@@ -1086,7 +1088,7 @@ private extension ComposerBar {
                 Divider()
                 Menu("Record a meeting", systemImage: "record.circle") {
                     Button("Audio", systemImage: "mic") { startMeeting(video: false) }
-                    Button("Video · 1 photo/sec", systemImage: "video") { startMeeting(video: true) }
+                    Button("Video", systemImage: "video") { startMeeting(video: true) }
                 }
             }
         } label: {

@@ -759,3 +759,12 @@ test('approval push body uses the shared parser for the gateway 0.21.5 wording',
   assert.equal(p.title, '⚠️ Approval required');
   assert.equal(p.body, 'destructive file operation: rm -rf /tmp/scratch');
 });
+
+test('structured scheduled output supplies the push title and body independently of raw content', () => {
+  const payload = envelopeToPayload({
+    type: 'notification', kind: 'cron', content: 'different wrapper',
+    job: { job_id: 'j1', task_name: 'Daily', body: 'clean result' },
+  });
+  assert.equal(payload.title, '⏰ Daily');
+  assert.match(payload.body, /^clean result/);
+});

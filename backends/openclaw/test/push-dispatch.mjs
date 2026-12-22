@@ -107,3 +107,15 @@ test('muted normalized chat suppresses push before Activity write', withDb(async
   assert.equal(out.skipped, 'muted');
   assert.deepEqual(listActivityItems(db), []);
 }));
+
+test('independent viewers can hide without a chat, switch and expire', () => {
+  const leases = new EngagementState();
+  leases.markVisible('parley:abc', 'a');
+  leases.markVisible('parley:abc', 'b');
+  leases.markHidden(undefined, 'b');
+  assert.equal(leases.isEngaged('parley:abc'), true);
+  leases.markVisible('parley:def', 'a');
+  assert.equal(leases.isEngaged('parley:abc'), false);
+  assert.equal(leases.isEngaged('parley:def'), true);
+  assert.equal(leases.isEngaged('parley:def', Date.now() + ENGAGEMENT_WINDOW_MS), false);
+});

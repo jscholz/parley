@@ -35,6 +35,7 @@ try:
 except ImportError:  # loaded as a top-level module
     import parley_apns as apns  # type: ignore
 
+from .parley_job_result import parse_job
 from .parley_state import (
     ensure_vapid_keys,
     list_subscriptions,
@@ -103,7 +104,7 @@ def _icon_for(env: Dict) -> str:
 
 
 class EngagementState:
-    """Per-chat last-visibility-heartbeat tracker.
+    """Each viewer holds one expiring chat lease. Old clients share the empty key.
 
     Note: callers must use the SAME chat_id shape on both sides.
     The plugin's envelope path uses the source-stripped id (UUID
@@ -113,21 +114,24 @@ class EngagementState:
     """
 
     def __init__(self) -> None:
-        self._last_seen: Dict[str, int] = {}
+        self._leases: Dict[str, tuple[str, int]] = {}
 
-    def mark_visible(self, chat_id: str) -> None:
-        self._last_seen[chat_id] = int(time.time() * 1000)
+    def _expire(self, now: int) -> None:
+        for viewer, (_, ts) in list(self._leases.items()):
+            if now - ts >= ENGAGEMENT_WINDOW_MS:
+                del self._leases[viewer]
 
-    def mark_hidden(self, chat_id: str) -> None:
-        self._last_seen.pop(chat_id, None)
+    def mark_visible(self, chat_id: str, viewer_id: str = "") -> None:
+        now = int(time.time() * 1000)
+        self._expire(now)
+        self._leases[viewer_id] = (chat_id, now)
+
+    def mark_hidden(self, chat_id: str, viewer_id: str = "") -> None:
+        self._leases.pop(viewer_id, None)
 
     def is_engaged(self, chat_id: str, *, now_ms: Optional[int] = None) -> bool:
-        ts = self._last_seen.get(chat_id)
-        if ts is None:
-            return False
-        if now_ms is None:
-            now_ms = int(time.time() * 1000)
-        return now_ms - ts < ENGAGEMENT_WINDOW_MS
+        self._expire(int(time.time() * 1000) if now_ms is None else now_ms)
+        return any(chat == chat_id for chat, _ in self._leases.values())
 
 
 class ReplyBuffer:
@@ -159,34 +163,6 @@ class ReplyBuffer:
         return text
 
 
-# ── Cron content shaping ───────────────────────────────────────────────
-#
-# Hermes' cron scheduler wraps the agent's reply in a fixed
-# boilerplate shell:
-#
-#     Cronjob Response: {task_name}
-#     (job_id: {job_id})
-#     -------------
-#
-#     {agent body}
-#
-#     To stop or manage this job, send me a new message (e.g. ...).
-#
-# Naive forwarding to a watch banner eats the entire visible band
-# on boilerplate + metadata before reaching the agent's actual reply.
-# Strip the wrapper so the body LEADS with content the user wants to
-# read, and demote metadata to a trailing suffix that only fits when
-# there's headroom.
-#
-# Mirror of proxy/parley/notifications/dispatch.ts parseCronContent
-# + stripLeadingMetadata. Verbatim regex for cross-language parity.
-_CRON_HEADER_RE = re.compile(
-    r"^Cronjob Response:\s*(.+?)\s*\n"
-    r"\(job_id:\s*([^)]+)\)\s*\n"
-    r"-+\s*\n+"
-    r"([\s\S]*?)"
-    r"(?:\n+To stop or manage this job[^\n]*\.?\s*)?$"
-)
 _META_LINE_RE = re.compile(
     r"^\s*(?:session_id|job_id|chat_id|message_id|user_id|run_id|trace_id)\s*:\s*\S",
     re.IGNORECASE,
@@ -264,22 +240,6 @@ def _approval_preview(raw: str) -> str:
     return command or text
 
 
-def _parse_cron_content(raw: str) -> Dict[str, str]:
-    """Split a canonical cron-wrapped reply into {task_name, job_id, body}.
-
-    Falls back to {taskName='', jobId='', body=raw} when the input
-    doesn't match the canonical shape — future hermes versions could
-    change the template and we degrade gracefully."""
-    m = _CRON_HEADER_RE.match(raw or "")
-    if not m:
-        return {"task_name": "", "job_id": "", "body": raw or ""}
-    return {
-        "task_name": m.group(1).strip(),
-        "job_id": m.group(2).strip(),
-        "body": m.group(3).strip(),
-    }
-
-
 def _strip_leading_metadata(s: str) -> str:
     """Strip session_id: / job_id: / chat_id: style metadata lines
     AND leading dashes/blanks from the start of a notification body.
@@ -334,12 +294,7 @@ def _build_payload(env: Dict, *, body_override: Optional[str] = None,
     if not isinstance(raw_body, str):
         raw_body = str(raw_body)
 
-    # Cron-shape detection: structured wrapper → split into
-    # (task_name, job_id, body). Title can lead with the task name;
-    # body leads with the agent's actual content.
-    cron_parsed: Optional[Dict[str, str]] = None
-    if kind == "cron" or _CRON_HEADER_RE.match(raw_body):
-        cron_parsed = _parse_cron_content(raw_body)
+    cron_parsed = env.get("job") or parse_job(raw_body)
 
     if kind == "approval":
         body = _approval_preview(raw_body)

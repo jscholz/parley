@@ -206,7 +206,7 @@ describe('store: live artifact cards', () => {
     store.mergeTailRefresh(chat, [u('umsg_0', 'hi', T0)], { firstId: null, hasMore: false });
     assert.equal(cards(store.getState(chat)).length, 1);
     // …nor does the agent's turn-buffer snapshot, which never holds cards.
-    store.setInflight(chat, [{ type: 'user_message', chat_id: chat, message_id: 'umsg_1', text: 'next' }]);
+    store.mergeTurnSnapshot(chat, [{ type: 'user_message', chat_id: chat, message_id: 'umsg_1', text: 'next' }]);
     assert.equal(cards(store.getState(chat)).length, 1);
   });
 

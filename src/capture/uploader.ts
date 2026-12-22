@@ -10,23 +10,8 @@
 //     acks again (same sha) — still safe to delete.
 //   * 5xx / 429 / network errors are TRANSIENT → exponential backoff,
 //     retry forever (queue.ts idiom — the meeting outlives the outage).
-//   * 4xx are PERMANENT (bad request, frozen capture) → drop the segment
-//     and keep draining; one poisoned segment must not dam the queue.
-//     Exception: 409 may be a corrupt-upload sha mismatch (transient —
-//     the body re-reads fine next time), so 409 gets MAX_409_ATTEMPTS
-//     retries before it's treated as permanent (divergent content).
-//   * 404 on a segment whose capture is in the LEDGER means the server
-//     has not met this capture yet (offline start, or the create ack was
-//     lost) — the segment is kept and the capture re-registered. Only a
-//     capture with no ledger row (pre-ledger client) treats 404 as gone.
-//
-// Registration gate: before the first segment of a ledgered capture is
-// sent, the uploader PUTs the capture upstream — `POST /captures` with
-// the client-minted id (idempotent server-side) and a best-effort
-// `/activate`. A one-active-rule 409 at create is transient (another
-// device is mid-meeting; this one syncs after). Other 4xx are permanent:
-// the ledger row records the refusal, its segments are parked (durable
-// copy kept) and the UI is told.
+//   * Quarantine refused segments locally. Only a coded checksum
+//     failure warrants bounded retries. A ledgered 404 re-registers.
 //
 // Deferred stop: once a ledgered capture has `stopRequested` and no
 // segment of it is left in the buffer, `POST /stop` is sent and the row
@@ -51,7 +36,8 @@ export interface UploaderOpts {
   maxDelayMs?: number;
   /** Called when the queue fully drains (pill "all uploaded" state). */
   onDrained?: () => void;
-  /** Called when a segment is dropped as permanent-failure. */
+  onBlocked?: (id: string, reason: string) => void;
+  /** Called when a segment is parked locally. */
   onDropped?: (seg: PendingSegment, reason: string) => void;
   /** The server now knows this capture (create acked). `capture` is the
    *  server's manifest — the recorder reads the linked chat / title the
@@ -79,7 +65,16 @@ export interface UploaderOpts {
   externalPending?: (captureId: string) => number;
 }
 
-const MAX_409_ATTEMPTS = 3;
+const MAX_SHA_ATTEMPTS = 3;
+
+type Outcome = { kind: 'ok' | 'retry' } | { kind: 'terminal'; reason: string };
+
+function classify(status: number, create = false): Outcome {
+  if (status >= 200 && status < 300) return { kind: 'ok' };
+  if (!status || status >= 500 || [401, 403, 408, 425, 429].includes(status)
+      || (create && status === 409)) return { kind: 'retry' };
+  return { kind: 'terminal', reason: `HTTP ${status}` };
+}
 
 export interface Uploader {
   /** Nudge the drain loop (call after every segmentStore.put, ledger
@@ -88,8 +83,7 @@ export interface Uploader {
   kick(): void;
   /** Un-acked segments at last check (UI hint, not authoritative). */
   pendingCount(): number;
-  /** Resolve when the current queue is empty (stop-flow waits on this
-   *  before showing "uploaded"). */
+  /** Resolve when no runnable work remains. Parked audio still counts as pending. */
   drained(): Promise<void>;
 }
 
@@ -114,13 +108,12 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
   let failures = 0;
   let pending = 0;
   let drainedResolvers: (() => void)[] = [];
-  const attempts409 = new Map<string, number>();
-  // Frozen-capture segments: durable copy KEPT in IDB, skipped for the
+  const shaAttempts = new Map<string, number>();
+  // Quarantined segments: durable copy KEPT in IDB, skipped for the
   // rest of this session so they can't dam the queue. Recoverable
   // later (retro re-upload tooling / manual).
   const parked = new Set<string>();
-  // Captures whose registration the server refused for good — their
-  // segments are parked wholesale (see ensureRegistered).
+  // Refused lifecycle commands stay on disk for recovery after reload.
   const parkedCaptures = new Set<string>();
   let lastOnline: boolean | null = null;
 
@@ -128,7 +121,7 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
     const rs = drainedResolvers;
     drainedResolvers = [];
     for (const r of rs) r();
-    opts.onDrained?.();
+    if (!pending && !parkedCaptures.size) opts.onDrained?.();
   }
 
   function network(online: boolean): void {
@@ -152,10 +145,20 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
 
   // ── registration (offline-started captures) ──────────────────────
 
+  function commandResult(res: Response, id: string, command: string) {
+    const outcome = classify(res.status);
+    if (outcome.kind === 'terminal') {
+      log(`[capture-upload] ${id} ${command} refused: ${outcome.reason}; intent kept`);
+      opts.onBlocked?.(id, `${command}: ${outcome.reason}`);
+      return 'parked';
+    }
+    return outcome.kind;
+  }
+
   async function ensureRegistered(captureId: string): Promise<'ready' | 'retry' | 'parked'> {
     const entry = await getLedger(captureId);
     if (!entry) return 'ready';                        // pre-ledger capture: server created it
-    if (entry.registerFailed) return 'parked';
+    if (entry.registerFailed || entry.discardedAt) return 'parked';
     if (!entry.registered) {
       let res: Response;
       try {
@@ -173,15 +176,12 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
       } catch {
         return 'retry';
       }
-      if (res.status === 409 || res.status === 429 || res.status >= 500) {
-        // 409 here is the one-active rule: another device is recording
-        // right now. This capture syncs when that one stops.
-        return 'retry';
-      }
-      if (!res.ok) {
+      const outcome = classify(res.status, true);
+      if (outcome.kind === 'retry') return 'retry';
+      if (outcome.kind === 'terminal') {
         const err = await res.json().catch(() => ({} as any));
         const reason = String(err?.error || `create refused (${res.status})`);
-        await updateLedger(captureId, { registerFailed: reason });
+        await updateLedger(captureId, { registerFailed: reason, registrationStatus: res.status });
         log(`[capture-upload] ${captureId}: registration refused — ${reason}; audio kept, segments parked`);
         opts.onRegisterFailed?.(entry, reason);
         return 'parked';
@@ -192,52 +192,43 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
     }
     const fresh = (await getLedger(captureId)) ?? entry;
     if (!fresh.activated) {
-      // Best effort: a first segment implies activation server-side, and
-      // a capture the server already moved on (reopened after a stale
-      // heal) answers 409 here — neither is a reason to hold the audio.
       try {
         const res = await call(apiUrl(`/api/parley/captures/${encodeURIComponent(captureId)}/activate`), {
           method: 'POST', headers: JSON_HEADERS,
         });
-        if (res.ok || (res.status >= 400 && res.status < 500)) {
-          await updateLedger(captureId, { activated: true });
-        } else {
-          return 'retry';
-        }
+        const result = commandResult(res, captureId, 'activate');
+        if (result !== 'ok') return result;
+        await updateLedger(captureId, { activated: true });
       } catch {
         return 'retry';
-      }
-    }
-    if (fresh.titleDirty) {
-      try {
-        const res = await call(apiUrl(`/api/parley/captures/${encodeURIComponent(captureId)}`), {
-          method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ title: fresh.title }),
-        });
-        if (res.ok || (res.status >= 400 && res.status < 500)) await updateLedger(captureId, { titleDirty: false });
-      } catch { /* retried with the next kick */ }
-    }
-    if (fresh.marks.length) {
-      // Marks are decorative; deliver what we can, keep the rest.
-      const delivered: number[] = [];
-      for (const tMs of fresh.marks) {
-        try {
-          const res = await call(apiUrl(`/api/parley/captures/${encodeURIComponent(captureId)}/marks`), {
-            method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ t_ms: tMs }),
-          });
-          if (res.ok || (res.status >= 400 && res.status < 500)) delivered.push(tMs);
-          else break;
-        } catch { break; }
-      }
-      if (delivered.length) {
-        await updateLedger(captureId, (e) => { e.marks = e.marks.filter((t) => !delivered.includes(t)); });
       }
     }
     return 'ready';
   }
 
+  // Run metadata after audio so a rejected edit cannot block recording.
+  async function sendEdits(entry: CaptureLedgerEntry) {
+    const url = apiUrl(`/api/parley/captures/${encodeURIComponent(entry.id)}`);
+    const title = entry.titleDirty;
+    const time = entry.marks[0];
+    try {
+      const res = await call(title ? url : url + '/marks', {
+        method: title ? 'PATCH' : 'POST', headers: JSON_HEADERS,
+        body: JSON.stringify(title ? { title: entry.title } : { t_ms: time }),
+      });
+      const result = commandResult(res, entry.id, title ? 'title' : 'mark');
+      if (result !== 'ok') return result;
+      await updateLedger(entry.id, e => {
+        if (!title) e.marks = e.marks.filter(t => t !== time);
+        else if (e.title === entry.title) e.titleDirty = false;
+      });
+    } catch { return 'retry' as const; }
+    return 'ready';
+  }
+
   // ── segments ────────────────────────────────────────────────────
 
-  async function uploadOne(seg: PendingSegment): Promise<'acked' | 'retry' | 'dropped' | 'parked' | 'unregistered'> {
+  async function uploadOne(seg: PendingSegment): Promise<'acked' | 'retry' | { parked: string } | 'unregistered'> {
     const sha = await sha256Hex(seg.blob);
     const headers: Record<string, string> = {
       'content-type': seg.mime || 'application/octet-stream',
@@ -260,35 +251,31 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
       // create has not landed, or a lost create ack. Re-register and
       // come back; a capture with no ledger row really is gone.
       const entry = await getLedger(seg.captureId);
-      if (!entry) return 'dropped';
+      if (!entry) return { parked: 'permanent' };
       await updateLedger(seg.captureId, { registered: false, activated: false });
       return 'unregistered';
     }
     if (res.status === 409) {
-      // Two very different 409s (audit 2026-07-09 P0#1): a FROZEN
-      // capture (finalized before this segment landed — outage at
-      // stop, stale-heal, another device) must NOT delete the durable
-      // copy; the audio exists and is recoverable. Park it instead.
-      // Corrupt-upload/divergent 409s keep the bounded-retry-then-drop
-      // policy.
-      const err = await res.json().catch(() => ({} as any));
-      if (/frozen/i.test(String(err?.error ?? ''))) return 'parked';
-      const n = (attempts409.get(seg.key) ?? 0) + 1;
-      attempts409.set(seg.key, n);
-      return n < MAX_409_ATTEMPTS ? 'retry' : 'dropped';
+      const { code } = await res.json().catch(() => null) ?? {};
+      if (code === 'sha_mismatch') {
+        const n = (shaAttempts.get(seg.key) ?? 0) + 1;
+        shaAttempts.set(seg.key, n);
+        if (n < MAX_SHA_ATTEMPTS) return 'retry';
+      }
+      return { parked: typeof code === 'string' ? code : 'unknown_conflict' };
     }
-    if (res.status === 429 || res.status >= 500) return 'retry';
-    return 'dropped';                    // other 4xx — permanent
+    const outcome = classify(res.status);
+    return outcome.kind === 'terminal' ? { parked: outcome.reason } : 'retry';
   }
 
-  // ── owed registrations ──────────────────────────────────────────
+  function runnable(entry: CaptureLedgerEntry): boolean {
+    return !entry.discardedAt && !entry.registerFailed && !parkedCaptures.has(entry.id);
+  }
 
-  /** Ledger rows the server has not met yet. Registering does not wait
-   *  for the first segment: online, "Recording started" should land in
-   *  the chat the moment the mic is live (as it did when create came
-   *  first); offline, this is the loop that keeps trying. */
-  async function registrationsOwed(): Promise<CaptureLedgerEntry[]> {
-    return (await listLedger()).filter((e) => !e.registered && !e.registerFailed && !parkedCaptures.has(e.id));
+  // Also retry commands when there are no segments to trigger a drain.
+  async function commandsOwed(): Promise<CaptureLedgerEntry[]> {
+    return (await listLedger()).filter(e =>
+      runnable(e) && (!e.registered || !e.activated || e.titleDirty || e.marks.length));
   }
 
   // ── deferred stops ──────────────────────────────────────────────
@@ -297,21 +284,21 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
   async function stopsOwed(queue: PendingSegment[]): Promise<CaptureLedgerEntry[]> {
     const withAudio = new Set(queue.map((s) => s.captureId));
     return (await listLedger()).filter((e) =>
-      e.stopRequested && !e.registerFailed && !withAudio.has(e.id) && !parkedCaptures.has(e.id)
-      && (opts.externalPending?.(e.id) ?? 0) === 0);
+      runnable(e) && e.stopRequested && e.registered && e.activated && !e.titleDirty && !e.marks.length
+      && !withAudio.has(e.id) && (opts.externalPending?.(e.id) ?? 0) === 0);
   }
 
-  async function postStop(entry: CaptureLedgerEntry): Promise<'done' | 'retry'> {
-    const reg = await ensureRegistered(entry.id);
-    if (reg === 'retry') return 'retry';
-    if (reg === 'parked') { parkedCaptures.add(entry.id); return 'done'; }
+  async function postStop(entry: CaptureLedgerEntry): Promise<'done' | 'retry' | 'parked'> {
+    // The final seal may have landed between the queue snapshot and the
+    // ledger read. stopRequested is written only after the engine seals.
+    if ((await listPending()).some(s => s.captureId === entry.id)) return 'retry';
     try {
       const res = await call(apiUrl(`/api/parley/captures/${encodeURIComponent(entry.id)}/stop`), {
         method: 'POST', headers: JSON_HEADERS,
       });
-      if (res.ok || (res.status >= 400 && res.status < 500)) {
-        // 4xx = the server already moved this capture on (healed,
-        // discarded elsewhere): nothing more we can say about it.
+      const result = commandResult(res, entry.id, 'stop');
+      if (result === 'parked') { parkedCaptures.add(entry.id); return 'parked'; }
+      if (result === 'ok') {
         await removeLedger(entry.id);
         opts.onStopped?.(entry.id, entry.title);
         return 'done';
@@ -338,22 +325,26 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
         // Partial rows are segments still being recorded — the seal
         // replaces them; uploading one would hand the server a prefix
         // it later refuses to overwrite (same seq, different sha → 409).
-        const queue = (await listPending({ includePartial: false }))
-          .filter((s) => !parked.has(s.key) && !parkedCaptures.has(s.captureId));
-        pending = queue.length;
-        opts.onProgress?.({ pending, captureIds: Array.from(new Set(queue.map((s) => s.captureId))) });
+        const all = await listPending();
+        const discarded = new Set((await listLedger()).filter(e => e.discardedAt).map(e => e.id));
+        const sealed = all.filter(s => !s.partial && !discarded.has(s.captureId));
+        const queue = sealed.filter(s => !parked.has(s.key) && !parkedCaptures.has(s.captureId));
+        pending = sealed.length;
+        opts.onProgress?.({ pending, captureIds: Array.from(new Set(sealed.map(s => s.captureId))) });
         if (!queue.length) {
           // Nothing to upload: register captures the server hasn't met…
-          const unregistered = await registrationsOwed();
-          if (unregistered.length) {
-            const reg = await ensureRegistered(unregistered[0].id);
+          const commands = await commandsOwed();
+          if (commands.length) {
+            const entry = commands[0];
+            const reg = entry.registered && entry.activated
+              ? await sendEdits(entry) : await ensureRegistered(entry.id);
             if (reg === 'retry') { await backoff(); continue; }
-            if (reg === 'parked') parkedCaptures.add(unregistered[0].id);
+            if (reg === 'parked') parkedCaptures.add(entry.id);
             failures = 0;
             continue;
           }
           // …then settle any stops that were waiting on the audio.
-          const owed = await stopsOwed(queue);
+          const owed = await stopsOwed(all);
           if (owed.length) {
             const outcome = await postStop(owed[0]);
             if (outcome === 'retry') { await backoff(); continue; }
@@ -376,25 +367,17 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
         const outcome = await uploadOne(seg);
         if (outcome === 'acked') {
           failures = 0;
-          attempts409.delete(seg.key);
+          shaAttempts.delete(seg.key);
           await removeSegment(seg.key);
           pending -= 1;
           opts.onAcked?.(seg);
-          opts.onProgress?.({ pending, captureIds: Array.from(new Set(queue.slice(1).map((s) => s.captureId))) });
           continue;
         }
-        if (outcome === 'unregistered') { continue; }   // re-registers on the next pass
-        if (outcome === 'dropped') {
-          log(`[capture-upload] dropping segment ${seg.key} (permanent failure)`);
-          attempts409.delete(seg.key);
-          await removeSegment(seg.key);
-          opts.onDropped?.(seg, 'permanent');
-          continue;
-        }
-        if (outcome === 'parked') {
-          log(`[capture-upload] parking segment ${seg.key} (capture frozen — durable copy kept)`);
+        if (outcome === 'unregistered') { await backoff(); continue; }   // re-registers on the next pass
+        if (typeof outcome === 'object') {
+          log(`[capture-upload] parking segment ${seg.key} (${outcome.parked}; durable copy kept)`);
           parked.add(seg.key);
-          opts.onDropped?.(seg, 'frozen');
+          opts.onDropped?.(seg, outcome.parked);
           continue;
         }
         // retry: back off, then loop re-lists (picks up new segments too)

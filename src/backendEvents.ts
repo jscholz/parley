@@ -33,7 +33,7 @@ import * as chat from './chat.ts';
  *  notification row matching the persisted transcript shape (so
  *  reload finds the same data-message-id and dedups). For off-screen
  *  chats: bump the badge counter. */
-export function handleNotification({ chatId, kind, content, parleyId, isReplay }: any): void {
+export function handleNotification({ chatId, kind, job, content, parleyId, isReplay }: any): void {
   const replay = isReplay === true;
   // Normalize the incoming chat_id shape. Post-v0.383 chat_ids are
   // `parley:<uuid>`, but a producer can emit the bare uuid and the
@@ -67,7 +67,7 @@ export function handleNotification({ chatId, kind, content, parleyId, isReplay }
   activityStore.upsertNotification({
     chatId: chatId || null,
     kind: kind || '',
-    content: content || '',
+    job, content: content || '',
     parleyId: typeof parleyId === 'string' ? parleyId : null,
     urgent: kind === 'approval',
     chatLabel: sessionDrawer.getTitleForChat?.(chatId) || null,
@@ -91,7 +91,7 @@ export function handleNotification({ chatId, kind, content, parleyId, isReplay }
     inAppBanner.show({
       chatId,
       kind: kind || '',
-      content: content || '',
+      job, content: content || '',
       parleyId: typeof parleyId === 'string' ? parleyId : null,
       chatLabel: sessionDrawer.getTitleForChat?.(chatId) || undefined,
     });
@@ -108,7 +108,7 @@ export function handleNotification({ chatId, kind, content, parleyId, isReplay }
     inAppBanner.show({
       chatId,
       kind: kind || '',
-      content: content || '',
+      job, content: content || '',
       parleyId: typeof parleyId === 'string' ? parleyId : null,
       chatLabel: sessionDrawer.getTitleForChat?.(chatId) || undefined,
     });
@@ -116,23 +116,12 @@ export function handleNotification({ chatId, kind, content, parleyId, isReplay }
   // On-screen notification — push into the store. Projection renders
   // it via the reconciler's notification path; same shape as durable
   // rows that come back through /messages later (deduped via parley_id).
-  let displayText = content || '';
-  if (kind === 'cron') {
-    // Strip the scheduler boilerplate so the in-chat row reads cleanly.
-    const headerRe = /^Cronjob Response:\s*(.+?)\s*\n\(job_id:\s*([^)]+)\)\s*\n-+\s*\n+([\s\S]*?)(?:\n+To stop or manage this job[^\n]*\.?\s*)?$/;
-    const match = headerRe.exec(displayText);
-    if (match) {
-      const taskName = match[1].trim();
-      const agentBody = match[3].trim();
-      displayText = `**${taskName}**\n\n${agentBody}`;
-    }
-  }
   if (chatId) {
     transcriptStore.appendInflight(chatId, {
       type: 'notification',
       chat_id: chatId,
       kind: kind || 'notification',
-      content: displayText,
+      job, content: content || '',
       parley_id: typeof parleyId === 'string' ? parleyId : undefined,
     });
     // Live notification landing in a scrolled-up viewport = one unread.

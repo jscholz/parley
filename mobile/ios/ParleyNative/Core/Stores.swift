@@ -483,7 +483,7 @@ final class TranscriptStore {
                 rebuild()
             }
             return
-        case "user_message":
+        case "user_message", "notification":
             Task { await refresh(api: api) }
             return
         case "pins_changed":

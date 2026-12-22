@@ -1,4 +1,5 @@
 // One voice peer per invitation, independent of the call bar and composer.
+import { watchPlayback } from './playback.ts';
 import { levelProbe } from './liveVoice.ts';
 import { endSpeech, receiveSpeech, tickSpeech } from '../../transcript/store.ts';
 import { apiUrl } from '../../apiBase.ts';
@@ -13,29 +14,6 @@ export interface MeetingAgent {
   refresh: () => void;
   status: (text: string) => void;
   unavailable: (reason: string) => void;
-}
-
-// Chromium can share a processed source with the recorder even when
-// requested settings differ. Require AEC, verify it, and only try aliases
-// the browser identifies as belonging to this same physical device.
-async function agentInput(raw: MediaStreamTrack, signal: AbortSignal) {
-  const { deviceId, groupId } = raw.getSettings();
-  const devices = groupId ? await navigator.mediaDevices.enumerateDevices().catch(() => []) : [];
-  const ids = new Set([deviceId, ...devices.filter(d => d.kind === 'audioinput'
-    && d.groupId === groupId).map(d => d.deviceId)]);
-  for (const id of ids) {
-    if (!id || signal.aborted) continue;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: {
-        deviceId: { exact: id }, echoCancellation: { exact: true }, noiseSuppression: true,
-      } });
-      const track = stream.getAudioTracks()[0];
-      if (track === raw) break;
-      if (track?.getSettings().echoCancellation === true) return { track, gate: false };
-      track?.stop();
-    } catch { /* conflicting capture constraints or device busy */ }
-  }
-  return { track: raw.clone(), gate: true };
 }
 
 export function joinMeeting(
@@ -88,12 +66,14 @@ export function joinMeeting(
     if (mic.currentOwner() !== 'meeting') return fail();
     const raw = mic.getActiveStream()?.getAudioTracks()[0];
     if (!raw) return fail();
-    const { track, gate } = await agentInput(raw, lifetime);
-    input = track;
-    if (closed) return track.stop();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+      echoCancellation: true, noiseSuppression: false, autoGainControl: false,
+    } });
+    input = stream.getAudioTracks()[0];
+    if (closed) return input.stop();
     if (mic.currentOwner() !== 'meeting' || raw.readyState !== 'live') return fail();
-    let silentUntil = 0;
-    let lastTranscript = 0;
+    const echoCancelled = input.getSettings().echoCancellation === true;
+    if (!echoCancelled) console.info('[meeting] microphone is raw');
     input.onended = () => fail('microphone disconnected');
     pc = new RTCPeerConnection({ iceServers: [] });
     pc.addTransceiver(input, { direction: 'sendrecv' });
@@ -101,6 +81,7 @@ export function joinMeeting(
     watchProfile(channel);
     const { chat, button } = agent;
     audio = new Audio();
+    watchPlayback(pc, channel, () => audio);
     audio.muted = button.getAttribute('aria-pressed') === 'true';
     pc.ontrack = ({ track }) => {
       if (closed || !audio) return;
@@ -119,12 +100,6 @@ export function joinMeeting(
       if (!audio) return;
       audible = !audio.muted && probe(audio.srcObject as MediaStream | null) > 0.006;
       const speaking = tickSpeech(chat, Date.now(), audible);
-      if (gate) {
-        // Half duplex only on devices that cannot supply independent AEC.
-        // Allow for room reflections and short pauses between words.
-        if (audible || (speaking && Date.now() - lastTranscript < 10000)) silentUntil = Date.now() + 320;
-        track.enabled = audio.muted || Date.now() >= silentUntil;
-      }
       button.classList.toggle('speaking', !audio.muted && (audible || speaking));
     }, 80);
     channel.onopen = () => {
@@ -152,11 +127,6 @@ export function joinMeeting(
       }
       if (ev?.type !== 'live-transcript' || typeof ev.text !== 'string') return;
       if (ev.role === 'assistant' && ev.item_id && peerId) {
-        if (gate && !audio?.muted && ev.text.trim()) {
-          lastTranscript = Date.now();
-          silentUntil = lastTranscript + 950;
-          track.enabled = false;
-        }
         const item = peerId + ':' + ev.item_id;
         receiveSpeech(agent.chat, 'live_dc_' + item, item, ev, Date.now(), audible);
       }
@@ -179,7 +149,7 @@ export function joinMeeting(
     const res = await fetch(apiUrl('/api/rtc/offer'), {
       method: 'POST', headers, signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({ type: 'offer', capture_id: captureId,
-        sdp: pc.localDescription?.sdp, mode: 'live', meeting: profile.agentLabel, ...profile,
+        sdp: pc.localDescription?.sdp, mode: 'live', meeting: profile.agentLabel || 'Agent', echoCancelled, ...profile,
         chat_id: agent.chat, liveCallSave: 'off' }),
     });
     if (!res.ok) return fail(`voice server ${res.status}`);

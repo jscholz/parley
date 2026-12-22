@@ -1,3 +1,4 @@
+import { jobPreview } from '../../notifications/job.ts';
 import type { RightDrawerModule, RightDrawerModuleContext } from '../host.ts';
 import { miniMarkdown } from '../../util/markdown.ts';
 import { approvalPreview } from '../../notifications/approvalText.ts';
@@ -172,9 +173,7 @@ function activityPreview(item: ActivityItem): string {
   let body = item.body || '';
   if (item.kind === 'approval') body = approvalPreview(body);
   else if (item.kind === 'cron') {
-    const headerRe = /^Cronjob Response:\s*(.+?)\s*\n\(job_id:\s*([^)]+)\)\s*\n-+\s*\n+([\s\S]*?)(?:\n+To stop or manage this job[^\n]*\.?\s*)?$/;
-    const m = headerRe.exec(body);
-    if (m) body = m[1].trim() + ': ' + m[3].trim();
+    body = jobPreview(body, item.job);
   }
   return body.length > 500 ? body.slice(0, 497) + '...' : body;
 }

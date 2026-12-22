@@ -1,4 +1,5 @@
 // Observe the recorder. Nothing in the recording path awaits these extras.
+import * as settings from '../settings.ts';
 import { frameBuffer } from './frameBuffer.ts';
 import { getCaptureState, type CaptureUiState } from './recorder.ts';
 import { routeMeetingReconnect } from '../status.ts';
@@ -74,6 +75,8 @@ export function initMeetingLive(start: () => void): void {
   const join = document.querySelector<HTMLElement>('#meeting-join')!;
   let inviteAgent = false;
   const invite = document.querySelector<HTMLButtonElement>('#meeting-invite')!;
+  const speak = document.querySelector<HTMLSelectElement>('#meeting-speak')!;
+  speak.onchange = () => settings.set('meetingAgentSpeak', speak.value);
   const voice = document.querySelector<HTMLButtonElement>('#meeting-voice')!;
   const available = () => availableStyles(caps.get()).includes('realtime');
   let joined = false;
@@ -83,11 +86,12 @@ export function initMeetingLive(start: () => void): void {
   let peer: AbortController | undefined;
   const refresh = () => {
     join.hidden = !available();
-    join.querySelector('span')!.textContent = agentRoleLabel() + ' joins';
     invite.hidden = !chat || (!joined && !available());
     invite.setAttribute('aria-pressed', String(joined));
-    invite.title = (joined ? 'Remove ' : 'Invite ') + agentRoleLabel().toLowerCase();
+    invite.title = (joined ? 'Remove ' : 'Include ') + agentRoleLabel().toLowerCase();
     voice.hidden = !joined || !session || !chat;
+    speak.hidden = voice.hidden;
+    speak.value = settings.get().meetingAgentSpeak;
     voice.title = (voice.getAttribute('aria-pressed') === 'true' ? 'Unmute ' : 'Mute ') + agentRoleLabel().toLowerCase();
     cameraButton.title = useCamera ? 'Turn camera off' : 'Turn camera on';
     if (cameraButton.getAttribute('aria-pressed') !== String(useCamera)) {
@@ -131,6 +135,8 @@ export function initMeetingLive(start: () => void): void {
   }
   invite.onclick = () => switchPeer(!joined);
   window.addEventListener(caps.CHANGED_EVENT, refresh);
+  window.addEventListener('parley:settings-changed', refresh);
+  window.addEventListener('parley:agent-profile', refresh);
   function setCamera(on: boolean): void {
     if (!session) return;
     videoSession?.abort();

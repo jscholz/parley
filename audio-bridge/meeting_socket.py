@@ -25,6 +25,7 @@ class MeetingSocket:
         self.controls = asyncio.Queue(64)
         self.item = None
         self.reply = 0
+        self.playing_reply = 0
         self.ready = asyncio.Event()
         self.last_image = 0
         self.mic = asyncio.Queue(25)
@@ -42,12 +43,12 @@ class MeetingSocket:
             self.controls.put_nowait({"type": "live-interrupted"})
             self.item = None
 
-    def feed(self, pcm):
-        if self.session._audio_item != self.item:
-            self.item = self.session._audio_item
+    def feed(self, pcm, *, item):
+        if item != self.item:
+            self.item = item
             self.reply += 1
         if not self.frames.full():
-            self.frames.put_nowait((self.reply, pcm.ljust(FRAME_BYTES, b"\0")))
+            self.frames.put_nowait((self.reply, self.item, pcm.ljust(FRAME_BYTES, b"\0")))
 
     def control(self, peer, msg):
         if msg["type"] == "live-state" and msg["state"] in ("ready", "reconnecting", "failed", "ended"):
@@ -74,13 +75,18 @@ class MeetingSocket:
         previous = 0
         deadline = time.monotonic()
         while True:
-            reply, pcm = await self.frames.get()
+            reply, item, pcm = await self.frames.get()
             deadline = max(deadline, time.monotonic() - .001) + .02
             if reply != previous:
-                await self.ws.send_json(dict(type="live-reply", reply_id=reply))
+                marker = dict(type="live-reply", reply_id=reply)
+                if self.session.wants_playback:
+                    marker["playback_ack"] = True
+                await self.ws.send_json(marker)
                 previous = reply
+                self.playing_reply = reply
             if self.item is not None and not self.session.meeting_muted:
                 await self.ws.send_bytes(reply.to_bytes(4, "big") + pcm)
+                self.session.sent_frame(item, pcm, socket=True)
             await asyncio.sleep(deadline - time.monotonic())
 
     async def microphone(self):
@@ -103,8 +109,11 @@ class MeetingSocket:
             kind = event.get("type") if isinstance(event, dict) else None
             if kind == "meeting-mute" and isinstance(event.get("muted"), bool):
                 await self.session.set_meeting_mute(event["muted"])
+            elif kind == "live-playback":
+                if event.get("reply_id") == self.playing_reply:
+                    await self.session.playback(event, socket_reply=True)
             elif kind == "agent-profile":
-                await update_profile(self.session, {key: event.get(key) for key in ("agentAliases", "agentAbout")})
+                await update_profile(self.session, event)
             elif kind == "camera-off":
                 self.session.on_camera_off()
             elif kind == "camera-frame" and isinstance(event.get("jpeg"), str):
@@ -123,7 +132,7 @@ class MeetingSocket:
         cfg = LiveConfig.from_env(meeting=start["meeting"], save="off")
         if not cfg.configured or not proxy:
             raise ConnectionError()
-        self.extra.update(chat_id=chat, meeting_url=f"{proxy.rstrip('/')}/api/parley/captures/{capture}/transcript")
+        self.extra.update(echo_cancelled=False, chat_id=chat, meeting_url=f"{proxy.rstrip('/')}/api/parley/captures/{capture}/transcript")
         configure_profile(self, start)
         agent = AgentTurns(proxy, chat)
         self.session = LiveSession(self, cfg, self, agent, self.control)

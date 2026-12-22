@@ -429,7 +429,9 @@ enum LiveAgentProfile {
     static let changed = Notification.Name("parley.agentProfile")
 
     static func fields(_ prefs: [String: Any]) -> [String: Any] {
-        ["agentAliases": prefs["agentAliases"] as? [String] ?? [],
+        ["agentLabel": prefs["agentName"] as? String ?? "",
+         "meetingAgentSpeak": prefs["meetingAgentSpeak"] as? String ?? "addressed",
+         "agentAliases": prefs["agentAliases"] as? [String] ?? [],
          "agentAbout": prefs["agentAbout"] as? String ?? ""]
     }
 

@@ -141,3 +141,8 @@ test('speech: without a Deepgram key the route says read-aloud is unavailable (5
   assert.match(body.message, /needs a Deepgram key for now/);
   assert.deepEqual(calls, []);
 });
+
+test('speech uses structured job output and preserves user quotations', () => {
+  assert.equal(cleanForSpeech('different wrapper', { task_name: 'Daily', job_id: 'j', body: 'Hello' }), 'Hello');
+  assert.match(cleanForSpeech('Cronjob Response: Daily\n(job_id: j)\n-----\n\nHello', undefined, 'user'), /Cronjob Response/);
+});

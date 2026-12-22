@@ -25,23 +25,28 @@ import { upsertActivityItem } from './activity-storage.js';
 // sitting in the active chat intermittently receives redundant pushes.
 const ENGAGEMENT_WINDOW_MS = 12_000;
 
-/** Tracks the last "visible" heartbeat per chat_id from the PWA via
- *  POST /v1/push/visibility. If the heartbeat is within ENGAGEMENT_
- *  WINDOW_MS we treat the user as engaged and SKIP push (they'd see
- *  the message in the live UI anyway). */
+/** A viewer can watch one chat. Any fresh viewer suppresses push for that chat. */
 export class EngagementState {
   constructor() {
-    this.lastSeenAt = new Map();   // chat_id → ms
+    this.leases = new Map();
   }
-  markVisible(chatId) {
-    this.lastSeenAt.set(normalizeChatId(chatId), Date.now());
+  expire(now) {
+    for (const [viewer, lease] of this.leases) {
+      if (now - lease.ts >= ENGAGEMENT_WINDOW_MS) this.leases.delete(viewer);
+    }
   }
-  markHidden(chatId) {
-    this.lastSeenAt.delete(normalizeChatId(chatId));
+  markVisible(chatId, viewer = '') {
+    const ts = Date.now();
+    this.expire(ts);
+    this.leases.set(viewer, { chat: normalizeChatId(chatId), ts });
+  }
+  markHidden(chatId, viewer = '') {
+    this.leases.delete(viewer);
   }
   isEngaged(chatId, now = Date.now()) {
-    const t = this.lastSeenAt.get(normalizeChatId(chatId));
-    return t != null && now - t < ENGAGEMENT_WINDOW_MS;
+    this.expire(now);
+    const chat = normalizeChatId(chatId);
+    return [...this.leases.values()].some(lease => lease.chat === chat);
   }
 }
 

@@ -8,7 +8,6 @@
  * @property {string} gwToken
  * @property {string} [mapsEmbedKey]
  * @property {string} [appName]
- * @property {string} [agentLabel] - Prefix the agent uses (e.g. "redacted").
  * @property {string} [backend] - Which BackendAdapter to load ('openclaw', 'openai-compat', ...).
  * @property {string} [openaiCompatModel] - Model string for the openai-compat backend.
  */
@@ -118,11 +117,16 @@ export function gwWsUrl() {
   return `wss://${apiHost()}:18789/ws`;
 }
 
+// Settings imports UI modules that already depend on config. Bind the
+// live settings object once without introducing a module initialization cycle.
+let profile: { agentName: string } | undefined;
+export function bindAgentProfile(settings: { agentName: string }) { profile = settings; }
+
 /** Agent's display name (shown in bubble speaker, MediaSession metadata,
  *  and used to strip the matching [bracket] prefix the agent emits). Falls
  *  back to a generic label when config isn't loaded yet. */
 export function getAgentLabel() {
-  return cfg?.agentLabel?.trim() || agentRoleLabel();
+  return profile?.agentName?.trim() || agentRoleLabel();
 }
 
 /** Fixed role for call controls and system messages, independent of chat identity. */
@@ -145,6 +149,11 @@ export function getThemePrimary() {
   return cfg?.themePrimary || '';
 }
 
+export function applyAgentLabel() {
+  const replies = document.querySelector('label[for="set-push-kind-agent_reply"]');
+  if (replies) replies.textContent = getAgentLabel() + ' replies';
+}
+
 /** Apply skinning config to the DOM — brand text, document title, info
  *  panel heading, and the --primary CSS variable. Called once on boot
  *  after loadConfig() resolves. Everything user-visible that embeds the
@@ -155,8 +164,7 @@ export function applySkinning() {
   const subtitle = getAppSubtitle();
 
   document.title = name;
-  const replies = document.querySelector('label[for="set-push-kind-agent_reply"]');
-  if (replies) replies.textContent = getAgentLabel() + ' replies';
+  applyAgentLabel();
 
   // Wordmark: mark-as-icon + full name, for every branding. The old
   // glyph-as-first-letter split ("[S]idekick" → "[P]arley") died with

@@ -61,9 +61,12 @@ export interface CaptureLedgerEntry {
   marks: number[];
   /** Title changed locally after registration; PATCH owed. */
   titleDirty?: boolean;
-  /** Registration was refused for good (4xx other than one-active 409).
+  /** Registration was refused for good.
    *  Audio stays buffered; the uploader parks the capture's segments. */
   registerFailed?: string;
+  /** Distinguishes a server refusal from legacy offline cancellations. */
+  registrationStatus?: number;
+  discardedAt?: number;
 }
 
 export interface SegmentBackend {
@@ -279,25 +282,22 @@ export async function clearCapture(captureId: string): Promise<void> {
   }
 }
 
-/** Retention janitor: drop buffered segments older than maxAgeMs.
- *  Mirrors the server's Recently-Deleted window — parked segments from
- *  discarded/finalized captures stay recoverable exactly that long,
- *  then stop eating the phone's storage. Returns the number removed.
- *  Ledger rows age out on the same clock: a capture whose create never
- *  landed in a week is not going to. */
+// A week offline is not an acknowledgement. Only an explicit discard
+// starts the local retention clock, including for quarantined audio.
 export async function clearExpired(maxAgeMs: number): Promise<number> {
   const backend = resolveBackend();
   const cutoff = Date.now() - maxAgeMs;
+  const expired = (await backend.getCaptures()).filter(e => e.discardedAt != null && e.discardedAt < cutoff);
+  if (!expired.length) return 0;
+  const ids = new Set(expired.map(e => e.id));
   let removed = 0;
   for (const seg of await backend.getAll()) {
-    if (seg.createdAt < cutoff) {
+    if (ids.has(seg.captureId)) {
       await backend.remove(seg.key);
       removed += 1;
     }
   }
-  for (const entry of await backend.getCaptures()) {
-    if (entry.createdAt < cutoff) await backend.removeCapture(entry.id);
-  }
+  for (const id of ids) await backend.removeCapture(id);
   return removed;
 }
 
@@ -318,15 +318,23 @@ export async function listLedger(): Promise<CaptureLedgerEntry[]> {
   return all;
 }
 
+// Serialize recorder and uploader mutations so a late ack cannot erase
+// a concurrently queued mark, title or stop.
+let ledgerWrites = Promise.resolve();
+
 /** Read-modify-write helper; no-op (returns null) for an unknown id. */
 export async function updateLedger(
   id: string, patch: Partial<CaptureLedgerEntry> | ((e: CaptureLedgerEntry) => void),
 ): Promise<CaptureLedgerEntry | null> {
-  const entry = await getLedger(id);
-  if (!entry) return null;
-  if (typeof patch === 'function') patch(entry); else Object.assign(entry, patch);
-  await resolveBackend().putCapture(entry);
-  return entry;
+  const write = ledgerWrites.then(async () => {
+    const entry = await getLedger(id);
+    if (!entry) return null;
+    if (typeof patch === 'function') patch(entry); else Object.assign(entry, patch);
+    await resolveBackend().putCapture(entry);
+    return entry;
+  });
+  ledgerWrites = write.then(() => {}, () => {});
+  return write;
 }
 
 /** Everything the server needed to hear has been said. */

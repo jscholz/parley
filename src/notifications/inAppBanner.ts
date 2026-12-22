@@ -1,3 +1,4 @@
+import { jobPreview, type JobResult } from './job.ts';
 /**
  * @fileoverview In-app notification banner for non-viewed chats.
  *
@@ -28,6 +29,7 @@ let onActionCb: ((chatId: string, action: ApprovalAction, msgId: string | null) 
 
 interface ShowArgs {
   chatId: string;
+  job?: JobResult;
   kind: string;
   content: string;
   parleyId: string | null;
@@ -50,9 +52,7 @@ export function show(args: ShowArgs): void {
   const emoji = kind === 'cron' ? '⏰' : isApproval ? '⚠️' : '🔔';
   let body = content || '';
   if (kind === 'cron') {
-    const headerRe = /^Cronjob Response:\s*(.+?)\s*\n\(job_id:\s*([^)]+)\)\s*\n-+\s*\n+([\s\S]*?)(?:\n+To stop or manage this job[^\n]*\.?\s*)?$/;
-    const m = headerRe.exec(body);
-    if (m) body = `${m[1].trim()}: ${m[3].trim()}`;
+    body = jobPreview(body, args.job);
   } else if (isApproval) {
     body = approvalPreview(body);
   }

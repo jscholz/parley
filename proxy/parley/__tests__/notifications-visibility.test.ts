@@ -65,11 +65,11 @@ async function startVisRig(opts: { subscriptionSuffix?: string } = {}) {
     rig,
     sent,
     sub,
-    async reportVisibility(state: 'visible' | 'hidden', chatId?: string) {
+    async reportVisibility(state: 'visible' | 'hidden', chatId?: string, viewer_id?: string) {
       const r = await fetch(`${rig.proxyUrl}/api/parley/notifications/visibility`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ state, chat_id: chatId }),
+        body: JSON.stringify({ state, chat_id: chatId, viewer_id }),
       });
       assert.equal(r.status, 200);
     },
@@ -350,5 +350,22 @@ test('bonus: visibility report accepted with VAPID unconfigured (no 503)', async
     await fs.rm(dataDir, { recursive: true, force: true });
   } finally {
     await rig.stop();
+  }
+});
+
+test('a chatless hide releases only its viewer and a switch moves the remaining lease', async () => {
+  const g = await startVisRig();
+  try {
+    const approval = { type: 'notification', chat_id: 'chat-A', kind: 'approval', content: 'approve?' };
+    await g.reportVisibility('visible', 'chat-A', 'a');
+    await g.reportVisibility('visible', 'chat-A', 'b');
+    await g.reportVisibility('hidden', undefined, 'b');
+    await g.pushEnv(approval);
+    assert.equal(g.sent.length, 0);
+    await g.reportVisibility('visible', 'chat-B', 'a');
+    await g.pushEnv(approval);
+    assert.equal(g.sent.length, 1);
+  } finally {
+    await g.stop();
   }
 });

@@ -19,6 +19,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import YAML from 'yaml';
+import { readEnv } from '../env.mjs';
 
 /** Each setting's category in the yaml + its built-in default. The
  *  default is the fallback when a fresh deployment doesn't have the
@@ -99,6 +100,8 @@ export const FRONTEND_SETTINGS = {
   // Live voice: a speech-to-speech call when the audio bridge has a live
   // provider configured (docs/LIVE_VOICE.md). See src/settings.ts
   // DEFAULTS.liveVoice and src/audio/realtime/callStyle.ts.
+  agentName:              { category: 'streaming',       default: '' },
+  meetingAgentSpeak:      { category: 'streaming',       default: 'addressed' },
   agentAliases:           { category: 'streaming',       default: [] },
   agentAbout:             { category: 'streaming',       default: '' },
   liveCallSave:           { category: 'composer',        default: 'full' },
@@ -143,6 +146,9 @@ export function readAllFrontend(cfg: any): Record<string, FrontendSettingValue> 
   for (const k of Object.keys(FRONTEND_SETTINGS) as FrontendSettingKey[]) {
     out[k] = readOne(cfg, k);
   }
+  if (cfg?.frontend?.streaming?.agentName === undefined) {
+    out.agentName = String(readEnv('PARLEY_AGENT_LABEL') || cfg?.app?.agent_label || '').trim().slice(0, 64);
+  }
   return out;
 }
 
@@ -150,6 +156,11 @@ export function readAllFrontend(cfg: any): Record<string, FrontendSettingValue> 
  *  setting type (inferred from the default). Throws on type
  *  mismatch — propagates to a 400 to the PWA. */
 export function coerceValue(key: FrontendSettingKey, raw: unknown): FrontendSettingValue {
+  if (key === 'agentName' && typeof raw === 'string') {
+    if (raw.trim().length > 64) throw new Error('Name exceeds 64 characters');
+    return raw.trim();
+  }
+  if (key === 'meetingAgentSpeak' && raw !== 'free' && raw !== 'addressed') throw new Error('Invalid meeting speech mode');
   if (key === 'agentAliases') {
     if (!Array.isArray(raw) || raw.length > 8 || raw.some(n => typeof n !== 'string' || !n.trim() || n.length > 64))
       throw new Error('Expected up to eight names of 1–64 characters');

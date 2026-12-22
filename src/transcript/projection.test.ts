@@ -559,6 +559,21 @@ describe('project: dedup keys', () => {
     assert.deepEqual(assistantBubbles.map(b => b.key).sort(), ['101', 'msg_new']);
   });
 
+  it('uses structured job results on both paths and leaves quoted user text alone', () => {
+    const job = { task_name: 'Daily', job_id: 'j', body: 'one\ntwo' };
+    const row = { kind: 'cron', content: 'new format', job, parley_id: 'notif_x' };
+    const quote = 'Cronjob Response: Daily\n(job_id: j)\n-----\n\none';
+    for (const snapshot of [
+      state({ inflight: [{ type: 'notification', chat_id: 'c', ...row }] }),
+      state({ durable: [{ id: 1, role: 'assistant', timestamp: T0, ...row }] }),
+    ]) {
+      const notice = project(snapshot).find(o => o.kind === 'notification');
+      assert.equal(notice?.text, '**Daily**\n\none\ntwo');
+    }
+    const user = project(state({ durable: [{ id: 2, role: 'user', content: quote, timestamp: T0 }] }));
+    assert.equal(user.find(o => o.kind === 'user')?.text, quote);
+  });
+
   it('notification with matching parley_id renders once when durable and inflight both contain it', () => {
     const s = state({
       durable: [

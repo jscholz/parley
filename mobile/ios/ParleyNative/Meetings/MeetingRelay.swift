@@ -1,7 +1,7 @@
 import AVFoundation
 
 /// One relay per engine generation. Player operations run only on the
-/// recorder queue. The worker owns conversion and the render reference.
+/// recorder queue. The worker owns conversion.
 final class MeetingRelay {
     static let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
     let player = AVAudioPlayerNode()
@@ -58,9 +58,10 @@ final class MeetingRelay {
             let packets = scratch.withUnsafeBufferPointer {
                 pcm.push(UnsafeBufferPointer(rebasing: $0.prefix(n)), rate: rate, at: start)
             }
+            let end = pcm.packetEnd
             Task { @MainActor in
                 defer { self.slot.signal() }
-                MeetingRecorder.shared.agent.send(packets, token: token, end: start + Double(n) / rate)
+                MeetingRecorder.shared.agent.send(packets, token: token, end: end)
             }
         }
     }
@@ -77,18 +78,18 @@ final class MeetingRelay {
                 out[i] = Float(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: 4 + 2 * i, as: Int16.self))) / 32768
             }
         }
-        let samples = Array(UnsafeBufferPointer(start: out, count: 480))
         let start = max(now + 0.025, until)
         until = start + 0.020
-        let dac = start + player.outputPresentationLatency
-        worker.async { self.pcm.rendered(samples, at: dac) }
+        // VERIFY-COMPILE: Check outputPresentationLatency against speaker playout on device.
+        let end = until + player.outputPresentationLatency
+        let reply = packet.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
         let generation = epoch
         // VERIFY-COMPILE: Check host-time scheduling and dataPlayedBack callback on the device SDK.
         let when = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: start))
         if !player.isPlaying { player.play() }
         player.scheduleBuffer(buffer, at: when, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
             guard let self else { return }
-            Task { @MainActor in MeetingRecorder.shared.agent.finished(self, token: token, generation: generation) }
+            Task { @MainActor in MeetingRecorder.shared.agent.finished(self, token: token, generation: generation, reply: reply, end: end) }
         }
         Task { @MainActor in MeetingRecorder.shared.agent.scheduled(self, token: token, generation: generation) }
     }

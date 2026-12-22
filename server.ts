@@ -977,7 +977,6 @@ async function handleConfig(_req, res) {
     // then default. See config.example.yaml.
     appName: cfgVal('PARLEY_APP_NAME', 'app.name', 'Parley'),
     appSubtitle: cfgVal('PARLEY_APP_SUBTITLE', 'app.subtitle', 'Agent Portal'),
-    agentLabel: cfgVal('PARLEY_AGENT_LABEL', 'app.agent_label', 'Agent'),
     // Any valid CSS color (hex, rgb(), hsl()). Empty = keep stylesheet default.
     themePrimary: cfgVal('PARLEY_THEME_PRIMARY', 'app.theme_primary', ''),
     // Preserve the legacy adapter identifier in /config.
@@ -1845,7 +1844,10 @@ const upgradeHandler = (req: http.IncomingMessage, socket: any, head: Buffer) =>
   const url = new URL(req.url, `http://${req.headers.host}`);
 
   if (url.pathname === '/api/rtc/meeting') {
-    return upgradeMeeting(req, socket, head, AUDIO_BRIDGE_UPSTREAM, cfgVal('PARLEY_AGENT_LABEL', 'app.agent_label', 'Agent') || 'Agent');
+    return upgradeMeeting(req, socket, head, AUDIO_BRIDGE_UPSTREAM, async () => {
+      const delegate = await import('./proxy/parley/notifications/delegate.ts');
+      return delegate.meetingAgentName(String(readAllFrontend(DEPLOY_CFG).agentName));
+    });
   }
   if (url.pathname === '/ws/zeroclaw') {
     // Forward an optional session id so the browser can resume across page

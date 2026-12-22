@@ -51,6 +51,17 @@ struct RowAttachment: Codable, Hashable {
     var isImage: Bool { (mimeType ?? "").hasPrefix("image/") }
 }
 
+// VERIFY-COMPILE: shared by transcript rows and activity previews.
+struct JobResult: Codable, Hashable {
+    let taskName: String
+    let jobID: String
+    let body: String
+
+    enum CodingKeys: String, CodingKey {
+        case taskName = "task_name", jobID = "job_id", body
+    }
+}
+
 /// One transcript row (`GET /api/parley/sessions/{chat}/messages`).
 struct MessageRow: Codable, Identifiable, Hashable {
     let id: Int
@@ -71,6 +82,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
     var artifact: Artifact? = nil
     /// "approval", "cron", "artifact"… for rows that are not ordinary messages.
     var kind: String? = nil
+    var job: JobResult? = nil
     /// Who sent a user-role turn when it was not the user: "parley" = an instruction Parley itself sent the agent.
     var origin: String? = nil
     /// hermes' own label for a timeline event it wrote (origin "hermes").
@@ -141,7 +153,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, role, content, timestamp, toolName, attachments, truncated, artifact, kind, origin
+        case id, role, content, timestamp, toolName, attachments, truncated, artifact, kind, job, origin
         case displayText = "display_text"
         case liveMetadata = "live_ask"
         case itemID = "item_id", interrupted
@@ -168,6 +180,7 @@ struct MessageRow: Codable, Identifiable, Hashable {
         truncated = (try? c.decode(Bool.self, forKey: .truncated)) ?? false
         artifact = try? c.decode(Artifact.self, forKey: .artifact)
         kind = try? c.decode(String.self, forKey: .kind)
+        job = try? c.decode(JobResult.self, forKey: .job)
         origin = try? c.decode(String.self, forKey: .origin)
         itemID = try? c.decode(String.self, forKey: .itemID)
         liveMetadata = try? c.decode(LiveMetadata.self, forKey: .liveMetadata)
@@ -219,7 +232,8 @@ struct Message: Hashable {
 
     /// A scheduled job's output arrives as "Cronjob Response: <name>\n(job_id: <id>)\n-----\n\n<output>" and
     /// usually ends with a "To stop or manage this job…" line. Returns the name and the output on their own.
-    static func splitCron(_ text: String) -> (job: String, body: String)? {
+    static func splitCron(_ text: String, result: JobResult? = nil) -> (job: String, body: String)? {
+        if let result { return (result.taskName, result.body) }
         guard text.hasPrefix("Cronjob Response:") else { return nil }
         let pattern = #"^Cronjob Response:\s*(.+?)\s*\n\(job_id:\s*[^)]+\)\s*\n-+\s*\n+([\s\S]*?)(?:\n+To stop or manage this job[^\n]*\.?\s*)?$"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
@@ -425,7 +439,7 @@ enum TranscriptItem: Identifiable, Hashable {
                                          delivery: .delivered)))
             case "assistant":
                 let text = row.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                if text.isEmpty { continue }
+                if text.isEmpty && row.job == nil { continue }
                 flush()
                 if let meta = row.liveMetadata {
                     let ask = meta.turn.flatMap { asks[$0] }
@@ -433,7 +447,7 @@ enum TranscriptItem: Identifiable, Hashable {
                     out.append(.assistant(Message(id: row.id, key: row.parleyID, text: text, date: row.date)))
                 } else if row.kind == "approval" {
                     out.append(.approval(id: row.id, key: row.parleyID, text: text, date: row.date))
-                } else if let cron = Message.splitCron(text) {
+                } else if row.kind == nil || row.kind == "cron", let cron = Message.splitCron(text, result: row.job) {
                     out.append(.assistant(Message(id: row.id, key: row.parleyID, text: cron.body, date: row.date, cronJob: cron.job)))
                 } else if !foldVerification(text, into: &out) {
                     out.append(.assistant(Message(id: row.id, key: row.parleyID, text: text, date: row.date)))

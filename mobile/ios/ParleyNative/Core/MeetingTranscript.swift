@@ -2,7 +2,7 @@ import Foundation
 
 func agentRoleLabel() -> String { "Agent" }
 
-func agentName(_ configured: String? = UserDefaults.standard.string(forKey: "agentLabel")) -> String {
+func agentName(_ configured: String? = UserDefaults.standard.string(forKey: "agentName")) -> String {
     let name = configured?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     return name.isEmpty ? agentRoleLabel() : name
 }

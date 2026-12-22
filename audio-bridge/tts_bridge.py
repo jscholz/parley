@@ -392,7 +392,7 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
         super().__init__()
         if not _AIORTC_OK:
             raise RuntimeError("aiortc/PyAV not installed")
-        self._frame_queue: "asyncio.Queue[bytes]" = asyncio.Queue(maxsize=max_frames)
+        self._frame_queue: "asyncio.Queue[bytes | tuple[str, bytes]]" = asyncio.Queue(maxsize=max_frames)
         self._sample_rate = int(sample_rate)
         self._samples_per_frame = int(self._sample_rate * TTS_FRAME_MS / 1000)
         self.frame_bytes = self._samples_per_frame * 2
@@ -420,9 +420,10 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
         # Optional tap: called with every 20 ms frame as it goes on the
         # wire (silence included). Live voice records the call from here,
         # so what is recorded is what the user heard (live_recording.py).
+        self.on_live_frame: Optional[Callable[[str, bytes], None]] = None
         self.on_frame: Optional[Callable[[bytes], None]] = None
 
-    def feed(self, pcm_bytes: bytes) -> None:
+    def feed(self, pcm_bytes: bytes, *, item=None) -> None:
         """Synchronous push, kept for any non-async caller.
 
         Drops on full queue rather than blocking. Prefer feed_async
@@ -440,7 +441,7 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
             else:
                 pcm_bytes = pcm_bytes[:self.frame_bytes]
         try:
-            self._frame_queue.put_nowait(pcm_bytes)
+            self._frame_queue.put_nowait((item, pcm_bytes) if item is not None and self.on_live_frame else pcm_bytes)
         except asyncio.QueueFull:
             pass
 
@@ -494,6 +495,10 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
         # Pull a frame; fall back to silence to keep the track active.
         try:
             pcm = self._frame_queue.get_nowait()
+            if isinstance(pcm, tuple):
+                item, pcm = pcm
+                if self.on_live_frame:
+                    self.on_live_frame(item, pcm)
             self._last_nonsilent_at = now
         except asyncio.QueueEmpty:
             pcm = self._silence

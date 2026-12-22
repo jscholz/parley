@@ -12,7 +12,7 @@ test('blur reports hidden after heartbeat refreshed visible engagement', async (
   let visibilityState: DocumentVisibilityState = 'hidden';
   let focused = false;
   let heartbeat: (() => void) | null = null;
-  const posts: Array<{ state: string; chat_id?: string }> = [];
+  const posts: Array<{ viewer_id: string; state: string; chat_id?: string }> = [];
 
   const addDocumentListener = (type: string, fn: () => void) => {
     const listeners = documentListeners.get(type) || [];
@@ -59,20 +59,22 @@ test('blur reports hidden after heartbeat refreshed visible engagement', async (
     const mod = await import('./visibility.ts');
     mod.initVisibilityReporting(() => 'chat-A');
 
-    assert.deepEqual(posts, [{ state: 'hidden', chat_id: 'chat-A' }]);
+    const { viewer_id } = posts[0];
+    assert.ok(viewer_id);
+    assert.deepEqual(posts, [{ viewer_id, state: 'hidden', chat_id: 'chat-A' }]);
 
     visibilityState = 'visible';
     focused = true;
     for (const listener of documentListeners.get('visibilitychange') || []) listener();
-    assert.deepEqual(posts.at(-1), { state: 'visible', chat_id: 'chat-A' });
+    assert.deepEqual(posts.at(-1), { viewer_id, state: 'visible', chat_id: 'chat-A' });
 
     heartbeat?.();
-    assert.deepEqual(posts.at(-1), { state: 'visible', chat_id: 'chat-A' });
+    assert.deepEqual(posts.at(-1), { viewer_id, state: 'visible', chat_id: 'chat-A' });
 
     focused = false;
     for (const listener of windowListeners.get('blur') || []) listener();
 
-    assert.deepEqual(posts.at(-1), { state: 'hidden', chat_id: 'chat-A' });
+    assert.deepEqual(posts.at(-1), { viewer_id, state: 'hidden', chat_id: 'chat-A' });
     assert.deepEqual(posts.map(p => p.state), ['hidden', 'visible', 'visible', 'hidden']);
   } finally {
     if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);

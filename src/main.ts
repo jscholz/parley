@@ -3,7 +3,7 @@
  * No logic lives here — just imports + initialization + cross-module callbacks.
  */
 
-import { loadConfig, getConfig, gwWsUrl, getAppName, applySkinning, onConfigUnreachable, onConfigChanged } from './config.ts';
+import { loadConfig, getConfig, gwWsUrl, getAppName, applyAgentLabel, applySkinning, onConfigUnreachable, onConfigChanged } from './config.ts';
 import { applyCapabilitiesAtBoot } from './capabilities.ts';
 import { log, diag, setDebugElement } from './util/log.ts';
 import { apiUrl, isLocalShell } from './apiBase.ts';
@@ -606,6 +606,9 @@ async function boot() {
   // loadConfig() boots from the cached snapshot and refreshes in the
   // background; if the fresh one differs (renamed app, new agent
   // capabilities), re-run the two things boot applies once.
+  for (const event of ['parley:agent-profile', 'parley:settings-changed']) {
+    window.addEventListener(event, () => { applyAgentLabel(); sidebarMenu.applyIdentity(); });
+  }
   onConfigChanged(() => { applyCapabilitiesAtBoot(); applySkinning(); sidebarMenu.applyIdentity(); });
   try {
     await loadConfig();

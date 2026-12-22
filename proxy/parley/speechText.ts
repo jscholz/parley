@@ -12,13 +12,11 @@ export const CHUNK_MAX = 360;
 export const FIRST_CHUNK_MAX = 90;
 export const MAX_REPLY_CHARS = 6000;
 
-/** A scheduled job's output arrives wrapped; read the output, not the wrapper. */
-const CRON_RE = /^Cronjob Response:\s*.+?\s*\n\(job_id:\s*[^)]+\)\s*\n-+\s*\n+([\s\S]*?)(?:\n+To stop or manage this job[^\n]*\.?\s*)?$/;
+import { jobResult, type JobResult } from '../../src/notifications/job.ts';
 
-export function cleanForSpeech(text: string): string {
+export function cleanForSpeech(text: string, job?: JobResult, role?: string): string {
   let t = String(text || '');
-  const cron = CRON_RE.exec(t);
-  if (cron) t = cron[1];
+  if (role !== 'user') t = jobResult(t, job)?.body ?? t;
   t = t.replace(/^\[[A-Za-z0-9_\- ]+\]\s*/, '');
   t = t.replace(/```[\s\S]*?```/g, '[code block]');
   t = t.replace(/`([^`]+)`/g, '$1');

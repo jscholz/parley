@@ -4,7 +4,7 @@
  *
  * Wiring:
  *   - `/v1/conversations/{id}/items` responses call `setDurable` +
- *     `setInflight` for the active chat.
+ *     `mergeTurnSnapshot` for the active chat.
  *   - SSE handlers call `appendInflight` as each envelope arrives.
  *   - Optimistic send path calls `addPendingSend` before posting;
  *     `markPendingSendFailed` on POST error; `clearPendingSend` on
@@ -499,27 +499,11 @@ function pickByNormTs(items: ConversationItem[], which: 'min' | 'max'): Conversa
   return best;
 }
 
-/** Merge inflight envelopes from a /messages response. The local store
- *  may already hold envelopes that arrived via live SSE while the chat
- *  was off-screen; those are AUTHORITATIVE (server is just snapshotting
- *  what it knows). Behavior:
- *
- *  - Input non-empty: replace store.inflight with the input. The server
- *    response is the cold-reconnect snapshot — it tells us what to show
- *    fresh.
- *  - Input empty: KEEP existing store.inflight. The proxy omits the
- *    field when it has nothing to send, but our local stream may have
- *    captured envelopes the server already drained from TurnBuffer.
- *    Trying to overwrite with `[]` here was the Bug A regression
- *    (switch-back wiped the in-flight turn we'd accumulated locally).
- *
- *  Callers that want unconditional drain use clearInflight(). */
-export function setInflight(chatId: string, envelopes: ParleyEnvelope[]): void {
+/** Missing and empty buffers carry no completion signal. Only durable
+ * confirmation or clearInflightThroughReplyFinal retires a live final. */
+export function mergeTurnSnapshot(chatId: string, envelopes?: ParleyEnvelope[]): void {
+  if (!Array.isArray(envelopes) || !envelopes.length) return;
   const s = getState(chatId);
-  if (!envelopes.length) {
-    // Nothing to merge in; preserve what live SSE captured.
-    return;
-  }
   // The snapshot is the agent's turn buffer; a live artifact card is
   // proxy-made and never in it. Keep the ones no durable page carries yet.
   const durableIds = new Set(s.durable.map((d) => d.parley_id).filter(Boolean)) as Set<string>;
@@ -531,6 +515,22 @@ export function setInflight(chatId: string, envelopes: ParleyEnvelope[]): void {
   const anchor = first.type === 'user_message'
     ? s.inflight.findIndex(e => e.type === 'user_message' && e.message_id === first.message_id)
     : -1;
+  const snapshotFinals = new Set(envelopes.flatMap(e => e.type === 'reply_final' ? [e.message_id] : []));
+  let lastFinal = -1;
+  s.inflight.forEach((e, index) => {
+    if (e.type === 'reply_final' && e.message_id && !durableIds.has(e.message_id)
+        && !snapshotFinals.has(e.message_id)) lastFinal = index;
+  });
+  if (lastFinal >= 0) {
+    // An older buffer must not reopen completed tools. A distinct next
+    // user turn can advance while the previous reply awaits persistence.
+    if (first.type !== 'user_message' || !first.message_id) return;
+    if (anchor >= 0 && anchor <= lastFinal) return;
+    // If the echo was missed, the old user ID may be unknown. A delta
+    // for the completed reply still identifies a stale snapshot.
+    if (anchor < 0 && envelopes.some(delta => delta.type === 'reply_delta' &&
+        s.inflight.some(e => e.type === 'reply_final' && e.message_id === delta.message_id))) return;
+  }
   const previous = s.inflight[anchor];
   if (first.type === 'user_message' && !first.origin && previous?.type === 'user_message' && previous.origin) {
     envelopes = [{ ...first, origin: previous.origin, live_ask: first.live_ask ?? previous.live_ask }, ...envelopes.slice(1)];
@@ -538,7 +538,8 @@ export function setInflight(chatId: string, envelopes: ParleyEnvelope[]): void {
   const before: ParleyEnvelope[] = [];
   const after: ParleyEnvelope[] = [];
   s.inflight.forEach((e, index) => {
-    if ((isArtifactShow(e) && !durableIds.has(e.artifact_id) && !incomingIds.has(e.artifact_id))
+    if (index <= lastFinal) before.push(e);
+    else if ((isArtifactShow(e) && !durableIds.has(e.artifact_id) && !incomingIds.has(e.artifact_id))
         || (isLiveRowsEnvelope(e) && !isConfirmedLiveEnvelope(e, durableIds))) {
       (index < anchor ? before : after).push(e);
     }
@@ -558,7 +559,7 @@ export function setInflight(chatId: string, envelopes: ParleyEnvelope[]): void {
 //     reply) — inflight rows have no real timestamps to sort a durable
 //     row among. It is dropped the moment a durable page carries the row
 //     (dropCompletedTurnEnvelopes) and survives a turn-buffer snapshot
-//     (setInflight);
+//     (mergeTurnSnapshot);
 //   - a card that belongs EARLIER than the loaded tail (a meeting
 //     restored or re-linked into this chat) is inserted into `durable`
 //     at its time, when that time is inside what is loaded.
@@ -945,17 +946,7 @@ export function applyServerTurnMeta(
   notify(chatId);
 }
 
-/** Drain inflight envelopes — typically called after reply_final once
- *  the next /messages fetch lands and absorbs the turn into durable. */
-export function clearInflight(chatId: string): void {
-  const s = getState(chatId);
-  if (!s.inflight.length) return;
-  s.inflight = [];
-  notify(chatId);
-}
-
-/** Drain inflight envelopes through one completed reply_final. This is
- *  stricter than clearInflight(): if the user starts another turn
+/** Drain through one completed reply. If the user starts another turn
  *  before the post-final durable refresh lands, envelopes after this
  *  reply_final survive. */
 export function clearInflightThroughReplyFinal(chatId: string, messageId: string): void {

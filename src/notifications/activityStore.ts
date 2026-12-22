@@ -11,6 +11,7 @@ export type ActivityResolution = 'approved' | 'approved_session' | 'denied' | 'd
 export interface ActivityItem {
   id: string;
   chatId: string | null;
+  job?: import('./job.ts').JobResult;
   kind: ActivityKind;
   title: string;
   body: string;
@@ -29,6 +30,7 @@ function normalizeItem(x: any): ActivityItem | null {
   return {
     id: x.id,
     chatId: typeof x.chatId === 'string' ? x.chatId : null,
+    ...(x.job && { job: x.job }),
     kind: normalizeKind(x.kind),
     title: typeof x.title === 'string' ? x.title : 'Notification',
     body: typeof x.body === 'string' ? x.body : '',
@@ -49,6 +51,7 @@ function payloadForServer(item: ActivityItem): Record<string, unknown> {
   return {
     id: item.id,
     chat_id: item.chatId,
+    ...(item.job && { job: item.job }),
     kind: item.kind,
     title: item.title,
     body: item.body,
@@ -200,6 +203,7 @@ function titleFor(kind: ActivityKind, chatLabel?: string): string {
 
 export function upsertNotification(args: {
   chatId: string | null;
+  job?: import('./job.ts').JobResult;
   kind: string;
   content: string;
   parleyId?: string | null;
@@ -216,6 +220,7 @@ export function upsertNotification(args: {
     chatId: args.chatId,
     kind,
     title: prev?.title || titleFor(kind, args.chatLabel || undefined),
+    job: args.job ?? prev?.job,
     body: args.content || prev?.body || '',
     createdAt: prev?.createdAt || Date.now(),
     urgent: args.urgent === true || kind === 'approval',

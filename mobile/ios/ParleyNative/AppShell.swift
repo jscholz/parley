@@ -41,11 +41,29 @@ struct AppShell: View {
     @State private var readingDoc: ShelfDoc?
     /// A pinned message to scroll to once its chat is on screen.
     @State private var jumpKey: String?
-    @AppStorage("agentLabel") private var configuredAgent = ""
+    @AppStorage("agentName") private var configuredAgent = ""
     private var agentLabel: String { agentName(configuredAgent) }
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        // VERIFY-COMPILE: Check navigation, rotation and changing recording rows on iPhone.
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                // While a meeting is being recorded this shows on every screen; it opens the Meetings screen.
+                RecordingPill(recorder: MeetingRecorder.shared, open: { showRecording = true }, read: { readingDoc = $0 })
+                AttentionBar(center: attention, api: api, chatTitle: chatTitle) { showAttention = true }
+                FreshDocumentBar(store: docs) { doc in docs.dismissFresh(); readingDoc = doc }
+            }
+            .animation(.snappy, value: attention.count)
+            .animation(.snappy, value: MeetingRecorder.shared.phase)
+            .animation(.snappy, value: docs.fresh)
+            navigation.clipped()
+        }
+        .environment(docs)
+        .environment(audio.call)
+    }
+
+    private var navigation: some View {
         NavigationStack(path: $path) {
             ChatListPage(chats: chats.chats, pinned: chats.pinned, unread: chats.unread, unreadCounts: chats.unreadCounts, agentLabel: agentLabel,
                          onTogglePin: { chat in Task { await chats.togglePin(chat.chatID, api: api) } },
@@ -101,24 +119,10 @@ struct AppShell: View {
                 openChat(chatID, title: title)
             }
         }
-        // While a meeting is being recorded a small bar sits over everything; it opens the Meetings screen.
-        // Approvals and questions, and a document just shown, are offered above whatever is on screen (over the
-        // top edge, so the composer stays where it is).
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                // While a meeting is being recorded this shows on every screen; it opens the Meetings screen.
-                RecordingPill(recorder: MeetingRecorder.shared, open: { showRecording = true }, read: { readingDoc = $0 })
-                AttentionBar(center: attention, api: api, chatTitle: chatTitle) { showAttention = true }
-                FreshDocumentBar(store: docs) { doc in docs.dismissFresh(); readingDoc = doc }
-            }
-            .animation(.snappy, value: attention.count)
-            .animation(.snappy, value: MeetingRecorder.shared.phase)
-            .animation(.snappy, value: docs.fresh)
-        }
         // Keep the microphone and camera controls reachable away from the original chat.
         .overlay {
             if path.isEmpty && MeetingRecorder.shared.camera.active {
-                CallSelfView(camera: MeetingRecorder.shared.camera).padding(.top, 84)
+                CallSelfView(camera: MeetingRecorder.shared.camera)
             } else if path.isEmpty && audio.call.camera.active {
                 CallSelfView(camera: audio.call.camera)
             }
@@ -225,7 +229,6 @@ struct AppShell: View {
             }
             Task { await attention.recover(api: api) }
             Task { await docs.refresh(api: api) }
-            if let label = await api.agentLabel() { configuredAgent = label }
             // Not awaited: the permission question must not hold up loading the chats behind it.
             if !UserDefaults.standard.bool(forKey: "skipPush") { Task { await PushRouter.shared.enable() } }
             await audio.loadSettings(api: api)
@@ -251,11 +254,9 @@ struct AppShell: View {
                                               set: { MeetingRecorder.shared.locked = $0 })) {
             MeetingLock(recorder: MeetingRecorder.shared)
         }
-        .environment(docs)
         .onReceive(NotificationCenter.default.publisher(for: .meetingDeleted)) { event in
             if let id = event.object as? String { docs.discardMeeting(id) }
         }
-        .environment(audio.call)
     }
 
     /// Documents, pinned messages and activity, behind the tray icon.

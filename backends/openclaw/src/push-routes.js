@@ -8,7 +8,7 @@
  *   POST /v1/push/mute                     ← {chat_id, muted}
  *   GET  /v1/push/prefs
  *   POST /v1/push/prefs                    ← {key, value}
- *   POST /v1/push/visibility               ← {chat_id, visible}
+ *   POST /v1/push/visibility               ← {viewer_id?, chat_id?, state}
  *   POST /v1/push/test                     ← {chat_id?, text?}  (test push dispatch)
  *
  *  The proxy at /api/parley/notifications/* forwards to these when
@@ -143,9 +143,14 @@ export function registerPushRoutes(api, { db, dispatcher }) {
       const visible = body?.visible === true
         || body?.state === 'visible'
         || body?.state === 'focus';
-      if (!chatId) { sendJson(res, 400, { error: 'invalid_request', message: 'chat_id required' }); return true; }
-      if (visible) dispatcher.engagement.markVisible(chatId);
-      else dispatcher.engagement.markHidden?.(chatId);
+      const hidden = body?.visible === false || body?.state === 'hidden' || body?.state === 'blur';
+      if ((!visible && !hidden) || (visible && (!chatId || typeof chatId !== 'string'))
+          || (body?.viewer_id !== undefined && typeof body.viewer_id !== 'string')) {
+        sendJson(res, 400, { error: 'invalid_request', message: 'invalid visibility' });
+        return true;
+      }
+      if (visible) dispatcher.engagement.markVisible(chatId, body.viewer_id);
+      else dispatcher.engagement.markHidden?.(chatId, body.viewer_id);
       sendJson(res, 200, { ok: true, chat_id: chatId, visible });
       return true;
     },

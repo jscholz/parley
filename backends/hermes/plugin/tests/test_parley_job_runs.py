@@ -48,14 +48,13 @@ def test_manual_runs_are_labelled_with_their_note():
     assert v["source"] == "manual" and v["note"] == "focus on Slack only" and v["status"] == "queued"
 
 
-def test_finished_notice_uses_the_cron_wrapper_shape():
+def test_finished_notice_returns_structured_output():
     body = runs.run_finished_notice({"name": "Daily recap"}, {"job_id": "j1", "status": "failed",
                                                               "duration_ms": 69_000, "error": "boom", "delivery": {"status": "none"}})
-    assert body.startswith("Cronjob Response: Daily recap\n(job_id: j1)\n")
-    assert "❌ Manual run failed in 69s: boom" in body
+    assert body == {"task_name": "Daily recap", "job_id": "j1", "body": "❌ Manual run failed in 69s: boom"}
     ok = runs.run_finished_notice({"name": "R"}, {"job_id": "j", "status": "succeeded", "duration_ms": 1000,
                                                   "delivery": {"status": "failed", "error": "no adapter"}})
-    assert "✅" in ok and "Delivery failed: no adapter" in ok
+    assert "✅" in ok["body"] and "Delivery failed: no adapter" in ok["body"]
 
 
 # ── console over a fake state.db ─────────────────────────────────────

@@ -181,6 +181,7 @@ export interface ConversationItem {
    *  styled notification instead of a regular reply. Absent on
    *  user-typed turns + regular replies. */
   kind?: string;
+  job?: import('../../src/notifications/job.ts').JobResult;
   /** Artifact card (docs/ARTIFACTS.md): present on rows of role
    *  'notification', kind 'artifact' — the document or meeting the row
    *  stands for. */

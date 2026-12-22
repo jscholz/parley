@@ -426,7 +426,6 @@ final class CallSession {
             if transport == .duplex {
                 let prefs = try? await api.prefs()
                 guard run == generation else { return }
-                body["agentLabel"] = agentName()
                 body.merge(LiveAgentProfile.fields(prefs ?? [:])) { _, new in new }
             }
             let (answer, status) = await api.rtc("offer", body)

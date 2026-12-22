@@ -13,6 +13,10 @@ final class MeetingAgent {
     private(set) var available = false
     var speaking: Bool { playing > 0 && !muted }
     private var playing = 0
+    private var sentSamples = 0
+    private var micEnd = 0.0
+    private var playedMs = 0
+    private var reportPlayback = false
     private var generation = -1
     private var capture: String?
     private var chat = ""
@@ -92,6 +96,23 @@ final class MeetingAgent {
         failure = nil
     }
 
+    private(set) var speakMode = "addressed"
+
+    func setSpeakMode(_ mode: String) {
+        guard let api, mode != speakMode else { return }
+        let previous = speakMode
+        speakMode = mode
+        control(["type": "agent-profile", "meetingAgentSpeak": mode])
+        Task {
+            do { try await api.setPref("meetingAgentSpeak", mode) }
+            catch {
+                guard speakMode == mode else { return }
+                speakMode = previous
+                if connected { control(["type": "agent-profile", "meetingAgentSpeak": previous]) }
+            }
+        }
+    }
+
     func toggleMute() {
         muted.toggle()
         interrupt()
@@ -120,6 +141,7 @@ final class MeetingAgent {
         stalledSince = nil
         imagePending = false
         cameraOn = false
+        sentSamples = 0
         replies = MeetingReplies()
         generation = -1
         playing = 0
@@ -164,8 +186,9 @@ final class MeetingAgent {
         socket = ws
         ws.maximumMessageSize = 65536
         ws.resume()
+        speakMode = prefs["meetingAgentSpeak"] as? String ?? "addressed"
         var start = LiveAgentProfile.fields(prefs)
-        start.merge(["type": "start", "mode": "live", "meeting": agentName(), "capture_id": capture,
+        start.merge(["type": "start", "mode": "live", "meeting": agentName(prefs["agentName"] as? String), "capture_id": capture,
                      "chat_id": chat, "liveCallSave": "off", "muted": muted || !audible]) { _, new in new }
         control(start)
         watchdog = Task {
@@ -217,10 +240,15 @@ final class MeetingAgent {
                 lastPong = Date()
                 connected = true
                 control(["type": "meeting-mute", "muted": muted || !audible])
-                profileObserver = LiveAgentProfile.observe { [weak self] fields in self?.control(fields) }
+                profileObserver = LiveAgentProfile.observe { [weak self] fields in
+                    if let mode = fields["meetingAgentSpeak"] as? String { self?.speakMode = mode }
+                    self?.control(fields)
+                }
                 NativeRecorder.shared.withRelay(relay) { $0.listen(id) }
             case "live-reply":
                 if let number = event["reply_id"] as? UInt32, replies.begin(number) {
+                    reportPlayback = event["playback_ack"] as? Bool == true
+                    playedMs = 0
                     playing = 0
                     NativeRecorder.shared.withRelay(relay) { $0.flush() }
                     if muted || !audible { replies.interrupt() }
@@ -247,7 +275,7 @@ final class MeetingAgent {
     }
 
     func send(_ packets: [Data], token id: UUID, end: Double) {
-        guard token == id, connected, let socket,
+        guard !packets.isEmpty, token == id, connected, let socket,
               AVAudioTime.seconds(forHostTime: mach_absolute_time()) - end < 0.25 else { return }
         if pending >= 12 {
             if let stalledSince, end - stalledSince > 1 { fail(id) }
@@ -255,7 +283,10 @@ final class MeetingAgent {
             return
         }
         stalledSince = nil
-        for packet in packets.prefix(12 - pending) {
+        let sending = packets.prefix(12 - pending)
+        micEnd = end - Double(packets.count - sending.count) * 0.020
+        sentSamples += sending.count * 480
+        for packet in sending {
             pending += 1
             socket.send(.data(packet)) { error in
                 Task { @MainActor in
@@ -293,8 +324,14 @@ final class MeetingAgent {
         playing += 1
     }
 
-    func finished(_ link: MeetingRelay, token id: UUID, generation value: Int) {
-        guard relay === link, token == id, generation == value else { return }
+    func finished(_ link: MeetingRelay, token id: UUID, generation value: Int, reply: UInt32, end: Double) {
+        guard relay === link, token == id, generation == value, playing > 0, replies.latest == reply else { return }
+        playedMs += 20
+        if reportPlayback && sentSamples > 0 {
+            let sample = sentSamples + Int(((end - micEnd) * 24000).rounded())
+            control(["type": "live-playback", "reply_id": reply, "played_ms": playedMs,
+                     "at_sample": max(0, sample), "queued_ms": (playing - 1) * 20])
+        }
         playing = max(0, playing - 1)
     }
 }

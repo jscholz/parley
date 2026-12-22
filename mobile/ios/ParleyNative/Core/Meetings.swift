@@ -53,13 +53,14 @@ struct LedgerEntry: Codable, Equatable, Identifiable {
     var registered = false
     var activated = false
     var stopRequested = false
+    var marks: [Int64]? // absent on older ledgers
 }
 
 /// The rules for telling the server about a meeting, apart from any networking: the same order and the same
 /// reading of status codes as the web recorder's uploader (create → activate → audio → stop once all audio is in).
 enum MeetingLedger {
-    enum Step: Equatable { case register, activate, stop, wait }
-    enum Outcome: Equatable { case advance, retry, giveUp }
+    enum Step: Equatable { case register, activate, mark(Int64), stop, wait }
+    enum Outcome: Equatable { case advance, retry, terminal(String) }
 
     /// `cap_<ms>_<6 hex>`: the server's own id shape, so it adopts the id as given.
     static func mintCaptureID(now: Date = Date(), random: [UInt8] = (0..<3).map { _ in UInt8.random(in: 0...255) }) -> String {
@@ -81,22 +82,37 @@ enum MeetingLedger {
     static func nextStep(_ entry: LedgerEntry, recording: Bool, pendingSegments: Int) -> Step {
         if !entry.registered { return .register }
         if !entry.activated { return .activate }
+        if let time = entry.marks?.first { return .mark(time) }
         if entry.stopRequested, !recording, pendingSegments == 0 { return .stop }
         return .wait
     }
 
-    /// Reading the server's answer to each step. A refusal that will not change (most 4xx) counts as done for
-    /// activate and stop, as on the web: the server already has its own view and repeating the call cannot help.
+    // VERIFY-COMPILE: shared by ledger commands and both URLSession upload lanes.
+    private static func classify(_ status: Int) -> Outcome {
+        if (200..<300).contains(status) { return .advance }
+        if [0, 401, 403, 408, 425, 429].contains(status) || status >= 500 { return .retry }
+        return .terminal("HTTP \(status)")
+    }
+
     static func outcome(of step: Step, status: Int) -> Outcome {
-        let ok = (200..<300).contains(status)
-        switch step {
-        case .register:
-            if ok { return .advance }
-            return status == 0 || status == 409 || status == 429 || status >= 500 ? .retry : .giveUp
-        case .activate, .stop:
-            return ok || (400..<500).contains(status) ? .advance : .retry
-        case .wait:
-            return .retry
+        if step == .wait || (step == .register && status == 409) { return .retry }
+        return classify(status)
+    }
+
+    enum SegmentOutcome: Equatable { case ack, retry, rehash, park(String) }
+
+    static func segmentOutcome(status: Int, body: Data?, rehashes: Int) -> SegmentOutcome {
+        struct Refusal: Decodable { let code: String }
+        if status == 409 {
+            let code = body.flatMap { try? JSONDecoder().decode(Refusal.self, from: $0) }?.code
+            if code == "sha_mismatch", rehashes < 3 { return .rehash }
+            return .park(code ?? "unknown_conflict")
+        }
+        if status == 404 { return .retry } // registration still pending
+        switch classify(status) {
+        case .advance: return .ack
+        case .retry: return .retry
+        case .terminal(let reason): return .park(reason)
         }
     }
 
@@ -138,6 +154,7 @@ extension ParleyAPI {
                 "minted_session": entry.mintedSession, "diarize": diarize, "auto_ingest": MeetingDefaults.autoIngest,
             ], headers: headers).status
         case .activate: return await raw("POST", "captures/\(entry.id)/activate", headers: headers).status
+        case .mark(let time): return await raw("POST", "captures/\(entry.id)/marks", json: ["t_ms": time], headers: headers).status
         case .stop: return await raw("POST", "captures/\(entry.id)/stop", headers: headers).status
         case .wait: return 0
         }

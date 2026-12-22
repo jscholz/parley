@@ -117,14 +117,23 @@ final class MeetingParityTests: XCTestCase {
         }
     }
 
-    func testEchoReferenceIsAppliedOnlyDuringPlayout() {
+    func testLiveProfileKeepsEmptyNameSeparateFromDisplayFallback() {
+        let defaults = LiveAgentProfile.fields([:])
+        XCTAssertEqual(defaults["agentLabel"] as? String, "")
+        XCTAssertEqual(defaults["meetingAgentSpeak"] as? String, "addressed")
+        let fields = LiveAgentProfile.fields(["agentName": "Atlas", "meetingAgentSpeak": "free"])
+        XCTAssertEqual(fields["agentLabel"] as? String, "Atlas")
+        XCTAssertEqual(fields["meetingAgentSpeak"] as? String, "free")
+    }
+
+    func testRelayKeepsAudioAndTracksPacketEnd() {
         var pcm = MeetingPCM()
-        let samples = [Float](repeating: 0.25, count: 480)
-        pcm.rendered(samples, at: 10)
-        let echo = samples.withUnsafeBufferPointer { pcm.push($0, rate: 24000, at: 10) }
-        XCTAssertEqual(echo, [Data(count: 960)])
-        let later = samples.withUnsafeBufferPointer { pcm.push($0, rate: 24000, at: 12) }
-        XCTAssertNotEqual(later, echo)
+        let samples = [Float](repeating: 0.25, count: 500)
+        for time in [10.0, 10.5] {
+            let frames = samples.withUnsafeBufferPointer { pcm.push($0, rate: 24000, at: time) }
+            XCTAssertEqual(frames, [Data(Array(repeating: [UInt8(0), 32], count: 480).joined())])
+            XCTAssertEqual(pcm.packetEnd, time + 0.020, accuracy: 1e-8)
+        }
     }
 
     func testOldRepliesCannotResumeAfterMute() {

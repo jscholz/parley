@@ -35,7 +35,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  getState, setDurable, appendInflight, clearInflightThroughReplyFinal,
+  getState, setDurable, mergeTurnSnapshot, appendInflight, clearInflightThroughReplyFinal,
   spliceWindow, fillGap, prependDurable, appendDurable,
 } from './store.ts';
 import type { ConversationItem, ParleyEnvelope } from './types.ts';
@@ -403,4 +403,24 @@ describe('store: turn lifecycle (the gateway turn_start/turn_end, 2026-09-23)', 
     assert.notEqual(getState(c).turnActive, true);
     resetTurnLifecycleBackend();
   });
+});
+
+it('keeps live finals through delayed snapshots and accepts the following turn', () => {
+  reset();
+  const user = userMsg('u1', 'one');
+  const final = replyFinal('r1', 'done');
+  const tool: ParleyEnvelope = { type: 'tool_call', chat_id: CHAT, call_id: 'call', tool_name: 'search', args: {} };
+  appendInflight(CHAT, user);
+  appendInflight(CHAT, tool);
+  appendInflight(CHAT, final);
+  for (const buffer of [undefined, [], [user, tool], [typing()]]) {
+    mergeTurnSnapshot(CHAT, buffer);
+    assert.deepEqual(getState(CHAT).inflight, [user, tool, final]);
+  }
+  const next = userMsg('u2', 'two');
+  mergeTurnSnapshot(CHAT, [next]);
+  mergeTurnSnapshot(CHAT, [next, typing()]);
+  assert.deepEqual(getState(CHAT).inflight, [user, tool, final, next, typing()]);
+  clearInflightThroughReplyFinal(CHAT, 'r1');
+  assert.deepEqual(getState(CHAT).inflight, [next, typing()]);
 });

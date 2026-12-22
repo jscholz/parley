@@ -21,7 +21,7 @@ test('meeting upgrade binds a single invitation to the active capture and exact 
     res.writeHead(await invite(req, res, capture.id) ? 204 : 403);
     res.end();
   });
-  proxy.on('upgrade', (req, socket, head) => upgradeMeeting(req, socket, head, url(bridge), 'Atlas'));
+  proxy.on('upgrade', (req, socket, head) => upgradeMeeting(req, socket, head, url(bridge), async () => 'Atlas'));
   proxy.listen(0, '127.0.0.1');
   await once(proxy, 'listening');
   t.after(async () => {

@@ -431,7 +431,8 @@ def delete_pin(db, *, chat_id: str, msg_id: str) -> Dict[str, Any]:
 # ── Activity items ────────────────────────────────────────────────────
 
 def _activity_row_to_dict(row) -> Dict[str, Any]:
-    return {
+    from .parley_job_result import attach_job
+    item = {
         "id": row["id"],
         "chatId": row["chatId"],
         "kind": row["kind"],
@@ -443,6 +444,8 @@ def _activity_row_to_dict(row) -> Dict[str, Any]:
         "messageId": row["messageId"],
         "resolved": row["resolved"],
     }
+    attach_job(item, row["job_json"])
+    return item
 
 
 def list_activity_items(db, *, limit: int = 200,
@@ -462,7 +465,7 @@ def list_activity_items(db, *, limit: int = 200,
     else. The badge is the chat pointers; the pane now reads them too."""
     rows = db.fetchall(
         "SELECT id, chat_id AS chatId, kind, title, body, created_at AS createdAt, "
-        "       urgent, read, message_id AS messageId, resolved "
+        "       urgent, read, message_id AS messageId, resolved, job_json "
         "FROM activity_items ORDER BY "
         "  CASE WHEN kind = 'approval' AND resolved IS NULL THEN 1 ELSE 0 END DESC, "
         "  created_at DESC LIMIT ?",
@@ -587,7 +590,7 @@ def upsert_activity_item(db, *, id: str, chat_id: Optional[str], kind: str, titl
                          body: str, created_at: Optional[float] = None,
                          urgent: bool = False, read: bool = False,
                          message_id: Optional[str] = None,
-                         resolved: Optional[str] = None) -> None:
+                         resolved: Optional[str] = None, job: Optional[dict] = None) -> None:
     # ON CONFLICT is one-way for user-visible progress: a replayed
     # envelope (gateway restart re-emitting the notification path) must
     # never UN-read an item, wipe a resolution, or move created_at.
@@ -596,16 +599,17 @@ def upsert_activity_item(db, *, id: str, chat_id: Optional[str], kind: str, titl
     # from the update set — pinned by test_replay_upsert_preserves_created_at).
     now = time.time()
     db.exec(
-        "INSERT INTO activity_items (id, chat_id, kind, title, body, created_at, urgent, read, message_id, resolved) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "INSERT INTO activity_items (id, chat_id, kind, title, body, created_at, urgent, read, message_id, resolved, job_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(id) DO UPDATE SET "
         "  chat_id = excluded.chat_id, kind = excluded.kind, title = excluded.title, "
         "  body = excluded.body, urgent = excluded.urgent, "
         "  read = MAX(activity_items.read, excluded.read), "
         "  message_id = excluded.message_id, "
+        "  job_json = COALESCE(excluded.job_json, activity_items.job_json), "
         "  resolved = COALESCE(activity_items.resolved, excluded.resolved)",
         (id, chat_id, kind, title, body, created_at if created_at is not None else now,
-         1 if urgent else 0, 1 if read else 0, message_id, resolved),
+         1 if urgent else 0, 1 if read else 0, message_id, resolved, json.dumps(job) if job else None),
     )
     prune_activity_items(db)
 
@@ -739,6 +743,7 @@ def upsert_msg_link(db, *, id: str, chat_id: str, role: str, content: str,
                     tool_name: Optional[str] = None,
                     tool_call_id: Optional[str] = None,
                     tool_calls: Optional[str] = None,
+                    job: Optional[dict] = None,
                     created_at: Optional[float] = None) -> None:
     """``created_at`` places a NEW row at an explicit moment (artifact
     cards sit where the document was shown, not where the write landed).
@@ -749,12 +754,13 @@ def upsert_msg_link(db, *, id: str, chat_id: str, role: str, content: str,
     db.exec(
         "INSERT INTO msg_links (id, chat_id, role, content, kind, tool_name, "
         "                       tool_call_id, tool_calls, "
-        "                       created_at, updated_at, status, agent_row_id, origin) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "                       created_at, updated_at, status, agent_row_id, origin, job_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(id) DO UPDATE SET "
         "  content = excluded.content, "
         "  kind = COALESCE(excluded.kind, msg_links.kind), "
         "  origin = COALESCE(excluded.origin, msg_links.origin), "
+        "  job_json = COALESCE(excluded.job_json, msg_links.job_json), "
         "  tool_name = COALESCE(excluded.tool_name, msg_links.tool_name), "
         "  tool_call_id = COALESCE(excluded.tool_call_id, msg_links.tool_call_id), "
         "  tool_calls = COALESCE(excluded.tool_calls, msg_links.tool_calls), "
@@ -762,7 +768,7 @@ def upsert_msg_link(db, *, id: str, chat_id: str, role: str, content: str,
         "  status = excluded.status, "
         "  agent_row_id = COALESCE(excluded.agent_row_id, msg_links.agent_row_id)",
         (id, chat_id, role, content, kind, tool_name, tool_call_id, tool_calls,
-         created, now, status, agent_row_id, origin),
+         created, now, status, agent_row_id, origin, json.dumps(job) if job else None),
     )
 
 
@@ -2955,6 +2961,7 @@ def record_envelope(db, env: Dict[str, Any], *, user_message_id: str = "") -> Op
             content=env.get("content") or env.get("text") or "",
             status="final",
             kind=env.get("kind"),
+            job=env.get("job"),
             agent_row_id=env.get("agent_row_id"),
         )
         return row_id
@@ -2974,14 +2981,17 @@ def attach_origins(db, items: List[Dict[str, Any]], *, chat_id: str) -> None:
         return
     try:
         rows = db.fetchall(
-            "SELECT id, origin, live_ask FROM msg_links WHERE chat_id = ? AND id IN (%s)" % ",".join("?" * len(ids)),
+            "SELECT id, origin, live_ask, job_json FROM msg_links WHERE chat_id = ? AND id IN (%s)" % ",".join("?" * len(ids)),
             (chat_id, *ids),
         )
     except Exception:
         return
     metadata = {r["id"]: json.loads(r["live_ask"]) for r in rows if r["live_ask"]}
+    from .parley_job_result import attach_job
+    jobs = {r["id"]: r["job_json"] for r in rows if r["job_json"]}
     by = {r["id"]: r["origin"] for r in rows}
     for it in items:
+        attach_job(it, jobs.get(it.get("parley_id")))
         o = by.get(str(it.get("parley_id") or ""))
         if str(it.get("parley_id")) in metadata:
             it["live_ask"] = metadata[str(it["parley_id"])]

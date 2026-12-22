@@ -463,13 +463,13 @@ def sage_settings(hello, client, meeting):
         raise ValueError("unsupported Sage assists")
     settings = {"assists": owner, "units": True, "speak": "always"}
     if meeting:
-        settings.update({"speak": "never"} if client else {**meeting, "speak": "when_addressed"})
+        settings.update({"speak": meeting["speak"]} if client else meeting)
     return settings
 
 
-def sage_echo(event, client, meeting, initial):
+def sage_echo(event, client, meeting, initial, expected=None):
     echo = event.get("session", {}).get("sage", {})
-    expected = ("never" if client else "when_addressed") if meeting else "always"
+    expected = expected or (("never" if client else "when_addressed") if meeting else "always")
     if (echo.get("protocol") != "sage.2"
             or echo.get("assists") != ("client" if client else "server")
             or ((meeting or initial) and echo.get("speak") != expected)

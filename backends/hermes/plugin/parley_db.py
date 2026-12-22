@@ -425,6 +425,8 @@ class ParleyDB:
         # IF NOT EXISTS on ALTER TABLE ADD COLUMN, so we swallow the
         # "duplicate column" error.
         for stmt in [
+            "ALTER TABLE msg_links ADD COLUMN job_json TEXT",
+            "ALTER TABLE activity_items ADD COLUMN job_json TEXT",
             "ALTER TABLE msg_links ADD COLUMN tool_calls TEXT",
             # 2026-12-13: a second iOS app (its own bundle id) registers beside
             # the first; a token is only valid for its own app's topic.

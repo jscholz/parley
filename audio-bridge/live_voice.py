@@ -252,8 +252,13 @@ class LiveSession:
         self.reply_utterances = {}
         self.link = self.stt_spec = None
         self.meeting_muted = False
+        self._speak_updates = collections.deque(maxlen=64)
         self._mute_lock = asyncio.Lock()
         self.track = track
+        from live_dump import LiveDump
+        self.dump = LiveDump(peer.peer_id)
+        self.playout_item = None
+        self.playout_ms = 0
         self.agent = agent
         self._send_dc = send
         self._ws = None
@@ -361,7 +366,7 @@ class LiveSession:
         payload: Optional[Dict[str, Any]] = None
         if rec is None:
             payload = {"type": "live-recording", "state": "off"}
-        elif rec.capture_id:
+        elif rec.capture_id and not rec.failed:
             payload = {"type": "live-recording", "state": "on", "capture_id": rec.capture_id}
         elif rec.failed:
             payload = {"type": "live-recording", "state": "off", "detail": "the recording could not be started"}
@@ -385,6 +390,10 @@ class LiveSession:
         if ws is None:
             return False
         try:
+            # Match ordered setting echoes to the mode at send time, including
+            # profile/mute updates interleaved with quick mode changes.
+            if self.config.meeting and self.sage2 and event.get("type") == proto.C_SESSION_UPDATE:
+                self._speak_updates.append(self.meeting_speak())
             await ws.send(json.dumps(event))
             return True
         except Exception:
@@ -402,8 +411,36 @@ class LiveSession:
 
     async def _append(self, pcm):
         link = self.link
-        if await self._send(proto.audio_append(pcm)) and link and link is self.link:
-            link.stt.feed(pcm)
+        if await self._send(proto.audio_append(pcm)):
+            self.dump.record("mic", pcm)
+            if link and link is self.link:
+                link.stt.feed(pcm)
+
+    @property
+    def wants_playback(self):
+        return self.dump.active or self._caps.has("playback_ack")
+
+    def sent_frame(self, item, pcm, *, socket=False):
+        self.dump.record("audio", pcm, item)
+        if item != self.playout_item:
+            self.playout_item = item
+            self.playout_ms = 0
+        self.playout_ms += 20
+        # Send progress every 100 ms and at queue drain, including short replies.
+        if (not socket and self.wants_playback
+                and (self.playout_ms % 100 == 20 or not self.track.queued_frames())):
+            self._dc(dict(type="live-playout", reply_id=item, sent_ms=self.playout_ms))
+
+    async def playback(self, report, socket_reply=False):
+        item = self.playout_item if socket_reply else report.get("reply_id")
+        if item != self.playout_item or not item:
+            return
+        fields = {k: report.get(k) for k in ("played_ms", "at_sample", "queued_ms") if k != "queued_ms" or k in report}
+        if any(type(v) is not int or v < 0 for v in fields.values()):
+            return
+        self.dump.record("report", report)
+        if self._caps.has("playback_ack"):
+            await self._send(dict(type="sage.playback", reply_id=item, **fields))
 
     # ── connection lifecycle ──────────────────────────────────────────
 
@@ -476,6 +513,7 @@ class LiveSession:
                 self._state("reconnecting", f"retrying in {delay:.1f}s")
                 await asyncio.sleep(delay)
         finally:
+            self.dump.close()
             for task in list(self._tool_tasks):
                 task.cancel()
             await self._close_ws()
@@ -579,11 +617,16 @@ class LiveSession:
             task.add_done_callback(self._tool_tasks.discard)
         logger.info("[live] peer %s camera off: %d recent frame(s) forgotten", self.peer.peer_id, dropped)
 
+    def meeting_speak(self):
+        if self.peer.extra.get("meetingAgentSpeak") == "free":
+            return "always"
+        return "never" if self.client else "when_addressed"
+
     def _meeting_options(self):
         from live_assist import profile
         p = profile(self)
         names = list(p.names) if p else ["Agent"]
-        return {"speak": "never" if self.meeting_muted else "when_addressed", "names": names}
+        return {"speak": "never" if self.meeting_muted and not self.sage2 else self.meeting_speak(), "names": names}
 
     async def set_meeting_mute(self, muted: bool) -> None:
         if not self.config.meeting and not self.sage2:
@@ -592,6 +635,8 @@ class LiveSession:
             self.meeting_muted = muted
             if self.sage2:
                 if muted:
+                    if self.config.meeting and (self._active_response or self.track.queued_frames()):
+                        logger.info("[live] reply ended: meeting mute source=local")
                     if self._active_response:
                         self._muted.add(self._active_response)
                     self._flush_playback()
@@ -697,7 +742,8 @@ class LiveSession:
         # A reconnect with something to re-read holds the mic until the
         # server has said whether it takes earlier turns (context_seed).
         self._audio_open = False
-        self._pending_barge = None
+        self.playout_item = None
+        self._speak_updates.clear()
         self.sage2 = False
         self.commands.clear()
         self.replies.clear()
@@ -721,20 +767,22 @@ class LiveSession:
             except asyncio.TimeoutError:
                 hello = {}  # ordinary servers may wait for session.update
             self._on_extensions(hello)
+            if hasattr(self.track, "on_live_frame"):
+                self.track.on_live_frame = self.sent_frame if self.wants_playback else None
             if self.config.meeting and not self._caps.has(proto.CAP_SPEAK_CONTROL):
                 self._ending = "Meeting speak control unavailable"
                 return
             # Legacy Realtime servers have no assist negotiation. Explicit
             # client mode still fails closed when sage.2 is unavailable.
+            self.sage2 = (hello.get("session", {}).get("sage") or {}).get("protocol") == "sage.2"
             if not os.getenv("PARLEY_LIVE_ASSISTS"):
-                self.client = (hello.get("session", {}).get("sage") or {}).get("protocol") == "sage.2"
+                self.client = self.sage2
             meeting = self._meeting_options() if self.config.meeting else None
             try:
                 settings = proto.sage_settings(hello, self.client, meeting)
             except ValueError as exc:
                 self._ending = str(exc)
                 return
-            self.sage2 = bool(settings)
             if settings:
                 from dataclasses import asdict
                 from live_assist import profile
@@ -744,6 +792,9 @@ class LiveSession:
                     settings["mute"] = True
             if settings or meeting:
                 update["session"]["sage"] = settings or meeting
+            if self._caps.has("echo_cancel"):
+                sage = update["session"].setdefault("sage", {})
+                sage.setdefault("input", {})["echo"] = "cancelled" if self.peer.extra.get("echo_cancelled") else "raw"
             if self.client:
                 update["session"]["audio"]["input"].pop("transcription", None)
             await ws.send(json.dumps(update))
@@ -832,11 +883,6 @@ class LiveSession:
                         if cmd["type"] == "sage." + key:
                             self.effective[key] = cmd["on"]
             elif kind == proto.S_SAGE_UNIT:
-                if self._pending_barge and event.get("utterance_id") == self._pending_barge[0]:
-                    _, item = self._pending_barge
-                    self._pending_barge = None
-                    if item == self._audio_item and event.get("voice_measured") and event.get("voice_ms", 0) >= 350:
-                        await self.interrupt("sustained meeting speech")
                 for entry in event.get("admitted") or []:
                     self.admissions[entry["id"]] = (entry["kind"], event["input_seq"])
                 if event.get("reply_id"):
@@ -892,10 +938,17 @@ class LiveSession:
             if event["seq"] <= self._last_seq:
                 return
             self._last_seq = event["seq"]
+        if kind == proto.S_SAGE_REPLY_DONE and event.get("text"):
+            self.dump.record("text", event["text"], event.get("reply_id"))
+        if self.config.meeting and kind == proto.S_SAGE_REPLY_DONE:
+            logger.info("[live] reply ended: %s source=%s", event.get("reason"), event.get("source"))
         if self.sage2 and not self._ready and kind == proto.S_ERROR:
             raise ValueError("Sage negotiation failed")
         if self.sage2 and kind == proto.S_SESSION_UPDATED:
-            self.effective = proto.sage_echo(event, self.client, self.config.meeting, not self._ready)
+            expected = None
+            if self.config.meeting:
+                expected = self._speak_updates.popleft() if self._ready and self._speak_updates else self.meeting_speak()
+            self.effective = proto.sage_echo(event, self.client, self.config.meeting, not self._ready, expected)
             echo = self.effective
             if not self._ready:
                 if self.client:
@@ -937,10 +990,7 @@ class LiveSession:
             pass  # configuration is already on its way; ready at session.updated
         elif kind == proto.S_SPEECH_STARTED:
             self._clear_idle_warning("speech")
-            # Sage reports measured speech on the following unit, not speech_started.
-            if self.config.meeting and self.client and self.track.queued_frames() and event.get("item_id"):
-                self._pending_barge = (event["item_id"], self._audio_item)
-            else:
+            if not self.config.meeting:
                 await self.interrupt("the user started speaking")
         elif kind == proto.S_RESPONSE_CREATED:
             self._active_response = str((event.get("response") or {}).get("id") or "") or "active"
@@ -1008,6 +1058,8 @@ class LiveSession:
         response = event.get("response") or {}
         status = str(response.get("status") or "")
         rid = str(response.get("id") or "")
+        if self.config.meeting and not self.sage2:
+            logger.info("[live] reply ended: %s source=response.done", status)
         if status == proto.STATUS_CANCELLED and rid and rid not in self._muted and (
             self._active_response in (rid, "active")
         ):
@@ -1053,7 +1105,7 @@ class LiveSession:
             self._audio_item_frames = 0
         self._tail.extend(pcm)
         while len(self._tail) >= FRAME_BYTES:
-            self.track.feed(bytes(self._tail[:FRAME_BYTES]))
+            self.track.feed(bytes(self._tail[:FRAME_BYTES]), item=item_id)
             del self._tail[:FRAME_BYTES]
             self._audio_item_frames += 1
         now = time.monotonic()
@@ -1064,7 +1116,7 @@ class LiveSession:
     def _end_audio_item(self) -> None:
         """Play out the last partial frame of a finished item."""
         if self._tail:
-            self.track.feed(bytes(self._tail))  # the track pads it with silence
+            self.track.feed(bytes(self._tail), item=self._audio_item)  # the track pads it with silence
             self._tail.clear()
             self._audio_item_frames += 1
 
@@ -1090,6 +1142,8 @@ class LiveSession:
         active = self._active_response
         if not playing and not active:
             return
+        if self.config.meeting:
+            logger.info("[live] reply ended: %s source=local", why)
         unplayed = self._flush_playback()
         item, fed = self._audio_item, self._audio_item_frames
         self._reset_playback()
@@ -1123,6 +1177,8 @@ class LiveSession:
             text = partial[item_id].strip()
         if not text:
             return
+        if role == "assistant":
+            self.dump.record("text", text, item_id)
         payload: Dict[str, Any] = {
             "type": "live-transcript", "role": role, "text": text,
             "is_final": final, "item_id": self._line_id(item_id),

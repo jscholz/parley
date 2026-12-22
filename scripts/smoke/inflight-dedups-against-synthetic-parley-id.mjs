@@ -64,7 +64,7 @@ export function MOCK_SETUP(mock) {
     messages: [
       { role: 'user', content: 'a', parley_id: 'umsg_anchor_synth',
         timestamp: Date.now() / 1000 - 30 },
-      { role: 'assistant', content: 'b', parley_id: 'msg_anchor_synth',
+      { role: 'assistant', content: 'Anchor reply', parley_id: 'msg_anchor_synth',
         timestamp: Date.now() / 1000 - 29 },
     ],
     lastActiveAt: Date.now() - 10000,
@@ -157,14 +157,10 @@ export default async function run({ page, log, mock }) {
 
   // Force a /messages refetch by switching away + back.
   await clickRow(page, ANCHOR_CHAT);
-  // Wait for anchor's assistant bubble "b" to render. textContent is
-  // the only thing we can reliably grep — selector classes are on
-  // separate elements.
-  await page.waitForFunction(() => {
-    const bubbles = Array.from(document.querySelectorAll('#transcript .line.agent'));
-    return bubbles.some(b => (b.textContent || '').trim().startsWith('redacted:') &&
-                              (b.textContent || '').includes('b'));
-  }, null, { timeout: 4_000, polling: 80 });
+  await page.waitForFunction(() =>
+    Array.from(document.querySelectorAll('#transcript .line.agent'))
+      .some(b => b.textContent?.includes('Anchor reply')),
+    null, { timeout: 4_000, polling: 80 });
   await clickRow(page, CHAT_ID);
   await page.waitForFunction(
     (r) => (document.getElementById('transcript')?.textContent || '').includes(r),

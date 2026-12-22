@@ -21,7 +21,7 @@ export async function invite(req: IncomingMessage, res: ServerResponse, id: stri
   return true;
 }
 
-export function upgradeMeeting(req: IncomingMessage, socket: Duplex, head: Buffer, bridge: string, label: string) {
+export function upgradeMeeting(req: IncomingMessage, socket: Duplex, head: Buffer, bridge: string, resolveName: () => Promise<string>) {
   const key = req.headers.cookie?.match(/(?:^|;\s*)meeting=([^;]+)/)?.[1] || '';
   const id = invitations.get(key);
   if (!id || req.url !== path || req.method !== 'GET' || req.headers['sec-websocket-protocol']) {
@@ -55,10 +55,13 @@ export function upgradeMeeting(req: IncomingMessage, socket: Duplex, head: Buffe
       if (id !== start.capture_id || !capture || capture.status !== 'recording' || captureKind(capture) !== 'meeting'
           || !capture.linked_chat || capture.linked_chat !== start.chat_id) return fail('forbidden', 1008);
       if (client.readyState !== WebSocket.OPEN) return;
+      const label = await resolveName().catch(() => null);
+      if (label === null) return fail('profile_unavailable');
+      if (client.readyState !== WebSocket.OPEN) return;
       const url = new URL('/v1/rtc/meeting', bridge);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = upstream = new WebSocket(url, { maxPayload: 65536 });
-      ws.on('open', () => ws.send(JSON.stringify({ ...start, meeting: label, agentLabel: label })));
+      ws.on('open', () => ws.send(JSON.stringify({ ...start, meeting: label || 'Agent', agentLabel: label })));
       ws.on('error', () => fail('upstream'));
       ws.on('close', code => client.close([1000, 1002, 1008].includes(code) ? code : 1011));
       ws.on('message', (frame, binary) => {

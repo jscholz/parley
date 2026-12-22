@@ -36,13 +36,13 @@
  * server pushes them through the same agent-input channel.
  */
 
+import { watchPlayback } from './playback.ts';
 import { log, diag } from '../../util/log.ts';
 import * as speechCaps from '../../speechCapabilities.ts';
 import { apiUrl } from '../../apiBase.ts';
 import { logAudioState } from '../shared/headphones.ts';
 import { playFeedback, haptic } from '../shared/feedback.ts';
 import * as audioPlatform from '../shared/platform.ts';
-import { getAgentLabel } from '../../config.ts';
 import { liveCallOptions, type LiveCallSave } from './callStyle.ts';
 import * as settings from '../../settings.ts';
 import type {
@@ -1079,7 +1079,10 @@ export async function open(
   // RTCPeerConnection.ondatachannel; messages are JSON envelopes
   // (transcript / reply-delta) routed through onDataChannelEvent.
   const dataChannel = pc.createDataChannel('events', { ordered: true });
-  if (mode === 'live') watchProfile(dataChannel);
+  if (mode === 'live') {
+    watchProfile(dataChannel);
+    watchPlayback(pc, dataChannel, () => active?.remoteAudio);
+  }
   dataChannel.addEventListener('open', () => {
     log('[webrtc] data channel open');
   });
@@ -1374,6 +1377,11 @@ export async function open(
 
   let answer: { peer_id: string; sdp: string; type: string } | null = null;
   try {
+    if (mode === 'live') {
+      const mic = await micPromise;
+      if (active?.pc !== pc) return;
+      offerPayload.echoCancelled = mic.getAudioTracks()[0]?.getSettings?.().echoCancellation === true;
+    }
     const tPostStart = performance.now();
     const res = await fetch(apiUrl('/api/rtc/offer'), {
       method: 'POST',
@@ -1702,8 +1710,8 @@ export class WebRTCSTTProvider implements STTProvider {
 export const defaultWebRTCSTTProvider = new WebRTCSTTProvider();
 
 export function liveProfile() {
-  const { agentAliases, agentAbout } = settings.get();
-  return { agentLabel: getAgentLabel(), agentAliases, agentAbout };
+  const { agentName, agentAliases, agentAbout, meetingAgentSpeak } = settings.get();
+  return { agentLabel: agentName, agentAliases, agentAbout, meetingAgentSpeak };
 }
 
 export function watchProfile(channel: RTCDataChannel) {

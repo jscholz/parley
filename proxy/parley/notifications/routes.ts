@@ -221,7 +221,7 @@ export async function handleParleySetPreferences(req: any, res: any): Promise<vo
 /** POST /api/parley/notifications/visibility
  *  PWA reports a visibility transition (document.visibilitychange or
  *  a chat switch). Body:
- *    { state: 'visible' | 'hidden', chat_id?: string }
+ *    { state: 'visible' | 'hidden', chat_id?: string, viewer_id?: string }
  *
  *  Updates the proxy's per-chat engagement clock; the dispatch gate
  *  consults it to suppress redundant pushes while the user is actively
@@ -238,7 +238,7 @@ export async function handleParleyVisibility(req: any, res: any): Promise<void> 
   if (!body || (body.state !== 'visible' && body.state !== 'hidden')) {
     return sendJson(res, 400, {
       error: 'invalid_body',
-      detail: 'Expected { state: "visible" | "hidden", chat_id?: string }',
+      detail: 'Expected { state: "visible" | "hidden", chat_id?: string, viewer_id?: string }',
     });
   }
   // chat_id is optional but, when present, must be a string. Reject
@@ -252,7 +252,11 @@ export async function handleParleyVisibility(req: any, res: any): Promise<void> 
     });
   }
   const chatId = typeof body.chat_id === 'string' ? body.chat_id : '';
-  recordVisibility(body.state, chatId);
+  if (body.state === 'visible' && !chatId) return sendJson(res, 400, { error: 'missing_chat_id' });
+  if (body.viewer_id !== undefined && typeof body.viewer_id !== 'string') {
+    return sendJson(res, 400, { error: 'invalid_viewer_id' });
+  }
+  recordVisibility(body.state, chatId, body.viewer_id);
   sendJson(res, 200, { ok: true });
 }
 

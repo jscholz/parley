@@ -772,3 +772,39 @@ test('two returning voices use majority overlap despite shuffled IDs and a new p
     30000, 60000, 0);
   assert.deepEqual(result.map(r => [r.t_ms, r.speaker]), [[30000, 2], [36000, 1], [40000, 3]]);
 });
+
+test('discard during diarization preserves the transcript and suppresses completion', async () => {
+  const { discardCapture, restoreCapture, finalizeCapture } = await import('../capture.ts');
+  const { fn } = diarizedBridge([{ speaker: 1, start: 0, text: 'late text' }]);
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  let waiting = false;
+  const pushes: unknown[] = [];
+  const sent = wire(fn, {
+    pushFn: (event: unknown) => pushes.push(event),
+    stitchFn: async (_files: string[], out: string) => {
+      waiting = true;
+      await paused;
+      await fs.writeFile(out, 'audio');
+      return out;
+    },
+  });
+  const { id } = await createCapture({ linkedChat: 'parley:late', diarize: true });
+  await seg(id, 0, 0);
+  await stopCapture(id);
+  await waitFor(async () => waiting);
+  const file = path.join(dir, id, 'transcript.md');
+  const before = await fs.readFile(file, 'utf8');
+  await discardCapture(id);
+  pushes.length = 0;
+  release();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(await finalizeCapture(id), false);
+  const after = await getCapture(id);
+  assert.equal(after.status, 'discarded');
+  assert.equal(after.diarized_at, undefined);
+  assert.deepEqual(pushes, []);
+  assert.equal(await fs.readFile(file, 'utf8'), before);
+  assert.deepEqual(sent, []);
+  assert.equal((await restoreCapture(id)).status, 'complete');
+});

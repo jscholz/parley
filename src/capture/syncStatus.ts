@@ -30,6 +30,7 @@ import { log } from '../util/log.ts';
 export interface CaptureSyncState {
   /** Sealed segments on this device the server has not acked yet. */
   pending: number;
+  blocked?: string;
   /** Size of the backlog being drained; resets once pending hits 0.
    *  "Uploading 57 of 132" is (batch - pending + 1) of batch. */
   batch: number;
@@ -96,6 +97,11 @@ async function resolveTitles(ids: string[]): Promise<void> {
   if (state.pending === 0) return;              // drained while we looked
   if (titles.join('\u0000') === state.titles.join('\u0000')) return;
   state.titles = titles;
+  emit();
+}
+
+export function reportBlocked(reason: string): void {
+  state.blocked = reason;
   emit();
 }
 

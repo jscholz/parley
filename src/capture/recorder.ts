@@ -16,7 +16,7 @@
 
 import {
   putSegment, putPartialSegment, removeSegment, segmentKey, finalizePartials, clearExpired,
-  putLedger, getLedger, updateLedger, removeLedger,
+  putLedger, getLedger, updateLedger, removeLedger, listPending, listLedger,
 } from './segmentStore.ts';
 import { mintChatId } from '../conversations.ts';
 import * as speechCaps from '../speechCapabilities.ts';
@@ -200,7 +200,8 @@ function ensureUploader(): Uploader {
   if (uploader) return uploader;
   uploader = createUploader({
     onDrained: () => { state.uploaderPending = 0; state.uploadedSegments = state.sealedSegments; emit(); },
-    onDropped: () => { syncPending(); },
+    onDropped: (_, reason) => { syncPending(); syncStatus.reportBlocked(reason); },
+    onBlocked: (_, reason) => syncStatus.reportBlocked(reason),
     onAcked: (seg) => { for (const cb of ackListeners) cb(seg.captureId, seg.seq); },
     externalPending: (captureId) => (engine?.kind === 'native' ? engine.pendingUploads(captureId) : 0),
     onNetwork: (online) => {
@@ -254,6 +255,12 @@ export function resumePendingUploads(): void {
     .catch(() => 0)
     .then(async (n) => {
       if (n) log(`[capture] dropped ${n} buffered segment(s) past the ${Math.round(LOCAL_RETENTION_MS / 86400000)}d retention window`);
+      // A new session can recover a refused registration after configuration changes.
+      for (const entry of await listLedger().catch(() => [])) {
+        if (entry.registrationStatus && !entry.discardedAt) {
+          await updateLedger(entry.id, { registerFailed: undefined, registrationStatus: undefined }).catch(() => null);
+        }
+      }
       const promoted = await finalizePartials().catch(() => 0);
       if (promoted) log(`[capture] promoted ${promoted} partial segment(s) a previous session left unsealed`);
       ensureUploader().kick();
@@ -572,9 +579,13 @@ export async function stopMeetingCapture(): Promise<void> {
   // 15 s; the sync continues in the background — or next launch.
   const ledgerOk = await updateLedger(captureId, { stopRequested: true }).catch(() => null);
   if (!ledgerOk) {
-    void eng.drained(captureId).then(() => fetch(apiUrl(`/api/parley/captures/${captureId}/stop`), {
-      method: 'POST', headers: lifecycleHeaders(),
-    }).catch(() => { /* stale heal completes it server-side */ }));
+    void eng.drained(captureId).then(async () => {
+      if (eng.pendingUploads(captureId) || (await listPending()).some(s => s.captureId === captureId)) return;
+      const res = await fetch(apiUrl(`/api/parley/captures/${captureId}/stop`), {
+        method: 'POST', headers: lifecycleHeaders(),
+      });
+      if (!res.ok) log(`[capture] fallback stop refused: HTTP ${res.status}`);
+    }).catch(() => { /* stale heal completes it server-side */ });
   }
   ensureUploader().kick();
   eng.kick();
@@ -608,7 +619,7 @@ export async function cancelMeetingCapture(): Promise<string | null> {
   eng.disarm();
   const entry = await getLedger(captureId).catch(() => null);
   if (entry && !entry.registered) {
-    await updateLedger(captureId, { registerFailed: 'discarded before it synced' }).catch(() => null);
+    await updateLedger(captureId, { discardedAt: Date.now(), registerFailed: 'discarded before it synced' }).catch(() => null);
     log(`[capture] canceled ${captureId} before it synced — audio kept on device for the retention window`);
     return null;
   }
@@ -619,9 +630,12 @@ export async function cancelMeetingCapture(): Promise<string | null> {
       body: JSON.stringify({ reason: 'user_discard_pill' }),
     });
     if (!res.ok) {
-      log(`[capture] discard of ${captureId} answered ${res.status} — server reconciles via sweep`);
+      log(`[capture] discard of ${captureId} answered ${res.status}`);
+      return null;
     }
-  } catch { /* server unreachable — stale-recording auto-heal resolves it in place */ }
+    await updateLedger(captureId, { discardedAt: Date.now() });
+    ensureUploader().kick();
+  } catch { return null; }
   log(`[capture] canceled ${captureId} → Recently Deleted (recoverable)`);
   return captureId;
 }
@@ -633,6 +647,8 @@ export async function restoreDiscardedCapture(captureId: string): Promise<void> 
     method: 'POST', headers: lifecycleHeaders(),
   });
   if (!res.ok) throw new Error(`restore failed (${res.status})`);
+  await updateLedger(captureId, { discardedAt: undefined });
+  ensureUploader().kick();
 }
 
 /** Pause = the engine seals and RELEASES the mic (the OS indicator must
@@ -658,31 +674,15 @@ export function markMoment(): void {
   emit();
   const tMs = nowMs();
   const captureId = state.captureId;
-  if (!state.registered || state.offline) {
-    void updateLedger(captureId, (e) => { e.marks.push(tMs); }).then(() => ensureUploader().kick());
-    return;
-  }
-  void fetch(apiUrl(`/api/parley/captures/${captureId}/marks`), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ t_ms: tMs }),
-  }).catch(() => {
-    void updateLedger(captureId, (e) => { e.marks.push(tMs); });
-  });
+  void updateLedger(captureId, e => { e.marks.push(tMs); }).then(() => ensureUploader().kick());
 }
 
-/** Rename / re-link from the pill sheet — thin PATCH passthrough. */
+/** Persist the latest title before the uploader sends it. */
 export async function renameCapture(title: string): Promise<void> {
   if (!state.captureId) return;
   state.title = title;
   emit();
   const captureId = state.captureId;
-  const entry = await updateLedger(captureId, (e) => { e.title = title; if (e.registered) e.titleDirty = true; }).catch(() => null);
-  if (entry && !entry.registered) return;
-  await fetch(apiUrl(`/api/parley/captures/${captureId}`), {
-    method: 'PATCH',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ title }),
-  }).then((res) => { if (res.ok) void updateLedger(captureId, { titleDirty: false }); })
-    .catch(() => { /* titleDirty → the uploader retries */ });
+  await updateLedger(captureId, { title, titleDirty: true });
+  ensureUploader().kick();
 }

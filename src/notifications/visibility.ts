@@ -31,6 +31,9 @@ import { apiUrl } from '../apiBase.ts';
 
 type VisibilityState = 'visible' | 'hidden';
 
+// Per document, including tabs opened by duplicating another tab.
+const viewerId = crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+
 // Heartbeat cadence — must be less than the proxy-side
 // ENGAGED_WINDOW_MS (currently 10s). 8s keeps foreground engagement
 // fresh while avoiding the old 1.5s phone battery/network tax. Hidden
@@ -94,9 +97,9 @@ function syncHeartbeat(): void {
 async function postVisibility(state: VisibilityState, chatId: string): Promise<void> {
   try {
     await fetch(apiUrl('/api/parley/notifications/visibility'), {
-      method: 'POST',
+      method: 'POST', keepalive: true,
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ state, chat_id: chatId || undefined }),
+      body: JSON.stringify({ viewer_id: viewerId, state: chatId ? state : 'hidden', chat_id: chatId || undefined }),
     });
   } catch (e: any) {
     // Network drops happen; the next visibilitychange will re-report.
@@ -170,9 +173,7 @@ export function initVisibilityReporting(getViewed: () => string | null): void {
 }
 
 /** Reports the user switched to chat `chatId`. Called from
- *  sessionDrawer.setViewed. Reports state=visible (the only sensible
- *  state if the user just clicked a chat); the proxy times-out the
- *  signal naturally after the engagement window. */
+ *  sessionDrawer.setViewed. Leaving the chat releases the lease. */
 export function reportChatSwitch(chatId: string | null): void {
   if (!initialized) return;
   const id = chatId || '';

@@ -8,6 +8,7 @@ export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
 export function MOCK_SETUP(mock) {
+  mock.seedUserSetting('agentName', '');
   mock.addChat('meeting-live-seed', { title: 'Seed', messages: [], lastActiveAt: Date.now() });
 }
 
@@ -20,6 +21,8 @@ export default async function run({ page, mock }) {
   await page.click('#meeting-options');
   await mode('audio').click();
   assert.equal(await mode('audio').getAttribute('aria-checked'), 'true');
+  assert.equal((await mode('video').textContent()).trim(), 'Video');
+  assert.equal(await mode('video').getAttribute('title'), null);
   await mode('video').click();
   assert.equal(await mode('video').getAttribute('aria-checked'), 'true');
   assert.equal(await page.evaluate(() => localStorage.getItem('parley.meetingMode')), 'video');
@@ -62,9 +65,14 @@ export default async function run({ page, mock }) {
   assert.equal(await page.textContent('#meeting-start-label'), 'Record a video meeting');
   assert.ok(await page.isVisible('#meeting-video-icon'));
   const join = page.locator('#meeting-join');
-  assert.equal((await join.textContent()).trim(), 'Agent joins');
+  assert.equal((await join.textContent()).trim(), 'Include agent');
+  assert.equal(await join.getAttribute('role'), 'switch');
+  assert.ok(await join.locator('.mic-toggle-switch').isVisible());
   assert.equal(await join.isChecked(), false);
   await join.click();
+  assert.ok(await join.isChecked());
+  assert.ok(await mode('video').locator('.call-style-check').isVisible());
+  assert.equal(await mode('audio').locator('.call-style-check').isVisible(), false);
   await page.keyboard.press('Escape');
   assert.equal(await join.isVisible(), false);
   assert.equal(await page.evaluate(() => localStorage.getItem('parley.meetingJoin')), '1');
@@ -82,16 +90,21 @@ export default async function run({ page, mock }) {
   });
   assert.equal(offer.mode, 'live');
   assert.ok(offer.meeting && offer.chat_id);
-  assert.equal(offer.agentLabel, offer.meeting);
+  assert.equal(offer.agentLabel, '');
+  assert.equal(offer.meeting, 'Agent');
+  assert.equal(offer.meetingAgentSpeak, 'addressed');
+  await page.selectOption('#meeting-speak', 'free');
+  assert.equal(await page.evaluate(() => window.meetingControl.meetingAgentSpeak), 'free');
   assert.deepEqual(offer.agentAliases, []);
   assert.equal(offer.agentAbout, '');
   await page.evaluate(async () => {
     const settings = await import('/build/settings.mjs');
+    settings.set('agentName', 'Atlas');
     settings.set('agentAliases', ['Al']);
     settings.set('agentAbout', 'read calendars');
   });
   assert.deepEqual(await page.evaluate(() => window.meetingControl), {
-    type: 'agent-profile', agentLabel: offer.meeting, agentAliases: ['Al'], agentAbout: 'read calendars',
+    type: 'agent-profile', agentLabel: 'Atlas', meetingAgentSpeak: 'free', agentAliases: ['Al'], agentAbout: 'read calendars',
   });
   assert.equal(offer.liveCallSave, 'off');
   assert.equal(offer.meeting_pass, undefined);
@@ -112,7 +125,9 @@ export default async function run({ page, mock }) {
   await page.locator('#capture-pill').evaluate(pill => { pill.style.width = '366px'; });
   assert.ok(await page.evaluate(() => {
     const pill = document.querySelector('#capture-pill');
-    return pill.scrollWidth <= pill.clientWidth && !document.querySelector('#meeting-camera').offsetWidth;
+    return document.querySelector('#transcript').getBoundingClientRect().bottom <= pill.getBoundingClientRect().top + 1
+      && pill.scrollWidth <= pill.clientWidth && !document.querySelector('#meeting-camera').offsetWidth
+      && document.querySelector('#meeting-speak').offsetWidth > 0;
   }));
   await page.click('#capture-pill-timer');
   await page.waitForSelector('.capture-sheet-row:text-matches("^Mute ")');
@@ -138,7 +153,8 @@ export default async function run({ page, mock }) {
   await page.waitForSelector('#meeting-voice.held');
   await event({ type: 'live-transcript', role: 'assistant', item_id: 'a', text: 'Let me check that for you.', is_final: true });
   await page.waitForSelector('#meeting-voice.speaking');
-  assert.equal(await page.evaluate(() => window.captionTrack.enabled), aec);
+  assert.equal(await page.evaluate(() => window.captionTrack.enabled), true);
+  assert.equal(offer.echoCancelled, aec === true);
   assert.ok(await page.evaluate(async () => {
     const mic = await import('/build/audio/shared/capture.mjs');
     return mic.getActiveStream().getAudioTracks()[0].enabled;
@@ -188,7 +204,7 @@ export default async function run({ page, mock }) {
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   assert.equal(offer.mode, 'live');
   const rejoined = page.waitForResponse(r => r.url().endsWith('/api/rtc/offer') && r.ok());
-  assert.equal(await page.getAttribute('#meeting-invite', 'aria-label'), 'Invite agent');
+  assert.equal(await page.getAttribute('#meeting-invite', 'aria-label'), 'Include agent');
   await page.click('#meeting-invite');
   await rejoined;
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');

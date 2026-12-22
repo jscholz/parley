@@ -301,18 +301,18 @@ async def handle_visibility(ctx, request: web.Request) -> web.Response:
     body = await _read_json(request)
     raw_chat_id = body.get("chat_id") or body.get("chatId")
     visible = body.get("visible") is True or body.get("state") in ("visible", "focus")
-    if not raw_chat_id:
-        return _json({"error": "invalid_request", "message": "chat_id required"}, status=400)
-    # Normalize before recording — dispatch path keys engagement on the
-    # stripped chat_id. See _strip_source_prefix docstring for the
-    # asymmetric-key normalization rationale.
-    chat_id = _strip_source_prefix(raw_chat_id)
-    if not chat_id:
+    if not visible and body.get("state") not in ("hidden", "blur") and body.get("visible") is not False:
+        return _json({"error": "invalid_request"}, status=400)
+    viewer = body.get("viewer_id", "")
+    if not isinstance(viewer, str) or not isinstance(raw_chat_id or "", str):
+        return _json({"error": "invalid_request"}, status=400)
+    chat_id = _strip_source_prefix(raw_chat_id or "")
+    if visible and not chat_id:
         return _json({"error": "invalid_request", "message": "chat_id required"}, status=400)
     if visible:
-        ctx.dispatcher.engagement.mark_visible(chat_id)
+        ctx.dispatcher.engagement.mark_visible(chat_id, viewer)
     else:
-        ctx.dispatcher.engagement.mark_hidden(chat_id)
+        ctx.dispatcher.engagement.mark_hidden(chat_id, viewer)
     return _json({"ok": True, "chat_id": chat_id, "visible": visible})
 
 
@@ -524,6 +524,7 @@ async def handle_activity(ctx, request: web.Request) -> web.Response:
         kind=str(kind),
         title=title,
         body=item_body,
+        job=body.get("job") if kind == "cron" and isinstance(body.get("job"), dict) else None,
         created_at=created_at if isinstance(created_at, (int, float)) else None,
         urgent=body.get("urgent") is True,
         read=body.get("read") is True,

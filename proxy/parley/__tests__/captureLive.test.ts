@@ -610,3 +610,12 @@ test('text-only calls keep lines and card metadata but refuse media', async () =
   assert.equal(rowCalls.length, 1);
   assert.deepEqual(meetingHookCalls, []);
 });
+
+test('late live completion cannot revive a discarded call', async () => {
+  const { finalizeCapture } = await import('../capture.ts');
+  const call = await liveCall();
+  await stopCapture(call.id);
+  await discardCapture(call.id);
+  assert.equal(await finalizeCapture(call.id), false);
+  assert.equal((await getCapture(call.id)).status, 'discarded');
+});

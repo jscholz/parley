@@ -37,9 +37,10 @@ from ..parley_dispatcher import (
     is_approval_prompt,
     _is_kind_enabled,
     _is_push_eligible,
-    _parse_cron_content,
+
     _strip_leading_metadata,
 )
+from ..parley_job_result import parse_job
 from ..parley_db import ParleyDB
 from .. import parley_state as state
 
@@ -494,13 +495,13 @@ def test_parse_cron_content_canonical():
         "\n"
         "To stop or manage this job, send me a new message."
     )
-    p = _parse_cron_content(raw)
+    p = parse_job(raw)
     assert p == {"task_name": "my task", "job_id": "xyz", "body": "The body."}
 
 
 def test_parse_cron_content_unknown_shape_passes_through():
-    p = _parse_cron_content("not a cron wrapper")
-    assert p == {"task_name": "", "job_id": "", "body": "not a cron wrapper"}
+    p = parse_job("not a cron wrapper")
+    assert p is None
 
 
 def test_strip_leading_metadata():
@@ -666,3 +667,15 @@ def test_plain_push_body_before_clipping():
     raw = "## **Report**\n- *Read* [here](https://example.org/" + "x" * 300 + ")\n1. `file_name` _today_"
     assert _build_payload({"type": "reply_final"}, body_override=raw)["body"] == (
         "Report\nRead here\nfile_name today")
+
+
+def test_viewer_switch_hide_and_expiry(dispatcher):
+    leases = dispatcher.engagement
+    leases.mark_visible("chat", "a")
+    leases.mark_visible("chat", "b")
+    leases.mark_hidden("", "b")
+    assert leases.is_engaged("chat")
+    leases.mark_visible("next", "a")
+    assert not leases.is_engaged("chat")
+    assert leases.is_engaged("next")
+    assert not leases.is_engaged("next", now_ms=10**15)

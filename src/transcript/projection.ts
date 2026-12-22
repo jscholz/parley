@@ -29,6 +29,7 @@
  *     pendingSend's `messageId`. The dedup happens here, before the
  *     reconciler sees the list.
  */
+import { jobResult, notificationText } from '../notifications/job.ts';
 import { stripAttachmentNotes, pdfNotices } from './attachmentNotes.ts';
 
 /** The text that identifies a USER message for twin matching. The gateway runs
@@ -235,7 +236,7 @@ export function project(state: ChatState): BubbleSpec[] {
         pushDurableSpec({
           kind: 'notification',
           key,
-          text: stripCronBoilerplate(item.content || '', item.kind),
+          text: notificationText(item),
           timestamp: ts,
           notificationKind: item.kind || 'cron',
         });
@@ -302,7 +303,7 @@ export function project(state: ChatState): BubbleSpec[] {
       pushDurableSpec({
         kind: 'notification',
         key,
-        text: item.content || '',
+        text: notificationText(item),
         timestamp: ts,
         notificationKind: item.kind || 'notification',
       });
@@ -510,7 +511,7 @@ export function project(state: ChatState): BubbleSpec[] {
         specs.push({
           kind: 'notification',
           key,
-          text: env.content || '',
+          text: notificationText(env),
           timestamp: inflightTs++,
           notificationKind: env.kind || 'notification',
           ...(typeof env.command === 'string' ? { command: env.command } : {}),
@@ -984,13 +985,11 @@ function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): Bu
 
 // ── helpers ────────────────────────────────────────────────────────────
 
-const CRONJOB_RESPONSE_RE = /^Cronjob Response:\s*.+?\s*\n\(job_id:\s*[^)]+\)\s*\n-+/;
-
 function isNotificationLikeItem(item: ConversationItem): boolean {
   if (typeof item.kind === 'string' && item.kind.length > 0) return true;
   // Shape detection for legacy rows persisted without the kind tag.
   const c = typeof item.content === 'string' ? item.content : '';
-  return CRONJOB_RESPONSE_RE.test(c);
+  return !!jobResult(c, item.job);
 }
 
 /** A line said during a live voice call (docs/LIVE_VOICE.md §Recording):
@@ -1026,18 +1025,6 @@ function artifactSpecFromItem(item: ConversationItem, key: string, ts: number): 
     ...(a?.text_only ? { text_only: true } : {}),
     ...(typeof a?.video === 'boolean' ? { video: a.video } : {}),
   };
-}
-
-function stripCronBoilerplate(text: string, kind: string | undefined): string {
-  if (kind !== 'cron' && !CRONJOB_RESPONSE_RE.test(text)) return text;
-  const headerRe = /^Cronjob Response:\s*(.+?)\s*\n\(job_id:\s*([^)]+)\)\s*\n-+\s*\n+([\s\S]*?)(?:\n+To stop or manage this job[^\n]*\.?\s*)?$/;
-  const match = headerRe.exec(text);
-  if (match) {
-    const taskName = match[1].trim();
-    const agentBody = match[3].trim();
-    return `**${taskName}**\n\n${agentBody}`;
-  }
-  return text;
 }
 
 function userKey(item: ConversationItem): string {

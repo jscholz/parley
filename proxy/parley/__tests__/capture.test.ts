@@ -75,7 +75,7 @@ test('sha mismatch → 409, nothing persisted', async () => {
     () => putSegment(m.id, 0, Buffer.from('real bytes'), {
       t0Ms: 0, mime: 'audio/mp4', sha256: 'deadbeef'.repeat(8),
     }),
-    (e: CaptureError) => e.status === 409,
+    (e: CaptureError) => e.status === 409 && e.code === 'sha_mismatch',
   );
   const after = await getCapture(m.id);
   assert.equal(after.segments.length, 0);
@@ -92,7 +92,7 @@ test('idempotent re-upload: same bytes ack as duplicate, different bytes 409', a
 
   await assert.rejects(
     () => putSegment(m.id, 3, Buffer.from('DIFFERENT bytes'), { t0Ms: 0, mime: 'audio/webm' }),
-    (e: CaptureError) => e.status === 409,
+    (e: CaptureError) => e.status === 409 && e.code === 'sequence_conflict',
   );
 });
 
@@ -104,7 +104,7 @@ test('segments still accepted after stop is requested… but not after terminal 
   await stopCapture(m.id);   // Phase 1 goes straight to 'complete'
   await assert.rejects(
     () => putSegment(m.id, 0, Buffer.from('late'), { t0Ms: 0, mime: 'audio/mp4' }),
-    (e: CaptureError) => e.status === 409,
+    (e: CaptureError) => e.status === 409 && e.code === 'frozen',
   );
 });
 
@@ -307,10 +307,12 @@ test('segment upload reads x-parley-* headers', async () => {
   const { Readable } = await import('node:stream');
   const mkRes = () => {
     let status = 0;
+    let body: unknown;
     return {
       writeHead(code: number) { status = code; return this; },
       setHeader() { /* noop */ },
-      end() { /* noop */ },
+      end(data: string) { body = JSON.parse(data); },
+      get body() { return body; },
       get status() { return status; },
     } as any;
   };
@@ -346,6 +348,23 @@ test('segment upload reads x-parley-* headers', async () => {
     mismatch, cap.id, '1',
   );
   assert.equal(mismatch.status, 409);
+  assert.equal(mismatch.body.code, 'sha_mismatch');
+  assert.match(mismatch.body.message, /sha256 mismatch/);
+  assert.equal(mismatch.body.error, mismatch.body.message);
+
+  const replay = mkRes();
+  await handleCaptureSegment(mkReq(bytes, {}), replay, cap.id, '0');
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.code, 'duplicate');
+  assert.equal(replay.body.duplicate, true);
+
+  await stopCapture(cap.id);
+  const frozen = mkRes();
+  await handleCaptureSegment(mkReq(bytes, {}), frozen, cap.id, '1');
+  assert.equal(frozen.status, 409);
+  assert.equal(frozen.body.code, 'frozen');
+  assert.match(frozen.body.error, /frozen/);
+  assert.equal(frozen.body.message, frozen.body.error);
 });
 
 // ── GET /captures/{id}/transcript — the stale-doc heal path ───────────
@@ -947,4 +966,32 @@ test('recordJournal: the native recorder\'s lines are kept verbatim and the turn
   const rows = (await readCaptureAudit()).filter((r: any) => r.capture_id === m.id && r.action === 'recorder');
   assert.equal(rows.length, 2, 'the interruption and the failed re-acquire are audit rows; the start line is not');
   assert.match(String(rows[0].reason), /INTERRUPTED/);
+});
+
+test('lost mark and segment acknowledgements replay once, even after stop', async () => {
+  const { id } = await createCapture({});
+  await activateCapture(id);
+  const send = () => putSegment(id, 0, Buffer.from('same'), { mime: 'audio/mp4', t0Ms: 0 });
+  await send();
+  await addMark(id, 47);
+  await stopCapture(id);
+  assert.equal((await send()).duplicate, true);
+  assert.deepEqual((await addMark(id, 47)).marks, [{ t_ms: 47 }]);
+  const { purgeCaptureAudio } = await import('../capture.ts');
+  await purgeCaptureAudio(id);
+  await assert.rejects(send, { status: 409, code: 'frozen' });
+});
+
+test('only one transcribing completion wins, including a failed result', async () => {
+  const { setCaptureHooks, finalizeCapture } = await import('../capture.ts');
+  setCaptureHooks({ onStopRequested: () => true });
+  try {
+    const { id } = await createCapture({});
+    await activateCapture(id);
+    assert.equal(await finalizeCapture(id), false);
+    await stopCapture(id);
+    assert.equal(await finalizeCapture(id, { failed: true }), true);
+    assert.equal(await finalizeCapture(id), false);
+    assert.equal((await getCapture(id)).status, 'failed');
+  } finally { setCaptureHooks(null); }
 });

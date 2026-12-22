@@ -205,6 +205,7 @@ class DeepgramSTT(STTProvider):
 
         send_task = asyncio.create_task(_pump_pcm(), name="deepgram-stt-pcm-pump")
 
+        interim_start = None
         try:
             async for raw in ws:
                 # Stamp liveness BEFORE any filtering: an empty interim
@@ -224,8 +225,14 @@ class DeepgramSTT(STTProvider):
                 msg_type = payload.get("type")
                 if msg_type == "Results":
                     for t in _parse_results(payload):
+                        interim_start = t.speech_span[0] if not t.is_final and t.speech_span else None
                         yield t
                 elif msg_type == "UtteranceEnd":
+                    # A delayed boundary for the previous sentence can arrive
+                    # after the next interim. Don't promote that interim twice.
+                    end = payload.get("last_word_end")
+                    if interim_start is not None and isinstance(end, (int, float)) and 0 <= end < interim_start:
+                        continue
                     # Emit an empty final to signal end-of-utterance to
                     # callers that want to gate agent dispatch on it.
                     yield Transcript(text="", is_final=True)

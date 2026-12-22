@@ -116,7 +116,7 @@ def test_dispatch_system_reaches_web_and_native_verbatim_and_ignores_chat_gates(
     state.upsert_native_token(db, token=TOK_A, user_agent="iphone")
     state.upsert_native_token(db, token=TOK_B, user_agent="old-iphone")
     state.set_mute(db, "parley:meeting-1", True)
-    dispatcher.engagement._last_seen["parley:meeting-1"] = int(time.time() * 1000)  # looks engaged right now
+    dispatcher.engagement.mark_visible("parley:meeting-1")  # looks engaged right now
     out = dispatcher.dispatch_system({
         "title": '⚠️ "Board meeting" may not be recording',
         "body": "No audio has reached the server since it started 3m ago. Open Parley to check.",

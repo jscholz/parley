@@ -199,6 +199,14 @@ class _Upload:
     attempts: int = 0
 
 
+def _outcome(status: int, code: Any = None) -> str:
+    if 200 <= status < 300:
+        return "ok"
+    if status in (0, 401, 403, 408, 425, 429) or status >= 500 or (status == 409 and code == "sha_mismatch"):
+        return "retry"
+    return f"terminal: {code or status}"
+
+
 class LiveRecorder:
     """One call's capture. Every method that the call's hot paths use
     (``feed_user``, ``feed_model``, ``add_frame``, ``add_line``) is
@@ -239,7 +247,7 @@ class LiveRecorder:
         self._drained = False
         self._closed = asyncio.Event()
         self._ready = asyncio.Event()      # capture exists (or never will)
-        self.failed = False                # the proxy would not create one
+        self.failed = False                # lifecycle command failed
         self.on_open: Optional[Callable[[Optional[str]], None]] = None
         self.frames_kept = 0
         self.frames_lost = 0
@@ -318,10 +326,14 @@ class LiveRecorder:
                     continue
                 if self.capture_id is None:
                     continue           # no capture: nothing can be kept
-                ok = await self._deliver(item)
-                if not ok:
+                outcome = await self._deliver(item)
+                if outcome == "ok" and item.kind == "segment" and self.failed:
+                    # A stored segment implies activation, even if its POST lost the ack.
+                    self.failed = False
+                    self._opened()
+                if outcome != "ok":
                     item.attempts += 1
-                    if item.attempts >= UPLOAD_ATTEMPTS:
+                    if outcome != "retry" or item.attempts >= UPLOAD_ATTEMPTS:
                         logger.warning("[live-rec] %s %s given up after %d attempts", self.capture_id, item.path, item.attempts)
                         if item.kind == "frame":
                             self.frames_lost += 1
@@ -332,7 +344,10 @@ class LiveRecorder:
                     await asyncio.sleep(min(UPLOAD_RETRY_MAX_S, UPLOAD_RETRY_BASE_S * (2 ** (item.attempts - 1))))
             if self.capture_id is not None:
                 await self._lifecycle("/live-notes", self._counters())
-                await self._lifecycle("/stop", {})
+                status = await self._lifecycle("/stop", {})
+                if _outcome(status) != "ok":
+                    self.failed = True
+                    return
                 logger.info(
                     "[live-rec] %s closed: %d segments, %d frames kept, %d frames lost, %d segments lost, %d lines",
                     self.capture_id, self._seq, self.frames_kept, self.frames_lost, self.segments_lost, self.lines_sent,
@@ -346,11 +361,14 @@ class LiveRecorder:
         }}
 
     async def _lifecycle(self, suffix: str, body: Dict[str, Any]) -> int:
-        """A lifecycle POST, retried on no answer / 5xx (live #6)."""
+        """A lifecycle POST, with bounded retries for temporary failures (live #6)."""
         status = 0
         for attempt in range(LIFECYCLE_ATTEMPTS):
             status = await self._post_json(suffix, body)
-            if status and status < 500:
+            outcome = _outcome(status)
+            if outcome != "retry":
+                if outcome != "ok":
+                    logger.warning("[live-rec] %s %s %s", self.capture_id, suffix, outcome)
                 return status
             if attempt + 1 < LIFECYCLE_ATTEMPTS:
                 await asyncio.sleep(LIFECYCLE_RETRY_BASE_S * (2 ** attempt))
@@ -380,13 +398,18 @@ class LiveRecorder:
             self._opened()
             return
         status = await self._lifecycle("/activate", {})
+        if _outcome(status) != "ok":
+            # Keep draining buffered media. A segment can activate a pending capture.
+            self.failed = True
+            self._opened()
+            return
         logger.info("[live-rec] call recording as %s (activate %s, chat=%s)", self.capture_id, status, (self.chat_id or "-")[:24])
         self._opened()
 
     def _opened(self) -> None:
         if self.on_open is not None:
             try:
-                self.on_open(self.capture_id)
+                self.on_open(None if self.failed else self.capture_id)
             except Exception:
                 logger.debug("[live-rec] on_open failed", exc_info=True)
 
@@ -514,24 +537,17 @@ class LiveRecorder:
         q = {"segment": self._segments, "frame": self._frames}.get(item.kind, self._other)
         q.insert(0, item)
 
-    async def _deliver(self, item: _Upload) -> bool:
+    async def _deliver(self, item: _Upload) -> str:
         path = f"/api/parley/captures/{self.capture_id}{item.path}"
         if isinstance(item.body, (bytes, bytearray)):
-            status, _ = await self._request("POST", path, data=bytes(item.body), headers=item.headers)
+            status, response = await self._request("POST", path, data=bytes(item.body), headers=item.headers)
         else:
-            status, _ = await self._request("POST", path, json_body=item.body)
-        if 200 <= status < 300:
-            return True
-        if status in (400, 404, 409, 410, 413):
-            # The proxy will never take it (frozen, unknown, too big): a
-            # retry cannot help. Count it and move on.
-            logger.warning("[live-rec] %s %s refused with %s", self.capture_id, item.path, status)
-            if item.kind == "frame":
-                self.frames_lost += 1
-            elif item.kind == "segment":
-                self.segments_lost += 1
-            return True
-        return False
+            status, response = await self._request("POST", path, json_body=item.body)
+        code = response.get("code") if item.kind == "segment" and isinstance(response, dict) else None
+        outcome = _outcome(status, code)
+        if outcome.startswith("terminal"):
+            logger.warning("[live-rec] %s %s refused (%s)", self.capture_id, item.path, outcome)
+        return outcome
 
     async def _post_json(self, suffix: str, body: Dict[str, Any]) -> int:
         status, _ = await self._request("POST", f"/api/parley/captures/{self.capture_id}{suffix}", json_body=body)
