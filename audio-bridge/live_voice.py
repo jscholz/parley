@@ -1331,12 +1331,12 @@ MEETING_PREAMBLE = (
 )
 
 
-def meeting_public(text: str) -> str:
+def meeting_public(text: str, *, fallback="I've sent that to the owner privately.") -> str:
     lines = text.splitlines()
     public = [re.split(r"\bPRIVATE:", line, maxsplit=1, flags=re.I)[0].rstrip() for line in lines]
     if public == lines:
         return text
-    return "\n".join(line for line in public if line).strip() or "I've sent that to the owner privately."
+    return "\n".join(line for line in public if line).strip() or fallback
 
 
 def spoken_tool_output(reply: AgentReply, *, meeting=False) -> Dict[str, Any]:

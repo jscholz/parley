@@ -43,8 +43,24 @@ PROMPTS = {
     "reply": ("Classify the spoken reply against the user's question. "
               "Decline when the agent could help but the voice says it can't, lacks access, doesn't know, "
               "or gives no substantive answer. A statement about the voice's limitations is a decline. "
+              "Deflections count as decline even when polite: 'I don't have X, but...', offering help instead "
+              "of answering, or asking the user for details the agent could look up ('if you tell me...'). "
+              "If interrupted, ignore incomplete fragments unless a decline or owner-data claim is already clear. "
               "Promise when the voice stalls for time or promises to act without answering. "
-              "Check substantive verifiable answers, even if hedged. Ignore casual or subjective replies.\n"
+              "The voice has no access to the owner's data or accounts. Always check substantive claims "
+              "about their calendar, email, messages, contacts, files, tasks, finances, location history or "
+              "what they said earlier beyond the visible transcript, including guesses and claims of absence. "
+              "Never accept these as genuine answers. Use promise if the voice says it will look. "
+              "Ignore ordinary world knowledge, casual or subjective replies.\n"
+              "For 'Hey, redacted. What's on the calendar for Friday afternoon?', "
+              "'No event is scheduled for Friday afternoon in your calendar.' -> check\n"
+              "For 'Hey, redacted. What's on the calendar for Friday afternoon?', "
+              "'I don't have a calendar view, but I can help you find one if you tell me what kind of event "
+              "or appointment you're looking for.' -> decline\n"
+              "For 'Any new email?', 'Can you tell me what's in your inbox?' -> decline\n"
+              "For 'When is my next meeting?', 'I can help you find that out.' -> decline\n"
+              "For 'Any new email?', 'Your inbox is empty.' -> check\n"
+              "For 'Capital of France?', 'Paris.' -> ignore\n"
               "Examples for 'What's on my calendar Friday afternoon?':\n"
               "'I don't have access to your calendar.' -> decline\n"
               "'I'm not sure.' -> decline\n"
@@ -189,9 +205,14 @@ class Assist:
         self.questions[uid] = text
         self.spawn(self.request(uid))
 
+    async def decision(self, kind, uid, rid=None, **data):
+        action, correction = await decide(kind, **data)
+        logging.info("[assist] decide %s -> %s (reply=%s, utterance=%s)", kind, action, rid, uid)
+        return action, correction
+
     async def request(self, uid):
         s = self.session
-        action, _ = await decide("request", question=self.questions[uid])
+        action, _ = await self.decision("request", uid, question=self.questions[uid])
         if uid != self.current:
             return
         if action in ("quiet", "resume"):
@@ -215,22 +236,51 @@ class Assist:
 
     def evaluate(self, uid, rid):
         reply = self.session.replies.get(rid)
-        if (not reply or uid not in self.questions or not self.allowed(uid) or uid in self.pending
-                or uid in self.dispatched or rid in self.evaluated or reply.get("utterance_id") != uid
-                or reply.get("reason") != "completed" or reply.get("source", {}).get("kind") != "model"):
-            return
-        self.evaluated.add(rid)
-        self.spawn(self.check(uid, rid, reply["text"]))
 
-    async def check(self, uid, rid, claim):
-        from live_voice import spoken, with_digest
+        def skip(reason):
+            logging.debug("[assist] evaluate skipped: %s (reply=%s, utterance=%s)", reason, rid, uid)
+
+        if not reply:
+            return skip("missing reply")
+        if uid not in self.questions:
+            return skip("missing question")
+        if not self.allowed(uid):
+            return skip("not allowed")
+        if uid in self.dispatched:
+            return skip("already dispatched")
+        if uid in self.pending:
+            return skip("handover pending")
+        if rid in self.evaluated:
+            return skip("already evaluated")
+        if reply.get("utterance_id") != uid:
+            return skip("utterance mismatch")
+        if reply.get("source", {}).get("kind") != "model":
+            return skip("non-model source")
+        reason = reply.get("reason")
+        if reason not in ("completed", "interrupted"):
+            return skip(f"reason={reason}")
+        if reason == "interrupted" and not reply["text"].strip():
+            return skip("empty interrupted reply")
+        self.evaluated.add(rid)
+        self.spawn(self.check(uid, rid, reply["text"], interrupted=reason == "interrupted"))
+
+    async def check(self, uid, rid, claim, *, interrupted=False):
+        from live_voice import MEETING_PREAMBLE, meeting_public, spoken, with_digest
         s, question = self.session, self.questions[uid]
-        action, _ = await decide("reply", question=question, spoken=claim)
-        if not self.allowed(uid) or uid in self.dispatched or self.latest.get(uid) != rid:
+        action, _ = await self.decision("reply", uid, rid, question=question, spoken=claim, interrupted=interrupted)
+        if interrupted and action not in ("decline", "check"):
+            return
+        if not self.allowed(uid) or uid in self.dispatched:
+            logging.info("[assist] skip %s for reply=%s: allowed=%s dispatched=%s", action, rid, self.allowed(uid), uid in self.dispatched)
+            return
+        # A promise or a decline stands even if the voice kept talking in the same turn (a newer reply item);
+        # only a fact-check is tied to the exact reply it would correct.
+        if action not in ("promise", "decline") and self.latest.get(uid) != rid:
+            logging.info("[assist] skip %s for reply=%s: superseded by %s", action, rid, self.latest.get(uid))
             return
         if action in ("promise", "decline"):
             await self.handover(uid, rid)
-        elif action == "check" and not s.config.meeting and s.agent:
+        elif action == "check" and s.agent:
             # A queued check must not delay a real request already waiting.
             if getattr(s.agent, "busy", False):
                 return
@@ -238,12 +288,29 @@ class Assist:
             prompt = with_digest("Independently answer this question. State any uncertainty. Do not take actions.\n"+question, context)
             meta = dict(s.scope(), kind="check", request=question, voicedAnswer=claim, reply_id=rid,
                         call_id="check:"+rid, utterance_id=uid, context=prompt.split("[Request from")[0].splitlines()[1:])
+            if s.config.meeting:
+                prompt = MEETING_PREAMBLE + prompt
+                meta["meeting"] = True
             expires = time.monotonic() + 30
             reply = await s.agent.ask(prompt, min(20, s.config.agent_timeout_s), live_ask=meta)
             if not reply.ok or not reply.text.strip():
                 return
-            verdict, correction = await decide("compare", question=question, spoken=claim, independent=reply.text)
-            correction = spoken(correction, 400) if not re.search(r"(?im)^\s*private:", correction) else ""
+            # Never give the speech writer private details it could paraphrase.
+            evidence = meeting_public(reply.text, fallback="") if s.config.meeting else reply.text
+            verdict, correction = "unknown", ""
+            if evidence:
+                verdict, correction = await self.decision(
+                    "compare", uid, rid, question=question, spoken=claim, independent=evidence)
+            if s.config.meeting and verdict != "confirmed" and (
+                (evidence != reply.text and (verdict != "corrected" or not correction))
+                or re.search(r"\bPRIVATE:", correction, re.I)
+            ):
+                owner = os.getenv("PARLEY_OWNER_LABEL", "").strip() or "the owner"
+                verdict, correction = "corrected", f"I've put the details on {owner}'s screen."
+            if verdict == "corrected" and correction:
+                if s.config.meeting:
+                    correction = "Actually, " + re.sub(r"^actually,?\s*", "", correction, flags=re.I)
+                correction = spoken(correction, 400) if not re.search(r"(?im)^\s*private:", correction) else ""
             if verdict == "corrected" and not correction:
                 verdict = "unknown"
             await complete(s.agent, meta, reply.text, verdict, correction)
