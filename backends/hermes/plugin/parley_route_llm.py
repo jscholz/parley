@@ -51,6 +51,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -97,6 +98,9 @@ def _int_env(name: str, default: int, lo: int) -> int:
         return default
 
 
+_PLACEHOLDER_MODELS = frozenset({"parley-relay", "hermes", "default", "auto"})
+
+
 class RelayError(Exception):
     def __init__(self, status: int, kind: str, message: str):
         super().__init__(message)
@@ -115,6 +119,14 @@ def plan_call(body: Any) -> Dict[str, Any]:
     if not isinstance(messages, list) or not messages or not all(isinstance(m, dict) for m in messages):
         raise RelayError(400, "invalid_request_error", "messages must be a non-empty list of objects")
     extra: Dict[str, Any] = {}
+    # A caller may name another model of the SAME connected provider (a faster/smaller one for latency-critical
+    # callers such as a voice supervisor). Placeholder names keep the connected model.
+    requested = body.get("model")
+    model_override = None
+    if isinstance(requested, str) and requested.strip() and requested.strip().lower() not in _PLACEHOLDER_MODELS:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/\-]{0,95}", requested.strip()):
+            raise RelayError(400, "invalid_request_error", "model is not a valid model id")
+        model_override = requested.strip()
     if isinstance(body.get("response_format"), dict):
         extra["response_format"] = body["response_format"]
     tools = body.get("tools") if isinstance(body.get("tools"), list) and body.get("tools") else None
@@ -139,7 +151,8 @@ def plan_call(body: Any) -> Dict[str, Any]:
         reasoning = {"enabled": False}
     elif effort in _EFFORTS:
         reasoning = {"enabled": True, "effort": effort}
-    return dict(task=None, messages=[dict(m) for m in messages], temperature=temperature,
+    return dict(task=None, **({"model": model_override} if model_override else {}),
+                messages=[dict(m) for m in messages], temperature=temperature,
                 max_tokens=max_tokens, tools=tools, extra_body=extra or None, reasoning_config=reasoning,
                 timeout=float(_int_env("PARLEY_LLM_RELAY_TIMEOUT", 300, 10)))
 
