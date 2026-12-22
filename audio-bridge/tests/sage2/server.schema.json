@@ -337,8 +337,7 @@
                 }
               },
               "required": [
-                "kind",
-                "command_id"
+                "kind"
               ]
             }
           ]
@@ -602,16 +601,23 @@
             "sage": {
               "type": "object",
               "properties": {
+                "profile_set": {
+                  "type": "boolean"
+                },
                 "protocol": {
                   "const": "sage.2"
                 },
                 "quiet": {
                   "type": "boolean"
                 },
+                "hosted_assist": {
+                  "type": "boolean"
+                },
                 "assists": {
                   "enum": [
                     "server",
-                    "client"
+                    "client",
+                    "none"
                   ]
                 },
                 "speak": {

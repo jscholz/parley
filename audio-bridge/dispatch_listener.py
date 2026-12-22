@@ -190,6 +190,11 @@ def _handle_inbound(peer, raw) -> None:
         live = peer.extra.get("live_session")
         if live is not None:
             live.on_camera_off()
+    elif msg_type == "agent-profile":
+        import asyncio
+        from live_assist import update_profile
+        if live := peer.extra.get("live_session"):
+            asyncio.create_task(update_profile(live, payload))
     elif msg_type == "meeting-mute":
         import asyncio
         live = peer.extra.get("live_session")

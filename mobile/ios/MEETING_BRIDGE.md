@@ -1,12 +1,14 @@
 # iPhone meeting voice
 
-This is the proposed contract for the parallel bridge and proxy implementation. The iPhone client uses it only with realtime capability and the device rollout flag. For device testing, launch with `-parley.meetingVoice YES`. Leave it off for release. The landing menu saves the separate “joins” choice in `parley.meetingJoin`. In-chat starts require a manual invitation.
+The proxy and audio bridge share this contract. The iPhone client uses it only with realtime capability and the device rollout flag. For device testing, launch with `-parley.meetingVoice YES`. Leave it off for release. The landing menu saves the separate “joins” choice in `parley.meetingJoin`. In-chat starts require a manual invitation.
 
 ## Connection and policy
 
 Upgrade `GET /api/rtc/meeting` on the configured proxy origin over WSS (WS for local HTTP development). Use the normal authenticated session, including the proxy cookies. No query credentials or subprotocol. Authenticate before upgrade, returning HTTP 401 or 403 on failure. One socket represents one invitation on one recorder graph. No SDP, ICE, second recording, or audio backfill.
 
-The first client message is UTF-8 JSON text. All fields are required.
+Before upgrade, GET the linked capture transcript with `X-Parley-Meeting: invite` through the normal authenticated HTTP session. The proxy returns 204 and sets a single-use HttpOnly cookie scoped to this path and capture for 30 seconds. Deployments enforce user authentication at the same trusted front door as the other capture routes.
+
+The first client message is UTF-8 JSON text. All fields below are required. Optional `agentAliases` (up to eight names of 64 characters) and `agentAbout` (up to 1000 characters) supply the synced profile.
 
 ```json
 {"type":"start","mode":"live","capture_id":"cap_123_abcdef","chat_id":"parley:example","meeting":"Atlas","liveCallSave":"off","muted":false}
@@ -21,6 +23,7 @@ Require upstream speak_control. Within 15 seconds acknowledge with `{"type":"rea
 * Client binary messages contain exactly 960 bytes of signed PCM16 little-endian, 24 kHz mono, 480 samples per message. Feed these to the live session in order. Recorder taps deliver bursts. Drop overload and never retransmit.
 * Before each audible reply send `{"type":"live-reply","reply_id":1}`. IDs are strictly increasing positive UInt32 numbers per socket, including after upstream reconnects. Send paced binary messages of exactly 964 bytes, consisting of the ID as four **big-endian** bytes followed by one 960-byte PCM frame as above. Pad the final frame with silence. No end marker is required. A new ID supersedes previous audio.
 * Server `{"type":"live-interrupted"}` cancels the current ID immediately. Client `{"type":"meeting-mute","muted":true}` flushes locally and requires remote cancellation, suppression of spoken output and continued listening. False permits only new replies. Honor the initial muted field before processing any input. Routes other than the built-in speaker use listening only.
+* After ready, `{"type":"agent-profile","agentAliases":["Al"],"agentAbout":"read calendars"}` replaces the optional profile fields. The proxy owns the agent name.
 * Optional client `{"type":"camera-frame","jpeg":"..."}` carries standard base64 JPEG without a URL prefix, at most 262144 decoded bytes and one frame per second. Accept client text messages up to 350000 bytes. Drop camera context on `{"type":"camera-off"}` or disconnect.
 * Server `{"type":"live-state","state":"reconnecting"}` flushes local output. Preserve mute and numbering on recovery. States `failed` and `ended`, any error, or socket closure end participation. On close cancel upstream work, purge queued media, and release the peer without stopping the meeting. Normal client close uses 1000. A replacement graph requires a new handshake after fresh recorder data.
 

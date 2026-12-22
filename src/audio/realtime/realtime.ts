@@ -42,7 +42,7 @@ import { apiUrl } from '../../apiBase.ts';
 import { logAudioState } from '../shared/headphones.ts';
 import { playFeedback, haptic } from '../shared/feedback.ts';
 import * as audioPlatform from '../shared/platform.ts';
-import { agentRoleLabel } from '../../config.ts';
+import { getAgentLabel } from '../../config.ts';
 import { liveCallOptions, type LiveCallSave } from './callStyle.ts';
 import * as settings from '../../settings.ts';
 import type {
@@ -1079,6 +1079,7 @@ export async function open(
   // RTCPeerConnection.ondatachannel; messages are JSON envelopes
   // (transcript / reply-delta) routed through onDataChannelEvent.
   const dataChannel = pc.createDataChannel('events', { ordered: true });
+  if (mode === 'live') watchProfile(dataChannel);
   dataChannel.addEventListener('open', () => {
     log('[webrtc] data channel open');
   });
@@ -1357,7 +1358,7 @@ export async function open(
     sdp: pc.localDescription?.sdp ?? '',
     type: pc.localDescription?.type ?? 'offer',
     mode,
-    ...(mode === 'live' ? { ...liveCallOptions(callSave), agentLabel: agentRoleLabel() } : {}),
+    ...(mode === 'live' ? { ...liveCallOptions(callSave), ...liveProfile() } : {}),
     conv_name: opts?.sessionId || null,
     keyterms,
   };
@@ -1699,3 +1700,26 @@ export class WebRTCSTTProvider implements STTProvider {
  *  `WebRTCSTTProvider` or substitute a mock implementing the same
  *  interface. */
 export const defaultWebRTCSTTProvider = new WebRTCSTTProvider();
+
+export function liveProfile() {
+  const { agentAliases, agentAbout } = settings.get();
+  return { agentLabel: getAgentLabel(), agentAliases, agentAbout };
+}
+
+export function watchProfile(channel: RTCDataChannel) {
+  let previous = JSON.stringify(liveProfile());
+  const update = () => {
+    const profile = liveProfile();
+    const current = JSON.stringify(profile);
+    if (current !== previous && channel.readyState === 'open') {
+      channel.send(JSON.stringify({ type: 'agent-profile', ...profile }));
+      previous = current;
+    }
+  };
+  const lifetime = new AbortController();
+  for (const event of ['parley:agent-profile', 'parley:settings-changed']) {
+    window.addEventListener(event, update, { signal: lifetime.signal });
+  }
+  channel.addEventListener('open', update, { once: true });
+  channel.addEventListener('close', () => lifetime.abort(), { once: true });
+}

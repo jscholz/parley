@@ -23,7 +23,7 @@ COPY distributions/common/*.sh ./
 
 FROM node-base AS parley
 WORKDIR /opt/parley
-RUN apt-get update && apt-get install -y --no-install-recommends python3-venv ffmpeg ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends python3-venv git ffmpeg ca-certificates \
  && rm -rf /var/lib/apt/lists/* && install -d -o node -g node /data
 COPY --from=web /opt/parley /opt/parley
 RUN ./install-audio.sh
@@ -117,7 +117,7 @@ RUN uv="$(find /opt/hermes/tools -maxdepth 3 -type f -name uv | head -1)" && exp
 # its own under /opt/data and runs postgres directly under s6.
 ARG PG_MAJOR=18
 ARG PGDG_KEY_FPR=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
-RUN apt-get update && apt-get install -y --no-install-recommends gnupg \
+RUN apt-get update && apt-get install -y --no-install-recommends git gnupg \
  && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc \
  && fpr="$(gpg --batch --show-keys --with-colons /tmp/pgdg.asc | awk -F: '/^fpr/ {print $10; exit}')" \
  && [ "$fpr" = "$PGDG_KEY_FPR" ] || { echo "PGDG key fingerprint mismatch: $fpr" >&2; exit 1; } \

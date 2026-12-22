@@ -51,6 +51,10 @@
           "type": "string",
           "minLength": 1
         },
+        "correction_of": {
+          "type": "string",
+          "minLength": 1
+        },
         "query": {
           "type": "string",
           "minLength": 1
@@ -231,6 +235,70 @@
             "sage": {
               "type": "object",
               "properties": {
+                "profile": {
+                  "type": "object",
+                  "properties": {
+                    "agent": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "aliases": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ]
+                    },
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "abilities": {
+                      "type": "string"
+                    },
+                    "about": {
+                      "type": "string"
+                    },
+                    "tell_model": {
+                      "enum": [
+                        "none",
+                        "seed"
+                      ]
+                    },
+                    "context": {
+                      "enum": [
+                        "call",
+                        "meeting"
+                      ]
+                    },
+                    "notes": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "agent"
+                  ]
+                },
+                "names": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "assists": {
                   "enum": [
                     "server",

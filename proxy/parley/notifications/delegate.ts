@@ -8,6 +8,7 @@
 
 import * as http from 'node:http';
 import { readEnv } from '../../env.mjs';
+import { coerceValue } from "../frontend-config.ts";
 import { upstreamOrDefault } from '../index.ts';
 
 
@@ -472,6 +473,7 @@ export async function delegateUserSettingGet(
   } catch (e: any) { sendUpstreamUnavailable(res, e); }
 }
 
+
 export async function delegateUserSettingSet(
   req: http.IncomingMessage, res: http.ServerResponse, key: string,
 ) {
@@ -479,6 +481,10 @@ export async function delegateUserSettingSet(
   try { body = await readBody(req); }
   catch (e: any) { return sendJson(res, 400, { error: 'bad_body', detail: e?.message }); }
   try {
+    if (key === 'agentAbout' || key === 'agentAliases') {
+      try { body.value = coerceValue(key, body?.value); }
+      catch { return sendJson(res, 400, { error: 'invalid_profile' }); }
+    }
     const upstream: any = { key, value: body?.value };
     // Forward the CAS base only when the caller sent one — its ABSENCE
     // is meaningful upstream (absent = unconditional LWW write).

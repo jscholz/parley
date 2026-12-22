@@ -241,7 +241,7 @@ class LiveSession:
         self.peer = peer
         self.recorder = recorder          # live_recording.LiveRecorder, or None
         self.config = config
-        self.client = os.getenv("PARLEY_LIVE_ASSISTS", "server") == "client"
+        self.client = os.getenv("PARLEY_LIVE_ASSISTS") != "server"
         self.sage2 = self.quiet = False
         self.effective = {}
         self._last_seq = 0
@@ -250,7 +250,7 @@ class LiveSession:
         self.admissions = {}
         self._final_lines = set()
         self.reply_utterances = {}
-        self.assist = self.stt_spec = None
+        self.link = self.stt_spec = None
         self.meeting_muted = False
         self._mute_lock = asyncio.Lock()
         self.track = track
@@ -401,9 +401,9 @@ class LiveSession:
         await self._append(pcm)
 
     async def _append(self, pcm):
-        assist = self.assist
-        if await self._send(proto.audio_append(pcm)) and assist and assist is self.assist:
-            assist.stt.feed(pcm)
+        link = self.link
+        if await self._send(proto.audio_append(pcm)) and link and link is self.link:
+            link.stt.feed(pcm)
 
     # ── connection lifecycle ──────────────────────────────────────────
 
@@ -580,10 +580,9 @@ class LiveSession:
         logger.info("[live] peer %s camera off: %d recent frame(s) forgotten", self.peer.peer_id, dropped)
 
     def _meeting_options(self):
-        label = (self.config.meeting or self.peer.extra.get("agent_label") or "redacted").strip()
-        split = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", label)
-        split = re.sub(r"(?i)(?<=\w)bot$", " bot", split)
-        names = list(dict.fromkeys([label, split, "".join(label.split())]))
+        from live_assist import profile
+        p = profile(self)
+        names = list(p.names) if p else ["Agent"]
         return {"speak": "never" if self.meeting_muted else "when_addressed", "names": names}
 
     async def set_meeting_mute(self, muted: bool) -> None:
@@ -593,10 +592,13 @@ class LiveSession:
             self.meeting_muted = muted
             if self.sage2:
                 if muted:
+                    if self._active_response:
+                        self._muted.add(self._active_response)
                     self._flush_playback()
-                    if self.assist:
-                        self.assist.invalidate()
-                await self.command(proto.C_SAGE_MUTE, on=muted)
+                if self.link:
+                    await self.link.assist.mute(muted)
+                else:
+                    await self.command(proto.C_SAGE_MUTE, on=muted)
                 return
             if not self._caps.has(proto.CAP_SPEAK_CONTROL):
                 return  # next handshake uses the current setting
@@ -722,6 +724,10 @@ class LiveSession:
             if self.config.meeting and not self._caps.has(proto.CAP_SPEAK_CONTROL):
                 self._ending = "Meeting speak control unavailable"
                 return
+            # Legacy Realtime servers have no assist negotiation. Explicit
+            # client mode still fails closed when sage.2 is unavailable.
+            if not os.getenv("PARLEY_LIVE_ASSISTS"):
+                self.client = (hello.get("session", {}).get("sage") or {}).get("protocol") == "sage.2"
             meeting = self._meeting_options() if self.config.meeting else None
             try:
                 settings = proto.sage_settings(hello, self.client, meeting)
@@ -729,6 +735,13 @@ class LiveSession:
                 self._ending = str(exc)
                 return
             self.sage2 = bool(settings)
+            if settings:
+                from dataclasses import asdict
+                from live_assist import profile
+                if p := profile(self):
+                    settings["profile"] = asdict(p)
+                if self.meeting_muted:
+                    settings["mute"] = True
             if settings or meeting:
                 update["session"]["sage"] = settings or meeting
             if self.client:
@@ -750,9 +763,9 @@ class LiveSession:
         except Exception as e:
             logger.warning("[live] peer %s connection lost: %s", self.peer.peer_id, type(e).__name__)
         finally:
-            if self.assist:
-                self.assist.close()
-                self.assist = None
+            if self.link:
+                await self.link.aclose()
+                self.link = None
             self._held_audio.clear()
             self._audio_open = True
             self._ws = None
@@ -830,8 +843,6 @@ class LiveSession:
                     self.reply_utterances[event["reply_id"]] = event.get("utterance_id")
             elif kind == proto.S_SAGE_REPLY_DONE and event.get("reply_id"):
                 self.replies[event["reply_id"]] = event
-            if self.assist:
-                await self.assist.event(event)
         if kind == proto.S_SAGE_FRAMES_CLEARED:
             dropped = event.get("dropped")
             if isinstance(dropped, int) and dropped > 0:
@@ -888,14 +899,25 @@ class LiveSession:
             echo = self.effective
             if not self._ready:
                 if self.client:
-                    from live_assist import Assist
-                    self.assist = Assist(self)
+                    from live_assist import BridgeLink
+                    self.link = BridgeLink(self)
                 if self.meeting_muted != echo.get("mute"):
                     await self.command(proto.C_SAGE_MUTE, on=self.meeting_muted)
                 if self.quiet != echo.get("quiet"):
                     await self.command(proto.C_SAGE_QUIET, on=self.quiet)
         elif self.sage2 and not self._ready:
             return
+        if self.link:
+            handled = kind == proto.S_FUNCTION_ARGS_DONE and event.get("name") == TOOL_NAME
+            if handled:
+                cid = event.get("call_id")
+                if not cid or cid in self._seen_calls:
+                    return
+                self._seen_calls.add(cid)
+                self.link.calls[cid] = dict(event.get("sage") or {})
+            await self.link.incoming.put(event)
+            if handled:
+                return
         self._note_item(event)
         if not self._ready and kind in (proto.S_SPEECH_STARTED, proto.S_RESPONSE_CREATED, proto.S_AUDIO_DELTA):
             # A server that never acknowledged the configuration but is
@@ -948,10 +970,6 @@ class LiveSession:
                     if call["call_id"] in self._seen_calls:
                         continue
                     call["sage"] = {**(event.get("sage") or {}), **self.scope(), "call_id": call["call_id"]}
-                    if self.assist and self.assist.duplicate(call):
-                        self._seen_calls.add(call["call_id"])
-                        await self._send(proto.function_output(call["call_id"], {"error": "already delegated"}))
-                        continue
                 self._start_tool(call)
 
     def _mark_ready(self) -> None:
@@ -1202,6 +1220,12 @@ class LiveSession:
             if generation == self._generation:
                 self._session_ready.clear()
 
+    def save_completion(self, meta, answer, verdict=None, correction=""):
+        from live_assist import complete
+        task = asyncio.create_task(complete(self.agent, meta, answer, verdict, correction))
+        _CLOSING.add(task)
+        task.add_done_callback(_CLOSING.discard)
+
     async def _call_agent(self, call: Dict[str, str]) -> AgentReply:
         if call["name"] != TOOL_NAME:
             return AgentReply(False, error=f"unknown function {call['name']}")
@@ -1210,6 +1234,9 @@ class LiveSession:
             request = str((args or {}).get("request") or "").strip()
         except (ValueError, TypeError, AttributeError):
             request = ""
+        return await self.request_agent(request, call.get("sage"))
+
+    async def request_agent(self, request, meta, *, wrapped=False) -> AgentReply:
         if not request:
             return AgentReply(False, error="the request was empty")
         if self.agent is None:
@@ -1236,24 +1263,24 @@ class LiveSession:
 
         try:
             # In meetings the speaker may be someone other than the owner.
-            label = None if self.config.meeting else (self.peer.extra.get("agent_label") or "redacted")
-            prompt = with_digest(request, list(self._lines), agent_label=label)
+            label = None if self.config.meeting else self.peer.extra.get("agent_label")
+            prompt = with_digest(request, list(self._lines), agent_label=None if wrapped else label)
             if self.config.meeting:
                 if url := self.peer.extra.get("meeting_url"):
-                    capture = url.split("/")[-2]
                     stored = await meeting_context(url, self.peer.extra.get("chat_id"))
                     if stored:
                         prompt = ("[Recent meeting transcript]\n" + stored[-DIGEST_MAX_CHARS:]
                                   + "\n\n[Request from the meeting]\n" + request)
-                    prompt = f"[Capture {capture}. Live transcript: GET {url}]\n" + prompt
-                prompt = MEETING_PREAMBLE + prompt
-            meta = call.get("sage")
+                if not wrapped:
+                    from live_assist import wrap_request, profile
+                    prompt = wrap_request(self, prompt, profile(self))
             if meta:
                 context = prompt.split("[Request from")[0].splitlines()[1:]
                 if self.config.meeting:
                     meta["meeting"] = True
-                meta.update(kind="delegate", request=request,
-                            context=[line for line in context if not line.startswith("[Live call:")])
+                meta.setdefault("kind", "delegate")
+                meta.setdefault("request", request.split("\n")[-1] if wrapped else request)
+                meta["context"] = [line for line in context if not line.startswith("[Live call:")]
                 if not self.client:
                     from live_assist import hosted_request
                     hosted_request(meta)
@@ -1261,11 +1288,8 @@ class LiveSession:
                 prompt, self.config.agent_timeout_s,
                 attachments=attachments, **({"live_ask": meta} if meta else {}),
             )
-            if meta and reply.ok:
-                from live_assist import complete
-                task = asyncio.create_task(complete(self.agent, meta, reply.text))
-                _CLOSING.add(task)
-                task.add_done_callback(_CLOSING.discard)
+            if meta and reply.ok and not (wrapped and meta["kind"] == "check"):
+                self.save_completion(meta, reply.text)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -1362,8 +1386,7 @@ def with_digest(request: str, lines, *, agent_label: Optional[str] = None) -> st
         rendered.pop(0)
     if agent_label:
         label = " ".join(agent_label.split())
-        aliases = ' (also “redacted” or “redacted Bot”)' if label.lower().replace(" ", "") in ("redacted", "johnbot") else ""
-        rendered.insert(0, f'[Live call: “{label}”{aliases} refers to you, the agent. The speaker is the owner. '
+        rendered.insert(0, f'[Live call: “{label}” refers to you, the agent. The speaker is the owner. '
                            f'“Check {label}’s calendar” means check the owner’s calendar.]')
     if not rendered:
         return request

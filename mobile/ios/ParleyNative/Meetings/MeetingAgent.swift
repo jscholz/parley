@@ -24,6 +24,8 @@ final class MeetingAgent {
     private var socket: URLSessionWebSocketTask?
     private var token = UUID()
     private var replies = MeetingReplies()
+    private var profileObserver: Task<Void, Never>?
+    private var preparing: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var pending = 0
     private var queuedPlayback = 0
@@ -94,7 +96,7 @@ final class MeetingAgent {
     func toggleMute() {
         muted.toggle()
         interrupt()
-        control(["type": "meeting-mute", "muted": muted || !audible])
+        if connected { control(["type": "meeting-mute", "muted": muted || !audible]) }
     }
 
     private func interrupt() {
@@ -105,6 +107,10 @@ final class MeetingAgent {
 
     private func disconnect() {
         token = UUID()
+        profileObserver?.cancel()
+        profileObserver = nil
+        preparing?.cancel()
+        preparing = nil
         watchdog?.cancel()
         watchdog = nil
         socket?.cancel(with: .normalClosure, reason: nil)
@@ -130,6 +136,21 @@ final class MeetingAgent {
     private func connect() {
         guard invited, activated, socket == nil, relay != nil, let api, let capture else { return }
         let id = token
+        guard preparing == nil, let resource = api.absolute("/api/parley/captures/\(capture)/transcript") else { return }
+        // VERIFY-COMPILE: Verify cookie storage and task cancellation across recorder replacements.
+        preparing = Task {
+            let prefs = try? await api.prefs()
+            var access = URLRequest(url: resource, cachePolicy: .reloadIgnoringLocalCacheData)
+            access.setValue("invite", forHTTPHeaderField: "X-Parley-Meeting")
+            guard let (_, response) = try? await api.session.data(for: access),
+                  (response as? HTTPURLResponse)?.statusCode == 204 else { return fail(id) }
+            guard token == id, !Task.isCancelled else { return }
+            preparing = nil
+            open(api, capture: capture, id: id, prefs: prefs ?? [:])
+        }
+    }
+
+    private func open(_ api: ParleyAPI, capture: String, id: UUID, prefs: [String: Any]) {
         guard let endpoint = api.absolute("/api/rtc/meeting"),
               var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else { return fail(id) }
         parts.scheme = parts.scheme == "https" ? "wss" : "ws"
@@ -143,8 +164,10 @@ final class MeetingAgent {
         socket = ws
         ws.maximumMessageSize = 65536
         ws.resume()
-        control(["type": "start", "mode": "live", "meeting": agentRoleLabel(), "capture_id": capture,
-                 "chat_id": chat, "liveCallSave": "off", "muted": muted || !audible])
+        var start = LiveAgentProfile.fields(prefs)
+        start.merge(["type": "start", "mode": "live", "meeting": agentName(), "capture_id": capture,
+                     "chat_id": chat, "liveCallSave": "off", "muted": muted || !audible]) { _, new in new }
+        control(start)
         watchdog = Task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
@@ -193,6 +216,8 @@ final class MeetingAgent {
                 guard event["speak_control"] as? Bool == true else { return fail(id) }
                 lastPong = Date()
                 connected = true
+                control(["type": "meeting-mute", "muted": muted || !audible])
+                profileObserver = LiveAgentProfile.observe { [weak self] fields in self?.control(fields) }
                 NativeRecorder.shared.withRelay(relay) { $0.listen(id) }
             case "live-reply":
                 if let number = event["reply_id"] as? UInt32, replies.begin(number) {

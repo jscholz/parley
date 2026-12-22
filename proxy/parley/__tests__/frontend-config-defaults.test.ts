@@ -59,3 +59,13 @@ test('liveCallSave syncs in composer settings and defaults to full', () => {
   for (const save of ['full', 'text', 'off']) assert.equal(coerceValue('liveCallSave', save), save);
   assert.throws(() => coerceValue('liveCallSave', 'audio'));
 });
+
+test('voice profile settings validate lists and text limits', () => {
+  assert.deepEqual(readAllFrontend({}).agentAliases, []);
+  assert.equal(readAllFrontend({}).agentAbout, '');
+  assert.deepEqual(coerceValue('agentAliases', [' Al ']), ['Al']);
+  for (const invalid of [null, 'Al', [1], [''], Array(9).fill('Al'), ['A'.repeat(65)]])
+    assert.throws(() => coerceValue('agentAliases', invalid));
+  assert.equal(coerceValue('agentAbout', 'a'.repeat(1000)), 'a'.repeat(1000));
+  assert.throws(() => coerceValue('agentAbout', 'a'.repeat(1001)));
+});

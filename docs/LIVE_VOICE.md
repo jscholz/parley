@@ -32,7 +32,7 @@ Environment of the audio bridge, read once at boot:
 | Variable | Required | Meaning |
 |---|---|---|
 | `PARLEY_LIVE_URL` | yes | WebSocket URL of the server. `wss://api.openai.com/v1/realtime` for OpenAI, `ws://127.0.0.1:8000/v1/realtime` for a local one. `http(s)://` is read as `ws(s)://`. Unset = live voice off. |
-| `PARLEY_LIVE_ASSISTS` | no | `server` (default) or `client` (requires Sage 2.1, Deepgram and the Hermes relay). See §11. |
+| `PARLEY_LIVE_ASSISTS` | no | `client` (default on sage.2, uses Deepgram and the Hermes relay) or `server` (hosted). See §11. |
 | `PARLEY_LIVE_API_KEY` | no | Sent as `Authorization: Bearer <key>`. |
 | `PARLEY_LIVE_MODEL` | no | Sent as the `model` query parameter (OpenAI: `gpt-realtime-2.1`). |
 | `PARLEY_LIVE_VOICE` | no | Output voice (OpenAI: `marin`, `cedar`, …). |
@@ -413,7 +413,7 @@ The hosted verifier still communicates check intent in its request
 and a verdict on the last line of the agent answer. The bridge converts
 that convention once at ingestion. The clients use quote matching,
 nearest-line placement and last-line parsing only for older rows
-without this metadata. Client-owned checks use the relay verdict directly.
+without this metadata. Client-owned checks use the verdict from `sage_assist`.
 
 ## 8. Errors and lifetime
 
@@ -613,47 +613,53 @@ An old socket's call ID cannot answer a new socket's call. Only
 `sage.reply.done` with reason `completed` and source `model` can
 trigger a check. Result and injection readbacks are excluded.
 
-**Opt in per bridge** with `PARLEY_LIVE_ASSISTS=client` and start a new
-call. Set the bridge STT provider to Deepgram with its API key and supply
-`PARLEY_PLATFORM_URL` and `PARLEY_PLATFORM_TOKEN` to the bridge for
-the authenticated Hermes `/v1/llm/chat/completions` relay. This sends
-call audio to Deepgram and selected text to the agent's configured model.
-Switch back to `server` on a fresh call to roll back. Client ownership
-fails closed on unsupported servers. With unavailable STT or relay,
-dependent decisions are skipped. Native Sage tool calls still work.
+On Sage 2.1 the bridge defaults to client assists. Install the bridge
+requirements with Python 3.11+ and Git available. The pinned `sage-assist`
+client has no dependency on the Sage server or Torch. Set
+`PARLEY_LIVE_ASSISTS=server` for hosted assistance on the next connection.
+Explicit `client` requires sage.2.
 
-- The 24 kHz microphone feed is copied after the seed gate to a bounded
-  queue and resampled to the configured STT rate (normally 16 kHz).
-  Streaming nova-3 uses the agent label and split and compact forms
-  such as redacted and redacted. A stream reset invalidates spanning speech.
-  `client_samples` aligns final segments. Filler and typed units add no
-  voice. Require measured voice of 150 ms, or 250 ms for isolated stock
-  phrases such as “You”. Validated “You” survives the legacy label filter.
-- A direct request can trigger `sage.handover` with `unless_replied`
-  within 12 seconds. In calls and addressed meetings, a promise, refusal or
-  non-answer to a question the agent could answer allows one handover
-  with `unless_replied_after` set to that model reply ID. Quiet keeps
-  recognition available for resume.
-  Decisions use structured JSON and `reasoning_effort: "none"`.
-- A check asks the agent for an independent answer and the relay compares
-  it to the voice claim. Confirmation is silent. A current correction
-  goes to `sage.inject` with an utterance and relative expiry. Only
-  actual output transcripts create spoken lines. Meetings disable checks.
-- The pinned schemas and 24 server traces live under
-  `audio-bridge/tests/sage2/`. Run `pytest audio-bridge/tests/test_sage2.py`
-  to replay them with scripted client inputs and test the relay and STT doubles.
+Configure Deepgram STT and supply `PARLEY_PLATFORM_URL` and
+`PARLEY_PLATFORM_TOKEN` for the Hermes `/v1/llm/chat/completions` relay.
+Microphone audio goes to Deepgram. Selected text goes to the relay for
+decisions with `reasoning_effort=none`. When Sage requests an answer
+check, the bridge sends its question through the same agent turn path
+as a hand-over so the checker can consult the owner's records. Only
+actual output transcripts create spoken lines.
+
+`LiveSession` reads the socket once and passes ordered events to one
+`sage_assist.Assist` per connection through `BridgeLink`. Streaming nova-3
+uses the configured agent label and aliases. Deepgram result windows
+can include seconds of leading silence. The bridge uses the midpoint
+between first and last word timestamps on the `client_samples` clock
+to supply `ExternalTranscripts` with the matching Sage utterance ID.
+Assist owns voice filtering, address recognition, grants, delegation,
+retries and checks.
+
+Settings → Voice → Agent profile supplies up to eight aliases and
+1,000 characters describing abilities. The agent name comes from the
+deployment label. Without a name the bridge omits the profile.
+`PARLEY_OWNER_LABEL` is optional. The profile uses `tell_model=none`.
+Changes travel as `agent-profile` controls, with the latest values in
+each new handshake. The bridge refreshes Deepgram hints after Sage
+acknowledges a name change.
+
+The pinned schemas and 24 server traces live under
+`audio-bridge/tests/sage2/`. Run `pytest audio-bridge/tests/test_sage2.py`
+to replay them and exercise the relay, STT and iPhone transport doubles.
 
 ### Meetings
 
-A web meeting sends `mode: "live"`, `meeting: "redacted"` (the configured
-agent label), `chat_id` and `liveCallSave: "off"` in the RTC offer. The
+A web meeting sends `mode: "live"`, the configured agent label in
+`meeting`, `chat_id` and `liveCallSave: "off"` in the RTC offer. The
 bridge forces saving off and appends only the voice's final lines to
 chat. Room transcripts feed the preview, the digest and reconnect context.
 The meeting capture owns recording. While the camera is on, the web
 client also sends §9 frames to the invited agent's channel for model
 input and §6 hand-overs. Capture uploads and channel sends have separate
 backlog limits. The captions-only peer gets no images.
-See [Meeting live](MEETING_LIVE.md).
+The [iPhone meeting socket](../mobile/ios/MEETING_BRIDGE.md) carries PCM
+and controls into the same session. See [Meeting live](MEETING_LIVE.md).
 
 Meetings require `speak_control`. Hosted assists use `when_addressed`
 with the configured aliases. Client assists use `never` and join
@@ -664,7 +670,8 @@ one targeted `response.create` with the current `held_id`. A dropped,
 replaced or expired hold cannot authorize another reply. The data
 channel carries `live-reply-held` for a silent pulse.
 
-`meeting-mute` flushes playback and uses atomic `sage.mute` on Sage 2.1.
+`meeting-mute` flushes playback and uses the Assist mute setting on client-owned sessions.
+Hosted Sage 2.1 sessions use `sage.mute`.
 Older servers use cancellation and a speak setting change. Unmuting
 restores name listening. Idle warnings trigger automatic keepalive.
 At `max_seconds` the bridge silently opens a fresh socket, restores
@@ -680,8 +687,9 @@ PRIVATE: The appointment is with your doctor.
 ```
 
 The bridge removes marked lines before formatting or shortening the tool
-result, including partial answers. If only private lines remain it sends
-“I've sent that to the owner privately.” The full written answer stays
+result, including partial answers. With client assists, it substitutes
+“I've put the details on the owner's screen.” The configured owner label
+replaces “the owner” when provided. The full written answer stays
 in chat with locked, highlighted notes. The owner can choose what to
 share. This relies on the agent marking every private line. It does not
 classify unmarked text or restrict who can read the chat.

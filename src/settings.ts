@@ -349,6 +349,8 @@ const DEFAULTS = {
   // speech-to-speech call (`live` mode) instead of talk/stream. OFF by
   // default: calls stay what they were.
   liveVoice: false,
+  agentAliases: [],
+  agentAbout: '',
   liveCallSave: 'full',
   // Sendword detector toggle for Listen mode. With design A
   // (`streamingEngine` is the canonical body-STT switch as of v0.403),
@@ -774,6 +776,7 @@ export function set(key: string, value: any) {
     return;
   }
   putServerSetting(key, value);
+  if (key === 'agentAliases' || key === 'agentAbout') window.dispatchEvent(new Event('parley:agent-profile'));
 }
 
 /** Apply visual settings that need immediate DOM effects. */
@@ -843,6 +846,14 @@ export function hydrate(handlers: {
   const setTtsEngine = $sel('set-tts-engine');
   const setVoice = $sel('set-voice');
   const setWake = $inp('set-wake');
+  const aliases = $inp('set-agent-aliases');
+  const about = $inp('set-agent-about');
+  if (aliases) aliases.onchange = () => {
+    const names = aliases.value.split(',').map(s => s.trim().slice(0, 64)).filter(Boolean).slice(0, 8);
+    aliases.value = names.join(', ');
+    set('agentAliases', names);
+  };
+  if (about) about.onchange = () => set('agentAbout', about.value.trim());
   const setCommitPhrase = $inp('set-commit-phrase');
   const setCommitDelay = $inp('set-commit-delay');
   const setCommitDelayVal = $any('set-commit-delay-val');
@@ -919,6 +930,8 @@ export function hydrate(handlers: {
       setDev.checked = isDevMode();
       setDev.onchange = () => { setDevMode(setDev.checked); window.location.reload(); };
     }
+    if (aliases) aliases.value = current.agentAliases.join(', ');
+    if (about) about.value = current.agentAbout;
     if (setCommitPhrase) setCommitPhrase.value = current.commitPhrase;
     if (setCommitDelay) setCommitDelay.value = String(current.commitDelaySec);
     if (setCommitDelayVal) setCommitDelayVal.textContent = `${current.commitDelaySec}s`;

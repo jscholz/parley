@@ -680,13 +680,13 @@ def dictation_spec(spec, mode):
     return replace(spec, options=options)
 
 
-def peer_stt(peer, base_spec, names=(), *, live=False):
+def peer_stt(peer, base_spec):
     # Per-peer keyterm biasing: the PWA stashed its IDB-backed list onto
     # peer.extra in signaling.handle_offer. Merge into the configured
     # provider's options for THIS peer only, so two simultaneous users
     # with different vocabularies don't clobber each other. Empty list
     # → use the spec as-is (bridge defaults).
-    peer_keyterms = list(peer.extra.get("keyterms") or []) + list(names)
+    peer_keyterms = list(peer.extra.get("keyterms") or [])
     if peer_keyterms:
         from dataclasses import replace
         merged_options = dict(base_spec.options)
@@ -708,8 +708,7 @@ def peer_stt(peer, base_spec, names=(), *, live=False):
         )
     else:
         spec = base_spec
-    if not live:
-        spec = dictation_spec(spec, getattr(peer, "mode", None))
+    spec = dictation_spec(spec, getattr(peer, "mode", None))
     return get_stt_provider(spec)
 
 

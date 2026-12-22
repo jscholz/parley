@@ -99,6 +99,8 @@ export const FRONTEND_SETTINGS = {
   // Live voice: a speech-to-speech call when the audio bridge has a live
   // provider configured (docs/LIVE_VOICE.md). See src/settings.ts
   // DEFAULTS.liveVoice and src/audio/realtime/callStyle.ts.
+  agentAliases:           { category: 'streaming',       default: [] },
+  agentAbout:             { category: 'streaming',       default: '' },
   liveCallSave:           { category: 'composer',        default: 'full' },
   liveVoice:              { category: 'composer',        default: false },
   // Dictation mode: true = live streaming dictation into the composer;
@@ -122,7 +124,7 @@ export const FRONTEND_SETTINGS = {
 } as const;
 
 export type FrontendSettingKey = keyof typeof FRONTEND_SETTINGS;
-export type FrontendSettingValue = string | number | boolean;
+export type FrontendSettingValue = string | number | boolean | string[];
 
 /** Resolve the current value for one setting from a yaml-doc-as-JS.
  *  Returns the built-in default when the yaml doesn't have the key. */
@@ -148,6 +150,12 @@ export function readAllFrontend(cfg: any): Record<string, FrontendSettingValue> 
  *  setting type (inferred from the default). Throws on type
  *  mismatch — propagates to a 400 to the PWA. */
 export function coerceValue(key: FrontendSettingKey, raw: unknown): FrontendSettingValue {
+  if (key === 'agentAliases') {
+    if (!Array.isArray(raw) || raw.length > 8 || raw.some(n => typeof n !== 'string' || !n.trim() || n.length > 64))
+      throw new Error('Expected up to eight names of 1–64 characters');
+    return raw.map(n => n.trim());
+  }
+  if (key === 'agentAbout' && typeof raw === 'string' && raw.length > 1000) throw new Error('About exceeds 1000 characters');
   if (key === 'liveCallSave' && raw !== 'full' && raw !== 'text' && raw !== 'off') {
     throw new Error('Expected full, text or off for liveCallSave');
   }

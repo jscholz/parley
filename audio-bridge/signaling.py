@@ -110,6 +110,11 @@ async def _read_json(request: "web.Request", max_bytes: int = 64 * 1024) -> Dict
         raise ValueError(f"invalid JSON: {e}") from e
 
 
+async def handle_meeting(request):
+    import meeting_socket
+    return await meeting_socket.handle(request, _PROXY_URL, getattr(_VOICE_CONFIG, "stt", None))
+
+
 async def handle_offer(request: "web.Request") -> "web.Response":
     """POST /v1/rtc/offer — create a new peer connection and return the answer."""
     if not AIORTC_AVAILABLE:
@@ -272,8 +277,8 @@ async def handle_offer(request: "web.Request") -> "web.Response":
 
     if mode == "live":
         import live_voice
-        if isinstance(payload.get("agentLabel"), str):
-            peer.extra["agent_label"] = payload["agentLabel"].strip()[:80]
+        from live_assist import configure_profile
+        configure_profile(peer, payload)
         live_voice.attach(peer, live_config, proxy_url=_PROXY_URL, stt_spec=getattr(_VOICE_CONFIG, "stt", None))
     else:
         stt_bridge.attach(peer, voice_config=_VOICE_CONFIG, api_server=_API_SERVER_REF)
@@ -802,6 +807,7 @@ def register_routes(
     _BACKEND = backend
 
     app.router.add_post("/v1/rtc/offer", handle_offer)
+    app.router.add_get("/v1/rtc/meeting", handle_meeting)
     app.router.add_post("/v1/rtc/ice", handle_ice)
     app.router.add_post("/v1/rtc/close", handle_close)
     app.router.add_get("/v1/rtc/health", handle_health)

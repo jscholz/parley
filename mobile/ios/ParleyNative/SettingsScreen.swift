@@ -402,6 +402,8 @@ private struct DisplaySettings: View {
 private struct VoiceSettings: View {
     let model: SettingsModel
     @AppStorage(AdvancedSettings.key) private var advanced = false
+    @State private var aliases = ""
+    @State private var about = ""
     @State private var sendWord = ""
     @State private var delay = 0.0
     @State private var silence = 30.0
@@ -414,6 +416,23 @@ private struct VoiceSettings: View {
 
     var body: some View {
         List {
+            // VERIFY-COMPILE: Check multiline profile fields and Save in the Voice list.
+            Section("Agent profile") {
+                TextField("Aliases, separated by commas", text: $aliases)
+                TextField("About the agent", text: $about, axis: .vertical)
+                    .lineLimit(2...6)
+                Button("Save profile") {
+                    let names = aliases.split(separator: ",").map {
+                        String(String($0).trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
+                    }.filter { !$0.isEmpty }
+                    let saved = Array(names.prefix(8))
+                    aliases = saved.joined(separator: ", ")
+                    about = String(about.prefix(1000))
+                    model.setPref("agentAliases", saved)
+                    model.setPref("agentAbout", about)
+                    NotificationCenter.default.post(name: LiveAgentProfile.changed, object: LiveAgentProfile.fields(model.prefs))
+                }
+            }
             Section {
                 NavigationLink { VocabularySettings(model: model) } label: {
                     SettingsLabel("Dictation vocabulary", icon: "character.book.closed", value: vocabularyValue)
@@ -461,6 +480,8 @@ private struct VoiceSettings: View {
     }
 
     private func sync() {
+        aliases = (model.prefs["agentAliases"] as? [String] ?? []).joined(separator: ", ")
+        about = model.string("agentAbout", "")
         sendWord = model.string("commitPhrase", "over")
         delay = model.number("commitDelaySec", 0)
         silence = model.number("silenceSec", 30)

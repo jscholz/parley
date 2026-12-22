@@ -25,6 +25,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import YAML from 'yaml';
 import { readEnv } from './proxy/env.mjs';
 import { isLiveDataHome, dataHome } from './proxy/dataHome.mjs';
+import { invite, upgradeMeeting } from './proxy/parley/meetingVoice.ts';
 import * as playbackAudit from './proxy/parley/playbackAudit.ts';
 import * as uploads from './proxy/parley/uploads.ts';
 import * as storage from './proxy/parley/storage.ts';
@@ -1394,6 +1395,10 @@ const requestHandler: http.RequestListener = async (req, res) => {
     const capTranscript = req.method === 'GET'
       && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/transcript(?:\?.*)?$/);
     if (capTranscript) {
+      if (req.headers['x-parley-meeting'] === 'invite' && originAllowed(req)) {
+        res.writeHead(await invite(req, res, capTranscript[1]) ? 204 : 403, { 'Cache-Control': 'no-store' });
+        res.end(); return;
+      }
       return parley.handleCaptureTranscript(req, res, capTranscript[1]);
     }
     // Agent-pushed media (proxy/parley/media.ts): any local agent
@@ -1839,6 +1844,9 @@ const upgradeHandler = (req: http.IncomingMessage, socket: any, head: Buffer) =>
   }
   const url = new URL(req.url, `http://${req.headers.host}`);
 
+  if (url.pathname === '/api/rtc/meeting') {
+    return upgradeMeeting(req, socket, head, AUDIO_BRIDGE_UPSTREAM, cfgVal('PARLEY_AGENT_LABEL', 'app.agent_label', 'Agent') || 'Agent');
+  }
   if (url.pathname === '/ws/zeroclaw') {
     // Forward an optional session id so the browser can resume across page
     // reloads by passing ?session_id=... on its own WS url.

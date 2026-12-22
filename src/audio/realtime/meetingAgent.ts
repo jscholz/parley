@@ -3,7 +3,7 @@ import { levelProbe } from './liveVoice.ts';
 import { endSpeech, receiveSpeech, tickSpeech } from '../../transcript/store.ts';
 import { apiUrl } from '../../apiBase.ts';
 import * as mic from '../shared/capture.ts';
-import { postIce } from './realtime.ts';
+import { postIce, liveProfile, watchProfile } from './realtime.ts';
 
 export interface MeetingAgent {
   chat: string;
@@ -98,6 +98,7 @@ export function joinMeeting(
     pc = new RTCPeerConnection({ iceServers: [] });
     pc.addTransceiver(input, { direction: 'sendrecv' });
     const channel = pc.createDataChannel('events', { ordered: true });
+    watchProfile(channel);
     const { chat, button } = agent;
     audio = new Audio();
     audio.muted = button.getAttribute('aria-pressed') === 'true';
@@ -174,10 +175,11 @@ export function joinMeeting(
     };
     await pc.setLocalDescription(await pc.createOffer());
     if (closed) return;
+    const profile = liveProfile();
     const res = await fetch(apiUrl('/api/rtc/offer'), {
       method: 'POST', headers, signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({ type: 'offer', capture_id: captureId,
-        sdp: pc.localDescription?.sdp, mode: 'live', meeting: agent.name,
+        sdp: pc.localDescription?.sdp, mode: 'live', meeting: profile.agentLabel, ...profile,
         chat_id: agent.chat, liveCallSave: 'off' }),
     });
     if (!res.ok) return fail(`voice server ${res.status}`);

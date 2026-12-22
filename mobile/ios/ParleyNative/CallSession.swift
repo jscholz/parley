@@ -93,6 +93,7 @@ final class CallSession {
     private var audioConfigured = false
 
     private(set) var save = LiveCallSave.full
+    private var profileObserver: Task<Void, Never>?
     private var prefsAPI: ParleyAPI?
     private var saveWrite: Task<Void, Never>?
     private var saveRevision = 0
@@ -419,8 +420,15 @@ final class CallSession {
             guard run == generation else { return }
             try await peer.setLocalDescription(offer)
             guard run == generation else { return }
-            guard let body = transport.offer(sdp: offer.sdp, chatID: chatID, serverVoice: useServerVoice,
+            guard var body = transport.offer(sdp: offer.sdp, chatID: chatID, serverVoice: useServerVoice,
                                          voice: voice, keyterms: keyterms, save: live.save) else { return }
+            // VERIFY-COMPILE: Verify the profile fetch across the async offer boundary.
+            if transport == .duplex {
+                let prefs = try? await api.prefs()
+                guard run == generation else { return }
+                body["agentLabel"] = agentName()
+                body.merge(LiveAgentProfile.fields(prefs ?? [:])) { _, new in new }
+            }
             let (answer, status) = await api.rtc("offer", body)
             guard run == generation else {
                 if let id = answer["peer_id"] as? String { await api.rtc("close", ["peer_id": id]) }
@@ -462,6 +470,8 @@ final class CallSession {
         camera.stop()
         camera.report = nil
         camera.send = nil
+        profileObserver?.cancel()
+        profileObserver = nil
         channel?.delegate = nil
         channel?.close()
         channel = nil
@@ -549,6 +559,11 @@ final class CallSession {
         guard transport == .duplex else {
             channel?.sendData(RTCDataBuffer(data: CallCommand.bargeQuery, isBinary: false))
             return
+        }
+        profileObserver?.cancel()
+        profileObserver = LiveAgentProfile.observe { [weak self] fields in
+            guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return }
+            self?.channel?.sendData(RTCDataBuffer(data: data, isBinary: false))
         }
         let key = "parley.liveRecordingNoticeSeen"
         showNotice = live.save == .full && !UserDefaults.standard.bool(forKey: key)

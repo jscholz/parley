@@ -506,6 +506,7 @@ def _parse_results(payload: dict):
         confidence=float(confidence) if isinstance(confidence, (int, float)) else None,
         speaker=speaker,
         start=payload.get("start"), duration=payload.get("duration"),
+        speech_span=(words[0]["start"], words[-1]["end"]) if words and "start" in words[0] and "end" in words[-1] else None,
     )
 
 

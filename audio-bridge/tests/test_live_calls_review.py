@@ -585,7 +585,7 @@ async def test_meeting_controls_and_rollover():
     server = FakeRealtimeServer(sage=True)
     async with call(server, meeting="redacted", save="off") as c:
         c.peer.extra["live_session"] = c.session
-        options = {"speak": "when_addressed", "names": ["redacted", "redacted"]}
+        options = {"speak": "when_addressed", "names": ["redacted"]}
         assert server.sent("session.update")[0]["session"]["sage"] == options
         await server.user_speaks("hello")
         await server.hold_reply()

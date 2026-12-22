@@ -31,14 +31,14 @@ export default async function run({ page, mock }) {
     window.addEventListener('parley:meeting-status', ev => { window.meetingStatus = ev.detail; });
     window.RTCPeerConnection = class {
       addTransceiver(track) { window.captionTrack = track; }
-      createDataChannel() { return window.captionChannel = {
+      createDataChannel() { return window.captionChannel = Object.assign(new EventTarget(), {
         readyState: 'open', bufferedAmount: 0, pieces: [],
         send(data) {
           const msg = JSON.parse(data);
           if (msg.type === 'live-frame') this.pieces.push(msg);
           else window.meetingControl = msg;
         },
-      }; }
+      }); }
       async createOffer() { return { type: 'offer', sdp: 'mock' }; }
       async setLocalDescription(desc) { this.localDescription = desc; }
       async setRemoteDescription() { window.captionChannel.onopen(); }
@@ -82,6 +82,17 @@ export default async function run({ page, mock }) {
   });
   assert.equal(offer.mode, 'live');
   assert.ok(offer.meeting && offer.chat_id);
+  assert.equal(offer.agentLabel, offer.meeting);
+  assert.deepEqual(offer.agentAliases, []);
+  assert.equal(offer.agentAbout, '');
+  await page.evaluate(async () => {
+    const settings = await import('/build/settings.mjs');
+    settings.set('agentAliases', ['Al']);
+    settings.set('agentAbout', 'read calendars');
+  });
+  assert.deepEqual(await page.evaluate(() => window.meetingControl), {
+    type: 'agent-profile', agentLabel: offer.meeting, agentAliases: ['Al'], agentAbout: 'read calendars',
+  });
   assert.equal(offer.liveCallSave, 'off');
   assert.equal(offer.meeting_pass, undefined);
   assert.equal(await page.locator('#capture-pill #meeting-controls button').count(), 3);

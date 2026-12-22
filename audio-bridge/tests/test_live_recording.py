@@ -371,13 +371,14 @@ def test_spoken_result_is_plain_and_capped():
 async def test_ask_agent_carries_the_digest_and_the_lines_are_recorded():
     server, proxy = FakeRealtimeServer(), FakeProxy()
     async with recorded_call(server, proxy=proxy) as (session, track, rec, caps, sent, peer):
+        peer.extra["agent_label"] = "Atlas"
         await server.user_speaks("Can you check my calendar for tomorrow?", item_id="item_u1")
         await server.say("Sure, one moment.", tone(RATE, 0.1), "resp_1", "item_a1")
         await server.call_function("ask_agent", {"request": "What is on the calendar tomorrow?"})
         await asyncio.wait_for(proxy.posted.wait(), 3)
         text = proxy.posts[0]["text"]
         assert text.startswith("[Live call, the last things said")
-        assert "“redacted” (also “redacted” or “redacted Bot”) refers to you, the agent" in text
+        assert "“Atlas” refers to you, the agent" in text
         assert "User: Can you check my calendar for tomorrow?\nVoice: Sure, one moment." in text
         assert text.endswith("[Request from the live call]\nWhat is on the calendar tomorrow?")
         await proxy.agent_replies("You have **one** meeting: [standup](https://cal/1) at 9.")

@@ -424,3 +424,23 @@ struct RecordedReply {
         return nil
     }
 }
+
+enum LiveAgentProfile {
+    static let changed = Notification.Name("parley.agentProfile")
+
+    static func fields(_ prefs: [String: Any]) -> [String: Any] {
+        ["agentAliases": prefs["agentAliases"] as? [String] ?? [],
+         "agentAbout": prefs["agentAbout"] as? String ?? ""]
+    }
+
+    // VERIFY-COMPILE: Check MainActor notification delivery under strict concurrency.
+    @MainActor static func observe(_ send: @escaping @MainActor ([String: Any]) -> Void) -> Task<Void, Never> {
+        Task {
+            for await event in NotificationCenter.default.notifications(named: changed) {
+                guard !Task.isCancelled, var fields = event.object as? [String: Any] else { return }
+                fields["type"] = "agent-profile"
+                send(fields)
+            }
+        }
+    }
+}

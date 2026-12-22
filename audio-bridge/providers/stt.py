@@ -38,6 +38,7 @@ class Transcript:
     speaker: Optional[str] = None
     start: Optional[float] = None
     duration: Optional[float] = None
+    speech_span: Optional[tuple[float, float]] = None
 
 
 class STTProvider(Protocol):
