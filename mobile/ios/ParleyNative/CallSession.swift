@@ -984,9 +984,8 @@ struct CallButton: View {
                 // Separates the call style from Realtime's own settings, as the line above Live transcription
                 // does for Turn-based.
                 if call.styles.count > 1 { Divider().padding(.vertical, 4) }
-                option("Camera", icon: "video", detail: "One snapshot a second, not video",
-                       checked: call.camera.wanted) { call.camera.wanted.toggle() }
-                Text("Save · Next call").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                option("Camera", icon: "video", checked: call.camera.wanted) { call.camera.wanted.toggle() }
+                Text("Save").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.horizontal, 10)
                 ForEach(LiveCallSave.allCases, id: \.self) { value in
                     option(value.label, icon: value == .full ? "record.circle" : value == .text ? "doc.text" : "xmark",
