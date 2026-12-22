@@ -1,33 +1,73 @@
 import AVFoundation
 
-/// One relay per engine generation. Player operations run only on the
-/// recorder queue. The worker owns conversion.
+/// The archive queue only touches microphone state. Socket operations are
+/// serialized separately, including token checks across re-invitations.
 final class MeetingRelay {
-    static let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
-    let player = AVAudioPlayerNode()
+    static let format = MeetingPlayout.format
+    private let fifo = MeetingPlayout()
+    lazy var player = fifo.source()
+    private let output = DispatchQueue(label: "ai.parley.meeting.playout")
+    private var socketID: UUID?
+    private var suppressed = true
+
+    func connect(_ id: UUID?, muted: Bool = true) {
+        output.async {
+            self.socketID = id
+            self.suppressed = muted
+            self.fifo.reset()
+        }
+    }
+
+    func mute(_ muted: Bool, token: UUID) {
+        output.async {
+            guard self.socketID == token else { return }
+            self.suppressed = muted
+            if muted { self.fifo.cut() }
+        }
+    }
+
+    func receive(_ packet: Data, token: UUID) {
+        output.sync {
+            guard socketID == token, !suppressed else { return fifo.reject("stale or muted") }
+            fifo.append(packet)
+        }
+    }
+
+    func event(_ event: [String: Any], token: UUID) {
+        output.sync {
+            guard socketID == token else { return }
+            if event["state"] as? String == "reconnecting" { fifo.cut() }
+            guard let id = event["reply_id"] as? UInt32 else { return }
+            switch event["type"] as? String {
+            case "live-reply":
+                fifo.begin(id, ack: event["playback_ack"] as? Bool == true)
+                if suppressed { fifo.cut(id) }
+            case "live-reply-end": fifo.finish(id)
+            case "live-interrupted": fifo.cut(id)
+            default: break
+            }
+        }
+    }
+
+    func positions(_ token: UUID) -> [MeetingPlayout.Position] {
+        output.sync { socketID == token ? fifo.positions() : [] }
+    }
+
     private let worker = DispatchQueue(label: "ai.parley.meeting.copy")
     private let slot = DispatchSemaphore(value: 1)
     private var scratch = [Float](repeating: 0, count: 16384)
     private var pcm = MeetingPCM()
-    private var until = 0.0
-    private var epoch = 0
     private var token: UUID?
     private var announced = false
     private var checkedRoute = false
 
     func listen(_ id: UUID?) {
-        flush()
         token = id
         worker.async { self.pcm = MeetingPCM() }
     }
 
-    func flush() {
-        epoch += 1
-        until = 0
-        if player.isPlaying { player.stop() }
-    }
-
     func invalidate() {
+        connect(nil)
         listen(nil)
         announced = false
         Task { @MainActor in MeetingRecorder.shared.agent.lost(self) }
@@ -66,31 +106,4 @@ final class MeetingRelay {
         }
     }
 
-    func play(_ packet: Data, token: UUID, received: Double) {
-        let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-        guard self.token == token, checkedRoute, now - received < 0.2, until - now < 0.24,
-              let engine = player.engine, engine.isRunning,
-              let buffer = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: 480),
-              let out = buffer.floatChannelData?[0] else { return }
-        buffer.frameLength = 480
-        packet.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
-            for i in 0..<480 {
-                out[i] = Float(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: 4 + 2 * i, as: Int16.self))) / 32768
-            }
-        }
-        let start = max(now + 0.025, until)
-        until = start + 0.020
-        // VERIFY-COMPILE: Check outputPresentationLatency against speaker playout on device.
-        let end = until + player.outputPresentationLatency
-        let reply = packet.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-        let generation = epoch
-        // VERIFY-COMPILE: Check host-time scheduling and dataPlayedBack callback on the device SDK.
-        let when = AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: start))
-        if !player.isPlaying { player.play() }
-        player.scheduleBuffer(buffer, at: when, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in MeetingRecorder.shared.agent.finished(self, token: token, generation: generation, reply: reply, end: end) }
-        }
-        Task { @MainActor in MeetingRecorder.shared.agent.scheduled(self, token: token, generation: generation) }
-    }
 }

@@ -1,6 +1,7 @@
 """Recorder-graph transport for a normal live meeting. Only the proxy admits invitations."""
 import asyncio
 import base64
+import logging
 import re
 import time
 
@@ -21,8 +22,13 @@ class MeetingSocket:
         self.extra = {}
         self.closed = False
         self.halt_event = asyncio.Event()
-        self.frames = asyncio.Queue(MAX_PLAYBACK_FRAMES)
-        self.controls = asyncio.Queue(64)
+        self.frames = asyncio.Queue()
+        self.controls = asyncio.Queue()
+        self.writer = asyncio.Lock()
+        self.drops = {"speaker": 0, "mic": 0}
+        self.continuous_pcm = False
+        self.response = None
+        self.groups = {}
         self.item = None
         self.reply = 0
         self.reply_items = {}
@@ -36,19 +42,41 @@ class MeetingSocket:
     def queued_frames(self):
         return self.frames.qsize()
 
-    def halt(self):
-        while not self.frames.empty():
-            self.frames.get_nowait()
-        if self.item is not None:
-            self.controls.put_nowait({"type": "live-interrupted"})
-            self.item = None
+    def drop(self, direction, reason):
+        self.drops[direction] += 1
+        logging.warning("meeting %s %s dropped=%d (%s)", self.peer_id, direction, self.drops[direction], reason)
 
-    def feed(self, pcm, *, item):
+    def halt(self, *, response=None, item=None):
+        ids = {i for i, (rid, name) in self.groups.items()
+               if (response is None or response == rid) and (item is None or item == name)}
+        if not ids:
+            return
+        for _ in range(self.frames.qsize()):
+            frame = self.frames.get_nowait()
+            if frame[0] not in ids:
+                self.frames.put_nowait(frame)
+        if self.reply in ids:
+            self.item = None
+        for i in sorted(ids):
+            del self.groups[i]
+            self.controls.put_nowait(dict(type="live-interrupted", reply_id=i))
+
+    def finish(self):
+        if self.item is not None and self.continuous_pcm:
+            # Ordered behind the tail, even if the PCM queue is full.
+            self.frames.put_nowait((self.reply, self.item, None))
+        self.item = None
+
+    def feed(self, pcm, *, item, continuation=False):
+        if self.frames.qsize() >= MAX_PLAYBACK_FRAMES:
+            self.drop("speaker", "full")
+            return
         if item != self.item:
             self.item = item
             self.reply += 1
-        if not self.frames.full():
-            self.frames.put_nowait((self.reply, self.item, pcm.ljust(FRAME_BYTES, b"\0")))
+            self.groups[self.reply] = (self.response, item)
+        data = pcm if continuation else pcm.ljust(FRAME_BYTES, b"\0")
+        self.frames.put_nowait((self.reply, item, data))
 
     def control(self, peer, msg):
         if msg["type"] == "live-state" and msg["state"] in ("ready", "reconnecting", "failed", "ended"):
@@ -68,7 +96,8 @@ class MeetingSocket:
                     raise ConnectionError()
         while True:
             msg = await self.controls.get()
-            await self.ws.send_json(msg)
+            async with self.writer:
+                await self.ws.send_json(msg)
             if msg.get("state") in ("ended", "failed"):
                 return
 
@@ -78,17 +107,22 @@ class MeetingSocket:
         deadline = time.monotonic()
         while True:
             reply, item, pcm = await self.frames.get()
-            deadline = max(deadline, time.monotonic() - .001) + .02
-            if reply != previous:
-                marker = dict(type="live-reply", reply_id=reply)
-                if self.session.wants_playback:
-                    marker["playback_ack"] = True
-                await self.ws.send_json(marker)
-                previous = reply
-                self.reply_items[reply] = item
-                if len(self.reply_items) > 2:
-                    del self.reply_items[next(iter(self.reply_items))]
-            if self.item is not None and not self.session.meeting_muted:
+            async with self.writer:
+                if reply not in self.groups:
+                    continue
+                if pcm is None:
+                    await self.ws.send_json(dict(type="live-reply-end", reply_id=reply))
+                    continue
+                deadline = max(deadline, time.monotonic() - .001) + len(pcm) / 48000
+                if reply != previous:
+                    marker = dict(type="live-reply", reply_id=reply)
+                    if self.session.wants_playback:
+                        marker["playback_ack"] = True
+                    self.reply_items[reply] = item
+                    await self.ws.send_json(marker)
+                    previous = reply
+                if reply not in self.groups or self.session.meeting_muted:
+                    continue
                 await self.ws.send_bytes(reply.to_bytes(4, "big") + pcm)
                 self.session.sent_frame(item, pcm, socket=True)
             await asyncio.sleep(deadline - time.monotonic())
@@ -98,6 +132,8 @@ class MeetingSocket:
             generation, pcm = await self.mic.get()
             if self.session._ready and generation == self.session._generation:
                 await self.session.send_audio(pcm)
+            else:
+                self.drop("mic", "stale")
 
     async def receive(self):
         async for msg in self.ws:
@@ -106,6 +142,8 @@ class MeetingSocket:
             if msg.type == web.WSMsgType.BINARY and len(msg.data) == FRAME_BYTES:
                 if self.session._ready and not self.mic.full():
                     self.mic.put_nowait((self.session._generation, msg.data))
+                else:
+                    self.drop("mic", "full or offline")
                 continue
             if msg.type != web.WSMsgType.TEXT:
                 raise ValueError()
@@ -133,6 +171,7 @@ class MeetingSocket:
                 raise ValueError()
 
     async def run(self, start, proxy, spec):
+        self.continuous_pcm = start.get("continuous_pcm") is True
         chat, capture = start["chat_id"], start["capture_id"]
         cfg = LiveConfig.from_env(meeting=start["meeting"], save="off")
         if not cfg.configured or not proxy:

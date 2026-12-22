@@ -362,7 +362,7 @@ async def test_meeting_socket(monkeypatch):
             await proxy.agent_replies("Free tomorrow.")
             await until(lambda: any("completion" in r for r in proxy.live_rows))
             await ws.send_json(dict(type="meeting-mute", muted=True))
-            assert await ws.receive_json(timeout=2) == dict(type="live-interrupted")
+            assert await ws.receive_json(timeout=2) == dict(type="live-interrupted", reply_id=1)
             await until(lambda: len(server.sent("session.update")) == 2)
             assert server.sent("session.update")[-1]["session"]["sage"]["mute"]
             await server.drop()
@@ -519,3 +519,209 @@ async def test_echo_mismatch_keeps_mic_closed(monkeypatch):
         await until(lambda: "reconnecting" in call.states())
         assert server.sent("session.update")[0]["session"]["sage"]["input"]["echo"] == "raw"
         assert not server.audio and "ready" not in call.states()
+
+
+def render_meeting(events, delays):
+    """Virtual 24 kHz pull clock. TCP blocks later packets behind a delayed one."""
+    from collections import deque
+    pending = deque()
+    played = bytearray()
+    positions = {}
+    now = first = queued = 0
+    running = ended = False
+    started = None
+    holes = 0
+
+    def pull(until):
+        nonlocal now, queued, running, started, holes
+        if not running and queued:
+            if queued < 2400 and not ended:
+                now = min(until, first + 3840)
+            running = now < until
+        while running and now < until:
+            if not pending:
+                holes += 1
+                running = False
+                break
+            if started is None:
+                started = now
+            key, data = pending.popleft()
+            n = min(until - now, len(data) // 2)
+            played.extend(data[:2*n])
+            positions[key] = positions.get(key, 0) + n
+            if 2*n < len(data):
+                pending.appendleft((key, data[2*n:]))
+            now += n
+            queued -= n
+        if started is not None and now < until:
+            played.extend(bytes(2*(until-now)))
+        now = until
+
+    sent = 0
+    for i, (key, pcm) in enumerate(events):
+        pull(max(now, sent + 24*delays[i % len(delays)]))
+        if pcm is None:
+            ended = True
+            continue
+        if not queued:
+            first = now
+        ended = False
+        if len(pending) == 500:
+            raise AssertionError("unexpected overrun")
+        pending.append((key, pcm))
+        queued += len(pcm)//2
+        sent += len(pcm)//2
+    pull(now + queued)
+    assert not holes and not queued
+    return bytes(played), positions
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("via_proxy", [False, True])
+async def test_meeting_played_pcm(monkeypatch, via_proxy, tmp_path):
+    import aiohttp
+    import shutil
+    import struct
+    import signaling
+    import time
+
+    server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
+    server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "playback_ack"])
+    server.trace[1]["session"]["sage"]["input"] = {"echo": "raw"}
+    proxy = FakeProxy()
+
+    def routes(app):
+        app.router.add_get("/v1/rtc/meeting", signaling.handle_meeting)
+
+    def signal(seed, n):
+        return b"".join(struct.pack("<H", (j*j*17 + seed*1237 + j*137) % 65536)
+                        for j in range(n-3)) + struct.pack("<hhh", -32768, 32767, -30000+seed)
+
+    a, b, c = signal(1, 480*9+73), signal(2, 480*12+1), signal(3, 481)
+    expected = a + b + bytes(958) + c + bytes(958)
+    async with serve(server.routes) as upstream, serve(proxy.routes) as backend, serve(routes) as bridge, \
+            aiohttp.ClientSession() as http:
+        monkeypatch.setenv("PARLEY_LIVE_URL", upstream + "/v1/realtime")
+        monkeypatch.setattr(signaling, "_PROXY_URL", backend)
+        endpoint, headers = bridge + "/v1/rtc/meeting", {}
+        capture = "cap_123_abcdef"
+        node = None
+        if via_proxy:
+            if not shutil.which("node") or not (ROOT.parents[2] / "node_modules/ws").exists():
+                pytest.skip("install proxy dependencies for the Node transport")
+            node = await asyncio.create_subprocess_exec(
+                "node", "--experimental-strip-types", "--input-type=module", "-e", """
+                import http from 'node:http';
+                import { invite, upgradeMeeting } from './proxy/parley/meetingVoice.ts';
+                import { initCapture, activateCapture, createCapture } from './proxy/parley/capture.ts';
+                console.log = console.error;
+                initCapture({ dir: process.argv[1] });
+                const { id } = await createCapture({ linkedChat: 'chat-1' });
+                await activateCapture(id);
+                const s = http.createServer(async (req,res) => {
+                    res.writeHead(await invite(req,res,id) ? 204 : 403);
+                    res.end();
+                });
+                s.on('upgrade', (r,c,h) => upgradeMeeting(r,c,h,process.argv[2],async () => 'Atlas'));
+                s.listen(0,'127.0.0.1', () => process.stdout.write(s.address().port+" "+id+String.fromCharCode(10)));
+                """, str(tmp_path), bridge, cwd=ROOT.parents[2], stdout=asyncio.subprocess.PIPE)
+        try:
+            if node:
+                port, capture = (await asyncio.wait_for(node.stdout.readline(), 5)).decode().split()
+                base = f"http://127.0.0.1:{port}"
+                async with http.get(base) as invite:
+                    assert invite.status == 204
+                    headers["Cookie"] = invite.headers["Set-Cookie"].split(";")[0]
+                endpoint = base + "/api/rtc/meeting"
+            async with http.ws_connect(endpoint, headers=headers) as ws:
+                await ws.send_json(dict(type="start", mode="live", meeting="Atlas", capture_id=capture,
+                                        chat_id="chat-1", liveCallSave="off", muted=False, continuous_pcm=True))
+                assert (await ws.receive_json(timeout=3))["type"] == "ready"
+                start = time.monotonic()
+                await server.start_reply("r1", "a")
+                await server.reply_audio(a, "r1", "a", chunk=503)
+                await server.send("response.output_audio.done", response_id="r1", item_id="a")
+                await asyncio.sleep(.04)
+                await server.reply_audio(b, "r1", "b", chunk=3999)
+                for _ in range(2):
+                    await server.send("response.done", response={"id": "r1", "status": "completed"})
+                await server.start_reply("r2", "c")
+                await server.reply_audio(c, "r2", "c", chunk=97)
+                await server.send("sage.reply.done", reply_id="c", reason="completed", text="tail")
+                await asyncio.sleep(.15)
+                events, markers, times = [], [], []
+                while not events or events[-1] != (3, None):
+                    msg = await ws.receive(timeout=3)
+                    times.append(time.monotonic() - start)
+                    if msg.type == aiohttp.WSMsgType.BINARY:
+                        key = int.from_bytes(msg.data[:4], "big")
+                        assert key == markers[-1]
+                        events.append((key, msg.data[4:]))
+                    else:
+                        event = msg.json()
+                        if event["type"] == "live-reply":
+                            markers.append(event["reply_id"])
+                        else:
+                            assert event["type"] == "live-reply-end"
+                            events.append((event["reply_id"], None))
+                assert markers == [1, 2, 3]
+                assert b"".join(p or b"" for _, p in events) == expected, times
+                for delays in ([0], [150, 0, 27, 130, 44, 80, 3, 112]):
+                    played, positions = render_meeting(events, delays)
+                    assert played == expected, times
+                    assert positions == {1: len(a)//2, 2: 13*480, 3: 960}
+                await ws.send_json(dict(type="live-playback", reply_id=1, played_ms=183,
+                                        at_sample=positions[1], queued_ms=0))
+                await until(lambda: server.sent("sage.playback"))
+                assert server.sent("sage.playback")[0]["reply_id"] == "a"
+                # A late server cut of r1 must leave r2 and the new partial intact.
+                await server.start_reply("r3", "d")
+                await server.reply_audio(c, "r3", "d", chunk=481)
+                assert (await ws.receive_json(timeout=2))["reply_id"] == 4
+                assert await ws.receive_bytes(timeout=2) == (4).to_bytes(4, "big") + c[:960]
+                await server.cancel_reply("r1")
+                for key in (1, 2):
+                    assert await ws.receive_json(timeout=2) == dict(type="live-interrupted", reply_id=key)
+                await server.send("response.done", response={"id": "r3", "status": "completed"})
+                assert await ws.receive_bytes(timeout=2) == (4).to_bytes(4, "big") + c[960:] + bytes(958)
+                assert await ws.receive_json(timeout=2) == dict(type="live-reply-end", reply_id=4)
+        finally:
+            if node and node.returncode is None:
+                node.terminate()
+                await node.wait()
+
+
+@pytest.mark.asyncio
+async def test_meeting_cut_during_marker(monkeypatch, caplog):
+    import meeting_socket
+    from types import SimpleNamespace
+    marker, resume = asyncio.Event(), asyncio.Event()
+    sent = []
+
+    async def send_json(msg):
+        if msg["reply_id"] == 1:
+            marker.set()
+            await resume.wait()
+
+    async def send_bytes(data):
+        sent.append(data)
+
+    track = meeting_socket.MeetingSocket(SimpleNamespace(send_json=send_json, send_bytes=send_bytes))
+    track.session = SimpleNamespace(wants_playback=False, meeting_muted=False, sent_frame=lambda *a, **kw: None)
+    track.ready.set()
+    task = asyncio.create_task(track.playback())
+    try:
+        monkeypatch.setattr(meeting_socket, "MAX_PLAYBACK_FRAMES", 1)
+        track.feed(bytes(960), item="a")
+        await asyncio.wait_for(marker.wait(), 1)
+        track.halt(item="a")
+        track.feed(bytes([7])*960, item="b")
+        track.feed(bytes(960), item="b")
+        assert track.drops["speaker"] == 1 and "dropped=1" in caplog.text
+        resume.set()
+        await until(lambda: sent)
+        assert sent == [(2).to_bytes(4, "big") + bytes([7])*960]
+        assert track.controls.get_nowait() == dict(type="live-interrupted", reply_id=1)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
