@@ -110,7 +110,7 @@ describe('live dictation — fitting, join rule, cancel, two-pass', () => {
     await begin('Note: ');
     p.interim('call the');
     assert.equal(ta.selectionStart, ta.selectionEnd);
-    // Returning to the window focuses the composer, which detaches the caret.
+    // A tap on the composer mid-phrase detaches the caret.
     ta.dispatchEvent({ type: 'focus' });
     p.interim('call the plumber');
     assert.equal(ta.value, 'Note: call the plumber');
@@ -119,6 +119,23 @@ describe('live dictation — fitting, join rule, cancel, two-pass', () => {
     p.final('Call the plumber tomorrow.');
     assert.equal(ta.selectionStart, ta.selectionEnd);
     assert.equal(ta.value.slice(0, ta.selectionEnd).trimEnd(), 'Note: call the plumber tomorrow.');
+  });
+
+  it('switching windows and back never moves the caret: the next phrase continues at the end', async () => {
+    await begin('Note: ');
+    p.interim('call the');
+    // Window loses focus: the composer blurs but stays the active element. Then it returns.
+    ta.dispatchEvent({ type: 'blur' });
+    ta.dispatchEvent({ type: 'focus' });
+    p.final('Call the plumber.');
+    p.interim('And');                       // same utterance keeps going after a committed chunk
+    p.final('And the electrician.');
+    p.end();
+    assert.equal(ta.selectionStart, ta.selectionEnd);
+    assert.equal(ta.selectionEnd, ta.value.length, 'caret is at the end of everything dictated');
+    p.interim('Then');
+    p.final('Then pay them.');
+    assert.match(ta.value, /electrician\W+then pay them\.\s*$/i, 'the next phrase lands after, not earlier in the sentence');
   });
 
   it('a caret the user parked before the phrase stays put while it streams', async () => {

@@ -383,6 +383,13 @@ export function init(input: HTMLTextAreaElement | null): void {
   // The user can keep dictating; the next utterance captures fresh
   // wherever they leave the cursor.
   input.addEventListener('focus', onComposerFocus);
+  // Leaving the WINDOW (app switch, ⌘-Tab) blurs the composer without the
+  // user leaving it; coming back fires 'focus' again. That is not the user
+  // taking the caret — see onComposerFocus.
+  input.addEventListener('blur', () => {
+    const windowLeft = typeof document.hasFocus === 'function' && !document.hasFocus();
+    refocusIsWindowReturn = windowLeft || document.activeElement === input;
+  });
   if (dictateDebugOn) log('[dictate] debug logging enabled');
 }
 
@@ -1125,7 +1132,17 @@ function onUserInput(_ev: Event): void {
   caretDetached = true;
 }
 
+/** Set when the composer lost focus because the window did (it stayed the
+ *  document's active element). The focus event on return is the window
+ *  coming back, not a tap: the caret has not moved and must keep following
+ *  the speech. Treating it as a tap detached the caret, so the rest of the
+ *  utterance grew AFTER a caret left behind, and the next utterance landed
+ *  earlier in the sentence (his 2026-12-22 report). A real click on return
+ *  still moves the selection and is handled by onUserSelectionChange. */
+let refocusIsWindowReturn = false;
+
 function onComposerFocus(_ev: Event): void {
+  if (refocusIsWindowReturn) { refocusIsWindowReturn = false; return; }
   if (updating) return;          // our own write — ignore (defensive; setSelectionRange shouldn't fire focus)
   if (!active) return;           // not dictating — let iOS handle focus normally
   if (anchor === null) return;   // no in-flight utterance — programmatic focus at dictation start fires before the first interim
