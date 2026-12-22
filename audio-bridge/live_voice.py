@@ -1031,7 +1031,14 @@ class LiveSession:
             pass  # configuration is already on its way; ready at session.updated
         elif kind == proto.S_SPEECH_STARTED:
             self._clear_idle_warning("speech")
-            if not self.config.meeting:
+            # A Sage server decides barge-in itself and cuts its own reply
+            # (output_audio_buffer.cleared + sage.reply.done with a cause).
+            # Its speech_started only marks "an utterance started", which
+            # includes echo residue and room noise its barge rule rejected:
+            # cutting on it here cancelled replies nobody interrupted
+            # (2026-12-22, iPhone speakerphone call: "Give yourself plenty —").
+            # Only a plain OpenAI-style server leaves the interruption to us.
+            if not self.config.meeting and not self.sage2:
                 await self.interrupt("the user started speaking")
         elif kind == proto.S_RESPONSE_CREATED:
             self._active_response = str((event.get("response") or {}).get("id") or "") or "active"

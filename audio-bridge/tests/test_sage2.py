@@ -251,6 +251,25 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_call_leaves_interruption_to_sage(monkeypatch):
+    """In a call too: speech_started is not a barge-in; only Sage's clear cuts the reply."""
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
+    server = server_for(ROOT / "traces/later_reply.realtime.jsonl")
+    async with live_call(server) as call:
+        s = call.session
+        assert s.sage2 and not s.config.meeting
+        s._active_response = "resp_1"
+        call.track.feed(bytes(960))
+        before = len(server.sent("response.cancel"))
+        await s._on_event(dict(type="input_audio_buffer.speech_started", item_id="u0"))
+        assert call.track.queued_frames(), "an utterance start must not flush the reply"
+        assert not call.of("live-interrupted")
+        assert len(server.sent("response.cancel")) == before, "and must not cancel it on the server"
+        await s._on_event(dict(type="output_audio_buffer.cleared", response_id="resp_1", reason="you started talking"))
+        assert not call.track.queued_frames(), "Sage's own clear does"
+
+
+@pytest.mark.asyncio
 async def test_meeting_leaves_interruption_to_sage(monkeypatch):
     monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
