@@ -89,6 +89,10 @@ class BridgeLink:
             check_options={"parley_check": True}, agent=self.ask, result_filter=public_result,
             request_wrapper=self.wrap, on_decision=self.decision, log=self.log,
             on_utterance=self.stt.event, on_event=self.sync_names,
+            # In a meeting the supervisor judges whether a turn is meant for the agent; the wake name
+            # is a sure trigger, not the only one (his direction, 2026-12-22: let the model tell
+            # "talking to it" from "talking to each other" before adding hard rules).
+            judged_address=bool(session.config.meeting),
         )
         self.assist.observe_context(session._seed_lines)
         self.reader = asyncio.create_task(self.assist.run())
