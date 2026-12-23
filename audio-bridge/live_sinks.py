@@ -4,7 +4,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional, Set
+from typing import Callable, Optional
 
 import agent_turn
 from live_context import LiveConfig, StartContext
@@ -14,26 +14,28 @@ from live_recording import LiveRecorder
 logger = logging.getLogger("live_voice")
 
 
-def background(coro):
-    task = asyncio.ensure_future(coro)
-    _CLOSING.add(task)
-    task.add_done_callback(_CLOSING.discard)
+class ClosingTasks:
+    """Detached peer cleanup and writes belonging to one bridge app."""
 
+    def __init__(self):
+        self.pending: set[asyncio.Future] = set()
 
-_CLOSING: Set[asyncio.Future] = set()
+    def background(self, coro):
+        task = asyncio.ensure_future(coro)
+        self.pending.add(task)
+        task.add_done_callback(self.pending.discard)
 
-
-async def drain_closing(timeout=8.0):
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while pending := {t for t in _CLOSING if not t.done()}:
-        remaining = deadline - loop.time()
-        if remaining <= 0:
-            logger.warning("[live] shutdown timed out with %d pending tasks: %s", len(pending),
-                           [f"{t.get_name()} ({t.get_coro().__qualname__})" if isinstance(t, asyncio.Task) else "future"
-                            for t in pending])
-            return
-        await asyncio.wait(pending, timeout=remaining)
+    async def drain(self, timeout=8.0):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while pending := {t for t in self.pending if not t.done()}:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                logger.warning("[live] shutdown timed out with %d pending tasks: %s", len(pending),
+                               [f"{t.get_name()} ({t.get_coro().__qualname__})" if isinstance(t, asyncio.Task) else "future"
+                                for t in pending])
+                return
+            await asyncio.wait(pending, timeout=remaining)
 
 
 async def complete(agent, meta, answer, verdict=None, correction=""):
@@ -108,6 +110,7 @@ class SpokenLine:
 class MeetingLines:
     context: StartContext
     origin: float
+    closing: ClosingTasks
     agent: Optional[agent_turn.AgentTurns]
 
     def now(self):
@@ -119,17 +122,20 @@ class MeetingLines:
         row = line.row()
         row["item_id"] = f"{self.context.peer_id}:{line.item_id}"
         if self.agent:
-            background(self.agent.append_spoken(dict(row, at=int(time.time() * 1000))))
+            self.closing.background(self.agent.append_spoken(dict(row, at=int(time.time() * 1000))))
+        else:
+            row.pop("live_ask", None)
         if self.context.meeting_url:
             end = self.now()
             start = line.t_ms if line.t_ms is not None else end
             entry = dict(row, name=line.label or "Agent", t_ms=start, end_ms=max(start + 1, end))
-            background(post_meeting_reply(self.context.meeting_url, self.context.chat_id, entry))
+            self.closing.background(post_meeting_reply(self.context.meeting_url, self.context.chat_id, entry))
 
 
 @dataclass
 class Sinks:
     handover_allowed: bool
+    closing: ClosingTasks
     agent: Optional[agent_turn.AgentTurns]
     recorder: Optional[LiveRecorder]
     dump: LiveDump
@@ -137,6 +143,42 @@ class Sinks:
     keep_frames: bool = False
     keep_audio: bool = False
     lines: tuple[Callable[[SpokenLine], None], ...] = ()
+
+    @property
+    def can_ask(self):
+        return self.agent is not None
+
+    async def watch_agent(self):
+        await self.agent.run()
+
+    async def ask(self, *args, **kwargs):
+        return await self.agent.ask(*args, **kwargs)
+
+    @property
+    def diagnostics(self):
+        return self.dump.active
+
+    def record(self, *args):
+        self.dump.record(*args)
+
+    def note_stt(self, stats):
+        self.dump.stt_sessions.append(stats)
+
+    @property
+    def diagnostic_start(self):
+        return self.dump.start
+
+    def stt_stats(self):
+        return tuple(self.dump.stt_sessions)
+
+    def background(self, coro):
+        self.closing.background(coro)
+
+    async def drain(self):
+        await self.closing.drain()
+
+    def close_diagnostics(self):
+        self.dump.close()
 
     def on_open(self, announce: Callable[[], None]):
         if self.recorder:
@@ -152,7 +194,7 @@ class Sinks:
 
     def completion(self, meta, answer, verdict=None, correction=""):
         if self.agent:
-            background(complete(self.agent, meta, answer, verdict, correction))
+            self.background(complete(self.agent, meta, answer, verdict, correction))
 
     def audio(self, pcm: bytes):
         if self.recorder and pcm:
@@ -196,7 +238,7 @@ class Sinks:
         rec, self.recorder = self.recorder, None
         if rec:
             rec.note({"counters": counters})
-            background(rec.close(reason))
+            self.background(rec.close(reason))
 
 
 @dataclass(frozen=True)
@@ -205,7 +247,8 @@ class SinkDeps:
     recorder: Callable = make_recorder
 
 
-def sinks_for(context: StartContext, deps: Optional[SinkDeps] = None) -> Sinks:
+def sinks_for(context: StartContext, deps: Optional[SinkDeps] = None, *, closing=None) -> Sinks:
+    closing = closing or ClosingTasks()
     cfg = context.config
     deps = deps or SinkDeps(agent_turn.AgentTurns)
     outputs = CALL_OUTPUTS[cfg.save]
@@ -215,8 +258,8 @@ def sinks_for(context: StartContext, deps: Optional[SinkDeps] = None) -> Sinks:
     if handover and context.chat_id:
         agent = deps.agent(context.proxy_url or "http://127.0.0.1:3001", context.chat_id)
     if cfg.meeting:
-        meeting = MeetingLines(context, time.monotonic() - context.recorder_ms / 1000, agent)
-        return Sinks(True, agent, None, dump, meeting, keep_frames=True, lines=(meeting,))
+        meeting = MeetingLines(context, time.monotonic() - context.recorder_ms / 1000, closing, agent)
+        return Sinks(True, closing, agent, None, dump, meeting, keep_frames=True, lines=(meeting,))
 
     recorder = None
     lines = []
@@ -229,5 +272,5 @@ def sinks_for(context: StartContext, deps: Optional[SinkDeps] = None) -> Sinks:
             logger.info("[live] peer %s %s said: %s%s", context.peer_id, line.role,
                         line.text[:120], "..." if len(line.text) > 120 else "")
         lines.append(log)
-    return Sinks(handover, agent, recorder, dump, keep_frames=outputs.media,
+    return Sinks(handover, closing, agent, recorder, dump, keep_frames=outputs.media,
                  keep_audio=outputs.media, lines=tuple(lines))

@@ -6,15 +6,16 @@ import base64
 import collections
 import json
 import logging
-import re
 import time
 from typing import Any, Deque, Dict, Optional, Set, Tuple
 
 import live_protocol as proto
 from agent_turn import AgentReply
+from live_assist import AssistPort, BridgeLink, hosted_request, profile, wrap_request
+from live_text import MAX_SPOKEN_RESULT_CHARS, MEETING_PREAMBLE, meeting_public, plain_text, spoken
 from live_context import Identity, StartContext
 from live_io import VoiceIO, FRAME_MS, FRAME_BYTES
-from live_sinks import Sinks, SpokenLine, background
+from live_sinks import Sinks, SpokenLine
 from live_frames import RECENT_FRAMES_KEPT, FrameAssembler, select_request_frames
 from providers.base import ProviderError, safe_error_text, ws_connect
 
@@ -46,12 +47,6 @@ TERMINAL_GRACE_S = 5.0
 
 
 TOOL_NAME = "ask_agent"
-
-# What goes back to the speech model as the tool result: plain text (no
-# Markdown) and at most this long. Servers read it out nearly verbatim
-# and some cap it (the owner's duplex server at ~700 chars). The agent's
-# FULL reply is in the chat as its normal turn either way.
-MAX_SPOKEN_RESULT_CHARS = 700
 
 # The call so far, prepended to an ask_agent request so the agent (which
 # never sees the call's own lines in its context) knows what was said.
@@ -118,7 +113,7 @@ class VoiceSession:
         self._meeting_transcripts = {}
         self.reply_utterances = {}
         self._reply_first_sample = {}
-        self.link = None
+        self.link: BridgeLink | None = None
         self.meeting_muted = self.context.muted
         self._speak_updates = collections.deque(maxlen=64)
         self._mute_lock = asyncio.Lock()
@@ -204,12 +199,11 @@ class VoiceSession:
         self._on_transcript("user", dict(item_id=item_id, transcript=text), final=True)
 
     def _start_assist(self):
-        from live_assist import AssistPort, BridgeLink
         return BridgeLink(AssistPort(
             context=self.context, identity=self.identity, handover_allowed=self.sinks.handover_allowed,
             seed=tuple(self._seed_lines), scope=self.scope, send=self._assist_send,
             transcript=self._assist_transcript, request_agent=self.request_agent,
-            completion=self.sinks.completion, emit=self.io.send_event, record=self.sinks.dump.record,
+            completion=self.sinks.completion, emit=self.io.send_event, record=self.sinks.record,
         ))
 
     def _state(self, state: str, detail: str = "") -> None:
@@ -293,24 +287,23 @@ class VoiceSession:
         link = self.link
         if await self.send_provider(proto.audio_append(pcm)):
             self.input_samples += len(pcm) // 2
-            self.sinks.dump.record("mic", pcm)
+            self.sinks.record("mic", pcm)
             if link and link is self.link:
-                link.stt.feed(pcm)
+                link.feed(pcm)
 
     def _mark_answered(self, item):
         """Tell speech-to-text when the reply to an utterance started to play (needs both the reply's
         first frame and Sage's reply → utterance link, which arrive in either order)."""
         uid, sample = self.reply_utterances.get(item), self._reply_first_sample.get(item)
-        stt = getattr(self.link, "stt", None) if self.link else None
-        if stt and uid and sample is not None:
-            stt.answered(uid, sample)
+        if self.link and uid and sample is not None:
+            self.link.answered(uid, sample)
 
     @property
     def wants_playback(self):
-        return self.sinks.dump.active or self._caps.has("playback_ack")
+        return self.sinks.diagnostics or self._caps.has("playback_ack")
 
     def sent_frame(self, item, pcm):
-        self.sinks.dump.record("audio", pcm, item)
+        self.sinks.record("audio", pcm, item)
         if item != self.playout_item:
             self.previous_item = self.playout_item
             self.playout_item = item
@@ -321,22 +314,20 @@ class VoiceSession:
                 del self._reply_first_sample[next(iter(self._reply_first_sample))]
             self._mark_answered(item)
         self.playout_ms += 20
-        # Send progress every 200 ms and at queue drain, including short replies.
-        if (not self.io.grouped_replies and self.wants_playback
-                and (self.playout_ms % 200 == 20 or not self.io.queued_frames())):
-            self.io.send_event(dict(type="live-playout", reply_id=item, sent_ms=self.playout_ms, at_sample=self.input_samples))
+        if self.wants_playback:
+            self.io.report_playout(item, self.playout_ms, self.input_samples)
 
     async def playback(self, report):
         item = report.get("reply_id")
-        if not item or (not self.io.grouped_replies and item not in (self.playout_item, self.previous_item)):
+        if not item or not self.io.accepts_report(item, self.playout_item, self.previous_item):
             return
         fields = {k: report.get(k) for k in ("played_ms", "at_sample", "queued_ms") if k != "queued_ms" or k in report}
         if any(type(v) is not int or v < 0 for v in fields.values()):
             return
-        self.sinks.dump.record("report", report)
+        self.sinks.record("report", report)
         if self._caps.has("playback_ack"):
             if self.link:
-                await self.link.assist.playback(item, **fields)
+                await self.link.playback(item, **fields)
             else:
                 await self.send_provider(dict(type="sage.playback", reply_id=item, **fields))
 
@@ -412,7 +403,7 @@ class VoiceSession:
                 await asyncio.sleep(delay)
         finally:
             self._flush_meeting_transcripts()
-            self.sinks.dump.close()
+            self.sinks.close_diagnostics()
             for task in list(self._tool_tasks):
                 task.cancel()
             await self._close_ws()
@@ -437,7 +428,7 @@ class VoiceSession:
                 except Exception:
                     logger.debug("[live] peer close failed", exc_info=True)
 
-        background(end())
+        self.sinks.background(end())
 
     def _finish_recording(self) -> None:
         """The call is over (hung up, failed, or the server gave up): close
@@ -504,7 +495,6 @@ class VoiceSession:
         await self.update_profile(self.identity.updated(payload))
 
     async def update_profile(self, identity: Identity) -> None:
-        from live_assist import profile
         old = profile(self.config, self.identity)
         mode = self.identity.speak
         self.identity = identity
@@ -518,10 +508,7 @@ class VoiceSession:
             return
         if not p:
             if self.link:
-                self.link.assist.profile = None
-                self.link.assist.names = ("Agent",) if self.config.meeting else ()
-                if self.link.stt.task:
-                    self.link.stt.restart([])
+                self.link.clear_profile()
             sage = {"profile": None}
             if self.config.meeting and not self.client:
                 sage["names"] = ["Agent"]
@@ -529,7 +516,7 @@ class VoiceSession:
                 await self.send_provider(dict(type=proto.C_SESSION_UPDATE, session=dict(sage=sage)))
             return
         if self.link:
-            await self.link.assist.update_profile(p)
+            await self.link.update_profile(p)
         elif self.sage2:
             from dataclasses import asdict
             sage = {"profile": asdict(p)}
@@ -543,7 +530,6 @@ class VoiceSession:
         return "never" if self.client else "when_addressed"
 
     def _meeting_options(self):
-        from live_assist import profile
         p = profile(self.config, self.identity)
         names = list(p.names) if p else ["Agent"]
         return {"speak": "never" if self.meeting_muted and not self.sage2 else self.meeting_speak(), "names": names}
@@ -562,7 +548,7 @@ class VoiceSession:
                         self._muted.add(self._active_response)
                     self._flush_playback()
                 if self.link:
-                    await self.link.assist.mute(muted)
+                    await self.link.mute(muted)
                 else:
                     await self.command(proto.C_SAGE_MUTE, on=muted)
                 return
@@ -698,7 +684,6 @@ class VoiceSession:
                 return
             if settings:
                 from dataclasses import asdict
-                from live_assist import profile
                 if p := profile(self.config, self.identity):
                     settings["profile"] = asdict(p)
                 if self.meeting_muted:
@@ -741,7 +726,7 @@ class VoiceSession:
             logger.warning("[live] peer %s connection lost: %s", self.context.peer_id, type(e).__name__)
         finally:
             if self.link:
-                logger.info("[live] peer %s speech-to-text summary %s", self.context.peer_id, self.link.stt.stats)
+                logger.info("[live] peer %s speech-to-text summary %s", self.context.peer_id, self.link.stats)
                 await self.link.aclose()
                 self.link = None
             self._held_audio.clear()
@@ -867,32 +852,29 @@ class VoiceSession:
                 return
             self._last_seq = event["seq"]
         if kind == proto.S_INPUT_CLEANED:
-            if self.client and self.link and self.link.stt:
+            if self.client and self.link:
                 try:
-                    self.link.stt.cleaned(event)
+                    self.link.cleaned(event)
                 except Exception as exc:  # a malformed event must not end the call
-                    self.link.stt.fall_back(f"bad cleaned audio event ({type(exc).__name__})")
+                    self.link.fall_back(f"bad cleaned audio event ({type(exc).__name__})")
             return
         if kind == proto.S_SAGE_REPLY_DONE and event.get("reason") in ("interrupted", "cancelled", "canceled"):
             logger.info("[live] sage.reply.done id=%s cause=%s evidence=%s",
                         event.get("reply_id"), event.get("cause"), event.get("evidence"))
         if kind == proto.S_SAGE_REPLY_DONE and event.get("text"):
-            self.sinks.dump.record("text", event["text"], event.get("reply_id"))
+            self.sinks.record("text", event["text"], event.get("reply_id"))
         if self.config.meeting and kind == proto.S_SAGE_REPLY_DONE:
             item = event.get("reply_id")
             cut = event.get("reason") in ("cancelled", "interrupted", "canceled")
             if cut and item:
                 self._interrupted_items.add(item)
-            if self.io.grouped_replies and item:
-                if cut:
-                    if item == self._audio_response:
-                        self._muted.add(item)
-                        self.io.cut(response=item)
-                    else:
-                        self.io.cut(item=item)
-                    if item in (self._audio_item, self._audio_response):
-                        self._tail.clear()
-                elif item in (self._audio_item, self._audio_response):
+            if item:
+                end = self.io.reply_ended(item, cut, self._audio_response, self._audio_item)
+                if end.mute:
+                    self._muted.add(item)
+                if end.discard_tail:
+                    self._tail.clear()
+                if end.finish:
                     self._finish_reply()
             # reply.done carries the cut status and may be the only final.
             if item:
@@ -911,11 +893,9 @@ class VoiceSession:
             if not self._ready:
                 if self.client:
                     self.link = self._start_assist()
-                    stt = self.link.stt
-                    if self._cleaned_audio:
-                        stt.source = "cleaned"
-                    self.sinks.dump.stt_sessions.append(stt.stats)
-                    logger.info("[live] peer %s speech-to-text input: %s", self.context.peer_id, stt.source)
+                    source = self.link.start_input(self._cleaned_audio)
+                    self.sinks.note_stt(self.link.stats)
+                    logger.info("[live] peer %s speech-to-text input: %s", self.context.peer_id, source)
                 if self.meeting_muted != echo.get("mute"):
                     await self.command(proto.C_SAGE_MUTE, on=self.meeting_muted)
                 if self.quiet != echo.get("quiet"):
@@ -931,8 +911,7 @@ class VoiceSession:
                 if not cid or cid in self._seen_calls:
                     return
                 self._seen_calls.add(cid)
-                self.link.calls[cid] = dict(event.get("sage") or {})
-            await self.link.incoming.put(event)
+            await self.link.receive(event, tool_call=handled)
             if handled:
                 return
         self._note_item(event)
@@ -968,7 +947,7 @@ class VoiceSession:
             self._idle.clear()
         elif kind == proto.S_RESPONSE_DONE:
             await self._on_response_done(event)
-        elif kind == proto.S_AUDIO_DONE and not self.io.grouped_replies:
+        elif kind == proto.S_AUDIO_DONE and self.io.pad_each_item:
             self._end_audio_item()
         elif kind in (proto.S_INPUT_TRANSCRIPT_DELTA, proto.S_INPUT_TRANSCRIPT_DONE):
             if not self.client:
@@ -984,13 +963,8 @@ class VoiceSession:
         if kind == proto.S_PLAYBACK_CLEARED:
             target = event.get("response_id")
             item = event.get("item_id") or event.get("reply_id")
-            if self.io.grouped_replies:
-                if target or item:
-                    self.io.cut(response=target, item=item)
-                    if (not target or target == self._audio_response) and (not item or item == self._audio_item):
-                        self._tail.clear()
-            else:
-                self._flush_playback()
+            if self.io.clear_playback(target, item, self._audio_response, self._audio_item):
+                self._tail.clear()
         if self.sage2 and kind != proto.S_FUNCTION_ARGS_DONE:
             return
         if kind in (proto.S_FUNCTION_ARGS_DONE, proto.S_OUTPUT_ITEM_DONE, proto.S_ITEM_DONE, proto.S_RESPONSE_DONE):
@@ -1039,20 +1013,16 @@ class VoiceSession:
         rid = str(response.get("id") or "")
         if self.config.meeting and not self.sage2:
             logger.info("[live] reply ended: %s source=response.done", status)
-        if self.io.grouped_replies:
-            if status in ("cancelled", "canceled"):
-                if rid:
-                    self._muted.add(rid)
-                    self.io.cut(response=rid)
-                    if rid == self._audio_response:
-                        self._tail.clear()
-            elif not rid or not self._audio_response or rid == self._audio_response:
-                self._finish_reply()
-            if rid and self._active_response not in (None, rid, "active"):
-                return
-        elif status == proto.STATUS_CANCELLED and rid and rid not in self._muted and (
-            self._active_response in (rid, "active")
-        ):
+        end = self.io.response_ended(rid, status, self._active_response, self._audio_response)
+        if end.mute:
+            self._muted.add(rid)
+        if end.discard_tail:
+            self._tail.clear()
+        if end.finish:
+            self._finish_reply()
+        if end.stale:
+            return
+        if end.report_cancel and rid not in self._muted:
             # The server cut its own reply (it heard the user barge in)
             # without the bridge asking. Whatever of it is still queued
             # was never heard: stop it, and say how much was.
@@ -1088,16 +1058,17 @@ class VoiceSession:
         pcm = proto.decode_audio(event)
         if not pcm:
             return
-        if self.io.grouped_replies:
-            response_id = response_id or self._active_response or ""
-            if response_id != self._audio_response:
+        response = self.io.audio_response(response_id, self._active_response)
+        if response is not None:
+            response_id = response
+            if response != self._audio_response:
                 self._finish_reply()
-                self._audio_response = response_id
-            elif item_id != self._audio_item and self.io.continuous_pcm and self._tail:
-                self.io.play(bytes(self._tail), item=self._audio_item, response=response_id, continuation=True)
+                self._audio_response = response
+            elif (item_id != self._audio_item and self._tail
+                  and self.io.continue_item(self._tail, self._audio_item, response)):
                 self._tail.clear()
         if item_id != self._audio_item:
-            if not self.io.grouped_replies:
+            if self.io.pad_each_item:
                 self._end_audio_item()
             self._audio_item = item_id
             self._audio_item_frames = 0
@@ -1186,7 +1157,7 @@ class VoiceSession:
                 return
             self._meeting_transcripts.pop(item_id, None)
         if role == "assistant":
-            self.sinks.dump.record("text", text, item_id)
+            self.sinks.record("text", text, item_id)
         payload: Dict[str, Any] = {
             "type": "live-transcript", "role": role, "text": text,
             "is_final": final, "item_id": self._line_id(item_id),
@@ -1287,7 +1258,7 @@ class VoiceSession:
     async def request_agent(self, request, meta, *, wrapped=False) -> AgentReply:
         if not request:
             return AgentReply(False, error="the request was empty")
-        if self.sinks.agent is None:
+        if not self.sinks.can_ask:
             return AgentReply(False, error="this call is not attached to a chat, so the agent cannot be asked")
         logger.info(
             "[live] peer %s asking the agent: %s%s", self.context.peer_id,
@@ -1320,7 +1291,6 @@ class VoiceSession:
                         prompt = ("[Recent meeting transcript]\n" + stored[-DIGEST_MAX_CHARS:]
                                   + "\n\n[Request from the meeting]\n" + request)
                 if not wrapped:
-                    from live_assist import wrap_request, profile
                     prompt = wrap_request(self.context, prompt, profile(self.config, self.identity))
             if meta:
                 context = prompt.split("[Request from")[0].splitlines()[1:]
@@ -1330,9 +1300,8 @@ class VoiceSession:
                 meta.setdefault("request", request.split("\n")[-1] if wrapped else request)
                 meta["context"] = [line for line in context if not line.startswith("[Live call:")]
                 if not self.client or not self.sage2:
-                    from live_assist import hosted_request
                     hosted_request(meta)
-            reply = await self.sinks.agent.ask(
+            reply = await self.sinks.ask(
                 prompt, self.config.agent_timeout_s,
                 attachments=attachments, **({"live_ask": meta} if meta else {}),
             )
@@ -1350,62 +1319,6 @@ class VoiceSession:
         self.io.send_event({"type": "live-delegation", "state": "finished" if reply.ok else "failed",
                   **({} if reply.ok else {"detail": reply.error})})
         return reply
-
-
-_MD_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
-_MD_FENCE = re.compile(r"```[^\n]*\n?")
-_MD_HEADING = re.compile(r"^\s{0,3}#{1,6}\s*", re.M)
-_MD_BULLET = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+", re.M)
-_MD_EMPHASIS = re.compile(r"(\*\*|__|\*|_|`|~~)(?=\S)(.+?)(?<=\S)\1")
-_MD_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}.*$", re.M)
-_URL = re.compile(r"https?://\S+")
-
-
-def plain_text(text: str) -> str:
-    """Markdown → the words, for a model that reads them aloud."""
-    out = _MD_FENCE.sub("", text or "")
-    out = _MD_LINK.sub(r"\1", out)
-    out = _MD_TABLE_RULE.sub("", out)
-    out = _MD_HEADING.sub("", out)
-    out = _MD_BULLET.sub("", out)
-    for _ in range(2):
-        out = _MD_EMPHASIS.sub(r"\2", out)
-    out = _URL.sub("(link in the chat)", out)
-    out = out.replace("|", " ")
-    lines = [" ".join(line.split()) for line in out.splitlines()]
-    lines = [line for line in lines if line]
-    # A line break that ended a list item or heading ends a sentence.
-    joined = [line if i == len(lines) - 1 or line.endswith((".", "!", "?", ":", ";", ",")) else line + "."
-              for i, line in enumerate(lines)]
-    return " ".join(" ".join(joined).split())
-
-
-def spoken(text: str, limit: int = MAX_SPOKEN_RESULT_CHARS) -> str:
-    """Plain text, cut at a sentence end before ``limit`` characters."""
-    out = plain_text(text)
-    if len(out) <= limit:
-        return out
-    cut = out[: limit - 1]
-    end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
-    if end >= limit // 2:
-        cut = cut[: end + 1]
-    return cut.rstrip() + "…"
-
-
-MEETING_PREAMBLE = (
-    "[Meeting with other people present. Anyone in the room may have asked this. "
-    "Do not say the owner's private information aloud (contacts, health, finances, private messages, "
-    "calendar details beyond free/busy, credentials). Prefix EACH sensitive line with PRIVATE: "
-    "for the owner's screen only. Leave disclosure to the owner.]\n\n"
-)
-
-
-def meeting_public(text: str, *, fallback="I've sent that to the owner privately.") -> str:
-    lines = text.splitlines()
-    public = [re.split(r"\bPRIVATE:", line, maxsplit=1, flags=re.I)[0].rstrip() for line in lines]
-    if public == lines:
-        return text
-    return "\n".join(line for line in public if line).strip() or fallback
 
 
 def spoken_tool_output(reply: AgentReply, *, meeting=False) -> Dict[str, Any]:

@@ -10,6 +10,7 @@ from sage_assist import Assist, Completion, ExternalTranscripts, OpenAICompatibl
 
 from agent_turn import AgentReply
 from live_context import Identity, LiveConfig, StartContext
+from live_text import MEETING_PREAMBLE, meeting_public, spoken
 from live_stt import SttPort, Transcriber
 
 
@@ -47,14 +48,12 @@ def profile(config: LiveConfig, identity: Identity):
 
 
 def public_result(text, *, user_name):
-    from live_session import meeting_public, spoken
     if re.search(r"\bPRIVATE:", text, re.I):
         text = meeting_public(text, fallback="") + f"\nI've put the details on {user_name}'s screen."
     return spoken(text.strip())
 
 
 def wrap_request(context: StartContext, query, identity):
-    from live_session import MEETING_PREAMBLE
     prefix = MEETING_PREAMBLE if context.config.meeting else ""
     if url := context.meeting_url:
         prefix += f"[Capture {url.split('/')[-2]}. Live transcript: GET {url}]\n"
@@ -100,6 +99,50 @@ class BridgeLink:
         )
         self.assist.observe_context(port.seed)
         self.reader = asyncio.create_task(self.assist.run())
+
+    def clear_profile(self):
+        self.assist.profile = None
+        self.assist.names = ("Agent",) if self.port.context.config.meeting else ()
+        if self.stt.task:
+            self.stt.restart([])
+
+    async def update_profile(self, value):
+        await self.assist.update_profile(value)
+
+    async def mute(self, muted):
+        await self.assist.mute(muted)
+
+    async def playback(self, item, **fields):
+        await self.assist.playback(item, **fields)
+
+    def set_attention(self, seconds):
+        self.assist.attention_s = seconds
+
+    def start_input(self, cleaned):
+        if cleaned:
+            self.stt.source = "cleaned"
+        return self.stt.source
+
+    @property
+    def stats(self):
+        return self.stt.stats
+
+    def feed(self, pcm):
+        self.stt.feed(pcm)
+
+    def answered(self, uid, sample):
+        self.stt.answered(uid, sample)
+
+    def cleaned(self, event):
+        self.stt.cleaned(event)
+
+    def fall_back(self, reason):
+        self.stt.fall_back(reason)
+
+    async def receive(self, event, *, tool_call):
+        if tool_call:
+            self.calls[event["call_id"]] = dict(event.get("sage") or {})
+        await self.incoming.put(event)
 
     async def sync_names(self, event):
         if event["type"] == "session.updated":

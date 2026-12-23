@@ -153,7 +153,7 @@ def _handle_inbound(peer, raw) -> None:
         import asyncio
         import dictation_final
         asyncio.create_task(
-            dictation_final.finish(peer, payload.get("id"), stt_bridge._send_data_channel),
+            dictation_final.finish(peer, payload.get("id"), stt_bridge.send_data_channel),
             name=f"dictation-final-{peer.peer_id[:8]}",
         )
     elif msg_type == "dictation-reset":
@@ -168,7 +168,7 @@ def _handle_inbound(peer, raw) -> None:
         # back to client-side Silero.
         available = peer.extra.get("barge_policy") is not None
         try:
-            stt_bridge._send_data_channel(
+            stt_bridge.send_data_channel(
                 peer, {"type": "barge-vad", "available": available}
             )
             logger.info(

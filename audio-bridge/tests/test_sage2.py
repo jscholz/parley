@@ -871,12 +871,16 @@ async def test_meeting_final(order):
             transcript()
         if order == "disconnect":
             await server.drop()
-            await until(lambda: len(server.connections) == 2)
         else:
             await s.on_provider_event(dict(type="sage.reply.done", reply_id="a", reason="interrupted", text="Hello"))
         if order == "reply-first":
             transcript()
-        await live_voice.drain_closing()
+        # The server counts reconnects before the handshake. The bridge only
+        # enqueues the buffered transcript afterwards, so an early drain can be empty.
+        await asyncio.wait_for(proxy.meeting_posted.wait(), timeout=3)
+        await s.sinks.drain()
+        if order == "disconnect":
+            assert len(server.connections) == 2  # the line is written after a real reconnect, not on exit
         post, = proxy.meeting_posts
         line, = post["lines"]
         row, = proxy.live_rows

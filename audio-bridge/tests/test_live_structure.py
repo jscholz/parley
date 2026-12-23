@@ -56,6 +56,14 @@ async def test_connection_contract(socket):
         assert progress == [("heard", pcm)]
         assert audio == [pcm]
         assert io.queued_frames() == 0
+        if socket:
+            marker = next(msg for msg in controls if msg["type"] == "live-reply")
+            state = io.observe(reply=marker["reply_id"], item="heard")
+            assert state.reply_item == "heard" and state.in_flight and not state.current
+            assert io.playback_report(marker)["reply_id"] == "heard"
+            assert io.playback_report(dict(reply_id=True)) is None
+        else:
+            assert io.observe().samples == len(pcm) // 2
     finally:
         for task in tasks:
             task.cancel()
@@ -102,20 +110,112 @@ def test_admitted_call_policy(case):
     assert sinks.keep_frames == sinks.keep_audio == (actual == "full")
 
 
-def test_session_boundaries():
+def boundary_errors(source, module):
+    """Follow constructors, annotations, member paths and local aliases."""
     import ast
+
+    tree = ast.parse(source)
+    roles = dict(VoiceSession="session", LiveSession="session", VoiceIO="io", RtcIO="io",
+                 MeetingSocketIO="io", Sinks="sinks", sinks_for="sinks", BridgeLink="link",
+                 live="session", live_session="session")
+    owners = dict(io="live_io", sinks="live_sinks", link="live_assist", session="live_session")
+    roles.update({key: key for key in owners})
+    forbidden = {
+        "io": {"grouped_replies", "continuous_pcm", "ready", "reply_items", "drop",
+               "track", "groups", "item"},
+        "link": {"assist", "stt", "calls", "incoming"},
+        "sinks": {"dump", "agent", "closing"},
+    }
+
+    class Check(ast.NodeVisitor):
+        def __init__(self):
+            self.names = roles.copy()
+            self.errors = []
+
+        def role(self, expr):
+            if isinstance(expr, ast.Call):
+                expr = expr.func
+            if isinstance(expr, ast.Subscript):
+                return self.role(expr.slice)
+            if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.BitOr):
+                return self.role(expr.left) or self.role(expr.right)
+            if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+                return roles.get(expr.value)
+            if isinstance(expr, ast.Name):
+                return self.names.get(expr.id)
+            if isinstance(expr, ast.Attribute):
+                return roles.get(expr.attr)
+
+        def visit_ImportFrom(self, node):
+            for name in node.names:
+                if name.name in roles:
+                    self.names[name.asname or name.name] = roles[name.name]
+
+        def visit_FunctionDef(self, node):
+            outer = self.names
+            self.names = outer.copy()
+            for arg in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]:
+                if kind := self.role(arg.annotation):
+                    self.names[arg.arg] = kind
+            self.generic_visit(node)
+            self.names = outer
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_Assign(self, node):
+            kind = self.role(node.value) or self.role(getattr(node, "annotation", None))
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if kind and isinstance(target, ast.Name):
+                    self.names[target.id] = kind
+            self.generic_visit(node)
+
+        visit_AnnAssign = visit_NamedExpr = visit_Assign
+
+        def visit_Call(self, node):
+            if (isinstance(node.func, ast.Name) and node.func.id in {"getattr", "setattr", "hasattr"}
+                    and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)):
+                self.check_access(node.args[0], node.args[1].value, node.lineno)
+            self.generic_visit(node)
+
+        def visit_Attribute(self, node):
+            self.check_access(node.value, node.attr, node.lineno, isinstance(node.ctx, ast.Store))
+            self.generic_visit(node)
+
+        def check_access(self, value, attr, line, writing=False):
+            kind = self.role(value)
+            if isinstance(value, ast.Name) and value.id == "stt_bridge" and attr == "_send_data_channel":
+                self.errors.append(f"{module}:{line} stt_bridge.{attr}")
+            if kind and module != owners[kind] and (
+                attr.startswith("_") or attr in forbidden.get(kind, ())
+                or kind == "io" and attr == "closed" and (writing or module == "meeting_socket")
+            ):
+                self.errors.append(f"{module}:{line} {kind}.{attr}")
+
+    check = Check()
+    check.visit(tree)
+    return check.errors
+
+
+def test_session_boundaries():
     root = Path(__file__).resolve().parents[1]
-    for path in [*root.glob("*.py"), *root.glob("bench/*.py")]:
-        if path.name == "live_session.py":
-            continue
-        for node in ast.walk(ast.parse(path.read_text())):
-            if not isinstance(node, ast.Attribute) or not node.attr.startswith("_"):
-                continue
-            target = node.value
-            name = getattr(target, "id", getattr(target, "attr", None))
-            assert name not in {"session", "live", "live_session", "LiveSession", "VoiceSession"}, (
-                path.name, node.lineno, node.attr
-            )
+    errors = [error for path in root.rglob("*.py") if "tests" not in path.relative_to(root).parts
+              for error in boundary_errors(path.read_text(), path.stem)]
+    assert not errors, "\n" + "\n".join(sorted(errors))
+
+
+def test_boundary_aliases():
+    source = """
+def check(client: VoiceSession, port: BridgeLink | None):
+    getattr(port, "stt")
+    other = client
+    output = other.sinks
+    output._close()
+    other.io._send()
+    other.link._feed()
+    other._reset()
+"""
+    assert len(boundary_errors(source, "consumer")) == 5
+    assert len(boundary_errors(source, "live_session")) == 4
 
 
 def test_live_environment_is_read_only_at_admission():
@@ -172,3 +272,52 @@ async def _record(sent, data):
 
 def test_only_the_bridge_owned_connection_is_ended_by_the_bridge():
     assert MeetingSocketIO.ends_with_client and not RtcIO.ends_with_client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("attached", [False, True])
+async def test_meeting_document_metadata_requires_agent(monkeypatch, attached):
+    import live_sinks
+    from unittest.mock import AsyncMock
+
+    post = AsyncMock()
+    monkeypatch.setattr(live_sinks, "post_meeting_reply", post)
+    cfg = LiveConfig.from_env({}, meeting="test", save="off")
+    context = StartContext.admit(cfg, "peer", {"capture_id": "cap_1_abcdef"},
+                                 proxy_url="/proxy", chat_id="chat" if attached else None)
+    agent = SimpleNamespace(append_spoken=AsyncMock())
+    sinks = sinks_for(context, live_sinks.SinkDeps(lambda *_: agent))
+    meta = {"kind": "line"}
+    sinks.line(live_sinks.SpokenLine("assistant", "item", "hello", False, 0, "", meta))
+    await sinks.drain()
+    post.assert_awaited_once()
+    entry = post.await_args.args[2]
+    assert entry["item_id"] == "peer:item"
+    if attached:
+        assert entry["live_ask"] == agent.append_spoken.await_args.args[0]["live_ask"] == meta
+    else:
+        assert "live_ask" not in entry
+        agent.append_spoken.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_drain_includes_followup_writes_and_isolates_apps():
+    from live_sinks import ClosingTasks
+
+    closing, other = ClosingTasks(), ClosingTasks()
+    pending = asyncio.get_running_loop().create_future()
+    other.background(pending)
+    writes = []
+
+    async def close():
+        closing.background(_record(writes, "final"))
+
+    closing.background(close())
+    try:
+        async with asyncio.timeout(1):
+            await closing.drain()
+        assert writes == ["final"]
+        assert not pending.done()
+    finally:
+        pending.cancel()
+        await other.drain()

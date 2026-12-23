@@ -288,6 +288,7 @@ class FakeProxy:
         self.posts: List[Dict[str, Any]] = []
         self.live_rows = []
         self.meeting_posts = []
+        self.meeting_posted = asyncio.Event()
         self.posted = asyncio.Event()
         self._streams: List[web.StreamResponse] = []
 
@@ -299,6 +300,7 @@ class FakeProxy:
 
     async def _meeting_lines(self, request):
         self.meeting_posts.append(await request.json())
+        self.meeting_posted.set()
         return web.json_response({"ok": True})
 
     async def _live_rows(self, request):

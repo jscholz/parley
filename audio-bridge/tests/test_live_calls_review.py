@@ -98,7 +98,6 @@ async def call(server, *, proxy=None, recorder=None, wait_ready=True, start=None
         from dataclasses import replace
         cfg = replace(LiveConfig.from_env(), **{"url": base + "/v1/realtime", "api_key": SECRET, **config})
         context = StartContext.admit(cfg, peer.peer_id, start or {}, stt_spec=spec,
-                                     keyterms=(start or {}).get("keyterms", ()),
                                      chat_id="room" if transcript_proxy else "chat-1",
                                      proxy_url=transcript_proxy or (agent.proxy_url if agent else None))
         sinks = sinks_for(context, SinkDeps(lambda *_: agent, lambda *_: recorder))

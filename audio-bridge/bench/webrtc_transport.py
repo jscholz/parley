@@ -97,7 +97,7 @@ class WebRTCTransport(MeetingTransport):
         def mark(session, item, pcm, **kwargs):
             # PCMTrack PTS includes continuous silence. aiortc normalizes the
             # decoded RTP timeline to zero, at twice the bridge sample rate.
-            pts, now = session.io.track._pts * 2, time.monotonic()
+            pts, now = session.io.observe().samples * 2, time.monotonic()
             self.speaker.mark(pts, item, now)
             if self.dump:
                 self.dump.sent(pts, item, now, session.input_samples)
@@ -215,7 +215,7 @@ class WebRTCTransport(MeetingTransport):
                 self.audio[rid].extend(pcm.tobytes())
                 self.queue.put_nowait(dict(type="audio", reply_id=rid, pcm=pcm))
         for rid in list(self.done):
-            if not self.session.io.track.queued_frames() and not self.speaker.pending[rid]:
+            if not self.session.io.queued_frames() and not self.speaker.pending[rid]:
                 self.emit(self.done.pop(rid))
         barrier = asyncio.get_running_loop().create_future()
         self.queue.put_nowait(barrier)
@@ -236,7 +236,7 @@ class WebRTCTransport(MeetingTransport):
         finally:
             await super().close()
             if self.dump and self.peer_id and self.dump.played:
-                self.dump.save(self.peer_id, self.session.sinks.dump.start)
+                self.dump.save(self.peer_id, self.session.sinks.diagnostic_start)
 
     def annotate(self, result):
         result.update(device_ms=self.speaker.delay*1000, route="webrtc-"+self.mode)

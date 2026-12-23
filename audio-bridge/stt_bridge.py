@@ -500,7 +500,7 @@ class _LinkQualityMonitor:
                 "[stt-bridge] peer %s LINK RECOVERED: mic frames flowing for "
                 "%.1fs", self.peer.peer_id, now - (self.healthy_since or now),
             )
-            _send_data_channel(self.peer, {"type": "link-quality", "state": "ok"})
+            send_data_channel(self.peer, {"type": "link-quality", "state": "ok"})
             return
         # Still bad. Republish so the client's evidence deadline can be
         # renewed — a LEVEL, not a repeated alert (the cue is edge-only).
@@ -509,7 +509,7 @@ class _LinkQualityMonitor:
             self._send(stalled_for)
 
     def _send(self, stalled_for: float) -> None:
-        _send_data_channel(self.peer, {
+        send_data_channel(self.peer, {
             "type": "link-quality",
             "state": "degraded",
             # Diagnostic only — the client renders a binary indicator.
@@ -820,7 +820,7 @@ async def _run_stt(
             if (tts_active != last_playback_sent
                     or (tts_active
                         and now_mono - last_playback_sent_at >= TTS_PLAYBACK_PING_S)):
-                if _send_data_channel(peer, {"type": "tts-playing", "active": tts_active}):
+                if send_data_channel(peer, {"type": "tts-playing", "active": tts_active}):
                     if tts_active != last_playback_sent:
                         logger.info(
                             "[stt-bridge] peer %s tts-playing -> %s",
@@ -972,7 +972,7 @@ async def _run_stt(
                 # after a successful send so a too-early attempt doesn't
                 # consume the once-per-turn announcement and leave the
                 # PWA without its "your turn" listening chime.
-                if _send_data_channel(peer, {"type": "listening"}):
+                if send_data_channel(peer, {"type": "listening"}):
                     listening_announced = True
                     logger.info(
                         "[stt-bridge] peer %s: announced listening (dc open)",
@@ -1007,7 +1007,7 @@ async def _run_stt(
                     if degraded:
                         degraded = False
                         peer.extra["stt_down"] = False
-                        _send_data_channel(peer, {"type": "stt-up"})
+                        send_data_channel(peer, {"type": "stt-up"})
                         logger.info(
                             "[stt-bridge] peer %s STT recovered", peer.peer_id,
                         )
@@ -1024,7 +1024,7 @@ async def _run_stt(
                 if not degraded:
                     degraded = True
                     peer.extra["stt_down"] = True
-                    _send_data_channel(peer, {"type": "stt-down"})
+                    send_data_channel(peer, {"type": "stt-down"})
             else:
                 # Clean completion — _pcm_iter returned on the pump's None
                 # sentinel, so the track is gone and there is nothing left
@@ -1150,7 +1150,7 @@ def _log_round_tx_summary(peer, why: str) -> None:
     )
 
 
-def _send_data_channel(peer, payload: dict) -> bool:
+def send_data_channel(peer, payload: dict) -> bool:
     """Best-effort send of a JSON envelope over the peer's data channel.
 
     Returns True if the bytes left the bridge, False if the channel was
@@ -1301,7 +1301,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
                 await peer.on_transcript(recovered_text, True)
             except Exception as e:  # pragma: no cover
                 logger.warning("[stt-bridge] peer %s on_transcript hook raised: %s", peer.peer_id, e)
-        _send_data_channel(peer, {
+        send_data_channel(peer, {
             "type": "transcript",
             "text": recovered_text,
             "is_final": True,
@@ -1317,7 +1317,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
     if not tx.text and not tx.is_final:
         return
 
-    _send_data_channel(peer, {
+    send_data_channel(peer, {
         "type": "transcript",
         "text": tx.text,
         "is_final": tx.is_final,
@@ -1478,7 +1478,7 @@ class _ParleyStreamReader:
             # arming envelope. Same for a reply silenced by a barge.
             if not tts_delta:
                 return
-            _send_data_channel(self.peer, {
+            send_data_channel(self.peer, {
                 "type": "transcript", "text": delta,
                 "is_final": False, "role": "assistant",
             })
@@ -1502,7 +1502,7 @@ class _ParleyStreamReader:
             # Forward end-of-reply to the data channel for the PWA
             # streaming-cursor drop. (PWA also has its own subscriber;
             # this is parity with the legacy per-utterance path.)
-            _send_data_channel(self.peer, {
+            send_data_channel(self.peer, {
                 "type": "transcript",
                 "text": "",
                 "is_final": True,
@@ -1753,7 +1753,7 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
                     try: await peer.on_transcript(delta, False)
                     except Exception: pass
                 if speak:
-                    _send_data_channel(peer, {
+                    send_data_channel(peer, {
                         "type": "transcript", "text": delta,
                         "is_final": False, "role": "assistant",
                     })
@@ -1805,7 +1805,7 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
             # round) behind it. See the comment there.
             if not tts_delta:
                 return False
-            _send_data_channel(peer, {
+            send_data_channel(peer, {
                 "type": "transcript", "text": delta,
                 "is_final": False, "role": "assistant",
             })
@@ -1865,7 +1865,7 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
                         text_queue.put_nowait(None)
                     except asyncio.QueueFull:
                         pass
-                _send_data_channel(peer, {
+                send_data_channel(peer, {
                     "type": "transcript",
                     "text": "",
                     "is_final": True,

@@ -84,7 +84,6 @@ async def live_call(server, proxy=None, *, wait_ready=True, start=None, spec=Non
         from dataclasses import replace
         cfg = replace(LiveConfig.from_env(), **{"url": base + "/v1/realtime", "api_key": SECRET, "model": "test-realtime", "voice": "marin", **config})
         context = StartContext.admit(cfg, peer.peer_id, start or {}, stt_spec=spec,
-                                     keyterms=(start or {}).get("keyterms", ()),
                                      chat_id="room" if transcript_proxy else "chat-1",
                                      proxy_url=transcript_proxy or (agent.proxy_url if agent else None))
         sinks = sinks_for(context, SinkDeps(lambda *_: agent, lambda *_: None))
@@ -644,9 +643,10 @@ def test_foreign_bubbles():
 @pytest.mark.asyncio
 async def test_drain_closing(caplog):
     task = asyncio.create_task(asyncio.sleep(.05), name="slow-write")
-    live_voice._CLOSING.add(task)
-    task.add_done_callback(live_voice._CLOSING.discard)
-    await live_voice.drain_closing(.001)
+    from live_sinks import ClosingTasks
+    closing = ClosingTasks()
+    closing.background(task)
+    await closing.drain(.001)
     assert "slow-write" in caplog.text and not task.done()
-    await live_voice.drain_closing(1)
+    await closing.drain(1)
     assert task.done() and not task.cancelled()

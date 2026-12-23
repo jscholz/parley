@@ -144,7 +144,7 @@ class MeetingTransport:
                     raise RuntimeError("Sage not idle, skipped")
             await self.handshake(base, path, settings)
             if "attention_s" in settings:
-                self.session.link.assist.attention_s = settings["attention_s"]
+                self.session.link.set_attention(settings["attention_s"])
             self.start = time.monotonic()
         except BaseException:
             await self.close()
@@ -181,7 +181,7 @@ class MeetingTransport:
             kind, rid = e["type"], e.get("reply_id")
             if kind == "live-reply":
                 self.fifo.begin(rid)
-                self.ids[rid] = self.session.io.reply_items[rid]
+                self.ids[rid] = self.session.io.observe(reply=rid).reply_item
                 if e.get("playback_ack"):
                     self.ack.add(rid)
                 self.emit(dict(type="reply_start", reply_id=self.ids[rid]))
@@ -219,10 +219,10 @@ class MeetingTransport:
         # Sage can finish generating seconds before the socket drains.
         # Delay bench after_reply scheduling until the phone has drained too.
         for item in list(self.done):
-            in_flight = any(name == item for _, name in self.session.io.groups.values())
-            if in_flight and item not in self.ids.values():
+            state = self.session.io.observe(item=item)
+            if state.in_flight and item not in self.ids.values():
                 continue
-            if item != self.session.io.item and not any(
+            if not state.current and not any(
                     name == item and (self.fifo.current == rid or self.fifo.queued[rid])
                     for rid, name in self.ids.items()):
                 self.emit(self.done.pop(item))
@@ -305,7 +305,7 @@ async def main(name, route="socket"):
         r["ratio"] = played/n if n else None
         r["wav"] = f"reply-{i+1}.wav"
         wavfile.write(folder/r["wav"], RATE, np.frombuffer(transport.audio[rid], "<i2", count=played))
-    for stats in transport.session.sinks.dump.stt_sessions:
+    for stats in transport.session.sinks.stt_stats():
         transport.trace.append(dict(type="stt_input", t=time.monotonic()-transport.start, **asdict(stats)))
     result.update(events=transport.trace, drops=transport.fifo.drops, underruns=transport.fifo.underruns,
                   failures=failures(result, case.get("expect", {})))

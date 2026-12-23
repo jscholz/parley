@@ -110,12 +110,12 @@ async def _read_json(request: "web.Request", max_bytes: int = 64 * 1024) -> Dict
         raise ValueError(f"invalid JSON: {e}") from e
 
 
-async def handle_meeting(request):
+async def handle_meeting(request, *, closing=None):
     import meeting_socket
-    return await meeting_socket.handle(request, _PROXY_URL, getattr(_VOICE_CONFIG, "stt", None))
+    return await meeting_socket.handle(request, _PROXY_URL, getattr(_VOICE_CONFIG, "stt", None), closing=closing)
 
 
-async def handle_offer(request: "web.Request") -> "web.Response":
+async def handle_offer(request: "web.Request", *, closing=None) -> "web.Response":
     """POST /v1/rtc/offer — create a new peer connection and return the answer."""
     if not AIORTC_AVAILABLE:
         return _err(
@@ -275,8 +275,8 @@ async def handle_offer(request: "web.Request") -> "web.Response":
     if mode == "live":
         from live_context import StartContext
         context = StartContext.admit(live_config, peer_id, payload, chat_id=chat_id, proxy_url=_PROXY_URL,
-                                     keyterms=keyterms, stt_spec=_VOICE_CONFIG.stt)
-        live_voice.attach(peer, context)
+                                     stt_spec=_VOICE_CONFIG.stt)
+        live_voice.attach(peer, context, closing=closing)
     else:
         stt_bridge.attach(peer, voice_config=_VOICE_CONFIG, api_server=_API_SERVER_REF)
     if mode == "talk":
@@ -848,8 +848,12 @@ def register_routes(
     _PROXY_URL = proxy_url
     _BACKEND = backend
 
-    app.router.add_post("/v1/rtc/offer", handle_offer)
-    app.router.add_get("/v1/rtc/meeting", handle_meeting)
+    from functools import partial
+    from live_sinks import ClosingTasks
+
+    closing = ClosingTasks()
+    app.router.add_post("/v1/rtc/offer", partial(handle_offer, closing=closing))
+    app.router.add_get("/v1/rtc/meeting", partial(handle_meeting, closing=closing))
     app.router.add_post("/v1/rtc/ice", handle_ice)
     app.router.add_post("/v1/rtc/close", handle_close)
     app.router.add_get("/v1/rtc/health", handle_health)
@@ -871,9 +875,8 @@ def register_routes(
     app.on_startup.append(_start_sweep)
 
     async def _cleanup(_app):
-        import live_voice
         await REGISTRY.stop()  # peer teardown schedules the last recording writes
-        await live_voice.drain_closing()
+        await closing.drain()
 
     app.on_cleanup.append(_cleanup)
 

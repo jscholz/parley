@@ -13,7 +13,7 @@ from live_session import (
     SEED_WAIT_S, TERMINAL_GRACE_S, TOOL, TOOL_NAME, VoiceSession, meeting_public, plain_text, spoken,
     spoken_tool_output, with_digest,
 )
-from live_sinks import _CLOSING, drain_closing, make_recorder
+from live_sinks import make_recorder
 from providers.base import ProviderField, ProviderInfo
 
 LiveSession = VoiceSession

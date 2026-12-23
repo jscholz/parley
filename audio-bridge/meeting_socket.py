@@ -18,7 +18,6 @@ class MeetingSocket:
 
     def __init__(self, ws):
         self.ws = ws
-        self.io = MeetingSocketIO(ws, make_peer_id())
         self.mic = asyncio.Queue(25)
         self.last_image = 0
 
@@ -28,17 +27,16 @@ class MeetingSocket:
             if generation == self.session.audio_generation:
                 await self.session.send_audio(pcm)
             else:
-                self.io.drop("mic", "stale")
+                self.io.drop_mic("stale")
 
     async def receive(self):
         async for msg in self.ws:
-            if not self.io.ready.is_set():
-                raise ValueError()
+            self.io.require_ready()
             if msg.type == web.WSMsgType.BINARY and len(msg.data) == FRAME_BYTES:
                 if self.session.audio_generation is not None and not self.mic.full():
                     self.mic.put_nowait((self.session.audio_generation, msg.data))
                 else:
-                    self.io.drop("mic", "full or offline")
+                    self.io.drop_mic("full or offline")
                 continue
             if msg.type != web.WSMsgType.TEXT:
                 raise ValueError()
@@ -47,9 +45,8 @@ class MeetingSocket:
             if kind == "meeting-mute" and isinstance(event.get("muted"), bool):
                 await self.session.set_meeting_mute(event["muted"])
             elif kind == "live-playback":
-                reply = event.get("reply_id")
-                if type(reply) is int and reply in self.io.reply_items:
-                    await self.session.playback(dict(event, reply_id=self.io.reply_items[reply]))
+                if report := self.io.playback_report(event):
+                    await self.session.playback(report)
             elif kind == "agent-profile":
                 await self.session.patch_profile(event)
             elif kind == "camera-off":
@@ -65,24 +62,24 @@ class MeetingSocket:
             else:
                 raise ValueError()
 
-    async def run(self, start, proxy, spec):
-        self.io.continuous_pcm = start.get("continuous_pcm") is True
+    async def run(self, start, proxy, spec, *, closing=None):
+        self.io = MeetingSocketIO(self.ws, make_peer_id(), continuous_pcm=start.get("continuous_pcm") is True)
         chat = start["chat_id"]
         cfg = LiveConfig.from_env(meeting=start["meeting"], save="off")
         if not cfg.configured or not proxy:
             raise ConnectionError()
         context = StartContext.admit(cfg, self.io.peer_id, start, chat_id=chat, proxy_url=proxy,
                                      stt_spec=spec, muted=start["muted"])
-        sinks = sinks_for(context)
+        sinks = sinks_for(context, closing=closing)
         self.session = VoiceSession(context, self.io, sinks)
         tasks = [asyncio.create_task(coro) for coro in
-                 (self.io.states(), self.io.playback(), self.receive(), self.microphone(), self.session.run(), sinks.agent.run())]
+                 (self.io.states(), self.io.playback(), self.receive(), self.microphone(), self.session.run(), sinks.watch_agent())]
         try:
             done, _ = await asyncio.wait(tasks[:4], return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
         finally:
-            self.io.closed = True
+            self.io.disconnected()
             self.session.on_camera_off()
             for task in tasks:
                 task.cancel()
@@ -90,7 +87,7 @@ class MeetingSocket:
             self.io.cut()
 
 
-async def handle(request, proxy, spec):
+async def handle(request, proxy, spec, *, closing=None):
     ws = web.WebSocketResponse(max_msg_size=350001)
     await ws.prepare(request)
     try:
@@ -103,7 +100,7 @@ async def handle(request, proxy, spec):
                 and all(isinstance(start.get(k), str) and start[k].strip() for k in ("meeting", "chat_id", "capture_id"))
                 and re.fullmatch(r"cap_[0-9]+_[0-9a-f]{6}", start["capture_id"])):
             raise ValueError()
-        await MeetingSocket(ws).run(start, proxy, spec)
+        await MeetingSocket(ws).run(start, proxy, spec, closing=closing)
     except (ValueError, ConnectionError, TimeoutError) as exc:
         if not ws.closed:
             protocol = isinstance(exc, ValueError)

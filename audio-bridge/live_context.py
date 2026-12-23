@@ -141,12 +141,11 @@ class StartContext:
     recorder_ms: int = 0
     echo_cancelled: bool = False
     identity: Identity = Identity()
-    keyterms: tuple[str, ...] = ()
     stt_spec: Optional[ProviderSpec] = None
     muted: bool = False
 
     @classmethod
-    def admit(cls, config, peer_id, payload, *, chat_id=None, proxy_url=None, keyterms=(), stt_spec=None, muted=False):
+    def admit(cls, config, peer_id, payload, *, chat_id=None, proxy_url=None, stt_spec=None, muted=False):
         capture = payload.get("capture_id")
         if not isinstance(capture, str) or not re.fullmatch(r"cap_[0-9]+_[0-9a-f]{6}", capture):
             capture = None
@@ -157,4 +156,4 @@ class StartContext:
         return cls(config, peer_id, chat_id, proxy_url, capture, url,
                    offset if isinstance(offset, int) and 0 <= offset < 2**53 else 0,
                    payload.get("echoCancelled") is True, Identity(config.meeting or "").updated(payload),
-                   tuple(keyterms), stt_spec, muted)
+                   stt_spec, muted)

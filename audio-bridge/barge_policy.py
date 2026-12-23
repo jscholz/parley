@@ -373,7 +373,7 @@ def attach(peer, *, voice_config: Any = None) -> Optional[BargePolicy]:
 
     Production: builds an infer fn (torch if installed, else the vendored
     onnxruntime model) and an emit fn that sends data-channel envelopes via
-    stt_bridge._send_data_channel. Tests can call BargePolicy(...)
+    stt_bridge.send_data_channel. Tests can call BargePolicy(...)
     directly with stubbed deps and skip attach().
 
     Returns the BargePolicy (None when no VAD backend is available, in
@@ -390,7 +390,7 @@ def attach(peer, *, voice_config: Any = None) -> Optional[BargePolicy]:
     import stt_bridge
 
     def emit(envelope: dict) -> None:
-        stt_bridge._send_data_channel(peer, envelope)
+        stt_bridge.send_data_channel(peer, envelope)
 
     policy = BargePolicy(infer=infer, emit_envelope=emit)
     peer.extra["barge_policy"] = policy

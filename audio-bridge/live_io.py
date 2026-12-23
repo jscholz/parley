@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import dataclass
 from typing import Callable, Protocol
 
 import live_protocol as proto
@@ -14,9 +15,36 @@ FRAME_BYTES = proto.SAMPLE_RATE * FRAME_MS // 1000 * 2
 MAX_PLAYBACK_FRAMES = 5 * 60 * 1000 // FRAME_MS
 
 
+@dataclass(frozen=True)
+class PlayoutObservation:
+    """Bench snapshot. Track sample clock or socket reply lookup and item lifetime."""
+    samples: int | None = None
+    reply_item: str | None = None
+    in_flight: bool = False
+    current: bool = False
+
+
+@dataclass(frozen=True)
+class ResponseEnd:
+    finish: bool = False
+    mute: bool = False
+    discard_tail: bool = False
+    stale: bool = False
+    report_cancel: bool = False
+
+
 class VoiceIO(Protocol):
-    grouped_replies: bool
-    continuous_pcm: bool
+    ends_with_client: bool
+    pad_each_item: bool
+
+    def observe(self, *, reply=None, item=None) -> PlayoutObservation: ...
+    def report_playout(self, item, ms, sample) -> None: ...
+    def accepts_report(self, item, current, previous) -> bool: ...
+    def reply_ended(self, reply, cut, response, item) -> ResponseEnd: ...
+    def response_ended(self, rid, status, active, response) -> ResponseEnd: ...
+    def clear_playback(self, target, item, response, current) -> bool: ...
+    def audio_response(self, rid, active) -> str | None: ...
+    def continue_item(self, tail, item, response) -> bool: ...
 
     @property
     def closed(self) -> bool: ...
@@ -33,8 +61,36 @@ class VoiceIO(Protocol):
 
 
 class RtcIO:
-    grouped_replies = continuous_pcm = False
+    pad_each_item = True
     ends_with_client = False  # the bridge ends an abandoned peer itself
+
+    def observe(self, *, reply=None, item=None):
+        return PlayoutObservation(samples=self.track.sample_position)
+
+    def report_playout(self, item, ms, sample):
+        # Every 200 ms and at queue drain, including short replies.
+        if ms % 200 == 20 or not self.queued_frames():
+            self.send_event(dict(type="live-playout", reply_id=item, sent_ms=ms, at_sample=sample))
+
+    def accepts_report(self, item, current, previous):
+        return item in (current, previous)
+
+    def reply_ended(self, reply, cut, response, item):
+        return ResponseEnd()
+
+    def response_ended(self, rid, status, active, response):
+        return ResponseEnd(report_cancel=bool(rid and status == proto.STATUS_CANCELLED
+                                              and active in (rid, "active")))
+
+    def clear_playback(self, target, item, response, current):
+        self.cut()
+        return True  # discard the entire tail
+
+    def audio_response(self, rid, active):
+        return None  # RTC frames follow items
+
+    def continue_item(self, tail, item, response):
+        return False
 
     def __init__(self, peer, track, send):
         self.peer, self.track, self.send = peer, track, send
@@ -81,7 +137,7 @@ class RtcIO:
 
 
 class MeetingSocketIO:
-    grouped_replies = True
+    pad_each_item = False
     ends_with_client = True  # lifetime follows the phone's socket
 
     def __init__(self, ws, peer_id, continuous_pcm=False):
@@ -102,6 +158,65 @@ class MeetingSocketIO:
         self.held = False
         self.sent_frame = lambda item, pcm: None
         self.speaker = None
+
+    def observe(self, *, reply=None, item=None):
+        return PlayoutObservation(reply_item=self.reply_items.get(reply),
+                                  in_flight=any(name == item for _, name in self.groups.values()),
+                                  current=item == self.item)
+
+    def require_ready(self):
+        if not self.ready.is_set():
+            raise ValueError()
+
+    def playback_report(self, event):
+        reply = event.get("reply_id")
+        if type(reply) is int and reply in self.reply_items:
+            return dict(event, reply_id=self.reply_items[reply])
+
+    def disconnected(self):
+        self.closed = True
+
+    def drop_mic(self, reason):
+        self.drop("mic", reason)
+
+    def report_playout(self, item, ms, sample):
+        pass  # the socket writer sends reply markers
+
+    def accepts_report(self, item, current, previous):
+        return True  # already resolved by playback_report
+
+    def reply_ended(self, reply, cut, response, item):
+        if not cut:
+            return ResponseEnd(finish=reply in (item, response))
+        if reply == response:
+            self.cut(response=reply)
+        else:
+            self.cut(item=reply)
+        return ResponseEnd(mute=reply == response, discard_tail=reply in (item, response))
+
+    def response_ended(self, rid, status, active, response):
+        cancelled = status in ("cancelled", "canceled")
+        if cancelled and rid:
+            self.cut(response=rid)
+        return ResponseEnd(mute=bool(cancelled and rid),
+                           discard_tail=bool(cancelled and rid and rid == response),
+                           finish=not cancelled and (not rid or not response or rid == response),
+                           stale=bool(rid and active not in (None, rid, "active")))
+
+    def clear_playback(self, target, item, response, current):
+        if not target and not item:
+            return False
+        self.cut(response=target, item=item)
+        return (not target or target == response) and (not item or item == current)
+
+    def audio_response(self, rid, active):
+        return rid or active or ""
+
+    def continue_item(self, tail, item, response):
+        if not self.continuous_pcm:
+            return False
+        self.play(bytes(tail), item=item, response=response, continuation=True)
+        return True
 
     def tap(self, speaker):
         self.speaker = speaker
@@ -246,7 +361,7 @@ async def _pump_mic(track, session, peer) -> None:
         logger.debug("[live] peer %s mic pump exit: %s", peer.peer_id, e)
 
 
-def attach(peer, context) -> None:
+def attach(peer, context, *, closing=None) -> None:
     """Wire a ``live`` peer: outbound track, mic forwarder, session,
     and the agent watcher. Call before the offer is answered so the SDP
     advertises the outbound track."""
@@ -259,12 +374,12 @@ def attach(peer, context) -> None:
     peer.pc.addTrack(track)
 
     chat_id = context.chat_id
-    sinks = sinks_for(context)
-    if sinks.agent:
+    sinks = sinks_for(context, closing=closing)
+    if sinks.can_ask:
         peer.parley_stream_task = asyncio.create_task(
-            sinks.agent.run(), name=f"live-agent-stream-{peer.peer_id[:8]}",
+            sinks.watch_agent(), name=f"live-agent-stream-{peer.peer_id[:8]}",
         )
-    session = VoiceSession(context, RtcIO(peer, track, stt_bridge._send_data_channel), sinks)
+    session = VoiceSession(context, RtcIO(peer, track, stt_bridge.send_data_channel), sinks)
     peer.live_session = session
     peer.live_task = asyncio.create_task(session.run(), name=f"live-session-{peer.peer_id[:8]}")
 

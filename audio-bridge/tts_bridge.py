@@ -421,6 +421,11 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
         self.on_live_frame: Optional[Callable[[str, bytes], None]] = None
         self.on_frame: Optional[Callable[[bytes], None]] = None
 
+    @property
+    def sample_position(self) -> int:
+        """Track clock in samples, including silence."""
+        return self._pts
+
     def feed(self, pcm_bytes: bytes, *, item=None) -> None:
         """Synchronous push, kept for any non-async caller.
 
