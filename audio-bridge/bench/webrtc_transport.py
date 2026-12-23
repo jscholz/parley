@@ -14,11 +14,13 @@ import numpy as np
 import live_voice
 import signaling
 from bench.parley_transport import FRAME, RATE, MeetingTransport, runner, voice_config_from_env
+from bench.webrtc_dump import WebRTCDump
 from bench.playout import BrowserProgress, Speaker
 
 
 class Microphone(aiortc.AudioStreamTrack):
-    def __init__(self):
+    def __init__(self, dump):
+        self.dump = dump
         super().__init__()
         self.blocks = deque()
         self.pts = 0
@@ -28,9 +30,11 @@ class Microphone(aiortc.AudioStreamTrack):
         if self.origin is None:
             self.origin = time.monotonic()
         await asyncio.sleep(max(0, self.origin + self.pts / 48000 - time.monotonic()))
-        pcm = self.blocks.popleft() if self.blocks else np.zeros(FRAME, np.int16)
+        pcm, source = self.blocks.popleft() if self.blocks else (np.zeros(FRAME, np.int16), None)
         frame = av.AudioFrame.from_ndarray(pcm.repeat(2)[None, :], format="s16", layout="mono")
         frame.pts, frame.sample_rate, frame.time_base = self.pts, 48000, Fraction(1, 48000)
+        if self.dump:
+            self.dump.capture(frame, source)
         self.pts += 960
         return frame
 
@@ -45,7 +49,10 @@ class WebRTCTransport(MeetingTransport):
         self.mode = mode
         self.speaker = Speaker(float(os.getenv("BENCH_PLAYOUT_MS", 80)))
         self.ready = asyncio.Event()
-        self.mic = Microphone()
+        root = os.getenv("PARLEY_LIVE_DUMP_DIR")
+        self.dump = WebRTCDump(root) if root else None
+        self.next_play = None
+        self.mic = Microphone(self.dump)
         self.completed = {}
         self.timer = self.listener = self.peer_id = None
         self.browser = BrowserProgress()
@@ -69,12 +76,17 @@ class WebRTCTransport(MeetingTransport):
         super().instrument()
         # Opus can carry a short tail in packets sourced from silence.
         # Include these in the room, without counting silence as reply time.
+        if self.dump:
+            self.dump.instrument(self.stack)
         mix = runner.Microphone.mix
 
         def render(room, played, near):
             if self.unmarked is not None:
                 played = self.unmarked / 32768
                 self.unmarked = None
+            if self.dump:
+                self.dump.render(played, self.next_play)
+                self.next_play = None
             return mix(room, played, near)
 
         self.stack.enter_context(patch.object(runner.Microphone, "mix", render))
@@ -84,7 +96,10 @@ class WebRTCTransport(MeetingTransport):
         def mark(session, item, pcm, **kwargs):
             # PCMTrack PTS includes continuous silence. aiortc normalizes the
             # decoded RTP timeline to zero, at twice the bridge sample rate.
-            self.speaker.mark(session.track._pts * 2, item, time.monotonic())
+            pts, now = session.track._pts * 2, time.monotonic()
+            self.speaker.mark(pts, item, now)
+            if self.dump:
+                self.dump.sent(pts, item, now, session.input_samples)
             original(session, item, pcm, **kwargs)
 
         async def forwarded(session, event):
@@ -139,6 +154,8 @@ class WebRTCTransport(MeetingTransport):
             if frame.sample_rate != 48000 or frame.samples != 960:
                 raise ValueError("Expected 20 ms Opus")
             pcm = frame.to_ndarray().reshape(FRAME, -1).mean(axis=1).astype("<i2")
+            if self.dump:
+                self.dump.delivered(frame.pts, now, pcm)
             self.speaker.receive(frame.pts, pcm, now)
 
     def message(self, raw):
@@ -178,7 +195,7 @@ class WebRTCTransport(MeetingTransport):
     async def send_audio(self, pcm_int16, rate):
         if rate != RATE or len(pcm_int16) != FRAME:
             raise ValueError("Expected a 20 ms mic block")
-        self.mic.blocks.append(pcm_int16)
+        self.mic.blocks.append((pcm_int16, len(self.dump.played)-1 if self.dump else None))
         # Clear before handing over the next quantum. RTP already in flight
         # still reaches the speaker, even after the bridge flushes its track.
         for rid, reason in self.cut.items():
@@ -190,6 +207,8 @@ class WebRTCTransport(MeetingTransport):
             if rid is None:
                 self.unmarked = pcm
             else:
+                if self.dump:
+                    self.next_play = self.dump.reply[self.speaker.last_pts]
                 if not self.audio[rid]:
                     self.emit(dict(type="reply_start", reply_id=rid))
                 self.audio[rid].extend(pcm.tobytes())
@@ -215,6 +234,8 @@ class WebRTCTransport(MeetingTransport):
                 await asyncio.gather(self.listener, return_exceptions=True)
         finally:
             await super().close()
+            if self.dump and self.peer_id and self.dump.played:
+                self.dump.save(self.peer_id, self.session.dump.start)
 
     def annotate(self, result):
         result.update(device_ms=self.speaker.delay*1000, route="webrtc-"+self.mode)

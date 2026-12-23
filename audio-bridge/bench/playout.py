@@ -96,11 +96,11 @@ class Speaker:
 
     def receive(self, pts, pcm, now):
         rid, sent = self.sent.pop(pts, (None, None))
-        self.frames.append((now + self.delay, rid, sent, pcm))
+        self.frames.append((now + self.delay, rid, sent, pcm, pts))
 
     def pull(self, now):
         if self.frames and self.frames[0][0] <= now:
-            _, rid, sent, pcm = self.frames.popleft()
+            _, rid, sent, pcm, self.last_pts = self.frames.popleft()
             if rid is not None:
                 self.pending[rid] -= 1
                 self.delays[rid].append((now - sent) * 1000)
