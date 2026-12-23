@@ -219,3 +219,9 @@ def _flush_plugin_caches():
             except Exception:
                 pass
     yield
+
+
+@pytest.fixture
+def legacy_hermes(monkeypatch):
+    """Hand-built pre-ledger schemas have no matching Hermes persistence API."""
+    monkeypatch.setitem(sys.modules, "persistence_assembly", None)

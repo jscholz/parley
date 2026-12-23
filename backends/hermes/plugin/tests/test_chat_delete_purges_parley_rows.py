@@ -92,7 +92,7 @@ def _count(db, table, chat_id):
     return row["n"] if row is not None else 0
 
 
-def test_delete_conversation_purges_parley_rows(plugin, tmp_path):
+def test_delete_conversation_purges_parley_rows(plugin, tmp_path, legacy_hermes):
     from backends.hermes.plugin.parley_db import ParleyDB
 
     state_path = _state_db(tmp_path)

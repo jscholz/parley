@@ -519,32 +519,42 @@ async def handle_delete(adapter, request: "web.Request") -> "web.Response":
         )
     source = parsed_source
     # TERMINATE any active agent turn for this chat BEFORE removing its
-    # rows (field 2026-07-13: a meeting-ingest turn survived its
-    # session's deletion, replied minutes later, and the turn-end
-    # persistence resurrected the session as a zombie). Deleting a chat
-    # means "stop acting on my behalf in this context" — the interrupt
-    # also stops the turn's remaining tool calls and token spend, not
-    # just the reply. The tombstone below catches the in-flight tail
-    # the interrupt can't (a reply already past the loop's last
-    # interrupt check).
+    # rows (field 2026-07-13: a meeting-ingest turn survived its session's
+    # deletion, replied minutes later, and the turn-end persistence
+    # resurrected the session as a zombie). Deleting a chat means "stop
+    # acting on my behalf in this context" — the interrupt also stops the
+    # turn's remaining tool calls and token spend. Hermes refuses to delete
+    # a session under an active turn lease, so wait briefly for the
+    # interrupted turn to let go; only a turn that will not stop is a 409.
+    def _active_keys():
+        return [k for k in list(getattr(adapter, "_active_sessions", None) or {}) if chat_id in k]
+
     try:
-        for session_key in list(getattr(adapter, "_active_sessions", {}) or {}):
-            if chat_id in session_key:
-                await adapter.interrupt_session_activity(session_key, chat_id)
-                logger.info(
-                    "[parley] DELETE %s — interrupted active agent session %s",
-                    chat_id, session_key,
-                )
-    except Exception as e:  # noqa: BLE001 — delete must proceed regardless
+        for session_key in _active_keys():
+            await adapter.interrupt_session_activity(session_key, chat_id)
+            logger.info("[parley] DELETE %s — interrupted active agent session %s", chat_id, session_key)
+    except Exception as e:  # noqa: BLE001 — the wait below decides
         logger.warning("[parley] DELETE %s — agent interrupt failed: %s", chat_id, e)
-    mark_chat_deleted(adapter, chat_id)
-    result = await asyncio.to_thread(
-        delete_conversation_sync, adapter, chat_id, source,
-    )
+    deadline = asyncio.get_running_loop().time() + _DELETE_INTERRUPT_WAIT_S
+    while _active_keys() and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.2)
+    if _active_keys():
+        return _active_turn_response()
+    while True:
+        result = await asyncio.to_thread(
+            delete_conversation_sync, adapter, chat_id, source,
+        )
+        # The lease can outlive the adapter's own bookkeeping by a moment.
+        if result != "active" or asyncio.get_running_loop().time() >= deadline:
+            break
+        await asyncio.sleep(0.3)
+    if result == "active":
+        return _active_turn_response()
     if result == "not_found":
         return web.Response(status=404, text="conversation not found")
     if result == "error":
         return web.Response(status=500, text="delete failed")
+    mark_chat_deleted(adapter, chat_id)
     # Drop from in-process caches so the next list/poll doesn't
     # resurrect the row from stale state.
     adapter._session_state_cache.pop(chat_id, None)
@@ -681,9 +691,7 @@ _DELETED_CHAT_TTL_S = 600.0
 
 def mark_chat_deleted(adapter, chat_id: str) -> None:
     """Tombstone a just-deleted chat on the ADAPTER so late agent output
-    for it gets dropped instead of resurrecting the session (unified
-    with the interrupt in handle_delete — this is the belt for the
-    in-flight tail the interrupt can't reach). Read via
+    for it gets dropped instead of resurrecting the session. Read via
     ``is_chat_deleted``; entries self-evict after the TTL so a chat_id
     legitimately recreated later isn't suppressed forever."""
     store = getattr(adapter, "_deleted_chat_tombstones", None)
@@ -706,59 +714,145 @@ def is_chat_deleted(adapter, chat_id: str) -> bool:
     return True
 
 
+# How long a delete waits for an interrupted turn to release the chat.
+_DELETE_INTERRUPT_WAIT_S = 8.0
+
+
+def _active_turn_response():
+    return web.json_response(
+        {"error": "The agent is still working in this chat. Try again later."},
+        status=409,
+    )
+
+
+def _legacy_delete(path, chat_id, source):
+    """Only for Hermes without the persistence API or runtime ledger."""
+    with contextlib.closing(sqlite3.connect(path, timeout=5.0)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("""
+            SELECT 1 FROM sqlite_master WHERE name IN (
+                'sessions_runtime_ledger_delete_guard', 'session_admissions', 'worker_executions'
+            )
+        """).fetchone():
+            raise RuntimeError("Hermes persistence API required for runtime ledger")
+        logger.info("[parley] legacy SQLite delete for chat_id=%s", chat_id)
+        # Recursive CTE walks parent_session_id chains so
+        # compacted child sessions (user_id=NULL) are
+        # included in the cascade — otherwise a delete
+        # leaves orphan child sessions in state.db,
+        # consuming disk + occasionally surfacing
+        # ghost rows.
+        rows = conn.execute("""
+            WITH RECURSIVE session_root(id, root_system_prompt) AS (
+                SELECT id, system_prompt FROM sessions
+                 WHERE user_id = ? AND source = ?
+                UNION ALL
+                SELECT s.id, sr.root_system_prompt
+                  FROM sessions s
+                  JOIN session_root sr ON s.parent_session_id = sr.id
+                 WHERE s.user_id IS NULL
+                   AND LENGTH(COALESCE(sr.root_system_prompt, '')) >= 200
+                   AND SUBSTR(COALESCE(s.system_prompt, ''), 1, 200)
+                       = SUBSTR(sr.root_system_prompt, 1, 200)
+            )
+            SELECT id FROM session_root
+        """, (chat_id, source)).fetchall()
+        fork_sids = [r[0] for r in rows]
+        if not fork_sids:
+            return []
+        placeholders = ",".join(["?"] * len(fork_sids))
+        conn.execute(
+            f"DELETE FROM messages WHERE session_id IN ({placeholders})",
+            fork_sids,
+        )
+        conn.execute(
+            f"DELETE FROM sessions WHERE id IN ({placeholders})",
+            fork_sids,
+        )
+        return fork_sids
+
+
+def _delete_sessions(adapter, chat_id, source):
+    """Return removed ids, or None on an active write guard."""
+    path = adapter._state_db_path
+    try:
+        from persistence import AuthorityRefusal
+        from persistence_assembly import open_persistence, profile_scope
+        from persistence.conversation.sessions import SessionQuery, SessionWindow
+        from gateway.session_authorities import authority_for_home
+        from gateway.session_ingress_media import native_inputs_root
+        from gateway.session_persistence import authority_persistence
+        from hermes_constants import get_hermes_home
+        from session_retention import after_sessions_removed
+    except ImportError:
+        return _legacy_delete(path, chat_id, source)
+
+    home = path.parent.resolve()
+    if path.name != "state.db":
+        raise ValueError("Hermes persistence requires the profile state.db")
+    runner = getattr(adapter, "gateway_runner", None)
+    authority = authority_for_home(runner, home)
+    borrowed = authority_persistence(authority) if authority is not None else None
+    logger.info("[parley] Hermes %s delete for chat_id=%s",
+                "gateway" if borrowed is not None else "factory", chat_id)
+    with contextlib.ExitStack() as stack:
+        if get_hermes_home().resolve() != home:
+            from agent.runtime_scope import bind_profile_scope
+            stack.enter_context(bind_profile_scope(home, hydrate_secrets=False))
+        store = borrowed
+        if store is None:
+            store = stack.enter_context(open_persistence(profile_scope(home=home)))
+        if store.scope.profile_dir != home:
+            raise ValueError("Hermes store belongs to another profile")
+        # Select physical rows including old rotations. Hermes expands real
+        # compression edges and delegates under the same lock as the guard.
+        query = SessionQuery(
+            sources=(source,), include_children=True, include_archived=True,
+            include_hidden=True, include_subagents=True, project_compression_tips=False,
+        )
+        rows = store.sessions.list_sessions(query, SessionWindow(limit=None), compact_rows=True)
+        ids = [r.session.session_id for r in rows
+               if r.session.user_id == chat_id and r.session.source == source]
+        if not ids:
+            return []
+        try:
+            outcome = store.sessions.delete_many(
+                ids, skip_guarded=True, include_compression_chain=True,
+                media_root=str(native_inputs_root()),
+            )
+        except AuthorityRefusal as exc:
+            # Pending admissions and workers can outlive the turn lease.
+            if exc.reason in ("session_busy", "unknown_execution"):
+                return None
+            raise
+        if outcome.removed_ids:
+            try:
+                after_sessions_removed(store, home, outcome.removed_ids, reason="delete",
+                                       sessions_dir=home / "sessions")
+            except Exception:
+                logger.warning("[parley] Hermes post-delete cleanup failed", exc_info=True)
+            routing = getattr(runner, "session_store", None)
+            if routing is not None:
+                try:
+                    routing.retire_runtime_sessions(outcome.removed_ids)
+                except Exception:
+                    logger.warning("[parley] Hermes routing cleanup failed", exc_info=True)
+        return None if outcome.skipped_guarded else list(outcome.removed_ids)
+
+
 def delete_conversation_sync(
     adapter, chat_id: str, source: str = PARLEY_SOURCE,
 ) -> str:
-    """Synchronous cascade delete. Returns 'ok', 'not_found', or
-    'error'. Worker-thread safe.
-
-    Resolves the set of session_ids to scrub via
-    ``WHERE user_id = chat_id AND source = ?`` — picks up every
-    session that ever belonged to this `(source, chat_id)` pair
-    (compression forks AND auto-reset rotations), no recursive
-    parent-chain walk needed. ``source`` defaults to ``parley``
-    for backward compat with un-prefixed delete callers."""
+    """Worker-thread cascade returning ok, active, not_found or error."""
     if adapter._state_db_path is None or not adapter._state_db_path.exists():
         return "error"
     try:
-        with contextlib.closing(
-            sqlite3.connect(adapter._state_db_path, timeout=5.0)
-        ) as conn:
-            conn.execute("PRAGMA foreign_keys = ON")
-            with conn:
-                # Recursive CTE walks parent_session_id chains so
-                # compacted child sessions (user_id=NULL) are
-                # included in the cascade — otherwise a delete
-                # leaves orphan child sessions in state.db,
-                # consuming disk + occasionally surfacing
-                # ghost rows.
-                rows = conn.execute("""
-                    WITH RECURSIVE session_root(id, root_system_prompt) AS (
-                        SELECT id, system_prompt FROM sessions
-                         WHERE user_id = ? AND source = ?
-                        UNION ALL
-                        SELECT s.id, sr.root_system_prompt
-                          FROM sessions s
-                          JOIN session_root sr ON s.parent_session_id = sr.id
-                         WHERE s.user_id IS NULL
-                           AND LENGTH(COALESCE(sr.root_system_prompt, '')) >= 200
-                           AND SUBSTR(COALESCE(s.system_prompt, ''), 1, 200)
-                               = SUBSTR(sr.root_system_prompt, 1, 200)
-                    )
-                    SELECT id FROM session_root
-                """, (chat_id, source)).fetchall()
-                fork_sids = [r[0] for r in rows]
-                if not fork_sids:
-                    return "not_found"
-                placeholders = ",".join(["?"] * len(fork_sids))
-                conn.execute(
-                    f"DELETE FROM messages WHERE session_id IN ({placeholders})",
-                    fork_sids,
-                )
-                conn.execute(
-                    f"DELETE FROM sessions WHERE id IN ({placeholders})",
-                    fork_sids,
-                )
+        fork_sids = _delete_sessions(adapter, chat_id, source)
+        if fork_sids is None:
+            return "active"
+        if not fork_sids:
+            return "not_found"
     except Exception as exc:
         logger.warning("[parley] state.db delete failed for chat_id=%s: %s", chat_id, exc)
         return "error"

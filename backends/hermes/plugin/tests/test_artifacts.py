@@ -760,7 +760,7 @@ def test_search_does_not_match_a_card_title(db, state_db):
     assert [h["snippet"] for h in hits] == ["please show the roadmap"]
 
 
-def test_deleting_a_chat_purges_its_cards(db, state_db):
+def test_deleting_a_chat_purges_its_cards(db, state_db, legacy_hermes):
     from .. import parley_route_conversations as conv
     mine = _show(db, at=BASE + 10.0)
     cap = _cap(db)

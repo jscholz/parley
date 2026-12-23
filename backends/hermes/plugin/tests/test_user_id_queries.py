@@ -790,7 +790,7 @@ def test_gateway_id_unique_for_cross_source_chat_id_collision(plugin, state_db):
     assert "whatsapp:199999999999999@lid" in encoded_ids
 
 
-def test_delete_conversation_sync_source_aware(plugin, state_db):
+def test_delete_conversation_sync_source_aware(plugin, state_db, legacy_hermes):
     """Deleting `(whatsapp, chat_id)` must scrub the whatsapp session
     rows ONLY — not the parley rows that share the same user_id.
     Previously _delete_conversation_sync hardcoded source=parley
@@ -815,7 +815,7 @@ def test_delete_conversation_sync_source_aware(plugin, state_db):
     assert sorted(rows) == [("sk", "parley")]
 
 
-def test_delete_conversation_sync_default_source_back_compat(plugin, state_db):
+def test_delete_conversation_sync_default_source_back_compat(plugin, state_db, legacy_hermes):
     """Calling _delete_conversation_sync without a source still defaults
     to PARLEY_SOURCE — preserves behavior for any legacy un-prefixed
     delete callers."""

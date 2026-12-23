@@ -948,7 +948,7 @@ def test_compare_same_tool_call_id_counts_agreement(db, state_db, caplog):
     assert orig is not None
 
 
-def test_delete_conversation_purges_turn_tables(db, state_db, monkeypatch):
+def test_delete_conversation_purges_turn_tables(db, state_db, monkeypatch, legacy_hermes):
     """Chat delete must cascade to the linker's shadow tables — without
     it, deleted chats leave orphan observations/claims that the compare
     sweep keeps judging against an empty session chain."""

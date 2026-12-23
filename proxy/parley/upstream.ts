@@ -699,6 +699,10 @@ export class HTTPAgentUpstream implements UpstreamAgent {
       { method: 'DELETE', headers: this.headers() },
     );
     if (r.status === 404) return; // idempotent — already gone
+    if (r.status === 409) {
+      const body = await r.json().catch(() => null);
+      throw new UpstreamHTTPError(409, body, body?.error || 'The agent is still working in this chat.');
+    }
     if (!r.ok) throw new Error(`upstream deleteConversation: HTTP ${r.status}`);
   }
 

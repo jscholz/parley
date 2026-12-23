@@ -4,6 +4,7 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { HTTPAgentUpstream } from '../upstream.ts';
 import { __setUpstreamForTest } from '../index.ts';
 import {
   initCapture, createCapture, activateCapture, stopCapture, getCapture,
@@ -138,4 +139,13 @@ test('unavailable history leaves the chat intact after meeting discard', async (
   assert.equal((await request('discard', id)).status, 200);
   assert.equal((await getCapture(id)).status, 'discarded');
   assert.deepEqual(removed, []);
+});
+
+test('an upstream turn conflict restores captures and reaches the client as 409', async t => {
+  const id = await meeting();
+  const error = 'The agent is still working in this chat. Try again later.';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ error }, { status: 409 }));
+  __setUpstreamForTest(new HTTPAgentUpstream({ url: 'http://agent.invalid' }));
+  assert.deepEqual(await request('delete'), { status: 409, body: { error } });
+  assert.equal((await getCapture(id)).status, 'complete');
 });

@@ -148,6 +148,11 @@ export async function handleParleySessionDelete(req, res, chatId: string) {
     await deleteChatWithCaptures(chatId, actorFromReq(req, 'chat deleted'), () => removeChat(upstream, chatId));
   } catch (e: any) {
     console.warn(`[parley] delete failed for ${chatId}:`, e?.message);
+    if (e instanceof UpstreamHTTPError && e.status === 409) {
+      res.writeHead(409, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: e.message }));
+      return;
+    }
     // A capture disappearing mid-scan is a failed delete, not a missing chat.
     if (e?.status === 404) return sendError(res, new Error(e.message));
     sendError(res, e);
