@@ -33,6 +33,7 @@ import { applyBubbleState as applyReplyPlayerState } from '../audio/turn-based/r
 import { rehydrateCards, ensureHistoricalCards } from '../cards/attach.ts';
 import * as memoCardMod from '../memoCard.ts';
 import * as activityStore from '../notifications/activityStore.ts';
+import type { NormalizedTool } from './normalizeTool.ts';
 import { ensureFullToolOutput, fetchFailed, fmtBytes, viewedChatForToolOutput } from './toolOutput.ts';
 import { approvalFromEnvelope } from '../notifications/approvalText.ts';
 import {
@@ -1191,7 +1192,7 @@ function renderActivityRowBody(row: HTMLElement, spec: ActivityRowSpec): void {
   applyActivityRowView(row, spec);
 }
 
-function reconcileTools(full: HTMLElement, tools: ActivityTool[]): void {
+export function reconcileTools(full: HTMLElement, tools: ActivityTool[]): void {
   const existing = new Map<string, HTMLElement>();
   for (const c of Array.from(full.children) as HTMLElement[]) {
     const id = c.dataset.callId;
@@ -1352,156 +1353,12 @@ function formatArgs(args: unknown): string {
   try { return JSON.stringify(args, null, 2); } catch { return String(args); }
 }
 
-function toolTitleHtml(t: ActivityTool): string {
-  const title = toolDisplayTitle(t);
-  const detailHtml = title.detail
-    ? `<span class="tool-detail" title="${escapeHtml(title.detail)}">: ${escapeHtml(title.detail)}</span>`
+function toolTitleHtml(t: ActivityTool & Partial<NormalizedTool>): string {
+  const detail = compactToolDetail(t.detail || '');
+  const detailHtml = detail
+    ? `<span class="tool-detail" title="${escapeHtml(detail)}">: ${escapeHtml(detail)}</span>`
     : '';
-  return `<span class="tool-title"><span class="tool-name">${escapeHtml(title.name)}</span>${detailHtml}</span>`;
-}
-
-function toolDisplayTitle(t: ActivityTool): { name: string; detail: string } {
-  const args = normalizeToolArgs(t.args);
-  const result = normalizeToolResult(t.result);
-  const rawName = typeof t.name === 'string' ? t.name.trim() : '';
-  const lowerName = rawName.toLowerCase();
-  const name = rawName && lowerName !== 'tool' && lowerName !== 'undefined' && lowerName !== '(unknown)'
-    ? rawName
-    : firstStringRaw(result, ['name', 'tool_name', 'skill', 'skill_name']) || inferToolName(args, result);
-  return { name, detail: toolSummaryDetail(name, args, result) };
-}
-
-
-function inferToolName(
-  args: Record<string, unknown> | null,
-  result: Record<string, unknown> | null,
-): string {
-  const raw = firstStringRaw(args, ['type', 'kind']) || firstStringRaw(result, ['type', 'kind']);
-  if (raw && raw !== 'function_call_output') return raw;
-  if (Array.isArray(result?.matches)) return 'search_files';
-  if (Array.isArray(result?.results)) return 'search';
-  if (recordValue(result, 'job')) return 'cronjob';
-  if (result?.success === true && typeof result?.description === 'string' && typeof result?.content === 'string') return 'skill_view';
-  return 'tool';
-}
-
-function toolSummaryDetail(
-  name: string,
-  args: Record<string, unknown> | null,
-  result: Record<string, unknown> | null,
-): string {
-  if (name === 'skill_view' || name === 'skill_edit' || name === 'skill_create') {
-    return firstString(args, ['name', 'skill', 'skill_name', 'path'])
-      || firstString(result, ['name', 'skill', 'skill_name', 'path']);
-  }
-
-  if (name === 'gog') {
-    return firstString(args, ['description', 'title'])
-      || firstString(result, ['description', 'title']);
-  }
-
-  if (name === 'cronjob' || recordValue(result, 'job')) {
-    return nestedFirstString(result, [
-      ['job', 'skill'],
-      ['job', 'name'],
-      ['skills', 0],
-    ]) || firstString(result, ['skill', 'skill_name', 'name', 'title']);
-  }
-
-  return firstString(args, [
-    'name',
-    'path',
-    'file',
-    'command',
-    'query',
-    'q',
-    'url',
-    'title',
-  ]) || firstString(result, [
-    'description',
-    'title',
-    'name',
-    'path',
-    'file',
-    'command',
-    'query',
-    'q',
-    'url',
-  ]);
-}
-
-function normalizeToolArgs(args: unknown): Record<string, unknown> | null {
-  if (args && typeof args === 'object' && !Array.isArray(args)) {
-    return args as Record<string, unknown>;
-  }
-  if (typeof args !== 'string') return null;
-  const trimmed = args.trim();
-  if (!trimmed || trimmed[0] !== '{') return null;
-  try {
-    const parsed = JSON.parse(trimmed);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function normalizeToolResult(result: unknown): Record<string, unknown> | null {
-  if (result == null) return null;
-  if (result && typeof result === 'object' && !Array.isArray(result)) {
-    return result as Record<string, unknown>;
-  }
-  if (typeof result !== 'string') return null;
-  const trimmed = result.trim();
-  if (!trimmed || trimmed[0] !== '{') return null;
-  try {
-    const parsed = JSON.parse(trimmed);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function firstString(obj: Record<string, unknown> | null, keys: string[]): string {
-  return compactToolDetail(firstStringRaw(obj, keys));
-}
-
-function nestedFirstString(obj: Record<string, unknown> | null, paths: Array<Array<string | number>>): string {
-  for (const path of paths) {
-    let cur: unknown = obj;
-    for (const part of path) {
-      if (cur && typeof cur === 'object') {
-        cur = Array.isArray(cur)
-          ? (typeof part === 'number' ? cur[part] : undefined)
-          : (cur as Record<string, unknown>)[String(part)];
-      } else {
-        cur = undefined;
-      }
-    }
-    if (typeof cur === 'string' && cur.trim()) return compactToolDetail(cur.trim());
-  }
-  return '';
-}
-
-function recordValue(obj: Record<string, unknown> | null, key: string): Record<string, unknown> | null {
-  const value = obj?.[key];
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-}
-
-function firstStringRaw(obj: Record<string, unknown> | null, keys: string[]): string {
-  if (!obj) return '';
-  for (const key of keys) {
-    const value = obj[key];
-    if (typeof value === 'string' && value.trim()) {
-      return value.trim();
-    }
-  }
-  return '';
+  return `<span class="tool-title"><span class="tool-name">${escapeHtml(t.name)}</span>${detailHtml}</span>`;
 }
 
 function compactToolDetail(value: string): string {

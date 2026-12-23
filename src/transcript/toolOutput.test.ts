@@ -1,3 +1,4 @@
+import { project } from './projection.ts';
 // Full tool output on demand (2026-10-12). Strip-only TS.
 import { test, beforeEach } from 'node:test';
 import * as assert from 'node:assert/strict';
@@ -55,4 +56,21 @@ test('fmtBytes', () => {
   assert.equal(fmtBytes(2048), '2.0 KB');
   assert.equal(fmtBytes(81_389), '79 KB');
   assert.equal(fmtBytes(3 * 1024 * 1024), '3.0 MB');
+});
+
+test('full output preserves the projected call key and explicit name across a preview update', async () => {
+  const projected = () => {
+    const row = project(store.getState(CHAT)).find(b => b.kind === 'activityRow');
+    assert.ok(row);
+    return row.tools[0];
+  };
+  const preview = projected();
+  const content = '{"matches":[]}';
+  _setFetcherForTests(async () => ({ content }));
+  assert.equal(await ensureFullToolOutput(42, { retry: true }), true);
+  const full = projected();
+  assert.equal(full.callId, preview.callId);
+  assert.equal(full.name, 'terminal');
+  assert.equal(full.result, content);
+  assert.equal(full.resultTruncated, undefined);
 });

@@ -59,15 +59,13 @@ export default async function run({ page, log, mock }) {
   await page.evaluate(() => (document.querySelector('#transcript .activity-row .activity-row-summary')).click());
   await pollUntil(page, () => { const d = document.querySelector('#transcript .tool-row-details'); return !!d && getComputedStyle(d.closest('.activity-row-full')).display !== 'none'; }, null,
     { timeout: 4_000, label: 'activity row did not expand' });
-  await page.evaluate(() => { const d = document.querySelector('#transcript .tool-row-details'); d.open = true; d.dispatchEvent(new Event('toggle')); });
-  // Capture the note in the same tick it is seen: the full-row fetch can
-  // land (and retire the note) before a separate evaluate runs.
-  await pollUntil(page, () => {
-    const n = document.querySelector('#transcript .tool-result-truncated');
-    if (n) window.__lazyNote = n.textContent;
-    return !!window.__lazyNote;
-  }, null, { timeout: 4_000, label: 'preview note never appeared' });
-  const note = await page.evaluate(() => window.__lazyNote);
+  const opened = await page.locator('#transcript .tool-row-details').elementHandle();
+  // Read the note synchronously before the full-row fetch can retire it.
+  const note = await opened.evaluate(d => {
+    d.open = true;
+    d.dispatchEvent(new Event('toggle'));
+    return d.querySelector('.tool-result-truncated')?.textContent || '';
+  });
   assert(/Showing the first 2\.0 KB of \d+ KB/.test(note), `note wording: ${note}`);
   log(`opened tool row: "${note}"`);
 
@@ -77,6 +75,7 @@ export default async function run({ page, log, mock }) {
     len: (document.querySelector('#transcript .tool-result-text')?.textContent || '').length,
     note: !!document.querySelector('#transcript .tool-result-truncated'),
   }));
+  assert(await opened.evaluate(d => d.isConnected && d.open), 'the same tool disclosure must stay open after the full result arrives');
   assert(r.len >= BIG.length, `full text expected (${BIG.length} chars), got ${r.len}`);
   assert(!r.note, 'preview note must go away once the full text is in');
   const stats1 = mock.toolOutputStats();

@@ -9,7 +9,7 @@
 // streams in, so sound starts on Deepgram's first bytes.
 //
 // A finished stream is kept under <dataHome>/speech-cache/<sha256>.mp3
-// (keyed by voice + prepared text) and served from there afterwards with
+// (keyed by provider + voice + prepared text) and served from there afterwards with
 // Content-Length and Range, which is what makes seeking and instant
 // replay work, on every device. The cache is trimmed oldest-first.
 //
@@ -17,6 +17,8 @@
 // and waited for each WHOLE piece; Deepgram delivers at about spoken
 // speed, so the first word took 5-10 s. /tts stays for text that is not a
 // saved message.
+import { buffer } from 'node:stream/consumers';
+import { DEEPGRAM_AURA_ID, SynthesisError, type ReadAloud } from './readAloud.ts';
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
@@ -31,10 +33,8 @@ const ID_RE = /^[A-Za-z0-9._@:-]{1,128}$/;
 const AHEAD = 3;
 
 export interface SpeechDeps {
-  deepgramKey: string;
-  defaultVoice: string;
+  readAloud: ReadAloud;
   upstream?: UpstreamAgent | null;
-  fetchImpl?: typeof fetch;
   cacheDir?: string;
 }
 
@@ -43,8 +43,10 @@ function json(res: any, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
-export function speechCacheKey(voice: string, prepared: string): string {
-  return createHash('sha256').update(`${voice}\n${prepared}`).digest('hex');
+export function speechCacheKey(provider: string, voice: string, prepared: string): string {
+  // Deepgram clips predate provider IDs. Keep their original filenames.
+  const prefix = provider === DEEPGRAM_AURA_ID ? '' : `${provider}\n`;
+  return createHash('sha256').update(`${prefix}${voice}\n${prepared}`).digest('hex');
 }
 
 /** `bytes=a-b` against a file of `size` bytes; null when absent or unusable. */
@@ -113,7 +115,8 @@ export async function trimSpeechCache(dir: string, maxBytes = SPEECH_CACHE_MAX_B
 export async function handleParleySpeech(req: any, res: any, chatId: string, itemId: string, deps: SpeechDeps): Promise<void> {
   if (!ID_RE.test(chatId) || !ID_RE.test(itemId)) return json(res, 400, { error: 'invalid id' });
   const url = new URL(req.url, 'http://x');
-  const voice = url.searchParams.get('voice') || deps.defaultVoice;
+  const { readAloud } = deps;
+  const voice = url.searchParams.get('voice') || readAloud.defaultVoice;
   if (!VOICE_RE.test(voice)) return json(res, 400, { error: 'invalid voice' });
   const upstream = deps.upstream === undefined ? getUpstream() : deps.upstream;
   if (!upstream || typeof upstream.getMessage !== 'function') return json(res, 404, { error: 'not available' });
@@ -129,33 +132,22 @@ export async function handleParleySpeech(req: any, res: any, chatId: string, ite
   if (!pieces.length) return json(res, 422, { error: 'nothing to read' });
 
   const dir = deps.cacheDir || path.join(dataHome(), 'speech-cache');
-  const file = path.join(dir, `${speechCacheKey(voice, prepared)}.mp3`);
+  const file = path.join(dir, `${speechCacheKey(readAloud.id, voice, prepared)}.mp3`);
   if (await serveCached(req, res, file)) return;
   if (req.method === 'HEAD') {
     res.writeHead(200, { 'content-type': 'audio/mpeg', 'accept-ranges': 'none' });
     res.end();
     return;
   }
-  if (!deps.deepgramKey) return json(res, 501, { error: 'read_aloud_unavailable', message: READ_ALOUD_NEEDS_DEEPGRAM });
+  if (readAloud.unavailableReason) return unavailable(res, readAloud.unavailableReason);
 
-  const doFetch = deps.fetchImpl || fetch;
-  const abort = new AbortController();
-  let clientGone = false;
-  res.on?.('close', () => { if (!res.writableEnded) { clientGone = true; abort.abort(); } });
-  const ask = (text: string) => doFetch(
-    `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(voice)}&encoding=mp3`, {
-      method: 'POST', signal: abort.signal,
-      headers: { Authorization: `Token ${deps.deepgramKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
-    });
+  const signal = abortOnClose(res);
+  const ask = (text: string) => readAloud.synthesize(text, voice, signal);
   // Pieces after the first are fetched whole, a few ahead, while earlier ones are being sent.
   const whole = new Map<number, Promise<Buffer>>();
   const startWhole = (i: number) => {
     if (i <= 0 || i >= pieces.length || whole.has(i)) return;
-    const p = ask(pieces[i]).then(async (r) => {
-      if (!r.ok) throw new Error(`deepgram ${r.status}`);
-      return Buffer.from(await r.arrayBuffer());
-    });
+    const p = ask(pieces[i]).then(buffer);
     p.catch(() => { /* reported where it is awaited */ });
     whole.set(i, p);
   };
@@ -163,17 +155,9 @@ export async function handleParleySpeech(req: any, res: any, chatId: string, ite
   const collected: Buffer[] = [];
   try {
     const first = await ask(pieces[0]);
-    if (!first.ok || !first.body) {
-      const detail = await first.text().catch(() => '');
-      console.error(`[parley] speech: Deepgram ${first.status}: ${detail.slice(0, 200)}`);
-      return json(res, 502, { error: 'tts_failed', status: first.status });
-    }
     res.writeHead(200, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store', 'accept-ranges': 'none' });
     for (let i = 1; i <= AHEAD; i++) startWhole(i);
-    const reader = first.body.getReader();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    for await (const value of first) {
       const buf = Buffer.from(value);
       collected.push(buf);
       res.write(buf);
@@ -187,7 +171,11 @@ export async function handleParleySpeech(req: any, res: any, chatId: string, ite
     }
     res.end();
   } catch (e: any) {
-    if (!clientGone) console.warn('[parley] speech: stream failed:', e?.message);
+    if (!res.headersSent && e instanceof SynthesisError) {
+      console.error(`[parley] speech: ${readAloud.id} ${e.status}: ${e.message.slice(0, 200)}`);
+      return json(res, 502, { error: 'tts_failed', status: e.status });
+    }
+    if (!signal.aborted) console.warn('[parley] speech: stream failed:', e?.message);
     if (!res.headersSent) return json(res, 502, { error: 'tts_failed' });
     res.end();        // the listener gets what was produced; nothing is cached
     return;
@@ -204,7 +192,49 @@ export async function handleParleySpeech(req: any, res: any, chatId: string, ite
   }
 }
 
-/** Why read-aloud outside a call can be unavailable: this route and POST /tts
- *  speak through Deepgram directly. Other text-to-speech providers run in
- *  the audio bridge and are heard in calls. */
-export const READ_ALOUD_NEEDS_DEEPGRAM = 'Reading replies aloud outside a call needs a Deepgram key for now. The selected text-to-speech provider is used in calls.';
+function unavailable(res: any, message: string) {
+  json(res, 501, { error: 'read_aloud_unavailable', message });
+}
+
+function abortOnClose(res: any): AbortSignal {
+  const abort = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) abort.abort(); });
+  if (res.destroyed) abort.abort();
+  return abort.signal;
+}
+
+export function handleTts(req: any, res: any, readAloud: ReadAloud) {
+  let body = '';
+  req.on('data', chunk => { body += chunk; if (body.length > 1e6) req.destroy(); });
+  req.on('end', async () => {
+    let payload;
+    try { payload = JSON.parse(body); } catch { res.writeHead(400); res.end('invalid json'); return; }
+    const text = (payload.text || '').toString().trim();
+    const model = (payload.model || readAloud.defaultVoice).toString();
+    if (!text) { res.writeHead(400); res.end('text required'); return; }
+    if (text.length > 2000) { res.writeHead(400); res.end('text too long (>2000 chars)'); return; }
+    if (readAloud.unavailableReason) return unavailable(res, readAloud.unavailableReason);
+
+    const signal = abortOnClose(res);
+    try {
+      const stream = await readAloud.synthesize(text, model, signal);
+      res.writeHead(200, {
+        'Content-Type': 'audio/mpeg',
+        'Cache-Control': 'no-cache',
+        'Transfer-Encoding': 'chunked',
+      });
+      for await (const value of stream) res.write(Buffer.from(value));
+      res.end();
+    } catch (e) {
+      if (signal.aborted) return;
+      if (!res.headersSent && e instanceof SynthesisError) {
+        console.error(`${readAloud.id} TTS error ${e.status}: ${e.message.slice(0, 200)}`);
+        return json(res, 502, { error: 'tts_failed', status: e.status, message: e.message.slice(0, 300) });
+      }
+      console.error('TTS proxy error:', e);
+      if (!res.headersSent) res.writeHead(500);
+      res.end('tts proxy error');
+    }
+  });
+  req.on('error', () => { if (!res.headersSent) res.writeHead(500); res.end('upstream error'); });
+}

@@ -34,6 +34,13 @@ function tool(id: string, callId: string, name: string, content: string, ts = T0
 }
 
 describe('project: tool-output preview flags (2026-10-12)', () => {
+  it('prefers body name over tool_name unless a header supplies the name', () => {
+    const body = '{"name":"first","tool_name":"second"}';
+    const s = state({ durable: [u('u', 'go'), tool('1', 'a', '', body), tool('2', 'b', 'header', body)] });
+    const row = project(s).find(b => b.kind === 'activityRow');
+    assert.deepEqual(row.tools.map(t => t.name), ['first', 'header']);
+  });
+
   it('a truncated tool row carries the preview flags + row id onto the activity tool', () => {
     const t: ConversationItem = { ...tool('42', 'c1', 'terminal', 'preview…', T0 + 500), truncated: true, contentBytes: 50_000 };
     const s = state({ durable: [u('umsg_1', 'go'), a('msg_1', 'done', T0 + 1000, JSON.stringify([{ id: 'c1', type: 'function', function: { name: 'terminal', arguments: '{}' } }])), t] });
@@ -1519,4 +1526,42 @@ describe('project: delivery marks (2026-10-27)', () => {
     const durable = project(state({ durable: [{ id: 1, role: 'user', content: 'hi', parley_id: 'umsg_d', timestamp: T0 / 1000 }] }));
     assert.equal(durable[0].kind === 'user' && durable[0].delivery, 'delivered');
   });
+});
+
+describe('late tool results match durable replay', () => {
+  for (const [label, callName, resultName, args, content, expected] of [
+    ['missing names', '', '', '{}', '{"matches":[]}', 'search_files'],
+    ['JSON argument kind beats shape', 'tool', '', '{"kind":"lookup"}', '{"results":[]}', 'lookup'],
+    ['JSON skill alias beats shape', '', '(unknown)', '{}', '{"skill_name":"lookup","matches":[]}', 'lookup'],
+    ['explicit call beats guessed result', 'custom_query', '', '{}', '{"results":[]}', 'custom_query'],
+    ['explicit result beats conflicting call', 'initial', 'final', '{}', '{"name":"other"}', 'final'],
+    ['malformed result', '', '', '{}', '{"job":', 'tool'],
+    ['unknown provider', 'custom_action', 'undefined', '{}', '{"opaque":42}', 'custom_action'],
+  ]) {
+    it(label, () => {
+      const user = u('umsg_1', 'go');
+      const live = state({ durable: [user], inflight: [
+        { type: 'user_message', chat_id: 'c', message_id: 'umsg_1', text: 'go' },
+        { type: 'tool_call', chat_id: 'c', call_id: 'c1', tool_name: callName, args },
+      ] });
+      const getTool = (s: ChatState) => {
+        const row = project(s).find(b => b.kind === 'activityRow');
+        assert.ok(row);
+        assert.equal(row.tools.length, 1);
+        return row.tools[0];
+      };
+      const pending = getTool(live);
+      live.inflight.push({ type: 'tool_result', chat_id: 'c', call_id: 'c1', tool_name: resultName, result: content });
+      const replay = state({ durable: [user,
+        a('msg_1', '', T0 + 1, JSON.stringify([{ id: 'c1', function: { name: callName, arguments: args } }])),
+        tool('42', 'c1', resultName, content, T0 + 2),
+      ] });
+      assert.equal(pending.callId, 'c1');
+      for (const t of [getTool(live), getTool(replay)]) {
+        assert.equal(t.callId, pending.callId);
+        assert.equal(t.name, expected);
+        assert.equal(t.result, content);
+      }
+    });
+  }
 });

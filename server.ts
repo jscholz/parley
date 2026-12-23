@@ -35,7 +35,8 @@ import { csrfCheck, originAllowed, requestOrigin, NATIVE_SHELL_ORIGINS } from '.
 import { routeMemoryEmbeddings } from './proxy/parley/memoryEmbeddings.ts';
 import * as docShelf from './proxy/parley/docShelf.ts';
 import * as drafts from './proxy/parley/drafts.ts';
-import { handleParleySpeech, READ_ALOUD_NEEDS_DEEPGRAM } from './proxy/parley/speech.ts';
+import { deepgramReadAloud } from './proxy/parley/readAloud.ts';
+import { handleParleySpeech, handleTts } from './proxy/parley/speech.ts';
 import { handleSpeechProviders } from './proxy/parley/speechProviders.ts';
 import { fetchBridgeCatalogue, canTranscribeRecordings } from './proxy/parley/speechCatalogue.ts';
 import { installJsonCompression } from './proxy/compressJson.ts';
@@ -156,7 +157,8 @@ if (!DEEPGRAM_KEY) {
 }
 const GOOGLE_KEY = process.env.GOOGLE_API_KEY;  // optional — /gen-image disabled if missing
 
-const DEFAULT_TTS_MODEL = 'aura-2-thalia-en';
+// Snapshot the current setup key for each read-aloud request.
+const readAloud = () => deepgramReadAloud(DEEPGRAM_KEY);
 const IMAGE_MODEL = 'gemini-2.5-flash-image';   // "Nano Banana"
 
 const MIME = {
@@ -250,65 +252,6 @@ async function serveStatic(req, res) {
   } catch (e) {
     res.writeHead(404); res.end('not found');
   }
-}
-
-async function handleTts(req, res) {
-  let body = '';
-  req.on('data', chunk => { body += chunk; if (body.length > 1e6) req.destroy(); });
-  req.on('end', async () => {
-    let payload;
-    try { payload = JSON.parse(body); } catch { res.writeHead(400); res.end('invalid json'); return; }
-    const text = (payload.text || '').toString().trim();
-    const model = (payload.model || DEFAULT_TTS_MODEL).toString();
-    if (!text) { res.writeHead(400); res.end('text required'); return; }
-    if (text.length > 2000) { res.writeHead(400); res.end('text too long (>2000 chars)'); return; }
-    // Read-aloud outside calls is Deepgram-only in this process (the other
-    // text-to-speech providers live in the audio bridge and speak in calls).
-    // Without a Deepgram key say so plainly instead of sending Deepgram an
-    // empty token; the client treats any non-2xx as "no audio" and moves on.
-    if (!DEEPGRAM_KEY) {
-      res.writeHead(501, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'read_aloud_unavailable', message: READ_ALOUD_NEEDS_DEEPGRAM }));
-      return;
-    }
-
-    const dgUrl = `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(model)}&encoding=mp3`;
-    try {
-      const dgRes = await fetch(dgUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Token ${DEEPGRAM_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ text }),
-      });
-      if (!dgRes.ok) {
-        const err = await dgRes.text();
-        console.error(`Deepgram TTS error ${dgRes.status}: ${err.slice(0, 200)}`);
-        res.writeHead(502, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'tts_failed', status: dgRes.status, message: err.slice(0, 300) }));
-        return;
-      }
-      res.writeHead(200, {
-        'Content-Type': 'audio/mpeg',
-        'Cache-Control': 'no-cache',
-        'Transfer-Encoding': 'chunked',
-      });
-      // Stream the body through
-      const reader = dgRes.body.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        res.write(Buffer.from(value));
-      }
-      res.end();
-    } catch (e) {
-      console.error('TTS proxy error:', e);
-      if (!res.headersSent) res.writeHead(500);
-      res.end('tts proxy error');
-    }
-  });
-  req.on('error', () => { if (!res.headersSent) res.writeHead(500); res.end('upstream error'); });
 }
 
 async function handleGenImage(req, res) {
@@ -1816,9 +1759,9 @@ const requestHandler: http.RequestListener = async (req, res) => {
     && /^\/api\/parley\/speech\/([^/?]+)\/([^/?]+)(?:\?.*)?$/.exec(req.url || '');
   if (speechMatch) {
     return handleParleySpeech(req, res, decodeURIComponent(speechMatch[1]), decodeURIComponent(speechMatch[2]),
-      { deepgramKey: DEEPGRAM_KEY, defaultVoice: DEFAULT_TTS_MODEL });
+      { readAloud: readAloud() });
   }
-  if (req.method === 'POST' && req.url.startsWith('/tts')) return handleTts(req, res);
+  if (req.method === 'POST' && req.url.startsWith('/tts')) return handleTts(req, res, readAloud());
   if (req.method === 'POST' && req.url.startsWith('/gen-image')) return handleGenImage(req, res);
   if (req.method === 'POST' && (req.url === '/transcribe' || req.url.startsWith('/transcribe?'))) return handleTranscribe(req, res);
   if (req.method === 'GET' && req.url.startsWith('/link-preview')) return handleLinkPreview(req, res);
@@ -1940,7 +1883,7 @@ server.on('upgrade', upgradeHandler);
 
 server.listen(PORT, HOST, () => {
   const protocol = HTTPS_ENABLED && !DUAL_HTTPS ? 'https' : 'http';
-  console.log(`Parley server on ${protocol}://${HOST}:${PORT} (TTS: ${DEFAULT_TTS_MODEL})`);
+  console.log(`Parley server on ${protocol}://${HOST}:${PORT} (TTS: ${readAloud().defaultVoice})`);
 });
 
 // ── Auxiliary HTTPS listener (auto-HTTPS trial path) ─────────────────

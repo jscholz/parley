@@ -54,6 +54,7 @@ import type {
   UserBubbleSpec,
 } from './types.ts';
 import { sameCall, provisional, hasSpokenText, LIVE_ASK_ORIGIN, liveAskView, liveReplyView, spokenTextKey } from './liveCall.ts';
+import { normalizeTool } from './normalizeTool.ts';
 import { formatTurnStatus } from '../util/progressHeartbeat.ts';
 
 export function project(state: ChatState): BubbleSpec[] {
@@ -276,17 +277,10 @@ export function project(state: ChatState): BubbleSpec[] {
       if (!callId || !currentTurnKey) continue;
       const row = ensureActivityRow(activityByKey, specs, currentTurnKey, currentTurnTs || ts, /*complete*/ true);
       markDurableSpec(row);
-      const existing = row.tools.find(t => t.callId === callId);
-      const trunc = item.truncated
-        ? { resultTruncated: true, resultBytes: item.contentBytes, rowId: item.id }
-        : { resultTruncated: undefined, resultBytes: undefined, rowId: item.id };
-      if (existing) {
-        existing.result = item.content;
-        if (item.tool_name) existing.name = item.tool_name;
-        Object.assign(existing, trunc);
-      } else {
-        row.tools.push({ callId, name: item.tool_name || inferToolNameFromResult(item.content), args: {}, result: item.content, ...trunc });
-      }
+      const tool = applyToolResult(row, callId, item.tool_name, item.content);
+      tool.rowId = item.id;
+      tool.resultTruncated = item.truncated || undefined;
+      tool.resultBytes = item.truncated ? item.contentBytes : undefined;
     } else if (isArtifactItem(item)) {
       // A document shown here / a meeting recorded here (docs/ARTIFACTS.md).
       // Stored as a notification row so a client that predates cards shows
@@ -415,7 +409,7 @@ export function project(state: ChatState): BubbleSpec[] {
       case 'tool_call': {
         const row = ensureActivityRow(activityByKey, specs, currentTurnKey, currentTurnTs || inflightTs, /*complete*/ false);
         if (!row.tools.find(t => t.callId === env.call_id)) {
-          row.tools.push({ callId: env.call_id, name: normalizeToolName(env.tool_name), args: env.args });
+          row.tools.push(normalizeTool({ callId: env.call_id, name: env.tool_name, args: env.args }));
           // A NEW call on a row rebuilt as "complete" from durable means
           // the turn is still going — flip back to in-progress. A
           // re-delivered call we already know adds nothing and must not
@@ -426,23 +420,8 @@ export function project(state: ChatState): BubbleSpec[] {
       }
       case 'tool_result': {
         const row = ensureActivityRow(activityByKey, specs, currentTurnKey, currentTurnTs || inflightTs, /*complete*/ false);
-        const existing = row.tools.find(t => t.callId === env.call_id);
-        if (existing) {
-          existing.result = env.result;
-          if (env.duration_ms != null) existing.durationMs = env.duration_ms;
-          existing.name = normalizeToolName(env.tool_name) || inferToolNameFromResult(env.result) || existing.name;
-        } else {
-          row.tools.push({
-            callId: env.call_id,
-            name: normalizeToolName(env.tool_name) || inferToolNameFromResult(env.result),
-            args: {},
-            result: env.result,
-            durationMs: env.duration_ms,
-          });
-          // New call we've never seen (result-before-call edge) → the
-          // turn is mid-flight. Known calls don't flip — see tool_call.
-          row.complete = false;
-        }
+        const tool = applyToolResult(row, env.call_id, env.tool_name, env.result, true);
+        if (env.duration_ms != null) tool.durationMs = env.duration_ms;
         break;
       }
       case 'reply_delta': {
@@ -1060,41 +1039,20 @@ function normalizeTimestamp(item: ConversationItem): number {
   return raw < 1e12 ? raw * 1000 : raw;
 }
 
-
-function normalizeToolName(name: unknown): string {
-  if (typeof name !== 'string') return '';
-  const trimmed = name.trim();
-  if (!trimmed) return '';
-  const lower = trimmed.toLowerCase();
-  if (lower === 'tool' || lower === 'undefined' || lower === '(unknown)') return '';
-  return trimmed;
-}
-
-function inferToolNameFromResult(result: unknown): string {
-  const obj = parseObjectLike(result);
-  if (!obj) return '(unknown)';
-  if (typeof obj.name === 'string' && obj.name.trim()) return obj.name.trim();
-  if (typeof obj.tool_name === 'string' && obj.tool_name.trim()) return obj.tool_name.trim();
-  if (Array.isArray(obj.matches)) return 'search_files';
-  if (Array.isArray(obj.results)) return 'search';
-  if (obj.job && typeof obj.job === 'object' && !Array.isArray(obj.job)) return 'cronjob';
-  if (obj.success === true && typeof obj.description === 'string' && typeof obj.content === 'string') return 'skill_view';
-  return '(unknown)';
-}
-
-function parseObjectLike(value: unknown): Record<string, unknown> | null {
-  if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed || trimmed[0] !== '{') return null;
-  try {
-    const parsed = JSON.parse(trimmed);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
+function applyToolResult(
+  row: ActivityRowSpec, callId: string, name: string | undefined, value: unknown, live = false,
+): ActivityTool {
+  const index = row.tools.findIndex(t => t.callId === callId);
+  const call = row.tools[index] ?? { callId, name: '', args: {} };
+  const tool = normalizeTool(call, { name, value });
+  if (index === -1) {
+    row.tools.push(tool);
+    // Only a previously unseen live call reopens a completed turn.
+    if (live) row.complete = false;
+  } else {
+    row.tools[index] = tool;
   }
+  return tool;
 }
 
 function parseToolCalls(raw: string | undefined): ActivityTool[] {
@@ -1102,11 +1060,11 @@ function parseToolCalls(raw: string | undefined): ActivityTool[] {
   try {
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
-    return arr.map(c => ({
+    return arr.filter(c => c.id).map(c => normalizeTool({
       callId: c.id,
-      name: c.function?.name || c.name || '(unknown)',
+      name: c.function?.name || c.name || '',
       args: parseArgs(c.function?.arguments ?? c.arguments),
-    })).filter(t => t.callId);
+    }));
   } catch {
     return [];
   }

@@ -5,9 +5,7 @@
 // One interface, one implementation. The PWA-facing routes in
 // proxy/parley/{messages,sessions,history}.ts call into this.
 
-// Only the dependency-free contract module is imported (type-only) so
-// this stays reusable across upstreams without dragging in WS-specific
-// machinery. Auth comes from env or constructor opts.
+import { sseFrames } from './sseFrames.ts';
 
 // The envelope union lives in contract/envelopes.ts (one definition for
 // upstream, proxy and PWA — 2026-10-26 audit). Re-exported here so the
@@ -350,7 +348,7 @@ const DEFAULT_URL = process.env.PARLEY_PLATFORM_URL || process.env.UPSTREAM_URL 
 // Fall back to the same shared secret the WS path uses; this lets
 // the upstream plugin authenticate both transports with one env var.
 // PARLEY_/PARLEY_ fallback matches proxy/env.mjs (this module stays
-// import-free by design, so the shim is inlined here).
+// independent of the env shim, so the shim is inlined here).
 const DEFAULT_AUTH = (
   process.env.UPSTREAM_TOKEN
   || process.env.PARLEY_PLATFORM_TOKEN
@@ -793,67 +791,36 @@ export class HTTPAgentUpstream implements UpstreamAgent {
       return;
     }
 
-    const reader = r.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = '';
     let assembled = '';
     let messageId: string | null = null;
-    let closed = false;
     let terminalSeen = false;
 
-    try {
-      while (!closed) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
+    for await (const { event, data } of sseFrames(r.body, () => null)) {
+      let payload: any;
+      try { payload = JSON.parse(data); } catch { continue; }
 
-        // SSE frames are separated by \n\n. Parse each complete frame.
-        let sep = buf.indexOf('\n\n');
-        while (sep !== -1) {
-          const frame = buf.slice(0, sep);
-          buf = buf.slice(sep + 2);
-          sep = buf.indexOf('\n\n');
-
-          let event = '';
-          let data = '';
-          for (const line of frame.split('\n')) {
-            if (line.startsWith('event:')) event = line.slice(6).trim();
-            else if (line.startsWith('data:')) data += line.slice(5).trim();
-            // Other lines (id:, retry:) — we don't currently need them
-            // on the per-turn /v1/responses stream.
-          }
-          if (!data) continue;
-
-          let payload: any;
-          try { payload = JSON.parse(data); } catch { continue; }
-
-          for (const translated of translateOAIEvent(event, payload, chatId, {
-            getAssembled: () => assembled,
-            setAssembled: (v) => { assembled = v; },
-            getMessageId: () => messageId,
-            setMessageId: (v) => { messageId = v; },
-          })) {
-            // Keep failures addressable to the optimistic user send that
-            // initiated the run. The PWA can then render/retry the correct
-            // turn even if another message was sent before the failure.
-            yield translated.type === 'error' && opts.userMessageId
-              ? { ...translated, user_message_id: opts.userMessageId }
-              : translated;
-          }
-
-          // response.incomplete: the agent's turn ended with no reply
-          // (silent turn, failure, /stop). Terminal but quiet — the
-          // plugin's turn_end on the event stream tells the PWA how.
-          if (event === 'response.completed' || event === 'response.error'
-              || event === 'response.incomplete') {
-            terminalSeen = true;
-            closed = true;
-            break;
-          }
-        }
+      for (const translated of translateOAIEvent(event, payload, chatId, {
+        getAssembled: () => assembled,
+        setAssembled: (v) => { assembled = v; },
+        getMessageId: () => messageId,
+        setMessageId: (v) => { messageId = v; },
+      })) {
+        // Keep failures addressable to the optimistic user send that
+        // initiated the run. The PWA can then render/retry the correct
+        // turn even if another message was sent before the failure.
+        yield translated.type === 'error' && opts.userMessageId
+          ? { ...translated, user_message_id: opts.userMessageId }
+          : translated;
       }
-    } finally {
-      try { reader.releaseLock(); } catch {}
+
+      // response.incomplete: the agent's turn ended with no reply
+      // (silent turn, failure, /stop). Terminal but quiet — the
+      // plugin's turn_end on the event stream tells the PWA how.
+      if (event === 'response.completed' || event === 'response.error'
+          || event === 'response.incomplete') {
+        terminalSeen = true;
+        break;
+      }
     }
     // A gateway restart / OOM can close the HTTP body cleanly at the TCP
     // layer without emitting response.error. Treat that as an interrupted
@@ -884,39 +851,16 @@ export class HTTPAgentUpstream implements UpstreamAgent {
     if (!r.ok || !r.body) {
       throw new Error(`upstream subscribeEvents: HTTP ${r.status}`);
     }
-    const reader = r.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = '';
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let sep = buf.indexOf('\n\n');
-        while (sep !== -1) {
-          const frame = buf.slice(0, sep);
-          buf = buf.slice(sep + 2);
-          sep = buf.indexOf('\n\n');
-
-          let id: number | null = null;
-          let data = '';
-          for (const line of frame.split('\n')) {
-            if (line.startsWith('id:')) {
-              const n = Number.parseInt(line.slice(3).trim(), 10);
-              if (Number.isFinite(n)) id = n;
-            } else if (line.startsWith('data:')) {
-              data += line.slice(5).trim();
-            }
-          }
-          if (!data || id == null) continue;
-          let envelope: ParleyEnvelope | null = null;
-          try { envelope = JSON.parse(data) as ParleyEnvelope; } catch { continue; }
-          if (!envelope || typeof (envelope as any).type !== 'string') continue;
-          yield { id, envelope };
-        }
-      }
-    } finally {
-      try { reader.releaseLock(); } catch {}
+    const parseReplayId = (value: string) => {
+      const n = Number.parseInt(value, 10);
+      return Number.isFinite(n) ? n : null;
+    };
+    for await (const { id, data } of sseFrames(r.body, parseReplayId)) {
+      if (id == null) continue;
+      let envelope: ParleyEnvelope;
+      try { envelope = JSON.parse(data); } catch { continue; }
+      if (!envelope || typeof envelope.type !== 'string') continue;
+      yield { id, envelope };
     }
   }
 }

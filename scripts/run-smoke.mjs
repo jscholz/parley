@@ -50,7 +50,8 @@
  * passed. Each gets a fresh Playwright context — no state leaks.
  */
 
-import { readdirSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { discoverScenarios, selectScenarios } from './smoke-inventory.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -64,10 +65,6 @@ const SMOKE_DIR = path.join(__dirname, 'smoke');
 
 const argv = process.argv.slice(2);
 const HEADED = argv.includes('--headed');
-const INCLUDE_STUBS = argv.includes('--include-stubs');
-// --include-install opts in to STATUS='install-only' scenarios. Used by
-// the post-install verifier; default dev-loop smoke skips them.
-const INCLUDE_INSTALL = argv.includes('--include-install');
 // Escape hatch for the live-server tripwire in preflight(). Opt-in only:
 // the accident this guard prevents is running the suite at the live proxy
 // by omission, so the safe path must be the default one.
@@ -84,7 +81,6 @@ if (FORCE_REAL && MOCKED_ONLY) {
   console.error('[smoke] --real-backend and --mocked-only are mutually exclusive');
   process.exit(2);
 }
-const filter = argv.filter(a => !a.startsWith('--'));
 // Set by run-smoke-isolated.mjs. Its sandbox has NO agent behind it, by
 // design, so a BACKEND='real' scenario there either fails for want of an
 // agent or — before 2026-10-29, when the sandbox still reached the real
@@ -98,28 +94,6 @@ if (ISOLATED && FORCE_REAL) {
 }
 
 function logRunner(msg) { console.log(`[smoke] ${msg}`); }
-
-async function loadScenarios() {
-  const files = readdirSync(SMOKE_DIR)
-    .filter(f => f.endsWith('.mjs') && f !== 'lib.mjs')
-    .sort();
-  const scenarios = [];
-  for (const f of files) {
-    const mod = await import(path.join(SMOKE_DIR, f));
-    if (typeof mod.default !== 'function') continue;
-    scenarios.push({
-      file: f,
-      name: mod.NAME || f.replace(/\.mjs$/, ''),
-      description: mod.DESCRIPTION || '',
-      status: mod.STATUS || 'unknown',
-      backend: mod.BACKEND || 'either',  // 'mocked' | 'real' | 'either'
-      mockSetup: mod.MOCK_SETUP || null,  // optional (mock) => void
-      run: mod.default,
-      module: mod,                       // full module for option flags (MOBILE, etc.)
-    });
-  }
-  return scenarios;
-}
 
 async function runOne(scenario, browser) {
   const start = Date.now();
@@ -297,34 +271,10 @@ async function preflight() {
 }
 
 async function main() {
-  const scenarios = await loadScenarios();
-  // Status gating:
-  //   - 'implemented' always runs in the default suite.
-  //   - 'stub' runs only with --include-stubs.
-  //   - 'install-only' runs only with --include-install OR explicit name filter
-  //     (e.g. `npm run smoke -- tool-turn-web-search`).
-  let runnable;
-  if (filter.length > 0) {
-    // Explicit name filter overrides status — user intent wins. Allows
-    // running install-only scenarios directly by name during dev.
-    runnable = scenarios.filter(s => filter.some(f => s.name.includes(f)));
-  } else {
-    runnable = scenarios.filter(s => {
-      if (s.status === 'implemented') return true;
-      if (s.status === 'stub' && INCLUDE_STUBS) return true;
-      if (s.status === 'install-only' && INCLUDE_INSTALL) return true;
-      return false;
-    });
-  }
-  if (MOCKED_ONLY) {
-    runnable = runnable.filter(s => s.backend !== 'real');
-  }
-  if (ISOLATED) {
-    const real = runnable.filter(s => s.backend === 'real');
-    if (real.length) {
-      logRunner(`isolated: skipping ${real.length} real-backend scenario(s) — the sandbox has no agent: ${real.map(s => s.name).join(', ')}`);
-    }
-    runnable = runnable.filter(s => s.backend !== 'real');
+  const scenarios = await discoverScenarios(SMOKE_DIR);
+  const { runnable: selected, skippedReal } = selectScenarios(scenarios, argv, ISOLATED);
+  if (skippedReal.length) {
+    logRunner(`isolated: skipping ${skippedReal.length} real-backend scenario(s) — the sandbox has no agent: ${skippedReal.join(', ')}`);
   }
   // Scenarios that export MOBILE='both' run twice — once desktop, once
   // mobile — so coverage of iOS-shape paths (mobile breakpoint, touch,
@@ -332,17 +282,16 @@ async function main() {
   // alongside the desktop coverage. The two variants share name +
   // description; only the suffix `· mobile` distinguishes them in
   // the report. Saves authoring + maintaining parallel variant files.
-  const expanded = [];
-  for (const s of runnable) {
+  const runnable = [];
+  for (const s of selected) {
     const mob = s.module?.MOBILE;
     if (mob === 'both') {
-      expanded.push({ ...s, name: `${s.name} · desktop`, mobileVariant: false });
-      expanded.push({ ...s, name: `${s.name} · mobile`, mobileVariant: true });
+      runnable.push({ ...s, name: `${s.name} · desktop`, mobileVariant: false });
+      runnable.push({ ...s, name: `${s.name} · mobile`, mobileVariant: true });
     } else {
-      expanded.push({ ...s, mobileVariant: !!mob });
+      runnable.push({ ...s, mobileVariant: !!mob });
     }
   }
-  runnable = expanded;
   const skipped = scenarios.filter(s => !runnable.some(r => r.file === s.file));
 
   if (runnable.length === 0) {

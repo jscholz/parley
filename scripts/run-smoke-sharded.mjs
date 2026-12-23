@@ -10,31 +10,18 @@
 // rewritten after every run), so the slowest shard decides the wall time. A failing scenario is
 // re-run once ALONE afterwards: load flakes show up as "flaky (passed alone)", never as green.
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { discoverScenarios, selectScenarios, shardNames } from './smoke-inventory.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shards = Math.max(1, Number(process.env.SMOKE_SHARDS || 6));
-const filters = process.argv.slice(2).filter((a) => !a.startsWith('-'));
 const durFile = path.join(root, 'scripts', '.smoke-durations.json');
 const durations = existsSync(durFile) ? JSON.parse(readFileSync(durFile, 'utf8')) : {};
 
-const names = readdirSync(path.join(root, 'scripts', 'smoke'))
-  .filter((f) => f.endsWith('.mjs') && f !== 'lib.mjs' && !f.startsWith('_'))
-  // Same rule as run-smoke.mjs: only STATUS 'implemented' runs (stubs and install-only scenarios are
-  // skipped there unless named, and naming them is exactly what a shard does).
-  .filter((f) => /export const STATUS\s*=\s*['"]implemented['"]/.test(readFileSync(path.join(root, 'scripts', 'smoke', f), 'utf8')))
-  .map((f) => f.slice(0, -4))
-  .filter((n) => !filters.length || filters.some((f) => n.includes(f)));
-
-// Longest-first greedy bin packing on known durations (unknown = 10 s).
-const bins = Array.from({ length: Math.min(shards, names.length) }, () => ({ total: 0, names: [] }));
-for (const n of [...names].sort((a, b) => (durations[b] ?? 10000) - (durations[a] ?? 10000))) {
-  const bin = bins.reduce((m, b) => (b.total < m.total ? b : m));
-  bin.names.push(n);
-  bin.total += durations[n] ?? 10000;
-}
+const { runnable } = selectScenarios(await discoverScenarios(), process.argv.slice(2), true);
+const bins = shardNames(runnable, shards, durations);
 
 const logDir = path.join(root, '.smoke-shards');
 mkdirSync(logDir, { recursive: true });
@@ -42,7 +29,7 @@ mkdirSync(logDir, { recursive: true });
 function run(args, logPath) {
   return new Promise((resolve) => {
     const out = [];
-    const child = spawn(process.execPath, [path.join(root, 'scripts', 'run-smoke-isolated.mjs'), ...args],
+    const child = spawn(process.execPath, [path.join(root, 'scripts', 'run-smoke-isolated.mjs'), '--exact-names', ...args],
       { cwd: root, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', (d) => out.push(d));
     child.stderr.on('data', (d) => out.push(d));
@@ -68,8 +55,8 @@ await new Promise((resolve, reject) => {
 });
 process.env.PARLEY_SMOKE_PREBUILT = '1';
 const t0 = Date.now();
-console.log(`[smoke:fast] ${names.length} scenario files in ${bins.length} shards`);
-const results = await Promise.all(bins.map((b, i) => run(b.names, path.join(logDir, `shard-${i}.log`))));
+console.log(`[smoke:fast] ${runnable.length} scenario files in ${bins.length} shards`);
+const results = await Promise.all(bins.map((b, i) => run(b, path.join(logDir, `shard-${i}.log`))));
 const rows = results.flatMap((r) => parse(r.text));
 const seen = {};
 for (const r of rows) seen[r.name] = (seen[r.name] || 0) + r.ms;   // desktop + mobile variants add up
