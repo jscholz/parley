@@ -52,6 +52,12 @@ def public_result(text, *, user_name):
     return spoken(text.strip())
 
 
+def audit_mode():
+    """PARLEY_LIVE_AUDIT: separate (default) | shadow | merged."""
+    mode = (os.getenv("PARLEY_LIVE_AUDIT") or "separate").strip().lower()
+    return mode if mode in ("separate", "shadow", "merged") else "separate"
+
+
 def wrap_request(session, query, identity):
     from live_voice import MEETING_PREAMBLE
     prefix = MEETING_PREAMBLE if session.config.meeting else ""
@@ -93,6 +99,9 @@ class BridgeLink:
             # is a sure trigger, not the only one (his direction, 2026-12-22: let the model tell
             # "talking to it" from "talking to each other" before adding hard rules).
             judged_address=bool(session.config.meeting),
+            # The one-call audit that replaces supervisor + check + backend. "shadow" acts on the
+            # current path and only logs what the merged audit would have done, for comparison.
+            audit=audit_mode(),
         )
         self.assist.observe_context(session._seed_lines)
         self.reader = asyncio.create_task(self.assist.run())
@@ -135,6 +144,16 @@ class BridgeLink:
 
     def log(self, event):
         kind = event["type"]
+        if kind == "assist.audit_shadow":
+            agree = event.get("separate") == event.get("merged")
+            logging.info("[assist] shadow utterance=%s separate=%s (%d ms) merged=%s (%d ms) %s%s",
+                         event.get("utterance_id"), event.get("separate"), event.get("separate_ms") or 0,
+                         event.get("merged"), event.get("merged_ms") or 0, "agree" if agree else "DIFFER",
+                         f" error={event['error']}" if event.get("error") else "")
+            return
+        if kind == "assist.warning":
+            logging.warning("[assist] %s", {k: v for k, v in event.items() if k != "type"})
+            return
         if kind == "assist.transcript":
             self.session._on_transcript("user", dict(item_id=event["utterance_id"], transcript=event["text"]), final=True)
         elif kind == "assist.error":
