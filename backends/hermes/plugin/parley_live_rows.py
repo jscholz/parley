@@ -18,7 +18,7 @@ What the user and the speech model said during a live call
     fingerprint), the unread count, and the turn linker — by kind.
 
 Append-only and idempotent: the row id is derived from the call's capture
-(or the chat) and the Realtime item id, so a retried post is a no-op. The
+(or the chat) and the Realtime item id and role, so a retried post is a no-op. The
 proxy is the only caller (``POST /v1/live-rows``, proxy/parley/liveRows.ts)
 and announces new rows itself (``live_rows`` envelope).
 """
@@ -43,10 +43,13 @@ MAX_TEXT = 8000
 _FUTURE_SLACK_S = 5.0
 
 
-def live_row_id(chat_id: str, item_id: str, capture_id: Optional[str] = None) -> str:
-    """Stable id for one line: the same call + item → the same row."""
+def live_row_id(chat_id: str, item_id: str, capture_id: Optional[str] = None, role: str = "") -> str:
+    """Stable id for one line: the same call + item + role → the same row."""
     scope = capture_id or chat_id
-    return "live_" + hashlib.sha256(f"{scope}\x00{item_id}".encode("utf-8")).hexdigest()[:24]
+    key = f"{scope}\x00{item_id}"
+    if role:
+        key += f"\x00{role}"
+    return "live_" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
 
 
 def _clean(raw: Any) -> Optional[Dict[str, Any]]:
@@ -63,15 +66,16 @@ def _clean(raw: Any) -> Optional[Dict[str, Any]]:
     if isinstance(at, bool) or not isinstance(at, (int, float)) or at <= 0:
         return None
     cap = raw.get("capture_id")
+    meta = raw.get("live_ask") if isinstance(raw.get("live_ask"), dict) else None
+    if raw.get("interrupted") is True:
+        meta = {**(meta or {}), "interrupted": True}
     return {
         "role": role,
-        "live_ask": raw.get("live_ask") if isinstance(raw.get("live_ask"), dict) else None,
+        "live_ask": meta,
         "item_id": item_id.strip()[:200],
         "text": text.strip()[:MAX_TEXT],
         "at": float(at) / 1000.0,
         "capture_id": cap if isinstance(cap, str) and cap else None,
-        # ``interrupted`` is accepted and not kept: a chat row has no place
-        # for it; the call's transcript.md marks it (ABSTRACT_AGENT_PROTOCOL.md).
     }
 
 
@@ -93,10 +97,13 @@ def append_rows(db, *, chat_id: str, rows: List[Any], now: Optional[float] = Non
     clean = [c for c in (_clean(r) for r in (rows or [])[:MAX_ROWS]) if c]
     clean.sort(key=lambda c: c["at"])
     for c in clean:
-        rid = live_row_id(chat_id, c["item_id"], c["capture_id"])
-        existing = db.fetchone("SELECT created_at FROM msg_links WHERE id = ?", (rid,))
+        rid = live_row_id(chat_id, c["item_id"], c["capture_id"], c["role"])
+        # A retry can refer to a row stored before ids included the role.
+        legacy = live_row_id(chat_id, c["item_id"], c["capture_id"])
+        existing = db.fetchone("SELECT id, created_at FROM msg_links WHERE id IN (?, ?) AND role = ?",
+                               (rid, legacy, c["role"]))
         if existing is not None:
-            out.append({"item_id": c["item_id"], "parley_id": rid, "created": False,
+            out.append({"item_id": c["item_id"], "role": c["role"], "parley_id": existing["id"], "created": False,
                         "created_at": float(existing["created_at"])})
             continue
         created_at = min(c["at"], now + _FUTURE_SLACK_S)
@@ -107,7 +114,7 @@ def append_rows(db, *, chat_id: str, rows: List[Any], now: Optional[float] = Non
         )
         db.exec("UPDATE msg_links SET origin = ?, live_ask = ? WHERE id = ?",
                 (LIVE_ORIGIN, json.dumps(c["live_ask"]) if c["live_ask"] else None, rid))
-        out.append({"item_id": c["item_id"], "parley_id": rid, "created": True, "created_at": created_at})
+        out.append({"item_id": c["item_id"], "role": c["role"], "parley_id": rid, "created": True, "created_at": created_at})
     return out
 
 

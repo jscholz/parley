@@ -371,6 +371,13 @@ function beginReconnect(reason: CloseReason): void {
   reconnectStartedAt = performance.now();
   log(`[webrtc-recovery] connected → reconnecting (reason=${reason})`);
   notify('reconnecting', active ? active.mode : null);
+  // A new live offer creates another recording with no conversation seed.
+  // Give ICE a chance to recover on this peer only.
+  if (active?.mode === 'live') {
+    if (reason === 'net-failed') giveUpReconnect();
+    else reconnectGiveUpTimer = setTimeout(giveUpReconnect, 10_000);
+    return;
+  }
   reconnectGiveUpTimer = setTimeout(() => giveUpReconnect(), RECONNECT_WINDOW_MS);
   scheduleReconnectAttempt(0);
 }
@@ -397,7 +404,7 @@ function scheduleReconnectAttempt(delayMs?: number): void {
  *  new PC's connectionstatechange handler decides success (→ connected) or
  *  another retry (→ failed). */
 async function attemptReopen(): Promise<void> {
-  if (!reconnecting) return;
+  if (!reconnecting || lastOpenArgs?.mode === 'live') return;
   reconnectAttempts++;
   log(`[webrtc-recovery] reconnect attempt ${reconnectAttempts}`);
   const args = lastOpenArgs;
@@ -1253,6 +1260,7 @@ export async function open(
       }
     } else if (cs === 'failed' || cs === 'closed') {
       if (reconnecting) {
+        if (active.mode === 'live') return giveUpReconnect();
         // A reconnect attempt's fresh PC failed too — try again within the
         // escalation window (the give-up timer is the hard backstop).
         log('[webrtc-recovery] reconnect attempt PC failed; scheduling retry');

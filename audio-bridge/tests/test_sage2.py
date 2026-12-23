@@ -238,6 +238,7 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
         assert json.loads(output["output"]) == {"reply": "Paris. I've put the details on the owner's screen."}
         await until(lambda: any("completion" in row for row in proxy.live_rows))
         s._on_transcript("assistant", dict(item_id="reply", transcript="Paris."), final=True)
+        await s._on_event(dict(type="sage.reply.done", reply_id="reply", reason="completed"))
         await until(lambda: proxy.meeting_posts)
         line, = proxy.meeting_posts[0]["lines"]
         assert line["name"] == "Atlas" and line["text"] == "Paris."
@@ -365,6 +366,7 @@ async def test_meeting_socket(monkeypatch, options):
             await until(lambda: server.sent("sage.playback"))
             assert server.sent("sage.playback") == [
                 dict(type="sage.playback", reply_id="item_asst_1", at_sample=480, played_ms=20)]
+            await server.send("sage.reply.done", reply_id="item_asst_1", reason="cancelled", text="Hi")
             await until(lambda: proxy.live_rows)
             assert proxy.live_rows[0]["role"] == "assistant"
             await until(lambda: proxy.meeting_posts)
@@ -373,9 +375,8 @@ async def test_meeting_socket(monkeypatch, options):
             line, = post["lines"]
             assert line["text"] == "Hi" and line["name"] == "Atlas"
             assert 42000 <= line["t_ms"] < line["end_ms"]
-            await server.send("sage.reply.done", reply_id="item_asst_1", reason="cancelled", text="Hi")
-            await until(lambda: len(proxy.meeting_posts) == 2)
-            assert proxy.meeting_posts[-1]["lines"][0]["interrupted"]
+            assert line["interrupted"] and proxy.live_rows[0]["interrupted"]
+            assert await ws.receive_json(timeout=2) == dict(type="live-interrupted", reply_id=1)
             await server.send("response.function_call_arguments.done", name="ask_agent", call_id="job",
                               arguments=json.dumps({"request": "Check calendar"}), sage=dict(origin="model"))
             await until(lambda: proxy.posts)
@@ -383,8 +384,10 @@ async def test_meeting_socket(monkeypatch, options):
             assert meta["meeting"] and meta["call_id"] == "job"
             await proxy.agent_replies("Free tomorrow.")
             await until(lambda: any("completion" in r for r in proxy.live_rows))
+            for state in ("started", "finished"):
+                msg = await ws.receive_json(timeout=2)
+                assert msg["type"] == "live-delegation" and msg["state"] == state
             await ws.send_json(dict(type="meeting-mute", muted=True))
-            assert await ws.receive_json(timeout=2) == dict(type="live-interrupted", reply_id=1)
             await until(lambda: len(server.sent("session.update")) == 2)
             assert server.sent("session.update")[-1]["session"]["sage"]["mute"]
             await server.drop()
@@ -853,3 +856,42 @@ async def test_off_record_disconnects_the_assist_agent(monkeypatch):
         item = server.sent("conversation.item.create")[-1]["item"]
         assert item["call_id"] == "private" and "off the record" in item["output"]
     assert not proxy.posts and not proxy.live_rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", ["reply", "reply-first", "transcript-first", "disconnect"])
+async def test_meeting_final(order):
+    server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
+    proxy = FakeProxy()
+    async with live_call(server, proxy, meeting="Atlas", save="off") as call:
+        s = call.session
+        s.peer.extra.update(chat_id="chat-1", meeting_url=(
+            s.agent.proxy_url + "/api/parley/captures/cap_123_abcdef/transcript"))
+
+        def transcript():
+            s._on_transcript("assistant", dict(item_id="a", transcript="Hello"), final=True)
+
+        if order in ("transcript-first", "disconnect"):
+            transcript()
+        if order == "disconnect":
+            await server.drop()
+            await until(lambda: len(server.connections) == 2)
+        else:
+            await s._on_event(dict(type="sage.reply.done", reply_id="a", reason="interrupted", text="Hello"))
+        if order == "reply-first":
+            transcript()
+        await live_voice.drain_closing()
+        post, = proxy.meeting_posts
+        line, = post["lines"]
+        row, = proxy.live_rows
+        for key in ("text", "interrupted", "item_id"):
+            assert line[key] == row[key]
+        assert row["interrupted"] == (order != "disconnect") and row["role"] == "assistant"
+
+
+def test_socket_delegation():
+    import meeting_socket
+    track = meeting_socket.MeetingSocket(None)
+    msg = dict(type="live-delegation", state="started")
+    track.control(None, msg)
+    assert track.controls.get_nowait() == msg

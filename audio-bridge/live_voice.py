@@ -261,6 +261,7 @@ class LiveSession:
         self.replies = {}
         self.admissions = {}
         self._final_lines = set()
+        self._meeting_transcripts = {}
         self.reply_utterances = {}
         self._reply_first_sample = {}
         self.link = self.stt_spec = None
@@ -548,6 +549,7 @@ class LiveSession:
                 self._state("reconnecting", f"retrying in {delay:.1f}s")
                 await asyncio.sleep(delay)
         finally:
+            self._flush_meeting_transcripts()
             self.dump.close()
             for task in list(self._tool_tasks):
                 task.cancel()
@@ -752,6 +754,7 @@ class LiveSession:
 
     async def _serve(self, ws) -> None:
         """One connection: configure, then read until it ends."""
+        self._flush_meeting_transcripts()
         self._generation += 1
         self._connections += 1
         if self._connections > 1 and self.recorder is not None:
@@ -1016,9 +1019,10 @@ class LiveSession:
                         self._tail.clear()
                 elif item in (self._audio_item, self._audio_response):
                     self._finish_reply()
-            # Cancelled replies can lack an audio_transcript.done entirely.
-            if cut or ("assistant", item) not in self._final_lines:
-                self._save_meeting_reply(item, event.get("text") or self._assistant_partial.get(item, ""), cut)
+            # reply.done carries the cut status and may be the only final.
+            if item:
+                text = event.get("text") or self._meeting_transcripts.get(item)
+                self._on_transcript("assistant", dict(item_id=item, transcript=text), final=True, ended=True)
             logger.info("[live] reply ended: %s source=%s%s", event.get("reason"), event.get("source"),
                         f" cause={event['cause']}" if event.get("cause") else "")
         if self.sage2 and not self._ready and kind == proto.S_ERROR:
@@ -1144,15 +1148,28 @@ class LiveSession:
     def _meeting_ms(self):
         return int((time.monotonic() - self._meeting_origin) * 1000)
 
-    def _save_meeting_reply(self, item, text, interrupted):
+    def _flush_meeting_transcripts(self):
+        # A dropped upstream can leave a transcript without reply.done.
+        for item, text in list(self._meeting_transcripts.items()):
+            self._on_transcript("assistant", dict(item_id=item, transcript=text), final=True, ended=True)
+
+    def _save_meeting_reply(self, item, payload):
+        row = dict(item_id=f"{self.peer.peer_id}:{payload['item_id']}", role=payload["role"],
+                   text=payload["text"], interrupted=bool(payload.get("interrupted")))
+        if self.agent is not None:
+            if "live_ask" in payload:
+                row["live_ask"] = payload["live_ask"]
+            task = asyncio.create_task(self.agent.append_spoken(dict(row, at=int(time.time() * 1000))))
+            _CLOSING.add(task)
+            task.add_done_callback(_CLOSING.discard)
         url = self.peer.extra.get("meeting_url")
-        if not url or not item or not text.strip():
+        if not url:
             return
         end = self._meeting_ms()
         start = self._item_t.get(item, end)
-        line = dict(item_id=f"{self.peer.peer_id}:{self._line_id(item)}",
+        line = dict(row,
                     name=self.peer.extra.get("agent_label", self.config.meeting) or "Agent",
-                    text=text, t_ms=start, end_ms=max(start + 1, end), interrupted=interrupted)
+                    t_ms=start, end_ms=max(start + 1, end))
         task = asyncio.create_task(post_meeting_reply(url, self.peer.extra.get("chat_id"), line))
         _CLOSING.add(task)
         task.add_done_callback(_CLOSING.discard)
@@ -1308,9 +1325,9 @@ class LiveSession:
 
     # ── transcripts ───────────────────────────────────────────────────
 
-    def _on_transcript(self, role: str, event: Dict[str, Any], *, final: bool) -> None:
+    def _on_transcript(self, role: str, event: Dict[str, Any], *, final: bool, ended: bool = False) -> None:
         item_id = str(event.get("item_id") or "")
-        if self.sage2 and item_id and (role, item_id) in self._final_lines:
+        if (role, item_id) in self._final_lines:
             return
         partial = self._user_partial if role == "user" else self._assistant_partial
         if final:
@@ -1321,6 +1338,11 @@ class LiveSession:
             text = partial[item_id].strip()
         if not text:
             return
+        if final and role == "assistant" and self.config.meeting and item_id:
+            if self.sage2 and not ended and item_id not in self.replies:
+                self._meeting_transcripts[item_id] = text
+                return
+            self._meeting_transcripts.pop(item_id, None)
         if role == "assistant":
             self.dump.record("text", text, item_id)
         payload: Dict[str, Any] = {
@@ -1340,10 +1362,10 @@ class LiveSession:
             payload["interrupted"] = True  # the user did not hear all of this
         self._dc(payload)
         if final:
-            if self.sage2 and item_id:
+            if (self.sage2 or self.config.meeting) and item_id:
                 self._final_lines.add((role, item_id))
-            if self.config.meeting and role == "assistant":
-                self._save_meeting_reply(item_id, text, bool(payload.get("interrupted")))
+            if self.config.meeting and role == "assistant" and item_id:
+                self._save_meeting_reply(item_id, payload)
             self._lines.append((role, text))
             self._seed_lines.append((role, text))
             if role == "user":
@@ -1353,17 +1375,6 @@ class LiveSession:
                     role=role, item_id=self._line_id(item_id), text=text, t_ms=self._item_t.get(item_id),
                     interrupted=bool(payload.get("interrupted")), **meta,
                 )
-            elif self.config.save == "off" and self.agent is not None and self.config.meeting and role == "assistant":
-                # No capture to mirror these lines to chat. Keep final rows
-                # independent of peer teardown, just like recorder.close().
-                task = asyncio.create_task(self.agent.append_spoken({
-                    "item_id": f"{self.peer.peer_id}:{payload['item_id']}",
-                    "role": role, "text": text, "at": int(time.time() * 1000),
-                    "interrupted": bool(payload.get("interrupted")), **meta,
-                }))
-                _CLOSING.add(task)
-                task.add_done_callback(_CLOSING.discard)
-
             if self.config.save == "full":
                 logger.info("[live] peer %s %s said: %s%s", self.peer.peer_id, role,
                             text[:120], "..." if len(text) > 120 else "")
@@ -1514,6 +1525,19 @@ class LiveSession:
 
 
 _CLOSING: Set[asyncio.Future] = set()
+
+
+async def drain_closing(timeout=8.0):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while pending := {t for t in _CLOSING if not t.done()}:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            logger.warning("[live] shutdown timed out with %d pending tasks: %s", len(pending),
+                           [f"{t.get_name()} ({t.get_coro().__qualname__})" if isinstance(t, asyncio.Task) else "future"
+                            for t in pending])
+            return
+        await asyncio.wait(pending, timeout=remaining)
 
 
 _MD_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")

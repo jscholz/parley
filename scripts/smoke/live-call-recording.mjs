@@ -222,6 +222,10 @@ export default async function run({ page, log, mock }) {
     document.getElementById('set-call-keep-audio').click();
   });
   const offer = () => page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/rtc/offer')).then(r => r.postDataJSON().liveCallSave);
+  let offers = 0;
+  page.on('request', r => {
+    if (r.method() === 'POST' && r.url().endsWith('/api/rtc/offer')) offers++;
+  });
   const full = offer();
 
   // ── R4/R5 a live call ───────────────────────────────────────────────
@@ -287,6 +291,18 @@ export default async function run({ page, log, mock }) {
     selector, { timeout: 5000, label: 'R4: missing recording card' });
   const recordingRow = await page.waitForSelector(selector);
   await pollUntil(page, () => document.querySelector('#agent-presence .live-rec-dot')?.title === 'Recording', null, { timeout: 4000, label: 'R4: Recording mark' });
+  const cards = page.locator('#transcript .artifact-card-icon[data-icon="call"]');
+  const cardCount = await cards.count();
+  await page.evaluate(async () => {
+    const peer = window.__TEST_FAKE_PC__;
+    peer._setConnectionState('disconnected');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    peer._setConnectionState('connected');
+  });
+  await pollUntil(page, async () => (await import('/build/audio/realtime/controls.mjs')).isOpen(),
+    null, { timeout: 2000, label: 'Original call did not recover' });
+  assert(offers === 1 && await cards.count() === cardCount && await recordingRow.evaluate(r => r.isConnected),
+    'A transient disconnect must keep one offer and the original recording card');
   log('R4 the panel says Recording once the bridge opened the capture');
 
   await page.evaluate(() => {
@@ -357,6 +373,9 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, () => document.querySelector('#agent-presence .live-rec-dot')?.title === 'Off the record'
     && document.querySelector('#live-call-status')?.textContent.includes('Off the record'), null,
     { timeout: 5000, label: 'Missing off the record indicators' });
-  await hangUp(page);
+  await page.evaluate(() => window.__TEST_FAKE_PC__._setConnectionState('failed'));
+  await pollUntil(page, () => !document.getElementById('call-dropped-banner').hidden
+    && document.getElementById('agent-presence').hidden, null, { timeout: 5000, label: 'Missing dropped call state' });
+  assert(offers === 3, 'A failed live peer must not place a replacement call');
   await resetServerSettings(page);
 }

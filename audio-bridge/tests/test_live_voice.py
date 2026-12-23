@@ -609,3 +609,32 @@ async def test_reconnect_window_limits_a_persistent_502(monkeypatch):
         await server.drop()
         await until(lambda: "failed" in call.states())
         assert 1 <= call.states().count("reconnecting") < live_voice.MAX_CONNECT_FAILURES - 1
+
+
+def test_foreign_bubbles():
+    agent = AgentTurns("", "room")
+    turn = agent._turn = agent_turn._Turn("own")
+    agent.feed_envelope("reply_delta", dict(message_id="early", text="unrelated"))
+    agent.feed_envelope("turn_start", dict(user_message_id="own", turn_id="t"))
+    agent.feed_envelope("turn_start", dict(user_message_id="other", turn_id="x"))
+    agent.feed_envelope("reply_delta", dict(message_id="legacy", text="private"))
+    agent.feed_envelope("turn_end", dict(user_message_id="other", turn_id="x"))
+    agent._reply_ids = True
+    agent.feed_envelope("reply_delta", dict(message_id="a", text="answer", user_message_id="own"))
+    agent.feed_envelope("reply_final", dict(message_id="a", user_message_id="own"))
+    for tag in [{}, dict(user_message_id="other"), dict(turn_id="x"), dict(live_ask=dict(user_message_id="other"))]:
+        agent.feed_envelope("reply_delta", dict(message_id="b", text="private", **tag))
+        agent.feed_envelope("reply_final", dict(message_id="b", **tag))
+    assert turn.reply_text() == "answer"
+    assert turn.bubbles == {"a": "answer"} and turn.finished == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_drain_closing(caplog):
+    task = asyncio.create_task(asyncio.sleep(.05), name="slow-write")
+    live_voice._CLOSING.add(task)
+    task.add_done_callback(live_voice._CLOSING.discard)
+    await live_voice.drain_closing(.001)
+    assert "slow-write" in caplog.text and not task.done()
+    await live_voice.drain_closing(1)
+    assert task.done() and not task.cancelled()

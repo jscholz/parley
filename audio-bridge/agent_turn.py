@@ -63,6 +63,8 @@ class _Turn:
     user_message_id: str
     bubbles: Dict[str, str] = field(default_factory=dict)   # message_id -> latest text
     finished: List[str] = field(default_factory=list)       # message_ids, in reply_final order
+    turn_id: str = ""
+    foreign_turns: set = field(default_factory=set)
     lifecycle: bool = False                                  # saw our turn_start
     ended: bool = False
     outcome: str = ""
@@ -87,6 +89,7 @@ class AgentTurns:
         self._turn: Optional[_Turn] = None
         self._lock = asyncio.Lock()
         self._connected = asyncio.Event()
+        self._reply_ids = False
         self._event_name: Optional[str] = None
 
     # ── the standing subscription ─────────────────────────────────────
@@ -117,6 +120,7 @@ class AgentTurns:
                         if resp.status != 200:
                             raise RuntimeError(f"stream answered {resp.status}")
                         backoff = 0.5
+                        self._reply_ids = resp.headers.get("X-Parley-Reply-Ids") == "1"
                         self._connected.set()
                         async for raw in resp.content:
                             self.feed_line(raw)
@@ -153,23 +157,46 @@ class AgentTurns:
             return
         mid = str(env.get("message_id") or "")
         ours = env.get("user_message_id") == turn.user_message_id
-        if kind == "turn_start" and ours:
+        if kind in ("turn_start", "turn_end") and not ours:
+            key = env.get("turn_id") or env.get("user_message_id") or ""
+            if kind == "turn_start":
+                turn.foreign_turns.add(str(key))
+            else:
+                turn.foreign_turns.discard(str(key))
+            return
+        if kind == "turn_start":
+            # Older proxies have no reply ids. Discard any speculative
+            # legacy bubbles received before this turn actually started.
+            if not turn.lifecycle and not self._reply_ids:
+                turn.bubbles.clear()
+                turn.finished.clear()
             turn.lifecycle = True
+            turn.turn_id = env.get("turn_id") or ""
         elif kind == "turn_end" and ours:
             turn.ended = True
             turn.outcome = str(env.get("outcome") or "")
-        elif kind == "reply_delta":
-            text = env.get("text")
-            if isinstance(text, str) and text:
-                turn.bubbles[mid] = text  # cumulative per bubble
-        elif kind == "reply_final":
-            if mid not in turn.finished:
-                turn.finished.append(mid)
-        elif kind == "error":
+        elif kind in ("reply_delta", "reply_final"):
+            meta = env.get("live_ask")
+            ids = [env.get("user_message_id"), env.get("in_reply_to")]
+            if isinstance(meta, dict):
+                ids.append(meta.get("user_message_id"))
+            if any(uid and uid != turn.user_message_id for uid in ids):
+                return
+            if env.get("turn_id") and env["turn_id"] != turn.turn_id:
+                return
+            if (self._reply_ids or turn.foreign_turns) and turn.user_message_id not in ids:
+                return
+            if kind == "reply_final":
+                if mid not in turn.finished:
+                    turn.finished.append(mid)
+            else:
+                text = env.get("text")
+                if isinstance(text, str) and text:
+                    turn.bubbles[mid] = text
+        elif kind == "error" and ours:
             turn.error = str(env.get("message") or env.get("error") or "the agent reported an error")[:300]
-            if ours:  # the proxy could not hand this turn to the agent at all
-                turn.ended = True
-                turn.outcome = "failed"
+            turn.ended = True
+            turn.outcome = "failed"
         elif kind not in ("tool_call", "tool_result", "typing", "status"):
             return  # not evidence that this turn is still working
         turn.last_event_at = time.monotonic()

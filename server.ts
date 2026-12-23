@@ -25,7 +25,8 @@ import { WebSocketServer, WebSocket } from 'ws';
 import YAML from 'yaml';
 import { readEnv } from './proxy/env.mjs';
 import { isLiveDataHome, dataHome } from './proxy/dataHome.mjs';
-import { invite, upgradeMeeting } from './proxy/parley/meetingVoice.ts';
+import { readJsonBody } from './proxy/parley/liveRows.ts';
+import { admitOffer, invite, upgradeMeeting } from './proxy/parley/meetingVoice.ts';
 import * as playbackAudit from './proxy/parley/playbackAudit.ts';
 import * as uploads from './proxy/parley/uploads.ts';
 import * as storage from './proxy/parley/storage.ts';
@@ -1125,7 +1126,17 @@ initSetup({
 // Body sizes are tiny (an SDP offer is <4KB, ICE candidates <1KB) so no
 // special streaming concerns. No auth header forwarding — the bridge is
 // loopback-only and the agent token is irrelevant here.
-function handleRtcProxy(req, res) {
+async function resolveMeetingName() {
+  const delegate = await import('./proxy/parley/notifications/delegate.ts');
+  return delegate.meetingAgentName(String(readAllFrontend(DEPLOY_CFG).agentName));
+}
+
+async function storedCallPrefs() {
+  const delegate = await import('./proxy/parley/notifications/delegate.ts');
+  return delegate.voiceSettings();
+}
+
+async function handleRtcProxy(req, res) {
   const suffix = req.url.replace(/^\/api\/rtc/, '') || '/';
   const upstreamPath = `/v1/rtc${suffix}`;
   const upstream = new URL(upstreamPath, AUDIO_BRIDGE_UPSTREAM);
@@ -1133,6 +1144,25 @@ function handleRtcProxy(req, res) {
   const headers = {};
   for (const h of ['content-type', 'content-length', 'accept']) {
     if (req.headers[h]) headers[h] = req.headers[h];
+  }
+
+  let body: Buffer | undefined;
+  if (req.method === 'POST' && upstream.pathname === '/v1/rtc/offer') {
+    try {
+      const read = await readJsonBody(req, 256 * 1024);
+      if ('status' in read) return res.writeHead(read.status).end(read.error);
+      const offer = read.body;
+      const status = await admitOffer(offer, storedCallPrefs, resolveMeetingName);
+      if (status !== 200) {
+        const error = status === 403 ? 'Meeting is not recording in this chat'
+          : status === 503 ? 'Meeting profile unavailable' : 'Invalid meeting offer';
+        return res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error }));
+      }
+      body = Buffer.from(JSON.stringify(offer));
+      headers['content-length'] = body.length;
+    } catch {
+      return res.writeHead(400).end('Invalid RTC offer');
+    }
   }
 
   const lib = upstream.protocol === 'https:' ? https : http;
@@ -1160,7 +1190,8 @@ function handleRtcProxy(req, res) {
     }
   });
 
-  if (req.method === 'POST' || req.method === 'PUT') req.pipe(upReq);
+  if (body) upReq.end(body);
+  else if (req.method === 'POST' || req.method === 'PUT') req.pipe(upReq);
   else upReq.end();
 }
 
@@ -1843,10 +1874,7 @@ const upgradeHandler = (req: http.IncomingMessage, socket: any, head: Buffer) =>
   const url = new URL(req.url, `http://${req.headers.host}`);
 
   if (url.pathname === '/api/rtc/meeting') {
-    return upgradeMeeting(req, socket, head, AUDIO_BRIDGE_UPSTREAM, async () => {
-      const delegate = await import('./proxy/parley/notifications/delegate.ts');
-      return delegate.meetingAgentName(String(readAllFrontend(DEPLOY_CFG).agentName));
-    });
+    return upgradeMeeting(req, socket, head, AUDIO_BRIDGE_UPSTREAM, resolveMeetingName);
   }
   if (url.pathname === '/ws/zeroclaw') {
     // Forward an optional session id so the browser can resume across page

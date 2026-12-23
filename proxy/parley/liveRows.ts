@@ -45,6 +45,7 @@ export interface LiveRowInput {
 }
 
 export interface LiveRowStored {
+  role?: LiveRowInput['role'];
   item_id: string;
   parley_id: string;
   created: boolean;
@@ -122,18 +123,20 @@ export async function appendLiveRows(chatId: string, rows: LiveRowInput[]): Prom
   const stored: LiveRowStored[] = r.body.rows
     .filter((x: any) => x && typeof x.item_id === 'string' && typeof x.parley_id === 'string')
     .map((x: any) => ({
+      ...(x.role ? { role: x.role } : {}),
       item_id: x.item_id, parley_id: x.parley_id, created: x.created === true,
       created_at: Number(x.created_at) || 0,
     }));
-  const byItem = new Map(rows.map((row) => [row.item_id, row]));
-  const fresh = stored.filter((s) => s.created && byItem.has(s.item_id));
+  const fresh = stored.flatMap(s => {
+    const row = rows.find(r => r.item_id === s.item_id && (!s.role || r.role === s.role));
+    return s.created && row ? [{ s, row }] : [];
+  });
   if (fresh.length) {
     try {
       (pushOverride ?? pushEnvelope)({
         type: 'live_rows',
         chat_id: clientChatId(chatId),
-        rows: fresh.map((s) => {
-          const row = byItem.get(s.item_id)!;
+        rows: fresh.map(({ s, row }) => {
           return {
             parley_id: s.parley_id, item_id: s.item_id, role: row.role, content: row.text,
             created_at: s.created_at || row.at / 1000, origin: 'live', kind: 'live',

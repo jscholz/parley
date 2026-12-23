@@ -292,3 +292,29 @@ def test_dispatch_never_tags_inbound_events_with_metadata():
     body = "\n".join(l for l in m.group(1).splitlines() if not l.strip().startswith("#"))
     assert re.search(r"metadata=\{\}", body), "inbound MessageEvent must carry empty metadata"
     assert "parley_user_message_id" not in body, "never tag inbound events — hermes refuses non-WhatsApp metadata"
+
+
+def test_voice_queue_cannot_claim_another_tasks_reply(plugin, monkeypatch):
+    adapter, published = _adapter(plugin, monkeypatch)
+    adapter._turn_buffer = adapter._parley_db = adapter._push_dispatcher = None
+
+    async def exercise():
+        queue = adapter._turn_queues["c1"] = asyncio.Queue()
+        queue.user_message_id = "voice"
+        queue.live_ask = True
+        adapter._reserve_response_message_id("c1", "msg_voice")
+
+        async def reply(uid):
+            await adapter.on_processing_start(_event(umid=uid, message_id=uid))
+            await adapter.send("c1", uid)
+
+        await asyncio.create_task(reply("typed"))
+        await adapter.send("c1", "background")
+        assert queue.empty()
+        assert [e.get("user_message_id") for e in published if e["type"] == "reply_delta"] == ["typed", None]
+        await asyncio.create_task(reply("voice"))
+        delta = queue.get_nowait()
+        assert (delta["text"], delta["message_id"]) == ("voice", "msg_voice")
+        assert queue.get_nowait()["user_message_id"] == "voice"
+
+    asyncio.run(exercise())

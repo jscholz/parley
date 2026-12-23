@@ -2994,7 +2994,11 @@ def attach_origins(db, items: List[Dict[str, Any]], *, chat_id: str) -> None:
         attach_job(it, jobs.get(it.get("parley_id")))
         o = by.get(str(it.get("parley_id") or ""))
         if str(it.get("parley_id")) in metadata:
-            it["live_ask"] = metadata[str(it["parley_id"])]
+            meta = metadata[str(it["parley_id"])]
+            if o == "live" and meta.get("interrupted"):
+                it["interrupted"] = True
+            if meta.keys() != {"interrupted"}:
+                it["live_ask"] = meta
         if o and (it.get("role") == "user" or it.get("kind") == "live"):
             it["origin"] = o
 

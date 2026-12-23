@@ -307,3 +307,16 @@ def test_scoped_verification_completion(db):
     items = [dict(parley_id=mid) for mid in ("umsg_check", "answer", row["parley_id"])]
     state.attach_origins(db, items, chat_id=CHAT)
     assert [i["live_ask"] for i in items] == [update, update, dict(meta, kind="line")]
+
+
+def test_roles_and_interruption(db):
+    rows = [dict(role=role, item_id="same", text="hello", at=BASE * 1000, interrupted=True)
+            for role in ("user", "assistant")]
+    result = live.append_rows(db, chat_id=CHAT, rows=rows)
+    assert len({r["parley_id"] for r in result}) == 2
+    stored = db.fetchall("SELECT live_ask FROM msg_links WHERE chat_id = ?", (CHAT,))
+    assert all(json.loads(r["live_ask"])["interrupted"] for r in stored)
+    items = [dict(parley_id=r["parley_id"], kind="live") for r in result]
+    state.attach_origins(db, items, chat_id=CHAT)
+    assert all(it["interrupted"] for it in items)
+    assert all(not r["created"] for r in live.append_rows(db, chat_id=CHAT, rows=rows))

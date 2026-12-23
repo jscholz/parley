@@ -465,6 +465,8 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
     # chat (multiplexed via /api/parley/messages on the proxy
     # side), so this branch is purely defensive.
     queue: "asyncio.Queue[Dict[str, Any]]" = asyncio.Queue(maxsize=_TURN_QUEUE_MAX)
+    queue.user_message_id = user_message_id
+    queue.live_ask = origin == "live_ask"
     adapter._turn_queues[chat_id] = queue
 
     # Transcript v3 Phase 1 (dark launch): capture the turn linker's

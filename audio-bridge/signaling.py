@@ -874,6 +874,13 @@ def register_routes(
         REGISTRY.start_sweep()
     app.on_startup.append(_start_sweep)
 
+    async def _cleanup(_app):
+        import live_voice
+        await REGISTRY.stop()  # peer teardown schedules the last recording writes
+        await live_voice.drain_closing()
+
+    app.on_cleanup.append(_cleanup)
+
     logger.info(
         "[webrtc-signaling] mounted /v1/rtc/{offer,ice,close,health} + /v1/transcribe "
         "(stt=%s, tts=%s, proxy=%s)",

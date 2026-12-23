@@ -577,6 +577,7 @@ export function handleParleyStream(req, res): void {
     'Cache-Control': 'no-cache',
     'Connection': 'keep-alive',
     'X-Accel-Buffering': 'no',
+    'X-Parley-Reply-Ids': '1',
   });
   res.write('retry: 5000\n\n');
 

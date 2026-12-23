@@ -21,6 +21,35 @@ export async function invite(req: IncomingMessage, res: ServerResponse, id: stri
   return true;
 }
 
+async function meetingProfile(id: string, chat: unknown, resolveName: () => Promise<string>) {
+  if (typeof id !== 'string') return null;
+  const capture = await getCapture(id).catch(() => null);
+  if (!capture || capture.status !== 'recording' || captureKind(capture) !== 'meeting'
+      || !capture.linked_chat || capture.linked_chat !== chat) return null;
+  const label = await resolveName().catch(() => null);
+  return label === null ? undefined : { meeting: label || 'Agent', agentLabel: label };
+}
+
+export async function admitOffer(offer: Record<string, any>, readPrefs: () => Promise<Record<string, unknown>>,
+                                  resolveName: () => Promise<string>) {
+  if (offer.mode?.toLowerCase() !== 'live') return 200;
+  if (offer.meeting != null) {
+    if (typeof offer.meeting !== 'string' || offer.liveCallSave !== 'off') return 400;
+    const profile = await meetingProfile(offer.capture_id, offer.chat_id, resolveName);
+    if (!profile) return profile === null ? 403 : 503;
+    Object.assign(offer, profile);
+    return 200;
+  }
+  let prefs: Record<string, unknown> = {};
+  try { prefs = await readPrefs(); } catch { /* No audio without explicit consent. */ }
+  // As in the settings migration, an explicit false supersedes the old toggle.
+  const off = prefs.callOffRecord ?? (prefs.liveCallSave === 'off');
+  const audio = prefs.callKeepAudio ?? (prefs.liveCallSave === 'full');
+  offer.liveCallSave = offer.liveCallSave === 'off' || off === true ? 'off'
+    : offer.liveCallSave === 'full' && off === false && audio === true ? 'full' : 'text';
+  return 200;
+}
+
 export function upgradeMeeting(req: IncomingMessage, socket: Duplex, head: Buffer, bridge: string, resolveName: () => Promise<string>) {
   const key = req.headers.cookie?.match(/(?:^|;\s*)meeting=([^;]+)/)?.[1] || '';
   const id = invitations.get(key);
@@ -56,17 +85,15 @@ export function upgradeMeeting(req: IncomingMessage, socket: Duplex, head: Buffe
       try { start = JSON.parse(data.toString()); } catch { return fail('bad_start', 1002); }
       if (binary || start?.type !== 'start' || start.mode !== 'live' || start.liveCallSave !== 'off'
           || typeof start.muted !== 'boolean' || typeof start.meeting !== 'string') return fail('bad_start', 1002);
-      const capture = await getCapture(id).catch(() => null);
-      if (id !== start.capture_id || !capture || capture.status !== 'recording' || captureKind(capture) !== 'meeting'
-          || !capture.linked_chat || capture.linked_chat !== start.chat_id) return fail('forbidden', 1008);
-      if (client.readyState !== WebSocket.OPEN) return;
-      const label = await resolveName().catch(() => null);
-      if (label === null) return fail('profile_unavailable');
+      if (id !== start.capture_id) return fail('forbidden', 1008);
+      const profile = await meetingProfile(id, start.chat_id, resolveName);
+      if (profile === null) return fail('forbidden', 1008);
+      if (!profile) return fail('profile_unavailable');
       if (client.readyState !== WebSocket.OPEN) return;
       const url = new URL('/v1/rtc/meeting', bridge);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = upstream = new WebSocket(url, { maxPayload: 65536, perMessageDeflate: false });
-      ws.on('open', () => ws.send(JSON.stringify({ ...start, meeting: label || 'Agent', agentLabel: label })));
+      ws.on('open', () => ws.send(JSON.stringify({ ...start, ...profile })));
       ws.on('error', () => fail('upstream'));
       ws.on('close', code => client.close([1000, 1002, 1008].includes(code) ? code : 1011));
       ws.on('message', (frame, binary) => {

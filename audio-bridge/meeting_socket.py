@@ -79,7 +79,9 @@ class MeetingSocket:
         self.frames.put_nowait((self.reply, item, data))
 
     def control(self, peer, msg):
-        if msg["type"] == "live-state" and msg["state"] in ("ready", "reconnecting", "failed", "ended"):
+        if msg["type"] == "live-delegation":
+            self.controls.put_nowait(msg)
+        elif msg["type"] == "live-state" and msg["state"] in ("ready", "reconnecting", "failed", "ended"):
             if msg["state"] == "reconnecting":
                 self.reply_items.clear()
             self.controls.put_nowait(msg)
@@ -98,7 +100,7 @@ class MeetingSocket:
             msg = await self.controls.get()
             async with self.writer:
                 await self.ws.send_json(msg)
-            if msg.get("state") in ("ended", "failed"):
+            if msg["type"] == "live-state" and msg.get("state") in ("ended", "failed"):
                 return
 
     async def playback(self):

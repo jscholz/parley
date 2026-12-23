@@ -324,7 +324,7 @@ test('SSE multiplexer — POST /messages dispatches via /v1/responses and fans e
     const post = await fetch(`${rig.proxyUrl}/api/parley/messages`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: 'test-chat', text: 'hi' }),
+      body: JSON.stringify({ chat_id: 'test-chat', text: 'hi', user_message_id: 'umsg_live' }),
     });
     assert.equal(post.status, 202);
     const ack = await post.json();
@@ -343,7 +343,7 @@ test('SSE multiplexer — POST /messages dispatches via /v1/responses and fans e
     const decoder = new TextDecoder();
     const deadline = Date.now() + 1500;
     let buf = '';
-    const events: { type: string; chat_id?: string; text?: string }[] = [];
+    const events: { type: string; chat_id?: string; text?: string; user_message_id?: string }[] = [];
     while (Date.now() < deadline && events.find((e) => e.type === 'reply_final') === undefined) {
       const { value, done } = await Promise.race([
         reader.read(),
@@ -368,6 +368,10 @@ test('SSE multiplexer — POST /messages dispatches via /v1/responses and fans e
     }
     ac.abort();
 
+    assert.equal(sseRes.headers.get('x-parley-reply-ids'), '1');
+    for (const kind of ['reply_delta', 'reply_final']) {
+      assert.equal(events.find(e => e.type === kind)?.user_message_id, 'umsg_live');
+    }
     const finals = events.filter((e) => e.type === 'reply_final' && e.chat_id === 'test-chat');
     assert.ok(
       finals.length >= 1,

@@ -436,11 +436,17 @@ export async function delegateActivityDelete(
 // plugin's 409-conflict body through untouched. All additive — old
 // clients that only read `value` / send no base see LWW as before.
 
-export async function meetingAgentName(seed: string): Promise<string> {
+export async function voiceSettings(): Promise<Record<string, any>> {
   const r = await forwardRaw('/v1/user-settings', 'GET', null);
   const settings = (r.body as any)?.settings;
-  if (r.status !== 200 || !settings) throw new Error('Cannot read agent profile');
-  return settings.agentName ?? seed;
+  if (r.status !== 200 || !settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    throw new Error('Cannot read voice settings');
+  }
+  return settings;
+}
+
+export async function meetingAgentName(seed: string): Promise<string> {
+  return (await voiceSettings()).agentName ?? seed;
 }
 
 export async function delegateUserSettingsList(

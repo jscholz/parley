@@ -1109,7 +1109,7 @@ POST /v1/live-rows
 ```
 
 - **Append-only, idempotent** on (`capture_id`, or the chat when absent;
-  `item_id` — the Realtime item id). A repeated row answers
+  `item_id`, the Realtime item id, and `role`). Return the role alongside the id when available. A repeated row answers
   `created: false` with the existing row's id; the first copy stands.
 - **Time-ordered**: each row is placed at `at` (epoch ms; a stamp in the
   future is pulled back to now) and served by every items read among the
@@ -1122,11 +1122,9 @@ POST /v1/live-rows
 - The proxy announces newly created rows on the stream as one
   `live_rows` envelope (`{chat_id, rows: [{parley_id, item_id, role,
   content, created_at, origin, kind, capture_id?, interrupted?}]}`).
-- **`interrupted` is informational and need not be kept.** An agent may
-  ignore it (the hermes plugin does: a chat row has no place for it), and
-  the web client does not show it on the row. Where it IS kept is the
-  call's own `transcript.md`, which marks a reply the user cut short
-  `_(cut off)_` — that file is the call's record.
+- **`interrupted` is informational.** Hermes keeps it in the live row's
+  JSON metadata and returns it on history reads. The call transcript
+  marks a reply the user cut short with `_(cut off)_`.
 
 **Sage 2.1 metadata.** A live line can include `live_ask` with
 `version: 1`, `kind: "line"`, `live_call`, `generation`, `utterance_id`,

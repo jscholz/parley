@@ -335,6 +335,13 @@ connection stays open, audio keeps flowing, the user can keep talking
 and the model can keep answering. A server must not close a session
 because a function result is outstanding.
 
+**Reply ownership.** The proxy advertises `X-Parley-Reply-Ids: 1` on
+the chat stream and carries the request's `user_message_id` on
+`reply_delta` and `reply_final`. The bridge requires a match before using
+the text. The assistant's `message_id` identifies a bubble within the
+turn. Older proxies without this header can still use the quiet fallback.
+They cannot reliably distinguish concurrent replies without identifiers.
+
 **The result.** The bridge sends the function output below. Ordinary
 Realtime servers also receive the second event to request a reply.
 Sage 2.1 consumes the output directly. A grant could authorize unrelated
@@ -502,7 +509,11 @@ Calls default to text only. Settings › Voice › Calls has an Advanced
 **Keep call audio for troubleshooting** switch. The Advanced **Off the
 record** switch in call options takes precedence and stays visible while
 on. Both preferences sync and changes apply to the next call. The offer
-still carries `liveCallSave` with `mode: "live"`.
+still carries `liveCallSave` with `mode: "live"`. At offer admission the Node
+proxy reads the synced preferences from `/v1/user-settings` and forwards the more private choice to
+the bridge. Off the record wins on either side. Audio requires both sides
+to opt in. If settings cannot be read, the proxy caps retention at text.
+Meeting voice uses its own recording capture and keeps its `off` handshake.
 
 | Choice | Offer value | What Parley keeps |
 | --- | --- | --- |
@@ -524,7 +535,10 @@ capture and card. Audio and frames below apply only to Everything.
   closes it when the call ends — hung up, failed, or the server gone for
   good after the reconnect attempts. One call is one capture across
   model-server reconnects (servers cap sessions, e.g. at 30 min); each
-  reconnect is noted in the manifest. The meeting pipeline
+  reconnect is noted in the manifest. On a browser disconnect the web
+  client waits up to ten seconds for the original peer to recover. A
+  failed peer ends the call. A new offer starts a new session.
+  The meeting pipeline
   (transcription, speaker detection, the summary turn) does not run for
   a call.
 - **Audio, both directions**, written as it happens in 30 s stereo AAC
@@ -660,9 +674,11 @@ to replay them and exercise the relay, STT and iPhone transport doubles.
 ### Meetings
 
 A web meeting sends `mode: "live"`, the configured agent label in
-`meeting`, `chat_id` and `liveCallSave: "off"` in the RTC offer. The
-bridge forces saving off and appends only the voice's final lines to
-chat. Room transcripts feed the preview, the digest and reconnect context.
+`meeting`, `capture_id`, `chat_id` and `liveCallSave: "off"` in the RTC
+offer. The proxy requires a recording meeting linked to that chat and
+replaces the label with the one from the server profile. The bridge
+disables separate call recording and sends each finalized assistant
+line to both the meeting document and chat. Room transcripts feed the preview, the digest and reconnect context.
 The meeting capture owns recording. While the camera is on, the web
 client also sends §9 frames to the invited agent's channel for model
 input and §6 hand-overs. Capture uploads and channel sends have separate

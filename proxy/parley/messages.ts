@@ -35,6 +35,7 @@
 
 import { liveAskView, LIVE_ASK_ORIGIN } from '../../src/transcript/liveCall.ts';
 import { getUpstream } from './index.ts';
+import type { LiveMeta } from './contract/envelopes.ts';
 import { pushEnvelope } from './stream.ts';
 import type { UpstreamAgent } from './upstream.ts';
 
@@ -177,7 +178,7 @@ async function dispatchTurnViaUpstream(
   voice?: boolean,
   userMessageId?: string,
   origin?: string,
-  liveAsk?: Record<string, unknown>,
+  liveAsk?: LiveMeta,
 ): Promise<void> {
   const t0 = Date.now();
   // Responses SSE reconstructs reply_final without the plugin's push flag.
@@ -202,7 +203,11 @@ async function dispatchTurnViaUpstream(
       // inflight cache — see its docstring. The cache lets a mid-turn
       // switch-away client replay on switch-back; reply_final drops
       // the cache as state.db becomes canonical.
-      if (liveAsk && (envelope.type === 'reply_final' || envelope.type === 'reply_delta')) Object.assign(envelope, { live_ask: liveAsk });
+      if (envelope.type === 'reply_final' || envelope.type === 'reply_delta') {
+        // Responses uses the assistant bubble id. Keep the request identity too.
+        if (userMessageId) envelope.user_message_id ??= userMessageId;
+        if (liveAsk) envelope.live_ask = liveAsk;
+      }
       pushEnvelope(verification && envelope.type === 'reply_final'
         ? { ...envelope, should_push: false } : envelope);
     }

@@ -107,6 +107,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from contextvars import ContextVar
 import json
 import logging
 import os
@@ -264,6 +265,9 @@ from .parley_turn_lifecycle import TurnLifecycle
 # Attribute on a hermes MessageEvent that has no message_id: the turn id
 # on_processing_start minted, read back by on_processing_complete.
 _SYNTH_TURN_ID_ATTR = "_parley_turn_id"
+# The gateway runs processing hooks and sends in the same task. Follow-ups
+# can nest, and the chat's HTTP queue may already belong to another turn.
+_REPLY_TURNS = ContextVar("parley_reply_turns", default=())
 from .parley_ids import (  # noqa: F401
     GATEWAY_DRAWER_SOURCES,
     PARLEY_SOURCE,
@@ -1112,6 +1116,7 @@ class ParleyAdapter(BasePlatformAdapter):
                 setattr(event, _SYNTH_TURN_ID_ATTR, turn_id)
         env = self._lifecycle.start(
             chat_id, turn_id, self._lifecycle.user_message_id_for(event))
+        _REPLY_TURNS.set((*_REPLY_TURNS.get(), (chat_id, turn_id, env["user_message_id"])))
         await self._publish_lifecycle(env)
 
     async def on_processing_complete(self, event, outcome) -> None:
@@ -1120,6 +1125,7 @@ class ParleyAdapter(BasePlatformAdapter):
             return
         turn_id = (str(getattr(event, "message_id", "") or "")
                    or str(getattr(event, _SYNTH_TURN_ID_ATTR, "") or ""))
+        _REPLY_TURNS.set(tuple(t for t in _REPLY_TURNS.get() if t[:2] != (chat_id, turn_id)))
         env = self._lifecycle.complete(chat_id, turn_id, outcome)
         await self._publish_lifecycle(env)
         # Release the /v1/responses handler waiting on THIS message (a
@@ -1923,6 +1929,11 @@ class ParleyAdapter(BasePlatformAdapter):
         if self._response_message_ids.get(chat_id) == message_id:
             self._response_message_ids.pop(chat_id, None)
 
+    @staticmethod
+    def _owns_reply(queue, uid):
+        owner = getattr(queue, "user_message_id", None)
+        return not owner or owner == uid or (not uid and not queue.live_ask)
+
     def _next_message_id(self, chat_id: Optional[str] = None) -> str:
         if chat_id:
             reserved = self._response_message_ids.get(chat_id)
@@ -2171,6 +2182,9 @@ class ParleyAdapter(BasePlatformAdapter):
 
         if env_type in in_turn_types and chat_id:
             queue = self._turn_queues.get(chat_id)
+            if env_type in ("reply_delta", "reply_final"):
+                if not self._owns_reply(queue, env.get("user_message_id")):
+                    queue = None  # publish separately from the other request
             if queue is not None:
                 # Tool events are observational UI state. Keep feeding the
                 # active /v1/responses queue for Responses-compatible clients,
@@ -2656,7 +2670,10 @@ class ParleyAdapter(BasePlatformAdapter):
         # 2026-09-05). Consume the reservation on first use; later sends
         # in the turn mint their own id. Interim advisories never take
         # the reservation at all — the OAI item id belongs to a reply.
-        message_id = self._next_message_id(None if interim else chat_id)
+        turns = _REPLY_TURNS.get()
+        uid = turns[-1][2] if turns and turns[-1][0] == chat_id else None
+        reserved = not interim and self._owns_reply(self._turn_queues.get(chat_id), uid)
+        message_id = self._next_message_id(chat_id if reserved else None)
         self._release_response_message_id(chat_id, message_id)
         # Surface a session_changed envelope the first time we ever see this
         # chat_id outbound. Today the gateway resolves session_id internally
@@ -2675,6 +2692,8 @@ class ParleyAdapter(BasePlatformAdapter):
         final: Dict[str, Any] = {
             "type": "reply_final", "chat_id": chat_id, "message_id": message_id,
         }
+        if uid:
+            delta["user_message_id"] = final["user_message_id"] = uid
         if interim:
             # Tells the PWA this bubble does not end the turn (keep the
             # working indicator; don't treat it as "agent moved on").
