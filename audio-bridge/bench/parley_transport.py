@@ -95,6 +95,8 @@ class MeetingTransport:
                 owner.emit(dict(event, type="submitted"))
             elif event["type"] == "assist.decision":
                 owner.observe(event)
+            elif event["type"] in ("assist.stripped", "assist.dropped"):
+                owner.trace.append(dict(event, t=round(time.monotonic()-owner.start, 4)))
             elif event["type"] == "assist.error":
                 owner.emit(dict(type="assist_error", utterance_id=event.get("utterance_id")))
             log(link, event)
