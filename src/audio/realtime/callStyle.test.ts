@@ -120,17 +120,17 @@ test('turn-based opens by the Live transcription switch; realtime is the live mo
 test('menu rows: picker only with both styles; camera with realtime; the rest Advanced and turn-based only', () => {
   const both: ['turn-based', 'realtime'] = ['turn-based', 'realtime'];
   // Advanced off.
-  assert.deepEqual(menuRows(both, 'turn-based', false, true), { picker: true, camera: false, live: false, speak: false, barge: false, menu: true });
-  assert.deepEqual(menuRows(both, 'realtime', false, true), { picker: true, camera: true, live: false, speak: false, barge: false, menu: true });
+  assert.deepEqual(menuRows(both, 'turn-based', false, true), { picker: true, camera: false, speak: false, barge: false, menu: true });
+  assert.deepEqual(menuRows(both, 'realtime', false, true), { picker: true, camera: true, speak: false, barge: false, menu: true });
   // No duplex server, Advanced off: nothing to show, no caret.
-  assert.deepEqual(menuRows(['turn-based'], 'turn-based', false, true), { picker: false, camera: false, live: false, speak: false, barge: false, menu: false });
+  assert.deepEqual(menuRows(['turn-based'], 'turn-based', false, true), { picker: false, camera: false, speak: false, barge: false, menu: false });
   // Advanced on.
-  assert.deepEqual(menuRows(['turn-based'], 'turn-based', true, true), { picker: false, camera: false, live: true, speak: true, barge: true, menu: true });
-  assert.deepEqual(menuRows(both, 'realtime', true, true), { picker: true, camera: true, live: true, speak: false, barge: false, menu: true },
+  assert.deepEqual(menuRows(['turn-based'], 'turn-based', true, true), { picker: false, camera: false, speak: true, barge: true, menu: true });
+  assert.deepEqual(menuRows(both, 'realtime', true, true), { picker: true, camera: true, speak: false, barge: false, menu: true },
     'realtime: no Speak replies or Barge (the voice model owns both)');
   assert.equal(menuRows(['turn-based'], 'turn-based', true, false).barge, false, 'barge only where it can work');
   // A duplex-only box: Realtime is the only style, the camera is the menu.
-  assert.deepEqual(menuRows(['realtime'], 'realtime', false, true), { picker: false, camera: true, live: false, speak: false, barge: false, menu: true });
+  assert.deepEqual(menuRows(['realtime'], 'realtime', false, true), { picker: false, camera: true, speak: false, barge: false, menu: true });
 });
 
 test('resolveStyle asks the server only when the speech document is unknown', async () => {
@@ -166,8 +166,15 @@ test('a live call ended by the server says why, plainly', () => {
   assert.equal(liveEndMessage('failed'), 'Agent unavailable: server not reachable');
 });
 
-test('live offer carries the save choice with the legacy full default', () => {
-  for (const liveCallSave of ['text', 'full']) assert.deepEqual(liveCallOptions(liveCallSave), { liveCallSave });
-  assert.deepEqual(liveCallOptions('off'), { liveCallSave: 'text' });
-  assert.deepEqual(liveCallOptions(undefined), { liveCallSave: 'full' });
+test('privacy uses the voice model without changing the stored style', async () => {
+  rememberStyle('turn-based');
+  const both = eff(['live', 'batch'], true);
+  assert.deepEqual(await resolveCall({ callOffRecord: true }, () => both), { style: 'realtime', mode: 'live' });
+  assert.equal(effectiveStyle(both, { callOffRecord: false }), 'turn-based');
+});
+
+test('off the record takes precedence over troubleshooting', () => {
+  assert.equal(liveCallOptions({}).liveCallSave, 'text');
+  assert.equal(liveCallOptions({ callKeepAudio: true }).liveCallSave, 'full');
+  assert.equal(liveCallOptions({ callKeepAudio: true, callOffRecord: true }).liveCallSave, 'off');
 });

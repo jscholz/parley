@@ -104,7 +104,9 @@ export const FRONTEND_SETTINGS = {
   meetingAgentSpeak:      { category: 'streaming',       default: 'addressed' },
   agentAliases:           { category: 'streaming',       default: [] },
   agentAbout:             { category: 'streaming',       default: '' },
-  liveCallSave:           { category: 'composer',        default: 'full' },
+  liveCallSave:           { category: 'composer',        default: 'text' },
+  callKeepAudio:          { category: 'composer',        default: false },
+  callOffRecord:          { category: 'composer',        default: false },
   liveVoice:              { category: 'composer',        default: false },
   // Dictation mode: true = live streaming dictation into the composer;
   // false = batch the whole utterance through /transcribe on stop and
@@ -146,6 +148,9 @@ export function readAllFrontend(cfg: any): Record<string, FrontendSettingValue> 
   for (const k of Object.keys(FRONTEND_SETTINGS) as FrontendSettingKey[]) {
     out[k] = readOne(cfg, k);
   }
+  const composer = cfg?.frontend?.composer;
+  if (composer?.liveCallSave === 'full' && composer.callKeepAudio == null) out.callKeepAudio = true;
+  if (composer?.liveCallSave === 'off' && composer.callOffRecord == null) out.callOffRecord = true;
   if (cfg?.frontend?.streaming?.agentName === undefined) {
     out.agentName = String(readEnv('PARLEY_AGENT_LABEL') || cfg?.app?.agent_label || '').trim().slice(0, 64);
   }

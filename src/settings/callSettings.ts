@@ -22,6 +22,7 @@ export function initCallSettings(): void {
   if (wired || typeof document === 'undefined') return;
   const styleSel = document.getElementById('set-call-style') as HTMLSelectElement | null;
   const styleRow = document.getElementById('row-call-style');
+  const keep = document.getElementById('set-call-keep-audio') as HTMLInputElement | null;
   const live = document.getElementById('set-live-transcription') as HTMLInputElement | null;
   const speak = document.getElementById('set-speak-replies') as HTMLInputElement | null;
   const barge = document.getElementById('set-barge-sensitivity') as HTMLInputElement | null;
@@ -39,6 +40,7 @@ export function initCallSettings(): void {
     }
     // One style (or none): nothing to choose here either.
     if (styleRow) styleRow.hidden = available.length < 2;
+    if (keep) keep.checked = s.callKeepAudio;
     if (live) live.checked = callStyle.liveTranscription(s);
     if (speak) speak.checked = !!s.tts;
     if (barge && bargeVal) {
@@ -54,6 +56,7 @@ export function initCallSettings(): void {
     window.dispatchEvent(new CustomEvent('parley:call-style-changed'));
     changed();
   });
+  keep?.addEventListener('change', () => { settings.set('callKeepAudio', keep.checked); changed(); });
   live?.addEventListener('change', () => { settings.set('dictateRealtime', live.checked); changed(); });
   speak?.addEventListener('change', () => { settings.set('tts', speak.checked); changed(); });
   barge?.addEventListener('input', () => {

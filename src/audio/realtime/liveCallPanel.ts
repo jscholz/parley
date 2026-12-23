@@ -5,8 +5,6 @@ import { toast } from '../../toast.ts';
 import * as conn from './realtime.ts';
 import { log } from '../../util/log.ts';
 
-export const RECORDING_NOTICE = 'Live calls are recorded with both voices and camera snapshots when enabled. The transcript is always kept.';
-
 export type RecordingState = 'pending' | 'on' | 'off';
 
 /** What the "Keep going" button sends: the bridge turns it into the
@@ -37,7 +35,8 @@ export function recordingLabel(state: RecordingState, detail = ''): string {
 function paint(): void {
   if (!shown) return;
   const text = conn.activeCallSave() !== 'full';
-  presence.recording(text ? 'text' : recording, text ? 'Text only' : recordingLabel(recording, recordingDetail));
+  if (conn.activeCallSave() === 'off') presence.recording('private', 'Off the record');
+  else presence.recording(text ? 'text' : recording, text ? 'Text only' : recordingLabel(recording, recordingDetail));
   presence.idleWarning(idleEndsAt ? idleWarningLabel((idleEndsAt - Date.now()) / 1000) : '', keepGoing);
 }
 

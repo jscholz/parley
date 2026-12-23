@@ -92,7 +92,7 @@ class BridgeLink:
         self.stt = Transcriber(self, session.stt_spec, list(p.names if p else ()))
         self.assist = Assist(
             self, self.source, self if url and token else None, profile=p, names=names,
-            check_options={"parley_check": True}, agent=self.ask, result_filter=public_result,
+            check_options={"parley_check": True}, agent=None if session.config.off_record else self.ask, result_filter=public_result,
             request_wrapper=self.wrap, on_decision=self.decision, log=self.log,
             on_utterance=self.stt.event, on_event=self.sync_names,
             # In a meeting the supervisor judges whether a turn is meant for the agent; the wake name

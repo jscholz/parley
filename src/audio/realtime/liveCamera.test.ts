@@ -7,7 +7,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { frameSize, framePieces, cameraErrorMessage, MAX_LONG_SIDE, MIN_SHORT_SIDE, wantsCamera, rememberCamera } from './liveCamera.ts';
-import { recordingLabel, RECORDING_NOTICE } from './liveCallPanel.ts';
+import { recordingLabel } from './liveCallPanel.ts';
 import { frameIndexAt } from '../../rightDrawer/captureFrames.ts';
 
 describe('frameSize', () => {
@@ -62,7 +62,6 @@ describe('camera choice + words', () => {
     assert.equal(recordingLabel('on'), 'Recording');
     assert.equal(recordingLabel('off', 'the recording could not be started'), 'Not recording: the recording could not be started');
     assert.equal(recordingLabel('pending'), 'Starting recording…');
-    assert.match(RECORDING_NOTICE, /^Live calls are recorded/);
   });
 });
 

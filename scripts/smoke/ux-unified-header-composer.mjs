@@ -11,7 +11,7 @@
 //      shortcuts hint; the primary slot is the live-call button until
 //      there is text, then Send; ONE options menu, its caret right of the
 //      call button: the call style (Turn-based / Realtime when the box can
-//      do both) and, in Advanced mode, Live transcription / Speak replies.
+//      do both) and, in Advanced mode, Speak replies.
 //   E  A new chat shows the empty screen (prompt + Record a meeting); a
 //      message hides it.
 //   K  Hotkey notation is the platform's (Ctrl off Apple, never "Win").
@@ -175,10 +175,8 @@ export default async function run({ page, log, mock }) {
   await page.click('#btn-call-mode');
   await pollUntil(page, () => !document.getElementById('call-mode-menu')?.hidden, undefined, { timeout: 3_000, label: 'C: the chevron should open the options menu' });
   const labels = await page.evaluate(() => Array.from(document.querySelectorAll('#call-mode-menu .mic-toggle-label')).filter((e) => !e.closest('[hidden]')).map((e) => e.textContent.trim()));
-  // Box round 1: Turn-based / Realtime (callStyle.ts); Live transcription
-  // and Speak replies are Advanced. No Streaming / Duplex / Live dictation.
-  assert(labels.includes('Live transcription') && labels.includes('Speak replies'),
-    `C: one options menu with Live transcription / Speak replies (got ${JSON.stringify(labels)})`);
+  assert(!labels.includes('Live transcription') && labels.includes('Speak replies'),
+    `C: Speak replies in menu, Live transcription in Settings (got ${JSON.stringify(labels)})`);
   assert(!labels.includes('Streaming') && !labels.includes('Duplex') && !labels.includes('Live dictation'), `C: the old names are gone (got ${JSON.stringify(labels)})`);
   await page.keyboard.press('Escape');
   await pollUntil(page, () => document.getElementById('call-mode-menu')?.hidden, undefined, { timeout: 3_000, label: 'C: Esc should close the options menu' });

@@ -4620,7 +4620,7 @@
   .composer #btn-call.hang-up svg[data-icon="hang-up"] { display: block; color: var(--on-danger); }
   .composer #btn-call.active.hang-up::before { background: var(--danger); box-shadow: none; }
   #live-call-status {
-    max-width: min(140px, 22vw); overflow: hidden; text-overflow: ellipsis;
+    max-width: min(140px, 28vw); overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; font-size: 12px; margin-right: 6px; color: var(--fg);
   }
   .composer #btn-mic[aria-pressed="true"]::after {
@@ -4880,24 +4880,13 @@
     flex: 0 0 auto;
   }
   .mic-mode-menu .mic-vad-options {
-    display: flex; gap: 2px;
-    flex: 1 1 auto;
-    justify-content: flex-end;
+    display: flex; gap: 3px; flex: 1; padding: 3px;
+    background: var(--surface-subtle-2); border-radius: 10px;
   }
   .mic-mode-menu .mic-vad-option {
-    font-size: 11px;
-    padding: 4px 8px;
-    border-radius: 4px;
-    border: 1px solid var(--border);
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    font-family: inherit;
-  }
-  .mic-mode-menu .mic-vad-option[aria-checked="true"] {
-    background: var(--primary);
-    color: var(--bg);
-    border-color: var(--primary);
+    flex: 1; font: inherit; font-size: 12px; padding: 0 4px;
+    min-height: 36px; border-radius: 8px; border: none;
+    background: transparent; color: var(--fg); cursor: pointer;
   }
   .mic-mode-menu .mic-vad-option:focus-visible {
     outline: 2px solid var(--primary);
@@ -4910,30 +4899,35 @@
     outline: 2px solid var(--primary);
     outline-offset: 1px;
   }
-  /* Call style (callStyle.ts): a small heading and a radio group, the
-     chosen row ticked in the accent; then the Camera switch (Realtime
-     only) and, in Advanced mode, a separator before Live transcription /
-     Speak replies / Barge. Same row chrome as the switches. */
-  .call-mode-menu .call-menu-heading {
-    font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
-    color: var(--muted); padding: 6px 10px 2px;
+  /* Shared call and meeting popovers. */
+  .mic-mode-menu.call-mode-menu {
+    width: min(316px, 85vw); min-width: 0; padding: 10px; gap: 6px;
+    border-radius: 14px; font-size: 14px; box-sizing: border-box;
   }
-  .call-mode-menu .call-style-group { display: flex; flex-direction: column; gap: 2px; }
-  .call-mode-menu .call-style-row[hidden], .call-mode-menu .call-camera-row[hidden] { display: none; }
-  .call-mode-menu .call-style-row { width: 100%; min-height: 44px; }
-  .call-mode-menu .call-style-row[aria-checked="true"] { background: var(--primary-soft); }
-  .call-mode-menu .call-style-row[aria-checked="true"] .mic-toggle-label { font-weight: 600; }
-  .call-mode-menu .call-style-check { width: 22px; height: 22px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--primary); visibility: hidden; }
-  .call-mode-menu .call-style-row[aria-checked="true"] .call-style-check { visibility: visible; }
-  .call-mode-menu .call-style-check svg { width: 18px; height: 18px; }
-  .call-mode-menu .call-camera-row { min-height: 44px; }
-  .call-mode-menu .call-camera-row .mic-menu-icon svg { width: 18px; height: 18px; }
+  .call-mode-menu .mic-toggle-row { min-height: 44px; }
+  .call-mode-menu .mic-toggle-label { font-size: 14px; }
+  .call-mode-menu .mic-toggle-row[aria-checked="false"] .mic-toggle-switch {
+    background: color-mix(in srgb, var(--fg) 20%, var(--surface));
+  }
+  .call-mode-menu .mic-menu-icon { color: var(--muted); }
+  .call-mode-menu .mic-barge-row { min-height: 44px; }
+  .call-mode-menu .call-description { text-align: center; line-height: 1.4; }
+  .call-mode-menu .call-style-group {
+    display: flex; gap: 3px; background: var(--surface-subtle-2);
+    padding: 3px; border-radius: 10px; border: 0; margin: 0;
+  }
+  .mic-mode-menu.call-mode-menu .call-style-row, #meeting-speak-options label {
+    display: flex; align-items: center; justify-content: center; flex: 1;
+    padding: 0; min-height: 36px; border-radius: 8px; font-size: 13px;
+    position: relative; cursor: pointer; color: var(--fg);
+  }
+  .call-mode-menu .call-style-row:disabled { opacity: .5; }
+  .mic-mode-menu .mic-vad-option[aria-checked="true"],
+  .call-mode-menu .call-style-row[aria-checked="true"], #meeting-speak-options label:has(:checked) {
+    background: var(--surface); box-shadow: 0 1px 4px #0002; font-weight: 600;
+  }
+  .call-mode-menu .mic-menu-icon svg { width: 18px; height: 18px; }
   .call-mode-menu .call-menu-sep { height: 1px; margin: 4px 8px; background: var(--border); }
-  /* The style/settings line exists only when both the picker and the Camera row show (Realtime). */
-  .call-mode-menu .call-style-sep { display: none; }
-  .call-mode-menu .call-style-group:not([hidden]) + .call-style-sep:has(+ .call-camera-row:not([hidden])) { display: block; }
-  /* Rows that do not apply (callStyle.ts menuRows) are absent, whatever
-     their own display rule says. */
   .call-mode-menu [hidden] { display: none !important; }
   /* The caret sits right of the call button (box round 1): it goes with
      it while the primary slot is Send, and when the menu has nothing to
@@ -6518,22 +6512,18 @@ body.doc-fullscreen-open { overflow: hidden; }
   border: 1.5px solid currentColor; border-left: none; border-radius: 0 999px 999px 0;
 }
 #meeting-options:hover, #meeting-options[aria-expanded="true"] { background: var(--primary-soft); }
-#meeting-menu { min-width: 100%; width: max-content; max-width: 85vw; font-size: 14px; max-height: 40dvh; }
-.plus-wrap #meeting-menu { bottom: calc(100% + 14px); left: 0; right: auto; width: 272px; max-height: 65dvh; }
-#meeting-menu [hidden] { display: none; }
-#meeting-speak-options {
-  margin: 4px 0; padding: 0 10px; border: 0; color: var(--fg); font-size: 13px;
-  display: flex; justify-content: space-between; gap: 6px;
-}
-#meeting-speak-options legend { padding: 0; font-weight: 600; }
-#meeting-speak-options label { display: flex; align-items: center; gap: 5px; min-height: 36px; cursor: pointer; }
-#meeting-speak-options input { margin: 0; accent-color: var(--primary); }
+.meeting-start #meeting-menu { max-height: 40dvh; left: 50%; right: auto; transform: translateX(-50%); }
+#meeting-speak-options { padding: 0; margin: 0; border: 0; min-width: 0; text-align: left; }
+.plus-wrap #meeting-menu { bottom: calc(100% + 14px); left: 0; right: auto; max-height: 65dvh; }
+#meeting-speak-options legend { padding: 0 0 6px; font-size: 13px; color: var(--fg); }
+#meeting-speak-options input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+#meeting-speak-options label:has(:focus-visible) { outline: 2px solid var(--primary); }
 #meeting-confirm {
   background: var(--primary); color: var(--bg); border: none; border-radius: 8px;
   font: inherit; font-weight: 600; min-height: 40px; margin-top: 4px; cursor: pointer;
 }
 #meeting-menu .mic-menu-icon svg { width: 18px; height: 18px; color: inherit; }
-#meeting-join { width: 100%; border-top: 1px solid var(--border); min-height: 44px; }
+
 
 .empty-chat-record {
   pointer-events: auto;
@@ -8237,6 +8227,16 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   position: absolute; top: 8px; right: 8px; width: 9px; height: 9px;
   border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 2px var(--surface-2);
 }
+.self-view[data-recording="private"] .live-rec-dot {
+  width: auto; height: auto; border-radius: 8px; background: var(--surface); color: var(--fg);
+  padding: 3px 6px; font-size: 11px; font-weight: 600;
+}
+.self-view[data-recording="private"] .live-rec-dot::after { content: attr(aria-label); }
+.self-view.minimized[data-recording="private"] .live-rec-dot {
+  top: 4px; right: 4px; width: 18px; height: 18px; padding: 0;
+  display: grid; place-items: center; border-radius: 50%;
+}
+.self-view.minimized[data-recording="private"] .live-rec-dot::after { content: "🔒"; }
 .self-view[data-recording="on"] .live-rec-dot { background: var(--danger); }
 .self-view .live-idle { position: absolute; inset: 0 0 auto; font-size: 12px; }
 .self-view .self-view-btn { flex-shrink: 1; min-width: 0; background: #12171dc9; }

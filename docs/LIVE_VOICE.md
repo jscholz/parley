@@ -52,10 +52,10 @@ Realtime alone (and can call with it). With Realtime picked, a *Camera*
 switch makes it a video call (the call button shows a camera). How a
 turn-based call is transcribed — while you speak (WebRTC, two-pass) or
 when you stop (Listen) — is the one *Live transcription* switch it shares
-with the mic button (the synced `dictateRealtime`, default on); it,
-*Speak replies* and *Barge sensitivity* are Advanced (Settings' Advanced
-mode; the last two for turn-based calls only). Settings › Voice › Calls
-holds the same. A device that picked under the old three-style picker
+with the mic button in Advanced Settings › Voice › Calls
+(`dictateRealtime`, default on). Advanced call options also include
+*Speak replies* and *Barge sensitivity* for turn-based calls.
+A device that picked under the old three-style picker
 is migrated once (streaming → Turn-based + live on, turn-based →
 Turn-based + live off, duplex → Realtime); one that never picked follows
 `liveVoice` (on → Realtime). One way ends a call: the call bar's *End*.
@@ -324,7 +324,7 @@ the agent receives:
   `[voice]` tag. The agent gets the whole text. Clients use the origin
   to render the hand-over (§7). Without it, the request appears as an
   ordinary user turn.
-- **up to 3 camera frames**, when the camera is on: the newest frame and
+- **up to 3 camera frames**, when troubleshooting audio is enabled and the camera is on: the newest frame and
   the most recent earlier ones taken within the 10 s before the request
   (`live_frames.select_request_frames`, the one place the rule lives).
   They are **ordinary image attachments** on the same
@@ -498,21 +498,22 @@ second, not video.
 
 ## 10. Recording
 
-The **Save** choice in the Realtime call menu syncs across devices as
-`liveCallSave`. The client sends that field in the WebRTC signaling offer
-with `mode: "live"`. Changing it during a call affects the next call only.
+Calls default to text only. Settings › Voice › Calls has an Advanced
+**Keep call audio for troubleshooting** switch. The Advanced **Off the
+record** switch in call options takes precedence and stays visible while
+on. Both preferences sync and changes apply to the next call. The offer
+still carries `liveCallSave` with `mode: "live"`.
 
-| Save | Offer value | What Parley keeps |
+| Choice | Offer value | What Parley keeps |
 | --- | --- | --- |
-| Everything | `full` (default, including older clients that omit the field) | A call card, final lines, stereo audio and camera snapshots |
-| Text only | `text` | A call card and final lines. The player shows the lines without media controls |
-| Nothing | `off` | No recorder, capture, capture lines or call card |
+| Text only (default) | `text` | A call card, spoken lines and hand-overs |
+| Everything (troubleshooting) | `full` | The same log plus stereo audio and camera snapshots |
+| Off the record | `off` | No capture, call card, spoken lines or agent turns |
 
-**Spoken chat rows remain in the chat at all three levels** when the
-backend supports live rows. With Nothing, the bridge posts final lines
-directly to the chat's live-rows route. Save controls capture storage.
-It does not disable the microphone, camera input to the model, or
-the context sent with an explicit agent request (§6).
+Off the record requires Realtime. The voice model still receives the
+microphone and any enabled camera input. The bridge handles lookup
+requests locally with a brief decline and never delegates to the agent.
+Meetings own their recording and use a separate voice session.
 
 For Everything and Text only, the bridge opens one capture. Text only
 sets `text_only: true` on creation and the proxy includes this flag on the
@@ -563,7 +564,7 @@ capture and card. Audio and frames below apply only to Everything.
   labelled as calls from the capture when the agent's store lacks the
   facts. The card in the chat is the way to replay a call.
 
-The call bar shows **● Recording**, **Text only**, or **Not saved**.
+The presence badge and composer identify **Off the record** calls.
 The one-time audio and camera recording notice appears only for Everything.
 
 Bridge side: `audio-bridge/live_recording.py` (the capture client — the

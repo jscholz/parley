@@ -220,7 +220,7 @@ async def recorded_call(server, *, proxy=None, segment_s=60.0):
         track = PCMTrack(sample_rate=RATE, max_frames=live_voice.MAX_PLAYBACK_FRAMES)
         rec = LiveRecorder(cap_base, "chat-1", encode=wav_encode)
         track.on_frame = rec.feed_model
-        session = LiveSession(peer, LiveConfig(url=base + "/v1/realtime"), track, agent,
+        session = LiveSession(peer, LiveConfig(url=base + "/v1/realtime", save="full"), track, agent,
                               lambda _p, payload: (sent.append(payload), True)[1], recorder=rec)
         rec.on_open = lambda _cid: session.announce_recording()
         rec.start()
@@ -318,7 +318,7 @@ async def test_server_gone_for_good_closes_the_capture(monkeypatch):
             track = PCMTrack(sample_rate=RATE, max_frames=100)
             rec = LiveRecorder(cap_base, "chat-1", encode=wav_encode)
             rec.start()
-            session = LiveSession(peer, LiveConfig(url=base + "/v1/realtime"), track, None,
+            session = LiveSession(peer, LiveConfig(url=base + "/v1/realtime", save="full"), track, None,
                                   lambda *_: True, recorder=rec)
             task = asyncio.create_task(session.run())
             await until(lambda: session._ready)  # noqa: SLF001
@@ -440,6 +440,14 @@ async def test_frames_while_disconnected_are_dropped_for_the_model():
     for m in live_frames.split_frame(0, JPEG):
         session.on_frame_message(m)
     assert session.frames_dropped == 1 and session.frames_forwarded == 0
+
+
+@pytest.mark.parametrize("save", ["off", "text"])
+def test_ephemeral_camera_frames_never_become_agent_attachments(save):
+    session = LiveSession(_Peer(), LiveConfig(save=save), None, None, lambda *_: True)
+    for piece in live_frames.split_frame(1, JPEG):
+        session.on_frame_message(piece)
+    assert session.request_attachments() == []
 
 
 def test_frame_item_shape_lives_in_the_protocol_module():
@@ -612,8 +620,9 @@ async def test_live_save_modes(monkeypatch):
     async with serve(caps.routes) as base:
         assert live_voice.make_recorder(LiveConfig.from_env({}, save="off"), base, "chat") is None
         assert not caps.created
-        default = live_voice.make_recorder(LiveConfig.from_env({}), base, "chat")
-        assert default is not None and not default.text_only
+        assert LiveConfig.from_env({}).save == "text"
+        full = live_voice.make_recorder(LiveConfig.from_env({}, save="full"), base, "chat")
+        assert full is not None and not full.text_only
         rec = live_voice.make_recorder(LiveConfig.from_env({}, save="text"), base, "chat")
         rec.start()
         rec.feed_user(tone(RATE, 0.1, 300))
@@ -626,29 +635,6 @@ async def test_live_save_modes(monkeypatch):
     assert caps.created[0]["text_only"]
     assert [line["text"] for line in caps.lines] == ["Hello"]
     assert not caps.segments and not caps.frames
-
-
-@pytest.mark.asyncio
-async def test_off_posts_only_final_chat_rows_without_capture(caplog):
-    caplog.set_level("INFO")
-    from aiohttp import web
-
-    rows = []
-
-    async def append(request):
-        rows.extend((await request.json())["rows"])
-        return web.json_response({})
-
-    async with serve(lambda app: app.router.add_post("/api/parley/sessions/chat/live-rows", append)) as base:
-        config = LiveConfig.from_env({}, save="off")
-        recorder = live_voice.make_recorder(config, base, "chat")
-        assert recorder is None
-        session = LiveSession(_Peer(), config, None, AgentTurns(base, "chat"), lambda *_: True, recorder)
-        session._on_transcript("user", {"item_id": "u", "delta": "Half"}, final=False)
-        session._on_transcript("user", {"item_id": "u", "transcript": "Final words"}, final=True)
-        await until(lambda: len(rows) == 1)
-        assert rows[0]["text"] == "Final words" and "capture_id" not in rows[0]
-        assert "Final words" not in caplog.text
 
 
 @pytest.mark.asyncio

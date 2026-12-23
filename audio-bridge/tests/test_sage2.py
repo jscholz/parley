@@ -827,3 +827,26 @@ async def test_cleaned_audio_is_opt_in(monkeypatch):
     async with live_call(server, meeting="redacted") as call:
         assert "cleaned_audio" not in server.sent("session.update")[0]["session"]["sage"]["input"]
         assert call.session.link.stt.source == "raw"
+
+
+@pytest.mark.asyncio
+async def test_off_record_disconnects_the_assist_agent(monkeypatch):
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
+    server = server_for(ROOT / "traces/later_reply.realtime.jsonl")
+    proxy = FakeProxy()
+    agents = []
+    assist = live_assist.Assist
+
+    def observe(*args, **kwargs):
+        agents.append(kwargs["agent"])
+        return assist(*args, **kwargs)
+
+    monkeypatch.setattr(live_assist, "Assist", observe)
+    async with live_call(server, proxy, save="off") as call:
+        assert call.session.link and agents == [None]
+        await call.session._on_event(dict(type="response.function_call_arguments.done",
+                                          name="ask_agent", call_id="private", arguments="{}"))
+        await until(lambda: server.sent("conversation.item.create"))
+        item = server.sent("conversation.item.create")[-1]["item"]
+        assert item["call_id"] == "private" and "off the record" in item["output"]
+    assert not proxy.posts and not proxy.live_rows

@@ -301,7 +301,7 @@ let RECONNECT_MAX_ATTEMPTS = 8;       // bound retries within the window
 let reconnecting = false;
 let reconnectAttempts = 0;
 let reconnectStartedAt = 0;
-let callSave: LiveCallSave = 'full';
+let callSave: LiveCallSave = 'text';
 export function activeCallSave(): LiveCallSave { return callSave; }
 
 let lastOpenArgs: { mode: CallMode; opts: { sessionId?: string | null; chatId?: string | null; liveCallSave?: LiveCallSave } } | null = null;
@@ -887,7 +887,7 @@ export async function open(
   // Remember the call args so a reconnect can re-open the same chat with
   // the same mode (reused by attemptReopen).
   if (!reconnecting) liveMuted = false;
-  if (mode === 'live') callSave = liveCallOptions(opts?.liveCallSave ?? settings.get().liveCallSave).liveCallSave;
+  if (mode === 'live') callSave = opts?.liveCallSave ?? liveCallOptions(settings.get()).liveCallSave;
   lastOpenArgs = { mode, opts: { liveCallSave: callSave, sessionId: opts?.sessionId ?? null, chatId: opts?.chatId ?? null } };
 
   // Phase timing — emitted on every state transition so a "5s+ to
@@ -1367,7 +1367,7 @@ export async function open(
     sdp: pc.localDescription?.sdp ?? '',
     type: pc.localDescription?.type ?? 'offer',
     mode,
-    ...(mode === 'live' ? { ...liveCallOptions(callSave), ...liveProfile() } : {}),
+    ...(mode === 'live' ? { liveCallSave: callSave, ...liveProfile() } : {}),
     conv_name: opts?.sessionId || null,
     keyterms,
   };

@@ -285,7 +285,7 @@
       </li>
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11v-1a8 8 0 0 1 16 0v1"/><rect x="2" y="11" width="5" height="8" rx="1.5"/><rect x="17" y="11" width="5" height="8" rx="1.5"/></svg>
-        <span><strong>Live call</strong> — tap the green waveform button (right of the composer) to start a hands-free call with the agent; <em>End</em> in the call bar ends it. The caret to its right (or a long press on it) picks the call style — <em>Turn-based</em> or, with a duplex voice server, <em>Realtime</em> (with an optional <em>Camera</em> for a video call). In Advanced mode it also holds <em>Live transcription</em>, <em>Speak replies</em> and <em>Barge sensitivity</em>.</span>
+        <span><strong>Live call</strong> — tap the green waveform button (right of the composer) to start a hands-free call with the agent; <em>End</em> in the call bar ends it. The caret to its right (or a long press on it) picks the call style — <em>Turn-based</em> or, with a duplex voice server, <em>Realtime</em> (with an optional <em>Camera</em> for a video call). In Advanced mode it also holds <em>Off the record</em>, <em>Speak replies</em> and <em>Barge sensitivity</em>.</span>
       </li>
       <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
@@ -737,6 +737,13 @@
     </div>
     <div class="row" data-advanced>
       <div class="row-text">
+        <label for="set-call-keep-audio">Keep call audio for troubleshooting</label>
+        <span class="hint">Records call audio and camera frames so a problem can be investigated. Off: calls keep text only.</span>
+      </div>
+      <div class="row-control"><input type="checkbox" id="set-call-keep-audio"></div>
+    </div>
+    <div class="row" data-advanced>
+      <div class="row-text">
         <label for="set-live-transcription">Live transcription</label>
         <span class="hint">for the mic and turn-based calls: words appear as you speak, then a second pass tidies them. Off: the whole utterance is transcribed when you stop</span>
       </div>
@@ -1025,13 +1032,9 @@
         <div id="meeting-menu" role="group" aria-label="Meeting options" class="mic-mode-menu call-mode-menu" hidden>
           <div class="call-style-group" role="radiogroup" aria-label="Meeting type">
             <button type="button" class="mic-toggle-row call-style-row" role="radio" aria-checked="true" data-meeting-mode="audio">
-              <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="dictate" data-glyph-size="18"></span></span>
-              <span class="mic-toggle-label">Audio</span><span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
+              Audio
             </button>
-            <button type="button" class="mic-toggle-row call-style-row" role="radio" aria-checked="false" data-meeting-mode="video">
-              <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="videoCall" data-glyph-size="18"></span></span>
-              <span class="mic-toggle-label">Video</span><span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
-            </button>
+            <button type="button" class="mic-toggle-row call-style-row" role="radio" aria-checked="false" data-meeting-mode="video">Video</button>
           </div>
           <button type="button" id="meeting-join" class="mic-toggle-row" role="switch" aria-checked="false" hidden>
             <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="inviteAgent" data-glyph-size="18"></span></span>
@@ -1040,8 +1043,10 @@
           </button>
           <fieldset id="meeting-speak-options" hidden>
             <legend>Agent speaks</legend>
-            <label><input type="radio" name="meeting-speak-mode" value="addressed"> When addressed</label>
-            <label><input type="radio" name="meeting-speak-mode" value="free"> Freely</label>
+            <div class="call-style-group">
+              <label><input type="radio" name="meeting-speak-mode" value="addressed"> When addressed</label>
+              <label><input type="radio" name="meeting-speak-mode" value="free"> Freely</label>
+            </div>
           </fieldset>
           <button id="meeting-confirm" type="button" hidden>Start</button>
         </div>
@@ -1192,7 +1197,7 @@
           <!-- Mic button: tap = live dictation to composer cursor;
                press-and-hold = PTT memo (drag-right to send, drag-left
                to discard). Gesture IS the affordance. Its one preference
-               (Live transcription, Advanced) is in the call options menu —
+               (Live transcription, Advanced) is in Settings › Voice —
                one switch for the mic and turn-based calls. -->
           <div class="mic-mode-wrap">
             <button id="btn-mic" class="icon-btn-plain" aria-label="Tap to dictate, hold to record" title="Tap = dictate, hold = memo">
@@ -1227,8 +1232,7 @@
                a long press on it (touch) or a tap on it during a call.
                Top: the call STYLE, per device (src/audio/realtime/callStyle.ts),
                shown only when the box can do both; the Camera switch for a
-               Realtime call. Advanced mode adds Live transcription (one switch
-               for the mic and turn-based calls), and for turn-based calls
+               Realtime call. Advanced mode adds Off the record, and for turn-based calls
                Speak replies, barge sensitivity and VAD source. With nothing to
                show, the caret is hidden. -->
           <div class="call-mode-wrap">
@@ -1236,36 +1240,24 @@
               <span data-glyph="chevronDown" data-glyph-size="16"></span>
             </button>
             <div id="call-mode-menu" class="mic-mode-menu call-mode-menu" role="menu" aria-label="Call options" aria-hidden="true" hidden>
-              <div class="call-menu-heading" id="call-style-heading" data-call-picker>Call style</div>
-              <div class="call-style-group" role="group" aria-labelledby="call-style-heading" data-call-picker>
-                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="turn-based" aria-checked="false">
-                  <span class="mic-toggle-text"><span class="mic-toggle-label">Turn-based</span><span class="mic-toggle-sub">The agent answers after you finish speaking, read aloud</span></span>
-                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
-                </button>
-                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="realtime" aria-checked="false">
-                  <span class="mic-toggle-text"><span class="mic-toggle-label">Realtime</span><span class="mic-toggle-sub">A voice model talks with you and asks the agent</span></span>
-                  <span class="call-style-check" aria-hidden="true"><span data-glyph="accept" data-glyph-size="18"></span></span>
-                </button>
+              <div class="call-style-group" role="group" aria-label="Call style" data-call-picker>
+                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="turn-based" aria-checked="false">Turn-based</button>
+                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="realtime" aria-checked="false">Realtime</button>
               </div>
-              <!-- Realtime only: separates the call style from that style's own settings, as the line above
-                   Live transcription does for Turn-based (shown with the Camera row, CSS below). -->
-              <div class="call-menu-sep call-style-sep" role="separator"></div>
-              <button type="button" class="mic-toggle-row call-camera-row" role="menuitemcheckbox" data-call-camera aria-checked="false" hidden>
+              <div class="mic-toggle-sub call-description" data-call-picker></div>
+              <button type="button" class="mic-toggle-row call-camera-row" role="switch" data-call-camera aria-checked="false" hidden>
                 <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="videoCall" data-glyph-size="18"></span></span>
                 <span class="mic-toggle-text"><span class="mic-toggle-label">Camera</span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
               </button>
-              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-call-save aria-checked="false" hidden>
-                <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="recordMeeting" data-glyph-size="18"></span></span>
-                <span class="mic-toggle-text"><span class="mic-toggle-label">Record audio</span></span>
+              <button type="button" class="mic-toggle-row" role="switch" data-call-private aria-checked="false" hidden>
+                <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="pocketLock" data-glyph-size="18"></span></span>
+                <span class="mic-toggle-text"><span class="mic-toggle-label">Off the record</span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
               </button>
               <div class="call-menu-sep" role="separator" data-call-adv-sep hidden></div>
-              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="dictateRealtime" data-call-adv="live" aria-checked="false" hidden>
-                <span class="mic-toggle-text"><span class="mic-toggle-label">Live transcription</span><span class="mic-toggle-sub" data-sub-for="dictateRealtime"></span></span>
-                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
-              </button>
-              <button type="button" class="mic-toggle-row" role="menuitemcheckbox" data-toggle="tts" data-call-adv="speak" aria-checked="false" hidden>
+              <button type="button" class="mic-toggle-row" role="switch" data-toggle="tts" data-call-adv="speak" aria-checked="false" hidden>
+                <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="speak" data-glyph-size="18"></span></span>
                 <span class="mic-toggle-text"><span class="mic-toggle-label">Speak replies</span></span>
                 <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
               </button>

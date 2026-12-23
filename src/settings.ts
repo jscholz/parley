@@ -354,7 +354,9 @@ const DEFAULTS = {
   meetingAgentSpeak: 'addressed',
   agentAliases: [],
   agentAbout: '',
-  liveCallSave: 'full',
+  liveCallSave: 'text',
+  callKeepAudio: false,
+  callOffRecord: false,
   // Sendword detector toggle for Listen mode. With design A
   // (`streamingEngine` is the canonical body-STT switch as of v0.403),
   // this setting now controls ONLY the sendword detector — body
@@ -548,12 +550,14 @@ function applyPerDevice(): void {
   }
 }
 
-// Older clients still write 'off'. Web calls always keep their transcript.
-function readSetting(key: string, value: any): any {
-  return key === 'liveCallSave' && value === 'off' ? 'text' : value;
+// Presence of each new key is its migration marker. An explicit false wins.
+export function migrateCallPrefs(prefs: Record<string, any>): Record<string, boolean> {
+  if (!['off', 'full', 'text'].includes(prefs.liveCallSave)) return {};
+  const missing: Record<string, boolean> = {};
+  if (prefs.callOffRecord == null) missing.callOffRecord = prefs.liveCallSave === 'off';
+  if (prefs.callKeepAudio == null) missing.callKeepAudio = prefs.liveCallSave === 'full';
+  return missing;
 }
-
-let migrateCallSave = false;
 
 /** Apply the last-good synced snapshot (written by revalidate() after each
  *  successful /prefs read) so boot hydrates synced values synchronously
@@ -563,9 +567,10 @@ function applyCachedSynced(): void {
     const raw = localStorage.getItem(SYNCED_CACHE_KEY);
     if (!raw) return;
     const cached = JSON.parse(raw) as Record<string, any>;
+    Object.assign(cached, migrateCallPrefs(cached));
     for (const k of syncedKeys()) {
       if (Object.prototype.hasOwnProperty.call(cached, k)) {
-        (current as any)[k] = readSetting(k, cached[k]);
+        (current as any)[k] = cached[k];
       }
     }
   } catch {}
@@ -628,11 +633,14 @@ async function revalidate(): Promise<void> {
         dbOk = true;
         const j = await r.json() as { settings?: Record<string, any> };
         const s = j?.settings || {};
-        migrateCallSave = s.liveCallSave === 'off';
+        for (const [key, value] of Object.entries(migrateCallPrefs(s))) {
+          s[key] = value;
+          putServerSetting(key, value);
+        }
         for (const k of syncedKeys()) {
           if (Object.prototype.hasOwnProperty.call(s, k)) {
             dbSettings[k] = s[k];
-            (current as any)[k] = readSetting(k, s[k]);
+            (current as any)[k] = s[k];
           }
         }
       }
@@ -647,7 +655,7 @@ async function revalidate(): Promise<void> {
     // backfilled from the YAML value, then the DB wins forever after. Once
     // every synced key has a DB row, YAML is never read again.
     const missing = syncedKeys().filter(
-      k => !Object.prototype.hasOwnProperty.call(dbSettings, k),
+      k => k !== 'liveCallSave' && !Object.prototype.hasOwnProperty.call(dbSettings, k),
     );
     if (missing.length) {
       try {
@@ -657,13 +665,14 @@ async function revalidate(): Promise<void> {
           const cfg = j?.settings || {};
           for (const k of missing) {
             if (!Object.prototype.hasOwnProperty.call(cfg, k)) continue;
+            if (!dbOk && (k === 'callOffRecord' || k === 'callKeepAudio')) continue;
             // A failed prefs read cannot authorize replacing a cached name (even an empty one).
             if (!dbOk && (k === 'agentName' || k === 'meetingAgentSpeak') && supports('user-settings') !== false) continue;
-            (current as any)[k] = readSetting(k, cfg[k]);
+            (current as any)[k] = cfg[k];
             // Backfill the DB once — but only when we KNOW the DB genuinely
             // lacked the key (successful /prefs read). On a failed DB read
             // we apply the YAML value to the UI but leave the DB untouched.
-            if (dbOk) putServerSetting(k, readSetting(k, cfg[k]));
+            if (dbOk) putServerSetting(k, cfg[k]);
           }
           // Legacy-key migrations read the YAML snapshot directly (those
           // keys never move into the DB). Idempotent — no-ops once migrated.
@@ -740,7 +749,7 @@ const sessionOverrides: Record<string, any> = {};
 /** Override a setting for this page load only: no PUT, no localStorage,
  *  no cache. For test hooks and diagnostics; a reload drops it. */
 export function overrideForSession(key: string, value: any): void {
-  value = readSetting(key, value);
+  if (key === 'liveCallSave') return;
   sessionOverrides[key] = value;
   (current as any)[key] = value;
 }
@@ -748,7 +757,7 @@ export function overrideForSession(key: string, value: any): void {
 /** @returns {Readonly<typeof DEFAULTS>} */
 /** Settings' Advanced mode, per device (the toggle at the foot of the
  *  Settings nav). Read outside the panel too: the call options menu shows
- *  Live transcription, Speak replies and Barge only with it on. */
+ *  Speak replies and Barge only with it on. */
 export const ADVANCED_CHANGED_EVENT = 'parley:settings-advanced-changed';
 export function isAdvancedMode(): boolean {
   try { return localStorage.getItem('parley.settings.advanced') === '1'; } catch { return false; }
@@ -785,15 +794,17 @@ function putServerSetting(key: string, value: any): void {
 export function set(key: string, value: any) {
   // A real user change ends any page-lifetime override of the same key.
   delete sessionOverrides[key];
-  value = readSetting(key, value);
+  if (key === 'liveCallSave') return;
   (current as any)[key] = value;
   if (PER_DEVICE_KEYS.has(key)) {
     save();
     return;
   }
-  if (migrateCallSave) {
-    migrateCallSave = false;
-    if (key !== 'liveCallSave') putServerSetting('liveCallSave', 'text');
+  if (key === 'callOffRecord' || key === 'callKeepAudio') {
+    try {
+      const cached = JSON.parse(localStorage.getItem(SYNCED_CACHE_KEY) || '{}');
+      localStorage.setItem(SYNCED_CACHE_KEY, JSON.stringify({ ...cached, [key]: value }));
+    } catch { /* storage unavailable */ }
   }
   putServerSetting(key, value);
   if (key === 'agentName' || key === 'meetingAgentSpeak' || key === 'agentAliases' || key === 'agentAbout') window.dispatchEvent(new Event('parley:agent-profile'));

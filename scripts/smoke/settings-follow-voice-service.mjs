@@ -36,7 +36,7 @@ const rows = (page) => page.evaluate(() => {
     keytermsOff: off('.row[data-speech-needs="keyterms"]'), keytermsShown: shown('.row[data-speech-needs="keyterms"]'),
     twoPassOff: off('.row[data-speech-needs="two-pass"]'), diarizeOff: off('.row[data-speech-needs="diarize"]'),
     voiceOff: off('#row-tts-voice-server'), voices: [...voice.options].map((o) => o.value), voice: voice.value,
-    liveVoiceOff: !!document.querySelector('#call-mode-menu [data-call-style="realtime"]')?.hidden, liveDictationOff: off('#call-mode-menu [data-toggle="dictateRealtime"]'),
+    liveVoiceOff: !!document.querySelector('#call-mode-menu [data-call-style="realtime"]')?.hidden, liveDictationOff: off('#set-live-transcription'),
     hint: !document.getElementById('speech-depends-hint').hidden, pointer: !document.getElementById('speech-setup-row').hidden,
     sttEngine: document.querySelector('#set-streaming-engine option[value="server"]').textContent,
     ttsEngine: document.querySelector('#set-tts-engine option[value="server"]').textContent,

@@ -13,12 +13,14 @@ LIMIT = 600 * RATE
 
 
 class LiveDump:
-    def __init__(self, peer):
+    def __init__(self, peer, *, enabled=True):
         self.files = ExitStack()
         self.start = None
         self.replies = {}
         self.stt_sessions = []
         self.active = False
+        if not enabled:
+            return
         if root := os.getenv("PARLEY_LIVE_DUMP_DIR"):
             try:
                 path = Path(root) / peer

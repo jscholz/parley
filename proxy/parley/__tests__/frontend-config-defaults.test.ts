@@ -52,12 +52,24 @@ test('a fresh server speaks replies and opens live calls', () => {
   assert.equal(FRONTEND_SETTINGS.ttsEngine.default, 'server');
 });
 
-test('liveCallSave syncs in composer settings and defaults to full', () => {
-  assert.equal(clientDefaults().liveCallSave, 'full');
-  assert.equal(readAllFrontend({}).liveCallSave, 'full');
+test('liveCallSave syncs in composer settings and defaults to text', () => {
+  assert.equal(clientDefaults().liveCallSave, 'text');
+  assert.equal(readAllFrontend({}).liveCallSave, 'text');
   assert.equal(FRONTEND_SETTINGS.liveCallSave.category, 'composer');
   for (const save of ['full', 'text', 'off']) assert.equal(coerceValue('liveCallSave', save), save);
   assert.throws(() => coerceValue('liveCallSave', 'audio'));
+});
+
+test('both synced call flags default off and explicit values override legacy config', () => {
+  for (const key of ['callKeepAudio', 'callOffRecord'] as const) {
+    assert.equal(clientDefaults()[key], false);
+    assert.equal(FRONTEND_SETTINGS[key].category, 'composer');
+    assert.equal(readAllFrontend({})[key], false);
+  }
+  const config = (composer: object) => readAllFrontend({ frontend: { composer } });
+  assert.equal(config({ liveCallSave: 'full' }).callKeepAudio, true);
+  assert.equal(config({ liveCallSave: 'off' }).callOffRecord, true);
+  assert.equal(config({ liveCallSave: 'off', callOffRecord: false }).callOffRecord, false);
 });
 
 test('voice profile settings validate lists and text limits', () => {

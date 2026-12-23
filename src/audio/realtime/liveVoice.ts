@@ -58,7 +58,7 @@ function paint(level: number): void {
     : bridge ?? (asking ? 'working' : speaking || audible || Date.now() < playoutUntil ? 'speaking'
       : conn.isLiveMuted() ? 'muted' : 'listening');
   presence.update('call', state, level);
-  const status = state === 'speaking' || state === 'working' ? getAgentLabel() + ' ' + state
+  const status = conn.activeCallSave() === 'off' ? 'Off the record' : state === 'speaking' || state === 'working' ? getAgentLabel() + ' ' + state
     : state === 'muted' ? 'Mic muted' : state[0].toUpperCase() + state.slice(1);
   const title = document.getElementById('live-call-status');
   if (title && title.textContent !== status) title.textContent = status;
@@ -110,7 +110,7 @@ export function onEvent(ev: conn.DataChannelEvent): void {
       && (ev.role === 'assistant' || ev.role === 'user')) {
     const id = ev.item_id;
     const call = conn.callChat();
-    if (call) receiveSpeech(call, 'live_dc_' + session + '_' + ev.role + '_' + id,
+    if (call && conn.activeCallSave() !== 'off') receiveSpeech(call, 'live_dc_' + session + '_' + ev.role + '_' + id,
       id, ev, Date.now(), audible);
   } else if (ev.type === 'live-delegation') asking = ev.state === 'started';
   else if (ev.type === 'live-interrupted' || (ev.type === 'live-state' && ev.state === 'reconnecting')) {

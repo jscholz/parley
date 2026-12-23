@@ -47,7 +47,7 @@ export default async function run({ page, log }) {
   page.on('request', (req) => {
     if (req.method() === 'POST' && /\/api\/rtc\/offer$/.test(new URL(req.url()).pathname)) offers.push(req.url());
   });
-  await resetServerSettings(page, { realtime: true, tts: true, liveVoice: false });
+  await resetServerSettings(page, { realtime: true, tts: true, liveVoice: false, callKeepAudio: true });
   await waitForReady(page);
   await page.evaluate(() => {
     localStorage.setItem('parley.callStyle.v2', 'realtime');

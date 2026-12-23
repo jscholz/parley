@@ -1,19 +1,19 @@
 // The call options (owner, box round 1): two call styles — Turn-based and
 // Realtime — remembered per device, the picker shown only when the box can
-// do both; Camera for a realtime (video) call; Live transcription (one
-// switch for the mic and turn-based calls), Speak replies and Barge only in
+// do both; Camera for a realtime (video) call. Off the record,
+// Speak replies and Barge only in
 // Settings' Advanced mode, Speak replies / Barge only for turn-based calls.
 // The caret sits to the RIGHT of the call button inside the composer bubble
 // and is gone when there is nothing to show. Styles come from the speech
 // document (GET /api/parley/speech/effective; src/audio/realtime/callStyle.ts).
 //
 //   1  a Deepgram box, Advanced off: one style, nothing to show → no caret;
-//      the caret is right of the call button. Advanced on: Live
-//      transcription + Speak replies, no picker, no camera
+//      the caret is right of the call button. Advanced on:
+//      Speak replies, no picker, no camera
 //   2  a live server set up, Advanced off: the picker (Turn-based checked,
 //      from the old switch); picking Realtime stores it per device and shows
 //      the Camera; Camera on → video call button; Advanced on with Realtime:
-//      Live transcription only (no Speak replies / Barge); the pick survives
+//      Off the record (no Speak replies / Barge); the pick survives
 //      a reload
 //   3  a duplex-only box: no picker; Camera alone is the menu; a tap starts
 //      mode=live
@@ -32,7 +32,7 @@ import { waitForReady, resetServerSettings, pollUntil, assert } from './lib.mjs'
 import { installFakePeer, hangUp } from './lib-callround.mjs';
 
 export const NAME = 'call-style-picker';
-export const DESCRIPTION = 'Call options: Turn-based / Realtime per box and device, caret right of the call button (none when empty), Advanced-only Live transcription / Speak replies / Barge, Camera → video icon, duplex-only box starts mode=live, long press opens, old picks migrate';
+export const DESCRIPTION = 'Call options: Turn-based / Realtime per box and device, caret right of the call button (none when empty), Advanced-only Off the record / Speak replies / Barge, Camera → video icon, duplex-only box starts mode=live, long press opens, old picks migrate';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 export const MOBILE = 'both';
@@ -58,7 +58,6 @@ const menu = () => {
     styles: ['turn-based', 'realtime'].filter((st) => shown(row(st))),
     checked: ['turn-based', 'realtime'].filter((st) => row(st).getAttribute('aria-checked') === 'true'),
     camera: shown(cam) ? cam.getAttribute('aria-checked') : null,
-    styleSep: shown(m.querySelector('.call-style-sep')),
     adv: [...m.querySelectorAll('[data-call-adv]')].filter((r) => !r.hidden).map((r) => r.dataset.callAdv),
     labels: [...m.querySelectorAll('.mic-toggle-label')].filter((l) => !l.closest('[hidden]')).map((l) => l.textContent.trim()),
     video: btn.classList.contains('video'),
@@ -106,12 +105,12 @@ export default async function run({ page, log, mock }) {
   await openMenu(page);
   m = await page.evaluate(menu);
   assert(m.caret && m.caretRightOfCall, `1: the caret is right of the call button, in the composer: ${JSON.stringify(m)}`);
-  assert(!m.picker && m.camera === null && m.adv.includes('live') && m.adv.includes('speak')
-    && m.labels.includes('Live transcription') && m.labels.includes('Speak replies') && !m.labels.includes('Live dictation'),
-  `1: Advanced on: Live transcription + Speak replies, no picker / camera: ${JSON.stringify(m)}`);
+  assert(!m.picker && m.camera === null && m.adv.includes('speak')
+    && !m.labels.includes('Live transcription') && m.labels.includes('Speak replies') && !m.labels.includes('Live dictation'),
+  `1: Advanced on: Speak replies, no picker / camera: ${JSON.stringify(m)}`);
   await closeMenu(page);
   await setAdvanced(page, false);
-  log('1 one style: no caret in basic mode; Advanced adds Live transcription + Speak replies; caret right of the call button');
+  log('1 one style: no caret in basic mode; Advanced adds Speak replies; caret right of the call button');
 
   // ── 2 ────────────────────────────────────────────────────────────────
   mock.setSetup({ needs_setup: false, speech: { connected: { stt: 'deepgram', tts: 'deepgram_aura', live: true } } });
@@ -119,15 +118,15 @@ export default async function run({ page, log, mock }) {
   await openMenu(page);
   await until(page, () => !document.querySelector('#call-mode-menu [data-call-style="realtime"]').hidden, undefined, '2: Realtime never appeared');
   m = await page.evaluate(menu);
-  assert(m.picker && m.styles.join() === 'turn-based,realtime' && m.checked.join() === 'turn-based' && m.adv.length === 0 && m.camera === null && !m.styleSep,
+  assert(m.picker && m.styles.join() === 'turn-based,realtime' && m.checked.join() === 'turn-based' && m.adv.length === 0 && m.camera === null,
     `2: both offered, Turn-based picked, nothing advanced: ${JSON.stringify(m)}`);
   await click(page, '#call-mode-menu [data-call-style="realtime"]');
   await until(page, () => document.querySelector('#call-mode-menu [data-call-style="realtime"]').getAttribute('aria-checked') === 'true', undefined, '2: Realtime was not picked');
   m = await page.evaluate(menu);
-  assert(m.open && m.stored === 'realtime' && m.camera === 'false' && !m.video && m.styleSep, `2: Realtime picked and stored; Camera offered, off: ${JSON.stringify(m)}`);
+  assert(m.open && m.stored === 'realtime' && m.camera === 'false' && !m.video, `2: Realtime picked and stored; Camera offered, off: ${JSON.stringify(m)}`);
   const widths = await page.evaluate(() => [...document.querySelectorAll('#call-mode-menu .call-style-row')]
     .map(b => b.getBoundingClientRect().width));
-  assert(widths[0] > 0 && widths.every(w => w === widths[0]), 'Save and Call style widths ' + JSON.stringify(widths));
+  assert(widths[0] > 0 && widths.every(w => w === widths[0]), 'Call style segment widths ' + JSON.stringify(widths));
   await click(page, '#call-mode-menu [data-call-camera]');
   await until(page, () => document.getElementById('btn-call').classList.contains('video'), undefined, '2: Camera on did not make a video call button');
   m = await page.evaluate(menu);
@@ -135,9 +134,9 @@ export default async function run({ page, log, mock }) {
   await click(page, '#call-mode-menu [data-call-camera]');
   await until(page, () => !document.getElementById('btn-call').classList.contains('video'), undefined, '2: Camera off did not restore the audio icon');
   await setAdvanced(page, true);
-  await until(page, () => !document.querySelector('#call-mode-menu [data-call-adv="live"]').hidden, undefined, '2: Advanced did not show Live transcription');
+  await until(page, () => !document.querySelector('#call-mode-menu [data-call-private]').hidden, undefined, '2: Advanced did not show Off the record');
   m = await page.evaluate(menu);
-  assert(m.adv.join() === 'live', `2: Realtime + Advanced: Live transcription only (no Speak replies / Barge): ${JSON.stringify(m)}`);
+  assert(m.adv.length === 0 && m.labels.includes('Off the record'), `2: Realtime + Advanced: Off the record (no Speak replies / Barge): ${JSON.stringify(m)}`);
   await click(page, '#call-mode-menu [data-call-style="turn-based"]');
   await until(page, () => !document.querySelector('#call-mode-menu [data-call-adv="speak"]').hidden, undefined, '2: Turn-based + Advanced did not show Speak replies');
   await click(page, '#call-mode-menu [data-call-style="realtime"]');
@@ -157,13 +156,14 @@ export default async function run({ page, log, mock }) {
   await until(page, () => !document.getElementById('call-mode-menu').hidden && !document.querySelector('#call-mode-menu [data-call-camera]').hidden,
     undefined, '3: a duplex-only box must offer the Camera');
   m = await page.evaluate(menu);
-  assert(!m.picker && m.checked.join() === 'realtime' && m.camera === 'false' && !m.styleSep, `3: no picker; Realtime is what a tap starts; Camera is the menu: ${JSON.stringify(m)}`);
+  assert(!m.picker && m.checked.join() === 'realtime' && m.camera === 'false', `3: no picker; Realtime is what a tap starts; Camera is the menu: ${JSON.stringify(m)}`);
   await closeMenu(page);
   const before = offers.length;
   await page.evaluate(() => document.getElementById('btn-call').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1 })));
   await pollUntil(page, () => !!(window).__TEST_FAKE_PC__, undefined, { label: '3: no peer connection was created' });
   { const t = Date.now(); while (offers.length === before && Date.now() - t < 10_000) await page.waitForTimeout(50); }
   assert(offers.length > before && offers[offers.length - 1].mode === 'live', `3: the duplex-only box sent ${offers.length > before ? `mode=${offers[offers.length - 1].mode}` : 'no offer'}`);
+  assert(offers.at(-1).liveCallSave === 'text', 'Default calls keep text only');
   await page.evaluate(() => (window).__TEST_FAKE_PC__._setConnectionState('connected'));
   await until(page, async () => (await import('/build/audio/realtime/controls.mjs')).isOpen(), undefined, '3: the call did not open');
   await hangUp(page);
@@ -248,13 +248,13 @@ export default async function run({ page, log, mock }) {
   await setAdvanced(page, true);
   await until(page, () => document.body.classList.contains('settings-advanced'), undefined, '6: Advanced did not turn on');
   c = await calls();
-  assert(c.rows.join() === 'Call style,Live transcription,Speak replies,Barge sensitivity', `6: Advanced: the call switches: ${JSON.stringify(c)}`);
+  assert(c.rows.join() === 'Call style,Keep call audio for troubleshooting,Live transcription,Speak replies,Barge sensitivity', `6: Advanced: the call switches: ${JSON.stringify(c)}`);
   await page.selectOption('#set-call-style', 'turn-based');
   await until(page, () => localStorage.getItem('parley.callStyle.v2') === 'turn-based'
     && document.querySelector('#call-mode-menu [data-call-style="turn-based"]').getAttribute('aria-checked') === 'true', undefined, '6: the Settings pick did not reach the menu');
   await page.evaluate(() => document.getElementById('set-live-transcription').click());
   await until(page, async () => (await import('/build/settings.mjs')).get().dictateRealtime === false
-    && document.querySelector('#call-mode-menu [data-toggle="dictateRealtime"]').getAttribute('aria-checked') === 'false', undefined, '6: Live transcription did not reach the menu');
+    && !document.querySelector('#call-mode-menu [data-toggle="dictateRealtime"]'), undefined, '6: Live transcription belongs only in Settings');
   await page.evaluate(() => document.getElementById('set-live-transcription').click());
   await setAdvanced(page, false);
   log('6 Settings › Voice › Calls: Call style; Live transcription / Speak replies / Barge in Advanced; same keys as the menu');

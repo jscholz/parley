@@ -4431,6 +4431,7 @@ async function boot() {
     // live → talk/stream.
     const st = settings.get() as any;
     const mode = (await callStyle.resolveCall(st)).mode ?? callStyle.liveTurnMode(st);
+    if (settings.get().callOffRecord && mode !== 'live') return;
     try {
       await webrtcControls.openCall(mode);
     } catch (e: any) {
@@ -4644,7 +4645,13 @@ async function boot() {
     if (callOpening) return;
     callOpening = true;
     try {
+      // Don't start a Turn-based agent turn before a synced privacy choice arrives.
+      await settings.whenSynced();
       const { style, mode } = await callStyle.resolveCall(settings.get() as any);
+      if (settings.get().callOffRecord && mode !== 'live') {
+        toast('Off the record requires Realtime.', 'err');
+        return;
+      }
       log('[call] style', style, 'mode', mode ?? 'listen');
       if (mode === null) await startListen();
       else await startCallStream();
@@ -5291,33 +5298,15 @@ async function boot() {
   });
   syncVoiceButtonVisuals();
 
-  // ── Mic + Call mode chevron menus (per-button toggle rows) ─────────
-  // Two independent menus. State persists in settings; reads on every
-  // dispatch, writes on every flip. No teardown needed.
-  //
-  //   #mic-mode-menu  (right of composer): Auto-send + Streaming
-  //   #call-mode-menu (left of composer):  Realtime + Speak-replies
-  //
-  // Both menus share the .mic-toggle-row + .mic-mode-menu CSS rules; the
-  // anchoring (left vs. right) is the only visual difference, handled
-  // by the .call-mode-menu rule in app.css.
-  // Mic button has no menu anymore — tap=dictate, hold=PTT-memo gesture
-  // replaces the streaming + autoSend toggles. The mic-mode-menu DOM was
-  // dropped in the same commit. Call button keeps its menu (Realtime +
-  // Speak-replies).
+  // Call options. The mic shares the transcription preference in Settings.
   const btnCallMode = document.getElementById('btn-call-mode') as HTMLButtonElement | null;
   const callModeMenu = document.getElementById('call-mode-menu') as HTMLElement | null;
   const callModeWrap = document.querySelector('.call-mode-wrap') as HTMLElement | null;
-  // The mic's own chevron menu (its one preference, dictateRealtime) is
-  // folded into the call button's menu as "Live dictation" — ONE options
-  // menu for both voice paths (spec C3, 2026-12-16).
   const micModeWrap = document.querySelector('.mic-mode-wrap') as HTMLElement | null;
 
-  // The call STYLE (turn-based / realtime) is not a toggle: it is the radio
-  // group at the top of the menu, per device (callStyle.ts). The two
-  // switches are Advanced: Live transcription (dictateRealtime — one switch
-  // for the mic and turn-based calls) and Speak replies.
-  type CallToggleKey = 'tts' | 'dictateRealtime';
+  // Live transcription is controlled in Settings. Only Speak replies
+  // shares the menu and hotkey toggle path.
+  type CallToggleKey = 'tts';
 
   // Hover-capable, fine-pointer devices (desktop, laptop, iPad+trackpad)
   // get .title tooltips on hover; touch-only devices (iPhone, iPad bare)
@@ -5333,19 +5322,6 @@ async function boot() {
     if (isHoverDevice) el.setAttribute('title', text);
   }
 
-  function tooltipForCallToggle(key: CallToggleKey): string {
-    if (key === 'dictateRealtime')
-      return 'Live transcription, for the mic and turn-based calls: ON (default) = words appear as you speak, then a second pass tidies them. OFF = the whole utterance is recorded and transcribed once when you stop.';
-    return 'Speak replies — read replies aloud in a turn-based call';
-  }
-
-  /** The one-line state under "Live call" / "Live dictation", so each
-   *  row says which of its two modes is on without a tooltip. */
-  function subForCallToggle(key: CallToggleKey, on: boolean): string {
-    if (key === 'dictateRealtime') return on ? 'As you speak (mic and calls)' : 'When you stop (mic and calls)';
-    return '';
-  }
-
   function applyMenuRows(menu: HTMLElement | null, s: any): void {
     if (!menu) return;
     menu.querySelectorAll<HTMLButtonElement>('button.mic-toggle-row').forEach(b => {
@@ -5354,9 +5330,7 @@ async function boot() {
       const on = !!s[key];
       b.setAttribute('aria-checked', on ? 'true' : 'false');
       b.classList.toggle('on', on);
-      setTooltip(b, tooltipForCallToggle(key));
-      const sub = b.querySelector<HTMLElement>('.mic-toggle-sub');
-      if (sub) sub.textContent = subForCallToggle(key, on);
+      setTooltip(b, 'Speak replies — read replies aloud in a turn-based call');
     });
   }
 
@@ -5379,16 +5353,18 @@ async function boot() {
     callModeMenu?.querySelectorAll<HTMLButtonElement>('[data-call-style]').forEach((b) => {
       const st = b.dataset.callStyle as callStyle.CallStyle;
       b.hidden = !available.includes(st);
+      b.disabled = s.callOffRecord && st === 'turn-based';
       b.setAttribute('aria-checked', st === style ? 'true' : 'false');
       b.classList.toggle('on', st === style);
     });
-    const saves = callModeMenu?.querySelector<HTMLElement>('[data-call-save]');
-    if (saves) {
-      saves.hidden = !rows.camera;
-      saves.title = liveCallPanel.RECORDING_NOTICE;
-      const { liveCallSave } = callStyle.liveCallOptions(s.liveCallSave);
-      saves.setAttribute('aria-checked', String(liveCallSave === 'full'));
+    const privacy = callModeMenu?.querySelector<HTMLButtonElement>('[data-call-private]');
+    if (privacy) {
+      privacy.hidden = !s.callOffRecord && !(settings.isAdvancedMode() && available.includes('realtime'));
+      privacy.setAttribute('aria-checked', String(s.callOffRecord));
+      if (!privacy.hidden) rows.menu = true;
     }
+    const detail = callModeMenu?.querySelector<HTMLElement>('.call-description');
+    if (detail) detail.textContent = s.callOffRecord ? 'The voice model answers alone.' : callStyle.STYLE_TEXT[style].sub;
     const cam = callModeMenu?.querySelector<HTMLButtonElement>('[data-call-camera]');
     if (cam) {
       cam.hidden = !rows.camera;
@@ -5396,13 +5372,13 @@ async function boot() {
       cam.classList.toggle('on', camOn);
     }
     const adv: Record<string, boolean> = {
-      live: rows.live, speak: rows.speak, barge: rows.barge,
+      speak: rows.speak, barge: rows.barge,
       // VAD source is testing scaffolding: developer mode as well.
       vad: rows.barge && isDevMode(),
     };
     callModeMenu?.querySelectorAll<HTMLElement>('[data-call-adv]').forEach((el) => { el.hidden = !adv[el.dataset.callAdv || '']; });
     const sep = callModeMenu?.querySelector<HTMLElement>('[data-call-adv-sep]');
-    if (sep) sep.hidden = !((rows.picker || rows.camera) && (rows.live || rows.speak || rows.barge));
+    if (sep) sep.hidden = !((rows.picker || rows.camera) && (rows.speak || rows.barge));
     if (callModeWrap) {
       callModeWrap.dataset.style = style;
       // Older CSS/tests read data-mode: realtime for any WebRTC call.
@@ -5443,14 +5419,6 @@ async function boot() {
 
   function applyMicModeUi(): void {
     const s = settings.get() as any;
-    // Realtime + streamingEngine are conceptually one knob from the
-    // user's perspective: "do you want WebRTC or turn-based." The
-    // call-mode menu shows the Realtime toggle unconditionally; the
-    // engine pairing is an implementation detail handled in the
-    // toggle handler (flipping Realtime ON auto-flips streamingEngine
-    // away from local). Reverse coupling NOT applied — the user can
-    // still keep streamingEngine=server AND turn-based mode (real
-    // bridge, full-fidelity recording) by leaving Realtime OFF.
     applyMenuRows(callModeMenu, s);
     applyCallStyleUi(s);
     if (micModeWrap) {
@@ -5677,7 +5645,7 @@ async function boot() {
     applyMicModeUi();
     // Settings › Voice › Calls shows the same switches.
     window.dispatchEvent(new CustomEvent('parley:settings-changed'));
-    const label = key === 'dictateRealtime' ? 'Live transcription' : 'Speak replies';
+    const label = 'Speak replies';
     const live = !!(settings.get() as any)[key];
     status.setStatus(`${label}: ${live ? 'on' : 'off'}`, null);
     // Toggling speak-replies OFF stops any in-flight text-mode TTS so
@@ -5761,10 +5729,14 @@ async function boot() {
     e.stopPropagation();
     flipCallCamera();
   });
-  const recordAudio = callModeMenu?.querySelector<HTMLButtonElement>('[data-call-save]');
-  recordAudio?.addEventListener('click', e => {
+  callModeMenu?.querySelector<HTMLButtonElement>('[data-call-private]')?.addEventListener('click', e => {
     e.stopPropagation();
-    settings.set('liveCallSave', recordAudio.getAttribute('aria-checked') === 'true' ? 'text' : 'full');
+    if (callOpening || liveCall || callInProgress()) {
+      toast('End this call before changing Off the record.');
+      return;
+    }
+    settings.set('callOffRecord', !settings.get().callOffRecord);
+    window.dispatchEvent(new CustomEvent('parley:settings-changed'));
     applyMicModeUi();
   });
   // Follow camera changes made from the presence window.

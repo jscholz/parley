@@ -34,10 +34,10 @@ import { agentRoleLabel } from '../../config.ts';
 import * as speechCaps from '../../speechCapabilities.ts';
 import type { SpeechEffective } from '../../speechCapabilities.ts';
 
-export type LiveCallSave = 'full' | 'text';
+export type LiveCallSave = 'full' | 'text' | 'off';
 
-export function liveCallOptions(value: unknown): { liveCallSave: LiveCallSave } {
-  return { liveCallSave: value === 'text' || value === 'off' ? 'text' : 'full' };
+export function liveCallOptions(s: { callOffRecord?: boolean; callKeepAudio?: boolean }): { liveCallSave: LiveCallSave } {
+  return { liveCallSave: s.callOffRecord ? 'off' : s.callKeepAudio ? 'full' : 'text' };
 }
 
 export type CallStyle = 'turn-based' | 'realtime';
@@ -45,8 +45,8 @@ export const CALL_STYLES: readonly CallStyle[] = ['turn-based', 'realtime'];
 
 /** The words the picker shows: a name and one line of what it is. */
 export const STYLE_TEXT: Record<CallStyle, { label: string; sub: string }> = {
-  'turn-based': { label: 'Turn-based', sub: 'The agent answers after you finish speaking, read aloud' },
-  realtime: { label: 'Realtime', sub: 'A voice model talks with you and asks the agent' },
+  'turn-based': { label: 'Turn-based', sub: 'The agent replies after you finish speaking.' },
+  realtime: { label: 'Realtime', sub: 'Talk live with a voice model and the agent.' },
 };
 
 const STYLE_KEY = 'parley.callStyle.v2';
@@ -54,6 +54,7 @@ const STYLE_KEY = 'parley.callStyle.v2';
 export const LEGACY_STYLE_KEY = 'parley.callStyle';
 
 export interface StyleSettings {
+  callOffRecord?: boolean;
   realtime?: unknown;
   liveVoice?: unknown;
   streamingEngine?: unknown;
@@ -139,6 +140,7 @@ export function migrateStoredStyle(setLive: (on: boolean) => void): { from: stri
 
 /** The style the call button starts right now. */
 export function effectiveStyle(e: SpeechEffective | null, s: StyleSettings): CallStyle {
+  if (s.callOffRecord && availableStyles(e, s).includes('realtime')) return 'realtime';
   return pickStyle(storedStyle() ?? legacyStyle(s), availableStyles(e, s));
 }
 
@@ -170,20 +172,15 @@ export function callButtonLabel(style: CallStyle, video: boolean): string {
   return `Start a call (${STYLE_TEXT[style].label.toLowerCase()})`;
 }
 
-/** Which rows the call options menu shows (owner, box round 1). Pure;
- *  unit-tested. The camera only for a realtime call; Live transcription,
- *  Speak replies and Barge only in Advanced mode, and the last two only
- *  where they apply (turn-based: realtime handles interruption and its
- *  own voice). `menu` false = nothing to show: no caret at all. */
+/** Technical controls apply only to Turn-based calls. */
 export function menuRows(available: readonly CallStyle[], style: CallStyle, advanced: boolean, bargePossible: boolean): {
-  picker: boolean; camera: boolean; live: boolean; speak: boolean; barge: boolean; menu: boolean;
+  picker: boolean; camera: boolean; speak: boolean; barge: boolean; menu: boolean;
 } {
   const picker = available.length > 1;
   const camera = style === 'realtime';
-  const live = advanced;
   const speak = advanced && style === 'turn-based';
   const barge = advanced && style === 'turn-based' && bargePossible;
-  return { picker, camera, live, speak, barge, menu: picker || camera || live || speak || barge };
+  return { picker, camera, speak, barge, menu: picker || camera || speak || barge };
 }
 
 /** The style to start on a tap. The speech document is normally known

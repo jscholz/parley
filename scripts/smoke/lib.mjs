@@ -314,6 +314,8 @@ export async function resetServerSettings(page, overrides = {}) {
     // Live voice (live-voice-call-mode flips it): off, or every later
     // scenario's call would ask the provider catalogue first.
     liveVoice: false,
+    callKeepAudio: false,
+    callOffRecord: false,
   };
   const target = { ...defaults, ...overrides };
   // Use a Promise.all of fetches; the proxy handles each independently.

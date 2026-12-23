@@ -213,10 +213,11 @@ async def test_model_audio_is_played_unchanged_at_24k():
 
 
 @pytest.mark.asyncio
-async def test_user_transcript_is_forwarded_and_logged(caplog):
+@pytest.mark.parametrize("save", ["text", "full"])
+async def test_user_transcript_is_forwarded_and_only_logged_for_full(caplog, save):
     caplog.set_level(logging.INFO)
     server = FakeRealtimeServer()
-    async with live_call(server) as call:
+    async with live_call(server, save=save) as call:
         await server.user_speaks("What is on my calendar?")
         await until(lambda: any(e["is_final"] for e in call.of("live-transcript")))
         events = call.of("live-transcript")
@@ -224,7 +225,7 @@ async def test_user_transcript_is_forwarded_and_logged(caplog):
         ("What is on", False), ("What is on my calendar?", False), ("What is on my calendar?", True),
     ]
     assert all(e["role"] == "user" and e["item_id"] == "item_user_1" for e in events)
-    assert "user said: What is on my calendar?" in caplog.text
+    assert ("user said: What is on my calendar?" in caplog.text) == (save == "full")
 
 
 # ── interruption ──────────────────────────────────────────────────────
@@ -268,6 +269,29 @@ async def test_speech_with_nothing_playing_sends_nothing():
 
 
 # ── delegation ────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_off_answers_locally_without_agent_rows_or_dump(monkeypatch, tmp_path, caplog):
+    monkeypatch.setenv("PARLEY_LIVE_DUMP_DIR", str(tmp_path))
+    caplog.set_level(logging.INFO)
+    server, proxy = FakeRealtimeServer(), FakeProxy()
+    async with live_call(server, proxy, save="off") as call:
+        assert call.session.agent is None and call.session.recorder is None
+        assert not server.events[0]["session"]["tools"]
+        assert "off the record" in server.events[0]["session"]["instructions"]
+        await server.user_speaks("Private words", item_id="item_u1")
+        await server.say("Hello", tone(24000, 0.1), "resp_1", "item_a1")
+        await server.call_function("ask_agent", {"request": "What's on my calendar?"})
+        await until(lambda: server.sent("response.create"))
+        outputs = server.sent("conversation.item.create")
+        assert len(outputs) == 1
+        item = outputs[0]["item"]
+        assert (item["type"], item["call_id"]) == ("function_call_output", "call_1")
+        assert "off the record" in json.loads(item["output"])["error"]
+        assert not call.of("live-delegation")
+    assert not proxy.posts and not proxy.live_rows
+    assert "Private words" not in caplog.text and not list(tmp_path.iterdir())
+
 
 @pytest.mark.asyncio
 async def test_ask_agent_round_trip_through_the_proxy(caplog):

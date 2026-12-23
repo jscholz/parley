@@ -1,4 +1,4 @@
-// Live voice calls are recorded (docs/LIVE_VOICE.md §9–§10) — the web
+// Live voice calls can be recorded for troubleshooting (docs/LIVE_VOICE.md §9–§10) — the web
 // client's half:
 //
 //   R1  a call's lines from history render as ordinary bubbles (since
@@ -106,7 +106,7 @@ export default async function run({ page, log, mock }) {
   }));
   mock.setSetup({ needs_setup: false, speech: { connected: { stt: 'deepgram', tts: 'deepgram_aura', live: true } } });
   await installFakePeer(page);
-  await resetServerSettings(page, { realtime: true, tts: true, liveVoice: true, liveCallSave: 'full' });
+  await resetServerSettings(page, { realtime: true, tts: true, liveVoice: true, callKeepAudio: false, callOffRecord: false });
   await waitForReady(page);
   await page.evaluate(() => { try { localStorage.removeItem('parley.liveCamera'); localStorage.removeItem('parley.liveRecordingNoticeSeen'); } catch {} });
 
@@ -213,13 +213,16 @@ export default async function run({ page, log, mock }) {
     document.getElementById('btn-call-mode').click();
     document.querySelector('[data-call-style="realtime"]').click();
   });
-  await pollUntil(page, () => !!document.querySelector('[data-call-save]:not([hidden])'),
-    null, { timeout: 5000, label: 'R4: missing Record audio switch' });
-  const saves = await page.evaluate(() => [...document.querySelectorAll('[data-call-save]')].map((b) =>
-    [b.querySelector('.mic-toggle-label').textContent, b.getAttribute('aria-checked')]));
-  assert(JSON.stringify(saves) === JSON.stringify([['Record audio', 'true']]),
-    'R4: Record audio switch and default');
-  await page.evaluate(() => document.getElementById('btn-call-mode').click());
+  await pollUntil(page, () => document.querySelector('[data-call-camera]:not([hidden])')?.getAttribute('role') === 'switch',
+    null, { timeout: 5000, label: 'R4: missing Camera switch' });
+  await page.evaluate(() => {
+    document.getElementById('btn-call-mode').click();
+    const advanced = document.getElementById('settings-advanced-toggle');
+    if (!advanced.checked) advanced.click();
+    document.getElementById('set-call-keep-audio').click();
+  });
+  const offer = () => page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/rtc/offer')).then(r => r.postDataJSON().liveCallSave);
+  const full = offer();
 
   // ── R4/R5 a live call ───────────────────────────────────────────────
   await page.evaluate(async () => {
@@ -227,6 +230,7 @@ export default async function run({ page, log, mock }) {
     platform.primeAudio(document.createElement('audio'));
   });
   await openConnectedCall(page, 'live');
+  assert(await full === 'full', 'Troubleshooting records audio');
   const panel = () => page.evaluate(() => {
     const p = document.getElementById('agent-presence');
     if (!p) return null;
@@ -286,7 +290,7 @@ export default async function run({ page, log, mock }) {
   log('R4 the panel says Recording once the bridge opened the capture');
 
   await page.evaluate(() => {
-    document.querySelector('[data-call-save]').click();
+    document.getElementById('set-call-keep-audio').click();
     window.__TEST_DC_SENDS__.length = 0;
   });
   assert((await panel()).rec === 'Recording', 'R4: Save must not switch the running call');
@@ -336,5 +340,23 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, () => document.getElementById('agent-presence')?.hidden === true, null, { timeout: 5000, label: 'R5: panel after the second hang-up' });
   log('R5 hang-up stops the camera; the next call remembers it');
   await page.evaluate(() => { try { localStorage.removeItem('parley.liveCamera'); } catch {} });
+  await page.evaluate(() => {
+    window.__TEST_FAKE_PC__ = null;
+    document.getElementById('btn-call-mode').click();
+  });
+  await page.click('[data-call-private]');
+  await page.evaluate(() => {
+    document.getElementById('settings-advanced-toggle').click();
+    if (document.getElementById('call-mode-menu').hidden) document.getElementById('btn-call-mode').click();
+  });
+  await page.waitForSelector('[data-call-private][aria-checked=true]:visible');
+  await page.keyboard.press('Escape');
+  const privateOffer = offer();
+  await openConnectedCall(page, 'live');
+  assert(await privateOffer === 'off', 'Off the record offer');
+  await pollUntil(page, () => document.querySelector('#agent-presence .live-rec-dot')?.title === 'Off the record'
+    && document.querySelector('#live-call-status')?.textContent.includes('Off the record'), null,
+    { timeout: 5000, label: 'Missing off the record indicators' });
+  await hangUp(page);
   await resetServerSettings(page);
 }

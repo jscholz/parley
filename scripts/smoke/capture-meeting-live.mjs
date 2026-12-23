@@ -55,19 +55,14 @@ export default async function run({ page, mock }) {
     await page.setViewportSize({ width, height });
     await page.mouse.move(0, 0);
     await menu.screenshot({ path: `/tmp/menu-icons-${layout}.png`, animations: 'disabled' });
-    const columns = await menu.locator('.mic-toggle-row').evaluateAll(rows => rows.map(row => {
-      const icon = row.querySelector('.mic-menu-icon svg').getBoundingClientRect();
-      const label = row.querySelector('.mic-toggle-label').getBoundingClientRect();
-      return [icon.x + icon.width / 2, label.x, icon.width, icon.height];
-    }));
-    const [center, left] = columns[0];
-    assert.deepEqual(columns, Array(3).fill([center, left, 18, 18]), layout);
+    assert.equal(await menu.locator('[role=radio]').count(), 2);
+    assert.ok(await join.locator('.mic-menu-icon svg').isVisible());
   }
   await page.setViewportSize(originalSize);
   await join.click();
   await page.waitForSelector('#meeting-speak-options input[value=addressed]:checked');
-  assert.ok(await mode('video').locator('.call-style-check').isVisible());
-  assert.equal(await mode('audio').locator('.call-style-check').isVisible(), false);
+  assert.equal(await mode('video').getAttribute('aria-checked'), 'true');
+  assert.equal(await mode('audio').getAttribute('aria-checked'), 'false');
   await page.keyboard.press('Escape');
   assert.equal(await join.isVisible(), false);
   assert.equal(await page.evaluate(() => localStorage.getItem('parley.meetingJoin')), '1');

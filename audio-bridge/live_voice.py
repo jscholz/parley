@@ -57,10 +57,9 @@ And reads, besides the ones every call mode reads:
     {type:'live-camera-off'}                     the camera was turned off: forget its frames
     {type:'live-keepalive'}                      "Keep going" on the idle warning
 
-Recording. By default a live call is a capture (live_recording.py): both sides'
-audio, the transcript lines, and the camera frames go into the call's
-capture folder through the proxy; the transcript lines also become
-Parley-owned rows of the chat (proxy → the agent's live-rows route).
+Recording. Text captures keep the lines and call card. Explicit full
+captures also keep audio and camera frames. Private calls have neither
+a capture nor an agent connection.
 """
 
 from __future__ import annotations
@@ -149,6 +148,13 @@ INSTRUCTIONS = (
     "Small talk and simple questions about what was just said you answer yourself."
 )
 
+PRIVATE_INSTRUCTIONS = (
+    "This call is off the record. Answer briefly and naturally in the user's language. "
+    "You have no access to the user's agent, tools, files, accounts or past chats. "
+    "For requests requiring them, say briefly that you can't look that up off the record. "
+    "Do not promise to check or guess."
+)
+
 TOOL = proto.function_tool(
     TOOL_NAME,
     "Hand a request to the user's agent and get its answer. The agent can use the "
@@ -177,7 +183,7 @@ class LiveConfig:
     # PARLEY_LIVE_RECORD=0 exists for tests and for a deployment that
     # has no proxy capture API; the call UI says when a call is recorded.
     record: bool = True
-    save: str = "full"
+    save: str = "text"
     meeting: Optional[str] = None  # agent label
 
     @classmethod
@@ -201,9 +207,14 @@ class LiveConfig:
             transcribe_model=None if transcribe.lower() == "none" else transcribe,
             agent_timeout_s=timeout,
             meeting=meeting,
-            save="off" if meeting else (save if save in ("text", "off") else "full"),
+            save="off" if meeting else (save if save in ("full", "off") else "text"),
             record=(get("PARLEY_LIVE_RECORD") or "1").lower() not in ("0", "false", "no", "off"),
         )
+
+    @property
+    def off_record(self) -> bool:
+        # Meetings own their recording and use save=off on the voice socket.
+        return self.save == "off" and not self.meeting
 
     @property
     def configured(self) -> bool:
@@ -239,7 +250,7 @@ class LiveSession:
 
     def __init__(self, peer, config: LiveConfig, track, agent: Optional[AgentTurns], send, recorder=None) -> None:
         self.peer = peer
-        self.recorder = recorder          # live_recording.LiveRecorder, or None
+        self.recorder = None if config.off_record else recorder
         self.config = config
         self._meeting_origin = time.monotonic() - peer.extra.get("recorder_ms", 0) / 1000
         self.client = os.getenv("PARLEY_LIVE_ASSISTS") != "server"
@@ -258,12 +269,12 @@ class LiveSession:
         self._mute_lock = asyncio.Lock()
         self.track = track
         from live_dump import LiveDump
-        self.dump = LiveDump(peer.peer_id)
+        self.dump = LiveDump(peer.peer_id, enabled=bool(config.meeting) or config.save == "full")
         self.playout_item = None
         self.input_samples = 0
         self.previous_item = None
         self.playout_ms = 0
-        self.agent = agent
+        self.agent = None if config.off_record else agent
         self._send_dc = send
         self._ws = None
         self._generation = 0            # bumps on every (re)connection
@@ -606,7 +617,9 @@ class LiveSession:
             # to drop is not offered either.
             if self.recorder.add_frame(frame.jpeg, t_ms):
                 self._recent_frames.append((t_ms, frame.jpeg))
-        else:
+        elif self.config.meeting or self.config.save == "full":
+            # Agent attachments can persist in chat. Other calls send
+            # images only to the voice model, never to the agent.
             self._recent_frames.append((t_ms, frame.jpeg))
         if self._ws is None or not self._ready or self._frame_inflight:
             # The model link is down or still busy with the previous
@@ -819,7 +832,8 @@ class LiveSession:
             self._cleaned_audio = (mode == "raw" and self._caps.has(proto.CAP_CLEANED_AUDIO)
                                    and os.getenv("PARLEY_STT_CLEANED", "0") == "1")
             update = proto.session_update(
-                instructions=INSTRUCTIONS, tools=[TOOL], voice=self.config.voice,
+                instructions=PRIVATE_INSTRUCTIONS if self.config.off_record else INSTRUCTIONS,
+                tools=[] if self.config.off_record else [TOOL], voice=self.config.voice,
                 transcription_model=None if self.client else self.config.transcribe_model,
                 sage=settings or meeting, echo=mode, cleaned_audio=self._cleaned_audio,
             )
@@ -1030,7 +1044,9 @@ class LiveSession:
                     await self.command(proto.C_SAGE_QUIET, on=self.quiet)
         elif self.sage2 and not self._ready:
             return
-        if self.link:
+        # Even an unsolicited tool request must get a result. Route it
+        # through the same local refusal as hosted calls, bypassing Assist.
+        if self.link and not (self.config.off_record and kind == proto.S_FUNCTION_ARGS_DONE):
             handled = kind == proto.S_FUNCTION_ARGS_DONE and event.get("name") == TOOL_NAME
             if handled:
                 cid = event.get("call_id")
@@ -1338,7 +1354,7 @@ class LiveSession:
                     role=role, item_id=self._line_id(item_id), text=text, t_ms=self._item_t.get(item_id),
                     interrupted=bool(payload.get("interrupted")), **meta,
                 )
-            elif self.config.save == "off" and self.agent is not None and (not self.config.meeting or role == "assistant"):
+            elif self.config.save == "off" and self.agent is not None and self.config.meeting and role == "assistant":
                 # No capture to mirror these lines to chat. Keep final rows
                 # independent of peer teardown, just like recorder.close().
                 task = asyncio.create_task(self.agent.append_spoken({
@@ -1376,10 +1392,14 @@ class LiveSession:
 
     async def _run_tool(self, call: Dict[str, str]) -> None:
         original = call.get("sage", {}).get("generation", self._generation)
-        reply = await self._call_agent(call)
+        if self.config.off_record:
+            reply = AgentReply(False, error="Say briefly: I can't look that up off the record.")
+        else:
+            reply = await self._call_agent(call)
+        result = spoken_tool_output(reply, meeting=bool(self.config.meeting))
         # The task belongs to the call, even if its socket goes away.
         # run() cancels waiting tasks at hang-up.
-        output = proto.function_output(call["call_id"], spoken_tool_output(reply, meeting=bool(self.config.meeting)))
+        output = proto.function_output(call["call_id"], result)
         while not self.peer.closed:
             await self._session_ready.wait()
             if not self._ready:
@@ -1670,7 +1690,7 @@ def attach(peer, config: LiveConfig, *, proxy_url: Optional[str], stt_spec=None)
 
     agent: Optional[AgentTurns] = None
     chat_id = peer.extra.get("chat_id")
-    if chat_id:
+    if chat_id and not config.off_record:
         agent = AgentTurns(proxy_url or "http://127.0.0.1:3001", str(chat_id))
         peer.parley_stream_task = asyncio.create_task(
             agent.run(), name=f"live-agent-stream-{peer.peer_id[:8]}",
