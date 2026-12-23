@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 
 from sage_assist import Transcript
 
+import voice_protocol as vp
 import live_protocol as proto
 
 RATE = proto.SAMPLE_RATE
@@ -26,7 +27,7 @@ class InputStats:
 
 @dataclass(frozen=True)
 class SttPort:
-    emit: Callable[[dict], bool]
+    emit: Callable[[vp.VoiceEvent], bool]
     record: Callable[[str, bytes], None]
     submit: Callable[[Transcript], None]
 
@@ -55,7 +56,7 @@ class Transcriber:
             self.spec = spec
             self.task = asyncio.create_task(self.run())
         else:
-            port.emit({"type": "stt-down"})
+            port.emit(vp.stt_down())
             logging.warning("Client assists need Deepgram credentials; STT unavailable")
 
     @property
@@ -143,7 +144,7 @@ class Transcriber:
     def _enqueue(self, pcm):
         if self.queue.full():
             self.down = True
-            self.port.emit({"type": "stt-down"})
+            self.port.emit(vp.stt_down())
             self.restart(self.names)
         self.queue.put_nowait(pcm)
         self.offset += len(pcm)//2
@@ -173,13 +174,13 @@ class Transcriber:
                         continue
                     if self.down:
                         self.down = False
-                        self.port.emit({"type": "stt-up"})
+                        self.port.emit(vp.stt_up())
                     if tx.is_final:
                         self.final(tx, base)
             except Exception as exc:
                 logging.warning("Live STT stream reset (%s)", type(exc).__name__)
             self.down = True
-            self.port.emit({"type": "stt-down"})
+            self.port.emit(vp.stt_down())
             await asyncio.sleep(.5)
             self.reset()
 

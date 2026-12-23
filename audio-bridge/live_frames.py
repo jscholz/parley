@@ -28,6 +28,8 @@ import binascii
 from dataclasses import dataclass, field
 from typing import Dict, Optional
 
+import voice_protocol as vp
+
 MESSAGE_TYPE = "live-frame"
 MAX_PARTS = 128
 MAX_FRAME_B64 = 2 * 1024 * 1024        # a 768 px JPEG is ~100 KB; this is a guard
@@ -146,7 +148,7 @@ def split_frame(fid: int, jpeg: bytes, piece: int = 16000) -> list:
     """The client's side, for tests and the probe: one frame → messages."""
     b64 = base64.b64encode(jpeg).decode("ascii")
     chunks = [b64[i:i + piece] for i in range(0, len(b64), piece)] or [""]
-    return [{"type": MESSAGE_TYPE, "id": fid, "part": i, "parts": len(chunks), "data": c} for i, c in enumerate(chunks)]
+    return [vp.frame(fid, i, len(chunks), c) for i, c in enumerate(chunks)]
 
 
 __all__ = [

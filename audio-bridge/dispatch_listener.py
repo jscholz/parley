@@ -52,6 +52,7 @@ from __future__ import annotations
 import json
 import logging
 
+import voice_protocol as vp
 import reply_mute
 import stt_bridge
 
@@ -123,7 +124,13 @@ def _handle_inbound(peer, raw) -> None:
         touch()
 
     live = getattr(peer, "live_session", None)
-    msg_type = payload.get("type")
+    try:
+        event = vp.decode(payload, "dc", "bridge")
+    except ValueError:
+        return
+    if event is None:
+        return
+    msg_type = vp.kind(event)
     if msg_type == "dispatch":
         text = (payload.get("text") or "").strip()
         if not text:
@@ -183,7 +190,7 @@ def _handle_inbound(peer, raw) -> None:
     elif msg_type == "live-frame":
         # A piece of a camera frame in a live call (live_frames.py).
         if live is not None:
-            live.on_frame_message(payload)
+            live.on_frame_message(event)
     elif msg_type == "live-camera-off":
         # The user turned the camera off in a live call: no earlier frame
         # may reach the agent after this (VoiceSession.on_camera_off).
@@ -192,15 +199,15 @@ def _handle_inbound(peer, raw) -> None:
     elif msg_type == "agent-profile":
         import asyncio
         if live is not None:
-            asyncio.create_task(live.patch_profile(payload))
+            asyncio.create_task(live.patch_profile(event))
     elif msg_type == "live-playback":
         import asyncio
         if live is not None:
-            asyncio.create_task(live.playback(payload))
+            asyncio.create_task(live.playback(event))
     elif msg_type == "meeting-mute":
         import asyncio
-        if live is not None and isinstance(payload.get("muted"), bool):
-            asyncio.create_task(live.set_meeting_mute(payload["muted"]))
+        if live is not None:
+            asyncio.create_task(live.set_meeting_mute(event["muted"]))
     elif msg_type == "live-keepalive":
         # "Keep going" on a live call's idle warning (VoiceSession.on_keepalive).
         if live is not None:

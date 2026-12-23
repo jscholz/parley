@@ -321,3 +321,39 @@ async def test_drain_includes_followup_writes_and_isolates_apps():
     finally:
         pending.cancel()
         await other.drain()
+
+
+def test_client_codec_boundary():
+    import ast
+    import voice_protocol
+
+    root = Path(__file__).resolve().parents[1]
+    errors = []
+    for path in [*root.glob("live_*.py"), *(root / name for name in
+                 ("stt_bridge.py", "dispatch_listener.py", "meeting_socket.py", "signaling.py"))]:
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            values = []
+            if isinstance(node, ast.Dict):
+                values = [v for k, v in zip(node.keys, node.values) if getattr(k, "value", None) == "type"]
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "dict":
+                values = [kw.value for kw in node.keywords if kw.arg == "type"]
+            if any(isinstance(v, ast.Constant) and isinstance(v.value, str)
+                   and voice_protocol._fields(v.value, "dc") for v in values):
+                errors.append(f"{path.name}:{node.lineno} builder")
+
+            # Provider events and SSE chunks also carry a type. Check client
+            # ingress modules and the client message variables elsewhere.
+            if isinstance(node, ast.Subscript):
+                obj, key = node.value, node.slice
+            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                  and node.func.attr == "get" and node.args):
+                obj, key = node.func.value, node.args[0]
+            else:
+                continue
+            if isinstance(key, ast.Constant) and key.value == "type" and (
+                path.stem in {"meeting_socket", "dispatch_listener", "signaling", "live_io"}
+                or isinstance(obj, ast.Name) and obj.id in {"msg", "payload", "report", "start", "frame"}
+            ):
+                errors.append(f"{path.name}:{node.lineno} type read")
+    assert not errors, errors

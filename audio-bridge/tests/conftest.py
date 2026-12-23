@@ -54,3 +54,70 @@ def pytest_pyfunc_call(pyfuncitem):
         asyncio.run(fn(**kwargs))
         return True
     return None
+
+
+def pytest_addoption(parser):
+    parser.addoption("--record-voice", action="store_true")
+
+
+@pytest.fixture(autouse=True)
+def voice_wire(request, monkeypatch):
+    """Copy this conftest to master and run pytest audio-bridge/tests
+    --record-voice to regenerate voice-wire.json before changing builders.
+    """
+    import json
+    import re
+    from pathlib import Path
+
+    if request.path.stem not in {"test_sage2", "test_live_voice", "test_live_voice_webrtc",
+                                 "test_live_calls_review", "test_live_structure"}:
+        yield
+        return
+    from live_io import RtcIO, MeetingSocketIO
+
+    frames = []
+    rtc = RtcIO.send_event
+    init = MeetingSocketIO.__init__
+
+    def send(self, event):
+        frames.append(json.dumps(event, ensure_ascii=False))
+        return rtc(self, event)
+
+    def socket(self, ws, *args, **kwargs):
+        init(self, ws, *args, **kwargs)
+        if ws is None or not hasattr(ws, "send_json"):
+            return
+        writer = ws.send_json
+
+        async def write(event):
+            frames.append(json.dumps(event))
+            return await writer(event)
+
+        monkeypatch.setattr(ws, "send_json", write)
+
+    monkeypatch.setattr(RtcIO, "send_event", send)
+    monkeypatch.setattr(MeetingSocketIO, "__init__", socket)
+    yield
+    path = Path(__file__).with_name("voice-wire.json")
+    key = request.path.stem + "::" + request.node.name
+    recording = request.config.getoption("--record-voice")
+    golden = {} if recording and not path.exists() else json.loads(path.read_text())
+    if recording:
+        golden[key] = frames
+        path.write_text(json.dumps(golden, indent=2, sort_keys=True) + "\n")
+    else:
+        def stable(sequence):
+            for raw in sequence:
+                if request.path.stem == "test_live_voice_webrtc":
+                    # The real mic clock races the transcript and barge.
+                    # Compare every tick against the original writer with
+                    # this run's timestamps instead of fixing tick count.
+                    msg = json.loads(raw)
+                    if msg["type"] == "live-playout":
+                        assert raw == json.dumps(dict(type="live-playout", reply_id="item_asst_1",
+                                                      sent_ms=msg["sent_ms"], at_sample=msg["at_sample"]))
+                        continue
+                yield re.sub(r"http://127\.0\.0\.1:\d+/api/parley/captures/", "http://fake/api/parley/captures/", raw)
+
+        if key in golden:
+            assert list(stable(frames)) == list(stable(golden[key]))

@@ -1,0 +1,809 @@
+{
+  "test_live_calls_review::test_a_new_connection_reusing_ids_loses_no_line_audio_or_call": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"On\", \"is_final\": false, \"item_id\": \"item_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"One.\", \"is_final\": false, \"item_id\": \"item_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"One.\", \"is_final\": true, \"item_id\": \"item_1\"}",
+    "{\"type\": \"live-interrupted\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"St\", \"is_final\": false, \"item_id\": \"item_2\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Stop.\", \"is_final\": false, \"item_id\": \"item_2\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Stop.\", \"is_final\": true, \"item_id\": \"item_2\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello again.\", \"is_final\": false, \"item_id\": \"c2:item_a\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello again.\", \"is_final\": true, \"item_id\": \"c2:item_a\"}",
+    "{\"type\": \"live-interrupted\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"One a\", \"is_final\": false, \"item_id\": \"c2:item_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"One again.\", \"is_final\": false, \"item_id\": \"c2:item_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"One again.\", \"is_final\": true, \"item_id\": \"c2:item_1\"}"
+  ],
+  "test_live_calls_review::test_a_server_gone_for_good_ends_the_peer_too": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}",
+    "{\"type\": \"live-state\", \"state\": \"failed\", \"detail\": \"the live voice server is busy with other calls\"}"
+  ],
+  "test_live_calls_review::test_a_session_error_quoting_the_key_comes_back_as_fixed_words": [],
+  "test_live_calls_review::test_a_slow_session_created_does_not_hold_the_mic_forever": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Hel\", \"is_final\": false, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Hello.\", \"is_final\": false, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Hello.\", \"is_final\": true, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}"
+  ],
+  "test_live_calls_review::test_activate_and_stop_are_retried_through_a_proxy_blip": [],
+  "test_live_calls_review::test_camera_off_asks_a_sage_server_to_forget_its_frames": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_live_calls_review::test_camera_off_sends_nothing_to_a_server_that_did_not_advertise_it": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_live_calls_review::test_camera_off_withholds_frames_from_a_request_still_waiting": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"first\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"second\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}"
+  ],
+  "test_live_calls_review::test_connection_test_fails_on_explicit_audio_errors_and_never_echoes_the_key": [],
+  "test_live_calls_review::test_context_seed_is_oldest_first_typed_by_role_and_capped_by_tokens": [],
+  "test_live_calls_review::test_frames_and_lines_before_the_recording_began_are_not_kept_on_the_wrong_clock": [],
+  "test_live_calls_review::test_health_redirects_are_not_followed": [],
+  "test_live_calls_review::test_idle_warning_reaches_the_call_and_keep_going_sends_keepalive": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-idle-warning\", \"seconds_left\": 60}",
+    "{\"type\": \"live-idle-cleared\"}",
+    "{\"type\": \"live-idle-warning\", \"seconds_left\": 30}",
+    "{\"type\": \"live-idle-cleared\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Still\", \"is_final\": false, \"item_id\": \"item_user_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Still here.\", \"is_final\": false, \"item_id\": \"item_user_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Still here.\", \"is_final\": true, \"item_id\": \"item_user_1\"}"
+  ],
+  "test_live_calls_review::test_meeting_controls_and_rollover": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"he\", \"is_final\": false, \"item_id\": \"item_user_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"hello\", \"is_final\": false, \"item_id\": \"item_user_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"hello\", \"is_final\": true, \"item_id\": \"item_user_1\"}",
+    "{\"type\": \"live-reply-held\", \"event_id\": \"event_9\", \"item_id\": \"held\", \"text\": \"\", \"in_reply_to\": \"room\"}",
+    "{\"type\": \"live-interrupted\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_live_calls_review::test_meeting_handover_only_returns_public_text": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"Free tomorrow?\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}"
+  ],
+  "test_live_calls_review::test_meeting_private_lines": [],
+  "test_live_calls_review::test_meeting_requires_speak_control_before_room_audio": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ended\", \"detail\": \"Meeting speak control unavailable\"}"
+  ],
+  "test_live_calls_review::test_only_web_addresses_can_be_tested": [],
+  "test_live_calls_review::test_reconnect_seeds_the_call_before_any_audio_on_a_sage_server": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Book the\", \"is_final\": false, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Book the dentist.\", \"is_final\": false, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Book the dentist.\", \"is_final\": true, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Which day?\", \"is_final\": false, \"item_id\": \"item_a1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Which day?\", \"is_final\": true, \"item_id\": \"item_a1\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_live_calls_review::test_reconnect_to_a_plain_server_sends_no_seed_and_keeps_the_audio": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Book the\", \"is_final\": false, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Book the dentist.\", \"is_final\": false, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Book the dentist.\", \"is_final\": true, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_live_calls_review::test_recording_announcement_is_retried_when_the_channel_is_not_open": [
+    "{\"type\": \"live-recording\", \"state\": \"on\", \"capture_id\": \"cap_1\"}",
+    "{\"type\": \"live-recording\", \"state\": \"on\", \"capture_id\": \"cap_1\"}"
+  ],
+  "test_live_calls_review::test_server_error_words_never_carry_the_servers_text": [],
+  "test_live_calls_review::test_server_extensions_are_read_from_session_sage_only": [],
+  "test_live_calls_review::test_session_ending_ends_the_call_cleanly_without_reconnecting": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-state\", \"state\": \"ended\", \"detail\": \"idle\"}"
+  ],
+  "test_live_calls_review::test_the_route_runs_one_test_at_a_time_and_refuses_odd_schemes": [],
+  "test_live_calls_review::test_the_whole_test_has_a_deadline": [],
+  "test_live_structure::test_admitted_call_policy[Audio requires agreement]": [],
+  "test_live_structure::test_admitted_call_policy[Client can opt out]": [],
+  "test_live_structure::test_admitted_call_policy[Client can request text only]": [],
+  "test_live_structure::test_admitted_call_policy[Default settings keep text]": [],
+  "test_live_structure::test_admitted_call_policy[Explicit settings override the legacy toggle]": [],
+  "test_live_structure::test_admitted_call_policy[Legacy audio preference]": [],
+  "test_live_structure::test_admitted_call_policy[Legacy private preference]": [],
+  "test_live_structure::test_admitted_call_policy[Missing client choice keeps text]": [],
+  "test_live_structure::test_admitted_call_policy[Private calls override audio consent]": [],
+  "test_live_structure::test_admitted_call_policy[Text preference limits a full request]": [],
+  "test_live_structure::test_admitted_call_policy[Unknown client choice keeps text]": [],
+  "test_live_structure::test_admitted_call_policy[Unreadable settings preserve privacy requests]": [],
+  "test_live_structure::test_admitted_call_policy[Unreadable settings prevent audio]": [],
+  "test_live_structure::test_boundary_aliases": [],
+  "test_live_structure::test_connection_contract[False]": [
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\"}"
+  ],
+  "test_live_structure::test_connection_contract[True]": [
+    "{\"type\": \"ready\", \"speak_control\": true}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\"}",
+    "{\"type\": \"live-interrupted\", \"reply_id\": 1}",
+    "{\"type\": \"live-reply\", \"reply_id\": 2, \"playback_ack\": true}"
+  ],
+  "test_live_structure::test_drain_includes_followup_writes_and_isolates_apps": [],
+  "test_live_structure::test_live_environment_is_read_only_at_admission": [],
+  "test_live_structure::test_meeting_document_metadata_requires_agent[False]": [],
+  "test_live_structure::test_meeting_document_metadata_requires_agent[True]": [],
+  "test_live_structure::test_only_the_bridge_owned_connection_is_ended_by_the_bridge": [],
+  "test_live_structure::test_outputs[full-None-full-True-True-True]": [],
+  "test_live_structure::test_outputs[off-Atlas-None-False-True-True]": [],
+  "test_live_structure::test_outputs[off-None-None-False-False-False]": [],
+  "test_live_structure::test_outputs[text-None-text-False-False-True]": [],
+  "test_live_structure::test_queued_profile_patches_compose_without_changing_admission": [],
+  "test_live_structure::test_session_boundaries": [],
+  "test_live_structure::test_socket_sends_no_reply_audio_while_held": [
+    "{\"type\": \"live-reply\", \"reply_id\": 1}"
+  ],
+  "test_live_voice::test_a_call_without_a_chat_answers_the_model_instead_of_hanging": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_live_voice::test_a_refused_key_fails_once_and_an_unreachable_server_gives_up": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"failed\", \"detail\": \"the live voice server refused the connection (HTTP 401)\"}",
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}",
+    "{\"type\": \"live-state\", \"state\": \"failed\", \"detail\": \"the live voice server is busy with other calls\"}"
+  ],
+  "test_live_voice::test_a_server_that_never_acknowledges_still_becomes_ready": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hi.\", \"is_final\": false, \"item_id\": \"item_asst_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hi.\", \"is_final\": true, \"item_id\": \"item_asst_1\"}"
+  ],
+  "test_live_voice::test_a_slow_agent_times_out_without_ending_the_call": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"Do the long thing\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"failed\", \"detail\": \"the agent has not finished after 0 seconds; its answer will appear in the chat when it does\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Still here.\", \"is_final\": false, \"item_id\": \"item_after\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Still here.\", \"is_final\": true, \"item_id\": \"item_after\"}"
+  ],
+  "test_live_voice::test_agent_turns_pick_the_final_bubble_and_report_failed_turns": [],
+  "test_live_voice::test_agent_without_turn_brackets_and_agent_failures": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"Ping\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}",
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"Ping\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"failed\", \"detail\": \"the agent could not be reached (HTTP 503)\"}"
+  ],
+  "test_live_voice::test_ask_agent_round_trip_through_the_proxy": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"What is on my calendar tomorrow?\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Let me check.\", \"is_final\": false, \"item_id\": \"item_wait\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Let me check.\", \"is_final\": true, \"item_id\": \"item_wait\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}"
+  ],
+  "test_live_voice::test_connection_url_and_optional_parts": [],
+  "test_live_voice::test_drain_closing": [],
+  "test_live_voice::test_event_names_live_in_one_module": [],
+  "test_live_voice::test_foreign_bubbles": [],
+  "test_live_voice::test_handshake_and_session_configuration": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_live_voice::test_interruption_flushes_playback_and_cancels_the_reply": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-interrupted\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"A very long answer\", \"is_final\": true, \"item_id\": \"item_long\", \"interrupted\": true}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Yes?\", \"is_final\": false, \"item_id\": \"item_next\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Yes?\", \"is_final\": true, \"item_id\": \"item_next\"}"
+  ],
+  "test_live_voice::test_live_offers_are_refused_until_configured": [],
+  "test_live_voice::test_live_slot_in_the_catalogue": [],
+  "test_live_voice::test_mic_audio_reaches_the_server_at_24k": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_live_voice::test_model_audio_is_played_unchanged_at_24k": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello there.\", \"is_final\": false, \"item_id\": \"item_asst_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello there.\", \"is_final\": true, \"item_id\": \"item_asst_1\"}"
+  ],
+  "test_live_voice::test_off_answers_locally_without_agent_rows_or_dump": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Privat\", \"is_final\": false, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Private words\", \"is_final\": false, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Private words\", \"is_final\": true, \"item_id\": \"item_u1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello\", \"is_final\": false, \"item_id\": \"item_a1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello\", \"is_final\": true, \"item_id\": \"item_a1\"}"
+  ],
+  "test_live_voice::test_preview_generation_event_names_are_understood": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Older server.\", \"is_final\": false, \"item_id\": \"item_asst_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Older server.\", \"is_final\": true, \"item_id\": \"item_asst_1\"}"
+  ],
+  "test_live_voice::test_reconnect_after_a_dropped_connection": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Back.\", \"is_final\": false, \"item_id\": \"c2:item_2\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Back.\", \"is_final\": true, \"item_id\": \"c2:item_2\"}"
+  ],
+  "test_live_voice::test_reconnect_window_limits_a_persistent_502": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.1s\"}",
+    "{\"type\": \"live-state\", \"state\": \"failed\", \"detail\": \"the live voice server is not reachable\"}"
+  ],
+  "test_live_voice::test_restart_holds_agent_answer_through_twenty_seconds_of_502": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"Ping\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.1s\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.1s\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.2s\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.2s\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.2s\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.2s\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_live_voice::test_server_errors_surface_without_ending_the_session": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-state\", \"state\": \"error\", \"detail\": \"Bad thing with [redacted]\"}",
+    "{\"type\": \"live-state\", \"state\": \"error\", \"detail\": \"model crashed\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Still fine.\", \"is_final\": false, \"item_id\": \"item_asst_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Still fine.\", \"is_final\": true, \"item_id\": \"item_asst_1\"}"
+  ],
+  "test_live_voice::test_speech_with_nothing_playing_sends_nothing": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"He\", \"is_final\": false, \"item_id\": \"item_user_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Hello\", \"is_final\": false, \"item_id\": \"item_user_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Hello\", \"is_final\": true, \"item_id\": \"item_user_1\"}"
+  ],
+  "test_live_voice::test_state_is_announced_once_the_data_channel_can_carry_it": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-recording\", \"state\": \"off\"}"
+  ],
+  "test_live_voice::test_user_transcript_is_forwarded_and_only_logged_for_full[full]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"What is on\", \"is_final\": false, \"item_id\": \"item_user_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"What is on my calendar?\", \"is_final\": false, \"item_id\": \"item_user_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"What is on my calendar?\", \"is_final\": true, \"item_id\": \"item_user_1\"}"
+  ],
+  "test_live_voice::test_user_transcript_is_forwarded_and_only_logged_for_full[text]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"What is on\", \"is_final\": false, \"item_id\": \"item_user_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"What is on my calendar?\", \"is_final\": false, \"item_id\": \"item_user_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"What is on my calendar?\", \"is_final\": true, \"item_id\": \"item_user_1\"}"
+  ],
+  "test_live_voice_webrtc::test_live_call_over_a_real_webrtc_peer": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello from the model.\", \"is_final\": false, \"item_id\": \"item_asst_1\"}",
+    "{\"type\": \"live-playout\", \"reply_id\": \"item_asst_1\", \"sent_ms\": 20, \"at_sample\": 48464}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello from the model.\", \"is_final\": true, \"item_id\": \"item_asst_1\"}",
+    "{\"type\": \"live-playout\", \"reply_id\": \"item_asst_1\", \"sent_ms\": 220, \"at_sample\": 53744}",
+    "{\"type\": \"live-playout\", \"reply_id\": \"item_asst_1\", \"sent_ms\": 420, \"at_sample\": 58544}",
+    "{\"type\": \"live-playout\", \"reply_id\": \"item_asst_1\", \"sent_ms\": 620, \"at_sample\": 63344}",
+    "{\"type\": \"live-interrupted\"}",
+    "{\"type\": \"live-recording\", \"state\": \"off\", \"detail\": \"the recording could not be started\"}"
+  ],
+  "test_sage2::test_addressed_meeting_grants_separately_held_result": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"expires_ms\": 20000, \"held_id\": \"held_0000000200\", \"held_seq\": 2, \"seq\": 9, \"type\": \"live-reply-held\", \"utterance_id\": \"utt_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Atlas, check that.\", \"is_final\": true, \"item_id\": \"utt_1\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"validated\": true}}",
+    "{\"held_id\": \"held_0000000200\", \"reason\": \"granted\", \"seq\": 11, \"type\": \"live-reply-dropped\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"[Meeting with other people present. Anyone in the room may have asked this. Do not say the owner's private information aloud (contacts, health, finances, private messages, calendar details beyond free/busy, credentials). Prefix EACH sensitive line with PRIVATE: for the owner's screen only. Leave disclosure to the owner.]\\n\\n[Capture cap_123_abcdef. Live transcript: GET http://127.0.0.1:42321/api/parley/captures/cap_123_abcdef/transcript]\\n[Atlas refers to you, the agent.]\\nWhat is the capital of France?\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": true, \"item_id\": \"reply\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"reply\"}}",
+    "{\"expires_ms\": 20000, \"held_id\": \"held_0000000400\", \"held_seq\": 5, \"seq\": 27, \"type\": \"live-reply-held\", \"utterance_id\": \"utt_1\"}"
+  ],
+  "test_sage2::test_busy_then_hosted_mute": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.5s\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_call_leaves_interruption_to_sage": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_cleaned_audio_is_opt_in": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_echo_mismatch_keeps_mic_closed": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.5s\"}"
+  ],
+  "test_sage2::test_free_meeting_start_and_rapid_switch": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_hosted_check_keeps_turn_and_reply_ids": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"Capital? The voice model has already answered the person: \\\"Paris.\\\" Write two lines\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}"
+  ],
+  "test_sage2::test_meeting_cut_during_marker": [
+    "{\"type\": \"live-reply\", \"reply_id\": 1}",
+    "{\"type\": \"live-reply\", \"reply_id\": 2}"
+  ],
+  "test_sage2::test_meeting_final[disconnect]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.5s\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello\", \"is_final\": true, \"item_id\": \"a\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"a\"}}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_meeting_final[reply-first]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello\", \"is_final\": true, \"item_id\": \"a\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"a\"}, \"interrupted\": true}"
+  ],
+  "test_sage2::test_meeting_final[reply]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello\", \"is_final\": true, \"item_id\": \"a\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"a\"}, \"interrupted\": true}"
+  ],
+  "test_sage2::test_meeting_final[transcript-first]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello\", \"is_final\": true, \"item_id\": \"a\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"a\"}, \"interrupted\": true}"
+  ],
+  "test_sage2::test_meeting_leaves_interruption_to_sage": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_meeting_played_pcm[False]": [
+    "{\"type\": \"ready\", \"speak_control\": true}",
+    "{\"type\": \"live-reply\", \"reply_id\": 1, \"playback_ack\": true}",
+    "{\"type\": \"live-reply\", \"reply_id\": 2, \"playback_ack\": true}",
+    "{\"type\": \"live-reply-end\", \"reply_id\": 2}",
+    "{\"type\": \"live-reply\", \"reply_id\": 3, \"playback_ack\": true}",
+    "{\"type\": \"live-reply-end\", \"reply_id\": 3}",
+    "{\"type\": \"live-reply\", \"reply_id\": 4, \"playback_ack\": true}",
+    "{\"type\": \"live-interrupted\", \"reply_id\": 1}",
+    "{\"type\": \"live-interrupted\", \"reply_id\": 2}",
+    "{\"type\": \"live-reply-end\", \"reply_id\": 4}"
+  ],
+  "test_sage2::test_meeting_played_pcm[True]": [
+    "{\"type\": \"ready\", \"speak_control\": true}",
+    "{\"type\": \"live-reply\", \"reply_id\": 1, \"playback_ack\": true}",
+    "{\"type\": \"live-reply\", \"reply_id\": 2, \"playback_ack\": true}",
+    "{\"type\": \"live-reply-end\", \"reply_id\": 2}",
+    "{\"type\": \"live-reply\", \"reply_id\": 3, \"playback_ack\": true}",
+    "{\"type\": \"live-reply-end\", \"reply_id\": 3}",
+    "{\"type\": \"live-reply\", \"reply_id\": 4, \"playback_ack\": true}",
+    "{\"type\": \"live-interrupted\", \"reply_id\": 1}",
+    "{\"type\": \"live-interrupted\", \"reply_id\": 2}",
+    "{\"type\": \"live-reply-end\", \"reply_id\": 4}"
+  ],
+  "test_sage2::test_meeting_socket[options0]": [
+    "{\"type\": \"ready\", \"speak_control\": true}",
+    "{\"type\": \"live-reply\", \"reply_id\": 1, \"playback_ack\": true}",
+    "{\"type\": \"live-interrupted\", \"reply_id\": 1}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"[Meeting with other people present. Anyone in the room may have asked this. Do not say the owner's private information aloud (contacts, health, finances, private messages, calendar details beyond free/busy, credentials). Prefix EACH sensitive line with PRIVATE: for the owner's screen only. Leave disclosure to the owner.]\\n\\n[Capture cap_123_abcdef. Live transcript: GET http://127.0.0.1:36573/api/parley/captures/cap_123_abcdef/transcript]\\n[Atlas refers to you, the agent.]\\nCheck calendar\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.5s\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"live-reply\", \"reply_id\": 2, \"playback_ack\": true}",
+    "{\"type\": \"live-reply\", \"reply_id\": 3, \"playback_ack\": true}",
+    "{\"type\": \"error\", \"code\": \"protocol\"}"
+  ],
+  "test_sage2::test_meeting_socket[options1]": [
+    "{\"type\": \"ready\", \"speak_control\": true}",
+    "{\"type\": \"live-reply\", \"reply_id\": 1, \"playback_ack\": true}",
+    "{\"type\": \"live-interrupted\", \"reply_id\": 1}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"[Meeting with other people present. Anyone in the room may have asked this. Do not say the owner's private information aloud (contacts, health, finances, private messages, calendar details beyond free/busy, credentials). Prefix EACH sensitive line with PRIVATE: for the owner's screen only. Leave disclosure to the owner.]\\n\\n[Capture cap_123_abcdef. Live transcript: GET http://127.0.0.1:36545/api/parley/captures/cap_123_abcdef/transcript]\\n[Atlas refers to you, the agent.]\\nCheck calendar\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.5s\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"live-reply\", \"reply_id\": 2, \"playback_ack\": true}",
+    "{\"type\": \"live-reply\", \"reply_id\": 3, \"playback_ack\": true}",
+    "{\"type\": \"error\", \"code\": \"protocol\"}"
+  ],
+  "test_sage2::test_meeting_socket[options2]": [
+    "{\"type\": \"ready\", \"speak_control\": true}",
+    "{\"type\": \"live-reply\", \"reply_id\": 1, \"playback_ack\": true}",
+    "{\"type\": \"live-interrupted\", \"reply_id\": 1}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"[Meeting with other people present. Anyone in the room may have asked this. Do not say the owner's private information aloud (contacts, health, finances, private messages, calendar details beyond free/busy, credentials). Prefix EACH sensitive line with PRIVATE: for the owner's screen only. Leave disclosure to the owner.]\\n\\n[Capture cap_123_abcdef. Live transcript: GET http://127.0.0.1:39935/api/parley/captures/cap_123_abcdef/transcript]\\n[Atlas refers to you, the agent.]\\nCheck calendar\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.5s\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"live-reply\", \"reply_id\": 2, \"playback_ack\": true}",
+    "{\"type\": \"live-reply\", \"reply_id\": 3, \"playback_ack\": true}",
+    "{\"type\": \"error\", \"code\": \"protocol\"}"
+  ],
+  "test_sage2::test_meeting_speech_mode_echo_without_local_cut[client-never]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_meeting_speech_mode_echo_without_local_cut[server-when_addressed]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_mic_tee_and_grant_after_early_hold[False]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"expires_ms\": 20000, \"held_id\": \"held_0000000200\", \"held_seq\": 2, \"seq\": 9, \"type\": \"live-reply-held\", \"utterance_id\": \"utt_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"At las. Start now.\", \"is_final\": true, \"item_id\": \"utt_1\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"validated\": true}}"
+  ],
+  "test_sage2::test_mic_tee_and_grant_after_early_hold[True]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-playout\", \"reply_id\": \"item_42\", \"sent_ms\": 20, \"at_sample\": 24000}",
+    "{\"expires_ms\": 20000, \"held_id\": \"held_0000000200\", \"held_seq\": 2, \"seq\": 10, \"type\": \"live-reply-held\", \"utterance_id\": \"utt_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"At las. Start now.\", \"is_final\": true, \"item_id\": \"utt_1\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"validated\": true}}"
+  ],
+  "test_sage2::test_off_record_disconnects_the_assist_agent": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_profile_change": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_relay_and_agent_check_share_utterance[False]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"What's on my calendar?\", \"is_final\": true, \"item_id\": \"utt_1\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"validated\": true}}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"What's on my calendar?\\n\\nThe voice model has already answered the person: \\\"Your calendar has a meeting at noon.\\\"\\nWrite two lines in the content field. On the first line, independently answer the question in a few words. On the last line, write exactly CONFIRMED if the voice answer agrees in meaning. Reasonable rounding and loose wording are fine. If anything is wrong, even an extra detail, write only a short spoken correction on the last line, starting with \\\"Actually,\\\" or \\\"Not quite,\\\".\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}"
+  ],
+  "test_sage2::test_relay_and_agent_check_share_utterance[True]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"What's on my calendar?\", \"is_final\": true, \"item_id\": \"utt_1\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"validated\": true}}",
+    "{\"type\": \"live-delegation\", \"state\": \"started\", \"request\": \"What's on my calendar?\\n\\nThe voice model has already answered the person: \\\"Your calendar has a meeting at noon.\\\"\\nWrite two lines in the content field. On the first line, independently answer the question in a few words. On the last line, write exactly CONFIRMED if the voice answer agrees in meaning. Reasonable rounding and loose wording are fine. If anything is wrong, even an extra detail, write only a short spoken correction on the last line, starting with \\\"Actually,\\\" or \\\"Not quite,\\\".\"}",
+    "{\"type\": \"live-delegation\", \"state\": \"finished\"}"
+  ],
+  "test_sage2::test_socket_delegation": [],
+  "test_sage2::test_stt_input_negotiation[False-False]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_stt_input_negotiation[True-False]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-state\", \"state\": \"reconnecting\", \"detail\": \"retrying in 0.0s\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_stt_input_negotiation[True-True]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_timed_self_speech": [],
+  "test_sage2::test_trace[alignment]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_trace[before_audio]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Ready.\", \"is_final\": false, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_3\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Ready.\", \"is_final\": true, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_3\"}}"
+  ],
+  "test_sage2::test_trace[cancel]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Stop\", \"is_final\": false, \"item_id\": \"item_1\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"item_1\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": false, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"item_3\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": true, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"item_3\"}}"
+  ],
+  "test_sage2::test_trace[cancel_inject]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_trace[deadlines]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_trace[deferred]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_trace[duplicate_inject]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": false, \"item_id\": \"item_1\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"item_1\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": true, \"item_id\": \"item_1\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"item_1\"}}"
+  ],
+  "test_sage2::test_trace[extras]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_trace[granted_call]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"expires_ms\": 20000, \"held_id\": \"held_0000000200\", \"held_seq\": 2, \"seq\": 9, \"type\": \"live-reply-held\", \"utterance_id\": \"utt_1\"}",
+    "{\"held_id\": \"held_0000000200\", \"reason\": \"granted\", \"seq\": 11, \"type\": \"live-reply-dropped\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": false, \"item_id\": \"item_4\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_4\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": true, \"item_id\": \"item_4\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_4\"}}",
+    "{\"expires_ms\": 20000, \"held_id\": \"held_0000000400\", \"held_seq\": 5, \"seq\": 27, \"type\": \"live-reply-held\", \"utterance_id\": \"utt_1\"}"
+  ],
+  "test_sage2::test_trace[held_result]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"held_id\": \"held_0000000300\", \"reason\": \"granted\", \"seq\": 11, \"type\": \"live-reply-dropped\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": false, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"item_3\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": true, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"item_3\"}}"
+  ],
+  "test_sage2::test_trace[later_reply]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Let me check.\", \"is_final\": false, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Let me check.\", \"is_final\": true, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": false, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_3\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": true, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_3\"}}"
+  ],
+  "test_sage2::test_trace[mute_queue]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Kept.\", \"is_final\": false, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_5\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Kept.\", \"is_final\": true, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_5\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Later.\", \"is_final\": false, \"item_id\": \"item_7\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_7\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Later.\", \"is_final\": true, \"item_id\": \"item_7\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_7\"}}"
+  ],
+  "test_sage2::test_trace[mute_reply]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Stop\", \"is_final\": false, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Back.\", \"is_final\": false, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_5\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Back.\", \"is_final\": true, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_5\"}}"
+  ],
+  "test_sage2::test_trace[mute_stale]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_trace[muted_arrival]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Kept.\", \"is_final\": false, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_5\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Kept.\", \"is_final\": true, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_5\"}}"
+  ],
+  "test_sage2::test_trace[native_race]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Checking\", \"is_final\": false, \"item_id\": \"item_4\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_3\", \"reply_id\": \"item_4\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Checking\", \"is_final\": true, \"item_id\": \"item_4\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_3\", \"reply_id\": \"item_4\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"New.\", \"is_final\": false, \"item_id\": \"item_6\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_3\", \"reply_id\": \"item_6\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"New.\", \"is_final\": true, \"item_id\": \"item_6\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_3\", \"reply_id\": \"item_6\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Old.\", \"is_final\": false, \"item_id\": \"item_8\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_3\", \"reply_id\": \"item_8\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Old.\", \"is_final\": true, \"item_id\": \"item_8\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_3\", \"reply_id\": \"item_8\"}}"
+  ],
+  "test_sage2::test_trace[promise_retry]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Let me check.\", \"is_final\": false, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Let me check.\", \"is_final\": true, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": false, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_5\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": true, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_5\"}}"
+  ],
+  "test_sage2::test_trace[quiet_queue]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello\", \"is_final\": false, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello there.\", \"is_final\": false, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Hello there.\", \"is_final\": true, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": false, \"item_id\": \"item_6\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_6\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": true, \"item_id\": \"item_6\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_6\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Later.\", \"is_final\": false, \"item_id\": \"item_8\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_8\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Later.\", \"is_final\": true, \"item_id\": \"item_8\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_8\"}}"
+  ],
+  "test_sage2::test_trace[revoke_grant]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"expires_ms\": 20000, \"held_id\": \"held_0000000200\", \"held_seq\": 2, \"seq\": 7, \"type\": \"live-reply-held\", \"utterance_id\": null}"
+  ],
+  "test_sage2::test_trace[same_query]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"One.\", \"is_final\": false, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_3\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"One.\", \"is_final\": true, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_3\"}}"
+  ],
+  "test_sage2::test_trace[settings]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-state\", \"state\": \"error\", \"detail\": \"Unsupported Sage settings\"}",
+    "{\"type\": \"live-state\", \"state\": \"error\", \"detail\": \"Unsupported Sage settings\"}",
+    "{\"type\": \"live-state\", \"state\": \"error\", \"detail\": \"Unsupported Sage settings\"}",
+    "{\"type\": \"live-state\", \"state\": \"error\", \"detail\": \"A command requires event_id\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Ready.\", \"is_final\": false, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_3\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Ready.\", \"is_final\": true, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_3\"}}"
+  ],
+  "test_sage2::test_trace[stale_grant]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"expires_ms\": 20000, \"held_id\": \"held_0000000200\", \"held_seq\": 2, \"seq\": 9, \"type\": \"live-reply-held\", \"utterance_id\": \"utt_1\"}",
+    "{\"held_id\": \"held_0000000200\", \"reason\": \"replaced\", \"seq\": 13, \"type\": \"live-reply-dropped\"}",
+    "{\"expires_ms\": 20000, \"held_id\": \"held_0000000300\", \"held_seq\": 3, \"seq\": 14, \"type\": \"live-reply-held\", \"utterance_id\": \"utt_3\"}",
+    "{\"held_id\": \"held_0000000300\", \"reason\": \"granted\", \"seq\": 21, \"type\": \"live-reply-dropped\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Granted\", \"is_final\": false, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_3\", \"reply_id\": \"item_5\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Granted\", \"is_final\": true, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_3\", \"reply_id\": \"item_5\"}}",
+    "{\"expires_ms\": 20000, \"held_id\": \"held_0000000400\", \"held_seq\": 6, \"seq\": 32, \"type\": \"live-reply-held\", \"utterance_id\": \"utt_3\"}",
+    "{\"held_id\": \"held_0000000400\", \"reason\": \"muted\", \"seq\": 34, \"type\": \"live-reply-dropped\"}"
+  ],
+  "test_sage2::test_trace[superseded]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}"
+  ],
+  "test_sage2::test_trace[transit]": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"It's\", \"is_final\": false, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"It's Paris.\", \"is_final\": false, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"It's Paris.\", \"is_final\": true, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}"
+  ],
+  "test_sage2::test_word_clock_after_long_silence": [
+    "{\"type\": \"live-state\", \"state\": \"connecting\"}",
+    "{\"type\": \"stt-down\"}",
+    "{\"type\": \"live-state\", \"state\": \"ready\"}",
+    "{\"type\": \"listening\"}",
+    "{\"expires_ms\": 20000, \"held_id\": \"held_0000000200\", \"held_seq\": 2, \"seq\": 9, \"type\": \"live-reply-held\", \"utterance_id\": \"utt_1\"}",
+    "{\"type\": \"live-transcript\", \"role\": \"user\", \"text\": \"Hey, Atlas. Are you there?\", \"is_final\": true, \"item_id\": \"utt_1\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"validated\": true}}"
+  ]
+}

@@ -1,11 +1,11 @@
 """Recorder-graph transport for a normal live meeting. Only the proxy admits invitations."""
 import asyncio
 import base64
-import re
 import time
 
 from aiohttp import web
 
+import voice_protocol as vp
 from live_sinks import sinks_for
 from live_session import VoiceSession
 from live_io import FRAME_BYTES, MeetingSocketIO
@@ -40,9 +40,11 @@ class MeetingSocket:
                 continue
             if msg.type != web.WSMsgType.TEXT:
                 raise ValueError()
-            event = msg.json()
-            kind = event.get("type") if isinstance(event, dict) else None
-            if kind == "meeting-mute" and isinstance(event.get("muted"), bool):
+            event = vp.decode(msg.json(), "socket", "bridge")
+            if event is None:
+                continue  # invalid playback report
+            kind = vp.kind(event)
+            if kind == "meeting-mute":
                 await self.session.set_meeting_mute(event["muted"])
             elif kind == "live-playback":
                 if report := self.io.playback_report(event):
@@ -51,18 +53,18 @@ class MeetingSocket:
                 await self.session.patch_profile(event)
             elif kind == "camera-off":
                 self.session.on_camera_off()
-            elif kind == "camera-frame" and isinstance(event.get("jpeg"), str):
+            elif kind == "camera-frame":
                 now = time.monotonic()
                 if now - self.last_image >= 1:
                     jpeg = event["jpeg"]
                     if len(base64.b64decode(jpeg, validate=True)) > 262144:
                         raise ValueError()
                     self.last_image = now
-                    self.session.on_frame_message(dict(id=int(now * 1000), part=0, parts=1, data=jpeg))
+                    self.session.on_frame_message(vp.frame(int(now * 1000), 0, 1, jpeg))
             else:
                 raise ValueError()
 
-    async def run(self, start, proxy, spec, *, closing=None):
+    async def run(self, start: vp.VoiceEvent, proxy, spec, *, closing=None):
         self.io = MeetingSocketIO(self.ws, make_peer_id(), continuous_pcm=start.get("continuous_pcm") is True)
         chat = start["chat_id"]
         cfg = LiveConfig.from_env(meeting=start["meeting"], save="off")
@@ -94,16 +96,13 @@ async def handle(request, proxy, spec, *, closing=None):
         msg = await ws.receive(timeout=14)
         if msg.type != web.WSMsgType.TEXT:
             raise ValueError()
-        start = msg.json()
-        if not (isinstance(start, dict) and start.get("type") == "start" and start.get("mode") == "live"
-                and start.get("liveCallSave") == "off" and isinstance(start.get("muted"), bool)
-                and all(isinstance(start.get(k), str) and start[k].strip() for k in ("meeting", "chat_id", "capture_id"))
-                and re.fullmatch(r"cap_[0-9]+_[0-9a-f]{6}", start["capture_id"])):
+        start = vp.decode(msg.json(), "socket", "bridge")
+        if start is None or vp.kind(start) != "start":
             raise ValueError()
         await MeetingSocket(ws).run(start, proxy, spec, closing=closing)
     except (ValueError, ConnectionError, TimeoutError) as exc:
         if not ws.closed:
             protocol = isinstance(exc, ValueError)
-            await ws.send_json(dict(type="error", code="protocol" if protocol else "upstream"))
+            await ws.send_json(vp.error("protocol" if protocol else "upstream"))
             await ws.close(code=1002 if protocol else 1011)
     return ws

@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+import voice_protocol as vp
 import agent_turn
 from live_context import LiveConfig, StartContext
 from live_dump import LiveDump
@@ -227,11 +228,11 @@ class Sinks:
         rec = self.recorder
         payload = None
         if rec is None:
-            payload = {"type": "live-recording", "state": "off"}
+            payload = vp.recording("off")
         elif rec.capture_id and not rec.failed:
-            payload = {"type": "live-recording", "state": "on", "capture_id": rec.capture_id}
+            payload = vp.recording("on", capture_id=rec.capture_id)
         elif rec.failed:
-            payload = {"type": "live-recording", "state": "off", "detail": "the recording could not be started"}
+            payload = vp.recording("off", detail="the recording could not be started")
         return payload
 
     def close(self, reason, counters):

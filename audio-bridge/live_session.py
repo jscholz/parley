@@ -9,6 +9,7 @@ import logging
 import time
 from typing import Any, Deque, Dict, Optional, Set, Tuple
 
+import voice_protocol as vp
 import live_protocol as proto
 from agent_turn import AgentReply
 from live_assist import AssistPort, BridgeLink, hosted_request, profile, wrap_request
@@ -207,9 +208,7 @@ class VoiceSession:
         ))
 
     def _state(self, state: str, detail: str = "") -> None:
-        payload: Dict[str, Any] = {"type": "live-state", "state": state}
-        if detail:
-            payload["detail"] = detail
+        payload = vp.state(state, detail)
         sent = self.io.send_event(payload)
         if state != "error":  # an error is an event; the others are where we are
             self._last_state = payload
@@ -234,7 +233,7 @@ class VoiceSession:
         if self._last_state is not None and not self.io.send_event(self._last_state):
             return
         if self._ready:
-            self.io.send_event({"type": "listening"})
+            self.io.send_event(vp.listening())
         self.announce_recording()
         self._unannounced = False
 
@@ -317,12 +316,12 @@ class VoiceSession:
         if self.wants_playback:
             self.io.report_playout(item, self.playout_ms, self.input_samples)
 
-    async def playback(self, report):
+    async def playback(self, report: vp.VoiceEvent):
         item = report.get("reply_id")
         if not item or not self.io.accepts_report(item, self.playout_item, self.previous_item):
             return
-        fields = {k: report.get(k) for k in ("played_ms", "at_sample", "queued_ms") if k != "queued_ms" or k in report}
-        if any(type(v) is not int or v < 0 for v in fields.values()):
+        fields = vp.playback_fields(report)
+        if fields is None:
             return
         self.sinks.record("report", report)
         if self._caps.has("playback_ack"):
@@ -449,7 +448,7 @@ class VoiceSession:
 
     # ── camera frames ─────────────────────────────────────────────────
 
-    def on_frame_message(self, msg: Dict[str, Any]) -> None:
+    def on_frame_message(self, msg: vp.VoiceEvent) -> None:
         """A piece of a camera frame from the client's data channel."""
         frame = self._frames.feed(msg)
         if frame is None:
@@ -490,7 +489,7 @@ class VoiceSession:
             task.add_done_callback(self._tool_tasks.discard)
         logger.info("[live] peer %s camera off: %d recent frame(s) forgotten", self.context.peer_id, dropped)
 
-    async def patch_profile(self, payload: Dict[str, Any]) -> None:
+    async def patch_profile(self, payload: vp.VoiceEvent) -> None:
         # Merge when the task runs so consecutive partial updates compose.
         await self.update_profile(self.identity.updated(payload))
 
@@ -574,7 +573,7 @@ class VoiceSession:
     def _clear_idle_warning(self, why: str) -> None:
         if self._idle_warned:
             self._idle_warned = False
-            self.io.send_event({"type": "live-idle-cleared"})
+            self.io.send_event(vp.idle_cleared())
             logger.info("[live] peer %s idle warning cleared (%s)", self.context.peer_id, why)
 
     def _clock_ms(self) -> int:
@@ -608,7 +607,7 @@ class VoiceSession:
         # say "the model is not keeping up", never a flood.
         if self.frames_dropped - self._dropped_reported >= 10:
             self._dropped_reported = self.frames_dropped
-            self.io.send_event({"type": "live-camera", "state": "dropped", "dropped": self.frames_dropped})
+            self.io.send_event(vp.camera(self.frames_dropped))
 
     async def _close_ws(self) -> None:
         ws, self._ws = self._ws, None
@@ -814,7 +813,7 @@ class VoiceSession:
             left = event.get("seconds_left")
             left = int(left) if isinstance(left, (int, float)) and not isinstance(left, bool) and left > 0 else 60
             self._idle_warned = True
-            self.io.send_event({"type": "live-idle-warning", "seconds_left": left})
+            self.io.send_event(vp.idle_warning(left))
             logger.info("[live] peer %s server will close the call for silence in %ds", self.context.peer_id, left)
         elif kind == proto.S_SAGE_SESSION_ENDING:
             reason = str(event.get("reason") or "")
@@ -834,9 +833,9 @@ class VoiceSession:
                         self.context.peer_id, event.get("kept_items"), event.get("kept_tokens"), dropped)
         elif kind in (proto.S_SAGE_REPLY_HELD, proto.S_SAGE_REPLY_DROPPED):
             if self.config.meeting and kind == proto.S_SAGE_REPLY_HELD:
-                self.io.send_event({**event, "type": "live-reply-held"})
+                self.io.send_event(vp.reply_held(event))
             elif self.sage2 and kind == proto.S_SAGE_REPLY_DROPPED:
-                self.io.send_event({**event, "type": "live-reply-dropped"})
+                self.io.send_event(vp.reply_dropped(event))
             logger.info("[live] peer %s %s held_id=%s utterance_id=%s held_seq=%s reason=%s",
                         self.context.peer_id, kind, event.get("held_id"), event.get("utterance_id"),
                         event.get("held_seq"), event.get("reason"))
@@ -982,7 +981,7 @@ class VoiceSession:
         self._session_ready.set()
         self._state("ready")
         # The client's "your turn" cue, as in the other call modes.
-        if not self.io.send_event({"type": "listening"}):
+        if not self.io.send_event(vp.listening()):
             self._unannounced = True
 
     def _on_error(self, event: Dict[str, Any]) -> None:
@@ -1106,7 +1105,7 @@ class VoiceSession:
             self._interrupted_items.add(item)
         logger.info("[live] peer %s server cancelled its reply: dropped %d ms of queued audio",
                     self.context.peer_id, unplayed * FRAME_MS)
-        self.io.send_event({"type": "live-interrupted"})
+        self.io.send_event(vp.interrupted())
         if item and fed:
             await self.send_provider(proto.item_truncate(item, max(0, fed - unplayed) * FRAME_MS))
 
@@ -1129,7 +1128,7 @@ class VoiceSession:
             "[live] peer %s interrupted (%s): dropped %d ms of queued reply",
             self.context.peer_id, why, unplayed * FRAME_MS,
         )
-        self.io.send_event({"type": "live-interrupted"})
+        self.io.send_event(vp.interrupted())
         if item and fed:
             heard_ms = max(0, fed - unplayed) * FRAME_MS
             await self.send_provider(proto.item_truncate(item, heard_ms))
@@ -1158,10 +1157,6 @@ class VoiceSession:
             self._meeting_transcripts.pop(item_id, None)
         if role == "assistant":
             self.sinks.record("text", text, item_id)
-        payload: Dict[str, Any] = {
-            "type": "live-transcript", "role": role, "text": text,
-            "is_final": final, "item_id": self._line_id(item_id),
-        }
         meta = {}
         if self.sage2:
             line = dict(self.scope(), kind="line", utterance_id=item_id if role == "user" else self.reply_utterances.get(item_id))
@@ -1170,9 +1165,10 @@ class VoiceSession:
             elif self.client:
                 line["validated"] = True
             meta["live_ask"] = line
-            payload.update(meta)
-        if final and role == "assistant" and item_id in self._interrupted_items:
-            payload["interrupted"] = True  # the user did not hear all of this
+        payload = vp.transcript(
+            role, text, final, self._line_id(item_id), live_ask=meta.get("live_ask"),
+            interrupted=final and role == "assistant" and item_id in self._interrupted_items,
+        )
         self.io.send_event(payload)
         if final:
             if (self.sage2 or self.config.meeting) and item_id:
@@ -1264,7 +1260,7 @@ class VoiceSession:
             "[live] peer %s asking the agent: %s%s", self.context.peer_id,
             request[:120], "..." if len(request) > 120 else "",
         )
-        self.io.send_event({"type": "live-delegation", "state": "started", "request": request})
+        self.io.send_event(vp.delegation("started", request=request))
         self.io.touch()
         started = time.monotonic()
         # The frames are chosen NOW (what the camera showed when asked) but
@@ -1316,8 +1312,7 @@ class VoiceSession:
             "[live] peer %s agent %s after %.1fs (%d chars)", self.context.peer_id,
             "answered" if reply.ok else f"failed: {reply.error}", time.monotonic() - started, len(reply.text),
         )
-        self.io.send_event({"type": "live-delegation", "state": "finished" if reply.ok else "failed",
-                  **({} if reply.ok else {"detail": reply.error})})
+        self.io.send_event(vp.delegation("finished") if reply.ok else vp.delegation("failed", detail=reply.error))
         return reply
 
 

@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import math
-from typing import Literal, Required, TypedDict, cast
+import re
+from typing import Literal, Mapping, Required, TypedDict, cast
 
 Transport = Literal["dc", "socket", "signaling"]
 
@@ -95,6 +96,7 @@ def _fields(kind: str, transport: Transport):
         "meeting-mute": (dict(muted=bool), {}),
         "agent-profile": ({}, profile),
         "live-keepalive": ({}, {}),
+        "barge": ({}, {}),
         "live-frame": (dict(id=int, part=int, parts=int, data=str), {}),
         "live-camera-off": ({}, {}),
         "camera-frame": (dict(jpeg=str), {}),
@@ -115,17 +117,88 @@ def _valid(rule, value) -> bool:
     return type(value) is rule
 
 
-def decode(wire: object, transport: Transport, policy: Literal["strict", "receiving"] = "strict") -> VoiceEvent | None:
+def _offer(wire: dict) -> dict:
+    # Signaling shares its route with talk and stream. Preserve defaulting,
+    # error precedence and the old conversation alias on all three paths.
+    mode = (wire.get("mode") or "stream").lower()
+    if wire.get("captions_only"):
+        raise ValueError("Meeting transcription uses recorder uploads")
+    if not wire.get("sdp") or (wire.get("type") or "offer") != "offer":
+        raise ValueError("missing or non-offer sdp")
+    if mode not in {"stream", "talk", "live"}:
+        raise ValueError(f"invalid mode {mode!r}; expected 'stream', 'talk' or 'live'")
+    meeting = wire.get("meeting")
+    if mode == "live" and meeting is not None and (not isinstance(meeting, str) or not meeting.strip()):
+        raise ValueError("meeting requires an agent name")
+    offer = dict(wire, type="offer", mode=mode)
+    if not offer.get("conv_name") and offer.get("session_id"):
+        offer["conv_name"] = offer["session_id"]
+    return offer
+
+
+def playback_fields(report: Mapping) -> dict[str, int] | None:
+    """Malformed reports are ignored even on the meeting socket."""
+    fields = {}
+    for key in ("played_ms", "at_sample", "queued_ms"):
+        if key == "queued_ms" and key not in report:
+            continue
+        value = report.get(key)
+        if type(value) is not int or value < 0:
+            return None
+        fields[key] = value
+    return fields
+
+
+def _piece(wire: dict) -> VoiceEvent:
+    # FrameAssembler counts malformed pieces and historically accepts
+    # int-convertible indices. Pass an incomplete frame for rejection.
+    try:
+        fid, part, parts = (int(wire[key]) for key in ("id", "part", "parts"))
+        if isinstance(wire.get("data"), str):
+            return frame(fid, part, parts, wire["data"])
+    except (KeyError, ValueError, TypeError, OverflowError):
+        pass
+    return {"type": "live-frame"}
+
+
+def decode(wire: object, transport: Transport,
+           policy: Literal["strict", "receiving", "bridge"] = "strict") -> VoiceEvent | None:
+    """Bridge admission preserves the original transport-specific rejection rules."""
+    if policy == "bridge" and transport == "signaling":
+        # The HTTP reader supplies a mapping. Keep its original failure
+        # path for non-object JSON, outside the offer validation errors.
+        wire = _offer(cast(dict, wire))
     if not isinstance(wire, dict) or not isinstance(wire.get("type"), str):
         raise ValueError("invalid")
     kind = wire["type"]
+    if policy == "bridge":
+        if kind == "live-playback":
+            # Do not round float groups into real ones. Preserve dump extensions.
+            expected = int if transport == "socket" else str
+            if type(wire.get("reply_id")) is not expected or playback_fields(wire) is None:
+                return None
+            return cast(VoiceEvent, wire.copy())
+        if transport == "dc":
+            if kind == "live-frame":
+                return _piece(wire)
+            if kind not in ("agent-profile", "meeting-mute", "live-keepalive", "live-camera-off", "barge"):
+                # Only the discriminator is shared with turn-based commands.
+                return {"type": kind}
+        if transport == "socket":
+            if kind == "start":
+                if (not all(isinstance(wire.get(k), str) and wire[k].strip()
+                            for k in ("meeting", "chat_id", "capture_id"))
+                        or not re.fullmatch(r"cap_[0-9]+_[0-9a-f]{6}", wire["capture_id"])):
+                    raise ValueError("invalid")
+            elif kind not in ("agent-profile", "meeting-mute", "camera-frame", "camera-off"):
+                raise ValueError("invalid")
     fields = _fields(kind, transport)
     if fields is None:
         return None
     version = wire.get("version", 1)
     if policy == "strict" and (type(version) not in (int, float) or version != 1):
         raise ValueError("version")
-    if kind == "offer":
+    if kind == "offer" and policy != "bridge":
         if not _valid("nullable", wire.get("conv_name")) or not isinstance(wire.get("session_id", ""), str):
             raise ValueError("invalid")
         if not wire.get("conv_name") and wire.get("session_id"):
@@ -138,8 +211,20 @@ def decode(wire: object, transport: Transport, policy: Literal["strict", "receiv
         if key not in wire and key in optional:
             continue
         value = wire.get(key)
+        if policy == "bridge":
+            if key == "agentAliases" and isinstance(value, list):
+                # Identity counts the first eight slots before filtering.
+                value = [a for a in value[:8] if isinstance(a, str)]
+            if key == "recorder_ms":
+                # StartContext accepts Python ints (including bool), never floats.
+                result[key] = value if isinstance(value, int) and 0 <= value < 2**53 else 0
+                continue
+            if kind == "offer" and key in ("sdp", "conv_name", "chat_id", "keyterms", "voice"):
+                # Signaling handles legacy values, including numeric vocabulary.
+                result[key] = value
+                continue
         if not _valid(rule, value):
-            if policy == "receiving" and key in optional:
+            if policy != "strict" and key in optional:
                 continue
             raise ValueError("invalid")
         result[key] = int(value) if rule in (int, "uint32") else value
@@ -151,3 +236,122 @@ def encode(event: VoiceEvent, transport: Transport) -> dict:
     if wire is None:
         raise ValueError("invalid")
     return dict(wire)
+
+
+def kind(event: VoiceEvent) -> str:
+    return event["type"]
+
+
+# Construct in wire order. encode() canonicalizes fixture fields and would
+# reorder transcripts and strip provider extensions on forwarded holds.
+def state(state: str, detail: str = "") -> VoiceEvent:
+    event: VoiceEvent = {"type": "live-state", "state": state}
+    if detail:
+        event["detail"] = detail
+    return event
+
+
+def listening() -> VoiceEvent:
+    return {"type": "listening"}
+
+
+def stt_down() -> VoiceEvent:
+    return {"type": "stt-down"}
+
+
+def stt_up() -> VoiceEvent:
+    return {"type": "stt-up"}
+
+
+def link_quality(state: str, stalled_s: float | None = None) -> VoiceEvent:
+    event: VoiceEvent = {"type": "link-quality", "state": state}
+    if stalled_s is not None:
+        event["stalled_s"] = stalled_s
+    return event
+
+
+def recording(state: str, *, capture_id: str | None = None, detail: str | None = None) -> VoiceEvent:
+    event: VoiceEvent = {"type": "live-recording", "state": state}
+    if capture_id is not None:
+        event["capture_id"] = capture_id
+    if detail is not None:
+        event["detail"] = detail
+    return event
+
+
+def idle_cleared() -> VoiceEvent:
+    return {"type": "live-idle-cleared"}
+
+
+def idle_warning(seconds_left: float) -> VoiceEvent:
+    return {"type": "live-idle-warning", "seconds_left": seconds_left}
+
+
+def camera(dropped: int) -> VoiceEvent:
+    return {"type": "live-camera", "state": "dropped", "dropped": dropped}
+
+
+def reply_held(provider: dict[str, object]) -> VoiceEvent:
+    return cast(VoiceEvent, {**provider, "type": "live-reply-held"})
+
+
+def reply_dropped(provider: dict[str, object]) -> VoiceEvent:
+    return cast(VoiceEvent, {**provider, "type": "live-reply-dropped"})
+
+
+def interrupted(reply_id: int | None = None) -> VoiceEvent:
+    event: VoiceEvent = {"type": "live-interrupted"}
+    if reply_id is not None:
+        event["reply_id"] = reply_id
+    return event
+
+
+def transcript(role: str, text: str, is_final: bool, item_id: str, *,
+               live_ask: dict | None = None, interrupted: bool = False) -> VoiceEvent:
+    event: VoiceEvent = {"type": "live-transcript", "role": role, "text": text,
+                         "is_final": is_final, "item_id": item_id}
+    if live_ask is not None:
+        event["live_ask"] = live_ask
+    if interrupted:
+        event["interrupted"] = True
+    return event
+
+
+def delegation(state: str, *, request: str = "", detail: str = "") -> VoiceEvent:
+    event: VoiceEvent = {"type": "live-delegation", "state": state}
+    if state == "started":
+        event["request"] = request
+    elif state == "failed":
+        event["detail"] = detail
+    return event
+
+
+def playout(reply_id: str, sent_ms: int, at_sample: int) -> VoiceEvent:
+    return {"type": "live-playout", "reply_id": reply_id, "sent_ms": sent_ms, "at_sample": at_sample}
+
+
+def ready() -> VoiceEvent:
+    return {"type": "ready", "speak_control": True}
+
+
+def reply(reply_id: int, playback_ack: bool) -> VoiceEvent:
+    event: VoiceEvent = {"type": "live-reply", "reply_id": reply_id}
+    if playback_ack:
+        event["playback_ack"] = True
+    return event
+
+
+def reply_end(reply_id: int) -> VoiceEvent:
+    return {"type": "live-reply-end", "reply_id": reply_id}
+
+
+def error(code: str) -> VoiceEvent:
+    return {"type": "error", "code": code}
+
+
+def answer(peer_id: str, sdp: str, mode: str, description_type: str = "answer") -> VoiceEvent:
+    return {"peer_id": peer_id, "type": description_type, "sdp": sdp, "mode": mode}
+
+
+def frame(fid: int, part: int, parts: int, data: str) -> VoiceEvent:
+    return {"type": "live-frame", "id": fid, "part": part, "parts": parts, "data": data}

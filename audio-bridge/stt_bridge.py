@@ -80,6 +80,7 @@ import time
 import uuid
 from typing import Any, AsyncIterator, Dict, Optional
 
+import voice_protocol as vp
 import reply_mute
 from config import VoiceConfig
 from providers import Transcript, get_stt_provider
@@ -500,7 +501,7 @@ class _LinkQualityMonitor:
                 "[stt-bridge] peer %s LINK RECOVERED: mic frames flowing for "
                 "%.1fs", self.peer.peer_id, now - (self.healthy_since or now),
             )
-            send_data_channel(self.peer, {"type": "link-quality", "state": "ok"})
+            send_data_channel(self.peer, vp.link_quality("ok"))
             return
         # Still bad. Republish so the client's evidence deadline can be
         # renewed — a LEVEL, not a repeated alert (the cue is edge-only).
@@ -509,13 +510,7 @@ class _LinkQualityMonitor:
             self._send(stalled_for)
 
     def _send(self, stalled_for: float) -> None:
-        send_data_channel(self.peer, {
-            "type": "link-quality",
-            "state": "degraded",
-            # Diagnostic only — the client renders a binary indicator.
-            # Present so a "why did it chime" report is answerable.
-            "stalled_s": round(stalled_for, 1),
-        })
+        send_data_channel(self.peer, vp.link_quality("degraded", round(stalled_for, 1)))
 
 
 async def _link_quality_watchdog(monitor: "_LinkQualityMonitor") -> None:
@@ -972,7 +967,7 @@ async def _run_stt(
                 # after a successful send so a too-early attempt doesn't
                 # consume the once-per-turn announcement and leave the
                 # PWA without its "your turn" listening chime.
-                if send_data_channel(peer, {"type": "listening"}):
+                if send_data_channel(peer, vp.listening()):
                     listening_announced = True
                     logger.info(
                         "[stt-bridge] peer %s: announced listening (dc open)",
@@ -1007,7 +1002,7 @@ async def _run_stt(
                     if degraded:
                         degraded = False
                         peer.extra["stt_down"] = False
-                        send_data_channel(peer, {"type": "stt-up"})
+                        send_data_channel(peer, vp.stt_up())
                         logger.info(
                             "[stt-bridge] peer %s STT recovered", peer.peer_id,
                         )
@@ -1024,7 +1019,7 @@ async def _run_stt(
                 if not degraded:
                     degraded = True
                     peer.extra["stt_down"] = True
-                    send_data_channel(peer, {"type": "stt-down"})
+                    send_data_channel(peer, vp.stt_down())
             else:
                 # Clean completion — _pcm_iter returned on the pump's None
                 # sentinel, so the track is gone and there is nothing left

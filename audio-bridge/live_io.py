@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
+import voice_protocol as vp
 import live_protocol as proto
 
 logger = logging.getLogger("live_voice")
@@ -49,7 +50,7 @@ class VoiceIO(Protocol):
     @property
     def closed(self) -> bool: ...
     def touch(self) -> None: ...
-    def send_event(self, msg: dict) -> bool: ...
+    def send_event(self, msg: vp.VoiceEvent) -> bool: ...
     def play(self, pcm: bytes, *, item: str, response=None, continuation=False) -> None: ...
     def cut(self, *, response=None, item=None) -> None: ...
     def finish(self) -> None: ...
@@ -70,7 +71,7 @@ class RtcIO:
     def report_playout(self, item, ms, sample):
         # Every 200 ms and at queue drain, including short replies.
         if ms % 200 == 20 or not self.queued_frames():
-            self.send_event(dict(type="live-playout", reply_id=item, sent_ms=ms, at_sample=sample))
+            self.send_event(vp.playout(item, ms, sample))
 
     def accepts_report(self, item, current, previous):
         return item in (current, previous)
@@ -254,7 +255,7 @@ class MeetingSocketIO:
             self.item = None
         for i in sorted(ids):
             del self.groups[i]
-            self.controls.put_nowait(dict(type="live-interrupted", reply_id=i))
+            self.controls.put_nowait(vp.interrupted(i))
 
     def finish(self):
         if self.item is not None and self.continuous_pcm:
@@ -274,9 +275,9 @@ class MeetingSocketIO:
         self.frames.put_nowait((self.reply, item, data))
 
     def send_event(self, msg):
-        if msg["type"] == "live-delegation":
+        if vp.kind(msg) == "live-delegation":
             self.controls.put_nowait(msg)
-        elif msg["type"] == "live-state" and msg["state"] in ("ready", "reconnecting", "failed", "ended"):
+        elif vp.kind(msg) == "live-state" and msg["state"] in ("ready", "reconnecting", "failed", "ended"):
             if msg["state"] == "reconnecting":
                 self.reply_items.clear()
             self.controls.put_nowait(msg)
@@ -287,7 +288,7 @@ class MeetingSocketIO:
             while not self.ready.is_set():
                 msg = await self.controls.get()
                 if msg.get("state") == "ready":
-                    await self.ws.send_json(dict(type="ready", speak_control=True))
+                    await self.ws.send_json(vp.ready())
                     self.ready.set()
                 elif msg.get("state") in ("ended", "failed"):
                     raise ConnectionError()
@@ -295,7 +296,7 @@ class MeetingSocketIO:
             msg = await self.controls.get()
             async with self.writer:
                 await self.ws.send_json(msg)
-            if msg["type"] == "live-state" and msg.get("state") in ("ended", "failed"):
+            if vp.kind(msg) == "live-state" and msg.get("state") in ("ended", "failed"):
                 return
 
     async def playback(self):
@@ -308,13 +309,11 @@ class MeetingSocketIO:
                 if reply not in self.groups:
                     continue
                 if pcm is None:
-                    await self.ws.send_json(dict(type="live-reply-end", reply_id=reply))
+                    await self.ws.send_json(vp.reply_end(reply))
                     continue
                 deadline = max(deadline, time.monotonic() - .001) + len(pcm) / 48000
                 if reply != previous:
-                    marker = dict(type="live-reply", reply_id=reply)
-                    if self.wants_playback:
-                        marker["playback_ack"] = True
+                    marker = vp.reply(reply, self.wants_playback)
                     self.reply_items[reply] = item
                     await self.ws.send_json(marker)
                     previous = reply

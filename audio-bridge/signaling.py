@@ -70,6 +70,7 @@ except ImportError:  # pragma: no cover
     web = None  # type: ignore
     AIOHTTP_AVAILABLE = False
 
+import voice_protocol as vp
 from config import VoiceConfig
 from peer import (
     AIORTC_AVAILABLE,
@@ -124,19 +125,14 @@ async def handle_offer(request: "web.Request", *, closing=None) -> "web.Response
         )
 
     try:
-        payload = await _read_json(request)
+        payload = vp.decode(await _read_json(request), "signaling", "bridge")
     except ValueError as e:
         return _err(str(e))
 
-    sdp = payload.get("sdp") or ""
-    sdp_type = payload.get("type") or "offer"
-    mode = (payload.get("mode") or "stream").lower()
-    if payload.get("captions_only"):
-        return _err("Meeting transcription uses recorder uploads")
-    if not sdp or sdp_type != "offer":
-        return _err("missing or non-offer sdp")
-    if mode not in {"stream", "talk", "live"}:
-        return _err(f"invalid mode {mode!r}; expected 'stream', 'talk' or 'live'")
+    assert payload is not None
+    sdp = payload["sdp"]
+    sdp_type = vp.kind(payload)
+    mode = payload["mode"]
     live_config = None
     if mode == "live":
         # Live voice: a speech-to-speech model holds the call (live_voice.py).
@@ -145,8 +141,6 @@ async def handle_offer(request: "web.Request", *, closing=None) -> "web.Response
         # answers that there is no chat to ask in.
         import live_voice
         meeting = payload.get("meeting")
-        if meeting is not None and (not isinstance(meeting, str) or not meeting.strip()):
-            return _err("meeting requires an agent name")
         live_config = live_voice.LiveConfig.from_env(save=payload.get("liveCallSave"), meeting=meeting)
         if not live_config.configured:
             return _err(
@@ -171,11 +165,7 @@ async def handle_offer(request: "web.Request", *, closing=None) -> "web.Response
     # treated as conv_name; the bridge passes it through as
     # body["conversation"] when dispatching to /api/<backend>/responses,
     # so voice and text turns chain through one session row.
-    conv_name = (
-        payload.get("conv_name")
-        or payload.get("session_id")
-        or ""
-    ).strip() or None
+    conv_name = (payload.get("conv_name") or "").strip() or None
 
     # chat_id is the hermes-gateway path's session-routing primitive,
     # opaque UUID minted PWA-side per conversation (see
@@ -374,12 +364,7 @@ async def handle_offer(request: "web.Request", *, closing=None) -> "web.Response
         peer_id, mode, conv_name or "<none>", chat_id or "<none>",
     )
 
-    return web.json_response({
-        "peer_id": peer_id,
-        "type": pc.localDescription.type,
-        "sdp": munged_sdp,
-        "mode": mode,
-    })
+    return web.json_response(vp.answer(peer_id, munged_sdp, mode, pc.localDescription.type))
 
 
 _OPUS_FMTP_PARAMS = (

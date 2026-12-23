@@ -797,8 +797,9 @@ May ignore: `voice`, the transcription model name, `tool_choice`,
 The owners of the JSON contract are `audio-bridge/voice_protocol.py`,
 `src/audio/realtime/voiceProtocol.ts` and `mobile/ios/ParleyNative/Core/VoiceProtocol.swift`.
 All three read [the same examples](../contracts/voice-events-fixtures.json) in tests.
-Swift uses its codec in production. The web and bridge tables below describe
-their existing readers, pending adoption.
+Swift and the bridge use their codecs in production. The web entries describe
+the existing readers pending adoption. The bridge constructs outgoing events
+in wire order and forwards provider hold and drop extensions intact.
 
 Direction names the sender. DC means the WebRTC data channel for calls and
 web meetings. Socket means the phone meeting WebSocket. Signaling covers
@@ -808,13 +809,14 @@ handshakes have the same readers as `agent-profile`.
 
 | Direction | Transport | Type | Fields | Readers and meaning |
 |---|---|---|---|---|
-| Client → bridge | Signaling | `offer` | `mode: live`, `sdp`, `chat_id?`, `conv_name?`, `session_id?`, `liveCallSave?`, `keyterms?`, `voice?`, `echoCancelled?`, profile, `meeting?`, `capture_id?`, `recorder_ms?` | Signaling selects live mode and sets remote SDP. It reads nullable conversation name or legacy session ID, filters vocabulary, and stores the TTS voice (live provider voice comes from configuration). StartContext takes keyterms, chat routing and echo status. Proxy and LiveConfig enforce saving (text by default, full or off, meetings off). Meeting fields follow the start row. |
+| Client → bridge | Signaling | `offer` | `mode: live`, `sdp`, `chat_id?`, `conv_name?`, `session_id?`, `liveCallSave?`, `keyterms?`, `voice?`, `echoCancelled?`, profile, `meeting?`, `capture_id?`, `recorder_ms?` | Signaling selects live mode and sets remote SDP. It reads nullable conversation name or legacy session ID, filters vocabulary, and stores the TTS voice (live provider voice comes from configuration). StartContext takes chat routing and echo status. Live STT uses agent names for keyterms. Proxy and LiveConfig enforce saving (text by default, full or off, meetings off). Meeting fields follow the start row. |
 | Bridge → client | Signaling | `answer` | `peer_id`, `sdp`, `mode` | Web and phone use peer ID for ICE and teardown and SDP for remote description. Web uses type, phone assumes answer. Neither needs the returned mode. |
 | Client → bridge | Socket | `start` | `mode: live`, `liveCallSave: off`, `meeting`, `capture_id`, `chat_id`, `muted`, `continuous_pcm?`, `recorder_ms?`, `echoCancelled?`, profile | Proxy checks invitation, active capture and linked chat, replaces meeting and agent labels. MeetingSocket validates mode, save, IDs, label and initial mute. StartContext routes transcript to capture, aligns recorder offset (default 0 ms), sets identity and echo handling (default raw). VoiceSession uses mute and continuous PCM (default false) for audio gating and partial packets. |
 | Bridge → client | Socket | `ready` | `speak_control` | Proxy opens binary forwarding on type. MeetingAgent requires true before audio or controls. This replaces the first ready state. |
 | Bridge or proxy → client | Socket | `error` | `code` | MeetingAgent maps the code to a local failure reason. Bridge sends protocol or upstream, proxy can also refuse admission. |
 | Client → bridge | Both | `agent-profile` | `agentLabel?`, `agentAliases?` (strings), `agentAbout?`, `meetingAgentSpeak?` | Identity updates label, alternate names, description and speak mode. Missing fields retain previous values. Speak mode is addressed (default) or free. A mode change alone is a valid patch. |
 | Client → bridge | Both | `meeting-mute` | `muted` (boolean) | VoiceSession suppresses and cuts output while listening continues. |
+| Client → bridge | DC | `barge` | — | Interrupts live playback. Shared with talk mode. |
 | Client → bridge | DC | `live-keepalive` | — | VoiceSession clears idle warning and requests continued listening. |
 | Client → bridge | DC | `live-frame` | `id`, `part`, `parts`, `data` | Frame assembler groups by ID, orders zero-based pieces, checks count and decodes base64 JPEG (§9). |
 | Client → bridge | DC | `live-camera-off` | — | VoiceSession clears camera backlog. |
@@ -871,9 +873,11 @@ forward only string `agentLabel`, `agentAbout` and `meetingAgentSpeak`
 values and a string array for `agentAliases`. Unknown or mistyped keys
 are discarded before sending.
 
-Admission checks (capture format,
-authorization, limits and timing) remain with the transport. The existing
-bridge socket still rejects unknown incoming controls until codec adoption.
+The bridge receive policy checks nonblank meeting and chat names, capture
+format and initial mute. Unknown socket controls and malformed starts cause
+a protocol error and close 1002. Invalid playback reports are ignored on
+both transports. Playback counters and socket group IDs must be JSON integers.
+The transport still enforces readiness, authorization, limits and timing.
 
 HTTP failures carry `error.message` and `error.type` (phone also accepts a
 string error). Generic ICE and close requests use `peer_id`, plus
