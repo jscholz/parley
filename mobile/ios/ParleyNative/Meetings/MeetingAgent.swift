@@ -12,6 +12,12 @@ final class MeetingAgent {
     private(set) var failure: String?
     private(set) var available = false
     var speaking: Bool { playing > 0 && !muted }
+    private var working = false
+    private var reconnecting = false
+    var presence: AgentPresenceState {
+        AgentPresenceState.resolve(.meeting, connected: connected, reconnecting: reconnecting, failed: failure != nil,
+                                   speaking: speaking, working: working, muted: muted)
+    }
     private var playing = 0
     private var sentSamples = 0
     private var micEnd = 0.0
@@ -87,6 +93,7 @@ final class MeetingAgent {
 
     func remove() {
         invited = false
+        reconnecting = false
         disconnect()
         muted = false
         failure = nil
@@ -94,15 +101,31 @@ final class MeetingAgent {
 
     private(set) var speakMode = "addressed"
 
-    func setSpeakMode(_ mode: String) {
-        guard let api, mode != speakMode else { return }
+    private var modeWrite: Task<Void, Never>?
+    private var modeRevision = 0
+
+    func loadSpeakMode(api: ParleyAPI) async {
+        let revision = modeRevision
+        guard !invited, modeWrite == nil, let prefs = try? await api.prefs(),
+              !invited, revision == modeRevision else { return }
+        speakMode = prefs["meetingAgentSpeak"] as? String ?? "addressed"
+    }
+
+    func setSpeakMode(_ mode: String, using settingsAPI: ParleyAPI? = nil) {
+        guard let api = settingsAPI ?? self.api, mode != speakMode else { return }
+        modeRevision += 1
+        let revision = modeRevision
+        let pendingWrite = modeWrite
         let previous = speakMode
         speakMode = mode
         control(["type": "agent-profile", "meetingAgentSpeak": mode])
-        Task {
+        // VERIFY-COMPILE: Check MainActor isolation of serialized speaking preference writes.
+        modeWrite = Task { @MainActor in
+            await pendingWrite?.value
+            defer { if revision == modeRevision { modeWrite = nil } }
             do { try await api.setPref("meetingAgentSpeak", mode) }
             catch {
-                guard speakMode == mode else { return }
+                guard revision == modeRevision, speakMode == mode else { return }
                 speakMode = previous
                 if connected { control(["type": "agent-profile", "meetingAgentSpeak": previous]) }
             }
@@ -138,7 +161,9 @@ final class MeetingAgent {
         watchdog = nil
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
+        if connected && invited { reconnecting = true }
         connected = false
+        working = false
         pending = 0
         reporting?.cancel()
         relay?.connect(nil)
@@ -163,6 +188,8 @@ final class MeetingAgent {
         guard let resource = api.absolute("/api/parley/captures/\(capture)/transcript") else { return fail(id, .invalidReply) }
         // VERIFY-COMPILE: Verify cookie storage and task cancellation across recorder replacements.
         preparing = Task {
+            await modeWrite?.value
+            guard token == id, !Task.isCancelled else { return }
             let prefs = try? await api.prefs()
             var access = URLRequest(url: resource, cachePolicy: .reloadIgnoringLocalCacheData)
             access.setValue("invite", forHTTPHeaderField: "X-Parley-Meeting")
@@ -190,6 +217,7 @@ final class MeetingAgent {
         ws.resume()
         speakMode = prefs["meetingAgentSpeak"] as? String ?? "addressed"
         var start = LiveAgentProfile.fields(prefs)
+        // The meeting recorder owns persistence. The voice socket must not create a second capture.
         start.merge(["type": "start", "mode": "live", "meeting": agentName(prefs["agentName"] as? String), "capture_id": capture,
                      "chat_id": chat, "liveCallSave": "off", "muted": muted || !audible]) { _, new in new }
         // VERIFY-COMPILE: use the same wall clock as frames, including on rejoin.
@@ -254,6 +282,7 @@ final class MeetingAgent {
         case "ready":
             guard event["speak_control"] as? Bool == true else { return fail(id, .speakControl) }
             lastPong = Date()
+            reconnecting = false
             connected = true
             control(["type": "meeting-mute", "muted": muted || !audible])
             profileObserver = LiveAgentProfile.observe { [weak self] fields in
@@ -261,9 +290,14 @@ final class MeetingAgent {
                 self?.control(fields)
             }
             NativeRecorder.shared.withRelay(relay) { $0.listen(id) }
+        case "live-delegation":
+            if let state = event["state"] as? String, let step = LiveCallState.Delegation(rawValue: state) {
+                working = step == .started
+            }
         case "live-state":
             if let state = event["state"] as? String {
-                if state == "ready" { sentSamples = 0 }
+                if state == "ready" { sentSamples = 0; reconnecting = false }
+                if state == "reconnecting" { reconnecting = true; working = false }
                 if state == "ended" || state == "failed" { fail(id, .server) }
             }
         case "error": fail(id, .serverError(code: event["code"] as? String))

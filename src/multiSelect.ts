@@ -31,7 +31,7 @@ export async function confirmChatDelete(ids: string[], prompt: string): Promise<
     if (!Number.isInteger(count) || count < 0) throw Error();
     if (count) {
       const subject = ids.length === 1 ? 'This chat contains' : 'These chats contain';
-      prompt += `\n\n${subject} ${count} ${count === 1 ? 'meeting. It' : 'meetings. They'} will be deleted too.`;
+      prompt += `\n\n${subject} ${count} ${count === 1 ? 'recording. It' : 'recordings. They'} will be deleted too.`;
     }
     return window.confirm(prompt);
   } catch {

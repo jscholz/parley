@@ -66,6 +66,9 @@ struct AppShell: View {
         .environment(audio.call)
     }
 
+    // Only the frontmost host may mount the camera preview layer.
+    private var presenceInNavigation: Bool { !showMore && !showRecording }
+
     private var navigation: some View {
         NavigationStack(path: $path) {
             ChatListPage(chats: chats.chats, pinned: chats.pinned, unread: chats.unread, unreadCounts: chats.unreadCounts, agentLabel: agentLabel,
@@ -89,10 +92,11 @@ struct AppShell: View {
                          onNew: { open(.fresh(AppShell.mintChatID())) },
                          onOpenDraft: { chatID in open(.fresh(chatID)) },
                          onMore: { showMore = true },
-                         onRefresh: { await chats.refresh(api: api) })
+                         onRefresh: { await chats.refresh(api: api) }, showPresence: path.isEmpty && presenceInNavigation)
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: ChatRoute.self) { route in
                     ChatScreen(api: api, hub: hub, route: route, agentLabel: agentLabel, chats: chats, audio: audio, jumpKey: $jumpKey,
+                               showPresence: presenceInNavigation && path.last?.chatID == route.chatID,
                                onShowPins: { showPins = true },
                                onForked: { original, copy, title, undo in
                                    // Open the copy, then trim it. The undo is sent ONLY to the copy, never to the chat forked from.
@@ -122,16 +126,8 @@ struct AppShell: View {
                 openChat(chatID, title: title)
             }
         }
-        // Keep the microphone and camera controls reachable away from the original chat.
-        .overlay {
-            if path.isEmpty && MeetingRecorder.shared.camera.active {
-                CallSelfView(camera: MeetingRecorder.shared.camera)
-            } else if path.isEmpty && audio.call.camera.active {
-                CallSelfView(camera: audio.call.camera)
-            }
-        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if audio.call.isActive && audio.call.chatID != path.last?.chatID {
+            if audio.call.isActive && !audio.call.realtimeActive && audio.call.chatID != path.last?.chatID {
                 CallBar(call: audio.call).background(Theme.Colors.surface)
             } else if path.isEmpty, let message = audio.call.error {
                 HStack {
@@ -142,7 +138,11 @@ struct AppShell: View {
                 .padding(Theme.Space.md).background(Theme.Colors.surface)
             }
         }
-        .sheet(isPresented: $showRecording) { RecordingSheet(recorder: MeetingRecorder.shared) }
+        .sheet(isPresented: $showRecording) {
+            RecordingSheet(recorder: MeetingRecorder.shared)
+                .overlay { PresenceOverlay(call: audio.call) }
+                .modifier(PocketLockCover(call: audio.call))
+        }
         .sheet(isPresented: $showAttention) {
             AttentionSheet(center: attention, api: api, chatTitle: chatTitle) { chatID in
                 showAttention = false
@@ -252,10 +252,7 @@ struct AppShell: View {
                 path = [.saved(chats.chats[n])]
             }
         }
-        .fullScreenCover(isPresented: Binding(get: { MeetingRecorder.shared.locked },
-                                              set: { MeetingRecorder.shared.locked = $0 })) {
-            MeetingLock(recorder: MeetingRecorder.shared)
-        }
+        .modifier(PocketLockCover(call: audio.call, enabled: presenceInNavigation))
         .onReceive(NotificationCenter.default.publisher(for: .meetingDeleted)) { event in
             if let id = event.object as? String { docs.discardMeeting(id) }
         }
@@ -343,6 +340,8 @@ struct ChatListPage: View {
     var onOpenDraft: (String) -> Void = { _ in }
     let onMore: () -> Void
     let onRefresh: () async -> Void
+    let showPresence: Bool
+    @Environment(CallSession.self) private var call
     @State private var search = UserDefaults.standard.string(forKey: "search") ?? ""      // `-search <text>`: screenshot hook
     @State private var results: SearchResults?
     @State private var filter: ChatFilter = .all
@@ -379,6 +378,10 @@ struct ChatListPage: View {
                 Image("ParleyMark").resizable().scaledToFit().frame(width: 26, height: 26).foregroundStyle(Theme.Colors.accent)
                 Text("Parley").font(.system(.title2, design: .serif).weight(.semibold))
                 Spacer()
+                if call.realtimeActive {
+                    CallMuteButton(call: call)
+                    CallButton(call: call, start: {})
+                }
                 if true {
                     Button("Documents, pins and activity", systemImage: "tray.full", action: onPins)
                         .labelStyle(.iconOnly).font(.title3).tint(Theme.Colors.text)
@@ -427,6 +430,7 @@ struct ChatListPage: View {
                 }
                 .padding(.bottom, Theme.Space.xs)
             }
+            Group {
             if !query.isEmpty {
                 SearchResultsList(titleMatches: visible, results: results, query: query,
                                   openChat: { chat in searching = false; onSelect(chat) },
@@ -514,6 +518,8 @@ struct ChatListPage: View {
             .scrollDismissesKeyboard(.immediately)
             .refreshable { await onRefresh() }
             }
+            }
+            .overlay { if showPresence { PresenceOverlay(call: call) } }
 
             Button(action: onMore) {
                 HStack(spacing: Theme.Space.md) {
@@ -750,6 +756,13 @@ struct PinsSheet: View {
     }
 }
 
+func deleteChatMessage(meetingCount: Int) -> String {
+    let base = "The chat and its history are removed from the server. This can't be undone."
+    guard meetingCount > 0 else { return base }
+    let recordings = meetingCount == 1 ? "1 recording. It" : "\(meetingCount) recordings. They"
+    return base + "\n\nThis chat contains \(recordings) will be deleted too."
+}
+
 /// One chat's details, with the two things worth doing to a chat: rename it and delete it.
 private struct ChatInfoSheet: View {
     let api: ParleyAPI
@@ -771,13 +784,6 @@ private struct ChatInfoSheet: View {
         self.rename = rename
         self.delete = delete
         _title = State(initialValue: chat.displayTitle)
-    }
-
-    private var deleteMessage: String {
-        let base = "The chat and its history are removed from the server. This can't be undone."
-        guard meetingCount > 0 else { return base }
-        let meetings = meetingCount == 1 ? "1 meeting. It" : "\(meetingCount) meetings. They"
-        return base + "\n\nThis chat contains \(meetings) will be deleted too."
     }
 
     private var trimmed: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -835,7 +841,7 @@ private struct ChatInfoSheet: View {
                     }
                 }
             } message: {
-                Text(deleteMessage)
+                Text(deleteChatMessage(meetingCount: meetingCount))
             }
         }
         .tint(Theme.Colors.accent)
@@ -855,6 +861,7 @@ struct MoreSheet: View {
     var startAt: Screen?
     let openChat: (String, String) -> Void
     @State private var path: [Screen] = []
+    @Environment(CallSession.self) private var call
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -894,8 +901,29 @@ struct MoreSheet: View {
             }
         }
         .tint(Theme.Colors.accent)
+        .overlay { PresenceOverlay(call: call).padding(.top, 44) }
+        .modifier(PocketLockCover(call: call))
         .presentationDetents([.large])
         .onAppear { if let startAt { path = [startAt] } }
+    }
+
+}
+
+private struct PocketLockCover: ViewModifier {
+    let call: CallSession
+    var enabled = true
+
+    private func unlock() {
+        MeetingRecorder.shared.locked = false
+        call.locked = false
+    }
+
+    func body(content: Content) -> some View {
+        let presented = Binding(get: { enabled && (MeetingRecorder.shared.locked || call.locked) },
+                                set: { if !$0 { unlock() } })
+        return content.fullScreenCover(isPresented: presented) {
+            PocketLock(unlock: unlock)
+        }
     }
 }
 

@@ -49,9 +49,36 @@ final class CallSession {
     }
     private var voiceOverride = UserDefaults.standard.object(forKey: "parley.speakReplies") as? Bool
     private var sensitivityOverride = UserDefaults.standard.object(forKey: "parley.bargeSensitivity") as? Int
-    var styles: [CallStyle] { CallCapabilities.styles(capabilities) }
+    #if DEBUG
+    // Never assign selection or camera.wanted here. Both persist user preferences.
+    fileprivate var isGallery = false
+
+    static func gallery(listening: Bool) -> CallSession {
+        let call = CallSession()
+        call.isGallery = true
+        if listening {
+            call.phase = .listening
+            call.transport = .duplex
+            _ = call.live.receive(Data(#"{"type":"listening"}"#.utf8))
+            call.micLevels = (0..<Dictation.waveformBars).map { 0.5 + 0.18 * sin(Double($0) * 1.7) }
+        }
+        return call
+    }
+    #endif
+
+    var styles: [CallStyle] {
+        #if DEBUG
+        if isGallery { return CallStyle.allCases }
+        #endif
+        return CallCapabilities.styles(capabilities)
+    }
     var selection: CallStyle {
-        get { (preference.style ?? legacyStyle).resolved(in: styles) }
+        get {
+            #if DEBUG
+            if isGallery { return .realtime }
+            #endif
+            return (preference.style ?? legacyStyle).resolved(in: styles)
+        }
         set {
             if preference.transcription == nil { preference.transcription = legacyTranscription }
             preference.style = newValue
@@ -83,7 +110,6 @@ final class CallSession {
     private var useServerVoice = true
     private(set) var live = LiveCallState()
     private(set) var speechChat: String?
-    private var speechPeer: String?
     private(set) var showNotice = false
     let camera = LiveCamera()
     private var recorder: Dictation?
@@ -149,7 +175,15 @@ final class CallSession {
     private var api: ParleyAPI?
     private var voice = ""
     private var keyterms: [String] = []
-    private(set) var micLevel = 0.0
+    private(set) var micLevels: [Double] = []
+    var locked = false
+    var realtimeActive: Bool { isActive && transport == .duplex }
+    private(set) var failedRealtime = false
+    var presence: AgentPresenceState {
+        if failedRealtime { return .failed }
+        if phase == .connecting && !recovering { return .connecting }
+        return live.presence(muted: muted, recovering: recovering)
+    }
 
     // WebRTC owns the input audio unit. Read its local source and remote
     // receiver levels without opening another recorder or changing routes.
@@ -165,7 +199,8 @@ final class CallSession {
             let audible = level("inbound-rtp") > 0.006
             Task { @MainActor [weak self] in
                 guard let self, self.generation == run else { return }
-                self.micLevel = self.muted ? 0 : min(1, input * 8)
+                self.micLevels.append(self.muted ? 0 : min(1, input * 8))
+                if self.micLevels.count > Dictation.waveformBars { self.micLevels.removeFirst() }
                 self.live.audible = audible
             }
         }
@@ -196,6 +231,7 @@ final class CallSession {
 
     func start(chat: String, api: ParleyAPI, voice: String, keyterms: [String]) async {
         guard phase == .idle, !Self.inProgress else { return }
+        failedRealtime = false
         error = nil
         guard !MeetingRecorder.shared.isRecording, !NativeRecorder.shared.isRunning else {
             error = "A meeting is being recorded. Stop it before starting a call."
@@ -215,7 +251,6 @@ final class CallSession {
         transport = selectedTransport
         live = LiveCallState(save: save)
         speechChat = transport == .duplex ? chat : nil
-        speechPeer = nil
         useServerVoice = serverVoice
         self.voice = capabilities?.voice(defaultVoice: voice, choices: voices) ?? voice
         self.keyterms = capabilities == nil || capabilities?.stt?.capabilities.contains("keyterms") == true ? keyterms : []
@@ -251,9 +286,9 @@ final class CallSession {
         // WebRTC deactivates its own audio unit after peer.close(). A synchronous
         // category change here would race that teardown and reactivate the session.
         if audioConfigured { AudioSessionController.shared.noteCapture(active: false); audioConfigured = false }
-        micLevel = 0
+        micLevels = []
+        locked = false
         // Keep the heard prefix only for lines confirmed by the server.
-        speechPeer = old
         live.endSpeech()
         showNotice = false
         sendAt = nil
@@ -291,6 +326,7 @@ final class CallSession {
             return
         }
         muted.toggle()
+        if muted { micLevels = [] }
         mic?.isEnabled = !muted
     }
 
@@ -354,7 +390,7 @@ final class CallSession {
     func chatEvent(_ event: LiveEvent, player: ReplyPlayer, voice: String) {
         if let speechChat, case .envelope(let envelope) = event,
            envelope.chatID == speechChat, envelope.type == "live_rows" {
-            live.confirm(envelope.spoken, peer: peerID ?? speechPeer)
+            live.confirm(envelope.spoken)
             return
         }
         guard transport == .batch, let chatID, let api, case .envelope(let envelope) = event,
@@ -497,9 +533,10 @@ final class CallSession {
         return leftover?.text
     }
 
-    func dismissError() { error = nil }
+    func dismissError() { error = nil; failedRealtime = false }
 
     private func fail(_ message: String) {
+        failedRealtime = realtimeActive && live.link != .ended
         hangUp()
         error = message
     }
@@ -781,40 +818,12 @@ extension ParleyAPI {
     }
 }
 
-/// Call controls and connection status.
+/// Turn-based call controls and connection status.
 struct CallBar: View {
     let call: CallSession
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if call.transport == .duplex {
-                livePanel
-            }
-            buttons
-        }
-        .padding(Theme.Space.sm)
-    }
-
-    private var livePanel: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if call.showNotice {
-                Text("Live calls are recorded. Both voices, the transcript and snapshots while the camera is on are kept with this chat.")
-            }
-            if let deadline = call.live.idleDeadline {
-                TimelineView(.periodic(from: .now, by: 1)) { tick in
-                    let seconds = ceil(deadline.timeIntervalSince(tick.date))
-                    HStack {
-                        Text(seconds > 0 ? "Call ends in \(Int(exactly: seconds) ?? 60) s ·" : "Call ending…")
-                        Button("Keep going", action: call.keepGoing).foregroundStyle(Theme.Colors.accent)
-                    }
-                }
-            }
-            if call.camera.paused { Text("Camera paused") }
-            if let note = call.live.note { Text(note).foregroundStyle(Theme.Colors.danger) }
-
-        }
-        .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
-        .padding(.horizontal, Theme.Space.sm)
+        buttons.padding(Theme.Space.sm)
     }
 
     private var buttons: some View {
@@ -826,10 +835,6 @@ struct CallBar: View {
             }
             .disabled(call.transport == .batch && call.phase != .listening)
             .accessibilityLabel(call.muted ? "Unmute" : "Mute")
-            if call.transport == .duplex {
-                ProgressView(value: call.micLevel).progressViewStyle(.linear).frame(width: 32)
-                    .accessibilityLabel("Microphone level")
-            }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: Theme.Space.xs) {
                     Circle().fill(dot).frame(width: 8, height: 8)
@@ -839,30 +844,12 @@ struct CallBar: View {
                             .accessibilityLabel("Weak connection")
                     }
                 }
-                if call.transport == .duplex {
-                    HStack(spacing: 4) {
-                        if call.live.save == .full {
-                            Circle().fill(call.live.recording == .on ? Theme.Colors.danger : Theme.Colors.textSecondary)
-                                .frame(width: 7, height: 7)
-                        }
-                        Text(call.live.recordingLabel).font(Theme.Fonts.caption)
-                    }.accessibilityElement(children: .combine)
-                } else {
-                    Text(call.poorLink ? "Weak connection" : hint)
-                        .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
-                        .lineLimit(1).truncationMode(.tail)
-                }
+                Text(call.poorLink ? "Weak connection" : hint)
+                    .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                    .lineLimit(1).truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if call.transport == .duplex {
-                Button(action: call.camera.toggle) {
-                    Image(systemName: call.camera.busy ? "video.fill" : "video.slash.fill")
-                        .foregroundStyle(call.camera.busy ? Theme.Colors.accent : Theme.Colors.text)
-                        .frame(width: 40, height: 40).background(Theme.Colors.surfaceRaised, in: Circle())
-                }
-                .disabled(call.camera.send == nil)
-                .accessibilityLabel(call.camera.busy ? "Camera off" : "Camera on")
-            } else if call.phase == .speaking {
+            if call.phase == .speaking {
                 Button { call.interrupt() } label: {
                     Image(systemName: "hand.raised.fill").frame(width: 40, height: 40)
                         .background(Theme.Colors.surfaceRaised, in: Circle())
@@ -897,11 +884,10 @@ struct CallBar: View {
         case .idle: return ""
         case .connecting: return "Connecting…"
         case .listening:
-            if call.transport == .duplex && call.live.speaking { return "\(agentRoleLabel()) speaking" }
             return call.muted ? "Muted" : "Listening"
-        case .thinking: return call.transport == .duplex ? "Asking the agent" : "Working…"
+        case .thinking: return "Working…"
         case .speaking: return "Speaking"
-        case .reconnecting: return call.transport == .duplex ? "Reconnecting to the agent…" : "Reconnecting…"
+        case .reconnecting: return "Reconnecting…"
         }
     }
 
@@ -928,47 +914,110 @@ struct CallBar: View {
     }
 }
 
+struct RealtimeStatus: View {
+    let call: CallSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(call.presence.label).font(Theme.Fonts.small.weight(.semibold))
+                if call.poorLink { Image(systemName: "wifi.exclamationmark").accessibilityLabel("Weak connection") }
+                Waveform(levels: call.micLevels).frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+            }
+            if call.live.recording == .off || call.live.recording == .unknown {
+                Text(call.live.recordingLabel).foregroundStyle(Theme.Colors.danger)
+            } else if call.showNotice {
+                Text("Live calls are recorded. Both voices, the transcript and snapshots while the camera is on are kept with this chat.")
+            }
+            if let deadline = call.live.idleDeadline {
+                TimelineView(.periodic(from: .now, by: 1)) { tick in
+                    let seconds = ceil(deadline.timeIntervalSince(tick.date))
+                    HStack {
+                        Text(seconds > 0 ? "Call ends in \(Int(exactly: seconds) ?? 60) s ·" : "Call ending…")
+                        Button("Keep going", action: call.keepGoing).foregroundStyle(Theme.Colors.accent)
+                    }
+                }
+            }
+            if call.camera.paused { Text("Camera paused") }
+            if let note = call.live.note { Text(note).foregroundStyle(Theme.Colors.danger) }
+        }
+        .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+        .padding(.horizontal, Theme.Space.sm)
+    }
+}
+
+struct CallMuteButton: View {
+    let call: CallSession
+
+    var body: some View {
+        Button { call.toggleMute() } label: {
+            Image(systemName: call.muted ? "mic.slash.fill" : "mic")
+                .foregroundStyle(call.muted ? Theme.Colors.danger : Theme.Colors.text)
+                .frame(width: 40, height: 44)
+        }.accessibilityLabel(call.muted ? "Unmute" : "Mute")
+    }
+}
+
 struct CallButton: View {
     let call: CallSession
     let start: () -> Void
 
     @AppStorage(AdvancedSettings.key) private var advanced = false
-    private var video: Bool { call.selection == .realtime && call.camera.wanted }
+    private var video: Bool {
+        #if DEBUG
+        if call.isGallery { return false }
+        #endif
+        return call.selection == .realtime && call.camera.wanted
+    }
 
     @State private var showingOptions = false
 
     var body: some View {
         HStack(spacing: 0) {
-            Button(action: start) {
-                if video {
-                    Image(systemName: "video.fill").font(.system(size: 15)).foregroundStyle(Theme.Colors.onAccent)
-                        .frame(width: 30, height: 30).background(Theme.Colors.accent, in: Circle())
-                        .frame(width: 40, height: 44)
-                } else {
-                    Image(systemName: "waveform.circle.fill").font(.system(size: 30)).symbolRenderingMode(.palette)
-                        .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent).frame(width: 40, height: 44)
+            if call.realtimeActive {
+                Button { call.hangUp() } label: {
+                    Image(systemName: "phone.down.fill").font(.system(size: 15))
+                        .foregroundStyle(Theme.Colors.onDanger)
+                        .frame(width: 30, height: 30).background(Theme.Colors.danger, in: Circle())
+                        .frame(width: 44, height: 44)
                 }
-            }
-            .accessibilityLabel(video ? "Start a Realtime video call" : "Start a call, " + call.selection.label)
-            if advanced || call.styles.count > 1 || call.selection == .realtime {
-                Button { showingOptions = true } label: {
-                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
-                        .frame(width: 30, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("Call options, " + call.selection.label)
-                .popover(isPresented: $showingOptions) {
-                    ViewThatFits(in: .vertical) {
-                        options.fixedSize(horizontal: false, vertical: true)
-                        ScrollView { options }
-                    }
-                    .frame(idealWidth: 320, maxWidth: 320)
-                    .presentationCompactAdaptation(.popover)
-                }
+                .accessibilityLabel("End the call")
+            } else {
+                startButton
             }
         }
     }
 
-    private var options: some View {
+    @ViewBuilder private var startButton: some View {
+        Button(action: start) {
+            if video {
+                Image(systemName: "video.fill").font(.system(size: 15)).foregroundStyle(Theme.Colors.onAccent)
+                    .frame(width: 30, height: 30).background(Theme.Colors.accent, in: Circle())
+                    .frame(width: 40, height: 44)
+            } else {
+                Image(systemName: "waveform.circle.fill").font(.system(size: 30)).symbolRenderingMode(.palette)
+                    .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent).frame(width: 40, height: 44)
+            }
+        }
+        .accessibilityLabel(video ? "Start a Realtime video call" : "Start a call, " + call.selection.label)
+        if advanced || call.styles.count > 1 || call.selection == .realtime {
+            Button { showingOptions = true } label: {
+                Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
+                    .frame(width: 30, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Call options, " + call.selection.label)
+            .popover(isPresented: $showingOptions) {
+                ViewThatFits(in: .vertical) {
+                    options(advanced: advanced).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { options(advanced: advanced) }
+                }
+                .frame(idealWidth: 320, maxWidth: 320)
+                .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+
+    func options(advanced: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             if call.styles.count > 1 {
                 Text("Call style").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -984,13 +1033,14 @@ struct CallButton: View {
                 // Separates the call style from Realtime's own settings, as the line above Live transcription
                 // does for Turn-based.
                 if call.styles.count > 1 { Divider().padding(.vertical, 4) }
-                option("Camera", icon: "video", checked: call.camera.wanted) { call.camera.wanted.toggle() }
-                Text("Save").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                ForEach(LiveCallSave.allCases, id: \.self) { value in
-                    option(value.label, icon: value == .full ? "record.circle" : value == .text ? "doc.text" : "xmark",
-                           checked: call.save == value, highlight: true) { call.chooseSave(value) }
+                option("Camera", icon: "video", checked: video) { call.camera.wanted.toggle() }
+                HStack(spacing: 10) {
+                    Image(systemName: "record.circle").frame(width: 22).foregroundStyle(.secondary)
+                    Toggle("Record audio", isOn: Binding(get: { call.save == .full },
+                                                          set: { call.chooseSave($0 ? .full : .text) }))
+                        .toggleStyle(.switch)
                 }
+                .padding(.horizontal, 10).frame(minHeight: 44)
             }
             if advanced {
                 if call.styles.count > 1 || call.selection == .realtime { Divider().padding(.vertical, 4) }

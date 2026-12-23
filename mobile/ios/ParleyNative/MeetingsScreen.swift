@@ -18,7 +18,7 @@ struct MeetingsScreen: View {
                 if recorder.isBusy {
                     RecordingCard(recorder: recorder, confirmDiscard: $confirmDiscard)
                 } else {
-                    MeetingStart { Task { await recorder.start(styles: call.styles, landing: true) } }
+                    MeetingStart(api: api) { Task { await recorder.start(styles: call.styles, landing: true) } }
                 }
                 if let error = recorder.error { Text(error).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger) }
                 if !recorder.isBusy, recorder.pendingUploads > 0 {
@@ -140,11 +140,10 @@ private struct RecordingTime: View {
 }
 
 struct MeetingStart: View {
+    let api: ParleyAPI
     let start: () -> Void
     @State private var showingOptions = false
-    @AppStorage(MeetingVoicePolicy.joinKey) private var invite = false
     @AppStorage("parley.videoMeeting") private var video = false
-    @Environment(CallSession.self) private var call
 
     var body: some View {
         HStack(spacing: 0) {
@@ -160,24 +159,12 @@ struct MeetingStart: View {
             .accessibilityLabel("Meeting options")
             // VERIFY-COMPILE: Check compact popover sizing and switch interaction on iPhone.
             .popover(isPresented: $showingOptions) {
-                VStack(spacing: 2) {
-                    modeOption("Audio", icon: "mic", isVideo: false)
-                    modeOption("Video", icon: "video", isVideo: true)
-                    if MeetingVoicePolicy.available(in: call.styles) {
-                        Divider()
-                        Toggle(isOn: $invite) {
-                            optionLabel("Include agent", icon: "person.badge.plus")
-                        }
-                        .toggleStyle(.switch)
-                        .padding(.horizontal, 10).padding(.vertical, 7)
-                        .frame(minHeight: 44)
-                    }
-                }
-                .font(.body)
-                .foregroundStyle(.primary)
-                .padding()
-                .frame(idealWidth: 280, maxWidth: 280)
-                .presentationCompactAdaptation(.popover)
+                MeetingStartOptions(api: api)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .padding()
+                    .frame(idealWidth: 280, maxWidth: 280)
+                    .presentationCompactAdaptation(.popover)
             }
         }
         .buttonStyle(.plain)
@@ -185,30 +172,46 @@ struct MeetingStart: View {
         .background(Theme.Colors.accentSoft, in: Capsule())
         .overlay(Capsule().strokeBorder(Theme.Colors.accent, lineWidth: 1.5).allowsHitTesting(false))
     }
+}
 
-    private func optionLabel(_ title: String, icon: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon).frame(width: 22).accessibilityHidden(true)
-            Text(title)
-        }
+struct MeetingStartOptions: View {
+    let api: ParleyAPI
+    @Environment(CallSession.self) private var call
+    @AppStorage(MeetingVoicePolicy.joinKey) private var invite = false
+    @AppStorage("parley.videoMeeting") private var video = false
+    private var agent: MeetingAgent { MeetingRecorder.shared.agent }
+
+    var body: some View {
+        MeetingStartFields(video: $video, available: MeetingVoicePolicy.available(in: call.styles),
+                           invite: $invite, speakMode: Binding(get: { agent.speakMode },
+                                                             set: { agent.setSpeakMode($0, using: api) }))
+            .task { await agent.loadSpeakMode(api: api) }
     }
+}
 
-    private func modeOption(_ title: String, icon: String, isVideo: Bool) -> some View {
-        Button { video = isVideo } label: {
-            HStack {
-                optionLabel(title, icon: icon)
-                Spacer()
-                if video == isVideo {
-                    Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.Colors.accent)
-                        .frame(width: 22).accessibilityHidden(true)
+struct MeetingStartFields: View {
+    @Binding var video: Bool
+    let available: Bool
+    @Binding var invite: Bool
+    @Binding var speakMode: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
+            Picker("Meeting format", selection: $video) {
+                Text("Audio").tag(false)
+                Text("Video").tag(true)
+            }.pickerStyle(.segmented)
+            if available {
+                Toggle("Include agent", isOn: $invite).toggleStyle(.switch)
+                if invite {
+                    Text("Agent speaks").font(Theme.Fonts.small)
+                    Picker("Agent speaks", selection: $speakMode) {
+                        Text("When addressed").tag("addressed")
+                        Text("Freely").tag("free")
+                    }.pickerStyle(.segmented)
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(video == isVideo ? .isSelected : [])
     }
 }
 
@@ -298,8 +301,8 @@ struct RecordingPill: View {
     }
 }
 
-struct MeetingLock: View {
-    let recorder: MeetingRecorder
+struct PocketLock: View {
+    let unlock: () -> Void
 
     var body: some View {
         ZStack {
@@ -307,8 +310,8 @@ struct MeetingLock: View {
             Label("Swipe up to unlock", systemImage: "lock.fill").foregroundStyle(.white)
         }
         .interactiveDismissDisabled()
-        .gesture(DragGesture().onEnded { if $0.translation.height < -90 { recorder.locked = false } })
-        .accessibilityAction(named: "Unlock") { recorder.locked = false }
+        .gesture(DragGesture().onEnded { if $0.translation.height < -90 { unlock() } })
+        .accessibilityAction(named: "Unlock") { unlock() }
     }
 }
 

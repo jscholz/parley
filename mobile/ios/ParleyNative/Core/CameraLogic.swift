@@ -58,12 +58,13 @@ struct SelfViewArea {
     let bounds: CGRect
     let size: CGSize
 
-    /// The caller supplies the keyboard- and safe-area-adjusted viewport, excluding the call bar.
-    init(viewport: CGSize, minimized: Bool) {
+    /// The caller supplies the keyboard- and safe-area-adjusted viewport, excluding the composer.
+    init(viewport: CGSize, minimized: Bool, card: CGSize = CGSize(width: 120, height: 180)) {
         let free = CGRect(x: 12, y: 12, width: max(0, viewport.width - 24), height: max(0, viewport.height - 24))
         bounds = free
-        let compact = minimized || free.height < 132 || free.width < 120
-        size = CGSize(width: min(free.width, compact ? 56 : 120), height: min(free.height, compact ? 56 : 180))
+        let compact = minimized || free.height < card.height || free.width < card.width
+        let side = min(56, free.width, free.height)
+        size = compact ? CGSize(width: side, height: side) : card
     }
 
     func clamp(_ p: CGPoint) -> CGPoint {

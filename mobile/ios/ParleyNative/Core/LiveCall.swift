@@ -1,18 +1,11 @@
 import Foundation
 
 enum LiveCallSave: String, CaseIterable, Sendable {
-    case full, text, off
+    case full, text
 
     init(prefs: [String: Any]) {
-        self = Self(rawValue: prefs["liveCallSave"] as? String ?? "") ?? .full
-    }
-
-    var label: String {
-        switch self {
-        case .full: "Everything"
-        case .text: "Text only"
-        case .off: "Nothing"
-        }
+        let value = prefs["liveCallSave"] as? String
+        self = value == "off" || value == "text" ? .text : .full
     }
 }
 
@@ -239,13 +232,9 @@ struct LiveCallState {
     var audible = false
     var speaking: Bool { lines.contains { $0.started != nil && $0.provisional } }
 
-    mutating func confirm(_ rows: [MessageRow], peer: String?) {
+    mutating func confirm(_ rows: [MessageRow]) {
         for row in rows {
-            guard var item = row.itemID else { continue }
-            if save == .off {
-                guard let peer, item.hasPrefix(peer + ":") else { continue }
-                item = String(item.dropFirst(peer.count + 1))
-            }
+            guard let item = row.itemID else { continue }
             storedItems.insert(row.role + ":" + item)
             guard let index = lines.firstIndex(where: { $0.role == row.role && $0.item == item }) else { continue }
             lines[index].liveMetadata = row.liveMetadata
@@ -302,7 +291,6 @@ struct LiveCallState {
     init(save: LiveCallSave = .full) { self.save = save }
 
     var recordingLabel: String {
-        if save == .off { return "Not saved" }
         if save == .text && (recording == .pending || recording == .on) { return "Text only" }
         return switch recording {
         case .pending: "Starting recording…"

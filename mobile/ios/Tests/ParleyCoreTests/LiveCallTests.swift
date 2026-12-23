@@ -223,7 +223,7 @@ final class DuplexEnvelopeTests: XCTestCase {
         var stored = MessageRow(id: 1, role: "user", content: "Hello!", parleyID: "live_saved")
         stored.kind = "live"
         stored.itemID = "u"
-        state.confirm([stored], peer: nil)
+        state.confirm([stored])
         items = TranscriptItem.fold([stored])
         state.overlay(&items)
         guard items.count == 1, case .spoken(let message, _) = items.first else { return XCTFail() }
@@ -745,7 +745,10 @@ final class LiveCallSaveTests: XCTestCase {
                                                                   voice: "", keyterms: [], save: save))
             XCTAssertEqual(offer["liveCallSave"] as? String, value.rawValue)
         }
-        XCTAssertEqual(LiveCallState(save: .off).recordingLabel, "Not saved")
+        let migrated = LiveCallSave(prefs: ["liveCallSave": "off"])
+        XCTAssertEqual(migrated, .text)
+        XCTAssertEqual(migrated.rawValue, "text")
+        XCTAssertEqual(LiveCallSave.allCases, [.full, .text])
         XCTAssertEqual(LiveCallState(save: .text).recordingLabel, "Text only")
     }
 

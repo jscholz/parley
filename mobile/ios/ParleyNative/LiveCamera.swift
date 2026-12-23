@@ -221,7 +221,7 @@ private final class CameraFeed: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
 }
 
-private struct CameraPreview: UIViewRepresentable {
+struct CameraPreview: UIViewRepresentable {
     let video: AVCaptureVideoPreviewLayer
     let mirrored: Bool
 

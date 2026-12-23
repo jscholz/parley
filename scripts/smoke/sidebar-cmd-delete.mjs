@@ -115,7 +115,7 @@ export default async function run({ page, log }) {
     const ids = await drawerChatIds(page);
     throw new Error(`single delete didn't remove A; drawer = ${JSON.stringify(ids)}`);
   }
-  assert(confirmation.includes('This chat contains 2 meetings. They will be deleted too.'), confirmation);
+  assert(confirmation.includes('This chat contains 2 recordings. They will be deleted too.'), confirmation);
   let ids = await drawerChatIds(page);
   assert(ids.includes(CHAT_B) && ids.includes(CHAT_C),
     `B + C should remain after deleting A; drawer = ${JSON.stringify(ids)}`);

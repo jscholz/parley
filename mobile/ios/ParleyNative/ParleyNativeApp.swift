@@ -7,9 +7,17 @@ struct ParleyNativeApp: App {
     @AppStorage("appearance") private var appearance = ""
     init() { StallWatch.shared.start() }
 
+    @ViewBuilder private var root: some View {
+        #if DEBUG
+        if let gallery = UIGallery.requested { gallery } else { RootView() }
+        #else
+        RootView()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
-            RootView()
+            root
                 .tint(Theme.Colors.accent)
                 .preferredColorScheme(["dark": ColorScheme.dark, "light": ColorScheme.light][appearance])
         }

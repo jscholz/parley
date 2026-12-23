@@ -12,6 +12,7 @@ struct ChatScreen: View {
     let chats: ChatListStore
     let audio: AudioServices
     @Binding var jumpKey: String?
+    let showPresence: Bool
     let onShowPins: () -> Void
     /// (the chat forked from, the copy, its title, turns to undo in the copy)
     let onForked: (String, String, String, Int) -> Void
@@ -57,11 +58,12 @@ struct ChatScreen: View {
     }
 
     init(api: ParleyAPI, hub: LiveHub, route: ChatRoute, agentLabel: String, chats: ChatListStore, audio: AudioServices,
-         jumpKey: Binding<String?>, onShowPins: @escaping () -> Void,
+         jumpKey: Binding<String?>, showPresence: Bool, onShowPins: @escaping () -> Void,
          onForked: @escaping (String, String, String, Int) -> Void, onNewChat: @escaping () -> Void) {
         self.audio = audio
         self.onForked = onForked
         _jumpKey = jumpKey
+        self.showPresence = showPresence
         self.onShowPins = onShowPins
         let chatID = route.chatID
         self.api = api
@@ -94,7 +96,7 @@ struct ChatScreen: View {
                             Greeting()
                             // One press from a cold launch: record a meeting into this new chat.
                             if !MeetingRecorder.shared.isBusy && !audio.call.isActive && !audio.live.isActive && audio.dictation.state == .idle {
-                                MeetingStart {
+                                MeetingStart(api: api) {
                                     audio.player.stop()
                                     Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: true, styles: audio.call.styles, landing: true) }
                                 }
@@ -144,17 +146,14 @@ struct ChatScreen: View {
                         onRecordMeeting: {
                             audio.player.stop()
                             // The transcript is filed in this chat; a chat with nothing in it yet is created for it.
-                            Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: store.items.isEmpty, styles: audio.call.styles) }
+                            Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: store.items.isEmpty, styles: audio.call.styles, landing: true) }
                         }) { text, files, voice in
                 if title.isEmpty { title = text.isEmpty ? "Attachment" : text }
                 return await store.send(text, attachments: files, voice: voice, api: api)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
-            if MeetingRecorder.shared.camera.active {
-                CallSelfView(camera: MeetingRecorder.shared.camera)
-                    .padding(.bottom, composerHeight)
-            } else if audio.call.camera.active {
-                CallSelfView(camera: audio.call.camera)
+            if showPresence {
+                PresenceOverlay(call: audio.call)
                     .padding(.bottom, composerHeight)
             }
         }
@@ -857,6 +856,112 @@ extension MarkdownUI.Theme {
     }
 }
 
+struct MeetingStartSheet<Fields: View>: View {
+    let disabled: Bool
+    let start: () -> Void
+    @ViewBuilder let fields: () -> Fields
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Space.lg) {
+                Text("Record a meeting").font(.headline)
+                fields()
+                Button(action: start) {
+                    Text("Start").frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(disabled)
+            }.padding(Theme.Space.xl)
+        }
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+struct ComposerVoiceButtons: View {
+    let call: CallSession
+    let recording: Bool
+    let showCallButton: Bool
+    let dictate: () -> Void
+    let start: () -> Void
+
+    var body: some View {
+        if call.realtimeActive {
+            CallMuteButton(call: call)
+        } else {
+            Button(action: dictate) { BareIcon(symbol: "mic") }
+                .disabled(call.isActive || recording)
+                .accessibilityLabel("Dictate")
+        }
+        if showCallButton { CallButton(call: call, start: start) }
+    }
+}
+
+struct ComposerRow<Options: View, Buttons: View, DictationContent: View>: View {
+    let call: CallSession
+    @Binding var files: [OutgoingAttachment]
+    @Binding var text: String
+    @Binding var focused: Bool
+    @Binding var quoteInsertion: String?
+    var caret: ComposerCaret?
+    @Binding var wraps: Bool
+    let placeholder: String
+    let dictating: Bool
+    let expanded: Bool
+    @ViewBuilder let menu: () -> Options
+    @ViewBuilder let trailingButtons: () -> Buttons
+    @ViewBuilder let dictationRow: () -> DictationContent
+
+    private var attachMenu: some View {
+        Menu {
+            menu()
+        } label: {
+            BareIcon(symbol: "plus")
+        }
+        .accessibilityLabel("Attach")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !files.isEmpty {
+                AttachmentChips(files: files) { file in files.removeAll { $0.id == file.id } }
+            }
+            HStack(alignment: .bottom, spacing: Theme.Space.xs) {
+                // While dictating the text box stays where it is and stays editable (2026-12-17, as in
+                // Claude's app): only the buttons around it change, to the recording row below. Once the text
+                // wraps, it takes the full width and the buttons move to a row under it (2026-12-18, as Claude,
+                // ChatGPT and the web composer do); back to one row when the text is cleared. The text box
+                // stays the same view throughout (keyboard and caret untouched).
+                if !dictating && !expanded { attachMenu }
+                // A native text view rather than SwiftUI's text field, so that pasting an image or a file works
+                // (it becomes an attachment), as in Claude, WhatsApp and the web composer.
+                ComposerTextView(text: $text, focused: $focused, insertion: $quoteInsertion, caret: caret,
+                                 multiline: $wraps, placeholder: placeholder) { pasted in
+                    Haptics.tap()
+                    files.append(contentsOf: pasted)
+                }
+                .padding(.horizontal, Theme.Space.xs)
+                .padding(.leading, dictating || expanded ? Theme.Space.sm : 0)
+                if !dictating && !expanded { trailingButtons() }
+            }
+            if expanded && !dictating {
+                HStack(spacing: Theme.Space.xs) {
+                    attachMenu
+                    Spacer(minLength: 0)
+                    trailingButtons()
+                }
+            }
+            if call.realtimeActive {
+                RealtimeStatus(call: call)
+            }
+            dictationRow()
+        }
+        .padding(.horizontal, Theme.Space.sm)
+        .frame(minHeight: 52)
+        .floatingGlass(cornerRadius: Theme.Radius.composer)
+    }
+}
+
 /// A floating pill that grows with the text: attach on the left, camera and send on the right. Send is always
 /// there, grey until there is something to send.
 private struct ComposerBar: View {
@@ -891,6 +996,7 @@ private struct ComposerBar: View {
     @State private var showPhotos = false
     @State private var showFiles = false
     @State private var showCamera = false
+    @State private var showMeetingOptions = false
     @State private var focused = false
     /// The text box reports whether its text wraps; once it does the composer is two rows until emptied.
     @State private var wraps = false
@@ -898,6 +1004,9 @@ private struct ComposerBar: View {
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSend: Bool { !trimmed.isEmpty || !files.isEmpty }
+    private var showCallButton: Bool {
+        audio.call.realtimeActive || (!canSend && !audio.call.isActive && !MeetingRecorder.shared.isRecording && !audio.call.styles.isEmpty)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
@@ -911,52 +1020,27 @@ private struct ComposerBar: View {
                 Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
             }
             if let problem = audio.call.error {
-                Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger).padding(.horizontal, Theme.Space.md)
+                HStack {
+                    Text(problem).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger)
+                    Button("Dismiss") { audio.call.dismissError() }
+                }.padding(.horizontal, Theme.Space.md)
             }
-            if audio.call.isActive && audio.call.chatID == chatID {
+            if audio.call.isActive && !audio.call.realtimeActive && audio.call.chatID == chatID {
                 CallBar(call: audio.call).floatingGlass(cornerRadius: Theme.Radius.composer)
             }
             if !audio.call.isActive || audio.call.chatID != chatID || audio.call.transport == .duplex {
-            VStack(alignment: .leading, spacing: 0) {
-                if !files.isEmpty {
-                    AttachmentChips(files: files) { file in files.removeAll { $0.id == file.id } }
-                }
-                HStack(alignment: .bottom, spacing: Theme.Space.xs) {
-                    // While dictating the text box stays where it is and stays editable (2026-12-17, as in
-                    // Claude's app): only the buttons around it change, to the recording row below. Once the text
-                    // wraps, it takes the full width and the buttons move to a row under it (2026-12-18, as Claude,
-                    // ChatGPT and the web composer do); back to one row when the text is cleared. The text box
-                    // stays the same view throughout (keyboard and caret untouched).
-                    if !dictating && !expanded { attachMenu }
-                    // A native text view rather than SwiftUI's text field, so that pasting an image or a file works
-                    // (it becomes an attachment), as in Claude, WhatsApp and the web composer.
-                    ComposerTextView(text: $draft.text, focused: $focused, insertion: $quoteInsertion, caret: caret,
-                                     multiline: $wraps, placeholder: placeholder) { pasted in
-                        Haptics.tap()
-                        files.append(contentsOf: pasted)
-                    }
-                    .padding(.horizontal, Theme.Space.xs)
-                    .padding(.leading, dictating || expanded ? Theme.Space.sm : 0)
-                    if !dictating && !expanded { trailingButtons }
-                }
-                if expanded && !dictating {
-                    HStack(spacing: Theme.Space.xs) {
-                        attachMenu
-                        Spacer(minLength: 0)
-                        trailingButtons
+                ComposerRow(call: audio.call, files: $files, text: $draft.text, focused: $focused,
+                            quoteInsertion: $quoteInsertion, caret: caret, wraps: $wraps, placeholder: placeholder,
+                            dictating: dictating, expanded: expanded, menu: { attachmentOptions },
+                            trailingButtons: { trailingButtons }) {
+                    if dictating {
+                        DictationRow(levels: audio.live.isActive ? audio.live.levels : audio.dictation.levels,
+                                     since: audio.live.isActive ? audio.live.since : dictationSince,
+                                     status: dictationStatus,
+                                     cancel: cancelDictation, stop: { stopDictation(send: false) }, send: { stopDictation(send: true) })
                     }
                 }
-                if dictating {
-                    DictationRow(levels: audio.live.isActive ? audio.live.levels : audio.dictation.levels,
-                                 since: audio.live.isActive ? audio.live.since : dictationSince,
-                                 status: dictationStatus,
-                                 cancel: cancelDictation, stop: { stopDictation(send: false) }, send: { stopDictation(send: true) })
-                }
-            }
-            .padding(.horizontal, Theme.Space.sm)
-            .frame(minHeight: 52)
-            .floatingGlass(cornerRadius: Theme.Radius.composer)
-            .animation(.snappy(duration: 0.18), value: canSend)
+                .animation(.snappy(duration: 0.18), value: canSend)
             }
         }
         .padding(.horizontal, Theme.Space.md)
@@ -1036,6 +1120,15 @@ private struct ComposerBar: View {
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { files.append(contentsOf: urls.compactMap(AttachmentPrep.file(at:))) }
         }
+        .sheet(isPresented: $showMeetingOptions) {
+            MeetingStartSheet(disabled: MeetingRecorder.shared.isBusy || audio.call.isActive || dictating,
+                              start: {
+                                  showMeetingOptions = false
+                                  onRecordMeeting()
+                              }) {
+                MeetingStartOptions(api: api)
+            }
+        }
         .fullScreenCover(isPresented: $showCamera) {
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
                 CameraPicker { image in
@@ -1072,29 +1165,19 @@ private extension ComposerBar {
         }
     }
 
-    private func startMeeting(video: Bool) {
-        UserDefaults.standard.set(video, forKey: "parley.videoMeeting")
-        onRecordMeeting()
-    }
-
     /// The + menu: photos, camera, files, and a meeting.
-    var attachMenu: some View {
-        Menu {
-            Button("Camera", systemImage: "camera") { showCamera = true }
-                .disabled(audio.call.camera.busy || MeetingRecorder.shared.isRecording)
-            Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
-            Button("Files", systemImage: "folder") { showFiles = true }
-            if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
-                Divider()
-                Menu("Record a meeting", systemImage: "record.circle") {
-                    Button("Audio", systemImage: "mic") { startMeeting(video: false) }
-                    Button("Video", systemImage: "video") { startMeeting(video: true) }
-                }
+    @ViewBuilder var attachmentOptions: some View {
+        Button("Camera", systemImage: "camera") { showCamera = true }
+            .disabled(audio.call.camera.busy || MeetingRecorder.shared.isRecording)
+        Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
+        Button("Files", systemImage: "folder") { showFiles = true }
+        if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
+            Divider()
+            Button("Record a meeting", systemImage: "record.circle") {
+                focused = false
+                showMeetingOptions = true
             }
-        } label: {
-            BareIcon(symbol: "plus")
         }
-        .accessibilityLabel("Attach")
     }
 
     /// Clear (or restore), the mic, and send — or, with nothing to send, a hands-free call.
@@ -1117,17 +1200,14 @@ private extension ComposerBar {
         }
         // Always there, text or not: typing, pasting and dictating interleave (2026-12-17); the words land where
         // the caret was.
-        Button { startDictation() } label: { BareIcon(symbol: "mic") }
-            .disabled(audio.call.isActive || MeetingRecorder.shared.isRecording)
-            .accessibilityLabel("Dictate")
-        if !canSend && !audio.call.isActive && !MeetingRecorder.shared.isRecording && !audio.call.styles.isEmpty {
-            CallButton(call: audio.call) {
-                audio.player.stop()
-                MeetingAudio.shared.stop()
-                focused = false
-                Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
-            }
-        } else {
+        ComposerVoiceButtons(call: audio.call, recording: MeetingRecorder.shared.isRecording,
+                             showCallButton: showCallButton, dictate: startDictation) {
+            audio.player.stop()
+            MeetingAudio.shared.stop()
+            focused = false
+            Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
+        }
+        if canSend || !showCallButton {
             Button {
                 submit()
             } label: {
@@ -1256,7 +1336,7 @@ private struct DictationRow: View {
 
 /// The voice as it is spoken, as in the web app's recorder bar: one bar per moment, newest on the right, height in
 /// proportion to loudness (no smoothing, so it stops when the voice stops), a dot for silence.
-private struct Waveform: View {
+struct Waveform: View {
     let levels: [Double]
 
     var body: some View {
