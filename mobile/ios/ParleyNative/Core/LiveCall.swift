@@ -71,8 +71,11 @@ enum CallTransport {
 
     func offer(sdp: String, chatID: String, serverVoice: Bool, voice: String, keyterms: [String], save: LiveCallSave = .full) -> [String: Any]? {
         guard let mode = mode(serverVoice: serverVoice) else { return nil }
+        // The call's audio session is voice-chat (CallSession.configureAudio): iOS cancels the speaker's echo
+        // before the mic reaches us. The bridge must be told, or it asks the voice server to cancel an already
+        // cancelled mic against a delayed reference, and the agent interrupts itself (2026-12-22).
         var body: [String: Any] = ["type": "offer", "mode": mode, "sdp": sdp, "chat_id": chatID,
-                                   "conv_name": NSNull(), "keyterms": keyterms]
+                                   "conv_name": NSNull(), "keyterms": keyterms, "echoCancelled": true]
         if mode == "live" { body["liveCallSave"] = save.rawValue }
         if mode == "talk", !voice.isEmpty { body["voice"] = voice }
         return body

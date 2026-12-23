@@ -97,6 +97,7 @@ final class CallStyleTests: XCTestCase {
 
     func testOfferRouting() throws {
         let live = try XCTUnwrap(CallTransport.duplex.offer(sdp: "s", chatID: "parley:x", serverVoice: false, voice: "v", keyterms: []))
+        XCTAssertEqual(live["echoCancelled"] as? Bool, true)
         XCTAssertTrue(JSONSerialization.isValidJSONObject(live))
         XCTAssertEqual(live["mode"] as? String, "live")
         XCTAssertEqual(live["chat_id"] as? String, "parley:x")
