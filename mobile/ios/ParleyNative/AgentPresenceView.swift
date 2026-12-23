@@ -20,7 +20,7 @@ struct PresenceOverlay: View {
             AgentPresence(state: call.presence, camera: call.camera,
                           recording: call.realtimeActive && call.phase != .connecting && call.live.recordingAudio,
                           cameraEnabled: call.camera.send != nil, toggleCamera: call.camera.toggle,
-                          lock: { call.locked = true })
+                          lock: { call.locked = true }, offRecord: call.live.save == .off)
         }
     }
 }
@@ -32,6 +32,7 @@ struct AgentPresence: View {
     let cameraEnabled: Bool
     let toggleCamera: () -> Void
     let lock: () -> Void
+    var offRecord = false
 
     @AppStorage("parley.selfViewCorner") private var corner = SelfViewArea.Corner.topRight
     @AppStorage("parley.presenceCollapsed") private var collapsed = true
@@ -88,13 +89,22 @@ struct AgentPresence: View {
                     .overlay(shape.strokeBorder(tint, lineWidth: 2))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(state.label + (recording ? ", recording audio" : "") + (camera.active ? ", camera on" : ""))
+                .accessibilityLabel(state.label + (offRecord ? ", Off the record" : "") + (recording ? ", recording audio" : "") + (camera.active ? ", camera on" : ""))
                 .accessibilityHint(compact ? "Expand" : "Collapse")
                 .overlay(alignment: .bottom) {
                     if !compact { controls }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if recording {
+                    if offRecord {
+                        if compact {
+                            mark("lock.fill").allowsHitTesting(false)
+                        } else {
+                            Label("Off the record", systemImage: "lock.fill")
+                                .font(.caption2.weight(.semibold)).foregroundStyle(.primary)
+                                .fixedSize().padding(5).background(.regularMaterial, in: Capsule())
+                                .padding(4).allowsHitTesting(false)
+                        }
+                    } else if recording {
                         Circle().fill(Color.red).frame(width: 10, height: 10)
                             .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
                             .padding(compact ? 3 : 9).allowsHitTesting(false)

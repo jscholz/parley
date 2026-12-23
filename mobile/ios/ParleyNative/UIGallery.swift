@@ -26,17 +26,16 @@ struct UIGallery: View {
                 .padding(.bottom, Theme.Space.sm)
             case "callmenu":
                 CallButton(call: .gallery(listening: false), start: {})
-                    .options(advanced: false)
+                    .options(advanced: true)
                     .frame(maxWidth: 320)
                     .background(Theme.Colors.surface, in: RoundedRectangle(cornerRadius: 18))
             case "meetingstart":
-                Color.clear.sheet(isPresented: .constant(true)) {
-                    MeetingStartSheet(disabled: false, start: {}) {
-                        MeetingStartFields(video: .constant(false), available: true,
-                                           invite: .constant(true), speakMode: .constant("addressed"))
-                    }
-                    .allowsHitTesting(false)
+                MeetingStartSheet(disabled: false, start: {}) {
+                    MeetingStartFields(video: .constant(false), available: true,
+                                       invite: .constant(true), speakMode: .constant("addressed"))
                 }
+                .background(Theme.Colors.surface, in: RoundedRectangle(cornerRadius: 18))
+                .allowsHitTesting(false)
             case "deletechat":
                 VStack(alignment: .leading, spacing: Theme.Space.xl) {
                     ForEach([0, 1, 3], id: \.self) { count in

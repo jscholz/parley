@@ -112,6 +112,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
                                 createdAt: now.timeIntervalSince1970 * 1000)
         let voice = MeetingVoicePolicy.available(in: styles)
         agent.prepare(entry, api: api, enabled: voice, landing: landing)
+        let included = agent.invited
         ledger.append(entry)
         save()
         let base = api.base.absoluteString.hasSuffix("/") ? String(api.base.absoluteString.dropLast()) : api.base.absoluteString
@@ -120,7 +121,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
             try await Task.detached(priority: .userInitiated) {
                 // VERIFY-COMPILE: retain the existing file rotation and uploader, now every five seconds.
                 try NativeRecorder.shared.start(captureId: entry.id, segmentMs: 5_000, startedAtMs: Int64(entry.createdAt),
-                                                uploadBase: base, client: "native-recorder", meetingVoice: voice)
+                                                uploadBase: base, client: "native-recorder", meetingVoice: voice, agentIncluded: included)
             }.value
         } catch {
             agent.end()
@@ -362,7 +363,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         var snapshot: [String: Any] = [
             "phase": String(describing: phase), "engine": "native", "recorder_state": s.state.rawValue,
             "chunks": s.buffers, "sealed_segments": s.sealed, "pending_uploads": pendingUploads,
-            "session_category": s.sessionCategory, "input_route": s.route, "interruptions": s.interruptions,
+            "capture_mode": s.captureMode.rawValue, "session_category": s.sessionCategory, "input_route": s.route, "interruptions": s.interruptions,
             "lost_ms": s.lostMs, "reacquire_attempts": s.reacquireAttempts, "recorder_app_state": s.appState,
             "app_state": UIApplication.shared.applicationState == .active ? "active" : UIApplication.shared.applicationState == .inactive ? "inactive" : "background",
             "journal": s.journal, "upload": upload,

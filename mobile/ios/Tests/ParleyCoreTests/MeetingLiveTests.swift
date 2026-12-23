@@ -2,6 +2,13 @@ import XCTest
 @testable import ParleyCore
 
 final class MeetingLiveTests: XCTestCase {
+    func testMeetingCaptureMode() {
+        XCTAssertEqual(MeetingCaptureMode.select(agentIncluded: false, voiceProcessingAvailable: false), .raw)
+        XCTAssertEqual(MeetingCaptureMode.select(agentIncluded: false, voiceProcessingAvailable: true), .raw)
+        XCTAssertEqual(MeetingCaptureMode.select(agentIncluded: true, voiceProcessingAvailable: false), .raw)
+        XCTAssertEqual(MeetingCaptureMode.select(agentIncluded: true, voiceProcessingAvailable: true), .voiceProcessed)
+    }
+
     func testCaptureOffsetsKeepWallClockGaps() {
         let start = Date(timeIntervalSince1970: 1_800_000_000.125)
         XCTAssertEqual(MeetingClock.milliseconds(since: start, at: start.addingTimeInterval(-1)), 0)

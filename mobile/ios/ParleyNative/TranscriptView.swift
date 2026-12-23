@@ -862,19 +862,17 @@ struct MeetingStartSheet<Fields: View>: View {
     @ViewBuilder let fields: () -> Fields
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.lg) {
-                Text("Record a meeting").font(.headline)
-                fields()
-                Button(action: start) {
-                    Text("Start").frame(maxWidth: .infinity, minHeight: 36)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(disabled)
-            }.padding(Theme.Space.xl)
+        VStack(alignment: .leading, spacing: 6) {
+            fields()
+            Button(action: start) {
+                Text("Start").frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(disabled)
         }
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
+        .padding(10)
+        .frame(idealWidth: 320, maxWidth: 320)
+        .presentationCompactAdaptation(.popover)
     }
 }
 
@@ -1120,7 +1118,7 @@ private struct ComposerBar: View {
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { files.append(contentsOf: urls.compactMap(AttachmentPrep.file(at:))) }
         }
-        .sheet(isPresented: $showMeetingOptions) {
+        .popover(isPresented: $showMeetingOptions, attachmentAnchor: .point(.bottomLeading)) {
             MeetingStartSheet(disabled: MeetingRecorder.shared.isBusy || audio.call.isActive || dictating,
                               start: {
                                   showMeetingOptions = false

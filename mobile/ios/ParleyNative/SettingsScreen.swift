@@ -404,6 +404,7 @@ private struct DisplaySettings: View {
 }
 
 private struct VoiceSettings: View {
+    @Environment(CallSession.self) private var call
     let model: SettingsModel
     @AppStorage(AdvancedSettings.key) private var advanced = false
     @State private var profileName = ""
@@ -464,11 +465,21 @@ private struct VoiceSettings: View {
                     .pickerStyle(.navigationLink)
                 } footer: { Text("The voice that reads replies aloud and speaks in calls.") }
                 Section {
+                    Toggle("Keep call audio for troubleshooting", isOn: Binding(
+                        get: { CallPrivacy(prefs: model.prefs).keepAudio },
+                        set: { model.setPref("callKeepAudio", $0) }))
+                } footer: {
+                    Text("Records call audio and camera frames so a problem can be investigated. Off: calls keep text only.")
+                }
+                Section {
+                    Toggle("Live transcription", isOn: Binding(get: { call.liveTranscription },
+                                                               set: { call.liveTranscription = $0 }))
+                        .disabled(!call.canChooseTranscription)
                     Toggle(isOn: Binding(get: { model.prefs["dictationTwoPass"] as? Bool ?? true }, set: { model.setPref("dictationTwoPass", $0) })) {
                         Text("Polish live transcription")
                     }
                 } footer: {
-                    Text("Choose Live transcription in the call options beside the composer. It applies to the mic and Turn-based calls. With polishing on, dictation gets a second pass for punctuation when you stop.")
+                    Text("Live transcription applies to the mic and Turn-based calls. With polishing on, dictation gets a second pass for punctuation when you stop.")
                 }
                 Section {
                     LabeledContent("Send word") {

@@ -77,6 +77,7 @@ final class CallSession {
             #if DEBUG
             if isGallery { return .realtime }
             #endif
+            if privacy.offRecord && styles.contains(.realtime) { return .realtime }
             return (preference.style ?? legacyStyle).resolved(in: styles)
         }
         set {
@@ -118,16 +119,16 @@ final class CallSession {
     private weak var reading: ReplyPlayer?
     private var audioConfigured = false
 
-    private(set) var save = LiveCallSave.full
+    private(set) var privacy = CallPrivacy(prefs: [:])
     private var profileObserver: Task<Void, Never>?
     private var prefsAPI: ParleyAPI?
     private var saveWrite: Task<Void, Never>?
     private var saveRevision = 0
     private var saveNeedsRetry = false
 
-    func chooseSave(_ value: LiveCallSave) {
+    func chooseOffRecord(_ value: Bool) {
         guard let prefsAPI else { return }
-        save = value
+        privacy.offRecord = value
         saveNeedsRetry = false
         saveRevision += 1
         let revision = saveRevision
@@ -136,7 +137,7 @@ final class CallSession {
         saveWrite = Task { @MainActor in
             await previous?.value
             do {
-                try await prefsAPI.setPref("liveCallSave", value.rawValue)
+                try await prefsAPI.setPref("callOffRecord", value)
                 if revision == saveRevision { saveWrite = nil }
             } catch {
                 if revision == saveRevision {
@@ -152,11 +153,11 @@ final class CallSession {
         prefsAPI = api
         let revision = saveRevision
         if saveNeedsRetry {
-            chooseSave(save)
+            chooseOffRecord(privacy.offRecord)
             return
         }
-        guard saveWrite == nil, let choice = try? await api.liveCallSave(), revision == saveRevision else { return }
-        save = choice
+        guard saveWrite == nil, let choice = try? await api.callPrivacy(), revision == saveRevision else { return }
+        privacy = choice
     }
 
     func refreshStyles(api: ParleyAPI) async {
@@ -245,11 +246,12 @@ final class CallSession {
         chatID = chat
         attempt = 0
         if Date().timeIntervalSince(checked) > 60 { await refreshStyles(api: api) }
-        else if transport == .duplex { await refreshSave(api: api) }
+        else { await refreshSave(api: api) }
         guard generation == run else { return }
         guard !styles.isEmpty else { return fail("No call styles are configured on this server.") }
         transport = selectedTransport
-        live = LiveCallState(save: save)
+        guard !privacy.offRecord || transport == .duplex else { return fail("Off the record requires Realtime.") }
+        live = LiveCallState(save: privacy.save)
         speechChat = transport == .duplex ? chat : nil
         useServerVoice = serverVoice
         self.voice = capabilities?.voice(defaultVoice: voice, choices: voices) ?? voice
@@ -920,11 +922,11 @@ struct RealtimeStatus: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(call.presence.label).font(Theme.Fonts.small.weight(.semibold))
+                Text(call.live.save == .off ? "Off the record" : call.presence.label).font(Theme.Fonts.small.weight(.semibold))
                 if call.poorLink { Image(systemName: "wifi.exclamationmark").accessibilityLabel("Weak connection") }
                 Waveform(levels: call.micLevels).frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
             }
-            if call.live.recording == .off || call.live.recording == .unknown {
+            if call.live.save != .off && (call.live.recording == .off || call.live.recording == .unknown) {
                 Text(call.live.recordingLabel).foregroundStyle(Theme.Colors.danger)
             } else if call.showNotice {
                 Text("Live calls are recorded. Both voices, the transcript and snapshots while the camera is on are kept with this chat.")
@@ -1000,7 +1002,7 @@ struct CallButton: View {
             }
         }
         .accessibilityLabel(video ? "Start a Realtime video call" : "Start a call, " + call.selection.label)
-        if advanced || call.styles.count > 1 || call.selection == .realtime {
+        if advanced || call.privacy.offRecord || call.styles.count > 1 || call.selection == .realtime {
             Button { showingOptions = true } label: {
                 Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
                     .frame(width: 30, height: 44).contentShape(Rectangle())
@@ -1018,39 +1020,32 @@ struct CallButton: View {
     }
 
     func options(advanced: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 6) {
             if call.styles.count > 1 {
-                Text("Call style").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                ForEach(call.styles, id: \.self) { style in
-                    option(style.label, icon: style == .realtime ? "waveform" : "bubble.left.and.bubble.right",
-                           detail: style == .realtime ? "A voice model talks with you and asks the agent"
-                                                     : "The agent answers after you finish speaking, read aloud",
-                           checked: call.selection == style, highlight: true) { call.selection = style }
+                Picker("Call style", selection: Binding(get: { call.selection }, set: { call.selection = $0 })) {
+                    ForEach(call.styles, id: \.self) { style in Text(style.label).tag(style) }
                 }
+                .pickerStyle(.segmented)
+                .disabled(call.privacy.offRecord)
+                Text(call.privacy.offRecord ? "The voice model answers alone." :
+                     call.selection == .realtime ? "Talk live with a voice model and the agent." :
+                     "The agent replies after you finish speaking.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
             }
             if call.selection == .realtime {
-                // Separates the call style from Realtime's own settings, as the line above Live transcription
-                // does for Turn-based.
-                if call.styles.count > 1 { Divider().padding(.vertical, 4) }
-                option("Camera", icon: "video", checked: video) { call.camera.wanted.toggle() }
-                HStack(spacing: 10) {
-                    Image(systemName: "record.circle").frame(width: 22).foregroundStyle(.secondary)
-                    Toggle("Record audio", isOn: Binding(get: { call.save == .full },
-                                                          set: { call.chooseSave($0 ? .full : .text) }))
-                        .toggleStyle(.switch)
-                }
-                .padding(.horizontal, 10).frame(minHeight: 44)
+                VoiceOptionSwitch(title: "Camera", icon: "video",
+                                  isOn: Binding(get: { video }, set: { call.camera.wanted = $0 }))
+            }
+            if call.privacy.offRecord || (advanced && call.styles.contains(.realtime)) {
+                VoiceOptionSwitch(title: "Off the record", icon: "lock",
+                                  isOn: Binding(get: { call.privacy.offRecord }, set: { call.chooseOffRecord($0) }))
             }
             if advanced {
-                if call.styles.count > 1 || call.selection == .realtime { Divider().padding(.vertical, 4) }
-                option("Live transcription", icon: "captions.bubble",
-                       detail: call.liveTranscription ? "As you speak (mic and calls)" : "When you stop (mic and calls)",
-                       checked: call.liveTranscription) { call.liveTranscription.toggle() }
-                    .disabled(!call.canChooseTranscription)
-                    .opacity(call.canChooseTranscription ? 1 : 0.5)
                 if call.selection == .turnBased {
-                    option("Speak replies", icon: "speaker.wave.2", checked: call.serverVoice) { call.serverVoice.toggle() }
+                    if call.styles.count > 1 || call.privacy.offRecord { Divider() }
+                    VoiceOptionSwitch(title: "Speak replies", icon: "speaker.wave.2",
+                                      isOn: Binding(get: { call.serverVoice }, set: { call.serverVoice = $0 }))
                     VStack(spacing: 0) {
                         HStack(spacing: 10) {
                             Image(systemName: "slider.horizontal.3").frame(width: 22).foregroundStyle(.secondary)
@@ -1070,27 +1065,21 @@ struct CallButton: View {
         .font(.subheadline)
         .padding(10)
     }
+}
 
-    private func option(_ title: String, icon: String, detail: String? = nil, checked: Bool,
-                        highlight: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+struct VoiceOptionSwitch: View {
+    let title: String
+    let icon: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
             HStack(spacing: 10) {
                 Image(systemName: icon).frame(width: 22).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).fontWeight(highlight && checked ? .semibold : .regular)
-                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
-                }
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.Colors.accent)
-                    .frame(width: 22).opacity(checked ? 1 : 0).accessibilityHidden(true)
+                Text(title).foregroundStyle(Theme.Colors.text)
             }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .frame(minHeight: 44)
-            .background(Theme.Colors.accent.opacity(highlight && checked ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 10))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(checked ? .isSelected : [])
+        .toggleStyle(.switch)
+        .padding(.horizontal, 10).frame(minHeight: 44)
     }
 }

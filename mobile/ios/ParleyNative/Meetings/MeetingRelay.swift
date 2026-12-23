@@ -3,6 +3,12 @@ import AVFoundation
 /// The archive queue only touches microphone state. Socket operations are
 /// serialized separately, including token checks across re-invitations.
 final class MeetingRelay {
+    let captureMode: MeetingCaptureMode
+
+    init(captureMode: MeetingCaptureMode) {
+        self.captureMode = captureMode
+    }
+
     static let format = MeetingPlayout.format
     private let fifo = MeetingPlayout()
     lazy var player = fifo.source()

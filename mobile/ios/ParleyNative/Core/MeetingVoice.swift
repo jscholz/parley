@@ -1,5 +1,13 @@
 import Foundation
 
+enum MeetingCaptureMode: String {
+    case raw, voiceProcessed
+
+    static func select(agentIncluded: Bool, voiceProcessingAvailable: Bool) -> Self {
+        agentIncluded && voiceProcessingAvailable ? .voiceProcessed : .raw
+    }
+}
+
 enum MeetingVoicePolicy {
     static let joinKey = "parley.meetingJoin"
 

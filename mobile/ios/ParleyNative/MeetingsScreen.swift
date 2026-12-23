@@ -160,10 +160,8 @@ struct MeetingStart: View {
             // VERIFY-COMPILE: Check compact popover sizing and switch interaction on iPhone.
             .popover(isPresented: $showingOptions) {
                 MeetingStartOptions(api: api)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .padding()
-                    .frame(idealWidth: 280, maxWidth: 280)
+                    .padding(10)
+                    .frame(idealWidth: 320, maxWidth: 320)
                     .presentationCompactAdaptation(.popover)
             }
         }
@@ -196,22 +194,23 @@ struct MeetingStartFields: View {
     @Binding var speakMode: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.md) {
+        VStack(alignment: .leading, spacing: 6) {
             Picker("Meeting format", selection: $video) {
                 Text("Audio").tag(false)
                 Text("Video").tag(true)
             }.pickerStyle(.segmented)
             if available {
-                Toggle("Include agent", isOn: $invite).toggleStyle(.switch)
+                VoiceOptionSwitch(title: "Include " + agentRoleLabel().lowercased(), icon: "person.badge.plus", isOn: $invite)
                 if invite {
-                    Text("Agent speaks").font(Theme.Fonts.small)
-                    Picker("Agent speaks", selection: $speakMode) {
+                    Text(agentRoleLabel() + " speaks").font(.caption).foregroundStyle(Theme.Colors.text)
+                    Picker(agentRoleLabel() + " speaks", selection: $speakMode) {
                         Text("When addressed").tag("addressed")
                         Text("Freely").tag("free")
                     }.pickerStyle(.segmented)
                 }
             }
         }
+        .font(.subheadline).foregroundStyle(Theme.Colors.text)
     }
 }
 

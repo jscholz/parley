@@ -140,7 +140,7 @@ final class CallStyleTests: XCTestCase {
 }
 
 final class DuplexEnvelopeTests: XCTestCase {
-    private var state = LiveCallState()
+    private var state = LiveCallState(save: .full)
 
     @discardableResult
     private func receive(_ json: String) -> String? { state.receive(Data(json.utf8)) }
@@ -738,18 +738,28 @@ final class CallHistoryTests: XCTestCase {
 
 final class LiveCallSaveTests: XCTestCase {
     func testSyncedChoiceAndOffer() throws {
-        XCTAssertEqual(LiveCallSave(prefs: [:]), .full)
+        XCTAssertEqual(CallPrivacy(prefs: [:]).save, .text)
+        let defaultOffer = try XCTUnwrap(CallTransport.duplex.offer(sdp: "s", chatID: "chat", serverVoice: false,
+                                                                   voice: "", keyterms: []))
+        XCTAssertEqual(defaultOffer["liveCallSave"] as? String, "text")
         for value in LiveCallSave.allCases {
-            let save = LiveCallSave(prefs: ["liveCallSave": value.rawValue])
+            let save = CallPrivacy(prefs: ["liveCallSave": value.rawValue]).save
             let offer = try XCTUnwrap(CallTransport.duplex.offer(sdp: "s", chatID: "chat", serverVoice: false,
                                                                   voice: "", keyterms: [], save: save))
             XCTAssertEqual(offer["liveCallSave"] as? String, value.rawValue)
         }
-        let migrated = LiveCallSave(prefs: ["liveCallSave": "off"])
-        XCTAssertEqual(migrated, .text)
-        XCTAssertEqual(migrated.rawValue, "text")
-        XCTAssertEqual(LiveCallSave.allCases, [.full, .text])
+        XCTAssertEqual(CallPrivacy(prefs: ["callKeepAudio": true]).save, .full)
+        XCTAssertEqual(CallPrivacy(prefs: ["callKeepAudio": true, "callOffRecord": true]).save, .off)
+        XCTAssertEqual(CallPrivacy(prefs: ["liveCallSave": "off", "callOffRecord": false]).save, .text)
+        XCTAssertEqual(CallPrivacy(prefs: ["liveCallSave": "full", "callKeepAudio": false]).save, .text)
+        XCTAssertEqual(LiveCallState(save: .off).recordingLabel, "Off the record")
         XCTAssertEqual(LiveCallState(save: .text).recordingLabel, "Text only")
+    }
+
+    func testPrivateTranscriptIsNeverOverlaid() {
+        var state = LiveCallState(save: .off)
+        _ = state.receive(Data(#"{"type":"live-transcript","item_id":"u1","role":"user","text":"Private words","is_final":true}"#.utf8))
+        XCTAssertTrue(state.lines.isEmpty)
     }
 
     func testTextOnlyCardAndPlayer() throws {

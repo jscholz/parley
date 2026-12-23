@@ -84,14 +84,26 @@ final class MeetingAgent {
         if wasInvited { failure = MeetingVoiceFailure.relay.message }
     }
 
+    private var pendingInvite: UUID?
+
     func invite() {
-        guard available else { return }
+        guard available, !invited, let capture else { return }
         failure = nil
         invited = true
-        connect()
+        // A raw relay may already be ready. Wait for the recorder to decide
+        // whether it survives before spending the single-use invite cookie.
+        let request = UUID()
+        pendingInvite = request
+        NativeRecorder.shared.includeAgent(capture: capture) { [weak self] current in
+            guard let self, self.pendingInvite == request else { return }
+            self.pendingInvite = nil
+            if self.relay !== current { self.relay = nil }
+            self.connect()
+        }
     }
 
     func remove() {
+        pendingInvite = nil
         invited = false
         reconnecting = false
         disconnect()
@@ -182,7 +194,7 @@ final class MeetingAgent {
     }
 
     private func connect() {
-        guard invited, activated, socket == nil, relay != nil, let api, let capture else { return }
+        guard pendingInvite == nil, invited, activated, socket == nil, relay != nil, let api, let capture else { return }
         let id = token
         guard preparing == nil else { return }
         guard let resource = api.absolute("/api/parley/captures/\(capture)/transcript") else { return fail(id, .invalidReply) }
@@ -224,6 +236,8 @@ final class MeetingAgent {
         if let origin = MeetingRecorder.shared.startedAt {
             start["recorder_ms"] = MeetingClock.milliseconds(since: origin, at: Date())
         }
+        guard let link = relay else { return fail(id) }
+        start["echoCancelled"] = link.captureMode == .voiceProcessed
         start["continuous_pcm"] = true
         control(start)
         watchdog = Task {
@@ -239,7 +253,6 @@ final class MeetingAgent {
                 }
             }
         }
-        guard let link = relay else { return fail(id) }
         link.connect(id, muted: muted || !audible)
         reporting = Task.detached { [weak self] in
             while !Task.isCancelled {

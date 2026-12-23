@@ -1,17 +1,31 @@
 import Foundation
 
-enum LiveCallSave: String, CaseIterable, Sendable {
-    case full, text
+struct CallPrivacy: Equatable, Sendable {
+    var keepAudio: Bool
+    var offRecord: Bool
 
     init(prefs: [String: Any]) {
-        let value = prefs["liveCallSave"] as? String
-        self = value == "off" || value == "text" ? .text : .full
+        let legacy = prefs["liveCallSave"] as? String
+        keepAudio = prefs["callKeepAudio"] as? Bool ?? (legacy == "full")
+        offRecord = prefs["callOffRecord"] as? Bool ?? (legacy == "off")
     }
+
+    var save: LiveCallSave { offRecord ? .off : keepAudio ? .full : .text }
+}
+
+enum LiveCallSave: String, CaseIterable, Sendable {
+    case full, text, off
 }
 
 extension ParleyAPI {
-    func liveCallSave() async throws -> LiveCallSave {
-        LiveCallSave(prefs: try await prefs())
+    func callPrivacy() async throws -> CallPrivacy {
+        let values = try await prefs()
+        let privacy = CallPrivacy(prefs: values)
+        if values["liveCallSave"] != nil {
+            if values["callOffRecord"] == nil { try? await setPref("callOffRecord", privacy.offRecord) }
+            if values["callKeepAudio"] == nil { try? await setPref("callKeepAudio", privacy.keepAudio) }
+        }
+        return privacy
     }
 }
 
@@ -62,7 +76,7 @@ enum CallTransport {
         }
     }
 
-    func offer(sdp: String, chatID: String, serverVoice: Bool, voice: String, keyterms: [String], save: LiveCallSave = .full) -> [String: Any]? {
+    func offer(sdp: String, chatID: String, serverVoice: Bool, voice: String, keyterms: [String], save: LiveCallSave = .text) -> [String: Any]? {
         guard let mode = mode(serverVoice: serverVoice) else { return nil }
         // The call's audio session is voice-chat (CallSession.configureAudio): iOS cancels the speaker's echo
         // before the mic reaches us. The bridge must be told, or it asks the voice server to cancel an already
@@ -288,9 +302,10 @@ struct LiveCallState {
 
     let save: LiveCallSave
 
-    init(save: LiveCallSave = .full) { self.save = save }
+    init(save: LiveCallSave = .text) { self.save = save }
 
     var recordingLabel: String {
+        if save == .off { return "Off the record" }
         if save == .text && (recording == .pending || recording == .on) { return "Text only" }
         return switch recording {
         case .pending: "Starting recording…"
@@ -338,6 +353,7 @@ struct LiveCallState {
             asking = step == .started
             if step == .failed { showNote(detail ?? "The agent did not answer.", now: now) }
         case "live-transcript":
+            guard save != .off else { return nil }
             var meta: LiveMetadata?
             if let object = event["live_ask"] as? [String: Any],
                let bytes = try? JSONSerialization.data(withJSONObject: object) {

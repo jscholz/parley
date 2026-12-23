@@ -100,6 +100,7 @@ final class NativeRecorder {
         var sealed: Int
         var mime: String?
         var reason: String?
+        var captureMode: MeetingCaptureMode
         var sessionCategory: String
         var route: String
         /// Times the microphone was lost, total time without it, and how
@@ -123,6 +124,34 @@ final class NativeRecorder {
     private var relay: MeetingRelay?
     private var allowRelay = false
     private var generation = 0
+    private var captureMode: MeetingCaptureMode = .raw
+    private var converter: AVAudioConverter?
+    private var processingFailed = false
+    private var pinnedInput = false
+
+    private func desiredMode(agentIncluded: Bool) -> MeetingCaptureMode {
+        var available = false
+        if #available(iOS 13.0, *) { available = allowRelay && !processingFailed }
+        return MeetingCaptureMode.select(agentIncluded: agentIncluded, voiceProcessingAvailable: available)
+    }
+
+    func includeAgent(capture: String, completion: @escaping @MainActor (MeetingRelay?) -> Void) {
+        queue.async { [self] in
+            guard captureId == capture else { return }
+            let next = desiredMode(agentIncluded: true)
+            if next != captureMode {
+                let restart = state == .recording
+                // Earlier tap writes have drained on this serial queue. Seal
+                // with the old format before changing graph or session.
+                if restart { handleInterruptionLocked(reason: "enabling echo cancellation") }
+                captureMode = next
+                if restart { tryReacquireLocked(why: "enabling echo cancellation") }
+                else { journalLocked("pending capture=\(next.rawValue) on resume") }
+            }
+            let current = relay
+            Task { @MainActor in completion(current) }
+        }
+    }
 
     func withRelay(_ expected: MeetingRelay, _ action: @escaping (MeetingRelay) -> Void) {
         queue.async { [self] in
@@ -194,11 +223,13 @@ final class NativeRecorder {
 
     // MARK: - Public API (any thread)
 
-    func start(captureId: String, segmentMs: Int, startedAtMs: Int64, uploadBase: String, client: String, meetingVoice: Bool = false) throws {
+    func start(captureId: String, segmentMs: Int, startedAtMs: Int64, uploadBase: String, client: String, meetingVoice: Bool = false, agentIncluded: Bool = false) throws {
         try queue.sync {
             guard state == .stopped else { throw RecorderError.busy }
             self.captureId = captureId
             allowRelay = meetingVoice
+            processingFailed = false
+            captureMode = desiredMode(agentIncluded: agentIncluded)
             self.segmentMs = max(5_000, segmentMs)
             self.startedAtMs = startedAtMs
             self.uploadBase = uploadBase
@@ -223,10 +254,7 @@ final class NativeRecorder {
                 // The session FIRST, synchronously, on this queue: the engine
                 // below must be built against the record session, not against
                 // whatever was live while a flip sat in the main queue.
-                try configureSessionLocked()
-                installObservers()
-                try startEngineLocked()
-                try openSegmentLocked()
+                try startSegmentLocked()
             } catch {
                 journalLocked("start FAILED: \(NativeRecorder.describe(error))")
                 stopEngineLocked()
@@ -278,8 +306,8 @@ final class NativeRecorder {
     func resume() throws {
         try queue.sync {
             guard state == .paused else { return }
-            try startEngineLocked()
-            try openSegmentLocked()
+            do { try startSegmentLocked(resuming: true) }
+            catch { stopEngineLocked(); throw error }
             setStateLocked(.recording, reason: "resumed")
         }
     }
@@ -292,7 +320,7 @@ final class NativeRecorder {
                 state: state, captureId: captureId, buffers: buffers,
                 lastBufferAgeMs: lastBufferAt.map { Int64(Date().timeIntervalSince($0) * 1000) },
                 sealed: sealedCount, mime: captureId == nil ? nil : "audio/mp4", reason: reason,
-                sessionCategory: session.category.rawValue, route: route,
+                captureMode: captureMode, sessionCategory: session.category.rawValue, route: route,
                 interruptions: interruptions,
                 lostMs: lostMs + (interruptedAt.map { Int64(Date().timeIntervalSince($0) * 1000) } ?? 0),
                 interruptedForMs: interruptedAt.map { Int64(Date().timeIntervalSince($0) * 1000) },
@@ -311,17 +339,67 @@ final class NativeRecorder {
         let session = AVAudioSession.sharedInstance()
         AudioSessionController.shared.noteCapture(active: true)
         let want = mixableFallback ? AudioSessionController.captureOptions.union(.mixWithOthers) : AudioSessionController.captureOptions
-        if session.category != .playAndRecord || session.mode != .default || session.categoryOptions != want {
-            try session.setCategory(.playAndRecord, mode: .default, options: want)
+        let mode: AVAudioSession.Mode = captureMode == .voiceProcessed ? Self.processedSessionMode : .default
+        if session.category != .playAndRecord || session.mode != mode || session.categoryOptions != want {
+            try session.setCategory(.playAndRecord, mode: mode, options: want)
         }
         // A ringing call (or any system alert) must not take the microphone; only an answered call should.
         if #available(iOS 14.5, *), !session.prefersNoInterruptionsFromSystemAlerts {
             try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
         }
         try session.setActive(true)
+        if captureMode == .voiceProcessed {
+            guard let mic = session.availableInputs?.first(where: { $0.portType == .builtInMic }) else {
+                throw RecorderError.noInput
+            }
+            if session.preferredInput?.uid != mic.uid {
+                try session.setPreferredInput(mic)
+                pinnedInput = true
+            }
+        }
     }
 
-    private func startEngineLocked() throws {
+    // Apple documents conferencing EQ and default speaker routing, not
+    // guaranteed distant pickup. Both chat modes implicitly allow HFP, so
+    // pin the mic above and fail back to the hardened session on HFP.
+    // https://developer.apple.com/documentation/avfaudio/avaudiosession/mode-swift.struct/videochat
+    private static let processedSessionMode: AVAudioSession.Mode = .videoChat
+
+    private static func hasHFP(_ session: AVAudioSession) -> Bool {
+        let route = session.currentRoute
+        return (route.inputs + route.outputs).contains { $0.portType == .bluetoothHFP }
+    }
+
+    private func releaseInputLocked() {
+        guard pinnedInput else { return }
+        try? AVAudioSession.sharedInstance().setPreferredInput(nil)
+        pinnedInput = false
+    }
+
+    private func fallbackLocked(_ reason: String) {
+        releaseInputLocked()
+        processingFailed = true
+        captureMode = .raw
+        journalLocked("capture=raw fallback: \(reason)")
+    }
+
+    private func startSegmentLocked(resuming: Bool = false) throws {
+        let processing = captureMode == .voiceProcessed
+        if processing {
+            do {
+                try configureSessionLocked()
+                installObservers()
+                try buildEngineLocked()
+                try openSegmentLocked()
+                journalLocked("capture=voiceProcessed")
+                return
+            } catch {
+                stopEngineLocked()
+                fallbackLocked(Self.describe(error))
+            }
+        }
+        if !resuming || processing { try configureSessionLocked() }
+        installObservers()
         do { try buildEngineLocked() }
         catch {
             guard allowRelay else { throw error }
@@ -329,6 +407,8 @@ final class NativeRecorder {
             try configureSessionLocked()
             try buildEngineLocked()
         }
+        try openSegmentLocked()
+        journalLocked("capture=raw")
     }
 
     private func disableRelayLocked() {
@@ -346,20 +426,41 @@ final class NativeRecorder {
         guard session.isInputAvailable else { throw RecorderError.noInput }
         let engine = AVAudioEngine()
         let input = engine.inputNode
+        let processed = captureMode == .voiceProcessed
+        if processed {
+            guard #available(iOS 13.0, *) else { throw RecorderError.noInput }
+            // VERIFY-COMPILE: Check Voice I/O flags and negotiated route on iPhone.
+            // Enable on the stopped duplex engine before querying either format.
+            try input.setVoiceProcessingEnabled(true)
+            input.isVoiceProcessingBypassed = false
+            input.isVoiceProcessingAGCEnabled = false // avoid gain pumping across the room
+            // Leave other-audio ducking at the system default.
+            guard input.isVoiceProcessingEnabled, !input.isVoiceProcessingBypassed,
+                  !Self.hasHFP(session) else { throw RecorderError.noInput }
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw RecorderError.noInput }
         sampleRate = format.sampleRate
-        channels = format.channelCount
+        channels = processed ? 1 : format.channelCount
+        if processed && (format.channelCount != 1 || format.commonFormat != .pcmFormatFloat32 || format.isInterleaved) {
+            guard let mono = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+                  let conversion = AVAudioConverter(from: format, to: mono) else { throw RecorderError.noInput }
+            conversion.downmix = true
+            converter = conversion
+        }
         segmentFrames = AVAudioFrameCount(Double(segmentMs) / 1000.0 * sampleRate)
         var output: MeetingRelay?
         if allowRelay {
-            if format.commonFormat == .pcmFormatFloat32, !format.isInterleaved,
+            if processed || (format.commonFormat == .pcmFormatFloat32 && !format.isInterleaved),
                engine.outputNode.inputFormat(forBus: 0).channelCount > 0 {
-                let link = MeetingRelay()
+                let link = MeetingRelay(captureMode: captureMode)
                 engine.attach(link.player)
                 engine.connect(link.player, to: engine.mainMixerNode, format: MeetingRelay.format)
                 output = link
-            } else { disableRelayLocked() }
+            } else {
+                if processed { throw RecorderError.noInput }
+                disableRelayLocked()
+            }
         }
         generation += 1
         let graph = generation
@@ -373,6 +474,7 @@ final class NativeRecorder {
         }
         relay = output
         self.engine = engine
+        if processed, Self.hasHFP(session) { throw RecorderError.noInput }
         // The watchdog measures from HERE: an engine that starts and never
         // delivers a buffer is as dead as one that stopped.
         lastBufferAt = Date()
@@ -387,10 +489,12 @@ final class NativeRecorder {
             engine.stop()
         }
         engine = nil
+        converter = nil
     }
 
     private func tearDownLocked() {
         stopEngineLocked()
+        releaseInputLocked()
         stopWatchdogLocked()
         stopReacquireLocked()
         cancelPausedNoticeLocked(resumed: false)
@@ -403,9 +507,27 @@ final class NativeRecorder {
 
     /// Transfer the tap buffer to the recorder queue. Only a successful
     /// archive write may offer audio to the optional nonblocking relay.
-    private func handleBuffer(_ buffer: AVAudioPCMBuffer, time: AVAudioTime, graph: Int) {
+    private func handleBuffer(_ tap: AVAudioPCMBuffer, time: AVAudioTime, graph: Int) {
         queue.async { [self] in
             guard graph == generation, state == .recording else { return }
+            let buffer: AVAudioPCMBuffer
+            do {
+                if let converter {
+                    // VERIFY-COMPILE: Same-rate PCM conversion must preserve tap frame count.
+                    guard let mono = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: tap.frameLength)
+                    else { throw RecorderError.noInput }
+                    try converter.convert(to: mono, from: tap)
+                    guard mono.frameLength == tap.frameLength else { throw RecorderError.noInput }
+                    buffer = mono
+                } else {
+                    buffer = tap
+                }
+            } catch {
+                handleInterruptionLocked(reason: "voice processing conversion failed")
+                fallbackLocked(Self.describe(error))
+                tryReacquireLocked(why: "raw conversion fallback")
+                return
+            }
             // The write holds its own reference to the file for the duration
             // of THIS scope only. Rotation happens after the scope ends: an
             // AVAudioFile finalizes its container when the LAST reference
@@ -422,6 +544,7 @@ final class NativeRecorder {
             } catch {
                 lastError = NativeRecorder.describe(error)
                 handleInterruptionLocked(reason: "write failed")
+                if captureMode == .voiceProcessed { fallbackLocked("voice buffer write failed") }
                 return
             }
             guard wrote else { return }
@@ -552,9 +675,7 @@ final class NativeRecorder {
         do {
             // The whole configuration, not just setActive: whoever took the
             // microphone may have changed the category too.
-            try configureSessionLocked()
-            try startEngineLocked()
-            try openSegmentLocked()
+            try startSegmentLocked()
             stopReacquireLocked()
             let lost = interruptedAt.map { Int64(Date().timeIntervalSince($0) * 1000) } ?? 0
             lostMs += lost
@@ -713,6 +834,7 @@ final class NativeRecorder {
             guard let self = self, self.state == .recording, let last = self.lastBufferAt else { return }
             if Date().timeIntervalSince(last) > 5.0 {
                 self.handleInterruptionLocked(reason: "no audio buffers for 5 s")
+                if self.captureMode == .voiceProcessed { self.fallbackLocked("no voice buffers") }
             }
         }
         t.resume()
@@ -770,9 +892,9 @@ final class NativeRecorder {
     }
 
     @objc private func onEngineConfigurationChange(_ notif: Notification) {
-        guard let engine = engine, (notif.object as? AVAudioEngine) === engine else { return }
-        queue.async { [self] in
-            guard state == .recording else { return }
+        guard let changed = notif.object as? AVAudioEngine, changed === engine else { return }
+        queue.async { [self, weak changed] in
+            guard state == .recording, let changed, changed === engine else { return }
             handleInterruptionLocked(reason: "audio route/format changed")
             tryReacquireLocked(why: "route change")
         }
@@ -787,6 +909,12 @@ final class NativeRecorder {
         let raw = (notif.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
         queue.async { [self] in
             guard state == .recording || state == .interrupted else { return }
+            if state == .recording, captureMode == .voiceProcessed, Self.hasHFP(AVAudioSession.sharedInstance()) {
+                handleInterruptionLocked(reason: "Bluetooth HFP route")
+                fallbackLocked("Bluetooth HFP route")
+                tryReacquireLocked(why: "restore meeting microphone")
+                return
+            }
             let category = AVAudioSession.sharedInstance().category
             let recordCapable = category == .playAndRecord || category == .record
             // Our own setCategory echoes back as categoryChange on every

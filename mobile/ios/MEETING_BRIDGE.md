@@ -2,7 +2,11 @@
 
 The meeting menu shows an **Include agent** switch when the call menu offers Realtime (`live.configured` is true). The switch starts off. Landing starts use the choice saved in `parley.meetingJoin`. In-chat starts require a manual invitation. Without realtime voice, both the switch and in-meeting voice controls are hidden. The saved choice is preserved.
 
-With realtime available, the recorder prepares the relay even when the switch is off so you can invite the agent mid-meeting. Only the recorder manages the audio session. Invite, mute and remove use the existing graph. A refused invitation, missing speak control or socket failure ends participation and displays **Agent unavailable — <reason>** in the meeting bar. Recording continues. Invite again to retry.
+With realtime available, the recorder prepares the relay even when the switch is off so you can invite the agent mid-meeting. Only the recorder manages the audio session. The initial invitation selects device voice processing. Without an invitation the recorder starts raw. The first mid-meeting invitation seals the current AAC segment, reports an interruption for enabling echo cancellation and immediately attempts to re-acquire the mic. Mute, removal and re-invitation keep the processed graph. If processing fails, the recorder retries raw for the rest of the meeting, retaining the relay if possible. The journal and health field `capture_mode` identify `raw` or `voiceProcessed`.
+
+One AVAudioEngine plays the 24 kHz source through its main mixer and taps the mic. Voice I/O uses that output as its echo reference. The processed tap is converted as needed to mono Float32 at its negotiated rate. The AAC writer and relay consume the same buffer. The session uses videoChat with AGC off and default ducking. Since chat mode implicitly permits HFP, the recorder requests the built-in mic and falls back to the raw session on an HFP route.
+
+Each replacement graph waits for fresh written audio and repeats the invite cookie and socket handshake. In-flight replies are discarded. A refused invitation, missing speak control or socket failure ends participation and displays **Agent unavailable — <reason>** in the meeting bar. Recording continues. Invite again to retry.
 
 ## Connection and policy
 
@@ -10,11 +14,13 @@ Upgrade `GET /api/rtc/meeting` on the configured proxy origin over WSS (WS for l
 
 Before upgrade, GET the linked capture transcript with `X-Parley-Meeting: invite` through the normal authenticated HTTP session. The proxy returns 204 and sets a single-use HttpOnly cookie scoped to this path and capture for 30 seconds. Deployments enforce user authentication at the same trusted front door as the other capture routes.
 
-The first client message is UTF-8 JSON text. All fields below are required. Optional `agentAliases` (up to eight names of 64 characters) and `agentAbout` (up to 1000 characters) supply the synced profile.
+The first client message is UTF-8 JSON text. All fields below except `echoCancelled` are required. Optional `agentAliases` (up to eight names of 64 characters) and `agentAbout` (up to 1000 characters) supply the synced profile.
 
 ```json
-{"type":"start","mode":"live","capture_id":"cap_123_abcdef","chat_id":"parley:example","meeting":"Atlas","liveCallSave":"off","muted":false}
+{"type":"start","mode":"live","capture_id":"cap_123_abcdef","chat_id":"parley:example","meeting":"Atlas","liveCallSave":"off","muted":false,"echoCancelled":true}
 ```
+
+Only a JSON boolean `true` means the graph already cancels echo. With upstream echo support this requests `input.echo = "cancelled"` and omits `cleaned_audio`. False or missing (older clients) requests `"raw"` and retains the existing cleaned-audio opt-in. This setting belongs to the socket, independent of mute and profile changes.
 
 Validate access to both resources, the active meeting capture, and its exact linked chat. Resolve the configured agent label server-side, with Agent as fallback. Use the existing live meeting policy, including address gating, private hand-overs, and forced saving off. Never speak private lines. Persist final assistant lines and hand-over metadata in the linked chat through normal history and SSE. The client uses that stream for text. Do not copy mic lines into chat or agent audio into the capture.
 
