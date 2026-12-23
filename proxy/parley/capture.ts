@@ -564,9 +564,12 @@ async function defaultStallNotifier(payload: StallWarningPayload): Promise<Recor
 }
 
 let stallNotifier: StallNotifier = defaultStallNotifier;
+let testWarnings: Promise<void>[] | undefined;
 
-/** Test seam: capture the payload instead of sending it. */
-export function __setStallNotifierForTest(fn: StallNotifier | null): void {
+/** Tests can collect the background tasks, including the health lookup
+ *  before delivery and enqueueing the audit event after delivery. */
+export function __setStallNotifierForTest(fn: StallNotifier | null, pending?: Promise<void>[]): void {
+  testWarnings = pending;
   stallNotifier = fn ?? defaultStallNotifier;
 }
 
@@ -668,7 +671,8 @@ async function sweepLocked(opts?: { supersedePending?: boolean }): Promise<void>
               reason: `no audio for ${mins}m (${m.segments.length} segments so far)`,
             });
             notifyChanged(m, 'stalled');
-            void warnStalledCapture(m, audioSilentFor);
+            const warning = warnStalledCapture(m, audioSilentFor);
+            testWarnings?.push(warning);
           }
           if (Date.now() - await lastActivityMs(m) <= STALE_RECORDING_MS) return;
           // The phone's LAST word was "recording" and it never said stop:

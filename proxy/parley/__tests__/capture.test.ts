@@ -7,7 +7,7 @@
  * are thin wrappers over these functions. Strip-only TS: no enums /
  * parameter properties (the whole file aborts at load otherwise).
  */
-import { test, beforeEach } from 'node:test';
+import { test, beforeEach, afterEach } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
@@ -20,14 +20,25 @@ import {
   purgeCapture, CaptureError, sweepCaptures, __setStallNotifierForTest, recordHealth,
 } from '../capture.ts';
 
+import { readCaptureAudit } from '../captureAudit.ts';
+
 let dir = '';
+const warnings: Promise<void>[] = [];
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'parley-capture-test-'));
   initCapture({ dir });
   // A scratch capture directory does not isolate the notification transport:
   // the production default can still load real push credentials/subscriptions.
-  __setStallNotifierForTest(async () => ({ lane: 'test', delivered: 0 }));
+  __setStallNotifierForTest(async () => ({ lane: 'test', delivered: 0 }), warnings);
+});
+
+afterEach(async () => {
+  // Finish work against this test's notifier and directory before swapping either.
+  await Promise.all(warnings);
+  warnings.length = 0;
+  await readCaptureAudit();
+  __setStallNotifierForTest(null);
 });
 
 function sha(buf: Buffer): string {
@@ -479,11 +490,9 @@ test('stall: a live recording with no audio for 2m is flagged, audited and left 
   // was about to reconnect.
   assert.equal(m.status, 'recording');
 
-  assert.ok((await auditActions(c.id)).includes('stall-push'));
-  const audit = await fs.readFile(path.join(dir, 'audit.log'), 'utf8');
-  assert.match(audit, /stall-warn/, 'the stall must be audited');
-  const delivery = audit.split('\n').filter(Boolean).map((line) => JSON.parse(line))
-    .find((event) => event.action === 'stall-push');
+  const audit = await auditRows(c.id);
+  assert.ok(audit.some(e => e.action === 'stall-warn'), 'the stall must be audited');
+  const delivery = audit.find(e => e.action === 'stall-push');
   assert.equal(delivery?.detail.lane, 'test', 'stall tests must never use the real push transport');
   assert.equal(delivery?.detail.delivered, 0);
 });
@@ -499,8 +508,8 @@ test('stall: warning is edge-triggered — a second sweep does not re-flag', asy
   const second = (await readManifestRaw(dir, c.id)).stalled_since;
 
   assert.equal(first, second, 'stalled_since must not be rewritten on every sweep');
-  const audit = await fs.readFile(path.join(dir, 'audit.log'), 'utf8');
-  assert.equal(audit.match(/stall-warn/g)?.length, 1, 'exactly one stall-warn, not one per sweep');
+  const actions = await auditActions(c.id);
+  assert.equal(actions.filter(action => action === 'stall-warn').length, 1, 'exactly one stall-warn, not one per sweep');
 });
 
 test('stall: an arriving segment clears the flag so a later stall warns again', async () => {
@@ -519,8 +528,8 @@ test('stall: an arriving segment clears the flag so a later stall warns again', 
   await backdateAudio(dir, c.id, 3 * 60 * 1000);
   await sweepCaptures();
   assert.ok((await readManifestRaw(dir, c.id)).stalled_since, 'a second stall must re-warn');
-  const audit = await fs.readFile(path.join(dir, 'audit.log'), 'utf8');
-  assert.equal(audit.match(/stall-warn/g)?.length, 2);
+  const actions = await auditActions(c.id);
+  assert.equal(actions.filter(action => action === 'stall-warn').length, 2);
 });
 
 test('stall: a chatty-but-silent client cannot mask the stall by touching the manifest', async () => {
@@ -801,10 +810,13 @@ function healthPing(chunks: number, extra: Record<string, unknown> = {}) {
   };
 }
 
+async function auditRows(id: string) {
+  await Promise.all(warnings);
+  return (await readCaptureAudit()).filter(e => e.capture_id === id);
+}
+
 async function auditActions(id: string): Promise<string[]> {
-  await new Promise((r) => setTimeout(r, 30));   // audit() is fire-and-forget
-  const raw = await fs.readFile(path.join(dir, 'audit.log'), 'utf8').catch(() => '');
-  return raw.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.capture_id === id).map((e) => e.action);
+  return (await auditRows(id)).map(e => e.action);
 }
 
 test('backlogged but recording: a fresh ping with a moving chunk counter blocks both the stall warning and the heal', async () => {
@@ -875,47 +887,36 @@ test('no pings, a stale ping, or a stopped recorder all fall back to the audio-c
 
 test('stall: the warning is handed to the push lane naming the meeting, and its delivery is audited', async () => {
   const sent: any[] = [];
-  __setStallNotifierForTest(async (payload) => { sent.push(payload); return { lane: 'test', delivered: 1, native: 1 }; });
-  try {
-    const c = await createCapture({ title: 'Board meeting' });
-    await activateCapture(c.id);
-    await patchCapture(c.id, { linkedChat: 'parley:chat-stall' });
-    await backdateAudio(dir, c.id, 3 * 60 * 1000);
-    await sweepCaptures();
-    assert.equal(sent.length, 1, 'exactly one warning per stall');
-    assert.match(sent[0].title, /Board meeting/);
-    assert.match(sent[0].title, /may not be recording/);
-    assert.match(sent[0].body, /No audio has reached the server/);
-    assert.equal(sent[0].chat_id, 'parley:chat-stall');
-    assert.equal(sent[0].tag, `capture-stall-${c.id}`);
-    const actions = await auditActions(c.id);
-    assert.ok(actions.includes('stall-push'), `delivery must be audited (got ${actions.join(', ')})`);
-    const raw = await fs.readFile(path.join(dir, 'audit.log'), 'utf8');
-    const line = raw.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.capture_id === c.id && e.action === 'stall-push');
-    assert.equal(line.detail.lane, 'test');
-    assert.equal(line.detail.native, 1);
-  } finally {
-    __setStallNotifierForTest(null);
-  }
+  __setStallNotifierForTest(async (payload) => { sent.push(payload); return { lane: 'test', delivered: 1, native: 1 }; }, warnings);
+  const c = await createCapture({ title: 'Board meeting' });
+  await activateCapture(c.id);
+  await patchCapture(c.id, { linkedChat: 'parley:chat-stall' });
+  await backdateAudio(dir, c.id, 3 * 60 * 1000);
+  await sweepCaptures();
+  const rows = await auditRows(c.id);
+  assert.equal(sent.length, 1, 'exactly one warning per stall');
+  assert.match(sent[0].title, /Board meeting/);
+  assert.match(sent[0].title, /may not be recording/);
+  assert.match(sent[0].body, /No audio has reached the server/);
+  assert.equal(sent[0].chat_id, 'parley:chat-stall');
+  assert.equal(sent[0].tag, `capture-stall-${c.id}`);
+  const line = rows.find(e => e.action === 'stall-push');
+  assert.ok(line, 'delivery must be audited');
+  assert.equal(line.detail.lane, 'test');
+  assert.equal(line.detail.native, 1);
 });
 
 test('stall: a push lane that throws is audited as a miss, and the stall itself still stands', async () => {
-  __setStallNotifierForTest(async () => { throw new Error('upstream down'); });
-  try {
-    const c = await createCapture({ title: 'Quiet room' });
-    await activateCapture(c.id);
-    await backdateAudio(dir, c.id, 3 * 60 * 1000);
-    await sweepCaptures();
-    const m = await readManifestRaw(dir, c.id);
-    assert.ok(m.stalled_since, 'the stall is recorded regardless of the push');
-    assert.ok((await auditActions(c.id)).includes('stall-push'), 'the miss is audited');
-    const raw = await fs.readFile(path.join(dir, 'audit.log'), 'utf8');
-    const line = raw.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.capture_id === c.id && e.action === 'stall-push');
-    assert.ok(line, 'the miss is audited');
-    assert.match(String(line.error), /upstream down/);
-  } finally {
-    __setStallNotifierForTest(null);
-  }
+  __setStallNotifierForTest(async () => { throw new Error('upstream down'); }, warnings);
+  const c = await createCapture({ title: 'Quiet room' });
+  await activateCapture(c.id);
+  await backdateAudio(dir, c.id, 3 * 60 * 1000);
+  await sweepCaptures();
+  const m = await readManifestRaw(dir, c.id);
+  assert.ok(m.stalled_since, 'the stall is recorded regardless of the push');
+  const line = (await auditRows(c.id)).find(e => e.action === 'stall-push');
+  assert.ok(line, 'the miss is audited');
+  assert.match(String(line.error), /upstream down/);
 });
 
 // ── a recording with a hole in it says so (2026-12-09) ──────────────────
@@ -949,7 +950,6 @@ test('captureCoverage: finds the missing stretches of the two 2026-12-09 recordi
 
 test('recordJournal: the native recorder\'s lines are kept verbatim and the turning points reach the audit trail', async () => {
   const { createCapture, recordJournal, readJournal } = await import('../capture.ts');
-  const { readCaptureAudit } = await import('../captureAudit.ts');
   const m = await createCapture({ title: 'journal test' } as any);
   const n = await recordJournal(m.id, [
     '2026-12-09T16:47:11.900Z +80ms started rate=48000 ch=1 | cat=AVAudioSessionCategoryPlayAndRecord opts=40 in=MicrophoneBuiltIn out=Speaker app=active',
@@ -962,7 +962,6 @@ test('recordJournal: the native recorder\'s lines are kept verbatim and the turn
   const lines = await readJournal(m.id);
   assert.equal(lines.length, 3);
   assert.match(lines[1], /INTERRUPTED: iOS audio interruption/);
-  await new Promise((r) => setTimeout(r, 50));   // audit writes are fire-and-forget
   const rows = (await readCaptureAudit()).filter((r: any) => r.capture_id === m.id && r.action === 'recorder');
   assert.equal(rows.length, 2, 'the interruption and the failed re-acquire are audit rows; the start line is not');
   assert.match(String(rows[0].reason), /INTERRUPTED/);

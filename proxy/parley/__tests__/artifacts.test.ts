@@ -25,7 +25,7 @@ import {
 } from '../artifacts.ts';
 import { shapeHistoryItem } from '../history.ts';
 import {
-  cacheDocShow, docIdFor, handleDocGet, handleShelfGet, readCachedDoc, setDocShelfRootForTests,
+  cacheDocShow, docCacheWritesSettled, docIdFor, handleDocGet, handleShelfGet, readCachedDoc, setDocShelfRootForTests,
   updateShelf, withArtifactRefs,
 } from '../docShelf.ts';
 import {
@@ -33,6 +33,7 @@ import {
   patchCapture, putFrame, putSegment, stopCapture, setCaptureHooks, captureArtifactState, backfillCaptureArtifacts,
   handleCaptureList, handleCaptureGet, transcriptFilePath, type CaptureManifest,
 } from '../capture.ts';
+import { readCaptureAudit } from '../captureAudit.ts';
 import { isPushEligible } from '../notifications/dispatch.ts';
 
 const CHAT = 'a47e0c11-0000-4000-8000-artifactrows';
@@ -172,6 +173,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await stream.docShowsSettled();
+  await readCaptureAudit();
+  await docCacheWritesSettled();
   __setArtifactCallerForTests(null);
   setCaptureHooks(null);
   stream.__resetForTest();
@@ -232,8 +235,9 @@ test('doc_show: the envelope goes out with its card, and a repeat says "existing
   });
   assert.equal(env.hasOwnProperty('artifact_id'), false, 'the producer\'s object is not mutated');
   // The content cache remembers the card of the showing it holds.
-  await settle(() => false, 60);
+  await docCacheWritesSettled();
   const cached = await readCachedDoc(docIdFor('/w/q3-plan.md', 'Q3 plan'));
+  assert.equal(cached?.title, 'Q3 plan v2');
   assert.equal(cached?.artifact_id, 'art_000000000001');
   assert.equal(cached?.artifact_chat_id, CHAT);
 });
@@ -525,7 +529,7 @@ test('shelf entries and the cached doc carry the most recent card, from the stor
   const id = docIdFor('/w/q3-plan.md', 'Q3 plan');
   await recordDocShown({ chat_id: OTHER, title: 'Q3 plan', path: '/w/q3-plan.md' }, id);   // art_…1 in OTHER
   cacheDocShow({ type: 'doc_show', chat_id: CHAT, title: 'Q3 plan', content: '# Q3', format: 'markdown', path: '/w/q3-plan.md', artifact_id: 'art_00000000stale' });
-  await settle(() => false, 60);
+  await docCacheWritesSettled();
   // A client sends back an id it once knew; the shelf keeps a well-formed
   // one and drops junk, and GET answers with what the store says now.
   await updateShelf({ base_version: 0, by: 'laptop', order: [id, 'ffff0001'], docs: [

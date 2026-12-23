@@ -263,6 +263,14 @@ function cachePath(id: string): string | null {
   return path.join(docsDir(), `${id}.json`);
 }
 
+// Shows of the same document share a temporary file. Publish them in
+// arrival order, while allowing unrelated documents to write concurrently.
+const cacheWrites = new Map<string, Promise<void>>();
+
+export async function docCacheWritesSettled(): Promise<void> {
+  await Promise.all(cacheWrites.values());
+}
+
 /** Called by stream.pushEnvelope for every doc_show it fans out. */
 export function cacheDocShow(env: any): void {
   if (!env || env.type !== 'doc_show' || typeof env.content !== 'string') return;
@@ -286,11 +294,17 @@ export function cacheDocShow(env: any): void {
   };
   const raw = JSON.stringify(doc);
   if (raw.length > MAX_CACHED_DOC_BYTES) return;
-  void fs.mkdir(docsDir(), { recursive: true })
+  const previous = cacheWrites.get(file) ?? Promise.resolve();
+  const write = previous
+    .then(() => fs.mkdir(path.dirname(file), { recursive: true }))
     .then(() => fs.writeFile(`${file}.tmp`, raw))
     .then(() => fs.rename(`${file}.tmp`, file))
     .then(() => { for (const cb of cacheListeners) { try { cb(doc); } catch { /* listener's problem */ } } })
     .catch((e) => console.warn(`[parley] doc cache write failed for ${id}: ${String((e as Error)?.message || e)}`));
+  cacheWrites.set(file, write);
+  void write.then(() => {
+    if (cacheWrites.get(file) === write) cacheWrites.delete(file);
+  });
 }
 
 export async function readCachedDoc(id: string): Promise<CachedDoc | null> {

@@ -792,21 +792,94 @@ May ignore: `voice`, the transcription model name, `tool_choice`,
 
 ## What the client sees
 
-On the call's data channel, in `live` mode:
+### Client and bridge JSON inventory
 
-| Envelope | When |
-|---|---|
-| `{type:'live-state', state, detail?}` | `connecting`, `ready`, `reconnecting`, `failed` (the bridge has given up), `ended` (the server closed the call on purpose; detail `idle` or `max_seconds`, §11), and `error` (something went wrong, the session continues). `failed` and `ended` are terminal: the client hangs up. |
-| `{type:'listening'}` | Once per (re)connection, when ready. |
-| `{type:'live-transcript', role, text, is_final, item_id, interrupted?}` | Transcripts (§7). `interrupted` marks an assistant line the user cut short. |
-| `{type:'live-interrupted'}` | Playback was cut because the user spoke. |
-| `{type:'live-delegation', state, request?, detail?}` | `started`, then `finished` or `failed`. |
-| `{type:'live-recording', state:'on'\|'off', capture_id?, detail?}` | Whether the call is being recorded (§10); sent when the capture opens and whenever the channel (re)opens. |
-| `{type:'live-camera', state:'dropped', dropped}` | The model link is not keeping up with the camera (one per 10 dropped frames). |
-| `{type:'live-idle-warning', seconds_left}` | The server will close the call for silence (§11). |
-| `{type:'live-idle-cleared'}` | …no longer: someone spoke, or Keep going was pressed. |
+The owners of the JSON contract are `audio-bridge/voice_protocol.py`,
+`src/audio/realtime/voiceProtocol.ts` and `mobile/ios/ParleyNative/Core/VoiceProtocol.swift`.
+All three read [the same examples](../contracts/voice-events-fixtures.json) in tests.
+Swift uses its codec in production. The web and bridge tables below describe
+their existing readers, pending adoption.
 
-And reads, besides the envelopes every call mode reads: `{type:'live-frame', id, part, parts, data}`, `{type:'live-camera-off'}` (§9) and `{type:'live-keepalive'}` (Keep going, §11).
+Direction names the sender. DC means the WebRTC data channel for calls and
+web meetings. Socket means the phone meeting WebSocket. Signaling covers
+the HTTP live session handshake. Each row names the value of `type`.
+A question mark marks a field that may be absent. Profile fields in the
+handshakes have the same readers as `agent-profile`.
+
+| Direction | Transport | Type | Fields | Readers and meaning |
+|---|---|---|---|---|
+| Client → bridge | Signaling | `offer` | `mode: live`, `sdp`, `chat_id?`, `conv_name?`, `session_id?`, `liveCallSave?`, `keyterms?`, `voice?`, `echoCancelled?`, profile, `meeting?`, `capture_id?`, `recorder_ms?` | Signaling selects live mode and sets remote SDP. It reads nullable conversation name or legacy session ID, filters vocabulary, and stores the TTS voice (live provider voice comes from configuration). StartContext takes keyterms, chat routing and echo status. Proxy and LiveConfig enforce saving (text by default, full or off, meetings off). Meeting fields follow the start row. |
+| Bridge → client | Signaling | `answer` | `peer_id`, `sdp`, `mode` | Web and phone use peer ID for ICE and teardown and SDP for remote description. Web uses type, phone assumes answer. Neither needs the returned mode. |
+| Client → bridge | Socket | `start` | `mode: live`, `liveCallSave: off`, `meeting`, `capture_id`, `chat_id`, `muted`, `continuous_pcm?`, `recorder_ms?`, `echoCancelled?`, profile | Proxy checks invitation, active capture and linked chat, replaces meeting and agent labels. MeetingSocket validates mode, save, IDs, label and initial mute. StartContext routes transcript to capture, aligns recorder offset (default 0 ms), sets identity and echo handling (default raw). VoiceSession uses mute and continuous PCM (default false) for audio gating and partial packets. |
+| Bridge → client | Socket | `ready` | `speak_control` | Proxy opens binary forwarding on type. MeetingAgent requires true before audio or controls. This replaces the first ready state. |
+| Bridge or proxy → client | Socket | `error` | `code` | MeetingAgent maps the code to a local failure reason. Bridge sends protocol or upstream, proxy can also refuse admission. |
+| Client → bridge | Both | `agent-profile` | `agentLabel?`, `agentAliases?` (strings), `agentAbout?`, `meetingAgentSpeak?` | Identity updates label, alternate names, description and speak mode. Missing fields retain previous values. Speak mode is addressed (default) or free. A mode change alone is a valid patch. |
+| Client → bridge | Both | `meeting-mute` | `muted` (boolean) | VoiceSession suppresses and cuts output while listening continues. |
+| Client → bridge | DC | `live-keepalive` | — | VoiceSession clears idle warning and requests continued listening. |
+| Client → bridge | DC | `live-frame` | `id`, `part`, `parts`, `data` | Frame assembler groups by ID, orders zero-based pieces, checks count and decodes base64 JPEG (§9). |
+| Client → bridge | DC | `live-camera-off` | — | VoiceSession clears camera backlog. |
+| Client → bridge | Socket | `camera-frame` | `jpeg` | MeetingSocket rate and size checks a complete base64 JPEG and supplies frame ID and piece indices. |
+| Client → bridge | Socket | `camera-off` | — | Same camera reset as DC. |
+| Bridge → client | Both | `live-state` | `state`, `detail?` | Calls read connecting, ready, reconnecting, error (nonterminal), failed or ended and display detail (including idle or max_seconds). Web meeting reads terminal detail. Socket forwards reconnecting (relay flush), ready (reset mic count), failed and ended (leave). Phone meeting ignores detail. |
+| Bridge → client | DC | `stt-down`, `stt-up` | — | Client-assist speech recognition is unavailable or has recovered. |
+| Bridge → client | DC | `listening` | — | Web resets playout and signals readiness. Phone treats this as ready too. |
+| Bridge → client | Both | `live-delegation` | `state`, `request?`, `detail?` | All clients use started, finished or failed for working status. Calls use failure detail. Meetings ignore detail. No client displays request from this frame. |
+| Bridge → client | DC | `live-transcript` | `role`, `text`, `is_final`, `item_id`, `interrupted?`, `live_ask?` | Web speech store and phone call lines key user or assistant text by role and item, finalize and stop cut speech. Web meetings render assistant lines. Both attach live metadata. Phone meetings get text through history and SSE. |
+| Bridge → client | DC | `live-recording` | `state`, `capture_id?`, `detail?` | Call panels use on/off and detail. Phone also stores capture ID and infers on from it if state is absent. Web requires explicit on. |
+| Bridge → client | DC | `live-camera` | `state: dropped`, `dropped` | Both call UIs warn on state. Count is diagnostic only. |
+| Bridge → client | DC | `live-idle-warning` | `seconds_left` | Call panels set deadline, falling back to 60 seconds for missing or nonpositive values. |
+| Bridge → client | DC | `live-idle-cleared` | — | Call panels clear deadline. |
+| Bridge → client | DC | `link-quality` | `state`, `stalled_s?` | Shared call indicator reads degraded or ok. Web diagnostics use stall duration. |
+| Bridge → client | DC | `live-reply-held` | `held_id`, `held_seq`, `seq`, `utterance_id` (nullable), `expires_ms` | Web meeting pulses on type alone. No client consumes the forwarded provider fields. |
+| Bridge → client | DC | `live-reply-dropped` | `held_id`, `seq`, `reason` | Forwarded for diagnostics. No client consumer. |
+| Bridge → client | DC | `live-playout` | `reply_id` (string), `sent_ms`, `at_sample` | Web playback anchors cumulative sent time to the mic clock per reply. Web presence uses type alone. Phone calls send no playback reports. |
+| Bridge → client | Socket | `live-reply` | `reply_id` (positive UInt32), `playback_ack?` | MeetingRelay starts a group and requests reports only when ack is true. |
+| Bridge → client | Socket | `live-reply-end` | `reply_id` | MeetingRelay finishes that group without cutting queued samples. |
+| Bridge → client | Both | `live-interrupted` | DC has no fields. Socket requires `reply_id`. | Calls and web meetings stop speech and web playback estimates. MeetingRelay cuts just the named socket group. |
+| Client → bridge | Both | `live-playback` | `reply_id`, `played_ms`, `at_sample`, `queued_ms?` | MeetingSocket maps numeric group to provider item. DC uses the item string directly. VoiceSession checks cumulative playback, 24 kHz mic sample position and queue duration before reporting. |
+
+The transcript's `live_ask` object passes through to web LiveMeta and phone
+LiveMetadata. The bridge sends `version: 1`, `live_call`, `generation`,
+`kind: line`, nullable `utterance_id`, assistant `reply_id?` and user
+`validated?` for grouping and validation. This nested version belongs to
+transcript metadata. There is no separate client `hello` message. The
+phone's hello is `start`. The provider greeting in §1 is on a different link.
+
+The codecs keep wire keys, omit unknown envelope fields and return null
+for unknown types. An offer can use a string or null for `conv_name`
+(null starts a new call). A legacy `session_id` must be a string even
+when a nonempty `conv_name` takes precedence. A nonempty legacy name
+fills an absent, null or empty `conv_name`. Integer fields normalize
+integral JSON numbers such as `1.0` to `1`.
+
+The bridge sends no top-level version. Receiving ignores any envelope
+version and reads known fields, including terminal and playback controls.
+Strict decoding and encoding validate field shapes for the transport.
+Only strict decoding reports unsupported versions, accepting absence or
+numeric `1`. Encoders add no version. The nested `live_ask.version`
+belongs to transcript metadata and is preserved. Shared fixtures marked
+`synthetic` exercise compatibility and validation. The bridge sends integer
+idle seconds and explicit recording states. For assistant transcripts
+`item_id` equals `live_ask.reply_id` on the first connection and becomes
+`c<N>:<reply_id>` on subsequent connections.
+
+Swift preserves the existing UI fallbacks on receive. Foundation may
+bridge numeric 0 and 1 to booleans, a zero reply ID reaches the playout
+guard, and a missing recording state can be inferred from `capture_id`.
+These fallbacks do not relax encoding checks. Phone profile notifications
+forward only string `agentLabel`, `agentAbout` and `meetingAgentSpeak`
+values and a string array for `agentAliases`. Unknown or mistyped keys
+are discarded before sending.
+
+Admission checks (capture format,
+authorization, limits and timing) remain with the transport. The existing
+bridge socket still rejects unknown incoming controls until codec adoption.
+
+HTTP failures carry `error.message` and `error.type` (phone also accepts a
+string error). Generic ICE and close requests use `peer_id`, plus
+`candidate` with `candidate`, `sdpMid` and `sdpMLineIndex` for ICE.
+These HTTP operations, binary audio and WebSocket ping/pong are outside
+the event codec. See [phone framing](../mobile/ios/MEETING_BRIDGE.md).
 
 `POST /v1/rtc/offer` with `mode: "live"` answers **501**
 `live_not_configured` when `PARLEY_LIVE_URL` is unset. An offer without
