@@ -251,6 +251,7 @@ class LiveSession:
         self.admissions = {}
         self._final_lines = set()
         self.reply_utterances = {}
+        self._reply_first_sample = {}
         self.link = self.stt_spec = None
         self.meeting_muted = False
         self._speak_updates = collections.deque(maxlen=64)
@@ -422,6 +423,14 @@ class LiveSession:
             if link and link is self.link:
                 link.stt.feed(pcm)
 
+    def _mark_answered(self, item):
+        """Tell speech-to-text when the reply to an utterance started to play (needs both the reply's
+        first frame and Sage's reply → utterance link, which arrive in either order)."""
+        uid, sample = self.reply_utterances.get(item), self._reply_first_sample.get(item)
+        stt = getattr(self.link, "stt", None) if self.link else None
+        if stt and uid and sample is not None:
+            stt.answered(uid, sample)
+
     @property
     def wants_playback(self):
         return self.dump.active or self._caps.has("playback_ack")
@@ -432,6 +441,11 @@ class LiveSession:
             self.previous_item = self.playout_item
             self.playout_item = item
             self.playout_ms = 0
+            # The first audio of this reply leaves now, on the mic's sample clock.
+            self._reply_first_sample[item] = self.input_samples
+            if len(self._reply_first_sample) > 64:
+                del self._reply_first_sample[next(iter(self._reply_first_sample))]
+            self._mark_answered(item)
         self.playout_ms += 20
         # Send progress every 200 ms and at queue drain, including short replies.
         if (not socket and self.wants_playback
@@ -908,6 +922,7 @@ class LiveSession:
                     self.admissions[entry["id"]] = (entry["kind"], event["input_seq"])
                 if event.get("reply_id"):
                     self.reply_utterances[event["reply_id"]] = event.get("utterance_id")
+                    self._mark_answered(event["reply_id"])
             elif kind == proto.S_SAGE_REPLY_DONE and event.get("reply_id"):
                 self.replies[event["reply_id"]] = event
         if kind == proto.S_SAGE_FRAMES_CLEARED:

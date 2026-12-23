@@ -223,3 +223,33 @@ def test_cleaned_recovery_breaks_lag_streak(monkeypatch):
     now = .3
     t.feed(bytes(480))
     assert t.source == "cleaned" and t.lag_since == now
+
+
+def test_the_start_of_the_answer_is_not_appended_to_the_question():
+    """The reply to an utterance began; its echo, transcribed just after the question, stays out of it."""
+    t, got = make()
+    utterance(t, "u1", 5.0, 7.0)
+    final(t, "No, that's not what I asked.", 5.1, 6.8,
+          [("No,", 5.1, 5.3), ("that's", 5.3, 5.6), ("not", 5.6, 5.8), ("what", 5.8, 6.0), ("I", 6.0, 6.1), ("asked.", 6.1, 6.8)])
+    t.answered("u1", round(7.2 * RATE))
+    final(t, "Got it.", 7.4, 7.9, [("Got", 7.4, 7.6), ("it.", 7.6, 7.9)])
+    assert got[-1].text == "No, that's not what I asked."
+
+
+def test_one_final_spanning_question_and_answer_keeps_only_the_question():
+    t, got = make()
+    utterance(t, "u1", 5.0, 7.0)
+    t.answered("u1", round(7.0 * RATE))
+    final(t, "Who invented it? The telephone was", 5.2, 8.4,
+          [("Who", 5.2, 5.4), ("invented", 5.4, 5.9), ("it?", 5.9, 6.2), ("The", 7.3, 7.4), ("telephone", 7.4, 7.9), ("was", 7.9, 8.4)])
+    assert texts(got) == {"u1": "Who invented it?"}
+
+
+def test_an_answer_time_arriving_late_revises_the_line():
+    t, got = make()
+    utterance(t, "u1", 5.0, 7.0)
+    final(t, "Who invented it?", 5.2, 6.2, [("Who", 5.2, 5.4), ("invented", 5.4, 5.9), ("it?", 5.9, 6.2)])
+    final(t, "Got it.", 7.4, 7.9, [("Got", 7.4, 7.6), ("it.", 7.6, 7.9)])
+    assert got[-1].text == "Who invented it? Got it."        # attached as the nearest utterance, as before
+    t.answered("u1", round(7.2 * RATE))
+    assert got[-1].text == "Who invented it?"

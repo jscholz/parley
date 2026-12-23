@@ -36,6 +36,7 @@ class Transcriber:
         self.closed = deque(maxlen=32)
         self.sent = {}
         self.windows = {}
+        self.answers = {}
         self.task = None
         self.down = False
         if spec and spec.provider == "deepgram" and spec.get_api_key():
@@ -221,6 +222,17 @@ class Transcriber:
                 best, score = uid, rank
         return best
 
+    def answered(self, uid, sample):
+        """The reply to utterance `uid` began at this mic sample. What the mic
+        picks up from then on is that reply coming back, not more of the
+        question: without this the start of the answer was appended to the
+        user's line ("No, that's not what I asked. Got it.")."""
+        if uid and uid not in self.answers:
+            self.answers[uid] = sample
+            if len(self.answers) > 64:
+                del self.answers[next(iter(self.answers))]
+            self.submit()
+
     def submit(self):
         # Finals can precede or follow the closing boundary. ExternalTranscripts
         # waits for the last unit and handles revisions under the same id.
@@ -231,12 +243,16 @@ class Transcriber:
             uid = self.owner_of(start, end)
             if uid is None:
                 continue
+            answer = self.answers.get(uid)
             if words:
-                kept = [w for w, _, b in words if b > opened[uid] - self.LEAD]
+                kept = [w for w, a, b in words
+                        if b > opened[uid] - self.LEAD and (answer is None or a < answer)]
                 if not kept:
                     continue
                 if len(kept) < len(words):
                     text = " ".join(kept)
+            elif answer is not None and start >= answer:
+                continue
             owned.setdefault(uid, []).append(text)
         for uid, _, _ in self.closed:
             parts = owned.get(uid)
