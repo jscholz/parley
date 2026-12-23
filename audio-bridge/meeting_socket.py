@@ -176,7 +176,8 @@ class MeetingSocket:
         cfg = LiveConfig.from_env(meeting=start["meeting"], save="off")
         if not cfg.configured or not proxy:
             raise ConnectionError()
-        self.extra.update(echo_cancelled=False, chat_id=chat, meeting_url=f"{proxy.rstrip('/')}/api/parley/captures/{capture}/transcript")
+        self.extra.update(echo_cancelled=start.get("echoCancelled") is True, chat_id=chat,
+                          meeting_url=f"{proxy.rstrip('/')}/api/parley/captures/{capture}/transcript")
         configure_profile(self, start)
         agent = AgentTurns(proxy, chat)
         self.session = LiveSession(self, cfg, self, agent, self.control)

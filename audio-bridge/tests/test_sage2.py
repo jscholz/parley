@@ -326,13 +326,16 @@ async def test_profile_change(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_meeting_socket(monkeypatch):
+@pytest.mark.parametrize("options", [{}, {"echoCancelled": False}, {"echoCancelled": True}])
+async def test_meeting_socket(monkeypatch, options):
     import aiohttp
     import base64
     import signaling
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
-    server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "playback_ack"])
-    server.trace[1]["session"]["sage"]["input"] = {"echo": "raw"}
+    monkeypatch.setenv("PARLEY_STT_CLEANED", "1")
+    server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "playback_ack", "cleaned_audio"])
+    expected = {"echo": "cancelled"} if options.get("echoCancelled") else {"echo": "raw", "cleaned_audio": True}
+    server.trace[1]["session"]["sage"]["input"] = expected
     proxy = FakeProxy()
 
     def routes(app):
@@ -343,7 +346,7 @@ async def test_meeting_socket(monkeypatch):
         monkeypatch.setattr(signaling, "_PROXY_URL", backend)
         async with aiohttp.ClientSession() as http, http.ws_connect(bridge + "/v1/rtc/meeting") as ws:
             await ws.send_json(dict(type="start", mode="live", meeting="Atlas", capture_id="cap_123_abcdef", recorder_ms=42000,
-                                    chat_id="chat-1", liveCallSave="off", muted=False))
+                                    chat_id="chat-1", liveCallSave="off", muted=False, **options))
             assert await ws.receive_json(timeout=3) == dict(type="ready", speak_control=True)
             await ws.send_bytes(bytes(960))
             await until(lambda: len(server.audio) == 960)
@@ -357,7 +360,7 @@ async def test_meeting_socket(monkeypatch):
             prefix = (1).to_bytes(4, "big")
             assert await ws.receive_bytes(timeout=2) == prefix + bytes([42])*960
             assert await ws.receive_bytes(timeout=2) == prefix + bytes([42])*2 + bytes(958)
-            assert server.events[0]["session"]["sage"]["input"] == {"echo": "raw"}
+            assert server.events[0]["session"]["sage"]["input"] == expected
             await ws.send_json(dict(type="live-playback", reply_id=1, at_sample=480, played_ms=20))
             await until(lambda: server.sent("sage.playback"))
             assert server.sent("sage.playback") == [
