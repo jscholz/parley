@@ -170,3 +170,32 @@ export async function decodeAudioBlob(blob: Blob): Promise<AudioBuffer> {
     try { await ctx.close(); } catch { /* ignore */ }
   }
 }
+
+// Observe the existing tracks without routing microphone audio to speakers
+// or changing WebRTC's playback / echo cancellation graph.
+export function levelProbe() {
+  let source: MediaStreamAudioSourceNode | undefined;
+  let analyser: AnalyserNode | undefined;
+  const samples = new Float32Array(2048);
+  return (stream: MediaStream | null): number => {
+    const ctx = stream && getSharedAudioCtx();
+    if (source && (source.mediaStream !== stream || source.context !== ctx)) {
+      source.disconnect();
+      source = analyser = undefined;
+    }
+    if (!stream || !ctx || ctx.state !== 'running') return 0;
+    if (!source) {
+      try {
+        source = ctx.createMediaStreamSource(stream);
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = samples.length;
+        source.connect(analyser);
+      } catch { return 0; }
+    }
+    if (!analyser) return 0;
+    analyser.getFloatTimeDomainData(samples);
+    let sum = 0;
+    for (const sample of samples) sum += sample * sample;
+    return Math.sqrt(sum / samples.length);
+  };
+}

@@ -127,7 +127,7 @@ export function prepareForCapture() {
 // abstraction layer.
 let primeStarted = false;
 let primePromise: Promise<void> | null = null;
-async function _runPrime(): Promise<void> {
+async function _runPrime(signal?: AbortSignal): Promise<void> {
   if (!isStandalone()) return;
   if (!('mediaDevices' in navigator) || !navigator.mediaDevices.getUserMedia) return;
   try {
@@ -137,7 +137,7 @@ async function _runPrime(): Promise<void> {
     const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
     // Brief settle window so iOS commits the audio-session route policy
     // before we tear down. 100 ms is enough in trace data; 200 is safe.
-    await new Promise(r => setTimeout(r, 200));
+    if (!signal?.aborted) await new Promise(r => setTimeout(r, 200));
     try { tmp.getTracks().forEach(t => t.stop()); } catch {}
     log(`[audio-session-prime] complete in ${Math.round(performance.now() - t0)}ms`);
   } catch (e: any) {
@@ -152,11 +152,15 @@ async function _runPrime(): Promise<void> {
  *
  *  Called from `prepareForCapture()` so every capture path (memo,
  *  dictate, listen) inherits the prime without each having to remember. */
-export async function ensureIOSAudioSessionPrimed(): Promise<void> {
+export async function ensureIOSAudioSessionPrimed(signal?: AbortSignal): Promise<void> {
   if (primeStarted) return primePromise || Promise.resolve();
   primeStarted = true;
-  primePromise = _runPrime();
-  return primePromise;
+  primePromise = _runPrime(signal);
+  // Do not queue the next owner behind an abandoned permission prompt.
+  const abandon = () => { primePromise = null; };
+  signal?.addEventListener('abort', abandon, { once: true });
+  try { await primePromise; }
+  finally { signal?.removeEventListener('abort', abandon); }
 }
 
 /** Hint 'playback' category — enables BT A2DP routing for TTS while

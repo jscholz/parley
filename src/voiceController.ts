@@ -25,7 +25,6 @@ export interface VoiceControllerDeps {
   webrtcControls: { isOpen(): boolean; closeIfOpen(source?: string): unknown };
   webrtcDictate: { isActive(): boolean; stop(): unknown };
   memo: { cancel(): void };
-  capture: { hasActive(): boolean; currentOwner(): string | null; release(): void };
 
   // Mode lifecycle fns + DOM refs (stay in boot, injected).
   composerSend: HTMLButtonElement;
@@ -51,7 +50,7 @@ export interface VoiceController {
 export function createVoiceController(deps: VoiceControllerDeps): VoiceController {
   const {
     getMemoActive, setMemoActive, getDictateActive, getListenActive,
-    webrtcControls, webrtcDictate, memo, capture,
+    webrtcControls, webrtcDictate, memo,
     composerSend, stopDictate, stopCallStream, stopListen,
     startDictate, startMemo, log,
   } = deps;
@@ -111,16 +110,7 @@ export function createVoiceController(deps: VoiceControllerDeps): VoiceControlle
       const actionsEl = composerEl3?.querySelector('.composer-actions') as HTMLElement | null;
       if (actionsEl) actionsEl.style.display = '';
     }
-    // Don't tear down Listen's mic here — Listen owns the capture
-    // across commit + reply + re-arm, by design. releaseCaptureIfActive
-    // fires from sendTypedMessage to clean up memo/dictate/webrtc
-    // captures the user might have started; pulling Listen's mic out
-    // mid-turn breaks the post-reply cooldown→armed transition
-    // (armRecorder rebuilds against a torn-down stream → teardown →
-    // idle, and the user is stranded after one turn).
-    if (capture.hasActive() && capture.currentOwner() !== 'listen') {
-      capture.release();
-    }
+    // Each mode releases its own stream. Typed sends leave Listen and meetings running.
   }
 
   return { voiceActive, stopVoice, startMicMode, releaseCaptureIfActive };

@@ -1,20 +1,20 @@
 import * as presence from './agentPresence.ts';
 // One voice peer per invitation, independent of the call bar and composer.
-import { watchPlayback } from './playback.ts';
-import { levelProbe } from './liveVoice.ts';
+import { meetingOffer } from './voiceOffers.ts';
 import { endSpeech, receiveSpeech, tickSpeech } from '../../transcript/store.ts';
-import { apiUrl } from '../../apiBase.ts';
 import * as mic from '../shared/capture.ts';
-import { postIce, liveProfile, watchProfile } from './realtime.ts';
+import { createRtcVoiceLink, liveProfile, type RtcVoiceLink } from './rtcVoiceLink.ts';
 
 export interface MeetingAgent {
   shareMic: boolean;
   chat: string;
   startedAt: number;
   name: string;
-  button: HTMLButtonElement;
+  muted: boolean;
+  onMuteToggle: (toggle: () => void) => void;
+  onMuted: (muted: boolean) => void;
+  indicate: (kind: 'speaking' | 'held', on: boolean) => void;
   onChannel: (channel?: RTCDataChannel) => void;
-  refresh: () => void;
   status: (text: string) => void;
   unavailable: (reason: string) => void;
 }
@@ -24,43 +24,29 @@ export function joinMeeting(
   captureId: string,
   agent: MeetingAgent,
 ): void {
-  let pc: RTCPeerConnection | undefined;
-  let input: MediaStreamTrack | undefined;
-  let peerId: string | undefined;
+  const timeoutMs = 15_000;
+  const timeout = setTimeout(() => fail('connection timed out'), timeoutMs);
+  let link: RtcVoiceLink | undefined;
   let closed = false;
-  let audio: HTMLAudioElement | undefined;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let stopPresence: (() => void) | undefined;
   let held: ReturnType<typeof setTimeout> | undefined;
-  const probe = levelProbe();
   let audible = false;
   let ready = false;
   let asking = false;
   let recovering = false;
   let playoutUntil = 0;
-  const timeout = setTimeout(() => fail("connection timed out"), 15_000);
-  const pending: RTCIceCandidate[] = [];
-  const headers = { 'Content-Type': 'application/json' };
 
-  function releasePeer(id: string): void {
-    void fetch(apiUrl('/api/rtc/close'), {
-      method: 'POST', headers, body: JSON.stringify({ peer_id: id }),
-    }).catch(() => {});
-  }
   function close(): void {
     if (closed) return;
     closed = true;
     clearTimeout(timeout);
-    clearInterval(timer);
+    stopPresence?.();
     clearTimeout(held);
     agent.onChannel(undefined);
-    agent.button.onclick = null;
-    agent.button.classList.remove('speaking', 'held');
+    agent.indicate('speaking', false);
+    agent.indicate('held', false);
     endSpeech(agent.chat);
-    probe(null);
-    if (audio) { audio.pause(); audio.srcObject = null; }
-    input?.stop();
-    pc?.close();
-    if (peerId) releasePeer(peerId);
+    void link?.close();
   }
   function fail(reason = "microphone unavailable"): void {
     if (closed) return;
@@ -71,56 +57,54 @@ export function joinMeeting(
   lifetime.addEventListener('abort', close, { once: true });
 
   async function connect(): Promise<void> {
-    if (mic.currentOwner() !== 'meeting') return fail();
-    const raw = mic.getActiveStream()?.getAudioTracks()[0];
-    if (!raw) return fail();
-    input = agent.shareMic ? raw.clone() : (await navigator.mediaDevices.getUserMedia({ audio: {
-      echoCancellation: true, noiseSuppression: false, autoGainControl: false,
-    } })).getAudioTracks()[0];
-    if (closed) return input.stop();
-    if (mic.currentOwner() !== 'meeting' || raw.readyState !== 'live') return fail();
-    const echo = input.getSettings().echoCancellation;
-    const echoCancelled = echo === true || (agent.shareMic && (echo === 'remote-only' || echo === 'all'));
-    if (!echoCancelled) console.info('[meeting] microphone is raw');
-    input.onended = () => fail('microphone disconnected');
-    pc = new RTCPeerConnection({ iceServers: [] });
-    pc.addTransceiver(input, { direction: 'sendrecv' });
-    const channel = pc.createDataChannel('events', { ordered: true });
-    watchProfile(channel);
-    const { chat, button } = agent;
-    audio = new Audio();
-    watchPlayback(pc, channel, () => audio);
-    audio.muted = button.getAttribute('aria-pressed') === 'true';
-    pc.ontrack = ({ track }) => {
-      if (closed || !audio) return;
-      audio.srcObject = new MediaStream([track]);
-      void audio.play().catch(() => fail('playback blocked'));
-    };
-    button.onclick = () => {
-      if (!audio) return;
+    const borrowed = await mic.borrowTrack(agent.shareMic ? 'meeting' : 'meeting-server')
+      .catch(() => { throw Error('microphone unavailable'); });
+    const { track: input, release } = borrowed;
+    if (closed) return release();
+    const { chat } = agent;
+    let echoCancelled: boolean;
+    try {
+      const echo = input.getSettings().echoCancellation;
+      echoCancelled = echo === true || (agent.shareMic && (echo === 'remote-only' || echo === 'all'));
+      if (!echoCancelled) console.info('[meeting] microphone is raw');
+      input.onended = () => fail('microphone disconnected');
+      link = createRtcVoiceLink({
+        kind: 'meeting', offerTimeoutMs: timeoutMs, live: true, input, release, muted: agent.muted, blocked: () => fail('playback blocked'),
+        state: state => {
+          if (closed) return;
+          if (state === 'disconnected') agent.status(agent.name + ' reconnecting…');
+          if (state === 'connected' && link?.channel.readyState === 'open') agent.status('Live transcript');
+          if (['failed', 'closed'].includes(state)) fail('connection lost');
+        },
+      });
+    } catch (error) {
+      release();
+      throw error;
+    }
+    const { pc, channel, audio } = link;
+    if (!audio) return fail('playback unavailable');
+    agent.onMuteToggle(() => {
       audio.muted = !audio.muted;
-      button.setAttribute('aria-pressed', String(audio.muted));
-      agent.refresh();
+      agent.onMuted(audio.muted);
       if (audio.muted) tickSpeech(chat, Date.now(), false, true);
       if (channel.readyState === 'open') channel.send(JSON.stringify({ type: 'meeting-mute', muted: audio.muted }));
-    };
-    timer = setInterval(() => {
-      if (!audio) return;
-      const level = audio.muted ? 0 : probe(audio.srcObject as MediaStream | null);
-      audible = level > 0.006;
-      const speaking = tickSpeech(chat, Date.now(), audible);
-      presence.update('meeting', !ready ? 'connecting' : recovering || pc?.connectionState === 'disconnected'
-        ? 'reconnecting' : audio.muted ? 'muted' : asking ? 'working'
-        : audible || speaking || Date.now() < playoutUntil ? 'speaking' : 'listening', level);
-      button.classList.toggle('speaking', !audio.muted && (audible || speaking));
-    }, 80);
+    });
+    stopPresence = presence.watchPresence(chat, () => audio.muted ? null : link?.stream ?? null, sample => {
+      const { speaking, level } = sample;
+      audible = sample.audible;
+      presence.update('meeting', presence.resolvePresence('meeting', {
+        connected: ready, failed: false, reconnecting: recovering || pc.connectionState === 'disconnected',
+        muted: audio.muted, working: asking, speaking: audible || speaking || Date.now() < playoutUntil,
+      }), level);
+      agent.indicate('speaking', !audio.muted && (audible || speaking));
+    });
     channel.onopen = () => {
       if (closed) return;
+      clearTimeout(timeout);
       ready = true;
       agent.onChannel(channel);
       agent.status('Live transcript');
       if (audio?.muted) channel.send(JSON.stringify({ type: 'meeting-mute', muted: true }));
-      clearTimeout(timeout);
     };
     channel.onerror = channel.onclose = () => fail('connection closed');
     channel.onmessage = ({ data }) => {
@@ -139,43 +123,19 @@ export function joinMeeting(
       }
       if (ev?.type === 'live-interrupted') tickSpeech(agent.chat, Date.now(), false, true);
       if (ev?.type === 'live-reply-held') {
-        agent.button.classList.add('held');
+        agent.indicate('held', true);
         clearTimeout(held);
-        held = setTimeout(() => agent.button.classList.remove('held'), 1100);
+        held = setTimeout(() => agent.indicate('held', false), 1100);
       }
       if (ev?.type !== 'live-transcript' || typeof ev.text !== 'string') return;
+      const peerId = link?.peerId;
       if (ev.role === 'assistant' && ev.item_id && peerId) {
         const item = peerId + ':' + ev.item_id;
         receiveSpeech(agent.chat, 'live_dc_' + item, item, ev, Date.now(), audible);
       }
     };
-    pc.onconnectionstatechange = () => {
-      if (closed) return;
-      const state = pc!.connectionState;
-      if (state === 'disconnected') agent.status(agent.name + ' reconnecting…');
-      if (state === 'connected' && channel.readyState === 'open') agent.status('Live transcript');
-      if (['failed', 'closed'].includes(state)) fail('connection lost');
-    };
-    pc.onicecandidate = ({ candidate }) => {
-      if (!candidate || closed) return;
-      if (peerId) void postIce(peerId, candidate);
-      else pending.push(candidate);
-    };
-    await pc.setLocalDescription(await pc.createOffer());
-    if (closed) return;
-    const profile = liveProfile();
-    const res = await fetch(apiUrl('/api/rtc/offer'), {
-      method: 'POST', headers, signal: AbortSignal.timeout(15_000),
-      body: JSON.stringify({ type: 'offer', capture_id: captureId, recorder_ms: Math.max(0, Date.now() - agent.startedAt),
-        sdp: pc.localDescription?.sdp, mode: 'live', meeting: profile.agentLabel || 'Agent', echoCancelled, ...profile,
-        chat_id: agent.chat, liveCallSave: 'off' }),
-    });
-    if (!res.ok) return fail(`voice server ${res.status}`);
-    const answer = await res.json();
-    if (closed) return releasePeer(answer.peer_id);
-    peerId = answer.peer_id;
-    await pc.setRemoteDescription({ type: answer.type, sdp: answer.sdp });
-    if (!closed) for (const c of pending.splice(0)) void postIce(answer.peer_id, c);
+    await link.negotiate(local => meetingOffer(local, liveProfile(), captureId,
+      Date.now() - agent.startedAt, echoCancelled, chat));
   }
-  void connect().catch(() => fail('connection failed'));
+  void connect().catch(error => fail(/^voice server |^microphone unavailable$/.test(error?.message) ? error.message : 'connection failed'));
 }

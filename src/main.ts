@@ -1275,7 +1275,18 @@ async function boot() {
     chat.addSystemLine('Recording started — the live transcript lands in Documents; ask anything here.');
     composerInput.focus();
   };
-  initCapturePill({ openChat: openMeetingSession });
+  let callOpening = false;
+  let dictateActive = false;
+  initCapturePill({
+    openChat: openMeetingSession,
+    inCall: () => callOpening || memoActive || dictateActive || isInCall() || !!webrtcConnection.currentMode(),
+  });
+
+  function refuseDuringMeeting() {
+    const reason = capture.meetingBlocks();
+    if (reason) toast(reason, 'err');
+    return !!reason;
+  }
   // Empty-chat screen (spec "Empty chat"): logo, prompt, Record a meeting.
   emptyChat.init({ hasViewedChat: () => !!(switchCtl.viewedId() || switchCtl.optimisticId()) });
   initMeetingsIndex();
@@ -2307,9 +2318,7 @@ async function boot() {
     onCallDropped: (reason) => showCallDroppedBanner(reason),
     // Dictation opens the WebRTC peer from btn-mic; recovery visuals
     // (pulsing-amber reconnecting) belong on the mic then, not btn-call.
-    // Same discriminator syncCallButtonVisual uses for .active. Lazy
-    // closure: dictateActive is declared later in this scope but state
-    // transitions only fire after a user opens a voice path.
+    // Same discriminator syncCallButtonVisual uses for .active.
     isMicOwnedCall: () => dictateActive,
     // Ending a call must never destroy buffered speech (field bug
     // 2026-08-30). Fires on every terminal state, before the dictation
@@ -2335,6 +2344,7 @@ async function boot() {
     if (callDroppedBanner) callDroppedBanner.hidden = true;
   }
   document.getElementById('call-dropped-reconnect')?.addEventListener('click', () => {
+    if (refuseDuringMeeting()) return;
     hideCallDroppedBanner();
     void webrtcControls.toggleCall();
   });
@@ -3927,7 +3937,7 @@ async function boot() {
   // HTMLAudioElement synchronously inside the first call/dictate gesture
   // (offline render needs no gesture). See feedback.ts primeFeedback.
   warmFeedback();
-  let dictateActive = false;
+
   webrtcDictate.setStateListener((opening, error) => {
     dictateActive = opening;
     // The dictation row: connected → the waveform; stopped → gone. ✕ while
@@ -4050,6 +4060,7 @@ async function boot() {
     dictateToComposer = false,
     initialCursor: number | null = null,
   ): Promise<void> {
+    if (refuseDuringMeeting()) return;
     if (memoActive) return;
     if (dictateActive) await webrtcDictate.stop();
     if (webrtcControls.isOpen()) await webrtcControls.closeIfOpen('start-memo');
@@ -4167,6 +4178,7 @@ async function boot() {
    *  caret then jumps to whatever setCursor was given. See dictate.ts
    *  ensureAnchor for the full anchor-source priority chain. */
   async function startDictate(initialCursor: number | null = null): Promise<void> {
+    if (refuseDuringMeeting()) return;
     if (dictateActive) return;
     if (memoActive) return;
     // Realtime dictation OFF: record the whole utterance and batch one
@@ -4384,6 +4396,7 @@ async function boot() {
    *  existing webrtcControls + dictation.ts wiring handles the rest:
    *  silence/commit-phrase auto-dispatch, user/agent bubble rendering. */
   async function startCallStream(): Promise<void> {
+    if (refuseDuringMeeting()) return;
     if (memoActive) return;
     if (dictateActive) await webrtcDictate.stop();
     if (webrtcControls.isOpen()) return;
@@ -4440,6 +4453,7 @@ async function boot() {
   // Lives alongside Talk/Stream — never replaces them.
   let listenActive = false;
   async function startListen(): Promise<void> {
+    if (refuseDuringMeeting()) return;
     if (listenActive) return;
     if (memoActive) return;
     if (dictateActive) await webrtcDictate.stop();
@@ -4590,7 +4604,6 @@ async function boot() {
     webrtcControls,
     webrtcDictate,
     memo,
-    capture,
     composerSend,
     // A stop from the mic gesture / hotkey is the row's ■ (two-pass aware).
     stopDictate: () => finishLive(false),
@@ -4628,8 +4641,9 @@ async function boot() {
   // off in the first place. Symmetric with controls.ts's btn-call disable
   // for WebRTC's requesting-mic/connecting states (turn-based listen
   // doesn't go through that state machine, hence this layer).
-  let callOpening = false;
+
   async function startCallMode(): Promise<void> {
+    if (refuseDuringMeeting()) return;
     if (callOpening) return;
     callOpening = true;
     try {
@@ -4822,7 +4836,16 @@ async function boot() {
     btnMic.addEventListener('click', () => {
       if (liveCall) toggleCallMic();
     });
+    // A meeting may start between pointerdown and gesture classification.
+    function refuseMicGesture(): boolean {
+      if (!refuseDuringMeeting()) return false;
+      micState = 'idle';
+      pendingInitialCursor = null;
+      btnMic.classList.remove('active');
+      return true;
+    }
     btnMic.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (refuseMicGesture()) return;
       if (liveCall) return;
       diagMicState('pointerdown ENTRY');
       // preventDefault + body.ptt-pressing as the very first acts of
@@ -4917,6 +4940,7 @@ async function boot() {
       holdActivationTimer = setTimeout(() => {
         holdActivationTimer = null;
         if (micState !== 'recording') return;
+        if (refuseMicGesture()) return;
         holdActive = true;
         log('[mic] HOLD threshold elapsed → start PTT memo');
         void startMicMode('hold');
@@ -4978,6 +5002,7 @@ async function boot() {
           clearTimeout(holdActivationTimer);
           holdActivationTimer = null;
         }
+        if (refuseMicGesture()) return;
         micState = 'recording_toggle';
         recordingToggleAt = performance.now();
         const cursor = pendingInitialCursor;
@@ -5061,6 +5086,7 @@ async function boot() {
     btnMic.addEventListener('keydown', (e: KeyboardEvent) => {
       if (liveCall) return;
       if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (refuseDuringMeeting()) return;
       e.preventDefault();
       // Keyboard tap = same semantics as a quick tap: toggle.
       if (micState === 'recording_toggle' || voiceActive()) {
@@ -5179,7 +5205,8 @@ async function boot() {
       // fighting for the mic. capture.ts's single-owner mutex would
       // catch this defensively but doing it here gives a cleaner
       // teardown sequence.
-      if (liveCall) {
+      if (refuseDuringMeeting()) return;
+      if (liveCall || webrtcConnection.pendingCall()) {
         void webrtcControls.closeIfOpen('composer-hang-up');
         return;
       }
@@ -5228,11 +5255,12 @@ async function boot() {
     } else if (btnCall.getAttribute('aria-label') === 'End the call' || btnCall.getAttribute('aria-label') === 'Call in progress: call options') {
       applyMicModeUi();
     }
-    syncCallPill(active && !liveCall);
+    syncCallPill(!liveCall && (active || webrtcConnection.pendingCall()));
   }
   // Only turn-based calls need a separate bar.
   const callPill = document.getElementById('call-pill');
   document.getElementById('call-pill-end')?.addEventListener('click', () => {
+    if (webrtcConnection.pendingCall()) return void webrtcControls.closeIfOpen('cancel-setup');
     log('[call] call pill End');
     void stopVoice();
   });
@@ -5931,7 +5959,8 @@ async function boot() {
       // Hotkey toggles the CALL — start a call if none active, end any
       // active call (mirrors btn-call's tap behavior). Pre-empts mic
       // mode if running so the call gets a clean mic.
-      if (liveCall) {
+      if (refuseDuringMeeting()) return;
+      if (liveCall || webrtcConnection.pendingCall()) {
         void webrtcControls.closeIfOpen('composer-hang-up');
         return;
       }
@@ -6018,6 +6047,7 @@ async function boot() {
     }
     if (matches(s.hotkeyToggleMic)) {
       claim();
+      if (refuseDuringMeeting()) return;
       if (liveCall) return toggleCallMic();
       // Toggle MIC specifically — startMicMode (memo/dictate). Not
       // btn.click() (the gesture machine listens to pointer events,

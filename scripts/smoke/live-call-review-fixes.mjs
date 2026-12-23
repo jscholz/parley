@@ -81,6 +81,7 @@ export default async function run({ page, log }) {
     `2: the early recording mark was overwritten`);
   assert((await page.evaluate(panel)).rec === 'Recording', '2: the panel must say Recording');
   log('2 a live-recording that arrives before "connected" is kept: the panel says Recording');
+  await dcRecv(page, { type: 'live-state', state: 'ready' });
 
   // ── 1 (in a call) ────────────────────────────────────────────────────
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });

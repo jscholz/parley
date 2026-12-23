@@ -21,6 +21,8 @@ import {
 import { openPillSheet } from './pillSheet.ts';
 import { getSyncState, type CaptureSyncState } from './syncStatus.ts';
 import { chunkProgress } from './chunkProgress.ts';
+import { toast as showToast } from '../toast.ts';
+import { setMeetingChecks, meetingBlocks } from '../audio/shared/capture.ts';
 import { initMeetingLive, MEETING_STATUS } from './meetingLive.ts';
 import * as switchCtl from '../switchController.ts';
 import { log } from '../util/log.ts';
@@ -210,16 +212,23 @@ function toast(message: string): void {
  *  linkedChat → new dedicated session; the composer mic-menu passes
  *  the viewed chat so the meeting lands where the user is standing —
  *  matching what each button's LOCATION already implies. */
-let openChatCb: ((chatId: string) => void) | null = null;
+interface PillOptions {
+  openChat?: (chatId: string) => void;
+  inCall?: () => boolean;
+}
+let callbacks: PillOptions = {};
 
-async function startFromUi(linkedChat?: string, includeAgent = false): Promise<void> {
+async function startFromUi(linkedChat?: string, includeAgent = false, onAccepted?: () => void): Promise<void> {
   try {
+    const refusal = meetingBlocks(true);
+    if (refusal) return showToast(refusal, 'err');
+    onAccepted?.();
     const st = await startMeetingCapture({ linkedChat, includeAgent });
     // App-level start mints a NEW session — switch the view to it
     // (regression: session selection failed during capture). The
     // composer-menu start is already IN its session, so no jump there.
-    if (!linkedChat && st.chatId && openChatCb) {
-      try { openChatCb(st.chatId); } catch { /* view stays put — recording unaffected */ }
+    if (!linkedChat && st.chatId && callbacks.openChat) {
+      try { callbacks.openChat(st.chatId); } catch { /* view stays put — recording unaffected */ }
     }
     // First-use consent hint (plan finding #9, Granola convention):
     // no auto-announcements — the visible pill is the on-device state,
@@ -243,8 +252,8 @@ async function startFromUi(linkedChat?: string, includeAgent = false): Promise<v
 /** Start a meeting recording in the chat on screen (the + menu item and
  *  the empty-chat button). With no chat in view it degrades to the
  *  app-level start (a new meeting chat, which the view then opens). */
-export function startMeetingHere(includeAgent = false): void {
-  void startFromUi(switchCtl.viewedId() || undefined, includeAgent);
+export function startMeetingHere(includeAgent = false, onAccepted?: () => void): void {
+  void startFromUi(switchCtl.viewedId() || undefined, includeAgent, onAccepted);
 }
 
 let startWithPreferences = startMeetingHere;
@@ -256,7 +265,7 @@ let startWithPreferences = startMeetingHere;
  *  CURRENT session (the hotkey fires where the user is standing —
  *  same reasoning as the composer mic-menu item); with no session in
  *  view it degrades to the app-level path (mints a dedicated meeting
- *  session and jumps to it via openChatCb). */
+ *  session and jumps to it via callbacks.openChat). */
 export function hotkeyToggleMeetingCapture(): void {
   if (captureInProgress()) {
     void stopMeetingCapture();
@@ -277,8 +286,9 @@ function captureInProgress(): boolean {
   return s.active || s.phase === 'starting';
 }
 
-export function initCapturePill(opts: { openChat?: (chatId: string) => void } = {}): void {
-  openChatCb = opts.openChat ?? null;
+export function initCapturePill(opts: PillOptions = {}): void {
+  callbacks = opts;
+  setMeetingChecks(captureInProgress, opts.inCall ?? (() => false));
   window.addEventListener('parley:capture-state', (ev) => {
     render((ev as CustomEvent<CaptureUiState>).detail);
   });
@@ -308,6 +318,8 @@ export function initCapturePill(opts: { openChat?: (chatId: string) => void } = 
   document.getElementById('capture-pill-pause')?.addEventListener('click', () => {
     const s = getCaptureState();
     if (s.phase === 'paused') {
+      const refusal = meetingBlocks(true);
+      if (refusal) return showToast(refusal, 'err');
       void resumeMeetingCapture().catch(() => {
         toast('Could not re-acquire the mic — tap resume again.');
       });

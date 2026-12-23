@@ -85,3 +85,10 @@ function makeApi(btn: HTMLButtonElement, menu: HTMLElement): PlusMenu {
     isOpen() { return !menu.hidden; },
   };
 }
+
+/** Offer the meeting chooser a place beside the composer trigger. */
+export function onRecordMeeting(select: (anchor: HTMLElement | null) => void): void {
+  document.getElementById('plus-menu-record-meeting')?.addEventListener('click', () => {
+    select(document.getElementById('btn-plus'));
+  });
+}

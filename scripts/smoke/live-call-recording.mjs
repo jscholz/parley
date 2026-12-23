@@ -235,6 +235,12 @@ export default async function run({ page, log, mock }) {
   });
   await openConnectedCall(page, 'live');
   assert(await full === 'full', 'Troubleshooting records audio');
+  await page.evaluate(async () => (await import('/build/capture/pill.mjs')).startMeetingHere());
+  await pollUntil(page, async () => {
+    const recorder = await import('/build/capture/recorder.mjs');
+    return !recorder.getCaptureState().active &&
+      document.querySelector('.toast.visible .toast-text')?.textContent.includes('Finish using the microphone');
+  }, null, { label: 'call keeps the microphone when a meeting is requested' });
   const panel = () => page.evaluate(() => {
     const p = document.getElementById('agent-presence');
     if (!p) return null;

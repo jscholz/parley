@@ -67,3 +67,7 @@ export function init(opts: {
 
 /** Re-check (e.g. after the viewed chat changed without a row change). */
 export function refresh(): void { sync(); }
+
+export function onRecordMeeting(start: () => void): void {
+  document.getElementById('empty-chat-record')?.addEventListener('click', start);
+}

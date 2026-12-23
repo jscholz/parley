@@ -24,6 +24,8 @@ export default async function run({ page }) {
   await pollUntil(page, () => !!window.__TEST_FAKE_PC__);
   await page.evaluate(() => window.__TEST_FAKE_PC__._setConnectionState('connected'));
   await dcRecv(page, { type: 'live-recording', state: 'on' });
+  await page.waitForSelector('#agent-presence[data-state=connecting]:visible');
+  await dcRecv(page, { type: 'live-state', state: 'ready' });
   await pollUntil(page, () => {
     window.tile = document.querySelector('#agent-presence.minimized[data-content=audio][data-state=listening]');
     return window.tile?.offsetWidth && !document.querySelector('#call-pill, #live-call-panel, #self-view')

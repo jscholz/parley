@@ -1,5 +1,8 @@
 // Observe the recorder. Nothing in the recording path awaits these extras.
+import * as emptyChat from '../emptyChat.ts';
+import * as plusMenu from '../composerPlusMenu.ts';
 import * as settings from '../settings.ts';
+import { cameraGrace } from './cameraGrace.ts';
 import { frameBuffer } from './frameBuffer.ts';
 import { getCaptureState, prepareMeetingAgent, type CaptureUiState } from './recorder.ts';
 import { routeMeetingReconnect } from '../status.ts';
@@ -16,13 +19,12 @@ import * as agentPresence from '../audio/realtime/agentPresence.ts';
 export const MEETING_STATUS = 'parley:meeting-status';
 const preference = 'parley.meetingMode';
 
-export function initMeetingLive(start: (includeAgent?: boolean) => void): () => void {
-  const record = document.getElementById('plus-menu-record-meeting');
+export function initMeetingLive(start: (includeAgent?: boolean, onAccepted?: () => void) => void): () => void {
   const controls = document.getElementById('meeting-controls');
   if (!controls || !document.getElementById('meeting-menu')) {
     // An older cached shell must still be able to start a recording.
-    document.getElementById('empty-chat-record')?.addEventListener('click', () => start());
-    record?.addEventListener('click', () => start());
+    emptyChat.onRecordMeeting(() => start());
+    plusMenu.onRecordMeeting(() => start());
     return start;
   }
   const cameraButton = document.querySelector<HTMLButtonElement>('#meeting-camera')!;
@@ -30,7 +32,7 @@ export function initMeetingLive(start: (includeAgent?: boolean) => void): () => 
   const menu = document.getElementById('meeting-menu')!;
   const caret = document.getElementById('meeting-options')!;
   const landing = caret.parentElement!;
-  const plus = document.getElementById('btn-plus');
+  let plus: HTMLElement | null = null;
   const confirm = menu.querySelector<HTMLButtonElement>('#meeting-confirm');
   // Move the same controls between anchors, preserving their state and listeners.
   function closeMenu(): void {
@@ -48,8 +50,12 @@ export function initMeetingLive(start: (includeAgent?: boolean) => void): () => 
     menu.hidden = false;
     (composer ? confirm : menu.querySelector<HTMLButtonElement>('[role=radio][aria-checked=true]'))?.focus();
   }
-  caret.onclick = () => menu.hidden ? openMenu(false) : closeMenu();
-  record?.addEventListener('click', () => confirm && plus ? openMenu(true) : startSelected());
+  caret.addEventListener('click', () => menu.hidden ? openMenu(false) : closeMenu());
+  plusMenu.onRecordMeeting(anchor => {
+    plus = anchor;
+    if (confirm && plus) openMenu(true);
+    else startSelected();
+  });
   document.addEventListener('pointerdown', e => {
     if (!menu.hidden && !menu.contains(e.target as Node) && !caret.contains(e.target as Node)) closeMenu();
   });
@@ -111,6 +117,12 @@ export function initMeetingLive(start: (includeAgent?: boolean) => void): () => 
   let channel: RTCDataChannel | undefined;
   let useCamera = false;
   let videoSession: AbortController | undefined;
+  const grace = cameraGrace(releaseCamera);
+  function releaseCamera(): void {
+    grace.clear();
+    videoSession?.abort();
+    videoSession = undefined;
+  }
   let peer: AbortController | undefined;
   const refresh = () => {
     join.hidden = !available();
@@ -136,12 +148,12 @@ export function initMeetingLive(start: (includeAgent?: boolean) => void): () => 
   };
   try { inviteAgent = localStorage.getItem('parley.meetingJoin') === '1'; } catch { /* session only */ }
   join.setAttribute('aria-checked', String(inviteAgent));
-  join.onclick = () => {
+  join.addEventListener('click', () => {
     inviteAgent = !inviteAgent;
     join.setAttribute('aria-checked', String(inviteAgent));
     refresh();
     try { localStorage.setItem('parley.meetingJoin', inviteAgent ? '1' : '0'); } catch { /* session only */ }
-  };
+  });
   let connectionLost = false;
   let agentStatus = 'Live transcript';
   function status(message: string): void {
@@ -167,20 +179,24 @@ export function initMeetingLive(start: (includeAgent?: boolean) => void): () => 
       agentPresence.open('meeting', () => setCamera(!useCamera));
       restorePreview?.();
       joinMeeting(signal, captureId, {
-        shareMic: source === 'clone', chat, startedAt, name: agentRoleLabel(), button: voice, refresh,
+        shareMic: source === 'clone', chat, startedAt, name: agentRoleLabel(),
+        muted: voice.getAttribute('aria-pressed') === 'true',
+        onMuteToggle: toggle => voice.addEventListener('click', toggle, { signal }),
+        onMuted: muted => { voice.setAttribute('aria-pressed', String(muted)); refresh(); },
+        indicate: (kind, on) => voice.classList.toggle(kind, on),
         onChannel: current => { channel = current; },
         status,
         unavailable: reason => switchPeer(false, reason),
       });
     } else agentPresence.hide('meeting');
   }
-  invite.onclick = () => switchPeer(!joined);
+  invite.addEventListener('click', () => switchPeer(!joined));
   window.addEventListener(caps.CHANGED_EVENT, refresh);
   window.addEventListener('parley:settings-changed', refresh);
   window.addEventListener('parley:agent-profile', refresh);
   function setCamera(on: boolean): void {
     if (!session) return;
-    videoSession?.abort();
+    releaseCamera();
     useCamera = on;
     refresh();
     if (!on) return;
@@ -190,17 +206,19 @@ export function initMeetingLive(start: (includeAgent?: boolean) => void): () => 
       refresh();
     });
   }
-  cameraButton.onclick = () => setCamera(!useCamera);
+  cameraButton.addEventListener('click', () => setCamera(!useCamera));
   function startSelected(): void {
     closeMenu();
     const state = getCaptureState();
     if (state.active || state.phase === 'starting') return;
-    useCamera = video;
-    joined = inviteAgent && available();
-    start(joined);
+    const includeAgent = inviteAgent && available();
+    start(includeAgent, () => {
+      useCamera = video;
+      joined = includeAgent;
+    });
   }
   confirm?.addEventListener('click', startSelected);
-  document.getElementById('empty-chat-record')?.addEventListener('click', startSelected);
+  emptyChat.onRecordMeeting(startSelected);
 
   let captureId: string | null = null;
   let chat: string | null = null;
@@ -211,7 +229,11 @@ export function initMeetingLive(start: (includeAgent?: boolean) => void): () => 
     if (!state.active || state.engine !== 'web' || state.phase !== 'recording') {
       if (session) routeMeetingReconnect();
       controls.hidden = true;
-      videoSession?.abort();
+      // Reacquiring the recorder mic invalidates its peer, not the camera.
+      if (state.active && state.engine === 'web' && state.phase === 'interrupted' && state.captureId === captureId) {
+        // Bound the time the camera can remain open with controls hidden.
+        if (videoSession) grace.interrupt();
+      } else releaseCamera();
       peer?.abort();
       session?.abort();
       agentPresence.hide('meeting');
@@ -229,17 +251,19 @@ export function initMeetingLive(start: (includeAgent?: boolean) => void): () => 
       if (chat !== state.chatId) { chat = state.chatId; switchPeer(joined); }
       return;
     }
+    if (captureId !== state.captureId) releaseCamera();
     startedAt = state.startedAt;
     captureId = state.captureId;
     chat = state.chatId;
     session = new AbortController();
     const signal = session.signal;
+    grace.recording(signal);
     queueMicrotask(() => {
       if (signal.aborted) return;
       controls.hidden = false;
       routeMeetingReconnect(lost => { connectionLost = lost; status(agentStatus); });
       switchPeer(joined);
-      if (useCamera) setCamera(true);
+      if (useCamera && !videoSession) setCamera(true);
     });
   });
   return startSelected;

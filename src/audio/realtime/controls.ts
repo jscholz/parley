@@ -15,6 +15,8 @@
  *   settings.tts AT THE TIME OF CALL OPEN.
  */
 
+import { meetingBlocks } from '../shared/capture.ts';
+import { toast } from '../../toast.ts';
 import * as conn from './realtime.ts';
 import * as dictation from './dictation.ts';
 import * as suppress from './suppress.ts';
@@ -176,6 +178,7 @@ export function init(o: ControlsOpts) {
   conn.tapEnvelopes(liveVoice.onEvent);
   conn.tapEnvelopes((ev: any) => liveCallPanel.onEnvelope(ev));
 
+  let turnFailed = false;
   conn.setStateListener((state, mode) => {
     log('[webrtc-controls] state=', state, 'mode=', mode);
     if (state === 'idle' || state === 'closing' || state === 'failed') {
@@ -232,16 +235,12 @@ export function init(o: ControlsOpts) {
       // lingering until next paint.
       if (!conn.isOpen()) mic.classList.remove('listening');
     }
-    // Disable btn-call during transient states so rapid double-taps
-    // can't race the WebRTC handshake (a second pointerdown while
-    // connecting tears down the in-flight session and fails the call).
-    // idle/connected/failed stay enabled — the user
-    // wants those clickable (open / hang up / retry).
+    // In live mode this button is also End during a permission prompt.
+    // Turn-based setup has its own End button in the call pill.
     const call = btnEl('btn-call');
     if (call) {
-      const transient = state === 'requesting-mic'
-        || state === 'connecting'
-        || state === 'closing';
+      const transient = state === 'closing' ||
+        (mode !== 'live' && (state === 'requesting-mic' || state === 'connecting'));
       call.disabled = transient;
       call.classList.toggle('disabled', transient);
       // Reconnecting stays tappable (tap = cancel/hang up) and gets a
@@ -372,8 +371,16 @@ export function init(o: ControlsOpts) {
     // UI updates above so they observe a consistent view of state.
     try { opts?.onCallStateChange?.(state, mode); } catch { /* noop */ }
     if (!opts?.onStatus) return;
+    // Keep the error banner through the immediate failed → closing → idle
+    // sequence, even when the caller already returned at signalling.
+    if (turnFailed && (state === 'closing' || state === 'idle')) {
+      if (state === 'idle') turnFailed = false;
+      return;
+    }
+    turnFailed = state === 'failed' && (mode === 'talk' || mode === 'stream');
     if (state === 'requesting-mic') opts.onStatus('Requesting mic…');
     else if (state === 'connecting') opts.onStatus(`Connecting (${mode})…`);
+    else if (state === 'connected' && mode === 'live' && !liveVoice.ready()) opts.onStatus('Connecting (live)…');
     else if (state === 'connected') opts.onStatus(
       // 'stream' = the call carries your voice only: replies come back as
       // text because spoken replies are off (or set to this device's voice).
@@ -388,11 +395,22 @@ export function init(o: ControlsOpts) {
 
 }
 
+// Talk and stream controls return at signalling (#197). The underlying
+// open still owns attachment and reports late failures through call state.
+function startPeer(mode: conn.CallMode): Promise<void> {
+  if (mode === 'live') return conn.open(mode, resolveCallSession());
+  return new Promise<void>((resolve, reject) => {
+    conn.open(mode, resolveCallSession(), resolve).then(resolve, reject);
+  });
+}
+
 /** Open a call (or close if one is open). Mode derives from
  *  settings.tts at the time of open: tts=true → talk (TTS audio),
  *  tts=false → stream (STT only, no TTS). Surfaces errors via the
  *  onStatus callback. */
 export async function toggleCall(): Promise<void> {
+  const refusal = meetingBlocks();
+  if (refusal) return toast(refusal, 'err');
   // isReconnecting() so a tap during recovery hangs up (cancels reconnect)
   // rather than spuriously opening a second call — isOpen() is false while
   // a re-open attempt is mid-flight.
@@ -408,8 +426,9 @@ export async function toggleCall(): Promise<void> {
   const mode: conn.CallMode = (await callStyle.resolveCall(s)).mode ?? callStyle.liveTurnMode(s);
   log('[webrtc-controls] toggleCall open mode=', mode);
   try {
-    await conn.open(mode, resolveCallSession());
+    await startPeer(mode);
   } catch (e: any) {
+    if (e instanceof conn.SetupCancelled) return;
     diag('[webrtc-controls] open failed', e?.message);
     if (opts?.onStatus) opts.onStatus(`Call error: ${e?.message ?? e}`, 'err');
   }
@@ -422,17 +441,21 @@ export async function toggleCall(): Promise<void> {
  *  stream regardless (e.g. for cursor-aware dictation, where TTS makes
  *  no sense). Idempotent if a matching call is already open. */
 export async function openCall(mode: conn.CallMode): Promise<void> {
+  const refusal = meetingBlocks();
+  if (refusal) return toast(refusal, 'err');
   if (conn.isOpen()) {
     if (conn.currentMode() === mode) return;  // already in the right mode
     await conn.close('user-hangup', { source: 'open-call-mode-switch' });
   }
   log('[webrtc-controls] openCall mode=', mode);
   try {
-    await conn.open(mode, resolveCallSession());
+    await startPeer(mode);
   } catch (e: any) {
+    if (e instanceof conn.SetupCancelled) return;
     diag('[webrtc-controls] openCall failed', e?.message);
     if (opts?.onStatus) opts.onStatus(`Call error: ${e?.message ?? e}`, 'err');
-    throw e;
+    // The turn-based permission prompt reports denial through the UI.
+    if (mode === 'live' || e?.name !== 'NotAllowedError') throw e;
   }
 }
 
@@ -443,7 +466,7 @@ export async function openCall(mode: conn.CallMode): Promise<void> {
  *  reason, so the reason alone can't attribute them. Pass a stable
  *  short tag (e.g. 'mediasession-pause'). */
 export async function closeIfOpen(source = 'close-if-open'): Promise<void> {
-  if (conn.isOpen() || conn.isReconnecting()) {
+  if (conn.isOpen() || conn.isReconnecting() || conn.pendingCall()) {
     await conn.close('user-hangup', { source });
   }
 }

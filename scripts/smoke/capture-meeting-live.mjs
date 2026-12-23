@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { installMockBackend } from './mock-backend.mjs';
-import { waitForReady } from './lib.mjs';
+import { pollUntil, waitForReady } from './lib.mjs';
 
 export const NAME = 'capture-meeting-live';
 export const DESCRIPTION = 'Video meeting uses one capture, renders shared transcript updates and keeps recording through WebRTC and frame upload failures';
@@ -71,6 +71,12 @@ export default async function run({ page, mock }) {
   await page.waitForSelector('#agent-presence[data-content=camera]:visible');
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   await connected;
+  await page.dispatchEvent('#btn-call', 'keydown', { key: 'Enter' });
+  await pollUntil(page, async () => {
+    const recorder = await import('/build/capture/recorder.mjs');
+    return recorder.getCaptureState().active &&
+      document.querySelector('.toast.visible .toast-text')?.textContent.includes('Stop the meeting recording');
+  }, null, { label: 'meeting keeps the microphone when a call is requested' });
   const aec = await page.evaluate(async () => {
     const mic = await import('/build/audio/shared/capture.mjs');
     const raw = mic.getActiveStream().getAudioTracks()[0].getSettings();
@@ -211,6 +217,19 @@ export default async function run({ page, mock }) {
   await page.waitForSelector('#capture-pill .meeting-status:text-is("Live transcript")');
   assert.equal(offer.mode, 'live');
   await waitFrame();
+  // A recorder interruption replaces the microphone peer but keeps the camera track.
+  const videoId = await pollUntil(page, () =>
+    document.querySelector('#agent-presence video')?.srcObject?.getVideoTracks()[0]?.id);
+  await page.evaluate(async () => {
+    const state = (await import('/build/capture/recorder.mjs')).getCaptureState();
+    for (const phase of ['interrupted', 'recording']) {
+      window.dispatchEvent(new CustomEvent('parley:capture-state', { detail: { ...state, phase } }));
+    }
+  });
+  await pollUntil(page, id => {
+    const track = document.querySelector('#agent-presence video')?.srcObject?.getVideoTracks()[0];
+    return track?.id === id && track.readyState === 'live' && window.captionChannel.pieces.length > 0;
+  }, videoId, { label: 'same camera survives recorder interruption and feeds the resumed peer' });
   await page.evaluate(async () => (await import('/build/status.mjs')).setState('reconnecting'));
   await event({ type: 'live-state', state: 'reconnecting' });
   await page.waitForSelector('.meeting-status:text("Agent reconnecting")');
@@ -219,7 +238,7 @@ export default async function run({ page, mock }) {
   assert.equal(await page.isVisible('#meeting-voice'), false);
   assert.equal(await page.locator('#status.shown').count(), 0);
   await page.evaluate(async () => (await import('/build/status.mjs')).setState('connected'));
-  assert.deepEqual(modes, ['live', 'live']);
+  assert.deepEqual(modes, ['live', 'live', 'live']);
   assert.match(await reader.textContent(), /Corrected greeting/);
   assert.deepEqual(await page.evaluate(() => window.meetingStatus), { captureId, text: 'Agent unavailable (Meeting speak control unavailable)' });
   push('doc_show', { ...doc, title: 'Rolling (live)', content: '**[+0:00]** Recorder update', displayed_at: Date.now() });
@@ -258,7 +277,7 @@ export async function installMeetingPeer(page) {
     const caps = await import('/build/speechCapabilities.mjs');
     caps.set({ stt: { provider: 'mock', capabilities: ['live'] }, live: { configured: true }, read_aloud: {} });
     window.addEventListener('parley:meeting-status', ev => { window.meetingStatus = ev.detail; });
-    window.RTCPeerConnection = class {
+    window.RTCPeerConnection = class extends EventTarget {
       addTransceiver(track) { window.captionTrack = track; }
       createDataChannel() { return window.captionChannel = Object.assign(new EventTarget(), {
         readyState: 'open', bufferedAmount: 0, pieces: [],

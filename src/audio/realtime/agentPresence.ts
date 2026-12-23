@@ -1,4 +1,6 @@
 // One floating surface for live calls and invited meeting agents.
+import { tickSpeech } from '../../transcript/store.ts';
+import { levelProbe } from '../shared/platform.ts';
 import { getAgentLabel } from '../../config.ts';
 import { icon } from '../../ui/icons.ts';
 import * as geo from './presenceGeometry.ts';
@@ -352,4 +354,37 @@ export function hide(source: 'call' | 'meeting'): void {
   root.hidden = true;
   listen(false);
   if (videoEl) videoEl.srcObject = null;
+}
+
+export interface PresenceSignals {
+  connected: boolean;
+  reconnecting: boolean;
+  failed: boolean;
+  muted: boolean;
+  working: boolean;
+  speaking: boolean;
+}
+
+export function resolvePresence(source: 'meeting' | 'call', signals: PresenceSignals): State {
+  if (signals.failed) return 'failed';
+  if (signals.reconnecting) return 'reconnecting';
+  if (!signals.connected) return 'connecting';
+  if (source === 'meeting' && signals.muted) return 'muted';
+  if (signals.working) return 'working';
+  if (signals.speaking) return 'speaking';
+  return signals.muted ? 'muted' : 'listening';
+}
+
+export function watchPresence(chat: string, stream: () => MediaStream | null,
+  refresh: (sample: { level: number; audible: boolean; speaking: boolean }) => void): () => void {
+  const probe = levelProbe();
+  const timer = setInterval(() => {
+    const level = probe(stream());
+    const audible = level > 0.006;
+    refresh({ level, audible, speaking: tickSpeech(chat, Date.now(), audible) });
+  }, 80);
+  return () => {
+    clearInterval(timer);
+    probe(null);
+  };
 }

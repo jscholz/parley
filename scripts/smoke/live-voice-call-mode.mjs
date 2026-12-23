@@ -97,6 +97,7 @@ export default async function run({ page, log, mock }) {
   await page.evaluate(() => (window).__TEST_FAKE_PC__._setConnectionState('connected'));
   await pollUntil(page, () => !!(window).__TEST_DC__, undefined, { label: 'no data channel' });
   await page.waitForTimeout(400);   // mic attach releases held envelopes (realtime.ts)
+  assert(await page.getAttribute('#agent-presence', 'data-state') === 'connecting', 'transport alone must not show listening');
   const statusText = () => page.evaluate(() => document.getElementById('status-text')?.textContent || '');
   const waitStatus = async (re, label) => {
     const start = Date.now();
@@ -145,5 +146,15 @@ export default async function run({ page, log, mock }) {
   log('a failed live session hangs up and says why');
 
   await closeCall();
+  const failure = await page.evaluate(async () => {
+    const controls = await import('/build/audio/realtime/controls.mjs');
+    const devices = navigator.mediaDevices;
+    const original = devices.getUserMedia;
+    devices.getUserMedia = async () => { throw new DOMException('mic denied', 'NotAllowedError'); };
+    try { await controls.openCall('live'); }
+    catch { return document.querySelector('#status-text').textContent; }
+    finally { devices.getUserMedia = original; }
+  });
+  assert(failure === 'Call error: mic denied', 'denied microphone must surface in call controls');
   await resetServerSettings(page);
 }

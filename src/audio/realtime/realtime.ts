@@ -2,8 +2,7 @@
  * @fileoverview WebRTC peer connection — the new full-duplex voice
  * transport replacing the classic WS+PCM pipeline.
  *
- * Two modes are supported via the same code path; the difference is just
- * whether the server adds an outbound TTS track to the answer SDP:
+ * Three modes share the same peer and signalling path:
  *
  *   stream  — mic in, transcripts via SSE/data channel, no TTS audio.
  *             (Equivalent to today's "live mode.")
@@ -19,8 +18,8 @@
  * Lifecycle:
  *
  *   open(mode)
- *     1. getUserMedia({ audio: true })  — kicked off, NOT awaited (#197)
- *     2. new RTCPeerConnection + addTransceiver('audio', sendrecv)
+ *     1. new RTCPeerConnection + addTransceiver('audio', sendrecv)
+ *     2. start mic acquisition in parallel with signalling (#197)
  *     3. ontrack -> bind to <audio> sink for talk mode
  *     4. createOffer / setLocalDescription
  *     5. POST /api/rtc/offer { sdp, type, mode } -> answer
@@ -30,16 +29,13 @@
  *
  *   close()
  *     - close PC, stop tracks, POST /api/rtc/close
- *
- * Initial narrowness: no data channel, no client-side STT. Captions
- * (interim transcripts) come back via the existing chat SSE — the
- * server pushes them through the same agent-input channel.
  */
 
-import { watchPlayback } from './playback.ts';
+import { meetingBlocks } from '../shared/capture.ts';
+import { createRtcVoiceLink, liveProfile, type RtcVoiceLink } from './rtcVoiceLink.ts';
+import { callOffer } from './voiceOffers.ts';
 import { log, diag } from '../../util/log.ts';
 import * as speechCaps from '../../speechCapabilities.ts';
-import { apiUrl } from '../../apiBase.ts';
 import { logAudioState } from '../shared/headphones.ts';
 import { playFeedback, haptic } from '../shared/feedback.ts';
 import * as audioPlatform from '../shared/platform.ts';
@@ -79,32 +75,17 @@ export type CallState =
   | 'failed';
 
 interface CallSession {
-  pc: RTCPeerConnection;
   mode: CallMode;
   /** Live mic stream. Null while getUserMedia is still in flight — mic
    *  acquisition runs in parallel with signaling/ICE (#197), so the
    *  session can briefly exist (even reach 'connected') before the mic
    *  lands. Consumers (controls barge loop, fakeLock meter) handle null. */
   micStream: MediaStream | null;
-  peerId: string | null;
-  /** Hidden <audio> element playing the remote (TTS) audio track —
-   *  fallback only. Used when Web Audio routing is unavailable. */
-  remoteAudio: HTMLAudioElement | null;
-  /** MediaStreamAudioSourceNode → audioContext.destination — the
-   *  primary playback path. Routing remote audio through Web Audio's
-   *  destination puts it on the AVAudioSession playback channel that
-   *  iOS's WebRTC AEC samples for its reference signal, so AEC can
-   *  actually subtract the agent's voice from the mic capture.
-   *  Held on the session so close() can disconnect cleanly. */
-  remoteSourceNode: MediaStreamAudioSourceNode | null;
-  /** Outbound data channel for transcript + reply text events. */
-  dataChannel: RTCDataChannel | null;
+  link: RtcVoiceLink;
+  cancelOpening: () => void;
+  pending: boolean;
+  dictation: boolean;
   state: CallState;
-  /**
-   * Pending ICE candidates collected by onicecandidate before the
-   * server returned an answer.  We drain them once we have a peer_id.
-   */
-  pendingCandidates: RTCIceCandidate[];
 }
 
 /**
@@ -248,7 +229,7 @@ export function tapEnvelopes(cb: (ev: any) => void): () => void {
 
 /** Register a single global handler for data-channel events from the
  *  active peer connection.  Replaces any prior handler. */
-export function setDataChannelListener(cb: (ev: DataChannelEvent) => void) {
+export function setDataChannelListener(cb: ((ev: DataChannelEvent) => void) | null) {
   onDataChannelEvent = cb;
 }
 
@@ -263,9 +244,6 @@ export function getDataChannelListener(): ((ev: DataChannelEvent) => void) | nul
 
 let active: CallSession | null = null;
 let onStateChange: ((s: CallState, mode: CallMode | null) => void) | null = null;
-/** Hold-over when ontrack fires before `active` is populated. */
-let pendingRemoteAudio: HTMLAudioElement | null = null;
-
 export function setStateListener(cb: (state: CallState, mode: CallMode | null) => void) {
   onStateChange = cb;
 }
@@ -299,19 +277,21 @@ let RECONNECT_WINDOW_MS = 75_000;     // 60-90s escalation window (overrides
                                       // Chromium's ~10s disconnected→failed)
 let RECONNECT_MAX_ATTEMPTS = 8;       // bound retries within the window
 let reconnecting = false;
+
 let reconnectAttempts = 0;
 let reconnectStartedAt = 0;
 let callSave: LiveCallSave = 'text';
 export function activeCallSave(): LiveCallSave { return callSave; }
 
-let lastOpenArgs: { mode: CallMode; opts: { sessionId?: string | null; chatId?: string | null; liveCallSave?: LiveCallSave } } | null = null;
+interface OpenOptions {
+  sessionId?: string | null;
+  chatId?: string | null;
+  liveCallSave?: LiveCallSave;
+  dictation?: boolean;
+}
+let lastOpenArgs: { mode: CallMode; opts: OpenOptions } | null = null;
 let reconnectGiveUpTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectRetryTimer: ReturnType<typeof setTimeout> | null = null;
-// Settled-tracking for the in-flight mic acquire (parallelized with
-// signaling since #197). close() must await this before the next open()
-// re-acquires, or capture's pendingOwner reservation makes the reconnect
-// reopen throw "already held by webrtc" and burn the retry budget.
-let activeMicAcquire: Promise<void> | null = null;
 
 export function isReconnecting(): boolean {
   return reconnecting;
@@ -417,6 +397,10 @@ async function attemptReopen(): Promise<void> {
     // new PC's connectionstatechange handler. If it never connects, that
     // handler schedules the next attempt.
   } catch (e: any) {
+    // Pre-empted by a newer attempt (foreground retry), or the failed
+    // attempt already armed the next one: arming another would tear down
+    // the attempt now in flight.
+    if (e instanceof SetupCancelled || e?.retryScheduled) return;
     diag('[webrtc-recovery] re-open signaling failed:', e?.message);
     scheduleReconnectAttempt();  // back off, try again within the window
   }
@@ -446,6 +430,10 @@ if (typeof document !== 'undefined') {
       void attemptReopen();
     }
   });
+}
+
+export function pendingCall() {
+  return !!active && !active.dictation && (active.pending || active.state === 'connecting' || active.state === 'requesting-mic');
 }
 
 export function isOpen(): boolean {
@@ -484,7 +472,7 @@ export function callChat(): string {
 }
 
 export function remoteStream(): MediaStream | null {
-  return active?.remoteSourceNode?.mediaStream ?? (active?.remoteAudio?.srcObject as MediaStream | null) ?? null;
+  return active?.link.stream ?? null;
 }
 
 // ── Post-listening transport diagnostic (Regression) ─────────
@@ -500,7 +488,7 @@ let listeningStatsTimer: ReturnType<typeof setTimeout> | null = null;
 export function logListeningTransport(): void {
   const session = active;
   if (!session) return;
-  const pc = session.pc;
+  const pc = session.link.pc;
   let trackDesc = 'none';
   try {
     const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'audio');
@@ -511,7 +499,7 @@ export function logListeningTransport(): void {
   }
   log(
     `[webrtc-diag] listening: pc=${pc.connectionState}/${pc.iceConnectionState}/` +
-    `${pc.signalingState} dc=${session.dataChannel?.readyState ?? 'none'} ` +
+    `${pc.signalingState} dc=${session.link.channel?.readyState ?? 'none'} ` +
     `micTrack={${trackDesc}}`,
   );
   const readBytesSent = async (): Promise<number | null> => {
@@ -529,11 +517,11 @@ export function logListeningTransport(): void {
   // One sampler at a time — a new `listening` supersedes the pending one.
   if (listeningStatsTimer != null) { clearTimeout(listeningStatsTimer); listeningStatsTimer = null; }
   void readBytesSent().then((t0Bytes) => {
-    if (!active || active.pc !== pc) return;  // call cycled meanwhile
+    if (!active || active.link.pc !== pc) return;  // call cycled meanwhile
     listeningStatsTimer = setTimeout(() => {
       listeningStatsTimer = null;
       void readBytesSent().then((t5Bytes) => {
-        if (!active || active.pc !== pc) return;
+        if (!active || active.link.pc !== pc) return;
         if (t0Bytes == null || t5Bytes == null) {
           log('[webrtc-diag] outbound RTP sample unavailable (getStats)');
           return;
@@ -725,12 +713,12 @@ export function setRemotePlaybackTargetsForTests(
 }
 
 export function dispatch(text: string, userMessageId?: string): boolean {
-  if (!active || !active.dataChannel) return false;
-  if (active.dataChannel.readyState !== 'open') return false;
+  if (!active || !active.link.channel) return false;
+  if (active.link.channel.readyState !== 'open') return false;
   try {
     const env: Record<string, unknown> = { type: 'dispatch', text };
     if (userMessageId) env.user_message_id = userMessageId;
-    active.dataChannel.send(JSON.stringify(env));
+    active.link.channel.send(JSON.stringify(env));
     return true;
   } catch (e: any) {
     diag('[webrtc] dispatch send failed', e?.message);
@@ -742,10 +730,10 @@ export function dispatch(text: string, userMessageId?: string): boolean {
  *  (live voice: camera frames, liveCamera.ts). False when no channel is
  *  open or the send threw. */
 export function sendDataChannel(env: Record<string, unknown>): boolean {
-  if (!active || !active.dataChannel) return false;
-  if (active.dataChannel.readyState !== 'open') return false;
+  if (!active || !active.link.channel) return false;
+  if (active.link.channel.readyState !== 'open') return false;
   try {
-    active.dataChannel.send(JSON.stringify(env));
+    active.link.channel.send(JSON.stringify(env));
     return true;
   } catch (e: any) {
     diag('[webrtc] data channel send failed', e?.message);
@@ -757,7 +745,7 @@ export function sendDataChannel(env: Record<string, unknown>): boolean {
  *  signal for anything that streams over it (a camera frame is dropped,
  *  never queued, while this is high). Infinity when there is no channel. */
 export function dataChannelBufferedAmount(): number {
-  const dc = active?.dataChannel;
+  const dc = active?.link.channel;
   if (!dc || dc.readyState !== 'open') return Infinity;
   return dc.bufferedAmount;
 }
@@ -767,10 +755,10 @@ export function dataChannelBufferedAmount(): number {
  *  same halt sequence the (now-retired) bridge-side VAD ran. Returns
  *  true on successful enqueue, false if no channel is open. */
 export function sendBarge(): boolean {
-  if (!active || !active.dataChannel) return false;
-  if (active.dataChannel.readyState !== 'open') return false;
+  if (!active || !active.link.channel) return false;
+  if (active.link.channel.readyState !== 'open') return false;
   try {
-    active.dataChannel.send(JSON.stringify({ type: 'barge' }));
+    active.link.channel.send(JSON.stringify({ type: 'barge' }));
     return true;
   } catch (e: any) {
     diag('[webrtc] barge send failed', e?.message);
@@ -784,10 +772,10 @@ export function sendBarge(): boolean {
  *  Returns true on successful enqueue, false if no channel is open yet —
  *  the caller retries until the channel opens or a deadline passes. */
 export function queryBargeVad(): boolean {
-  if (!active || !active.dataChannel) return false;
-  if (active.dataChannel.readyState !== 'open') return false;
+  if (!active || !active.link.channel) return false;
+  if (active.link.channel.readyState !== 'open') return false;
   try {
-    active.dataChannel.send(JSON.stringify({ type: 'barge-vad-query' }));
+    active.link.channel.send(JSON.stringify({ type: 'barge-vad-query' }));
     return true;
   } catch (e: any) {
     diag('[webrtc] barge-vad-query send failed', e?.message);
@@ -878,20 +866,31 @@ function warmAecReferencePathIOS(): void {
   }
 }
 
+export class SetupCancelled extends Error {
+  constructor() { super('Call closed during setup'); }
+}
+
 export async function open(
   mode: CallMode,
-  opts?: { sessionId?: string | null; chatId?: string | null; liveCallSave?: LiveCallSave },
+  opts?: OpenOptions,
+  onSignalled?: () => void,
 ): Promise<void> {
-  if (active) {
-    log('[webrtc] open() called but session already active; closing first');
-    await close('user-hangup', { source: 'open-replace' });
+  // Composer dictation owns the UI as soon as signalling completes.
+  // Keep observing setup so a later attach failure still closes the peer.
+  if (mode === 'stream' && opts?.dictation && !onSignalled) {
+    return new Promise<void>((resolve, reject) => {
+      open(mode, opts, resolve).then(resolve, reject);
+    });
   }
+  const refusal = meetingBlocks();
+  if (refusal) throw Error(refusal);
+  if (active) await close('user-hangup', { source: 'open-replace' });
 
   // Remember the call args so a reconnect can re-open the same chat with
   // the same mode (reused by attemptReopen).
   if (!reconnecting) liveMuted = false;
   if (mode === 'live') callSave = opts?.liveCallSave ?? liveCallOptions(settings.get()).liveCallSave;
-  lastOpenArgs = { mode, opts: { liveCallSave: callSave, sessionId: opts?.sessionId ?? null, chatId: opts?.chatId ?? null } };
+  lastOpenArgs = { mode, opts: { ...opts, liveCallSave: callSave } };
 
   // Phase timing — emitted on every state transition so a "5s+ to
   // connect" complaint is debuggable from the chat log alone. Phases:
@@ -905,7 +904,12 @@ export async function open(
     phaseT = now;
   };
 
-  setState('requesting-mic');
+  // Construct first so a missing or broken peer implementation cannot
+  // strand a pending microphone grant without a session to release it.
+  const link = createRtcVoiceLink({
+    kind: 'call', live: mode === 'live', bindPlayback: bindRemotePlaybackTargets,
+    mark: markOpen, state: connectionChanged,
+  });
   // Fast warmup (#197): mic acquisition (iOS AVAudioSession prime +
   // getUserMedia, ~200-700ms) runs CONCURRENTLY with the offer/
   // signaling/ICE chain instead of serially before it. The offer
@@ -922,175 +926,13 @@ export async function open(
   // live is like talk here: the model's voice plays on this device and
   // the mic stays open to it the whole time, so echo cancellation is
   // what keeps the model from hearing (and interrupting) itself.
-  const useAec = (mode === 'talk' || mode === 'live');
   // [audio-state] checkpoint before mic acquisition. iOS audio-
   // session category SHOULD be playAndRecord by here for AEC to
   // engage. If it's still 'playback' we'll see it in the trace.
   logAudioState('pre-getUserMedia');
   beginOpenTiming();
-  const micPromise = audioPlatform.getMicStream('webrtc', {
-    echoCancellation: useAec,
-    noiseSuppression: false,
-    autoGainControl: false,
-  });
-  activeMicAcquire = micPromise.then(() => undefined, () => undefined);
 
-  setState('connecting');
-
-  // Empty iceServers — Tailscale provides reachability between phone and
-  // Pi without STUN/TURN. Adding STUN actually generated more unreachable
-  // srflx pairs (bridge-side aioice retransmits STUN checks to
-  // srflx-public addresses) and worsened Mac Chrome ICE cold-start time.
-  // Omitting STUN keeps the ICE candidate set minimal.
-  const pc = new RTCPeerConnection({ iceServers: [] });
-
-  // Mic audio uplink — addTransceiver (not addTrack) so the m=audio
-  // sendrecv section is in the offer before the mic stream exists.
-  // micPromise's handler below attaches the real track.
-  const audioTransceiver = pc.addTransceiver('audio', { direction: 'sendrecv' });
-
-  // For talk mode the server adds an outbound track; in stream mode
-  // we tell the server "recvonly" by adding a recvonly transceiver.
-  // Practically, aiortc's answer will include or omit a sending track
-  // based on the mode parameter we POST, so we simply bind ontrack.
-  //
-  // Playback path — TWO routes, audio-session-prime → Web Audio
-  // preferred:
-  //
-  //   PRIMARY (Web Audio destination): route the remote MediaStream
-  //   through MediaStreamAudioSourceNode → audioContext.destination.
-  //   Critical for iOS AEC: Apple's WebRTC AEC samples its reference
-  //   signal from the AVAudioSession's playback channel, which is the
-  //   path Web Audio destination uses. The plain <audio srcObject>
-  //   path bypasses this channel, so AEC has no reference signal and
-  //   can't subtract — agent voice arrives in the mic at full volume,
-  //   which is the iOS self-barge bug class (agent voice leaks into
-  //   mic at full level, peak ~0.6, confirms no AEC attenuation).
-  //
-  //   FALLBACK (<audio srcObject>): if the shared AudioContext isn't
-  //   available, or MediaStreamAudioSourceNode construction throws,
-  //   fall back to <audio> playback. Keeps audio playing on platforms
-  //   where Web Audio routing fails for any reason; barge will still
-  //   be over-eager on those platforms but at least the user hears
-  //   the agent.
-  //
-  //   The audio-session-prime step (see top of openCall) already
-  //   resumed the shared AudioContext synchronously inside the call-
-  //   button click handler, so by ontrack time we have a `running`
-  //   context — no autoplay-policy issue. (An older iteration of this
-  //   file ran into ctx-suspended at ontrack time and used <audio>
-  //   exclusively as a workaround; the priming step fixes the timing.)
-  // Web Audio routing is iOS-only — see comment block above. On Mac
-  // Chrome, connecting the WebRTC remote stream to
-  // audioContext.destination silenced the user's speakers entirely
-  // (Chrome's AEC consumed the destination as its reference channel
-  // without also routing to system audio). iOS PWA standalone is the
-  // platform that NEEDS the Web Audio path for AEC to engage; every
-  // other platform's <audio srcObject> already gets working AEC via
-  // the browser's WebRTC stack.
-  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
-  const isIOS = /iPad|iPhone|iPod/.test(ua) ||
-    (/Macintosh/.test(ua) && (navigator as any).maxTouchPoints > 1);
-
-  let remoteAudio: HTMLAudioElement | null = null;
-  let remoteSourceNode: MediaStreamAudioSourceNode | null = null;
-  pc.addEventListener('track', (ev: RTCTrackEvent) => {
-    log('[webrtc] ontrack kind=', ev.track.kind);
-    if (ev.track.kind !== 'audio') return;
-    // Bump the receiver's playout-delay hint above the browser default
-    // (~50ms "interactive"). On cellular / weak wifi the default buffer
-    // is too thin to absorb jitter and the user hears chunks drop. 300ms
-    // is roughly where WhatsApp-class voice calls sit — perceptually
-    // still real-time, with enough headroom to ride through ~250ms
-    // network burps. A too-small buffer is the smoking gun for call
-    // dropouts on cellular networks. Hint is best-effort —
-    // browsers may not honor it exactly, but Chromium + WebKit both
-    // respect it within the 0-3s range. Set via `(ev.receiver as any)`
-    // because the typed DOM lib lags the actual implementation.
-    try {
-      const receiver = ev.receiver as any;
-      if (receiver && typeof receiver === 'object') receiver.playoutDelayHint = 0.3;
-    } catch (e: any) {
-      diag('[webrtc] playoutDelayHint set failed:', e?.message);
-    }
-    const stream = ev.streams && ev.streams[0]
-      ? ev.streams[0]
-      : (() => { const ms = new MediaStream(); ms.addTrack(ev.track); return ms; })();
-
-    // Try Web Audio destination ONLY on iOS — see Mac regression note above.
-    let webAudioOk = false;
-    if (isIOS) {
-      try {
-        const ctx = audioPlatform.getSharedAudioCtx();
-        if (ctx && ctx.state === 'running') {
-          // Detach any prior source from a previous track flip.
-          try { remoteSourceNode?.disconnect(); } catch { /* ignore */ }
-          try { remoteGain?.disconnect(); } catch { /* ignore */ }
-          remoteSourceNode = ctx.createMediaStreamSource(stream);
-          // source → gain → destination. The gain node exists solely so
-          // a barge can silence the agent mid-sentence (see the
-          // remote-playback duck block above); it sits at unity
-          // otherwise and does not change the AEC reference path, which
-          // is still ctx.destination.
-          let gainNode: GainNode | null = null;
-          try {
-            gainNode = ctx.createGain();
-            gainNode.gain.value = 1;
-            remoteSourceNode.connect(gainNode);
-            gainNode.connect(ctx.destination);
-          } catch (e: any) {
-            // Never let the duck cost us playback — fall back to the
-            // direct connection and simply have no client-side mute.
-            diag('[webrtc] remote gain node unavailable, connecting direct:', e?.message);
-            gainNode = null;
-            remoteSourceNode.connect(ctx.destination);
-          }
-          bindRemotePlaybackTargets(null, gainNode);
-          if (active) active.remoteSourceNode = remoteSourceNode;
-          webAudioOk = true;
-          log('[webrtc] remote audio routed via Web Audio destination (iOS AEC reference path)'
-            + (gainNode ? ' with barge-duck gain' : ' — NO duck gain'));
-        } else {
-          diag('[webrtc] shared audioCtx unavailable or not running, falling back to <audio>',
-            'state=' + (ctx?.state ?? 'null'));
-        }
-      } catch (e: any) {
-        diag('[webrtc] Web Audio routing failed, falling back to <audio>:', e?.message);
-      }
-    }
-
-    if (!webAudioOk) {
-      if (!remoteAudio) {
-        remoteAudio = document.createElement('audio');
-        remoteAudio.autoplay = true;
-        remoteAudio.setAttribute('playsinline', '');
-        (remoteAudio as any).playsInline = true;
-        remoteAudio.style.position = 'absolute';
-        remoteAudio.style.left = '-9999px';
-        remoteAudio.style.width = '1px';
-        remoteAudio.style.height = '1px';
-        document.body.appendChild(remoteAudio);
-        if (active) {
-          active.remoteAudio = remoteAudio;
-        } else {
-          pendingRemoteAudio = remoteAudio;
-        }
-      }
-      remoteAudio.srcObject = stream;
-      remoteAudio.play().catch((e) => diag('[webrtc] remoteAudio.play err', e?.message));
-      bindRemotePlaybackTargets(remoteAudio, null);
-    }
-  });
-
-  // Open a data channel BEFORE createOffer so the SDP includes the
-  // m=application section. Server stashes the matching channel via
-  // RTCPeerConnection.ondatachannel; messages are JSON envelopes
-  // (transcript / reply-delta) routed through onDataChannelEvent.
-  const dataChannel = pc.createDataChannel('events', { ordered: true });
-  if (mode === 'live') {
-    watchProfile(dataChannel);
-    watchPlayback(pc, dataChannel, () => active?.remoteAudio);
-  }
+  const { pc, transceiver: audioTransceiver, channel: dataChannel } = link;
   dataChannel.addEventListener('open', () => {
     log('[webrtc] data channel open');
   });
@@ -1124,26 +966,36 @@ export async function open(
     }
   };
   dataChannel.addEventListener('message', (ev: MessageEvent) => {
-    if (typeof ev.data !== 'string') return;
+    if (active?.link !== link || typeof ev.data !== 'string') return;
     if (!micAttached) { heldDcMessages.push(ev.data); return; }
     deliverDcMessage(ev.data);
   });
 
+  const micRequest = new AbortController();
+  const micPromise = audioPlatform.getMicStream('webrtc', {
+    echoCancellation: mode !== 'stream', noiseSuppression: false, autoGainControl: false,
+  }, micRequest.signal);
+  let cancelOpening: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    cancelOpening = () => {
+      reject(new SetupCancelled());
+      micRequest.abort();
+    };
+  });
   active = {
-    pc,
+    pending: true, dictation: !!opts?.dictation,
+    cancelOpening,
     mode,
     micStream: null,
-    peerId: null,
-    remoteAudio: pendingRemoteAudio ?? remoteAudio,
-    remoteSourceNode,
-    dataChannel,
+    link,
     state: 'connecting',
-    pendingCandidates: [],
   };
-  pendingRemoteAudio = null;
+
+  setState('requesting-mic');
+  if (active?.link === link) setState('connecting');
 
   // Mic landing/failure — concurrent with the signaling chain below.
-  void micPromise.then(async (micStream) => {
+  const attached = micPromise.then(async (micStream) => {
     // [audio-state] post-acquisition. The track.getSettings() readout
     // tells us whether the OS honored the echoCancellation constraint.
     // iOS Safari can silently drop AEC if the audio-session category
@@ -1165,73 +1017,37 @@ export async function open(
     // Standalone line (not phase()) — mic runs parallel to the
     // signal/ice chain, so it must not reset phaseT for those lines.
     log(`[webrtc-timing] mic +${Math.round(performance.now() - callT0)}ms (parallel)`);
-    if (!active || active.pc !== pc) {
-      // Call torn down while the mic prompt was pending. close()'s
-      // releaseMicStream no-op'd (nothing was held yet) — release here
-      // so the live mic track doesn't leak.
-      try { audioPlatform.releaseMicStream('webrtc'); } catch { /* ignore */ }
+    if (active?.link !== link) {
+      audioPlatform.releaseMicStream('webrtc');
       return;
     }
     active.micStream = micStream;
+    if (!micStream.getAudioTracks().length) throw Error('Microphone unavailable');
     if (mode === 'live' && liveMuted) micStream.getAudioTracks().forEach(track => { track.enabled = false; });
-    try {
-      markOpen('mic');
-      await audioTransceiver.sender.replaceTrack(micStream.getAudioTracks()[0] ?? null);
-    } catch (e: any) {
-      log('[webrtc] replaceTrack failed',
-        `name=${e?.name ?? 'Unknown'}`,
-        `message=${e?.message ?? '(none)'}`);
-      setState('failed');
-      void close('setup-failed', { source: 'setup' });
-      return;
-    }
+    markOpen('mic');
+    await audioTransceiver.sender.replaceTrack(micStream.getAudioTracks()[0] ?? null);
+    if (active?.link !== link) return;
     // T3 — warm AEC reference path with silence on iOS, talk mode only.
     // Stream mode runs AEC=off so there's nothing to converge.
     if (mode === 'talk' || mode === 'live') warmAecReferencePathIOS();
     micAttached = true;
-    for (const d of heldDcMessages.splice(0)) deliverDcMessage(d);
+    for (const d of heldDcMessages.splice(0)) {
+      if (active?.link !== link) return;
+      deliverDcMessage(d);
+    }
     // If ICE won the race, 'connected' was emitted while getMicStream()
     // was still null and controls skipped starting the barge loop.
     // Re-emit so it attaches now (realtimeBarge.start() is stop-first,
     // so the common mic-first order sees no double loop).
-    if (active.state === 'connected') setState('connected');
-  }, (e: any) => {
-    log('[webrtc] getUserMedia failed',
-      `name=${e?.name ?? 'Unknown'}`,
-      `message=${e?.message ?? '(none)'}`);
-    logAudioState('on-getUserMedia-failed');
-    if (!active || active.pc !== pc) return;
-    if (reconnecting) {
-      // Mirror attemptReopen's signaling-failure path: tear this attempt
-      // down quietly and retry within the reconnect window.
-      void close('net-failed', { silent: true, source: 'reconnect-mic-failed' }).then(() => scheduleReconnectAttempt());
-      return;
-    }
-    setState('failed');
-    void close('setup-failed', { source: 'setup' });
+    if (active?.link === link && active.state === 'connected') setState('connected');
   });
 
-  // Trickle ICE: queue candidates until we have a peer_id, then POST each.
-  pc.addEventListener('icecandidate', (ev) => {
-    if (!ev.candidate) return;
-    // Stale-handler guard: a reconnect attempt swaps `active` to a new
-    // session; candidates from a torn-down PC must not post under the new
-    // peer_id (see attemptReopen).
-    if (!active || active.pc !== pc) return;
-    if (active.peerId) {
-      void postIce(active.peerId, ev.candidate);
-    } else {
-      active.pendingCandidates.push(ev.candidate);
-    }
-  });
-
-  pc.addEventListener('connectionstatechange', () => {
+  function connectionChanged(cs: RTCPeerConnectionState) {
     // Stale-handler guard: during a reconnect, prior (dead) PCs keep firing
     // state changes after `active` has moved on to a fresh PC. Only the
     // current active PC drives the state machine.
-    if (!active || active.pc !== pc) return;
+    if (!active || active.link.pc !== pc) return;
     log('[webrtc] connectionstate=', pc.connectionState);
-    const cs = pc.connectionState;
     if (cs === 'connected') {
       markOpen('connect');
       phase('ice→connected');
@@ -1281,200 +1097,81 @@ export async function open(
       setState('failed');
       void close('setup-failed', { source: 'setup' });
     }
-  });
+  }
 
-  // Build offer + signal.
-  // Per-step timing inside `signal` — localizes slow SDP exchange on
-  // Mac Chrome. The aggregate `phase('signal')` line fires below;
-  // these sub-phases split it further.
-  let offer: RTCSessionDescriptionInit;
   try {
-    const tCreateOffer = performance.now();
-    markOpen('pre-sdp');
-    offer = await pc.createOffer();
-    const tCreateOfferDone = performance.now();
-    await pc.setLocalDescription(offer);
-    markOpen('sdp');
-    const tSetLocalDone = performance.now();
-    log(
-      `[webrtc-signal] createOffer +${Math.round(tCreateOfferDone - tCreateOffer)}ms ` +
-      `setLocalDescription +${Math.round(tSetLocalDone - tCreateOfferDone)}ms`,
-    );
-  } catch (e: any) {
-    log('[webrtc] createOffer/setLocalDescription failed',
-      `name=${e?.name ?? 'Unknown'}`,
-      `message=${e?.message ?? '(none)'}`);
+    const negotiated = link.negotiate(async local => {
+      // readListFast: IDB-mirror-first so a slow link can't stall call setup
+      // behind a keyterms GET (network-first readList blocked up to 5s here,
+      // serially before the offer POST). Bias terms tolerate staleness; the
+      // background revalidate freshens the mirror for the next call. Still
+      // seeds via loadOrSeed when no mirror exists (call before settings ever
+      // loaded), so a first-boot offer doesn't ship keyterms=[].
+      let keyterms: string[] = [];
+      const tKt = performance.now();
+      try {
+        const { readListFast } = await import('../../keyterms.ts');
+        keyterms = (await readListFast()) || [];
+      } catch {}
+      // Key terms are a provider feature: the stored list stays, but is not sent
+      // to a speech-to-text service that does no vocabulary biasing.
+      if (!speechCaps.supports(speechCaps.get(), 'keyterms')) keyterms = [];
+      log('[webrtc] offer keyterms=', keyterms.length,
+        keyterms.length ? `(first: ${keyterms[0]})` : '',
+        `+${Math.round(performance.now() - tKt)}ms`);
+      // Barge detection runs client-side (BargeWindow over the mic
+      // AnalyserNode). The user's `bargeIn` toggle + sensitivity are read
+      // locally by realtimeBarge.ts on every frame.
+      // Per-connection TTS voice, same precedence as listen-mode replies
+      // (backendEventHandlers: session-assigned voice, else the global
+      // "Voice output" setting). Forwarded like keyterms — the bridge's
+      // static YAML default is only the last resort. Before this the offer
+      // omitted voice entirely, so realtime calls IGNORED the picker
+      // (decorative-settings audit 2026-08-04).
+      // The voice asked for is the CURRENT provider's (speechCapabilities.ts):
+      // each text-to-speech service has its own stored choice, and another
+      // service's voice id is never sent.
+      let voice = '';
+      try {
+        const si = await import('../../sessionIdentity.ts');
+        voice = speechCaps.voiceForCall(speechCaps.get(), settings.get() as any, opts?.sessionId ? si.voiceFor(opts.sessionId) : undefined);
+      } catch { voice = speechCaps.voiceForCall(speechCaps.get(), settings.get() as any); }
+      const offerPayload = callOffer(local, {
+        mode, liveCallSave: callSave, profile: mode === 'live' ? liveProfile() : undefined,
+        sessionId: opts?.sessionId, chatId: opts?.chatId, keyterms, voice,
+        echoCancelled: mode === 'live' ? (await micPromise).getAudioTracks()[0]?.getSettings?.().echoCancellation === true : false,
+      });
+      // #2/#3 diag: a null conv_name here means the bridge mints its own
+      // session id → the reply comes back tagged with an id that won't match
+      // the on-screen chat → handleReplyFinal diverts it to a notification
+      // instead of the transcript. Correlate with [reply-diag] below.
+      diag('[rtc-diag] offer conv_name=', offerPayload.conv_name ?? '∅',
+        'chat_id=', offerPayload.chat_id ?? '∅',
+        'sessionId=', opts?.sessionId ?? '∅', 'mode=', mode);
+
+      return offerPayload;
+    }).then(() => {
+      if (active?.link === link) onSignalled?.();
+    });
+    await Promise.race([Promise.all([attached, negotiated]), cancelled]);
+    if (active?.link !== link) throw new SetupCancelled();
+    active.pending = false;
+    phase('signal');
+  } catch (e) {
+    if (active?.link !== link) throw e;
+    log('[webrtc] negotiation failed', String(e));
+    if (reconnecting) {
+      // A recovery attempt whose microphone or attach failed, possibly after
+      // its caller was already told signalling succeeded (dictation): end it
+      // quietly and retry within the recovery window, as a failed offer does.
+      await close('net-failed', { silent: true, source: 'reconnect-setup-failed' });
+      scheduleReconnectAttempt();
+      (e as any).retryScheduled = true;
+      throw e;
+    }
     setState('failed');
     await close('setup-failed', { source: 'setup' });
     throw e;
-  }
-
-  // POST the offer. Two routing identifiers, mutually exclusive in
-  // practice but both fields are forwarded so the bridge can pick:
-  //
-  //   conv_name — parley's legacy conversation slug (parley-<…>),
-  //               used when the active backend is the /v1/responses
-  //               path. Bridge passes it as body.conversation when
-  //               dispatching to /api/<backend>/responses.
-  //   chat_id   — proxy client path, opaque PWA-minted UUID per
-  //               conversation. When present, bridge dispatches to
-  //               /api/parley/messages with {chat_id, text}. Set
-  //               only when the active backend is the proxy client.
-  //
-  // keyterms: per-user STT vocabulary biasing, sourced from the PWA's
-  // IDB-backed list (src/keyterms.ts). The bridge merges this into the
-  // STT provider's options at peer setup so this user's terms reach
-  // Deepgram for THIS connection only — no shared server-side state.
-  // Fetched best-effort: an IDB error or empty list yields [] and the
-  // bridge falls back to its own defaults.
-  //
-  // No silence_sec / commit_phrase here: those decisions are PWA-side
-  // now (see dictation.ts). The bridge stays a thin transcript pipe
-  // and dispatches only when the PWA sends {type:'dispatch', text}
-  // over the data channel.
-  // readListFast: IDB-mirror-first so a slow link can't stall call setup
-  // behind a keyterms GET (network-first readList blocked up to 5s here,
-  // serially before the offer POST). Bias terms tolerate staleness; the
-  // background revalidate freshens the mirror for the next call. Still
-  // seeds via loadOrSeed when no mirror exists (call before settings ever
-  // loaded), so a first-boot offer doesn't ship keyterms=[].
-  let keyterms: string[] = [];
-  const tKt = performance.now();
-  try {
-    const { readListFast } = await import('../../keyterms.ts');
-    keyterms = (await readListFast()) || [];
-  } catch {}
-  // Key terms are a provider feature: the stored list stays, but is not sent
-  // to a speech-to-text service that does no vocabulary biasing.
-  if (!speechCaps.supports(speechCaps.get(), 'keyterms')) keyterms = [];
-  log('[webrtc] offer keyterms=', keyterms.length,
-    keyterms.length ? `(first: ${keyterms[0]})` : '',
-    `+${Math.round(performance.now() - tKt)}ms`);
-  // Barge detection runs client-side (BargeWindow over the mic
-  // AnalyserNode). The user's `bargeIn` toggle + sensitivity are read
-  // locally by realtimeBarge.ts on every frame.
-  // Per-connection TTS voice, same precedence as listen-mode replies
-  // (backendEventHandlers: session-assigned voice, else the global
-  // "Voice output" setting). Forwarded like keyterms — the bridge's
-  // static YAML default is only the last resort. Before this the offer
-  // omitted voice entirely, so realtime calls IGNORED the picker
-  // (decorative-settings audit 2026-08-04).
-  // The voice asked for is the CURRENT provider's (speechCapabilities.ts):
-  // each text-to-speech service has its own stored choice, and another
-  // service's voice id is never sent.
-  let voice = '';
-  try {
-    const si = await import('../../sessionIdentity.ts');
-    voice = speechCaps.voiceForCall(speechCaps.get(), settings.get() as any, opts?.sessionId ? si.voiceFor(opts.sessionId) : undefined);
-  } catch { voice = speechCaps.voiceForCall(speechCaps.get(), settings.get() as any); }
-  const offerPayload: Record<string, unknown> = {
-    sdp: pc.localDescription?.sdp ?? '',
-    type: pc.localDescription?.type ?? 'offer',
-    mode,
-    ...(mode === 'live' ? { liveCallSave: callSave, ...liveProfile() } : {}),
-    conv_name: opts?.sessionId || null,
-    keyterms,
-  };
-  if (voice) offerPayload.voice = voice;
-  if (opts?.chatId) offerPayload.chat_id = opts.chatId;
-  // #2/#3 diag: a null conv_name here means the bridge mints its own
-  // session id → the reply comes back tagged with an id that won't match
-  // the on-screen chat → handleReplyFinal diverts it to a notification
-  // instead of the transcript. Correlate with [reply-diag] below.
-  diag('[rtc-diag] offer conv_name=', offerPayload.conv_name ?? '∅',
-    'chat_id=', offerPayload.chat_id ?? '∅',
-    'sessionId=', opts?.sessionId ?? '∅', 'mode=', mode);
-
-  let answer: { peer_id: string; sdp: string; type: string } | null = null;
-  try {
-    if (mode === 'live') {
-      const mic = await micPromise;
-      if (active?.pc !== pc) return;
-      offerPayload.echoCancelled = mic.getAudioTracks()[0]?.getSettings?.().echoCancellation === true;
-    }
-    const tPostStart = performance.now();
-    const res = await fetch(apiUrl('/api/rtc/offer'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(offerPayload),
-    });
-    const tPostHeaders = performance.now();
-    if (!res.ok) {
-      const txt = await res.text().catch(() => '');
-      throw new Error(`offer ${res.status}: ${txt.slice(0, 200)}`);
-    }
-    answer = await res.json();
-    markOpen('offer-rtt');
-    const tPostJson = performance.now();
-    log(
-      `[webrtc-signal] POST-offer headers +${Math.round(tPostHeaders - tPostStart)}ms ` +
-      `json +${Math.round(tPostJson - tPostHeaders)}ms ` +
-      `status=${res.status}`,
-    );
-  } catch (e: any) {
-    log('[webrtc] offer POST failed',
-      `name=${e?.name ?? 'Unknown'}`,
-      `message=${e?.message ?? '(none)'}`);
-    setState('failed');
-    await close('setup-failed', { source: 'setup' });
-    throw e;
-  }
-  phase('signal');
-
-  if (!answer || !answer.peer_id) {
-    log('[webrtc] answer payload missing peer_id');
-    setState('failed');
-    await close('setup-failed', { source: 'setup' });
-    throw new Error('answer payload missing peer_id');
-  }
-
-  if (active) active.peerId = answer.peer_id;
-
-  try {
-    const tSetRemote = performance.now();
-    await pc.setRemoteDescription({ sdp: answer.sdp, type: answer.type as RTCSdpType });
-    markOpen('remote-sdp');
-    const tSetRemoteDone = performance.now();
-    log(`[webrtc-signal] setRemoteDescription +${Math.round(tSetRemoteDone - tSetRemote)}ms`);
-  } catch (e: any) {
-    log('[webrtc] setRemoteDescription failed',
-      `name=${e?.name ?? 'Unknown'}`,
-      `message=${e?.message ?? '(none)'}`);
-    setState('failed');
-    await close('setup-failed', { source: 'setup' });
-    throw e;
-  }
-
-  // Drain queued candidates.
-  if (active && active.pendingCandidates.length > 0) {
-    const drained = active.pendingCandidates.splice(0, active.pendingCandidates.length);
-    for (const c of drained) {
-      void postIce(answer.peer_id, c);
-    }
-  }
-}
-
-export async function postIce(peerId: string, candidate: RTCIceCandidate) {
-  try {
-    const body = JSON.stringify({
-      peer_id: peerId,
-      candidate: {
-        candidate: candidate.candidate,
-        sdpMid: candidate.sdpMid,
-        sdpMLineIndex: candidate.sdpMLineIndex,
-      },
-    });
-    const res = await fetch(apiUrl('/api/rtc/ice'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => '');
-      diag('[webrtc] ice POST', res.status, txt.slice(0, 150));
-    }
-  } catch (e: any) {
-    diag('[webrtc] ice POST err', e?.message);
   }
 }
 
@@ -1501,73 +1198,32 @@ export async function close(
   setState('closing');
   const session = active;
   active = null;
+  session.cancelOpening();
   // Per-step timing inside `local` — surfaces any unexpectedly slow
   // sync close step (dataChannel.close, pc.close, etc.).
   const tStart = performance.now();
-  try { audioPlatform.releaseMicStream('webrtc'); } catch { /* ignore */ }
-  // If the mic acquire is still in flight (capture holds a pendingOwner
-  // reservation), the release above no-oped. Wait for it to settle, then
-  // release defensively — otherwise a reconnect reopen's getMicStream
-  // throws "already held by webrtc". The stale-mic handler in open()
-  // usually releases first (active is already null here), so this is a
-  // belt-and-braces second release; release() is idempotent.
-  if (activeMicAcquire) {
-    await activeMicAcquire;
-    activeMicAcquire = null;
-    try { audioPlatform.releaseMicStream('webrtc'); } catch { /* ignore */ }
-  }
-  const tMicReleased = performance.now();
-  if (session.dataChannel) {
-    try { session.dataChannel.close(); } catch { /* ignore */ }
-  }
-  const tDataChClose = performance.now();
-  try { session.pc.close(); } catch { /* ignore */ }
-  const tPcClose = performance.now();
-  // Un-duck BEFORE dropping the references, so a call closed mid-barge
-  // can't strand its element/gain node at volume 0 for a reconnect that
-  // reuses them. bindRemotePlaybackTargets(null, null) resets the
-  // outgoing targets on the way out.
-  try { remoteGain?.disconnect(); } catch { /* ignore */ }
+  const closing = session.link.close();
   bindRemotePlaybackTargets(null, null);
-  if (session.remoteSourceNode) {
-    try { session.remoteSourceNode.disconnect(); } catch { /* ignore */ }
-  }
-  if (session.remoteAudio) {
-    try {
-      session.remoteAudio.pause();
-      session.remoteAudio.srcObject = null;
-      session.remoteAudio.remove();
-    } catch { /* ignore */ }
-  }
+  if (session.micStream) audioPlatform.releaseMicStream('webrtc');
+  const tMicReleased = performance.now();
   const tLocalClose = performance.now();
-  log(
-    // `source` names the CALLER of close() — reason alone can't
-    // distinguish a real hang-up tap from e.g. a media-session pause
-    // handler, and the diagnostic needed exactly that
-    // attribution for closes without a hang-up gesture.
-    `[webrtc-close] reason=${reason} source=${opts?.source ?? '(internal)'} ` +
-    `local-steps mic=${Math.round(tMicReleased - tStart)}ms ` +
-    `dc=${Math.round(tDataChClose - tMicReleased)}ms ` +
-    `pc=${Math.round(tPcClose - tDataChClose)}ms ` +
-    `audio=${Math.round(tLocalClose - tPcClose)}ms`,
-  );
-  if (session.peerId) {
-    try {
-      const tPostStart = performance.now();
-      const res = await fetch(apiUrl('/api/rtc/close'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ peer_id: session.peerId }),
-      });
-      const tPostDone = performance.now();
-      log(`[webrtc-close] POST-close +${Math.round(tPostDone - tPostStart)}ms status=${res.status}`);
-    } catch (e: any) {
-      diag('[webrtc] close POST err', e?.message);
-    }
+  log(`[webrtc-close] reason=${reason} source=${opts?.source ?? '(internal)'} local-steps mic=${Math.round(tMicReleased - tStart)}ms`);
+  // Cancellation is local and immediate. The outstanding close addresses
+  // only this link's peer_id, so it cannot close a subsequent peer.
+  if (session.pending) {
+    if (!silent && !active) notify('idle', null);
+    return;
+  }
+  // Bound the acknowledgement wait for established calls.
+  let timer: ReturnType<typeof setTimeout>;
+  try {
+    await Promise.race([closing, new Promise<void>(resolve => { timer = setTimeout(resolve, 3000); })]);
+  } finally {
+    clearTimeout(timer);
   }
   const tRemoteClose = performance.now();
   log(`[webrtc-timing] close local=${Math.round(tLocalClose - closeT0)}ms remote=${Math.round(tRemoteClose - tLocalClose)}ms total=${Math.round(tRemoteClose - closeT0)}ms`);
-  if (!silent) notify('idle', null);
+  if (!silent && !active) notify('idle', null);
 }
 
 // ─── STTProvider implementation ────────────────────────────────────────
@@ -1605,6 +1261,7 @@ export class WebRTCSTTProvider implements STTProvider {
     setDataChannelListener((ev) => this.dispatch(ev));
     try {
       await open('stream', {
+        dictation: true,
         sessionId: opts?.sessionId ?? null,
         chatId: opts?.chatId ?? null,
       });
@@ -1614,11 +1271,11 @@ export class WebRTCSTTProvider implements STTProvider {
       // buffer starts empty — no `dictation-reset` needed. What CAN break
       // it is a reconnect (attemptReopen): the new peer holds only the
       // audio after it. Remember the peer this dictation started on.
-      this.peerAtStart = active?.peerId ?? null;
+      this.peerAtStart = active?.link.peerId ?? null;
     } catch (e) {
       // Restore listener on failure so the host page isn't left with a
       // dangling provider listener that won't see any future events.
-      if (this.savedListener) setDataChannelListener(this.savedListener);
+      setDataChannelListener(this.savedListener);
       this.savedListener = null;
       throw e;
     }
@@ -1654,9 +1311,9 @@ export class WebRTCSTTProvider implements STTProvider {
     const session = active;
     if (!this.started || !session || session.mode !== 'stream') return null;
     try { session.micStream?.getAudioTracks().forEach((t) => { t.enabled = false; }); } catch { /* ignore */ }
-    const dc = session.dataChannel;
+    const dc = session.link.channel;
     if (!dc || dc.readyState !== 'open') return null;
-    if (!session.peerId || session.peerId !== this.peerAtStart) {
+    if (!session.link.peerId || session.link.peerId !== this.peerAtStart) {
       diag('[webrtc-stt] two-pass skipped: the peer changed during the dictation');
       return null;
     }
@@ -1723,26 +1380,3 @@ export class WebRTCSTTProvider implements STTProvider {
  *  `WebRTCSTTProvider` or substitute a mock implementing the same
  *  interface. */
 export const defaultWebRTCSTTProvider = new WebRTCSTTProvider();
-
-export function liveProfile() {
-  const { agentName, agentAliases, agentAbout, meetingAgentSpeak } = settings.get();
-  return { agentLabel: agentName, agentAliases, agentAbout, meetingAgentSpeak };
-}
-
-export function watchProfile(channel: RTCDataChannel) {
-  let previous = JSON.stringify(liveProfile());
-  const update = () => {
-    const profile = liveProfile();
-    const current = JSON.stringify(profile);
-    if (current !== previous && channel.readyState === 'open') {
-      channel.send(JSON.stringify({ type: 'agent-profile', ...profile }));
-      previous = current;
-    }
-  };
-  const lifetime = new AbortController();
-  for (const event of ['parley:agent-profile', 'parley:settings-changed']) {
-    window.addEventListener(event, update, { signal: lifetime.signal });
-  }
-  channel.addEventListener('open', update, { once: true });
-  channel.addEventListener('close', () => lifetime.abort(), { once: true });
-}

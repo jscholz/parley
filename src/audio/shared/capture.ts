@@ -28,7 +28,7 @@
  * losing iOS gesture state).
  */
 
-import { log, diag } from '../../util/log.ts';
+import { log } from '../../util/log.ts';
 import * as audioSession from './session.ts';
 import * as wakeLock from '../../wakeLock.ts';
 import * as settings from '../../settings.ts';
@@ -82,14 +82,19 @@ let pendingOwner: string | null = null;
  *   See history in realtime.ts comments for the v0.387/v0.389/v0.413 saga
  *   that landed this policy.
  */
-export async function acquire(owner: string, constraints: MediaTrackConstraints): Promise<MediaStream> {
+export async function acquire(owner: string, constraints: MediaTrackConstraints, signal?: AbortSignal): Promise<MediaStream> {
   if (activeStream || pendingOwner) {
     throw new Error(`capture: already held by ${activeOwner ?? pendingOwner}; cannot acquire for ${owner}`);
   }
   // Reserve synchronously so concurrent callers hit the gate above
   // before any MediaStream is created. Cleared in finally so a thrown
   // error doesn't leave the slot stuck.
+  signal?.throwIfAborted();
   pendingOwner = owner;
+  // The browser prompt cannot be cancelled. Detach this reservation now,
+  // and never let its eventual result mutate a newer owner's slot.
+  const abandon = () => { pendingOwner = null; };
+  signal?.addEventListener('abort', abandon, { once: true });
   try {
     audioSession.prepareForCapture();
     // iOS PWA cold-start: the FIRST getUserMedia call returns iPhone Mic
@@ -97,24 +102,32 @@ export async function acquire(owner: string, constraints: MediaTrackConstraints)
     // exercises the audio session so the real getUserMedia below inherits
     // BT routing. No-op on non-iOS or if already primed. Cost: ~200 ms on
     // the first capture of a fresh page load.
-    await audioSession.ensureIOSAudioSessionPrimed();
+    await audioSession.ensureIOSAudioSessionPrimed(signal);
+    signal?.throwIfAborted();
     // Honor the Settings "Input" picker. Every capture mode funnels
     // through here, so this is the ONE place the selection is applied
     // (it used to be applied nowhere — the picker was decorative, and
     // capture always ran on the OS default input).
     const preferred = settings.get().micDevice;
+    let stream: MediaStream;
     try {
-      activeStream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: withPreferredMic(constraints, preferred),
       });
     } catch (e: any) {
-      if (!preferred || !isMissingDeviceError(e)) throw e;
+      if (signal?.aborted || !preferred || !isMissingDeviceError(e)) throw e;
       log(`capture: saved mic ${preferred.slice(0, 8)}… unavailable (${e?.name}); falling back to default input`);
-      activeStream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
     }
+    if (signal?.aborted) {
+      stream.getTracks().forEach(track => track.stop());
+      throw signal.reason;
+    }
+    activeStream = stream;
     activeOwner = owner;
   } finally {
-    pendingOwner = null;
+    signal?.removeEventListener('abort', abandon);
+    if (!signal?.aborted) pendingOwner = null;
   }
   // Any active capture holds a wake-lock keyed on the owner tag. The user's
   // "Pocket Lock / Stay Awake" setting lives in a separate 'setting' key,
@@ -138,13 +151,11 @@ export async function acquire(owner: string, constraints: MediaTrackConstraints)
  * their own module-local state (MediaRecorder, AudioWorkletNode, etc.);
  * capture only owns the stream itself.
  */
-export function release(owner?: string): void {
+export function release(owner: string): void {
   if (!activeStream) return;
-  // Ownership check: only the current owner (or an unchecked caller) can
-  // release. Prevents a stale release path from tearing down a freshly
-  // acquired stream if two async paths overlap.
-  if (owner && activeOwner !== owner) {
-    diag(`capture: release by ${owner} ignored (owner=${activeOwner})`);
+  // A stale cleanup must leave a different owner’s stream alone.
+  if (activeOwner !== owner) {
+    console.warn(`capture: release by ${owner} ignored (owner=${activeOwner})`);
     return;
   }
   try { activeStream.getTracks().forEach(t => t.stop()); } catch {}
@@ -160,3 +171,41 @@ export function release(owner?: string): void {
 export function getActiveStream(): MediaStream | null { return activeStream; }
 export function hasActive(): boolean { return activeStream !== null; }
 export function currentOwner(): string | null { return activeOwner; }
+
+// A paused or interrupted meeting can have no stream. Consult the recorder
+// as well as the synchronous acquisition slot before changing any UI.
+let recording = () => false;
+let voiceActive = () => false;
+export function setMeetingChecks(meeting: () => boolean, voice: () => boolean) {
+  recording = meeting;
+  voiceActive = voice;
+}
+
+export function meetingBlocks(startingMeeting = false): string | null {
+  const owner = activeOwner ?? pendingOwner;
+  if (startingMeeting) {
+    return (owner && owner !== 'meeting') || voiceActive()
+      ? 'Finish using the microphone before recording a meeting.' : null;
+  }
+  return owner === 'meeting' || recording()
+    ? 'Stop the meeting recording before using the microphone.' : null;
+}
+
+export async function borrowTrack(source: 'meeting' | 'meeting-server') {
+  const parent = activeStream;
+  const original = parent?.getAudioTracks()[0];
+  if (activeOwner !== 'meeting' || !original) throw Error('Meeting microphone unavailable.');
+  const separate = source === 'meeting-server' ? await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false },
+  }) : null;
+  const track = separate ? separate.getAudioTracks()[0] : original.clone();
+  function release() {
+    if (separate) separate.getTracks().forEach(t => t.stop());
+    else track?.stop();
+  }
+  if (!track || parent !== activeStream || original.readyState !== 'live') {
+    release();
+    throw Error('Meeting microphone unavailable.');
+  }
+  return { track, release };
+}
