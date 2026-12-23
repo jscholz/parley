@@ -1,7 +1,6 @@
-// FIELD, redacted 2026-11-05: "expanding and collapsing the sidebar is
-// slow and clunky — a property of heavy sessions." Measured: the slide
+// Regression: sidebar transitions stuttered Measured: the slide
 // was a width transition, so every one of its ~18 frames laid out and
-// painted the page (redacted: Layout 72 ms + Paint 53 ms per
+// painted the page (Design Materials: Layout 72 ms + Paint 53 ms per
 // open). Decision: "make it flat, so it's smooth everywhere."
 //
 // This guard counts LAYOUTS per toggle over the devtools protocol — a

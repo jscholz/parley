@@ -8,7 +8,7 @@
 // "iOS background-kill". Possible approaches:
 //   - Dispatch a `visibilitychange` event from the page context.
 //   - kill the parley.service mid-flight then restart it (heavy,
-//     touches real systemd; only viable on redacted).
+//     touches real systemd; only viable on a remote host).
 // Picking the lighter approach for v1 stub.
 
 export const NAME = 'reconcile-on-reconnect';

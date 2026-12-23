@@ -779,14 +779,17 @@ Assist filters self-speech from raw microphone transcripts.
 
 From this checkout, run `scripts/audio-bench.sh` for the five raw meeting
 scenarios, or pass names such as `scripts/audio-bench.sh meeting_handover`.
-Each scenario gets a separate Python process. The script uses the pinned
-Python environment, the adjacent Sage checkout, cached Amy Piper voice and
-private iPhone impulse response at the paths in the script. Install SciPy
-and python-dotenv in that environment or in `/tmp/parley-bench/deps`.
-The latter works with a read-only venv using
-`uv --no-cache pip install --python /tmp/parley-worktrees/vp-venv-pinned/bin/python --target /tmp/parley-bench/deps --no-deps scipy python-dotenv`.
+Copy `bench.local.env.example` to `bench.local.env`, edit the paths, and run
+`. ./bench.local.env` in Bash before starting the benchmark.
+Each scenario gets a separate Python process. Set `BENCH_PYTHON` (default `python3`) and `SAGE_ROOT` (default
+`$HOME/code/sage-realtime`). Install SciPy and python-dotenv in that environment
+or in `BENCH_DEPS` (default `/tmp/parley-bench/deps`). Set `UV_CACHE_DIR`
+(default `$HOME/.cache/uv`) for offline Piper, `SAGE_BENCH_TTS_VOICE`
+(default `$HOME/voices/en_US-amy-medium.onnx`) for its voice model, and
+`BENCH_IR` (default `$HOME/bench/iphone-echo-path.npy`, empty to disable)
+for a measured impulse response.
 
-The runner reads Deepgram and relay credentials from the live Parley
+The runner reads Deepgram and relay credentials from this checkout’s
 `.env` in process. It requests `gpt-5.6-luna` by default. It checks Sage
 on port 18080 immediately before each invitation and skips a non-idle
 server. It binds a random loopback port with a private invitation path.

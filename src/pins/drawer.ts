@@ -62,9 +62,7 @@ export function openAllDocs(): boolean {
 }
 
 /** Put a meeting's transcript in the reader. On the shelf → select it;
- *  closed earlier (his 2026-10-09 ask: "I click back to meeting sessions
- *  after closing the meeting notes and don't know how to get the
- *  transcript back") → rebuild the doc from GET /captures/{id}/transcript,
+ *  closed earlier (Regression: returning to meetings lost context) → rebuild the doc from GET /captures/{id}/transcript,
  *  which carries the path identity, so a later live push refreshes the
  *  same entry instead of adding a twin. */
 export async function openCaptureTranscript(captureId: string): Promise<boolean> {
@@ -151,7 +149,7 @@ function maxDrawerWidthPx(): number {
 function isOpen(): boolean { return !!drawerHost?.isOpen(); }
 function openDrawer(): void { drawerHost?.open(); }
 
-/** ONE-NUMBER RULE (field escalation 2026-07-10, "all 3 diverge"):
+/** ONE-NUMBER RULE (regression, counts disagreed):
  *  every NUMERIC badge in the app shows the same quantity — N = chat
  *  unreads from the server (the number the OS dock badge and the
  *  session chips already derive from). Everything else demotes:
@@ -171,7 +169,7 @@ function refreshCountBanner(): void {
   refreshRailCounts();
 }
 
-/** Inventory (his ask 2026-10-08: how many messages are pinned, how many
+/** Inventory (Regression: how many messages are pinned, how many
  *  artifacts are open) is part of the panel TITLE — "Saved · 2",
  *  "Documents · 10" — rendered by the host from each module's count().
  *  It used to be a chip on the rail button; on the phone a number on an
@@ -233,7 +231,7 @@ function setDocDot(on: boolean): void {
 }
 
 /** Transient drawer status. Renders as a FLOATING bubble overlaying
- *  the drawer content (field nit 2026-07-09: the old in-flow banner
+ *  the drawer content (Regression: the old in-flow banner
  *  shifted the whole panel down while visible). kind 'info' = neutral
  *  (benign events like closing a doc); 'error' = danger styling. */
 function hidePinStatus(): void {
@@ -303,8 +301,7 @@ export function initPinDrawer(opts: {
   const docEmptyEl = document.getElementById('doc-drawer-empty');
   const emptyEl = document.getElementById('pin-drawer-empty');
   statusEl = document.getElementById('pin-drawer-status');
-  // Tap to dismiss (field 2026-10-12: "isn't dismissable … I'm hostage
-  // till it times out"). The bubble also sits at the BOTTOM of the
+  // Tap to dismiss (Regression: the notice could not be dismissed). The bubble also sits at the BOTTOM of the
   // drawer now (styles/app.css) so it never covers a doc's header × .
   statusEl?.addEventListener('click', () => hidePinStatus());
   statusEl?.setAttribute('title', 'Tap to dismiss');
@@ -325,7 +322,7 @@ export function initPinDrawer(opts: {
   // the expanded pref restores the drawer open). chat.ts also calls
   // hydratePins, but only after an awaited IDB read — too late for this
   // first paint, which is how the pin bar booted empty until toggled
-  // (field bug 2026-06-12, CAP). hydrate() is idempotent; the sync
+  // (Regression, CAP). hydrate() is idempotent; the sync
   // localStorage load runs before any await.
   void hydratePins();
   // Sync localStorage read — a persisted doc paints on the host's initial
@@ -336,7 +333,7 @@ export function initPinDrawer(opts: {
   initDocShelfSync();
   // Boot sweep: persisted capture docs still titled "(live)" are checked
   // against the capture manifest and healed/removed ("Meeting 2026-08-24
-  // (live)" field report 2026-08-26 — the finished doc_show is a one-shot
+  // (live)" Regression — the finished doc_show is a one-shot
   // SSE envelope this client may never have heard). Fire-and-forget:
   // rendering never waits on it.
   void reconcileStaleCaptureDocs();
@@ -381,9 +378,7 @@ export function initPinDrawer(opts: {
   // so the view is aimed by the time host.select renders.
   //
   // With a READER in front the click goes to the list instead of the
-  // host's close-toggle (field nit 2026-10-21: "if I'm viewing a doc and
-  // I click the doc view I expect to go back to the main menu to select
-  // docs, but instead it collapses the sidebar") — the same contract ⌘0
+  // host's close-toggle (Regression: the Docs tab should return to the list) — the same contract ⌘0
   // already had (openAllDocs). Toggle parity is kept where it makes
   // sense: with the LIST in front the click closes the drawer, and a
   // click on the closed drawer opens it on the list — those two fall
@@ -394,7 +389,7 @@ export function initPinDrawer(opts: {
       // shelf the panel forces its view to 'reader' on every render (the
       // empty state is not a list), so this branch used to win every click
       // and the drawer could never be collapsed from this button — on a
-      // fresh install, the first thing a new user tries (field 2026-12-19).
+      // fresh install, the first thing a new user tries.
       if (drawerHost?.isOpen() && drawerHost.activeModuleId() === 'doc'
           && docModule.getView() === 'reader' && !docModule.isEmpty()) {
         e.preventDefault();

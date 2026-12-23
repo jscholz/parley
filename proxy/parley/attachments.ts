@@ -1,6 +1,6 @@
 /**
  * Agent-pushed ATTACHMENTS — the general-file sibling of the media lane
- * (2026-10-08, redacted's ask after a corrected .pptx came back as
+ * (2026-10-08, a regression after a corrected .pptx came back as
  * "⚠️ Couldn't deliver the file attachment": the media registry is a
  * media lane on purpose and refuses documents).
  *

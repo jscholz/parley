@@ -2,7 +2,7 @@
 // it — once per frame, however many resize events arrive, and with no
 // write at all when the width in px did not change.
 //
-// Field 2026-11-30 (responsiveness watch, his Mac, 950 rows on screen):
+// Regression (responsiveness watch, a Mac, 950 rows on screen):
 // the resize handler ran per resize EVENT and per panel, each writing a
 // root custom property (a whole-document restyle) and then reading layout:
 // a 57–206 ms forced layout per event, inside frames of 1.5–4 s while the

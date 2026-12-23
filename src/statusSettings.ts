@@ -134,7 +134,7 @@ function renderIntegrationCard(c: HealthCheck, card: HTMLElement, notice?: strin
   const bits: string[] = [connectedText(c)];
   if (integ.account) bits.push(integ.account);
   // No probe exists for this kind (status is read from configuration):
-  // say so instead of offering a greyed-out Test (field 2026-10-26).
+  // say so instead of offering a greyed-out Test.
   bits.push(c.last_run_at ? `tested ${agoText(c.last_run_at)}` : (c.can_run ? 'not tested yet' : 'status from configuration'));
   const meta = el('span', 'cron-job-meta', bits.join(' · '));
   meta.dataset.role = 'meta';

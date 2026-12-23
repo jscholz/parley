@@ -1,7 +1,7 @@
 // A user's uploaded images must still be on their bubble after the
 // transcript is rebuilt from history, with a way to download them.
 //
-// Field 2026-10-11: three images attached to a message showed in the live
+// Regression: three images attached to a message showed in the live
 // bubble only; the first rebuild (a memory-context injection) dropped
 // them — history rows carried no attachment data. Now the plugin keeps a
 // durable copy per attachment and the items read joins

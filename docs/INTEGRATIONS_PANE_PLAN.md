@@ -1,12 +1,10 @@
 # Integrations pane — scoping plan (2026-10-26)
 
-**Ask** (redacted, 2026-10-26): one Settings pane that is *the* place to set up
+**Goal**: one Settings pane that is *the* place to set up
 integrations (Google, Slack, Notion, Twitter/X, LinkedIn, Granola, …) and to see
 their status, with a health check per integration and warnings when one fails.
 Adding an integration should be possible from the pane (OAuth where the provider
-supports it). There is already a Health section; he does not want two health
-sections. Practical driver: setting integrations up by hand is "annoying" and is a
-blocker for redacted using his agent more.
+supports it). Reuse the Health section so setup and troubleshooting share one entry point.
 
 **Governing constraint**: no leaky abstractions between Hermes and Parley. Parley
 (the PWA + proxy) must keep working against a different upstream agent. Everything
@@ -75,7 +73,7 @@ items generically; grouping is data-driven. One section, one contract, one
 renderer — and a non-Hermes upstream that only has plain checks (or nothing) still
 works unchanged.
 
-**Integrations is a top-level menu** (redacted, 2026-10-26: "integrations are
+**Integrations is a top-level menu** (Regression: "integrations are
 fundamental enough that it should be a top-level menu … critical for new
 users"): nav button "Integrations", first among the settings sections, visible in
 basic mode. The existing Health section is folded INTO it as a "System checks"
@@ -90,13 +88,13 @@ contract, one renderer.
 ```json
 { "id": "mcp-notion", "name": "Notion", "worst": "OK",
   "last_run_at": "2026-10-26T09:12:00+00:00",
-  "report": "connected as redacted (workspace R2) · 14 tools · probe 410 ms",
+  "report": "connected as Alex (workspace Q7) · 14 tools · probe 410 ms",
   "can_run": true, "counts": {"fail": 0, "warn": 0, "ok": 1},
   "integration": {
     "kind": "mcp",                       // mcp | plugin | platform | model-provider | other
     "provider": "notion",                // stable key for icon / catalog lookup
     "connected": true,
-    "account": "redacted@…",              // optional, human label
+    "account": "alex@…",              // optional, human label
     "docs_url": "https://…",              // optional
     "actions": [
       { "id": "reconnect", "label": "Reconnect", "flow": "oauth" },
@@ -183,7 +181,7 @@ Hermes' secret store; Parley never echoes it back (fields are write-only).
   non-MCP kinds (Slack platform setup via `hermes slack` manifest, etc.).
 - Everything above is Hermes-internal API; it belongs here. Pin against the Hermes
   version in `plugin.yaml` and cover with tests that stub `hermes_cli` so a Hermes
-  upgrade that moves a function fails a test, not redacted's setup.
+  upgrade that moves a function fails a test, not a user's setup.
 
 ### 2.4 Parley implementation sketch
 
@@ -241,7 +239,7 @@ Hermes' secret store; Parley never echoes it back (fields are write-only).
 | Phase | Scope | Buys | Effort |
 |---|---|---|---|
 | 1 | Contract additions in the protocol doc; `statusSettings.ts` rename + render `integration` metadata, grouping, status pills, "Test"/"Reconnect" (run flow only); plugin enumerates + probes MCP servers, plugins with auth, platforms, model providers (read-only). Mock + smokes. | The pane: every integration visible with health, one place, no second health section. | 1.5–2 days |
-| 2 | OAuth + device flows end to end for MCP servers (Hermes bridge, proxy callback, flow polling, CAP external-browser return). Catalog "Add" for curated MCP entries. | One-click Notion / Linear / Attio / Figma / Asana / … for redacted. | 2 days |
+| 2 | OAuth + device flows end to end for MCP servers (Hermes bridge, proxy callback, flow polling, CAP external-browser return). Catalog "Add" for curated MCP entries. | One-click Notion / Linear / Attio / Figma / Asana / … for a user. | 2 days |
 | 3 | `api-key` and `instructions` flows; non-MCP kinds (Slack platform via manifest, model providers via auth pool, Granola/Google via custom MCP entries — see §5). Remove / disable actions. | Covers the rest of the named list as far as the providers allow. | 1.5 days |
 | 4 | Health digest integration: the ops-repo digest reads the same probe results (`storage`-style named check per failing integration) so Telegram/push warn when one breaks overnight. | Warnings without opening Settings. | 0.5 day |
 
@@ -249,7 +247,7 @@ Total ≈ 5–6 days of focused work; phase 1 is independently shippable.
 
 ---
 
-## 4. Refactoring the Health pane (his point: no two health sections)
+## 4. Refactoring the Health pane (no two health sections)
 
 - Rename, don't duplicate: `healthSettings.ts` → `statusSettings.ts`; the nav button
   reads "Integrations"; the `health` section id stays as an alias for one release
@@ -267,17 +265,17 @@ Total ≈ 5–6 days of focused work; phase 1 is independently shippable.
 |---|---|---|---|
 | Notion | MCP, curated, OAuth, **already connected** | Phase 2 "Reconnect"/"Add" | Reference case. |
 | Attio, Linear, Figma, Asana, ClickUp, Airtable, Atlassian, Dropbox, Fireflies, GitLab, Grafana, Intercom, Calendly, Cloudflare, Datadog, … | MCP, curated | Phase 2 | 69 catalog entries. |
-| Google (Gmail / Calendar / Drive) | Not in the catalog | Phase 3: a vetted Google Workspace MCP server added as a *Parley-curated* entry (plugin-side table), OAuth via the bridge — **needs a Google Cloud OAuth client (app registration) per deployment or a shared one owned by R2** | The app registration is the real work; the pane can only link to instructions until one exists. |
+| Google (Gmail / Calendar / Drive) | Not in the catalog | Phase 3: a vetted Google Workspace MCP server added as a *Parley-curated* entry (plugin-side table), OAuth via the bridge — **needs a Google Cloud OAuth client (app registration) per deployment or a shared one owned by Q7** | The app registration is the real work; the pane can only link to instructions until one exists. |
 | Slack | Platform integration exists (chat), `hermes slack` builds the app manifest | Phase 3 `instructions` + `api-key` flow (bot token) for the platform; tools via a Slack MCP server if one is adopted | Two different things: Slack-as-a-channel vs Slack-as-tools. |
 | Granola | No MCP, no public API in the catalog | `instructions` flow; revisit if Granola ships an MCP/API | Claude.ai has a Granola connector; Hermes does not. |
 | Twitter/X, LinkedIn | No MCP; APIs are gated/paid; Hermes has browser-use | `instructions` flow pointing at the browser-use plugin + a logged-in profile | Not an OAuth story today; say so in the pane rather than pretend. |
-| Model providers (OpenAI Codex, Gemini, OpenRouter, local) | `hermes auth` pool, device-code OAuth for Codex | Phase 3 `device` flow | redacted's Codex login was done by hand on 2026-10-10; this makes it self-serve. |
+| Model providers (OpenAI Codex, Gemini, OpenRouter, local) | `hermes auth` pool, device-code OAuth for Codex | Phase 3 `device` flow | a user's Codex login was done by hand on 2026-10-10; this makes it self-serve. |
 
 ---
 
 ## 5b. Custom integrations — the "integration protocol" for things you rolled yourself
 
-redacted's X/LinkedIn access is a Playwright harness he built; it must show up in
+A custom Playwright harness can provide X/LinkedIn access; it must show up in
 the pane honestly, without pretending to be a standard integration. The same
 mechanism answers "how does a user make whatever integration they want and still
 see it here?"
@@ -290,9 +288,9 @@ name: linkedin-harness            # id: [a-z0-9_-]
 label: LinkedIn (Playwright harness)
 kind: custom                      # always "custom" for user-made ones
 description: Logged-in LinkedIn profile driven by my Playwright scripts.
-docs: ~/code/redacted/README.md # optional, shown as a link / inline
+docs: ~/example-integration/README.md # optional, shown as a link / inline
 status:                           # how to health-check it (optional → UNKNOWN)
-  command: ~/code/redacted/bin/status   # exit 0 OK, 1 WARN, 2 FAIL; stdout = report
+  command: ~/example-integration/bin/status   # exit 0 OK, 1 WARN, 2 FAIL; stdout = report
   timeout_s: 60
   interval_min: 360               # probe cadence; "Test" re-runs on demand
 setup:                            # how a user connects it (optional)
@@ -302,7 +300,7 @@ setup:                            # how a user connects it (optional)
 actions:                          # optional extra buttons
   - id: relogin
     label: Re-login
-    command: ~/code/redacted/bin/login
+    command: ~/example-integration/bin/login
 ```
 
 The plugin enumerates this directory next to MCP servers / plugins / platforms and
@@ -335,19 +333,19 @@ Neither has become standard in Hermes:
   *tool source* would be a Slack MCP server — none is curated in Hermes today.
 - **Google** (Gmail/Calendar/Drive) has no Hermes-native integration and no curated
   MCP entry. Any route needs a Google Cloud project with an OAuth client and the
-  right API scopes enabled — the manual part redacted remembers. Once an redacted
+  right API scopes enabled — a manual step. Once a Q7-owned
   OAuth client exists, a Google Workspace MCP server can be added as a
   Parley-curated entry with the `oauth` flow (the bridge handles the redirect), and
-  redacted's setup becomes one click. Until then it is a **custom integration** with an
+  a user's setup becomes one click. Until then it is a **custom integration** with an
   `instructions` flow that walks through the Cloud console steps.
 
 So: treat both as "custom with a guided flow" in phase 3; promote Google to a
 one-click entry the day a shared OAuth client is registered.
 
-## 6. Open questions for redacted
+## 6. Open questions for the user
 
-1. **Shared vs per-tenant OAuth clients** for Google/Slack: one redacted app
-   registration used by both tenants (simplest for redacted) or per-user apps?
+1. **Shared vs per-tenant OAuth clients** for Google/Slack: one Q7-owned app
+   registration used by both tenants (simplest for a user) or per-user apps?
 2. **Who may connect**: any paired Parley client, or only the tenant owner's
    devices? (Today pairing = owner; fine for a single-user agent.)
 3. **CAP return path**: the OAuth tab opens in Safari via the external-browser

@@ -18,7 +18,7 @@ Marker semantics — a marker row asserts, as of ``migrated_at``:
   * no msg_links row mislinks onto an orchestration-shaped state row
     (the pre-aa81f4f status-bubble/tr: zip class, healed below);
   * no ``tr:``/``tc:`` row mislinks onto a DIFFERENT call's state row
-    (the wrong-call-id fingerprint zip — field 2026-07-29, chat
+    (the wrong-call-id fingerprint zip — Regression, chat
     bf6edbf4; healed below);
   * no non-tool row is linked to a state row whose content it is NOT
     content-compatible with (pre-fix positional zips of status
@@ -185,7 +185,7 @@ def heal_orchestration_mislinks_sync(
     return healed
 
 
-# ── Wrong-call-id tr:/tc: mislink heal (field 2026-07-29, bf6edbf4) ───
+# ── Wrong-call-id tr:/tc: mislink heal (Regression, bf6edbf4) ───
 #
 # Pre-fix content-fingerprint linking could zip a ``tr:<call_X>`` (or
 # ``tc:<call_X>``) envelope onto the state row of a DIFFERENT call whose

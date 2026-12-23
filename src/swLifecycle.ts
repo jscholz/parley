@@ -165,8 +165,7 @@ export function initPassiveUpdateDetector(): void {
 /** Watch the BUILD stamp, not just the service worker (2026-11-08). A
  *  plain deploy rebuilds /build/* under new hashes but leaves sw.js
  *  byte-identical, so the passive detector above never fires and the
- *  open tab shows the old bundle with no hint — field: "not on desktop
- *  it's not", after a change the live server already served. This
+ *  open tab shows the old bundle with no hint — field: desktop clients missed updates, after a change the live server already served. This
  *  re-reads build/version.json (the About panel's stamp) whenever the
  *  tab becomes visible and every POLL_MS while it is, and flags
  *  "· update ready" when builtAt moves. Refresh then reloads into the

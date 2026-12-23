@@ -1,6 +1,6 @@
 // The header's "Transcript (live)" must not outlive the meeting.
 //
-// Field 2026-10-09 08:35: phone out of the pocket after 12 hours, the
+// Regression: after 12 hours in the background, the
 // meeting chat's Transcript control still said "(live)" for a meeting
 // that completed at 19:51 the night before. The meetings index mirrors
 // server state from capture_changed envelopes; the completion envelope

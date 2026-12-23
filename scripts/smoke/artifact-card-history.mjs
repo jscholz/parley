@@ -54,7 +54,7 @@ export function MOCK_SETUP(mock) {
       { role: 'assistant', content: 'That is everything. LATEST-REPLY-MARK', parley_id: 'msg_ah_3', timestamp: T + 200 },
     ],
   });
-  mock.addCapture(CHAT, { id: CAP, title: 'Pricing review', transcript: '**redacted:** ARTIFACT-MEETING-MARK', transcript_path: `/c/${CAP}/transcript.md` });
+  mock.addCapture(CHAT, { id: CAP, title: 'Pricing review', transcript: '**Alex:** ARTIFACT-MEETING-MARK', transcript_path: `/c/${CAP}/transcript.md` });
 }
 
 const readerHas = (mark) => !!document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes(mark)

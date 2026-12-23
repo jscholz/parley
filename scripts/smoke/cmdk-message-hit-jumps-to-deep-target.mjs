@@ -1,5 +1,5 @@
 // Contract: clicking a cmd+K message hit jumps to the target —
-// reliably, even under the rapid-click pattern redacted flagged
+// reliably, even under the rapid-click pattern seen on slow clients
 // 2026-06-23 reproducing on "pareto" ("matches very quickly… but when
 // i click on the target session it doesn't jump there reliably.
 // sometimes it does, but sometimes not on first, or even 4th click").
@@ -22,14 +22,14 @@
 // they're below the initial tail.
 //
 // Repro shape: open cmd+K, search, then click the hit MULTIPLE times
-// in quick succession (mirrors redacted's "even 4th click" pattern).
+// in quick succession (mirrors a rapid fourth click).
 // Post-fix: dedup absorbs the dup clicks; the chat ends up rendered
 // with the target row visible. Pre-fix: race depending on timing.
 // We also assert the target is in viewport, not just in DOM, to
 // catch the case where the around-window paints but scroll never
 // fires.
 //
-// 2026-10-10 ("raptor" → pitch-deck session, chat never centred): the
+// Regression (search hit opened a chat without centring the message): the
 // hit carries the state.db ROW id (what the plugin's search handed out
 // for every row) while the bubble is keyed by the row's parley_id. The
 // around window held the row; the DOM lookup by the row id found
@@ -139,7 +139,7 @@ export default async function run({ page, log }) {
   );
 
   // Click the hit, then click it AGAIN ~200ms later — mirrors the
-  // "1st, 2nd, even 4th click" pattern redacted reproduced. Pre-fix
+  // "1st, 2nd, even 4th click" pattern used in this test. Pre-fix
   // the second click races the first's resume pipeline and can wipe
   // the drill state; post-fix the switchCtl dedup absorbs it.
   await page.click(

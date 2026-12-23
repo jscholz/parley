@@ -1,8 +1,4 @@
-// Storage governance (2026-10-24). Field: "something that keeps it from
-// just growing open-endedly without me realizing it until it overloads
-// my hard drive … build the feedback mechanism into the UX so that it's
-// easy to see how big ParleyDB is and what needs to be purged … settings
-// in the config file that control automated TTLs."
+// Show database usage and cleanup options, and support configurable retention.
 //
 // Three parts, all here:
 //   1. inventory()  — what lives under the data home, by category, with

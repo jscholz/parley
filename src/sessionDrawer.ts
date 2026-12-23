@@ -667,8 +667,7 @@ function bucketFor(epochSec: number): string {
   return 'Older';
 }
 
-/** Bring the viewed chat's row into view and flash it (2026-10-20: "a
- *  way to scroll to the session my transcript is viewing"). Called when
+/** Bring the viewed chat's row into view and flash it (find the currently viewed chat). Called when
  *  the sidebar opens and when the header title is clicked. If the row is
  *  hidden by a lens chip, `force` switches back to All first. Returns
  *  whether a row was revealed. */
@@ -802,7 +801,7 @@ function repaintUnreadIndicators(): void {
   }
 }
 
-/** Unread-driven transcript warm-up (field 2026-10-12: tapping an unread
+/** Unread-driven transcript warm-up (Regression: tapping an unread
  *  cron session paid a cold full-page fetch). Policy lives in
  *  unreadWarm.ts; this is the wiring into the drawer's cache + stores. */
 const unreadWarm = createUnreadWarm({
@@ -821,7 +820,7 @@ let unreadListenerWired = false;
 /** Full (fingerprint-gated) list re-render on unread changes — the
  *  in-place chip repaint above CANNOT reorder rows, and unread-first
  *  ordering depends on unread state that hydrates ASYNC after the
- *  first paint (field bug 2026-07-10: the boot render froze recency
+ *  first paint (Regression: the boot render froze recency
  *  order before /unread arrived, so an unread chat deep in the list
  *  got its chip painted at position ~70 — counted by the OS badge,
  *  invisible in the sidebar, AGAIN). renderListFiltered re-sorts; its
@@ -906,7 +905,7 @@ async function fetchAndMergeNewestPage(
   // check, so splicing a non-overlapping window onto the cached tail
   // leaves a permanent mid-transcript hole that delta resume (#191)
   // can never heal — its after-cursor is already at the new tail.
-  // Field bug 2026-06-12: a chat gained 34 rows on another device; the
+  // Regression: a chat gained 34 rows on another device; the
   // 12-row prefetch window skipped 22 of them (including a user
   // bubble) and the merged cache rendered with the middle missing.
   // String(id) — one chat can mix numeric and ms-timestamp id spaces.
@@ -915,7 +914,7 @@ async function fetchAndMergeNewestPage(
   // No overlap and the cache is FULLER than this window: refusing to merge
   // is right (it would leave a permanent mid-transcript hole), but the old
   // fallback — writing the window in its place — threw away good history.
-  // Field 2026-09-11: a 279-turn chat he had been in minutes earlier cached
+  // Regression: a recently viewed 279-turn chat cached
   // just 12 rows, so every switch painted a near-empty transcript for the
   // ~6s the full page took to arrive. A busy chat reaches this state easily:
   // when it has advanced by more than the ~12-row window since the cache was
@@ -997,7 +996,7 @@ let staleTailSweepRunning = false;
 // brings the in-memory store current again.
 const memStaleChats = new Set<string>();
 // Retries already scheduled for a chat whose transcript fetch failed with
-// nothing on screen (field 2026-09-10: a flaky link left a permanently
+// nothing on screen (Regression: a flaky link left a permanently
 // blank transcript because nothing re-tried the load). Cleared on a
 // successful render, so a later failure gets a fresh budget.
 const resumeRetryAttempts = new Map<string, number>();
@@ -1134,7 +1133,7 @@ async function doRefresh() {
     // Pending-rename overlay: a list response that was in flight when
     // the user renamed carries the OLD title — without the overlay it
     // repaints over the optimistic rename (title visibly reverts until
-    // the post-rename refresh; field 2026-07-22).
+    // the post-rename refresh; Regression).
     cachedSessions = overlayLocalActivity(overlayPendingRenames(sessions));
     announceSessionsCached();
     // Same as the cache-render rung above: the server list is the
@@ -1248,7 +1247,7 @@ export function getSourceForChat(id: string | null | undefined): string {
  *  caught up). Used by the in-app notification banner to render a
  *  scannable chat label instead of a UUID prefix. */
 /** Tell title consumers that render outside the drawer (pin captions, the
- *  notification banner) that the cached list changed. Field 2026-09-12:
+ *  notification banner) that the cached list changed. Regression:
  *  pins rendered before the list loaded kept their raw-id caption until
  *  a manual refresh — getTitleForChat is a synchronous cache read and
  *  nothing re-ran it once the cache filled. */
@@ -1344,7 +1343,7 @@ function repaintSessionsLocal(): void {
 }
 
 /** Re-render the visible session list with the current filter applied. */
-// ── Tap-gesture rebuild hold (field bug 2026-07: "first click misses")
+// ── Tap-gesture rebuild hold (regression: "first click misses")
 //
 // renderList's full rebuild does innerHTML='' — every <li> replaced.
 // If that lands INSIDE a tap gesture (between pointerdown and
@@ -1494,7 +1493,7 @@ function renderListFiltered(listEl: HTMLElement, activeId: string) {
  *  from cache, the second renderList is a no-op. Same for repeated
  *  refresh() calls where nothing meaningfully changed.
  *
- *  TWO-TIER since the derived-view refactor (2026-07-13, redacted's
+ *  TWO-TIER since the derived-view refactor (2026-07-13, the original
  *  structural call: "all session operations should have a local
  *  instant update, followed by a sync"): the ROWS print (content +
  *  pins + placeholder flag) decides full rebuilds; the active id is
@@ -1551,7 +1550,7 @@ function renderList(listEl: HTMLElement, sessions: any[], activeId: string, isFr
   // (isFresh), plus ANY chat holding a draft that the server list doesn't
   // know about yet. The second half is the fix for a stranded draft — a
   // chat with no server rows has no row of its own, so switching away used
-  // to leave the text unreachable (his report 2026-09-08). Recently-deleted
+  // to leave the text unreachable. Recently-deleted
   // ids are excluded, and deleting a chat now clears its draft, so a
   // phantom row can't outlive the conversation.
   const known = new Set(sessions.map((s: any) => String(s?.id)));
@@ -1646,8 +1645,8 @@ function renderPlaceholderRow(id: string, activeId: string): HTMLLIElement {
   const li = document.createElement('li');
   li.classList.add('sess-placeholder');
   // Active only when it IS the viewed chat. An unstarted conversation that
-  // holds a draft keeps a row while you are elsewhere (his report
-  // 2026-09-08: typing in a new chat, an approval pulled him away, and the
+  // holds a draft keeps a row while you are elsewhere (previously,
+  // an approval interrupted a new chat and its
   // draft became unreachable because the row only ever existed for the
   // ACTIVE fresh chat), so these rows now come in both states.
   if (id === activeId) li.classList.add('active');
@@ -1713,7 +1712,7 @@ function renderRow(s: any, activeId: string, pinned = false): HTMLLIElement {
   // target rows without depending on title/snippet text (which may be
   // a placeholder until the gateway generates the title).
   li.dataset.chatId = s.id;
-  // Meeting badge (field 2026-07-09 #7): sessions with recordings get
+  // Meeting badge (Regression #7): sessions with recordings get
   // the record glyph; a count when several meetings share the session
   // (the entity model allows it — captures link BY REFERENCE).
   const meetings = meetingCountFor(s.id);
@@ -1963,8 +1962,7 @@ function openMenu(li: HTMLLIElement, s: any) {
   // click on empty menu space would otherwise bubble to li.onclick and
   // trigger a session resume — surprising mid-action.
   menu.addEventListener('click', (e) => e.stopPropagation());
-  // Portal + fixed positioning (field nit 2026-10-23: "if I'm low in the
-  // scroll bar, the menu is underneath the Refresh/Settings box"). As a
+  // Portal + fixed positioning (Regression: the footer obscured menus near the bottom). As a
   // child of the row it lived inside the scrolling .sidebar-content,
   // which clips it, and under .sidebar-bottom, which paints over it.
   // On <body> it clips to nothing; it anchors to the ⋯ button and flips
@@ -2235,7 +2233,7 @@ async function deleteSessionAtomic(id: string): Promise<void> {
     if (listEl) renderListFiltered(listEl, activeRowId());
   }
   // Deleting the chat you're LOOKING AT must take the transcript with
-  // it (field 2026-07-13: the row vanished but the dead chat's DOM
+  // it (Regression: the row vanished but the dead chat's DOM
   // stayed on screen). Land somewhere sensible, in preference order:
   // the PREVIOUSLY-viewed chat (where the user just came from) → top
   // pinned → most recent. No candidate (drawer now empty) → drop the
@@ -2396,7 +2394,7 @@ async function resume(id: string, origin: NavOrigin, targetMessageId?: string) {
   // promise below) instead of blanking + arming the 200ms spinner and
   // awaiting an async IDB read — the gap that made every CAP/WKWebView
   // switch flash a spinner even though the bytes were already in memory.
-  // The one-frame yield (feedback-before-payload, field 2026-08-02
+  // The one-frame yield (feedback-before-payload, Regression
   // "pitch deck") exists because the replay runs synchronously in
   // whatever task invokes it — when it ran inside the click task the
   // row highlight flipped in the click handler never reached the screen
@@ -2460,7 +2458,7 @@ async function resume(id: string, origin: NavOrigin, targetMessageId?: string) {
     // collapses scrollHeight (0→tall on the incoming render), and a still-
     // live repin ResizeObserver would treat that as "content grew, snap to
     // bottom" and yank the incoming chat to the live edge mid-restore (the
-    // pitch-deck bounce, field 2026-05-26). The restore branches also cancel
+    // pitch-deck bounce, Regression). The restore branches also cancel
     // it, but only AFTER the clear+render — too late to stop the wake.
     cancelAtBottomRepin();
     const memState = transcriptStore.getState(id);
@@ -2493,7 +2491,7 @@ async function resume(id: string, origin: NavOrigin, targetMessageId?: string) {
       //
       // Same one-loading-signal rule as the spinner branch below: a
       // stale edge-pagination spinner from the LEAVING chat must not
-      // ride into the switched view (field 2026-08-04: it visually
+      // ride into the switched view (Regression: it visually
       // attached itself to the incoming chat's top edge).
       clearEdgeLoader();
       memPaintPending = true;
@@ -2653,7 +2651,7 @@ async function resume(id: string, origin: NavOrigin, targetMessageId?: string) {
         // Even if rows match, mid-turn bubbles (user_message echo +
         // reply_deltas) live ONLY in `inflight` until reply_final
         // promotes them. Skipping replay drops them on the floor.
-        // Field bug 2026-05-12 (chat 99298465): switch-back hits the
+        // Regression (chat 99298465): switch-back hits the
         // cache-match path; without this replay the turn-3 user bubble
         // vanishes because chat.clear() during cache-render wiped it
         // and only the inflight echo can put it back.
@@ -2691,7 +2689,7 @@ async function resume(id: string, origin: NavOrigin, targetMessageId?: string) {
         if (!cacheRendered) {
           switchCtl.setOptimistic(null);
         }
-        // Retry the TRANSCRIPT, not just the drawer (field 2026-09-10, CAP
+        // Retry the TRANSCRIPT, not just the drawer (Regression, CAP
         // on flaky 5G): a switch blanks the transcript, the cache render is
         // skipped when nothing is cached, and a failed /messages fetch then
         // left an empty view for good — the status line said

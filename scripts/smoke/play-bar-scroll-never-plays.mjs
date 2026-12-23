@@ -1,6 +1,5 @@
-// A reply's play bar must never START speech (field 2026-10-12: "all I
-// was doing was scrolling around on the cap and it started talking";
-// field 2026-10-23: a trackpad tap-to-click nobody meant landed on an
+// A reply's play bar must never START speech (Regression: scroll gestures started speech;
+// Regression: a trackpad tap-to-click nobody meant landed on an
 // idle bubble's bar and spoke it — "that bar shouldn't result in playing
 // the message; playback is buried inside the context menu"). The bar
 // only SEEKS the reply that is already playing; starting is the play

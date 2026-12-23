@@ -485,7 +485,7 @@ def list_activity_items(db, *, limit: int = 200,
             # "Mark unread from here" (sticky flag) is the pointer saying
             # "unread again": the row's own flag from an earlier read must
             # not out-vote it, or the chat badges while the pane shows
-            # nothing New (field 2026-11-23: badge 12, pane 10).
+            # nothing New (Regression: badge 12, pane 10).
             d["read"] = False
         elif not d.get("read"):
             if last_read is not None and d.get("createdAt") is not None and not after_pointer:
@@ -496,7 +496,7 @@ def list_activity_items(db, *, limit: int = 200,
     # A hand-marked chat whose rows are gone (pruned, or the mark landed on
     # a reply that never had a row) still badges — give it a row, so the
     # pane explains the badge and "Mark all read" / dismiss can clear it
-    # (field 2026-11-23: a chat marked on 11-06 badged +1 with nothing to
+    # (Regression: a chat marked on 11-06 badged +1 with nothing to
     # show for it).
     if pointers:
         covered = {d["chatId"] for d in out if d.get("chatId") and not d.get("read")}
@@ -575,7 +575,7 @@ def mint_time_from_activity_id(item_id: Any) -> Optional[float]:
     """Epoch-seconds mint time embedded in a ``notif_<13-digit-ms>_…``
     activity id, or None when the id doesn't carry one. Lets a
     replayed/pruned-then-reinserted notification land at its TRUE time
-    instead of the replay batch's time.time() (field 2026-07-20: four
+    instead of the replay batch's time.time() (Regression: four
     cron items with mints spanning Jul 18-20 all re-inserted with one
     identical replay-batch created_at)."""
     if not isinstance(item_id, str):
@@ -881,7 +881,7 @@ def list_messages_for_chat(
     rows_list = [dict(r) for r in rows]
     # Twins of a mid-turn /steer's model-facing row that an earlier
     # reconcile imported before insert_legacy_twin learned to refuse
-    # them (field 2026-11-06). Filtered before the page is cut so paging
+    # them. Filtered before the page is cut so paging
     # stays consistent; the PWA never sees them.
     rows_list = [r for r in rows_list
                  if not _is_hidden_row(r.get("role"), r.get("content"))]
@@ -937,7 +937,7 @@ _ENVELOPE_CURSOR_THRESHOLD = 10**11
 # CONTEXT —`` is the compressor's merged-summary header
 # (agent/context_compressor.py _MERGED_PRIOR_CONTEXT_HEADER), which
 # lands in the SAME session when a post-compaction turn-end flush
-# re-persists the rebuilt context (field 2026-07-15). Neither is a real
+# re-persists the rebuilt context. Neither is a real
 # message; both are dropped from reads and reconcile.
 _COMPACTION_SEED_PREFIXES = ("[CONTEXT COMPACTION", "[PRIOR CONTEXT —")
 
@@ -986,7 +986,7 @@ def _is_hidden_row(role, content) -> bool:
 # rasterizes a PDF to one PNG per page — so a deck becomes a single
 # message tens of megabytes wide.
 #
-# Field 2026-09-04, chat [pitch deck]: two decks → 71 rasterized pages →
+# Regression, chat [pitch deck]: two decks → 71 rasterized pages →
 # a 12.8 MB user row, which hermes then re-persisted in full on EVERY
 # agent iteration of a long turn — six copies (76.8 MB) in eight
 # minutes, still growing. All of it was served verbatim to the PWA,
@@ -1044,7 +1044,7 @@ def _decode_multimodal_content(content):
 # Max |timestamp − flush-anchor timestamp| for a relaxed-identity match
 # to count as a PROVABLE replay duplicate (droppable from reads). The
 # flush stamps every re-persisted row with one captured time — both
-# field batches (2026-07-15 ts 1784148228.04, 2026-07-16 ts
+# regression (2026-07-15 ts 1784148228.04, 2026-07-16 ts
 # 1784208910.7255x) spread <1ms across 60-129 rows — so 2s is generous
 # slack without letting an unrelated same-content repeat (which lands
 # minutes-to-days later) match.
@@ -1058,7 +1058,7 @@ def _classify_replay_duplicate_state_ids(state_rows) -> tuple:
     hermes-core's context compressor rebuilds the in-memory transcript
     and strips the ``_db_persisted`` markers; the next turn-end flush
     then re-appends the ENTIRE rebuilt context to the SAME session
-    (field 2026-07-15, session 20260715_190037: rows 74423-74555 were
+    (Regression, session 20260101_140000: rows 74423-74555 were
     re-persisted copies of 74380-74422 plus summarized copies of
     compacted-away turns, flushed in one batch). Reconcile must treat
     those rows as already-present — linking to them or minting
@@ -1091,7 +1091,7 @@ def _classify_replay_duplicate_state_ids(state_rows) -> tuple:
         than the failure mode this guards against.
 
       * ``provable_dup_ids`` is the strictly narrower set the READ
-        path may DROP (field 2026-07-16: the items API served both
+        path may DROP (Regression: the items API served both
         copies of every duplicated message until cleaned). Hiding a
         legitimate repeat from the transcript is a worse failure than
         an unlinked annotation, so a relaxed (timestamp-blind) match
@@ -1174,7 +1174,7 @@ def _order_fallback_content_compatible(env_content, state_content) -> bool:
     Order-fallback (Pass 1.b) exists for three documented drift shapes:
     whitespace drift, small hermes-side post-edits, and the
     empty-final-reply path. It must never pair two unrelated messages —
-    the field incident (2026-07-15) had it zip slash-command envelopes
+    the regression had it zip slash-command envelopes
     (``/start``…) onto replayed transcript rows (``did this turn
     die?``…), permanently attaching umsg ids to the wrong content.
     Linking correctly matters less than not mis-linking: an unlinked
@@ -1217,7 +1217,7 @@ def _resolve_cursor_sort_key(state_db_path, cursor_id):
     envelope-only rows keyed by ``int(created_at * 1000)`` (epoch
     millis). A raw ``id >/< cursor`` compare across the spaces is
     meaningless — an epoch cursor excludes every state.db row forever
-    (field bug 2026-07-04: a delta cursor that landed on an envelope-only
+    (Regression: a delta cursor that landed on an envelope-only
     tail row made every durable row invisible to the PWA until reconcile
     healed the link — the agent's long reply "vanished"). Cursors must be
     compared in the merged sort-key space ``(created_at, id)`` — the
@@ -1611,8 +1611,8 @@ def _build_chronological_items(
 
     # Drop compaction-replay duplicate rows (hermes-core's post-
     # compaction turn-end flush re-appends the whole rebuilt context
-    # into the SAME session — field 2026-07-16, session
-    # 20260715_133109: the items API served both copies of every
+    # into the SAME session — Regression, session
+    # 20260101_120000: the items API served both copies of every
     # duplicated message). Two complementary sources, same elision
     # mechanics as the machinery filter above (callers slice AFTER
     # this, and the fetch over-fetches by ITEMS_FETCH_ELISION_MARGIN,
@@ -1831,7 +1831,7 @@ def _build_chronological_items(
 # transcript at read time) is dead because state.db timestamps are
 # never consulted. Raw rowid alone is NOT usable as the sequence:
 # reconcile mints rows LATE relative to message time — the whole legacy
-# backfill of a pre-write-through chat (live chat redacted: 518 rows
+# backfill of a pre-write-through chat (live chat 12345678: 518 rows
 # displaced past later turns) and every turn's orchestration legacy
 # twin (minted at the post-turn reconcile, after the turn's envelope
 # rows) — which would scramble transcripts and break the PWA's
@@ -2448,7 +2448,7 @@ def reconcile_from_state_db(
     ]
 
     # Persist the PROVABLE subset so the v2 read path can filter its
-    # bounded window against it (field 2026-07-16: the read served
+    # bounded window against it (Regression: the read served
     # both copies of every duplicated message — the duplicate's
     # ORIGINAL often falls outside the window the read fetched, so the
     # read can't re-derive this set cheaply itself; reconcile already
@@ -2605,7 +2605,7 @@ def reconcile_from_state_db(
         # pairing matches them — but ONLY content-compatible pairs
         # link (see _order_fallback_content_compatible): an envelope
         # row with no plausible twin stays unlinked rather than being
-        # zipped positionally onto unrelated text (field 2026-07-15:
+        # zipped positionally onto unrelated text (Regression:
         # slash-command envelopes cross-assigned onto compaction-replay
         # rows). A refused pairing does not consume the state row, so
         # a later envelope can still claim it; the scan pointer only
@@ -2657,7 +2657,7 @@ def reconcile_from_state_db(
     # Compaction-replay duplicates are skipped: their logical message
     # already exists (linked or about-to-be-inserted via its first
     # occurrence), so a legacy: twin here would double every replayed
-    # bubble (field 2026-07-15: legacy:74535 duplicating msg_ab2a→74402).
+    # bubble (Regression: legacy:74535 duplicating msg_ab2a→74402).
     inserted = 0
     dup_skipped = 0
     for r in state_rows:

@@ -1,8 +1,6 @@
 """Plain-text attachments (.md, .txt, source files, …) ride INSIDE the
 turn's text, fenced, the way a PDF's extracted text does (2026-10-24,
-field: "Enable me to upload text files, including .md files and
-anything else that is a synonym for a plain text source. Currently,
-parley rejects it.").
+field: Markdown and plain-text files were rejected).
 
 A text file is not media: there is nothing for the vision pipeline to
 do with it, and hermes' `media_urls` contract is for images/video. So

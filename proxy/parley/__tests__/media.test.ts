@@ -168,7 +168,7 @@ test('rejects unsupported extensions and non-files', async () => {
     (e: any) => e instanceof MediaError && e.status === 404);
 });
 
-// Field 2026-10-13: a 1.7 MB generated image re-downloaded on every switch
+// Regression: a 1.7 MB generated image re-downloaded on every switch
 // back to its chat — `no-cache` with no validator. Now an ETag lets the
 // browser revalidate to a 304, and a rewritten file gets a new tag.
 test('GET carries an ETag; a matching If-None-Match is a 304 with no body', async () => {

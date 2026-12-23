@@ -83,12 +83,12 @@ export default async function run({ page, log, mock }) {
   log('activity tray rendered approval item + actions ✓');
 
   await page.locator('#activity-drawer-panel .activity-item-actions button', { hasText: 'Deny' }).click();
-  // Acting on an approval must NOT switch sessions (his ask 2026-09-08:
+  // Acting on an approval must NOT switch sessions (regression case:
   // "when I click an approve pop-up, don't switch sessions, just route the
   // approve message"). This scenario used to assert /deny in the VIEWED
   // transcript, which only held because the action drilled into the
-  // approval chat first — the very yank he reported, which cost him a
-  // draft in the chat he was composing in. So: assert the command reached
+  // approval chat first — a disruptive switch that cost a
+  // draft in the active chat. So: assert the command reached
   // the APPROVAL chat server-side, and that the view stayed put.
   // The drawer's active row is the honest "which session am I in" probe.
   await page.waitForTimeout(1_200);   // let any (unwanted) switch settle

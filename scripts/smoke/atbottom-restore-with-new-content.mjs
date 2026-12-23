@@ -120,7 +120,7 @@ export default async function run({ page, log }) {
   const distanceFromBottom = aRestored.maxTop - aRestored.scrollTop;
   assert(
     distanceFromBottom <= 50,
-    `BUG (redacted field bug 2026-05-25): A must restore to bottom (saved.atBottom=true), ` +
+    `BUG: A must restore to bottom (saved.atBottom=true), ` +
     `not to the saved anchor — anchor restore would land ~1 viewport above the new live edge ` +
     `because new content arrived while away. ` +
     `distanceFromBottom=${distanceFromBottom} scrollTop=${aRestored.scrollTop} maxTop=${aRestored.maxTop}`,

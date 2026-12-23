@@ -2,7 +2,7 @@
 // GRACEFUL SpeechRecognition.stop(), never abort(). On iOS, starting a
 // new SR session ~2s after abort() froze the WebView main thread for
 // ~8s while the native speech service recovered (device log
-// 2026-06-11T22-18-40 — redacted's "app froze ~10s on listen toggle").
+// 2026-06-11T22-18-40 — the original "app froze ~10s on listen toggle").
 // sendwordDetector cycles stop→start at EVERY turn boundary (paused
 // during TTS, re-armed after), so an abort anywhere in the lifecycle
 // re-opens that freeze window.

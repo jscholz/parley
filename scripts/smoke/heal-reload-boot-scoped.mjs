@@ -1,4 +1,4 @@
-// Regression guard for the #237 stale-index heal (field 2026-06-14).
+// Regression) guard for the #237 stale-index heal (Regression.
 //
 // The #237 self-heal reloads the page when a content-hashed /build module
 // is a cache miss AND the server 404s it (a purged build generation). That

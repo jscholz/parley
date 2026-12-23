@@ -683,7 +683,7 @@ def test_compare_and_log_agreement(db, state_db, capsys):
     }
     # Clean lines ride the perf-trace stderr channel — the gateway's
     # stdlib handler drops sub-WARNING records, so logger.info soak
-    # lines never reached journalctl (field 2026-07-20).
+    # lines never reached journalctl.
     err = capsys.readouterr().err
     assert "linker-soak" in err and "diverge=0" in err
     # High-water mark: nothing new → silent (no per-poll spam).

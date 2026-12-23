@@ -1,6 +1,6 @@
 """Frame-level contract for the post-TTS resume path in stt_bridge._pcm_iter.
 
-Field bug 2026-08-26 (docs/bugs/2026-08-26-realtime-talk-post-reply-audio-
+Regression (docs/bugs/2026-08-26-realtime-talk-post-reply-audio-
 failures.md): after an assistant TTS reply, the bridge logged "resuming
 mic→Deepgram (TTS done)" + "announced listening" and the user's next
 utterance still went nowhere. Those log lines only proved a Boolean gate

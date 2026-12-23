@@ -1,7 +1,6 @@
 /**
  * @fileoverview Phone links: tap → a small menu with Call and Copy
- * (field 2026-10-20: "would be nice to be able to click that number and
- * call on mac/iphone, and to copy it").
+ * (Regression: offer click-to-call on desktop and mobile).
  *
  * miniMarkdown renders tel: links as `a.phone-link[data-phone]`. Call
  * hands the tel: URL to the OS (iPhone dial sheet; on a Mac, FaceTime /

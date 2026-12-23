@@ -1,6 +1,4 @@
-// Meeting doc → companion session link (his ask, 2026-08-26: "a link
-// from the meeting recording doc to the companion session so the user
-// can ask questions about it"). Capture docs know their chat — the
+// Meeting doc → companion session link (Regression: link to the companion chat). Capture docs know their chat — the
 // doc_show envelope carries chat_id (persisted as DocState.chatId) —
 // and the reader's header row offers "Open chat", routed through the
 // SAME drill machinery pin jumps use (main.ts drillToChatMessage).
@@ -55,7 +53,7 @@ export default async function run({ page, log, mock }) {
     title: 'Meeting: planning sync',
     format: 'markdown', path: '/captures/planning-sync.md',
     source: 'capture', capture_id: 'cap-openchat-1',
-    content: '_Recorded 2026-08-26 10:00 · 12:34 · diarized_\n\n**redacted:** OPENCHAT-DOC-MARK.',
+    content: '_Recorded 2026-08-26 10:00 · 12:34 · diarized_\n\n**Alex:** OPENCHAT-DOC-MARK.',
   });
   await page.waitForFunction(
     () => document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes('OPENCHAT-DOC-MARK'),

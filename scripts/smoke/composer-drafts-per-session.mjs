@@ -1,4 +1,4 @@
-// Per-chat composer drafts (redacted's ask 2026-07-12) — WhatsApp
+// Per-chat composer drafts — WhatsApp
 // semantics end-to-end:
 //   1. Type in A, switch to B → B's composer is clean; A's sidebar row
 //      shows the "Draft: …" snippet.

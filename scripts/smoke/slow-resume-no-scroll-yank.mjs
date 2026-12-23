@@ -2,7 +2,7 @@
 // the user is actively scrolling must NOT re-apply the saved scroll
 // position — the user's live gesture owns the viewport.
 //
-// Field bug 2026-06-12 (CAP): scroll jumps/freezes while reading a chat
+// Regression (CAP): scroll jumps/freezes while reading a chat
 // on a slow link. Boot renders the cached snapshot instantly; the resume
 // fetch lands seconds later and replaySessionMessages re-applies the
 // saved position via restoreDomAnchor's multi-frame convergence loop.
@@ -183,7 +183,7 @@ export default async function run({ page, log, mock }) {
   // desktop harness can verify directly (see header for why the raw
   // yank/stall is iOS-amplified and barely registers here).
   assert(consoleLines.some((l) => l.includes('skip saved-position restore')),
-    'BUG (#202, field 2026-06-12): resume replay ran the saved-position restore '
+    'BUG (#202, Regression): resume replay ran the saved-position restore '
     + 'despite an active user scroll gesture — gesture gate did not fire');
   log('gesture gate skipped the saved-position restore ✓');
 
@@ -205,10 +205,10 @@ export default async function run({ page, log, mock }) {
   log(`scroll metrics: displacement=${displacement}px maxRise=${maxRise}px maxStall=${maxStall} samples=[${samples.join(',')}]`);
 
   assert(maxRise < 60,
-    `BUG (#202, field 2026-06-12): resume replay yanked the view backward ${maxRise}px while the user was scrolling`);
+    `BUG (#202, Regression): resume replay yanked the view backward ${maxRise}px while the user was scrolling`);
   assert(maxStall <= 4,
-    `BUG (#202, field 2026-06-12): scrolling stalled for ${maxStall} consecutive samples — restore convergence loop is eating user wheel deltas`);
+    `BUG (#202, Regression): scrolling stalled for ${maxStall} consecutive samples — restore convergence loop is eating user wheel deltas`);
   assert(displacement > 1500,
-    `BUG (#202, field 2026-06-12): only ${displacement}px of scroll applied across 40 wheels — restore fought the user`);
+    `BUG (#202, Regression): only ${displacement}px of scroll applied across 40 wheels — restore fought the user`);
   log('user scrolling stayed smooth through the delayed replay ✓');
 }

@@ -1,6 +1,6 @@
 // Doc shelf timestamps must mean "time since the agent DISPLAYED the
 // doc" — one server clock, constant across devices and across SSE ring
-// replays (field bug 2026-07-08: every boot/reconnect replayed the ring's
+// replays (Regression: every boot/reconnect replayed the ring's
 // doc_show envelopes and the client re-stamped them with Date.now(), so
 // docs pushed hours earlier reset to "0s ago" each morning).
 //

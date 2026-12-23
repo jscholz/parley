@@ -1,4 +1,4 @@
-// Field nit (2026-06-12): during realtime dictation a low-network soft
+// Regression: during realtime dictation a low-network soft
 // recovery flashed the CALL button (left of composer) amber while the red
 // mic button (right) — the one the user actually tapped — stayed
 // untouched. The reconnecting visual must follow the button that owns the

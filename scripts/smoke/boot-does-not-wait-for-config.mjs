@@ -1,7 +1,6 @@
 // The app is usable the moment it opens: boot does not wait for /config.
 //
-// Field 2026-12-05: "when I first open up my phone and go to do new chat,
-// it's not instantaneous … a few seconds". /config was fetched network-first
+// Regression: mobile startup delayed chat creation. /config was fetched network-first
 // and awaited before anything was wired — the transcript, the sidebar, the
 // New chat button — so the app sat on screen inert for as long as that one
 // request took (the radio and the tailnet waking up). Rig: /config delayed

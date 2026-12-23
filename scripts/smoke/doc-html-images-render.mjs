@@ -1,7 +1,7 @@
 // Images inside an agent-authored HTML doc must actually LOAD in the
 // Docs panel.
 //
-// Field 2026-09-04: the redacted mockup rendered six broken-image
+// Regression: a sample mosaic mockup rendered six broken-image
 // icons even though all six files were present on disk under exactly
 // the referenced names. The panel renders HTML in
 // `<iframe sandbox=… srcdoc=…>`, and an EMPTY sandbox gives the frame an

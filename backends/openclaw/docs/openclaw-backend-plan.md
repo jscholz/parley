@@ -115,7 +115,7 @@ Mitigation: stand up a minimal "hello world" openclaw plugin first, log every bi
 
 | # | Task | Effort | Risk | Notes |
 |---|---|---|---|---|
-| 1 | Install openclaw on redacted (separate port from hermes-gateway) | 0.5d | low | `pnpm install`-style; runs as user systemd unit |
+| 1 | Install openclaw on agent-host (separate port from hermes-gateway) | 0.5d | low | `pnpm install`-style; runs as user systemd unit |
 | 2 | Scaffold `parley-openclaw-plugin/` sibling repo + minimal plugin that just answers `/health` | 0.5d | low | Validates plugin loader + registerHttpRoute |
 | 3 | Implement `GET /v1/conversations` and `GET /v1/conversations/{id}/items` | 1d | **high** | Q2 unresolved — first contact with openclaw's session model. The whole plan turns on this. |
 | 4 | Implement `POST /v1/responses` with SSE streaming | 1d | medium | OAI-format translation already exists in hermes plugin; port + adapt to openclaw's dispatch API |
@@ -131,7 +131,7 @@ Mitigation: stand up a minimal "hello world" openclaw plugin first, log every bi
 
 ## Recommended sequence
 
-1. **Tasks 1-2 first as a single half-day spike.** Get an openclaw process running on redacted and a plugin that answers `/health` with `{ok:true}`. Point parley proxy at it via `UPSTREAM_URL=http://127.0.0.1:<port>`. Confirm proxy logs "upstream healthcheck OK". This proves the plumbing end-to-end before any real protocol work.
+1. **Tasks 1-2 first as a single half-day spike.** Get an openclaw process running on agent-host and a plugin that answers `/health` with `{ok:true}`. Point parley proxy at it via `UPSTREAM_URL=http://127.0.0.1:<port>`. Confirm proxy logs "upstream healthcheck OK". This proves the plumbing end-to-end before any real protocol work.
 
 2. **Task 3 (conversations endpoints) before anything else substantive.** This is where Q2 gets resolved. If openclaw's session model doesn't map cleanly, we'll find out here and either build a glue layer or punt back to the abstraction-design phase.
 
@@ -147,7 +147,7 @@ Mitigation: stand up a minimal "hello world" openclaw plugin first, log every bi
 
 2. **OpenClaw's dispatch model may not expose a "send a user message to a session" API the plugin can call.** If the only way to drive a turn is via openclaw's CLI / channel adapters, we'd need an internal-API bypass or upstream contribution. Mitigation: same as 1 — spike the plugin path first.
 
-3. **OpenClaw on redacted co-existing with hermes-gateway may collide on shared resources** — both will want OpenRouter API keys, both might persist to `~/.config/openrouter/` or similar. Mitigation: configure openclaw with a fresh data directory (`OPENCLAW_HOME=$HOME/.openclaw` already standard) and a separate `.env` file. Audit any global state writes.
+3. **OpenClaw on agent-host co-existing with hermes-gateway may collide on shared resources** — both will want OpenRouter API keys, both might persist to `~/.config/openrouter/` or similar. Mitigation: configure openclaw with a fresh data directory (`OPENCLAW_HOME=$HOME/.openclaw` already standard) and a separate `.env` file. Audit any global state writes.
 
 4. **Long-running openclaw plugin reload may not be hot-reloadable** — every code change might require restarting openclaw. This affects developer ergonomics but not feasibility. Mitigation: build with `pnpm dev` watch if openclaw supports it; fall back to restart cycle.
 
@@ -157,14 +157,14 @@ Mitigation: stand up a minimal "hello world" openclaw plugin first, log every bi
 
 ## Open decisions
 
-1. **redacted local vs redacted.** Recommend redacted-local for dev speed (single shell, no SSH, side-by-side with hermes). redacted's openclaw install can come later as a "does it work on ARM + actual hardware" exercise.
+1. **Primary local vs a remote host.** Recommend agent-host-local for dev speed (single shell, no SSH, side-by-side with hermes). Pineapple's openclaw install can come later as a "does it work on ARM + actual hardware" exercise.
 2. **Repo location.** New sibling `~/code/parley-openclaw-plugin/` (audit's recommendation, published to clawhub eventually) or vendored under `~/code/parley/backends/openclaw/plugin/`? The clean answer is the sibling; the pragmatic answer is co-located for now and split later if it warrants its own release.
 3. **Inflight cache: cement-as-hermes-specific OR generalize.** Recommend cement-as-hermes — earlier hubris claimed it was generic; let openclaw prove its real needs before we abstract.
 
 ## Getting started
 
 ```bash
-# 1. Install openclaw alongside hermes on redacted
+# 1. Install openclaw alongside hermes on agent-host
 cd ~/code
 git clone git@github.com:openclaw/openclaw.git
 cd openclaw && pnpm install

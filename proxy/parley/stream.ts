@@ -104,7 +104,7 @@ let lastId = 0;
 // client missed envelopes" and trigger a spurious transcript refetch.
 let evictedThroughId = 0;
 
-// ── Answered-question suppression (field bug 2026-08-24) ──────────────
+// ── Answered-question suppression (Regression) ──────────────
 //
 // `agent_question` rides the replay ring like any other envelope, and
 // the PWA's only suppression was expiry. A question answered two
@@ -271,7 +271,7 @@ function maybeDispatchPush(env: Envelope, prevBroadcastAt: number, bodyOverride?
     // iteration X/60)" heartbeats the agent emits during a long autonomous
     // turn. reply_final carries its text via bodyOverride (drained from the
     // reply buffer); notifications carry content/text. Pushing each is
-    // noise and they coalesce-clobber each other (field 2026-05-26). The
+    // noise and they coalesce-clobber each other. The
     // turn's actual final answer isn't a heartbeat, so it still pushes.
     const hbText = (typeof bodyOverride === 'string' && bodyOverride)
       ? bodyOverride

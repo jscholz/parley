@@ -19,7 +19,7 @@ const view = (id: string, title: string, extra: Partial<SessionView> = {}): Sess
 
 describe('searchModel.highlightRanges / segments', () => {
   it('finds each term once, case-insensitively, sorted', () => {
-    assert.deepEqual(highlightRanges('Fix redacted calendar cron', ['cron', 'fix']), [[0, 3], [25, 29]]);
+    assert.deepEqual(highlightRanges('Fix Q7 investor calendar cron', ['cron', 'fix']), [[0, 3], [25, 29]]);
   });
 
   it('skips absent terms rather than failing', () => {
@@ -44,7 +44,7 @@ describe('searchModel.highlightRanges / segments', () => {
 
 describe('searchModel.reconcileSessions', () => {
   it('keeps client rows the server did not list (the "fix cron" bug)', () => {
-    const client = [view('parley:a', 'Fix redacted calendar cron', { highlights: [[0, 3]], lastMessageAt: 100 })];
+    const client = [view('parley:a', 'Fix Q7 investor calendar cron', { highlights: [[0, 3]], lastMessageAt: 100 })];
     const server = [view('parley:b', 'Other chat', { lastMessageAt: 50 })];
     const out = reconcileSessions(client, server);
     assert.deepEqual(out.map((r) => r.id), ['parley:a', 'parley:b']);

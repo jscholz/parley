@@ -1,7 +1,4 @@
-// Hands-free dictation must not summon the soft keyboard (his 2026-10-08
-// report on the CAP app: the keyboard popped up over the composer while
-// dictation filled it; he tapped ✓ to drop the keyboard, then the text
-// area to see what had been dictated, every time).
+// Hands-free dictation must not focus the composer and summon the keyboard.
 //
 // Root cause: every dictation/quote insert called textarea.focus() so
 // execCommand('insertText') could keep the undo stack — and on a phone,

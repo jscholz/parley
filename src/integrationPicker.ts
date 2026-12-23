@@ -14,7 +14,7 @@ const CUSTOM_FIELDS: Array<{ id: keyof CustomSpec; label: string; hint?: string;
   { id: 'name', label: 'Short name (a-z, 0-9, -)', hint: 'e.g. linkedin-harness', required: true },
   { id: 'label', label: 'Display name', hint: 'e.g. LinkedIn (Playwright harness)', required: true },
   { id: 'description', label: 'What it is' },
-  { id: 'status_command', label: 'Status command (exit 0 OK, 1 warn, 2 fail; stdout = report)', hint: '~/code/redacted/bin/status' },
+  { id: 'status_command', label: 'Status command (exit 0 OK, 1 warn, 2 fail; stdout = report)', hint: '~/example-integration/bin/status' },
   { id: 'setup_markdown', label: 'Setup notes (markdown)', multiline: true },
   { id: 'docs', label: 'Docs URL' },
 ];

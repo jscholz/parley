@@ -1,7 +1,6 @@
-// Pin sidebarSwipe's gating. Two field bugs shaped this:
+// Pin sidebarSwipe's gating. Two regression shaped this:
 //
-//   2026-05-09: "swiping right inside the composer textarea opens
-//   the drawer, can't text-select." The pre-fix gesture applied
+//   drawer gestures interfered with text selection The pre-fix gesture applied
 //   `body.swipe-active` (touch-action:none) on every pointerdown
 //   regardless of target, killing iOS's native text selection.
 //   Fix: bail at pointerdown on inputs/sliders/h-scrollables.

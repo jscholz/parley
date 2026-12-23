@@ -1,5 +1,4 @@
-// FIELD NIT, redacted 2026-11-03: "can you retain the scroll position when
-// I switch docs? currently it gets lost."
+// Regression: switching documents lost the reading position
 //
 //   S1  scroll doc B, switch to A, scroll A, switch back → B is where it was
 //   S2  …and back again → A is where it was

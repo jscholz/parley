@@ -1,4 +1,4 @@
-// Offline-first meeting mode (field ask 2026-10-05: "record arbitrarily
+// Offline-first meeting mode (regression: "record arbitrarily
 // long audio without an internet connection that syncs when it's ready").
 //
 // Before: startMeetingCapture POSTed /captures BEFORE touching the mic,

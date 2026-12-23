@@ -1,5 +1,4 @@
-// Contract (cron run feedback, 2026-09-12 — his report: "I get zero
-// feedback for the status of the cron or that the button went through"):
+// Contract (cron run feedback, 2026-09-12 — Regression: manual runs showed no feedback):
 //
 //   1. Run now (on the job's page in Settings › Tasks) → the agent fires
 //      immediately; the page shows a run row

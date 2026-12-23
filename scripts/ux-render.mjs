@@ -55,7 +55,7 @@ const SESSIONS = [
   ['ux-5', 'Barge-in threshold field notes', DAY + 7 * HOUR],
   ['ux-6', 'Hermes plugin: unread reconcile', 3 * DAY],
   ['ux-7', 'Capture lifecycle post-mortem', 4 * DAY],
-  ['ux-8', 'R2 bucket + CDN pricing', 9 * DAY],
+  ['ux-8', 'Q7 bucket + CDN pricing', 9 * DAY],
   ['ux-9', 'Apple developer enrolment', 12 * DAY],
   ['ux-10', 'Voice model A/B: aura vs eleven', 23 * DAY],
 ];
@@ -201,11 +201,11 @@ async function shoot(browser, { mobile, theme }) {
     content: [
       '_Recorded 2026-08-25 10:35 · 1:34:39 · diarized_',
       '',
-      '**redacted:** Walk me through where the demo instance stands.',
+      '**Alex:** Can we review the staging environment?',
       '',
       '**Sam:** HTTPS cert is live; mic permission prompt tested on iOS and desktop Safari. The only open risk is Deepgram quota on the shared key.',
       '',
-      '**redacted:** Gate the HN post on that. What does the fallback look like if quota trips mid-demo?',
+      '**Alex:** Wait for that before publishing. What does the fallback look like if quota trips mid-demo?',
       '',
       '**Sam:** Web Speech path degrades gracefully — worse accuracy, but the call stays up.',
     ].join('\n'),

@@ -1,4 +1,4 @@
-// Bug B (field 2026-06-14, desktop): the agent's full reply lands after
+// Bug B (Regression, desktop): the agent's full reply lands after
 // the tool calls and renders in the chat. The user switches away to a
 // different chat and back — and the just-arrived reply is GONE for
 // 10-15s before it reappears.

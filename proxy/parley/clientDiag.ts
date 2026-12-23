@@ -1,7 +1,7 @@
 /**
  * Client diagnostics log — POST /api/parley/diag/client, GET to read.
  *
- * Why (2026-10-13): his laptop app hung ("Aw, Snap! RESULT_CODE_HUNG")
+ * Why (2026-10-13): a laptop app hung ("Aw, Snap! RESULT_CODE_HUNG")
  * on a click and nothing could say why — the debug relay is off on real
  * devices and a hung renderer logs nothing after the fact. Watchdogs in
  * the client post ONE line here when they catch a pathology (a render

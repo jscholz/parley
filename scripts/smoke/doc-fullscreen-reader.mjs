@@ -1,7 +1,4 @@
-// FIELD GUARD, redacted 2026-11-03: "I find myself expanding and
-// contracting the right bar often when I want to read longer documents
-// … a little button to expand the document to full screen, escape to
-// close, or click it again." Decided with him: the DOCUMENT goes full
+// Regression: reading a document required repeated panel resizing. The document goes full
 // screen (a reading column), not the panel, and switching docs stays
 // full screen via a tab strip.
 //
@@ -79,7 +76,7 @@ export default async function run({ page, log, mock }) {
     assert(s.width >= s.vw - 48 && s.width <= s.vw, `F1: on a ${s.vw}px phone the column should fill the width, got ${s.width}px`);
   } else {
     // The column is the "Reading width" setting (% of the window, default
-    // 65, Settings › Advanced). Field 2026-11-04: configurable.
+    // 65, Settings › Advanced). Regression: configurable.
     const pct = await page.evaluate(() => import('/build/settings.mjs').then((m) => m.get().readerWidthPct));
     const expected = Math.round((s.vw - 32) * pct / 100);
     assert(Math.abs(s.width - expected) <= 12, `F1: reading column is ${s.width}px on a ${s.vw}px window; the ${pct}% setting means ~${expected}px`);

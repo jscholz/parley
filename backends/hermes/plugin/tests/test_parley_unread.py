@@ -329,7 +329,7 @@ def test_compute_unread_cache_invalidation_after_mark_seen(db, state_db):
 # any turn the compute_unread cache was permanently cold and each
 # /unread poll re-ran the full multi-second scan (two executor threads
 # sat in _compute_unread_uncached continuously; gateway idle CPU
-# ~200%, "5-30s replies" field report). The gate now flushes only for
+# ~200%, "5-30s replies" regression). The gate now flushes only for
 # persisted envelopes that can actually change an unread count.
 
 

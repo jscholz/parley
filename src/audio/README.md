@@ -44,7 +44,7 @@ Both modes answer the same question — "is this user utterance done?" — using
 Both triggers live in `shared/handsfree.ts`:
 
 - `matchSendword(text, phrase)` — the captured-prefix regex (anchored, word-boundary, case-insensitive). Used by both turn-based (`turnbased.ts` + `sendwordDetector.ts`) and realtime (`dictation.ts`).
-- `SilenceWindow` class — `lastVoiceAt` + threshold tracker. Both modes now feed it from the MICROPHONE (turn-based polls `expired()` in its 50 ms analyser loop; realtime's `turnGuard.ts` runs the same 50 ms analyser loop and calls `dictation.noteVoice()`, and dictation chases the deadline rather than polling). Realtime used to arm a bare setTimeout on each `is_final` from the bridge — which made an STT hole indistinguishable from a pause and committed half-utterances under the user (field bug 2026-08-30). Transcripts are still a secondary arming input; voice is authoritative.
+- `SilenceWindow` class — `lastVoiceAt` + threshold tracker. Both modes now feed it from the MICROPHONE (turn-based polls `expired()` in its 50 ms analyser loop; realtime's `turnGuard.ts` runs the same 50 ms analyser loop and calls `dictation.noteVoice()`, and dictation chases the deadline rather than polling). Realtime used to arm a bare setTimeout on each `is_final` from the bridge — which made an STT hole indistinguishable from a pause and committed half-utterances under the user. Transcripts are still a secondary arming input; voice is authoritative.
 - `getHandsfreeConfig()` — single resolver for the two settings keys.
 
 The **mechanism** for detecting speech is now the same in both modes — an analyser peak loop over the live mic — and realtime additionally consumes `is_final` events from the bridge as corroboration. Same policy, same primary input.

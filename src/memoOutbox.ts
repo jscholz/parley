@@ -44,7 +44,7 @@ import * as reachability from './net/reachability.ts';
 
 // Tracks the in-flight /transcribe upload size (bytes) so the periodic
 // status refresher can surface "Uploading audio (NKB)…" while the
-// request is on the wire. Field bug 2026-05-02: 14-22s queue→flush
+// request is on the wire. Regression: 14-22s queue→flush
 // window was completely silent, leaving the user wondering if anything
 // was happening between "queued" and the eventual transcript landing
 // in the composer. null = no upload in flight; the refresher falls
@@ -59,7 +59,7 @@ let uploadInFlightBytes: number | null = null;
 let uploadStatusLabel: string | null = null;
 
 // Bytes actually on the wire so far for the in-flight upload, fed by the
-// transport's upload-progress events. Field bug 2026-09-01: the pill read
+// transport's upload-progress events. Regression: the pill read
 // "Uploading audio (400 KB)…" and then "Stalled — 1 queued (2:28)" with
 // no way to tell a slow link from a dead one. A MOVING byte counter is
 // the cheapest possible answer to "is this actually doing anything."
@@ -105,7 +105,7 @@ function uploadLabel(): string {
 // 'pending' and the 30s poller re-delivers it. Without this guard the
 // retry re-ran /transcribe and RE-INSERTED text the user may have
 // already deleted by hand ("I'll delete it, and then it'll come back" —
-// redacted field bug 2026-07-21). A re-delivered id skips the insert
+// Regression). A re-delivered id skips the insert
 // but still returns cleanly so the stale row drains. In-memory is the
 // right scope: the resurrection loop is within-session (poller-driven);
 // a reload clears both the set and the half-flushed handler state.
@@ -247,7 +247,7 @@ export async function flushOutbox() {
       // WebRTC offer ships; bridge accepts repeated `?keyterms=…&keyterms=…`
       // and merges into the Deepgram spec like the streaming path does.
       // Without this, memo-mode transcription runs un-biased even if the
-      // user has chips configured (was the case for "redacted" miss).
+      // user has chips configured (was the case for "atlas" miss).
       // readListFast: mirror-first — a flaky link must not stall each
       // flush attempt 5s on a keyterms GET before the audio POST.
       let kt: string[] = [];
@@ -303,7 +303,7 @@ export async function flushOutbox() {
             // The UPLOAD is bounded by STALL ("no bytes moved for
             // stallMs"), not by a wall clock. The old ceiling picked a
             // wall clock from blob SIZE — a proxy for upload time that
-            // holds only while bandwidth is good. Field 2026-09-01: a
+            // holds only while bandwidth is good. Regression: a
             // ~400KB dictation from SF to a London host at ~20-25 KB/s
             // needs 17-20s and got a flat 15s, so EVERY attempt was
             // killed mid-upload and the queue never drained (three
@@ -358,7 +358,7 @@ export async function flushOutbox() {
             const n = id ? await queue.bumpAttempts(id) : 0;
             // Name the failure for the header pill. "Stalled — 1 queued"
             // alone can't distinguish a slow upload from being offline,
-            // which is precisely the ambiguity the field report hit.
+            // which is precisely the ambiguity the regression hit.
             lastFailureReason = e instanceof StallTimeoutError
               ? `slow link — retry ${n + 1} with a longer budget`
               : e instanceof TimeoutError
@@ -570,7 +570,7 @@ export function startBackgroundPollers(): void {
   // Opportunistic background retry. Self-scheduling so the cadence can
   // follow the link: a steady 30s sweep while the stream is up; while it
   // is DOWN, exponential backoff on consecutive network failures (10s →
-  // 120s) — but it never stops trying. Field report 2026-09-12: on one
+  // 120s) — but it never stops trying. Regression: on one
   // bar of 5G the stream could not open, this poller was gated on
   // isConnected(), and four memos sat queued although a short POST would
   // have gone through. The only hard stop is the OS offline flag.
@@ -637,7 +637,7 @@ export function startBackgroundPollers(): void {
       } else if (msIdle > WEAK_SIGNAL_MS && summary.count > 0) {
         // reason: without it this pill reads "Stalled — 1 queued (2:28)"
         // for BOTH "you are offline" and "the upload keeps timing out",
-        // which is the ambiguity the 2026-09-01 field report ran into.
+        // which is the ambiguity the 2026-09-01 regression ran into.
         status.setState('stalled', {
           queuedCount: summary.count, queuedAudioMs: summary.totalAudioMs,
           reason: lastFailureReason ?? undefined,
@@ -836,7 +836,7 @@ function settleLanding(token: string, landed: boolean): void {
  *  Replaces the bare fetch('/transcribe') that lived in main.ts's
  *  onCommit — that fetch had no timeout and no persistence, so a dead
  *  connection mid-call hung the turn and ending the call evaporated it
- *  (2026-06-10 field report). Riding the queue also picks up keyterm
+ *  (2026-06-10 regression). Riding the queue also picks up keyterm
  *  biasing, chunking, and the retry pollers that memos already have.
  *
  *  chatId is captured at COMMIT time; the flush branch auto-sends only
@@ -926,7 +926,7 @@ export async function handleMemoResult(audioBlob: Blob, durationMs?: number, aut
   //
   // Earlier architecture had a second "live" transcribeChain that
   // raced with this: both paths fetched /transcribe for the same
-  // blob, both appended, producing duplicates ("1 1 2 3 2 3" pattern
-  // the user reported). Now there's only one path.
+  // blob, both appended, producing duplicate chunks.
+  // Now there's only one path.
   flushOutbox().catch(() => {});
 }

@@ -65,7 +65,7 @@ function schema({ memoryEnabled = true, memoryStatus = MEMORY_STATUS_INITIAL } =
       value: 'cloud',
       options: [
         { value: 'cloud', label: 'Cloud', description: 'Codex + OpenRouter; normal capability.' },
-        { value: 'local', label: 'Local (redacted 4090)', description: 'Off-grid; Qwen3.6-35B on the box, 64K window.' },
+        { value: 'local', label: 'Local (server 4090)', description: 'Off-grid; Qwen3.6-35B on the box, 64K window.' },
       ],
     },
     {
@@ -115,7 +115,7 @@ export default async function run({ page, log, mock }) {
   assert(runtimeRow.headingText === 'Runtime', `group heading text; got ${JSON.stringify(runtimeRow.headingText)}`);
   assert(runtimeRow.headingPrecedesRow, 'heading must sit directly before the runtime_profile row');
   assert(runtimeRow.options.length === 2, `two runtime_profile options; got ${JSON.stringify(runtimeRow.options)}`);
-  assert(runtimeRow.options.some((o) => o.value === 'local' && /redacted/.test(o.label) && /off-grid/i.test(o.title || '')),
+  assert(runtimeRow.options.some((o) => o.value === 'local' && /server/.test(o.label) && /off-grid/i.test(o.title || '')),
     `local option keeps its label + description (rendered as title); got ${JSON.stringify(runtimeRow.options)}`);
   log('runtime_profile enum renders under an Agent › Runtime sub-heading, options + descriptions intact');
 

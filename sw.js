@@ -79,7 +79,7 @@ async function purgeCachedAppShell() {
 // runs. That 404 lands within a beat of the cached-nav serve, so a short
 // window after it is the only time a 404-heal RELOAD is safe.
 //
-// Why this gate (field regression 2026-06-14): the heal originally reloaded
+// Why this gate (regression): the heal originally reloaded
 // on ANY hashed-module 404. But the app code-splits — it lazily import()s
 // hashed /build chunks mid-session (e.g. speechVad when a dictation starts).
 // A routine deploy rm's + re-hashes every module, so an already-running
@@ -258,7 +258,7 @@ self.addEventListener('fetch', (e) => {
             // a PURGED GENERATION: the cache-first index.html references a
             // deploy whose /build modules build.mjs has since rm'd. Serving
             // this 404 to a <script type=module> bricks boot ("stuck not
-            // loading", field 2026-06-14) and relaunching can't recover —
+            // loading", Regression) and relaunching can't recover —
             // the stale index just 404s the same module again. Self-heal:
             // drop the stale cached navigation documents so the NEXT
             // navigation pulls a FRESH index (whose hashed modules the
@@ -354,7 +354,7 @@ self.addEventListener('fetch', (e) => {
   // The navigation document (index.html) — NETWORK-FIRST with a short
   // timeout, cached copy as the offline / slow-link fallback.
   //
-  // Field 2026-10-15: fixes "kept not taking" on the laptop app. The
+  // Regression: fixes updates failed to take effect on the laptop app. The
   // index was served cache-first (stale-while-revalidate), so every
   // reload booted the PREVIOUS deploy's index — whose import map pins the
   // previous hashed modules — and only the reload after that caught up.
@@ -507,7 +507,7 @@ self.addEventListener('notificationclick', (e) => {
     : (typeof data.msg_id === 'string' ? data.msg_id : '');
   e.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    // Prefer an already-focused or same-origin tab. Field 2026-09-08:
+    // Prefer an already-focused or same-origin tab. Regression:
     // this used to focus AND navigate(), which reloads a running app —
     // the session list refetches from scratch and a tap through several
     // notifications pays that cost each time. When we know the chat, hand

@@ -231,7 +231,7 @@ async function shoot(browser, { mobile, theme }) {
     }
     const acts = [
       { id: 'a1', kind: 'approval', title: 'Run `rm -rf build/` in ~/code/parley?', body: 'The agent wants to clear the build directory before rebuilding.', urgent: true },
-      { id: 'a2', kind: 'notification', title: 'Deploy finished', body: 'parley@master is live on redacted.', read: false },
+      { id: 'a2', kind: 'notification', title: 'Deploy finished', body: 'parley@master is live on server.', read: false },
       { id: 'a3', kind: 'notification', title: 'Deepgram quota at 71%', body: 'Shared key. Consider a per-project key before the demo.', read: true },
     ];
     for (const [i, a] of acts.entries()) {
@@ -415,11 +415,11 @@ async function shoot(browser, { mobile, theme }) {
     content: [
       '_Recorded 2026-08-25 10:35 · 1:34:39 · diarized_',
       '',
-      '**redacted:** Walk me through where the demo instance stands.',
+      '**Alex:** Can we review the staging environment?',
       '',
       '**Sam:** HTTPS cert is live; mic permission prompt tested on iOS and desktop Safari. The only open risk is Deepgram quota on the shared key.',
       '',
-      '**redacted:** Gate the HN post on that. What does the fallback look like if quota trips mid-demo?',
+      '**Alex:** Wait for that before publishing. What does the fallback look like if quota trips mid-demo?',
       '',
       '**Sam:** Web Speech path degrades gracefully — worse accuracy, but the call stays up.',
     ].join('\n'),

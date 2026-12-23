@@ -1,7 +1,7 @@
 /**
  * Retry policy for a transcript resume that failed on the wire.
  *
- * Field report 2026-09-10 (CAP, flaky 5G): he switched away from a chat
+ * Regression (CAP, flaky 5G): a user switched away from a chat
  * and back, and the transcript came back EMPTY — only the live turn
  * indicator, which arrives over SSE and so is independent of the
  * transcript load. The switch blanks the transcript by design

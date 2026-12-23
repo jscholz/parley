@@ -3,7 +3,7 @@
 // tail (it advanced on another device / while SSE was down), the drawer
 // sweep refreshes that session's cache in the background — so the next
 // switch paints the CURRENT tail instantly instead of the stale one.
-// Field symptom this kills: "session transcripts stale until refresh".
+// Field symptom this kills: transcripts stayed stale until reload.
 //
 // Test plan (mocked):
 //   1. Seed chats A (to view) and B (20 msgs, last activity ~10 min ago).

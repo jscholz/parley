@@ -1,4 +1,4 @@
-// FIELD REPLAY: the 2026-08-27 bike-test barge round, staged envelope
+// FIELD REPLAY: a speakerphone interruption, staged envelope
 // by envelope from the client debug relay + bridge journal (peer
 // c24cae28…, 21:37:27–21:37:41).
 //
@@ -33,8 +33,8 @@
 // window: a user final landing inside it must NOT dispatch, on the
 // theory that it was the drained speaker tail coming back as a fake
 // user turn. That theory made the client the echo defence, and the
-// client cannot tell echo from speech — so it dropped both, and on
-// 23:04:25 it dropped the first interim AND final of his real
+// client cannot tell echo from speech — so it dropped both, and
+// one call lost the first interim AND final of a real
 // interruption ("FINALS WERE DROPPED (real speech may be lost)") while
 // the bridge journal proved it had delivered them. Echo suppression
 // now lives on the bridge, which knows when the TTS audio actually
@@ -48,7 +48,7 @@
 // Pre-fix, main.ts's user-final branch called ensureUserBubble('') for
 // it, minting an empty-text pendingSend: an EMPTY user bubble after
 // every dispatch, which also baited the projection's local thinking
-// placeholder into rendering an empty redacted bubble under it (the
+// placeholder into rendering an empty ATLAS bubble under it (the
 // two ghost bubbles in the 21:37 screenshot). Empty finals must leave
 // no trace.
 
@@ -147,7 +147,7 @@ export default async function run({ page, log }) {
   await dcRecv(page, { type: 'tts-playing', active: false });
   await dcRecv(page, { type: 'listening' });
 
-  // ── The words the field lost (2026-08-27 23:04:23-25, peer b040d3ef).
+  // ── Speech lost during the drain window.
   // He barged and immediately kept talking; the bridge journal shows it
   // DELIVERED the first of those words —
   //     23:04:24.181  first post-TTS transcript (round=2 final=False len=11)

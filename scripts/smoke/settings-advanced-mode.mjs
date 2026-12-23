@@ -1,7 +1,4 @@
-// Settings › Advanced mode (2026-10-26: "the settings menu is pretty
-// overwhelming. lets add a toggle in the bottom left for 'advanced mode'
-// which exposes everything, but by default it hides most of the crazy
-// stuff eg all the hindsight memory settings"). Basic mode hides Parley
+// Settings › Advanced mode (keep advanced controls behind a toggle). Basic mode hides Parley
 // rows marked data-advanced and agent rows the agent flags
 // `advanced: true`, with a "N more in Advanced mode" hint; a section left
 // with nothing basic hides itself and its nav entry (Hotkeys, Meetings,

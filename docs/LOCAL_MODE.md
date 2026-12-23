@@ -9,10 +9,10 @@ about hermes, hindsight or llama.cpp — it renders what the backend declares.
 ## 0. Why
 
 - On 2026-09-07 the Codex OAuth quota exhausted and every turn failed against
-  an empty fallback chain. A local Qwen3.6-35B-A3B on redacted's 4090 now sits
+  an empty fallback chain. A local Qwen3.6-35B-A3B on server's 4090 now sits
   in `fallback_providers`. That is *implicit*: the user cannot see or choose
   it, and it only engages on provider errors.
-- The owner wants an explicit **local mode**: a toggle that routes *all* LLM
+- Provide an explicit **local mode**: a toggle that routes *all* LLM
   work (chat, auxiliary models, crons, hindsight fact extraction) to the local
   server so the box can run off-grid.
 - Hindsight (memory) is invisible and "magic": no place in the UI shows what
@@ -48,7 +48,7 @@ parley:
       auxiliary:  { vision: {…local…}, compression: {…local…}, web_extract: {…local…}, session_search: {…local…},
                   skills_hub: {…local…}, approval: {…local…}, mcp: {…local…}, title_generation: {…local…},
                   triage_specifier: {…local…}, curator: {…local…}, flush_memories: {…local…} }
-                  # EVERY auxiliary model, not just vision. Field 2026-09-07: only vision was rerouted, so
+                  # EVERY auxiliary model, not just vision. Regression: only vision was rerouted, so
                   # the compression SUMMARIZER still called openai-codex, aborted on the exhausted quota,
                   # and the session overflowed + auto-reset. The server runs --mmproj for vision.
       fallback_providers:                             # the local server as its OWN fallback: a conversation opened

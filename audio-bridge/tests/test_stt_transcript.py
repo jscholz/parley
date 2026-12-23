@@ -8,7 +8,7 @@ user's moved caret, 2026-08-09):
     on it (bakes trailing space, re-anchors the next utterance at the
     user's caret). Pre-9eb5a88 the bridge dropped these as "internal
     sync points", leaving the client's utterance-end branch dead in
-    production — the 2026-08-09 field bug where text kept landing at
+    production — the regression where text kept landing at
     the first utterance's caret position.
   - empty INTERIM → skipped. Pure noise; nothing downstream keys on it.
   - non-empty (interim or final) → passes through unchanged as a

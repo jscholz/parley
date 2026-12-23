@@ -1,5 +1,5 @@
-// FIELD 2026-11-08: "not on desktop it's not" — a change the live server
-// already served was invisible in his open tab. A plain deploy rebuilds
+// Regression: desktop clients retained an outdated build — a change the live server
+// already served was invisible in an open tab. A plain deploy rebuilds
 // /build/* but leaves sw.js byte-identical, so the service-worker
 // update detector never fires and nothing says a reload is waiting.
 //

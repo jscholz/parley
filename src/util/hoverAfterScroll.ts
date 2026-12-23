@@ -1,6 +1,5 @@
 /**
- * @fileoverview Hover that survives a scroll (2026-11-05, field: "the
- * hovers aren't appearing consistently").
+ * @fileoverview Hover that survives a scroll (regression: scrolling left the wrong hover target).
  *
  * Browsers do not re-evaluate :hover for a pointer that has not moved, so
  * after a wheel scroll the message that landed under the cursor shows no

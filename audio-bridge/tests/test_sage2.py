@@ -37,7 +37,7 @@ async def test_trace(monkeypatch, path):
     incoming, outgoing = required("server"), required("client")
     for e in events:
         assert incoming.get(e["type"], set()) <= e.keys()
-    async with live_call(server, meeting="redacted" if meeting else None) as call:
+    async with live_call(server, meeting="Atlas" if meeting else None) as call:
         s = call.session
         settings = server.events[0]["session"]
         if meeting:
@@ -96,7 +96,7 @@ async def test_busy_then_hosted_mute(monkeypatch):
     server = server_for(TRACES[0])
     server.trace[1]["session"]["sage"].update(assists="server", speak="when_addressed")
     server.refuse = 503
-    async with live_call(server, meeting="redacted", wait_ready=False) as call:
+    async with live_call(server, meeting="Atlas", wait_ready=False) as call:
         await until(lambda: "reconnecting" in call.states())
         server.refuse = None
         await until(lambda: "ready" in call.states())
@@ -132,18 +132,18 @@ async def test_mic_tee_and_grant_after_early_hold(monkeypatch, raw):
                         yield Transcript("Check tomorrow's calendar", True, .9, start=0, duration=.5)
                         await interject.wait()
                     yield Transcript("Start now.", True, .9, start=.5, duration=.4)
-                    yield Transcript(("Check tomorrow's calendar " if raw else "") + "redacted.", True, .9, start=0, duration=.5)
+                    yield Transcript(("Check tomorrow's calendar " if raw else "") + "At las.", True, .9, start=0, duration=.5)
 
     def make_provider(spec):
         assert spec.options["model"] == "nova-3"
-        assert spec.options["keyterms"] == ["redacted", "redacted"]
+        assert spec.options["keyterms"] == ["Atlas", "At las"]
         return Provider()
 
     monkeypatch.setattr(providers, "get_stt_provider", make_provider)
-    async with live_call(server, meeting="redacted", wait_ready=False) as call:
+    async with live_call(server, meeting="Atlas", wait_ready=False) as call:
         s = call.session
         s.peer.extra["keyterms"] = ["Dictation only"]
-        s.peer.extra["agentAliases"] = ["redacted"]
+        s.peer.extra["agentAliases"] = ["At las"]
         s.stt_spec = ProviderSpec("deepgram", "TEST_STT")
         await until(lambda: s._ws)
         pcm = bytes(48000)
@@ -178,7 +178,7 @@ async def test_mic_tee_and_grant_after_early_hold(monkeypatch, raw):
         grant, = server.sent("response.create")
         assert grant["sage"]["held_id"] == server.trace[8]["held_id"]
         lines = [e for e in call.of("live-transcript") if e["is_final"]]
-        assert [l["text"] for l in lines] == ["redacted. Start now."]
+        assert [l["text"] for l in lines] == ["At las. Start now."]
         assert lines[0]["live_ask"]["validated"]
         await s.set_meeting_mute(True)
         await server.ws.send_json(server.trace[-1])
@@ -216,7 +216,7 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
     monkeypatch.delenv("PARLEY_PLATFORM_TOKEN", raising=False)
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
     proxy = FakeProxy()
-    async with live_call(server, proxy, meeting="redacted") as call:
+    async with live_call(server, proxy, meeting="Atlas") as call:
         s = call.session
         s.peer.extra.update(chat_id="chat-1", meeting_url=(
             s.agent.proxy_url + "/api/parley/captures/cap_123_abcdef/transcript"))
@@ -225,7 +225,7 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
         assert not server.sent("response.create")
         # Deepgram finishes just after the original 750 ms close deadline.
         await asyncio.sleep(.85)
-        s.link.stt.final(Transcript("redacted, check that.", True, .9, start=0, duration=.8))
+        s.link.stt.final(Transcript("Atlas, check that.", True, .9, start=0, duration=.8))
         await until(lambda: server.sent("response.create"))
         await s._on_event(server.trace[10])
         await s._on_event(server.trace[14])
@@ -240,7 +240,7 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
         s._on_transcript("assistant", dict(item_id="reply", transcript="Paris."), final=True)
         await until(lambda: proxy.meeting_posts)
         line, = proxy.meeting_posts[0]["lines"]
-        assert line["name"] == "redacted" and line["text"] == "Paris."
+        assert line["name"] == "Atlas" and line["text"] == "Paris."
         second = server.trace[-2]
         assert second["type"] == "sage.reply_held"
         await s._on_event(second)
@@ -273,7 +273,7 @@ async def test_call_leaves_interruption_to_sage(monkeypatch):
 async def test_meeting_leaves_interruption_to_sage(monkeypatch):
     monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
-    async with live_call(server, meeting="redacted") as call:
+    async with live_call(server, meeting="Atlas") as call:
         s = call.session
         call.track.feed(bytes(960))
         for i, ms in enumerate([80, 600]):
@@ -540,7 +540,7 @@ async def test_echo_mismatch_keeps_mic_closed(monkeypatch):
     server.trace[0]["session"]["sage"]["capabilities"].append("echo_cancel")
     server.trace[1]["session"]["sage"]["input"] = {"echo": "cancelled"}
     server.created_delay = .05
-    async with live_call(server, meeting="redacted", wait_ready=False) as call:
+    async with live_call(server, meeting="Atlas", wait_ready=False) as call:
         await until(lambda: call.session._ws)
         await call.session.send_audio(bytes(960))
         await until(lambda: "reconnecting" in call.states())
@@ -787,7 +787,7 @@ async def test_stt_input_negotiation(monkeypatch, tmp_path, capable, cancelled):
 
     monkeypatch.setattr(providers, "get_stt_provider", lambda spec: Provider())
     raw, returned = b"ab" * 480, b"cd" * 480
-    async with live_call(server, meeting="redacted", wait_ready=False) as call:
+    async with live_call(server, meeting="Atlas", wait_ready=False) as call:
         s = call.session
         s.peer.extra["echo_cancelled"] = cancelled
         s.stt_spec = ProviderSpec("deepgram", "TEST_STT", options={"sample_rate": 24000})
@@ -827,7 +827,7 @@ async def test_cleaned_audio_is_opt_in(monkeypatch):
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
     server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "cleaned_audio"])
     server.trace[1]["session"]["sage"]["input"] = {"echo": "raw"}
-    async with live_call(server, meeting="redacted") as call:
+    async with live_call(server, meeting="Atlas") as call:
         assert "cleaned_audio" not in server.sent("session.update")[0]["session"]["sage"]["input"]
         assert call.session.link.stt.source == "raw"
 

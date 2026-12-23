@@ -1,12 +1,8 @@
 // "Your audio link is weak" — end-to-end, at the observable end.
 //
-// redacted, 2026-08-27, after losing minutes of speech on a bike ride:
+// Long dictations can disappear during a network stall:
 //
-//   "If it was a real phone call ... I would have gotten feedback after
-//    a minute ... that the audio was weak. And second, it will
-//    eventually come back, and I get a chime to that effect. We
-//    engineered the system to be like that, and it definitely didn't
-//    behave that way today."
+//   Warn on uplink failure and signal recovery once.
 //
 // The bridge had already SEEN every one of those stalls — the airport
 // journal (2026-08-28 21:45-21:56) is full of "inbound mic RTP GAP:
@@ -77,7 +73,7 @@ export default async function run({ page, log }) {
   ), undefined, { timeout: 5000, polling: 50 }).then(() => true, () => false);
   assert(raised,
     'a degraded link-quality envelope produced no visible indicator — this is '
-    + 'the airport session all over again: the system knows he is talking into '
+    + 'the interim-only utterance all over again: the system knows he is talking into '
     + 'a void and shows him nothing');
   assert(!(await amberOn('btn-mic')),
     'the amber landed on #btn-mic for a CALL-owned call — it must follow the '

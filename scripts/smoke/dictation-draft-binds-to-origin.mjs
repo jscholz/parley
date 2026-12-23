@@ -1,7 +1,7 @@
 // A dictation belongs to the chat it was SPOKEN INTO, not to whatever
 // composer happens to be on screen when the transcript finally arrives.
 //
-// redacted, 2026-09-06 (after the mis-send reconstructed in
+// Regression (after the mis-send reconstructed in
 // docs/UX_DETERMINISM_PLAN.md §1):
 //
 //   "The Send button always sends what is in the current composer to the
@@ -15,7 +15,7 @@
 // which writes the VISIBLE textarea. Invisible in the no-switch case —
 // which is why it lasted — and wrong in exactly the case that costs
 // minutes of speech: the slow upload, the chunked retry, the durable
-// outbox draining after a reconnect. §1's dream log landed in the wrong
+// outbox draining after a reconnect. §1's study log landed in the wrong
 // chat this way.
 //
 // Two scenarios, both with the transcript deliberately in flight ACROSS
@@ -64,7 +64,7 @@ const TRANSCRIBE_DELAY_MS = 3_000;
 export function MOCK_SETUP(mock) {
   const t0 = Date.now() / 1000 - 300;
   mock.addChat(CHAT_A, {
-    title: 'Dream log',
+    title: 'Study log',
     messages: [{ role: 'user', content: 'DICT-A-SEED', parley_id: 'umsg_dict_a', timestamp: t0 }],
     lastActiveAt: Date.now() - 2000,
   });
@@ -165,7 +165,7 @@ export default async function run({ page, log, mock }) {
   await clickRow(page, CHAT_A);
   await settleAt(page, 'DICT-A-SEED');
   await startDictating(page);
-  log('A: dictating in "Dream log"');
+  log('A: dictating in "Study log"');
   await pressCheckmark(page);
 
   // The switch, while /transcribe is still asleep.
@@ -191,7 +191,7 @@ export default async function run({ page, log, mock }) {
   const badge = await rowDraftBadge(page, CHAT_A);
   assert(badge && badge.includes(TRANSCRIPT_A.slice(0, 20)),
     `A: the origin row should advertise the waiting draft, got: ${badge}`);
-  log('A ✓ "Dream log" row shows the waiting draft');
+  log('A ✓ "Study log" row shows the waiting draft');
 
   // Switching back restores it into the composer — via the ordinary
   // per-chat draft restore, nothing dictation-specific.
@@ -211,7 +211,7 @@ export default async function run({ page, log, mock }) {
   const inB = mock.getChat(CHAT_B)?.messages.some((m) => (m.content || '').includes(TRANSCRIPT_A));
   assert(inA, 'A: Send from the origin chat must POST to the origin chat');
   assert(!inB, 'A: the dictation must never reach the chat he had switched to');
-  log('A ✓ Send from "Dream log" posted to "Dream log"');
+  log('A ✓ Send from "Study log" posted to "Study log"');
 
   // ── B: SWITCH WHILE STILL RECORDING; CHECKMARK PRESSED FROM B ────────
   // His literal description. The recording must survive the switch (a
@@ -221,7 +221,7 @@ export default async function run({ page, log, mock }) {
   await clickRow(page, CHAT_A);
   await settleAt(page, 'DICT-A-SEED');
   await startDictating(page);
-  log('B: dictating in "Dream log", switching away mid-recording');
+  log('B: dictating in "Study log", switching away mid-recording');
 
   await clickRow(page, CHAT_B);
   await settleAt(page, 'DICT-B-SEED');
@@ -260,7 +260,7 @@ export default async function run({ page, log, mock }) {
   //      instead of splicing into the composer under his thumb.
   // Driven with a MockSTTProvider exactly as dictate-cursor-injection
   // does — no WebRTC, no network.
-  const REALTIME_TEXT = 'live dictation into the dream log';
+  const REALTIME_TEXT = 'live dictation into the study log';
   const STRAGGLER = 'the straggler final flushed during teardown';
 
   await clickRow(page, CHAT_A);
@@ -292,7 +292,7 @@ export default async function run({ page, log, mock }) {
   }), REALTIME_TEXT);
   assert((await composerValue(page)).includes(REALTIME_TEXT),
     `C1: realtime dictation must land in the composer of the chat it is aimed at, got "${await composerValue(page)}"`);
-  log('C1: dictating live in "Dream log"');
+  log('C1: dictating live in "Study log"');
 
   await clickRow(page, CHAT_B);
   await settleAt(page, 'DICT-B-SEED');

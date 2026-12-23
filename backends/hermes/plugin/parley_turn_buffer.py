@@ -31,7 +31,7 @@ def _epoch(value: Any) -> float:
     ``time.time()``; sorting the two shapes together raised
     ``TypeError: '<' not supported between 'float' and 'str'`` on every
     mid-turn transcript replay that had at least one call and one result
-    (GET /v1/conversations/{id}/items, field 2026-09-07). Unparseable or
+    (GET /v1/conversations/{id}/items, Regression). Unparseable or
     missing values fall back to "now" so ordering degrades, never crashes.
     """
     if isinstance(value, bool):

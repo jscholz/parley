@@ -1,4 +1,4 @@
-// Phone numbers in agent replies: tap → Call / Copy (field 2026-10-20).
+// Phone numbers in agent replies: tap → Call / Copy.
 // The field reply carried `[020 3974 6690](tel:+442****6690)` — hermes'
 // redaction masked the target and the bold rule turned it into
 // "+44 2<strong><strong>6690" on the iPhone dial sheet. Asserts the link

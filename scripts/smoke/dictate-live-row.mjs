@@ -2,7 +2,7 @@
 //   - the composer's bottom row becomes the dictation row (✕ · waveform ·
 //     timer · ■ · ↑; "Connecting…" first) while the text box stays where it
 //     is and stays editable;
-//   - a final dictated mid-sentence is FITTED where it lands (his example:
+//   - a final dictated mid-sentence is FITTED where it lands (regression case:
 //     "Can you add a section| about where we landed" + "At the bottom." →
 //     "Can you add a section at the bottom about where we landed");
 //   - the join rule drops a pause's full stop between two dictated finals
@@ -151,7 +151,7 @@ export default async function run({ page, log }) {
   }, undefined, { timeout: 6_000, label: `${label}: dictation should be over and its row gone` });
   const click = (sel) => page.evaluate((s) => document.querySelector(s)?.click(), sel);
 
-  // ── 1. The row, an editable text box, his mid-sentence example, two-pass replace ──
+  // ── 1. The row, an editable text box, a mid-sentence example, two-pass replace ──
   await setTwoPass(true);
   await setComposer(HIS_BEFORE + HIS_AFTER, HIS_BEFORE.length);
   const pcsBefore = await page.evaluate(() => window.__TEST_FAKE_PCS__.length);

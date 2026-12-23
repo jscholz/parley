@@ -383,7 +383,7 @@ export class HTTPAgentUpstream implements UpstreamAgent {
     // `/health` (which on openclaw is the gateway's own built-in
     // route — passes even when the parley plugin failed to load).
     // Backend plugin exposes both /health and /v1/health to the same
-    // handler. Field bug 2026-05-15: pointed the proxy at openclaw
+    // handler. Regression: pointed the proxy at openclaw
     // and the bare /health check passed even though the parley
     // plugin wasn't serving any /v1/* routes.
     try {

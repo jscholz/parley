@@ -1,9 +1,7 @@
 // A session moves to the top of the sidebar — and under "Today" — the
 // moment something happens in it, not when the server's list catches up.
 //
-// Field 2026-12-05: "I resumed an old thread … the turn landed, and then a
-// couple of seconds passed before that session got pulled up to the today
-// section of the sidebar. I'd like that to be instantaneous." A send in an
+// Regression: activity left resumed threads buried A send in an
 // existing session changed nothing locally; the row only moved when the
 // session list was re-fetched after the turn.
 //

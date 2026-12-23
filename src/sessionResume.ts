@@ -55,7 +55,7 @@ import * as status from './status.ts';
  *  promotion grows the in-memory transcript past what the messages cache
  *  holds, and without writing it through a switch-away-and-back would
  *  cache-paint the pre-reply rows and the reply would vanish until the
- *  (slow) server reconcile heals it (field bug 2026-06-14). Fire-and-
+ *  (slow) server reconcile heals it. Fire-and-
  *  forget; the cap keeps a pathological session from eating disk. This is
  *  also what makes deep pins "get faster warm" — without it IDB only ever
  *  holds the newest page. */
@@ -212,7 +212,7 @@ export function replaySessionMessages(
   chat.releaseBootScrollSave();
 
   // Live-viewport snapshot for the "anchor key vanished" fallback below
-  // (field 2026-09-0x: a switch's cache render settles the user on some
+  // (regression: a switch's cache render settles the user on some
   // bubble, then a DELAYED server reconcile replaces the transcript with
   // a page whose id/key sequence doesn't match — sessionDrawer's
   // sameTranscript() sees ANY id mismatch as "different transcript" and
@@ -296,7 +296,7 @@ export function replaySessionMessages(
   //   - FIRST paint of this chat since page load (boot resume) counts as
   //     a switch even though the view pointer already says "same
   //     session": the DOM holds at most a stale snapshot, and the local
-  //     cache can hold thousands of rows (field 2026-10-16: boot resume
+  //     cache can hold thousands of rows (Regression: boot resume
   //     of a 2,879-row cache built every bubble in one go).
   const firstPaintThisLoad = !paintedThisLoad.has(id);
   paintedThisLoad.add(id);
@@ -305,7 +305,7 @@ export function replaySessionMessages(
       // Bounded mount: an open AT a message (Activity row, notification,
       // pin from another chat) builds the window AROUND that message — it
       // is in the DOM right after the render, as the lookup below needs —
-      // instead of mounting the whole cache (field 2026-12-01: 839 rows on
+      // instead of mounting the whole cache (Regression: 839 rows on
       // screen from an Activity tap). In the chat already on screen the
       // held window grows to include it; nothing is unmounted.
       const row = messages.find((it: any) => it && (String(it.id) === targetMessageId
@@ -354,11 +354,11 @@ export function replaySessionMessages(
   if (sameSession && !targetMessageId) {
     // A re-render of the chat ALREADY ON SCREEN fetches only the TAIL
     // page. Merge it so loaded-earlier history the user scrolled up to
-    // load survives (field bug 2026-06-15 for the post-reply durable
+    // load survives (Regression for the post-reply durable
     // refresh / disconnect reconcile). The drawer switch's own late
     // server callback is the same situation: the cache render committed
     // the view seconds ago, the user has been scrolling since and
-    // load-earlier has already prepended older pages — field 2026-10-09
+    // load-earlier has already prepended older pages — Regression
     // (morning walk, cellular): the page landed ~2s after the tap,
     // replaced the buffer wholesale, ~100 rows above the viewport
     // vanished, and the transcript collapsed under the user's finger
@@ -448,7 +448,7 @@ export function replaySessionMessages(
   //     saved against the current maxTop falsely fires "at-edge" when the
   //     initial cache render is partial (a 335-message chat painting just
   //     200 → maxTop=6958 even though the chat's true height ends up
-  //     12836). Field bug 2026-05-24 (scroll_save_failing2.mov sequel):
+  //     12836). Regression (scroll_save_failing2.mov sequel):
   //     [pitch deck] mid-history restored to bottom + repin → drift
   //     5385px as more bubbles + tool rows + images rendered.
   if (opts?.preserveScrollIfLive && sameSession && !targetMessageId) {
@@ -470,7 +470,7 @@ export function replaySessionMessages(
     // still runs.
     if (chat.isPinnedToBottom()) chat.forceScrollToBottom();
   } else if (sameSession && Date.now() - chat.lastUserScrollGestureAt() < 1500 && !targetMessageId) {
-    // #202 (field 2026-06-12): a same-session re-resume (server callback
+    // #202: a same-session re-resume (server callback
     // landing seconds after the cache render on a slow link) must NOT
     // re-apply the saved position while the user is actively scrolling —
     // the restore yanks the view out from under their finger. The live
@@ -512,7 +512,7 @@ export function replaySessionMessages(
         // We are NOT at the bottom — assert it so a stray autoScroll (or a
         // false-positive isPinned() at the post-clear scrollTop≈0) can't
         // snap us to the live edge while the chat finishes rendering and
-        // fight this anchor restore. Field 2026-05-26 (pitch deck).
+        // fight this anchor restore. Regression (pitch deck).
         chat.setPinnedToBottom(false);
         // NO load-earlier suppress here. The anchor restore lands the
         // user back on the SAME bubble they were viewing, with the SAME
@@ -520,7 +520,7 @@ export function replaySessionMessages(
         // we don't need a 1.5s suppress window — the chat IS in a
         // user-meaningful position immediately after restoreAnchor,
         // and any subsequent scroll-to-top is a genuine user gesture
-        // that should fire load-earlier. Field bug 2026-05-25 (smoke):
+        // that should fire load-earlier. Regression (smoke):
         // load-earlier-history failed because two duplicate resumes
         // both ran the anchor branch (cache-cb + server-cb path), the
         // second suppress blocked the smoke's immediate scrollTop=0.
@@ -624,11 +624,11 @@ function scheduleAtBottomRepin(): void {
   // user scrolls up off the bottom this re-pin yields — it can no longer
   // fight the user. The old wheel/touch/pointerdown "intent" detection
   // missed programmatic + rerender-driven scrolls and snapped the user back
-  // to the bottom (field 2026-05-27: scroll-up didn't stick). Follow-the-
+  // to the bottom (Regression: scroll-up didn't stick). Follow-the-
   // tail during streaming is handled by autoScroll() on each append; this
   // RO just covers async height growth (play-bars, late images) post-restore.
   // ALSO yield once the user has scroll-gestured on the transcript since
-  // this repin was armed (field 2026-07-27, scroll-jump-diag-harness
+  // this repin was armed (Regression, scroll-jump-diag-harness
   // variant 1): a wheel-up's first ~300px keeps isPinnedToBottom() true
   // (PINNED_THRESHOLD_PX is generous by design), so within that window a
   // late server render's height growth woke this RO and yanked the view
@@ -693,7 +693,7 @@ function drillScrollTo(target: HTMLElement): void {
   // load-earlier prepend that brought the target into view) and
   // snaps scrollTop back to scrollHeight — the drillScrollTo retries
   // race against repin and the user lands at the wrong position.
-  // Field bug 2026-05-25 (pin-drawer-cycle-scrollback · mobile flake).
+  // Regression (pin-drawer-cycle-scrollback · mobile flake).
   cancelActiveAtBottomRepin?.();
   // De-pin so autoScroll() in rerenderInto (the follow-tail hook we
   // added with the virtualizer gut) doesn't snap us back to the bottom
@@ -702,7 +702,7 @@ function drillScrollTo(target: HTMLElement): void {
   // to scrollHeight on a duplicate-resume render after drillScrollTo.
   //
   // HOLD the de-pin, don't just set it (depin-vs-reconcile-repin race,
-  // field 2026-07-21, activity-row-drills-to-bubble 2/5 flake once a
+  // Regression, activity-row-drills-to-bubble 2/5 flake once a
   // tap-time unread-clear shifted the timing). Two-part pathology:
   //   1. The target bubble can be transiently MIS-SORTED to the tail
   //      when the drill render runs (a background reply's live-envelope
@@ -823,11 +823,11 @@ const DRILL_SETTLE_MS = 1500;
  *  in the DOM, then scroll-and-flash it. Driven by the pin-drawer
  *  jump path (and any cmdk hit on a message OLDER than the resume
  *  window). Caps at 10 pages (~500 msgs) so a stale msgId can't drive
- *  an unbounded backfill. Field bug 2026-05-13. */
+ *  an unbounded backfill. Regression. */
 /** The DOM selector for a drill target. Bubbles are keyed by
  *  `parley_id || id` (projection.ts), but a target can arrive as EITHER
  *  of those — the plugin's search used to hand out the bare state.db
- *  rowid (field 2026-10-10: "raptor" → pitch-deck session, the around
+ *  rowid (Regression: a search hit opened a long session, the around
  *  window held the row under `msg_…` and the lookup by "41808" found
  *  nothing, so the drill crawled ten tail pages and gave up with no
  *  spinner and no message). Resolve through the store: whichever id the
@@ -937,7 +937,7 @@ function fetchAroundWindowOnce(chatId: string, targetMessageId: string): Promise
   // (pending:turn:…, turn:status, gap:…, …) has no server-side row to
   // build an `around=` window on. This is the round trip §1 of
   // UX_DETERMINISM_PLAN.md caught (`around=pending:turn:umsg_…`, n=0,
-  // field 2026-09-05). Skip the fetch and report shape-compatible
+  // Regression). Skip the fetch and report shape-compatible
   // "not found" so every caller falls back exactly as it would for a
   // deleted/missing target — never issue the doomed request.
   if (!isDurableMessageKey(targetMessageId)) {
@@ -972,8 +972,7 @@ function fetchAroundWindowOnce(chatId: string, targetMessageId: string): Promise
 // AFTER the user's first manual drill to it (drillViaAroundWindow →
 // putWindow). So the FIRST click on each pin pays the full cold ?around=
 // round trip — the "ages"-long spinner on a slow link — and only after
-// cycling every pin once did they all turn instant (redacted, CAP,
-// 2026-06-15). warmPrefetch warms top-recent session TAILS, not pin
+// cycling every pin once did they all turn instant. warmPrefetch warms top-recent session TAILS, not pin
 // around-windows, so it never closed this gap. Fix: warm each pinned
 // message's window in the background — on boot (after pins hydrate) and on
 // pin-add — so the first real click is a cache hit. Bounded: one ?around=
@@ -1034,7 +1033,7 @@ export async function prewarmPinnedWindows(): Promise<void> {
 // Activity around-window prewarm — same class of fix as the pin prewarm
 // above, applied to the activity tray.
 //
-// Field report (CAP, 2026-06-15): a cron/agent_reply row arrives in the
+// regression (CAP, 2026-06-15): a cron/agent_reply row arrives in the
 // activity tray; clicking it routes to the right session but the message
 // isn't there and loads ~20s later. Root cause is identical to the pin
 // case: an activity item carries BOTH a chatId and a messageId
@@ -1331,9 +1330,7 @@ async function drillViaSerialOlderPages(
   if (!transcriptEl) return;
   let cursor = initialFirstId;
   let hasMore = initialHasMore;
-  // A load is in progress for the whole crawl — say so (his 2026-10-10
-  // rule: "if there's a load required, the wheel should come up
-  // immediately"). The around-drill's own spinner was removed in its
+  // Show loading feedback immediately for the whole crawl. The around-drill's own spinner was removed in its
   // finally before this fallback started, so without this the user
   // watched a static tail for 4–5s of silent paging.
   transcriptEl.classList.add('transcript-loading');

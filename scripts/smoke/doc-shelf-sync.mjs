@@ -1,6 +1,4 @@
-// Docs shelf sync (2026-10-24). Field: "it confuses me to have different
-// write panel documents and meetings open between my laptop and CAP, and
-// having them synchronized would be useful." The open set + tab order
+// Docs shelf sync (2026-10-24). Field: open documents differed across devices The open set + tab order
 // live on the proxy; every device converges on it.
 //   (a) a doc_show on THIS device → the shelf record gains it (outbound);
 //   (b) the OTHER device opens a doc this one never received → it
@@ -68,7 +66,7 @@ export default async function run({ page, log, mock }) {
   assert(/BRAVO-MARK/.test(bravoBody), 'content came from the doc cache');
   log('inbound: remote open → tab here, content fetched, reader untouched, no dot ✓');
 
-  // (c0) MERGE, not intersect (field 2026-10-24: the CAP closed a bunch of
+  // (c0) MERGE, not intersect (Regression: the CAP closed a bunch of
   // docs on first contact): a doc opened here that the shelf has NEVER
   // known must survive a remote write that lacks it, and go up.
   mock.pushEnvelope({ type: 'doc_show', chat_id: CHAT_ID, title: 'Charlie doc', content: '# Charlie\n\nCHARLIE-MARK', format: 'markdown', path: '/w/charlie.md' });
@@ -91,7 +89,7 @@ export default async function run({ page, log, mock }) {
   const tabsC = await until(async () => { const t = await tabTitles(page); return !t.includes('Alpha doc') ? t : null; }, 6000);
   assert(tabsC && tabsC.join(',') === 'Bravo doc,Charlie doc', `remote close of a KNOWN doc closes here, nothing else moves (got ${JSON.stringify(tabsC)})`);
   log('close-sync: remote close of a known doc → closed here ✓');
-  // …and it is undoable here too (field 2026-10-26): the pop-up names the
+  // …and it is undoable here too: the pop-up names the
   // other device; a click on its body dismisses it (the undo path itself is
   // the same restoreDocs the local close uses).
   const remoteUndo = await page.evaluate(() => { const b = document.querySelector('.doc-undo-bar'); return { hidden: !b || b.hidden, text: b?.querySelector('.doc-undo-text')?.textContent || '' }; });

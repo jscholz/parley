@@ -24,7 +24,7 @@
 //     through silently.
 //
 // Read-only — no message sends. Uses two long real chats
-// ([pitch deck] 335 msgs + 160 tools; [redacted] 99 msgs). Install-only
+// ([A] 335 msgs + 160 tools; [B] 99 msgs). Install-only
 // so it doesn't run in the default suite — but drift assertion gives
 // it teeth when explicitly invoked.
 //
@@ -34,13 +34,13 @@
 import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
 
 export const NAME = 'scroll-real-tool-chats-diag';
-export const DESCRIPTION = 'Real backend A↔B↔A on redacted\'s tool-heavy chats — anchor message identity + ≤50px offset (regression guard for partial-render at-edge bug)';
+export const DESCRIPTION = 'Real backend A↔B↔A on tool-heavy chats — anchor message identity + ≤50px offset (regression guard for partial-render at-edge bug)';
 export const STATUS = 'install-only';
 export const BACKEND = 'real';
 const OFFSET_TOLERANCE_PX = 50;
 
-const CHAT_PITCH = 'parley:redacted-53aa-4819-b594-d21652c89397';  // [pitch deck], 335 msgs, 160 tools
-const CHAT_JOAM = 'parley:redacted-1902-42af-a348-649e9c5a0bc4';   // [redacted], 99 msgs
+const CHAT_A = process.env.SMOKE_SCROLL_CHAT;
+const CHAT_B = process.env.SMOKE_SECOND_CHAT;
 
 async function snap(page) {
   return page.evaluate(() => {
@@ -92,6 +92,7 @@ async function wheelToFraction(page, fromTopFraction) {
 }
 
 export default async function run({ page, log }) {
+  if (!CHAT_A || !CHAT_B) throw new Error('Set SMOKE_SCROLL_CHAT and SMOKE_SECOND_CHAT');
   const scrollLogs = [];
   page.on('console', (msg) => {
     const t = msg.text();
@@ -105,8 +106,8 @@ export default async function run({ page, log }) {
 
   // Long settle on first paint — real chat with 335 msgs takes a beat
   // to render bubbles + tool rows + images.
-  log('opening [pitch deck]…');
-  await clickRow(page, CHAT_PITCH);
+  log('opening [A]…');
+  await clickRow(page, CHAT_A);
   await page.waitForTimeout(3000);
 
   let s = await snap(page);
@@ -118,22 +119,22 @@ export default async function run({ page, log }) {
   const pitchMid = await snap(page);
   log(`pitch mid: scrollTop=${pitchMid.scrollTop} maxTop=${pitchMid.maxTop} firstVisible=${JSON.stringify(pitchMid.firstVisible)}`);
 
-  // Switch to [redacted].
-  log('switching to [redacted]…');
-  await clickRow(page, CHAT_JOAM);
+  // Switch to [B].
+  log('switching to [B]…');
+  await clickRow(page, CHAT_B);
   await page.waitForTimeout(2500);
-  const joamLoaded = await snap(page);
-  log(`redacted loaded: scrollTop=${joamLoaded.scrollTop} maxTop=${joamLoaded.maxTop}`);
+  const secondChatLoaded = await snap(page);
+  log(`secondChat loaded: scrollTop=${secondChatLoaded.scrollTop} maxTop=${secondChatLoaded.maxTop}`);
 
-  // Scroll redacted around so saves fire for it too.
+  // Scroll B around so saves fire for it too.
   await wheelToFraction(page, 0.4);
   await page.waitForTimeout(600);
-  const joamMid = await snap(page);
-  log(`redacted mid: scrollTop=${joamMid.scrollTop} firstVisible=${JSON.stringify(joamMid.firstVisible)}`);
+  const secondChatMid = await snap(page);
+  log(`secondChat mid: scrollTop=${secondChatMid.scrollTop} firstVisible=${JSON.stringify(secondChatMid.firstVisible)}`);
 
-  // Switch back to [pitch deck].
-  log('switching back to [pitch deck]…');
-  await clickRow(page, CHAT_PITCH);
+  // Switch back to [A].
+  log('switching back to [A]…');
+  await clickRow(page, CHAT_A);
   // Long wait to let tool rows / images finish rendering. The
   // hypothesis is that a SECOND wave of layout shift fires AFTER the
   // initial restore, dragging the viewport off the saved position.
@@ -161,13 +162,13 @@ export default async function run({ page, log }) {
   assert(pitchMid.firstVisible?.key && pitchRestored.firstVisible?.key,
     `must capture firstVisible at both points (before=${JSON.stringify(pitchMid.firstVisible)} after=${JSON.stringify(pitchRestored.firstVisible)})`);
   assert(pitchMid.firstVisible.key === pitchRestored.firstVisible.key,
-    `[pitch deck] anchor bubble must match across switch: ` +
+    `[A] anchor bubble must match across switch: ` +
     `before=${pitchMid.firstVisible.key} after=${pitchRestored.firstVisible.key}`);
   const offsetDrift = Math.abs(
     (pitchRestored.firstVisible.topRelToViewport ?? 0) - (pitchMid.firstVisible.topRelToViewport ?? 0)
   );
   assert(offsetDrift <= OFFSET_TOLERANCE_PX,
-    `[pitch deck] anchored bubble offset drifted ${offsetDrift}px ` +
+    `[A] anchored bubble offset drifted ${offsetDrift}px ` +
     `(want ≤${OFFSET_TOLERANCE_PX}). ` +
     `before=${pitchMid.firstVisible.topRelToViewport} after=${pitchRestored.firstVisible.topRelToViewport}`);
 }

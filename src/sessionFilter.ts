@@ -14,8 +14,7 @@
  *     are dropped entirely — they shouldn't filter the list to nothing.
  *   - Empty input → pass-through (no filtering).
  *
- * Match fields (2026-09-12 redesign — his report: "why is there a hit
- * without a string match?"): a row matches on what the drawer SHOWS —
+ * Match fields (2026-09-12 redesign — Regression: match reasons were unclear): a row matches on what the drawer SHOWS —
  * its display label (title, else first-message snippet, else raw id)
  * plus the source chip. ALL terms+globs must hit in that text. Hidden
  * fields (the snippet behind a title, rolled-up agent session ids)

@@ -12,7 +12,7 @@ Before this module the plugin never implemented them and the PWA
 inferred "is the agent working?" from typing pulses, reply_finals,
 heartbeats and open tool rows. Any of those arriving late (a typing
 tick racing the final, a tool row with no result) resurrected
-"Thinking" on a chat that was long done (field 2026-09-13, -15, -23).
+"Thinking" on a chat that was long done.
 This is the fact those guesses were standing in for.
 
 Pure bookkeeping: no I/O, no asyncio. The adapter turns the dicts
@@ -98,7 +98,7 @@ class TurnLifecycle:
             # A complete that cannot name its turn (an event with no
             # message_id whose minted id did not survive) still ends ONE
             # anonymous turn — the oldest without a Parley bubble — rather
-            # than leaving the chat active forever (field 2026-10-05).
+            # than leaving the chat active forever.
             for anon_id, anon in turns.items():
                 if not anon.get("user_message_id"):
                     turn_id, entry = anon_id, turns.pop(anon_id)

@@ -4,10 +4,7 @@
  * cards, user attachments, and LINKS to image files — and PDFs (chips and
  * links, 2026-10-15), shown in a native PDF frame.
  *
- * Field: "I clicked on an image link from my agent, which opened it up
- * in Parley with this view, and there's no way to dismiss it or go back
- * to the chat … It opens a new window, which wasn't obvious. It should
- * do it in place and be able to be dismissible." Bubble links are
+ * Field: an image link opened outside the viewer Bubble links are
  * stamped target=_blank; in an installed PWA that spawns a bare app
  * window with no chrome and no way back.
  *
@@ -44,8 +41,7 @@ export function isPdfHref(href: string | null | undefined): boolean {
 }
 
 /** data: URLs can't be shown (Chrome blocks data: PDFs in frames and
- *  top-level windows — field 2026-10-15: "opens the browser URL that
- *  doesn't work (seems like raw data?)"); convert to a blob: URL. */
+ *  top-level windows — Regression: the browser opened an unusable raw URL); convert to a blob: URL. */
 function dataUrlToBlobUrl(dataUrl: string): string {
   const m = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(dataUrl);
   if (!m) return dataUrl;

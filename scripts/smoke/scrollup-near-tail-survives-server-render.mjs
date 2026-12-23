@@ -1,8 +1,5 @@
 // A small scroll-up near the tail of a chat must survive every later
-// re-render of that chat (field 2026-11-29: "I tried scrolling up in a
-// long session and on my first three rolls of the wheel, when I let go, it
-// jumped back to the bottom, then finally proceeded — felt like a caching
-// effect").
+// re-render of that chat (Regression: scrolling up snapped back to the tail).
 //
 // Mechanism: reopening a chat paints the cache, then the server copy lands
 // (seconds later for a long session, and again for each backfill stage)

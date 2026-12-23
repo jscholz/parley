@@ -2,12 +2,7 @@
 // flight must INSTANTLY mint a blank chat, and the in-flight resume's
 // late continuation must not repaint the prior session over it.
 //
-// Field report (2026-06-16, verbatim): "I just did it [New chat], and it
-// created a new session but had a spinner in it for about ten seconds.
-// When that spinner finished, it showed a session transcript rather than
-// just being a blank window. And so I hit new chat again, and then I get
-// my new chat without a spinner waiting for input. That middle step
-// shouldn't happen."
+// Regression): a new session opened with a stuck spinner
 //
 // Two coupled defects in the new-chat handler (main.ts #sb-new-chat):
 //

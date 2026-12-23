@@ -322,7 +322,7 @@ test('appendLiveRows: announces only newly created rows as one live_rows envelop
   __setLiveRowsCallerForTests(null);
 });
 
-// ── live calls are not listed as meetings (owner, 2026-12-20) ─────────
+// ── live calls are not listed as meetings ─────────
 
 import { captureListKind, filterCapturesByKind, handleCaptureList, liveCallCaptureIds, __resetLiveCallIdsCacheForTests } from '../capture.ts';
 import { withoutHiddenCaptures } from '../docShelf.ts';

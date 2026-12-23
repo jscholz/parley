@@ -1,7 +1,7 @@
 """Durable copies of what the USER attached to a message, so the
 transcript can show (and the user can download) them after any rebuild.
 
-Field 2026-10-11: three images uploaded with a message were visible in
+Regression: three images uploaded with a message were visible in
 the live bubble only. History rows carry text, the agent's copies live in
 /tmp (mode 600, swept), so the first transcript rebuild — here a
 memory-context injection — dropped them: "where did they go?".
@@ -58,7 +58,7 @@ def thumb_url_for(user_message_id: str, idx: int) -> str:
 # Image types browsers (Chrome, Firefox, non-Apple) cannot show inline. The
 # model sees them fine (hermes image_routing re-encodes via Pillow), so the
 # chat renders a JPEG thumbnail written at upload time instead of a broken
-# image (field 2026-10-27: "I don't get thumbnails for HEIC images").
+# image (Regression: HEIC thumbnails were missing).
 THUMB_MIMES = frozenset({"image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence", "image/tiff", "image/bmp"})
 THUMB_EXTS = frozenset({"heic", "heif", "hif", "tif", "tiff", "bmp"})
 THUMB_MAX_PX = 1280
@@ -192,7 +192,7 @@ def attachments_for(parley_db: Any, user_message_ids: Iterable[str]) -> Dict[str
 
 # A served user row whose parley_id isn't the send's umsg id (hermes stored
 # the turn under a second state row — "legacy:<id>" — e.g. after image
-# routing expanded it; field 2026-10-15, a 94-page PDF upload lost its chip)
+# routing expanded it; Regression, a 94-page PDF upload lost its chip)
 # is matched to the umsg send of the same chat within this many seconds.
 _NEARBY_SEND_S = 120.0
 
@@ -222,7 +222,7 @@ def _nearby_send_attachments(parley_db: Any, chat_id: str, created_at: float, ta
 # when the turn is multimodal (an image/PDF attached): the injected text
 # part is durable for prompt-cache parity (hermes #71998). hermes strips it
 # on replay; the transcript read must too, or the bubble shows a 20k-char
-# "<memory-context>" dump instead of the user's words (field 2026-10-20,
+# "<memory-context>" dump instead of the user's words (Regression,
 # a CAP photo upload; also 10-11 and 10-15 — every leak was an upload).
 _MEMORY_CONTEXT_RE = re.compile(r"\s*<\s*memory-context\s*>[\s\S]*?</\s*memory-context\s*>\s*", re.IGNORECASE)
 
@@ -289,9 +289,7 @@ def attach_user_attachments(parley_db: Any, items: List[Dict[str, Any]], chat_id
 
 def attachment_meta(raw_attachments: Any, user_message_id: str) -> List[Dict[str, Any]]:
     """What OTHER devices need to know about this send's files, computed
-    from the request before the turn runs (2026-10-24, field: "I uploaded
-    a PDF from the CAP and looked at it from my desktop, and I didn't
-    see any evidence that the PDF was attached"). The cross-device
+    from the request before the turn runs (regression: a mobile PDF was invisible on desktop). The cross-device
     ``user_message`` broadcast carried only the text; the durable copies
     exist (persist_user_attachment) but a device that rendered the
     bubble from the broadcast never learned of them.

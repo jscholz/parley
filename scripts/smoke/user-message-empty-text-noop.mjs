@@ -1,4 +1,4 @@
-// Field bug 2026-05-11: "I lost a user bubble" report.
+// Regression: a user message disappeared report.
 //
 // Diagnosis: handleUserMessage's upsert was unconditional on `text`,
 // with a `text || ''` fallback. A user_message envelope carrying an

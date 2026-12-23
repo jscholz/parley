@@ -1,6 +1,4 @@
-// Unified pin+tail buffer (#227). Field complaint: "the pin and the tail
-// are mutually exclusive, and I often have to reload the pin or tail based
-// on my clicks." The old deep-drill REPLACED the tail-anchored transcript
+// Unified pin+tail buffer (#227). Field complaint: keep pinned messages alongside recent replies The old deep-drill REPLACED the tail-anchored transcript
 // with a floating around-window centered on the target, so the live tail
 // vanished until a scroll-down walk (or jump-to-latest) re-fetched it.
 //

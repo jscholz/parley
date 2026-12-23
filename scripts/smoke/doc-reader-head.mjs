@@ -1,7 +1,4 @@
-// FIELD, redacted 2026-11-06: "If I'm in a doc I have to scroll all the
-// way to the top to close it … you float that row with the open chat and
-// the expand and download. You just don't do it with the X. Also, that
-// header is a bit ugly … cobbled together."
+// Regression: closing a long document required scrolling to the top
 //
 // The reader head is ONE sticky block, first in the body:
 //   H1  structure — exactly one head; it holds the title row (glyph,

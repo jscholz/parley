@@ -18,7 +18,7 @@ def cfg(tmp_path):
     pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                             serialization.NoEncryption()).decode()
     p = tmp_path / "AuthKey_ABC1234567.p8"; p.write_text(pem)
-    return {"path": str(p), "pub": key.public_key(), "cfg": apns.ApnsConfig(pem, "ABC1234567", "redacted", "com.example.parley", "sandbox")}
+    return {"path": str(p), "pub": key.public_key(), "cfg": apns.ApnsConfig(pem, "ABC1234567", "AB12CD34EF", "com.example.parley", "sandbox")}
 
 
 def _b64url_decode(s: str) -> bytes:
@@ -30,7 +30,7 @@ def test_provider_token_is_a_valid_es256_jwt(cfg):
     tok = apns.provider_token(cfg["cfg"], now=1_700_000_000)
     h, c, sig = tok.split(".")
     assert json.loads(_b64url_decode(h)) == {"alg": "ES256", "kid": "ABC1234567"}
-    assert json.loads(_b64url_decode(c)) == {"iss": "redacted", "iat": 1_700_000_000}
+    assert json.loads(_b64url_decode(c)) == {"iss": "AB12CD34EF", "iat": 1_700_000_000}
     raw = _b64url_decode(sig); assert len(raw) == 64
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -59,7 +59,7 @@ def test_error_prune_classification():
 
 
 def test_config_from_env_gates_on_all_fields_and_readable_key(cfg):
-    base = {"APNS_KEY_P8_PATH": cfg["path"], "APNS_KEY_ID": "ABC1234567", "APNS_TEAM_ID": "redacted",
+    base = {"APNS_KEY_P8_PATH": cfg["path"], "APNS_KEY_ID": "ABC1234567", "APNS_TEAM_ID": "AB12CD34EF",
             "APNS_BUNDLE_ID": "com.example.parley"}
     c = apns.config_from_env(base)
     assert c and c.env == "sandbox" and c.host.startswith("https://api.sandbox")

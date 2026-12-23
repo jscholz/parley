@@ -1,6 +1,6 @@
 // Pins the Listen-turn durability contract (src/memoOutbox.ts
 // transcribeListenTurn + the listenTurn flush branch). Regression guard
-// for the 2026-06-10 field bug: a committed turn-based call utterance was
+// for the regression: a committed turn-based call utterance was
 // POSTed to /transcribe with a bare fetch (no timeout, no persistence) —
 // the connection died, the request hung, and ending the call evaporated
 // the turn entirely. The fix routes committed listen turns through the

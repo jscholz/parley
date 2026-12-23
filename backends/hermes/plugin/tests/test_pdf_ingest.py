@@ -1,5 +1,5 @@
 """PDF uploads become text + a few page images (2026-10-18). Field: a
-94-page tax return inlined as 94 page images put one turn past the
+94-page annual report inlined as 94 page images put one turn past the
 model's window, and compression can't shrink the turn being answered."""
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ def test_complete_scanned_pdf_has_no_note(pdf):
 
 def test_user_rows_lose_hermes_memory_context(pdf):
     """Multimodal turns: hermes stores the recalled-memory block inside the
-    user row; the transcript read strips it (field 2026-10-20)."""
+    user row; the transcript read strips it."""
     import importlib
     plugin, _ = pdf
     up = importlib.import_module(f"{plugin.__name__}.parley_user_uploads")

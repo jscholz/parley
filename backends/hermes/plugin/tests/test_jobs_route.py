@@ -16,6 +16,8 @@ from .. import parley_route_jobs as jobs_route
 
 @pytest.fixture()
 def store(tmp_path, monkeypatch):
+    # The execution ledger resolves HERMES_HOME independently of use_cron_store.
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     from cron import jobs as cron_jobs
     monkeypatch.setattr(jobs_route, "_model_catalog_options", lambda: [
         {"value": "gpt-6-astra", "label": "GPT-6 Astra", "group": "OpenAI Codex"},
@@ -162,8 +164,7 @@ def test_bulk_model_update_aborts_config_write_when_a_pin_clear_fails(store, mon
 
 
 def test_run_now_fires_immediately_and_reports_the_run(store):
-    """Run now no longer marks the job due for the next tick (his 2026-09-12
-    report: the button appeared to do nothing for up to a minute). It
+    """Run now no longer marks the job due for the next tick (previously, the button appeared to do nothing for up to a minute). It
     fires through the scheduler's claim-and-fire path and the response
     carries the run just started so the card can show progress."""
     before = store["jobs"].get_job(store["a"])["next_run_at"]

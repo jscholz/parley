@@ -2,7 +2,7 @@
 // owed — the next lifecycle event re-runs it even when its own gap is
 // short, and a bounded backoff retry covers the no-further-event case.
 //
-// Field bug 2026-06-12 (CAP): foregrounding the app on a cold radio
+// Regression (CAP): foregrounding the app on a cold radio
 // fired visibility→forceReconnect with a big gap, the reconcile fetch
 // failed (network not up yet), and the 'online' event ~3s later was
 // skipped by the <10s gap check — leaving a stale transcript with
@@ -109,7 +109,7 @@ export default async function run({ page, log, mock }) {
     const ids = await page.evaluate(() =>
       Array.from(document.querySelectorAll('#transcript .line[data-message-id]'))
         .map((l) => l.getAttribute('data-message-id')));
-    assert(false, `BUG (#204, field 2026-06-12): failed reconcile must stay owed — transcript still stale after network recovered (ids=${JSON.stringify(ids)})`);
+    assert(false, `BUG (#204, Regression): failed reconcile must stay owed — transcript still stale after network recovered (ids=${JSON.stringify(ids)})`);
   }
   const text = await page.evaluate(
     (mid) => document.querySelector(`#transcript .line[data-message-id="${CSS.escape(mid)}"]`)?.textContent || '',

@@ -76,7 +76,7 @@ export async function launchSharedBrowser({ headed = false } = {}) {
       '--use-fake-device-for-media-stream',
       // Extra flags for one-off investigations, e.g.
       // SMOKE_EXTRA_ARGS=--force-renderer-accessibility (what macOS assistive
-      // tools switch on in a real browser; field 2026-11-29).
+      // tools switch on in a real browser; Regression).
       ...(process.env.SMOKE_EXTRA_ARGS ? process.env.SMOKE_EXTRA_ARGS.split(/\s+/).filter(Boolean) : []),
     ],
   });
@@ -500,7 +500,7 @@ export function assert(cond, msg) {
  * real playback — never a latch. Once a reply round is over and nothing
  * is coming out of the speaker, it must be false; if it isn't, the mic
  * is wedged and the user's next utterance goes nowhere. That is the
- * 2026-08-26 field bug, and its whole family.
+ * regression, and its whole family.
  *
  * Cheap enough to drop at the end of ANY voice scenario, which is the
  * point: broad coverage beats one clever test. Call it after a reply

@@ -3,7 +3,7 @@
 Runs your existing Claude Code install as a parley agent via the
 **Claude Agent SDK** (`@anthropic-ai/claude-agent-sdk`) — no forks, no CLI
 scraping, no protocol changes. Design per
-`parley-claude-code-backend-research-2026-07-07.md` (redacted
+`parley-claude-code-backend-research-2026-07-07.md` (local Hermes fork
 workspace docs).
 
 **Status: standalone module + unit tests.** Compiles (strict tsc) and is
@@ -155,7 +155,7 @@ round-trip (allow / deny / free-text deny); display_doc → doc_show;
 barge-in via interrupt; cwd allowlist validation; mid-turn inflight
 replay buffer (`getMessages().inflight`, converges with hermes/openclaw
 so a reconnect during a live turn regroups its tools under one activity
-row instead of an orphan-per-call fragment — field 2026-09-08).
+row instead of an orphan-per-call fragment — Regression).
 
 **Deferred (v1.1+):**
 - **Real-SDK integration pass** — the SDK is faked in tests; first wiring

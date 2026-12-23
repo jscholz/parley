@@ -96,7 +96,7 @@ export default async function run({ page, log }) {
   assert(
     cold.coldMs < 5_000,
     `cold init ${cold.coldMs}ms exceeds 5s (watchdog cap). VAD path ` +
-    'is regressing toward the Mac Chrome hang shape redacted saw. ' +
+    'is regressing toward the Mac Chrome hang shape the user saw. ' +
     'Phase trail above shows which step blew the budget.',
   );
 

@@ -1,4 +1,4 @@
-// Field nits 2026-10-22: (1) the drawer-header "Clear all" belongs to the
+// Layout rules: (1) the drawer-header "Clear all" belongs to the
 // all-docs LIST only — never the reader; (2) closing a doc (reader ×, list
 // row ✕) or clearing the shelf offers a temporary Undo pop-up that
 // restores exactly what went away. Since 2026-10-26 the pop-up FLOATS at

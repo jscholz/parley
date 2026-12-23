@@ -1080,8 +1080,7 @@ class LiveSession:
             # (output_audio_buffer.cleared + sage.reply.done with a cause).
             # Its speech_started only marks "an utterance started", which
             # includes echo residue and room noise its barge rule rejected:
-            # cutting on it here cancelled replies nobody interrupted
-            # (2026-12-22, iPhone speakerphone call: "Give yourself plenty —").
+            # cutting on it here cancelled replies nobody interrupted on speakerphone.
             # Only a plain OpenAI-style server leaves the interruption to us.
             if not self.config.meeting and not self.sage2:
                 await self.interrupt("the user started speaking")

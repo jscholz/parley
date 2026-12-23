@@ -1,4 +1,4 @@
-// Field 2026-08-04 (CAP/WKWebView): after an instant switch to a huge
+// Regression (CAP/WKWebView): after an instant switch to a huge
 // chat, an edge spinner near the TOP of the transcript kept spinning
 // 30-60s. Root cause: scroll-edge pagination fired DURING the windowed
 // backfill. The pump's only guard was a rolling suppressLazyLoadFor(400)
@@ -159,7 +159,7 @@ export default async function run({ page, log }) {
   //    and the scroll lands on a fully-rendered transcript where
   //    pagination is legitimately allowed. Throttling stretches the pump
   //    to ~4.7s (its adaptive batch floors at BACKFILL_MIN_BATCH), which
-  //    is also the honest shape of the field report: the bug needs a
+  //    is also the honest shape of the regression: the bug needs a
   //    device slow enough that a human can scroll mid-backfill at all.
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_THROTTLE });

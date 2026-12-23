@@ -5,7 +5,7 @@
 //   3. a programmatic scroll that drags a reader who scrolled up back
 //      toward the bottom — with the writer's stack — and NOT a jump the
 //      user asked for.
-// Field 2026-11-29: typing lag "even when the agent isn't talking" could
+// Regression: typing lag during idle audio could
 // not be reproduced in any clean tab; this instrument is how the cause
 // gets named from the field. If it silently stops reporting, the next
 // investigation starts from nothing again.

@@ -52,7 +52,7 @@ export function createActivityModule(opts: {
   };
   // Cards name their chat by title; when the session list (re)loads after
   // the cards painted, re-render so a fallback id slug becomes the title
-  // (same contract as the Pins captions, field 2026-09-12).
+  // (same contract as the Pins captions, Regression).
   window.addEventListener('parley:sessions-cached', () => {
     if (lastCtx && !opts.panel.hidden) paint(lastCtx);
   });

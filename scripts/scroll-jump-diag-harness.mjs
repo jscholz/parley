@@ -1,4 +1,4 @@
-// Scroll-jump repro harness (exploration; field bug 2026-07-27).
+// Scroll-jump repro harness (exploration; Regression).
 // Long chat forcing windowed pagination + slow /messages fetches; drive
 // REAL wheel scrolling via CDP Input.dispatchMouseEvent while load-earlier
 // backfill lands. Records per-frame scrollTop/scrollHeight + a DOM anchor
@@ -36,7 +36,7 @@
 //   [scroll-jump] prepend-snapshot diag line (chat.ts) and the
 //   PREPEND SNAPSHOTS report section below for proof either way.
 //
-// --wheel-dy / --wheel-interval (field 2026-09-05, laptop PWA race):
+// --wheel-dy / --wheel-interval (Regression, laptop PWA race):
 //   the defaults (-160px every 45ms) fling through the whole document
 //   fast enough to catch MANY settle-driven jumps quickly, but each CDP
 //   dispatch is a coarse, discrete tick — good for the content-visibility
@@ -56,12 +56,12 @@
 //   show resume-cascade restoreDomAnchor calls landing after the drive
 //   starts.
 
-import { chromium } from '/home/jredacted/code/parley/node_modules/playwright-core/index.mjs';
+import { chromium } from 'playwright-core';
 import {
   CHROMIUM, DEFAULT_URL, waitForReady, openSidebar, clickRow,
   attachConsoleCapture,
-} from '/home/jredacted/code/parley/scripts/smoke/lib.mjs';
-import { installMockBackend } from '/home/jredacted/code/parley/scripts/smoke/mock-backend.mjs';
+} from './smoke/lib.mjs';
+import { installMockBackend } from './smoke/mock-backend.mjs';
 import { writeFileSync } from 'node:fs';
 
 function argNum(flag, dflt) {
@@ -312,7 +312,7 @@ async function main() {
   // invisible; the JUMPS list above uses a wider +60px slack tuned to
   // suppress noise, so this can be nonzero even when JUMPS DETECTED=0.
   //
-  // CAVEAT (field 2026-09-08, top-edge investigation): this metric nets
+  // CAVEAT (Regression, top-edge investigation): this metric nets
   // out only WHEEL input, not compensated content growth — unlike the
   // scrolltop-reversal check above, which treats a scrollTop delta as
   // benign when scrollHeight grew by ~the same amount. A settle-storm

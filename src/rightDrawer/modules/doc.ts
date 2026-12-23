@@ -8,7 +8,7 @@
 // list row activates it and returns to the reader. An agent push
 // adds-or-replaces by path identity and re-activates (docStore.setDoc).
 //
-// The reader carries NO list breadcrumb (field report 2026-08-26: the
+// The reader carries NO list breadcrumb (Regression: the
 // old `‹ All docs (n)` link "goes back to the main docs view, but feels
 // like it's doing that in the current tab since there's no panel tint
 // highlight change" — redundant nav that lied about state). The Docs
@@ -82,7 +82,7 @@ export function createDocModule(opts: {
   onOpenChat?: (chatId: string, artifactId?: string | null) => void;
 }): DocModule {
   let view: DocView = 'reader';
-  // Temporary Undo after a close / clear-all (field nit 2026-10-22). An
+  // Temporary Undo after a close / clear-all. An
   // IN-FLOW bar at the top of the panel — it pushes the content down
   // instead of floating over it, so it can never shadow a doc's title
   // row, its ×, or the list's rows (the exact complaint the old floating
@@ -105,8 +105,7 @@ export function createDocModule(opts: {
    *  which view the panel shows (docTabs.ts), and they can only stay
    *  honest if every flip — external setView OR an internal list/reader
    *  hop — announces itself. */
-  // Reading position per doc (field 2026-11-03: "retain the scroll
-  // position when I switch docs"). The reader re-renders into the body on
+  // Reading position per doc (Regression: preserve reading position across document switches). The reader re-renders into the body on
   // every switch, so the offset has to be remembered by doc id: saved as
   // the user scrolls, restored right after the next render of that doc.
   // The scroller is the body in the panel and the column in full screen.
@@ -179,7 +178,7 @@ export function createDocModule(opts: {
 
     // The drawer-header action sits next to the panel title, where a
     // button reads as PANEL chrome — so it must never destroy a document
-    // (field UX nit 2026-07-07: "Close" there implied closing the view
+    // (regression: "Close" there implied closing the view
     // but removed the doc). Reader view: header action hidden; removal
     // lives in the doc's own header row as a trash icon beside Download.
     // List view: "Clear all" is fine — it sits directly above the rows
@@ -485,8 +484,7 @@ export function createDocModule(opts: {
     //   title row  kind glyph · title (one line) · [Chat] [Full screen] [⋯] [✕]
     //   meta line  "Markdown · updated 2h ago" / "Meeting · 15 Dec 11:54 · 42:10 · 3 speakers"
     //   meetings   the player strip, inside the head so it sticks with it
-    // ONE sticky block (design pass 2026-11-06: "I have to scroll all the
-    // way to the top to close it"), the body's first child, so the close
+    // ONE sticky block (design pass closing a long document required scrolling to the top), the body's first child, so the close
     // and the player are at hand at any scroll position.
     const header = document.createElement('div');
     header.className = 'doc-drawer-header';
@@ -572,7 +570,7 @@ export function createDocModule(opts: {
     actions.appendChild(buildMoreMenu(menuItems));
     titleEl.appendChild(actions);
 
-    // Close-from-shelf — ✕, NOT a trash can (field nit 2026-07-07):
+    // Close-from-shelf — ✕, NOT a trash can:
     // closing only removes the shelf entry; the file on disk is untouched
     // and the agent can re-display it.
     const rm = document.createElement('button');
@@ -596,8 +594,7 @@ export function createDocModule(opts: {
         setViewState('reader');
         rerender(ctx);
       }, { y: e.clientY });
-      // Close timing probe (field 2026-10-27: "took a while to refresh the
-      // thing underneath"): sync work, then time to the next painted frame.
+      // Close timing probe (Regression: the underlying view refreshed slowly): sync work, then time to the next painted frame.
       const sync = performance.now() - t0;
       requestAnimationFrame(() => requestAnimationFrame(() => log(`[docs] close → next doc painted: sync ${sync.toFixed(1)} ms, paint +${(performance.now() - t0).toFixed(1)} ms, docs=${listDocs().length}`)));
     };
@@ -742,8 +739,7 @@ const UNDO_MS = 12_000;
 
 interface UndoBar {
   /** `near` = the pointer's client Y at the close click: the pop-up is
-   *  centred on it (field 2026-10-27: "too far away … make it close to
-   *  cursor"). Without it (Clear all, a close from another device) it
+   *  centred on it (Regression: place actions near the pointer). Without it (Clear all, a close from another device) it
    *  sits at the top of the panel, by the header. It never reaches the
    *  right edge, so the next doc's × / download stay clickable. */
   show(message: string, onUndo: () => void, near?: { y: number }): void;
@@ -771,10 +767,7 @@ function createUndoBar(panel: HTMLElement): UndoBar {
   dismiss.setAttribute('aria-label', 'Dismiss');
   dismiss.innerHTML = icon('close', { size: 14 });
   bar.append(text, action, dismiss);
-  // Floating pop-up (2026-10-26: "what I wanted was a pop-up that hovers,
-  // and can be dismissed by clicking it"). 2026-11-07: "it's not centred,
-  // it overwrites text a person would want to look at … centred and
-  // higher up in the overall app rather than in the right column" — so
+  // Floating pop-up (tap anywhere to dismiss). keep the notice centred above the content — so
   // it lives on the BODY as a fixed, centred toast near the top of the
   // app, clear of the reader head, the transcript and every panel
   // control. It shifts nothing. A tap anywhere on it that is not Undo
@@ -1045,7 +1038,7 @@ export function wireTapToSeek(md: HTMLElement): void {
       if (t !== null) {
         audio.currentTime = t;
         // Only FOLLOW along if the user is already listening — never
-        // START playback from a text click. Field 2026-08-14: clicking
+        // START playback from a text click. Regression: clicking
         // transcript text to read/select unexpectedly began playing the
         // recording, and "mainly after playing once" because the first
         // manual play unlocks the autoplay policy, so every later text

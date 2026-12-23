@@ -1,7 +1,6 @@
 /**
  * @fileoverview Panel widths persisted as a FRACTION of the viewport, not
- * pixels (field 2026-10-26: "when I unplug the screen and resize, preserve
- * the ratios"). A width saved on a 2560-wide monitor re-applies as the
+ * pixels (Regression: retain panel proportions after resizing). A width saved on a 2560-wide monitor re-applies as the
  * same share of a 1440-wide laptop, clamped to the panel's limits. Legacy
  * pixel-only values still parse.
  */

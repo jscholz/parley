@@ -51,8 +51,8 @@ import UserNotifications
 ///     reason, the OS error code, the session category, the route and
 ///     whether the app was in the background.
 ///
-/// 2026-12-15 — a call he declined during a doctor's appointment stopped the
-/// recording for 54 s, until he opened the app. The journal: interruption at
+/// Declining a call interrupted background recording for 54 s, until the
+/// app returned to the foreground. The journal showed interruption at
 /// the ring, `.ended` with shouldResume 4 s later, then every re-activation
 /// refused with '!int' (CannotInterruptOthers: a NON-mixable session may not
 /// be activated from the background) until the app came to the front. Two
@@ -412,7 +412,7 @@ final class NativeRecorder {
             // goes away, and the first version rotated from inside the scope
             // that still held one — so "close then hash" hashed a file whose
             // trailer had not been written yet, every segment's checksum was
-            // wrong, and every upload came back 409 (field 2026-11-18; only
+            // wrong, and every upload came back 409 (Regression; only
             // the final segment of a meeting, sealed by stop(), ever landed).
             var wrote = false
             do {

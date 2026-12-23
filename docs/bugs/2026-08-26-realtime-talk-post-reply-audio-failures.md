@@ -1,6 +1,5 @@
-# Field bug: Realtime Talk stops accepting audio after assistant replies
+# Realtime Talk stops accepting audio after assistant replies
 
-**Reported:** 2026-08-26, approximately 16:15–16:23 BST  
 **Surface:** Parley native Capacitor client, Realtime **Talk** mode  
 **Severity:** High — breaks hands-free conversation after nearly every assistant turn  
 **Status:** Reproduced repeatedly in the field; root cause unknown  
@@ -8,7 +7,7 @@
 
 ## Summary
 
-While cycling with a hands-free Parley Talk session, the user observed two closely related failures after assistant TTS replies:
+A hands-free Parley Talk session exhibited two closely related failures after assistant TTS replies:
 
 1. **Post-reply input wedge:** when assistant playback ends, Parley appears to return to listening, but subsequent user speech does not stream/transcribe. The user has to re-enter or restart the call before speech works again.
 2. **Spontaneous call termination:** the call sometimes appears to hang up or leave the active-call state without the user pressing the hang-up button. Bridge logs confirm at least one unsolicited data-channel/ICE close followed by a new Talk peer being created.
@@ -17,19 +16,11 @@ These may share one root cause, but keep them separate during diagnosis: a sessi
 
 This is **Realtime Talk/WebRTC**, not turn-based Listen. The field bridge logs show `offer-received mode=talk`. Do not begin in `src/audio/turn-based/turnbased.ts` unless later evidence points there.
 
-## User reports
+## Failure pattern
 
-First report after reconnecting:
-
-> “What happened? It seems like it hung up. If that happens again without me pressing the hang up button, I'm gonna ask you to investigate.”
-
-Second report after the next assistant response:
-
-> “Okay. It happened again. I think every time you reply, some state gets flipped; it doesn't stream from me anymore. Might be some blocked or wedged barge mechanism.”
-
-The “barge mechanism” wording is a hypothesis, not an established cause. The reliable observation is: **assistant reply completes → user speaks again → audio no longer reaches the conversation, or the call has ended, despite no explicit hang-up.**
-
-The failure repeated across consecutive turns during the same ride.
+Two consecutive replies were followed by loss of microphone input.
+The first appeared to end the call. The second left the UI active.
+Check the barge-in gate and the connection lifecycle independently.
 
 ## Reproduction
 
@@ -62,11 +53,11 @@ The bridge can log that TTS ended and STT resumed, while the user still cannot g
 
 ## Correlated server evidence
 
-Relevant logs are in the user journal for `parley-audio.service` and `parley.service` on redacted.
+Relevant logs are in the user journal for `parley-audio.service` and `parley.service` on Server.
 
 ### Clean-looking TTS → STT transition, followed by peer close
 
-For peer `2bc84609…`:
+For peer `sample-peer…`:
 
 - `16:20:21` — TTS bridge logs `reply round complete` (`frames_fed=4028`, `first_pcm=True`).
 - `16:20:26` — barge policy logs `tts window ended`, `fired=False`.
@@ -75,18 +66,13 @@ For peer `2bc84609…`:
 - `16:20:53` — data channel closes.
 - `16:20:53` — ICE and peer connection transition to `closed`.
 - `16:20:53` — Parley stream subscriber exits.
-- `16:20:57` — a new Talk peer, `45886518…`, is offered and accepted after the user reconnects.
+- `16:20:57` — a new Talk peer, `sample-peer…`, is offered and accepted after the user reconnects.
 
 This sequence is important: the server-side state machine believes it resumed correctly. The missing evidence is whether the client mic sender continued producing RTP and whether the client itself initiated the close.
 
-### User-visible recurrence
-
-- `16:18:47` — Parley proxy receives the first field report saying the call appeared to hang up without a button press.
-- `16:23:15` — Parley proxy receives the second field report: “Okay. It happened again,” followed by the post-reply streaming/state-flip description.
-
 ### Confound to exclude
 
-At `16:27:25`, a separate Claude job running from redacted explicitly restarted `hermes-gateway.service`. That restart interrupted the live session later and must **not** be treated as evidence for the earlier 16:18–16:23 failures. The earlier failures and peer close predate the gateway restart.
+At `16:27:25`, a separate Claude job running from Backup explicitly restarted `hermes-gateway.service`. That restart interrupted the live session later and must **not** be treated as evidence for the earlier 16:18–16:23 failures. The earlier failures and peer close predate the gateway restart.
 
 ### Possibly relevant but not yet causal
 

@@ -135,7 +135,7 @@ describe('reconcileActivity: superseded-approval prune ("agent moved on")', () =
   });
 
   it('a newer "⏳ Still working…" heartbeat row does NOT supersede (agent is still ON the approval)', () => {
-    // Field bug 2026-07-07: the backend plugin persists push-delivered
+    // Regression: the backend plugin persists push-delivered
     // progress heartbeats as agent_reply Activity rows, so the snapshot
     // contains "newer non-approval" rows for a chat whose agent is
     // BLOCKED on the approval. Opening the tray (render →

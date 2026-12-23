@@ -60,7 +60,7 @@ export const MAX_TRACKED_ATTEMPTS = 4;
  *
  *  WHY THIS IS PERSISTED rather than kept in a Map: the /transcribe
  *  budget escalates with the attempt count, and the wedge being fixed
- *  (field 2026-09-01) is a permanent retry loop on a slow link. An
+ *  (Regression) is a permanent retry loop on a slow link. An
  *  in-memory counter resets on every reload, so a user who reloads to
  *  "unstick" the app would reset the escalation and re-enter the exact
  *  same loop — the reload is the most likely thing they'll try.

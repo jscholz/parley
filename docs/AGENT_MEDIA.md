@@ -75,15 +75,15 @@ lane, which serves download-only (`Content-Disposition: attachment`,
 ```bash
 curl -s -X POST http://127.0.0.1:3001/api/parley/attachments/register \
   -H 'content-type: application/json' \
-  -d '{"path": "/tmp/out/redacted v3.pptx"}'
-# → {"id":"a1b2…","url":"/api/parley/attachments/a1b2…/redacted%20v3.pptx",
-#    "mime":"application/vnd.openxmlformats-…presentation","size":1258291,"filename":"redacted v3.pptx"}
+  -d '{"path": "/tmp/out/Q7 deck v3.pptx"}'
+# → {"id":"a1b2…","url":"/api/parley/attachments/a1b2…/Q7%20deck%20v3.pptx",
+#    "mime":"application/vnd.openxmlformats-…presentation","size":1258291,"filename":"Q7 deck v3.pptx"}
 ```
 
 Reference it as a plain markdown **link** (not image syntax):
 
 ```
-Corrected deck: 📎 [redacted v3.pptx (1.2 MB)](/api/parley/attachments/a1b2…/redacted%20v3.pptx)
+Corrected deck: 📎 [Q7 deck v3.pptx (1.2 MB)](/api/parley/attachments/a1b2…/Q7%20deck%20v3.pptx)
 ```
 
 The hermes plugin does this for you: a `MEDIA:/abs/path` tag whose file

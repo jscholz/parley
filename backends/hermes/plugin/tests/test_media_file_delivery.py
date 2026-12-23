@@ -1,6 +1,6 @@
 """Unit tests for native file delivery (``send_image_file`` / ``send_document``).
 
-Field report (2026-09-01): the owner asked for a diagram for slide 4 of a
+Regression: a request for a diagram for slide 4 of a
 deck. The agent produced three assets and referenced them with
 ``MEDIA:/abs/path`` — hermes' universal attachment convention, which works
 on telegram/whatsapp/slack/matrix because those adapters implement native
@@ -258,7 +258,7 @@ def test_document_refused_by_media_lane_rides_the_attachment_lane(plugin, monkey
     media registry still refuses it (415); the attachment registry takes
     it and the reply carries a download link the client renders as a card."""
     a = _adapter(plugin)
-    deck = tmp_path / "redacted.pptx"
+    deck = tmp_path / "Q7 deck.pptx"
     deck.write_bytes(b"PK" + b"0" * 2000)
     monkeypatch.setattr(plugin.ParleyAdapter, "validate_media_delivery_path",
                         staticmethod(lambda p, session_key="": p))
@@ -272,9 +272,9 @@ def test_document_refused_by_media_lane_rides_the_attachment_lane(plugin, monkey
         async def json(self, content_type=None):
             if self.status != 200:
                 return {"error": "unsupported extension"}
-            return {"id": "a1b2c3d4e5f60718", "url": "/api/parley/attachments/a1b2c3d4e5f60718/redacted.pptx",
+            return {"id": "a1b2c3d4e5f60718", "url": "/api/parley/attachments/a1b2c3d4e5f60718/Q7%20deck.pptx",
                     "mime": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                    "size": 2002, "filename": "redacted.pptx"}
+                    "size": 2002, "filename": "Q7 deck.pptx"}
 
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
@@ -300,7 +300,7 @@ def test_document_refused_by_media_lane_rides_the_attachment_lane(plugin, monkey
     assert len(a.sends) == 1
     chat_id, content = a.sends[0]
     assert chat_id == "chat-1"
-    assert content == "Corrected deck\n📎 [redacted.pptx (2 KB)](/api/parley/attachments/a1b2c3d4e5f60718/redacted.pptx)"
+    assert content == "Corrected deck\n📎 [Q7 deck.pptx (2 KB)](/api/parley/attachments/a1b2c3d4e5f60718/Q7%20deck.pptx)"
 
 
 def test_both_lanes_refusing_still_falls_back_to_the_notice(plugin, monkeypatch, tmp_path):

@@ -1,5 +1,5 @@
-// Field bug 2026-09-01: a SHORT dictation wedged in permanent retry on a
-// slow link. redacted's laptop PWA (San Francisco) uploading a ~400KB memo
+// Regression: a SHORT dictation wedged in permanent retry on a
+// slow link. a remote laptop PWA uploading a ~400KB memo
 // to a London host at ~20-25 KB/s, three consecutive server-side attempts:
 //
 //   transcribe: request stream error after 17137ms at 400KB: aborted

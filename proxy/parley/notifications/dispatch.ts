@@ -167,7 +167,7 @@ const PUSH_ELIGIBLE_TYPES = new Set<string>([
   // The agent is BLOCKED waiting on an answer, so silence here costs a
   // stalled turn rather than a missed line of text. Omitted until
   // 2026-08-25 despite the envelope minting itself `urgent: true`, so
-  // questions never reached a phone at all (field bug 2026-08-23).
+  // questions never reached a phone at all.
   // Keep in sync with _is_push_eligible in
   // parley_dispatcher.py.
   'agent_question',

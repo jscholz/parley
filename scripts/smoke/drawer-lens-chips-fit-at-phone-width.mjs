@@ -1,6 +1,4 @@
-// Drawer lens chips at phone width (field 2026-11-19: "the sidebar on the
-// left on mobile is clipped since we added the bubbles underneath the
-// filter box" — Drafts read "Dra"). Two causes: the chip row could not
+// Drawer lens chips at phone width (Regression: lens chips clipped the phone sidebar — Drafts read "Dra"). Two causes: the chip row could not
 // wrap, and the drawer's content kept a desktop min-width wider than the
 // phone drawer.
 //

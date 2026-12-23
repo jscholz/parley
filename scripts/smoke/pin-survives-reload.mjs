@@ -88,7 +88,7 @@ export default async function run({ page, log }) {
   assert(afterReload.lineExists,
     `post-reload: pinned bubble should still be in the transcript, got ${JSON.stringify(afterReload)}`);
   assert(afterReload.lineHasPinned && afterReload.btnHasPinned,
-    `BUG (pin disappear, field bug 2026-05-13): bubble must remain .pinned after reload, got ${JSON.stringify(afterReload)}`);
+    `BUG (pin disappear, Regression): bubble must remain .pinned after reload, got ${JSON.stringify(afterReload)}`);
   log(`post-reload: bubble + button still .pinned ✓`);
 
   // (b) The store reports the pin. If IDB hydrate dropped it, this

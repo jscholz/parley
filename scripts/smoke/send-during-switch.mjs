@@ -2,7 +2,7 @@
 // pointed" — a send committed while a switch is still in flight must
 // land in the chat the user is LOOKING AT (the clicked target), never
 // the chat they just left. This is the /approve-into-wrong-session
-// class (field bug 2026-06-12): sendMessage historically read a
+// class: sendMessage historically read a
 // module-global pointer that a racing continuation could leave stale.
 //
 // Cell shape: viewing A → click B (history held open via

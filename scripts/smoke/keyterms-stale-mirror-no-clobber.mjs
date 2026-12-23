@@ -27,7 +27,7 @@ export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
 // Device A's newer server list (the laptop's edit)…
-const V2 = ['Hermes', 'Deepgram', 'redacted', 'Freshest'];
+const V2 = ['Hermes', 'Deepgram', 'Pineapple', 'Freshest'];
 // …and device B's stale mirror. 'StaleOnly' marks the clobber: it can
 // only reach the server via the buggy re-upload.
 const V1 = ['Hermes', 'Deepgram', 'StaleOnly'];
@@ -90,7 +90,7 @@ export default async function run({ page, log, mock }) {
   assert(Array.isArray(serverAfterOutage)
     && serverAfterOutage.length === V2.length
     && !serverAfterOutage.includes('StaleOnly')
-    && serverAfterOutage.includes('redacted'),
+    && serverAfterOutage.includes('Pineapple'),
     `server row must still be device A's v2 after the outage boot; got ${JSON.stringify(serverAfterOutage)}`);
   log('server row survived the outage boot un-clobbered ✓');
 

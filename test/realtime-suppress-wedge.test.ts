@@ -10,8 +10,7 @@
  * ttsPlaying. No TTS round was behind those deltas, so no `listening`
  * ever followed, and main.ts's `if (isTtsPlaying()) return;` gate
  * dropped EVERY subsequent user transcript (interim + final) until the
- * user cycled the call: "every time you reply, some state gets flipped;
- * it doesn't stream from me anymore."
+ * user cycled the call: post-reply microphone input was lost
  *
  * Fix under test: while a talk call is connected, the data channel OWNS
  * suppression arming (controls.ts flips setDataChannelOwnsArming).

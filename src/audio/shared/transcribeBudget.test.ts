@@ -25,7 +25,7 @@ import {
   BASE_STALL_MS, MAX_STALL_MS, MAX_RESPONSE_MS, CEILING_MS, MAX_ESCALATION_FACTOR,
 } from './transcribeBudget.ts';
 
-const SMALL = 400 * 1024;      // redacted's stuck dictation
+const SMALL = 400 * 1024;      // the original stuck dictation
 const LARGE = 5 * 1024 * 1024;
 
 describe('baseResponseMs — the pre-fix ladder, preserved', () => {

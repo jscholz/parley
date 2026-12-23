@@ -202,7 +202,7 @@ function dropCompletedTurnEnvelopes(
  *  loaded-earlier history. The post-reply durable refresh
  *  (schedulePostFinalDurableRefresh) and the disconnect reconcile both
  *  refetch only the newest page; a wholesale setDurable(tailPage) would
- *  throw away the pages the user scrolled up to load (field bug 2026-06-15:
+ *  throw away the pages the user scrolled up to load (Regression:
  *  "scrolled up to find something, the reply landed, the loaded history was
  *  gone"). When the buffer holds rows OLDER than this tail page, keep that
  *  head and splice the authoritative tail onto it; otherwise behave exactly
@@ -794,7 +794,7 @@ export function appendInflight(chatId: string, env: ParleyEnvelope): void {
  *  transcript/turnIndicator.ts). The projection turns it into the
  *  turn-status line at the bottom of the transcript, formatting `''`
  *  as "Thinking" (formatTurnStatus). Only `null` clears — `''` is a
- *  valid, distinct value from "no indicator" (field 2026-09-08: the
+ *  valid, distinct value from "no indicator" (Regression: the
  *  previous `text ? … : null` truthiness check silently collapsed the
  *  typing-only placeholder into a clear). */
 export function setTurnStatus(chatId: string, text: string | null): void {
@@ -807,8 +807,7 @@ export function setTurnStatus(chatId: string, text: string | null): void {
 
 /** Record the authoritative live-turn flag for a chat. `false` also
  *  clears any heartbeat text: a turn the server says is over has no
- *  "Working…" to show (his 2026-09-15 report — "these signals need to be
- *  correlated with real agent state"). */
+ *  "Working…" to show (regression case — keep activity indicators consistent). */
 export function setTurnActive(chatId: string, active: boolean | null): void {
   const s = getState(chatId);
   const changed = s.turnActive !== active;

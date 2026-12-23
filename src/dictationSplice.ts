@@ -27,7 +27,7 @@ export function startsSentence(before: string): boolean {
 /** A word whose capital is part of the word, not just sentence case. */
 function keepsCapital(word: string, vocabulary: ReadonlySet<string>): boolean {
   if (word === 'I' || /^I['’]/.test(word)) return true;
-  if (/^[A-Z0-9]{2,}$/.test(word)) return true;              // acronym: MRI, R2
+  if (/^[A-Z0-9]{2,}$/.test(word)) return true;              // acronym: MRI, Q7
   if (/[A-Z]/.test(word.slice(1))) return true;              // iPhone, McDonald, DeepMind
   if (vocabulary.has(word)) return true;
   for (const term of vocabulary) if (term.startsWith(word + ' ')) return true;   // "Raspberry Pi"

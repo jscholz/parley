@@ -5,7 +5,7 @@
  * pure state machine — the source has DOM side effects (chat, draft)
  * that aren't worth mocking for a unit test.
  *
- * Regression target: the "dictation dropped during bike ride" bug.
+ * Regression target: lost dictation on reconnect.
  * Deepgram sometimes ends an utterance without emitting a matching
  * isFinal=true, and Web Speech does the same on rec.onend. Without
  * promote-on-UtteranceEnd, the grey interim text vanished and the

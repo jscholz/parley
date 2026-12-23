@@ -1,5 +1,5 @@
 // The rule that decides "the transcript is wobbling on its own" (field
-// 2026-10-30: jumping a few px at 3–4 Hz on his laptop).
+// 2026-10-30: jumping a few px at 3–4 Hz on a laptop).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectJitter, type Sample } from '../src/util/jitterWatch.ts';

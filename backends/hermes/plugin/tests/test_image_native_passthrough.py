@@ -1,6 +1,6 @@
 """Unit tests for native-image passthrough in ``_parallel_image_enrich``.
 
-Field report (2026-06-17): a sent message containing images showed up in
+Regression: a sent message containing images showed up in
 the conversation as a long plaintext image extraction, even though
 ``agent.image_input_mode: native`` was configured and the active model
 (GPT-5.5) takes images natively. Root cause: the parley plugin's

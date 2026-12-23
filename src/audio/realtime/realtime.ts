@@ -56,7 +56,7 @@ export type CallMode = 'stream' | 'talk' | 'live';
 /**
  * Why a call's peer connection was torn down. Threaded into close() and
  * logged in `[webrtc-close]` so a "what happened to my call" report is one
- * grep away (see hosts/redacted/call-resilience-plan.md).
+ * grep away (see hosts/agent-host/call-resilience-plan.md).
  *
  *   user-hangup   the user tapped hang up (or a mode-switch closed+reopened)
  *   net-failed    a CONNECTED call's PC went `failed`/`closed` unexpectedly
@@ -480,7 +480,7 @@ export function remoteStream(): MediaStream | null {
   return active?.remoteSourceNode?.mediaStream ?? (active?.remoteAudio?.srcObject as MediaStream | null) ?? null;
 }
 
-// ── Post-listening transport diagnostic (field bug 2026-08-26) ─────────
+// ── Post-listening transport diagnostic (Regression) ─────────
 // The bridge's `listening` envelope only proves ITS side resumed. These
 // two bounded log lines capture the client half of the story the field
 // report couldn't answer: was the peer still healthy, and did outbound
@@ -543,11 +543,7 @@ export function logListeningTransport(): void {
 
 // ─── Remote-playback duck: the audible cut at barge ────────────────────
 //
-// redacted, 2026-08-28: "It might be better from a user standpoint if
-// the audio was clipped to synchronize with the barge time that the user
-// hears. So the user understands that everything before the barge is
-// detected will be discarded, but everything immediately afterwards will
-// be captured."
+// Regression: clip output at the point of interruption
 //
 // For that contract to be honest the cut must be AUDIBLE. This function
 // used to be a deliberate no-op, so 100-300 ms of already-buffered TTS
@@ -1539,8 +1535,8 @@ export async function close(
   log(
     // `source` names the CALLER of close() — reason alone can't
     // distinguish a real hang-up tap from e.g. a media-session pause
-    // handler, and field bug 2026-08-26 needed exactly that
-    // attribution for closes the user says he didn't request.
+    // handler, and the diagnostic needed exactly that
+    // attribution for closes without a hang-up gesture.
     `[webrtc-close] reason=${reason} source=${opts?.source ?? '(internal)'} ` +
     `local-steps mic=${Math.round(tMicReleased - tStart)}ms ` +
     `dc=${Math.round(tDataChClose - tMicReleased)}ms ` +

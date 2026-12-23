@@ -1,5 +1,4 @@
-// Field 2026-07-22: "session rename is laggy — I think it fell through
-// your optimistic action screening." The rename itself WAS optimistic
+// Regression: a stale refresh obscured a rename. The rename itself WAS optimistic
 // (latency audit A3: in-memory row patch + instant repaint), but it had
 // no guard against list responses already IN FLIGHT at rename time: a
 // slow listSessions response landing after the rename carried the OLD

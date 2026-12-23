@@ -49,7 +49,7 @@ export function sync(): void {
   syncTranscriptButton();
 }
 
-/** Transcript control (his 2026-10-09 asks): an action in the header row
+/** Transcript control: an action in the header row
  *  (not part of the session's name; the toolbar row it lived in is gone) — styled like the
  *  reader's "Open chat" link so the vocabulary matches. One click opens
  *  the newest meeting's transcript (on the shelf or rebuilt from the
@@ -57,7 +57,7 @@ export function sync(): void {
  *  several meetings a ▾ caret lists them all, closed ones included
  *  (the Docs tab only shows what is still open). */
 // Same diagonal arrow as the reader's "Open chat" (modules/doc.ts) — the
-// two are each other's inverse, so they share the glyph (his nit 2026-10-09).
+// two are each other's inverse, so they share the glyph.
 const SVG_TRANSCRIPT = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>';
 
 let transcriptWrap: HTMLElement | null = null;

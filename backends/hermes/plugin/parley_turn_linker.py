@@ -1090,7 +1090,7 @@ def compare_and_log(
     # Soak lines go to stderr in the perf-trace style: the gateway's
     # stdlib logging handler drops sub-WARNING records, so a
     # logger.info soak line never reaches journalctl — and an
-    # invisible soak defeats the Phase-1 gate (field 2026-07-20: the
+    # invisible soak defeats the Phase-1 gate (Regression: the
     # first live soak line was emitted and filtered). This perf-trace
     # line is the ONLY one carrying full counts (aggregation-
     # canonical); divergence additionally raises a distinct

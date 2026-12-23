@@ -57,7 +57,7 @@ def test_display_doc_envelope_carries_server_display_time(tmp_path, monkeypatch,
     """displayed_at (server epoch ms) is THE clock the PWA shows — one
     server value keeps the '26s ago' meta constant across devices, and
     the SSE ring replays the envelope verbatim so a boot/reconnect
-    replay can't reset it to 0s (field bug 2026-07-08)."""
+    replay can't reset it to 0s."""
     import time as _time
 
     f = tmp_path / "report.md"

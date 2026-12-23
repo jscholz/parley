@@ -97,7 +97,7 @@ describe('live dictation — fitting, join rule, cancel, two-pass', () => {
     activeElementRef = null;
   });
 
-  it('his example: a final dictated mid-sentence is fitted (interim and final)', async () => {
+  it('Regression: a final dictated mid-sentence is fitted (interim and final)', async () => {
     await begin('Can you add a section about where we landed', 'Can you add a section'.length);
     p.interim('At the');
     assert.equal(ta.value, 'Can you add a section at the about where we landed');

@@ -521,7 +521,7 @@ test('getMessages for an unknown chat returns the empty shape', async () => {
   assert.deepEqual(page, { items: [], first_id: null, has_more: false, inflight: [] });
 });
 
-// ── Mid-turn inflight replay buffer (field 2026-09-08) ───────────────
+// ── Mid-turn inflight replay buffer (Regression) ───────────────
 //
 // getMessages().inflight used to be hardcoded to [] for this backend
 // (the README's own "deferred" note). A client that reconnects mid-turn

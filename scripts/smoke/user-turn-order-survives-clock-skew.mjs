@@ -1,11 +1,4 @@
-// Field 2026-09-01 (walking, dictation early-fire). His words:
-//
-//   "I had a dictation early fire... when it's sent and I kept talking, I
-//    thought that the session was wedged and it wasn't recording my input
-//    — until I scrolled up and noticed that the input bubble was actually
-//    ABOVE the bubble that had landed."
-//
-// The new bubble rendered above the just-sent one, off-screen above the
+// After early dispatch, the next bubble rendered above the just-sent one, off-screen above the
 // fold, which reads exactly like the app stopped hearing him — the worst
 // possible false signal for this product.
 //

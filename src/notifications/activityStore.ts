@@ -165,7 +165,7 @@ function pruneSupersededApprovals(items: Map<string, ActivityItem>, post: Activi
     // isProgressHeartbeatText gate never upserts them locally), but the
     // backend plugin persists push-DELIVERED heartbeats as agent_reply
     // Activity rows server-side (_persist_activity_for_push), so they
-    // arrive here via the snapshot anyway. Field bug 2026-07-07: opening
+    // arrive here via the snapshot anyway. Regression: opening
     // the tray to ACTION a pending approval fired render →
     // refreshFromServer → this prune, which saw a newer heartbeat row for
     // the chat and dismissed the approval out from under the user while

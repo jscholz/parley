@@ -3,7 +3,7 @@
 // right after switching back to the chat — because only a bounded part of
 // the cache is put on screen (transcript/index.ts, "Bounded mount").
 //
-// Field 2026-11-29 (responsiveness watch, his Mac, build 14b0dd0): his main
+// Regression (responsiveness watch, a Mac, build 14b0dd0): one
 // chat held 929 rows / 79,000 DOM nodes — the whole per-chat cache was
 // mounted at every open. After a reload, keys waited 126–251 ms for the
 // main thread while that happened.
@@ -17,7 +17,7 @@
 // CPU profile before: browser style/layout/accessibility work and DOM
 // calls (querySelector, getBoundingClientRect, addLine), not store or
 // projection logic — the cost follows what is MOUNTED, not what is cached.
-// The rig is milder than his Mac; it reproduces the scaling.
+// The rig is milder than a Mac; it reproduces the scaling.
 //
 // In the suite this runs with a loose key budget (machine load) and pins
 // the cause: a 930-row cached chat never has more than ~200 rows on screen

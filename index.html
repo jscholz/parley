@@ -59,7 +59,7 @@
     </div>
   </div>
   <div class="sidebar-bottom">
-    <!-- ONE row (2026-12-14, his ask: "single row expansion to a menu"):
+    <!-- ONE row (regression: expand a single row into a menu):
          the app/agent identity. It opens #sb-menu (a body-level popover, so
          neither the 48px rail nor the drawer's overflow can clip it), which
          holds what used to be three rows here — Settings, About, Refresh —
@@ -202,7 +202,7 @@
          VIEW toggles above. Populated by rightDrawer/docTabs.ts. -->
     <div id="doc-rail-divider" class="doc-rail-divider" hidden></div>
     <div id="doc-rail-tabs" class="doc-rail-tabs" hidden></div>
-    <!-- NO record button here (field UX 2026-07-09): these rail
+    <!-- NO record button here (regression): these rail
          buttons are VIEW TOGGLES (tabs); record is a TRIGGER —
          different semantics, different home. The app-level record
          button lives in the header toolbar next to lock. -->
@@ -312,11 +312,11 @@
     <h3>Caveats</h3>
     <ul class="info-caveat-list">
       <li><strong>Phone lock (power button):</strong> iOS suspends mic capture while truly locked. Pocket Lock is the workaround for bike/pocket use.</li>
-      <li><strong>iOS premium voices (Evan, Alison…):</strong> downloadable via Settings → Accessibility → Spoken Content, but they're reserved for native apps / VoiceOver — Web Speech on iOS only exposes the built-in voice bank (Samantha, redacted, etc.).</li>
+      <li><strong>iOS premium voices (Evan, Alison…):</strong> downloadable via Settings → Accessibility → Spoken Content, but they're reserved for native apps / VoiceOver — Web Speech on iOS only exposes the built-in voice bank (e.g. Samantha).</li>
       <li><strong>Desktop Chrome + local TTS:</strong> Chromium has a bug where SpeechSynthesis fires silently (no audio, no error) when other audio streams are active. We've tried several workarounds without success — use Server TTS or Safari on this combination.</li>
     </ul>
 
-    <p class="info-credit">redacted redacted, 2026</p>
+    <p class="info-credit">Parley contributors, 2026</p>
   </div>
 </div>
 
@@ -366,7 +366,7 @@
 
 <div id="settings">
   <div class="settings-inner" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-  <!-- Title bar (field 2026-10-12: "make it dismissable without scrolling
+  <!-- Title bar (Regression: "make it dismissable without scrolling
        all the way back to the top"): the drag handle, title and × never
        scroll away — pinned on a phone, a fixed bar above the two panes on
        desktop. -->
@@ -387,8 +387,7 @@
     Section ↔ group binding is `data-section` on each .settings-group; the
     nav button's `data-target` matches.
 
-    ONE ROW ANATOMY (2026-12-14, his ask: "consistent justification … one
-    per row"). Every setting is
+    ONE ROW ANATOMY (regression: align one control per row). Every setting is
 
       .row > .row-text (label + muted .hint) + .row-control (ONE control)
 
@@ -431,7 +430,7 @@
       <button type="button" class="settings-nav-btn" data-target="usage" data-advanced><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>Usage</span></button>
       <button type="button" class="settings-nav-btn" data-target="skills" data-advanced><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>Skills</span></button>
       <button type="button" class="settings-nav-btn" data-target="memory-files" data-advanced><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg><span>Memory files</span></button>
-      <!-- Advanced mode (2026-10-26: "the settings menu is pretty overwhelming").
+      <!-- Advanced mode (show advanced settings on demand).
            Off by default: sections and rows marked data-advanced — and agent
            rows the agent flags `advanced` — stay hidden; a per-section hint
            says how many. Per-device (localStorage), at the foot of the nav.
@@ -836,7 +835,7 @@
     </div>
   </div>
 
-  <!-- Meetings — capture defaults (field ask 2026-07-09 #9). The
+  <!-- Meetings — capture defaults (regression #9). The
        toggles feed the CREATE call, so they're defaults for the NEXT
        recording; a live capture's diarize can still be flipped from
        its PATCH surface. -->
@@ -917,7 +916,7 @@
     </div>
     <!-- One recording generalizes: press the combo on ANY digit and the
          stored modifiers apply to all nine tab positions PLUS digit 0,
-         which opens the all-docs list (his ask 2026-08-26) — same
+         which opens the all-docs list — same
          stored prefix, no extra setting key. -->
     <div class="row" data-advanced data-desktop-only>
       <div class="row-text">
@@ -1080,7 +1079,7 @@
          property). Hidden unless a capture is live. -->
     <div id="capture-pill" class="capture-pill" hidden>
       <span class="capture-pill-dot" aria-hidden="true"></span>
-      <!-- Chunk pie (field 2026-11-02): fills over the 45 s chunk being
+      <!-- Chunk pie: fills over the 45 s chunk being
            recorded; the ring behind it is the LAST chunk's fate —
            uploading / transcribing / landed in Docs. Filled wedge via the
            stroke trick: r=3.5 with stroke-width 7 covers a disk inside the ring. -->
@@ -1142,7 +1141,7 @@
     <div class="composer compact">
       <div class="composer-attachments" id="composer-attachments" style="display:none"></div>
       <!-- Clear / restore live in the composer's TOP-RIGHT CORNER, not in
-           the action row (his call, 2026-08-31: an x beside the headset
+           the action row (an x beside the headset
            icon "is not obviously a thing to clear the composer... not
            clear there whether its about text or attachment or something
            else"). Overlaid on the field, so .composer needs position:

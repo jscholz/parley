@@ -7,7 +7,7 @@
  * littered with empty conversations.
  *
  * But an unstarted chat holding an unsent DRAFT is work in progress, not
- * garbage. Field report 2026-09-08: he started typing in a brand-new chat,
+ * garbage. Regression: a user started typing in a brand-new chat,
  * an approval banner pulled him to another session, and his text was gone.
  * The draft itself was safe — drafts are keyed by chat id in IDB — but the
  * cleanup deleted the conversation it belonged to, so there was no way

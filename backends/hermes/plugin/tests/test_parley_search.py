@@ -116,7 +116,7 @@ def _search(plugin, ps, db, q, limit=20):
 # ── pure helpers ─────────────────────────────────────────────────────
 
 def test_parse_terms_lowercases_unquotes_and_strips_prefixes(ps):
-    assert ps.parse_terms('Fix "redacted" source:parley star*') == ["fix", "redacted", "parley", "star"]
+    assert ps.parse_terms('Fix "Q7 Cron" source:parley star*') == ["fix", "q7 cron", "parley", "star"]
     assert ps.parse_terms("   ") == []
 
 
@@ -129,7 +129,7 @@ def test_strip_envelope_skips_plumbing_and_peels_banners(ps):
         '[IMPORTANT: The user has invoked the "x" skill.]\n\nfix the cron please'
     ) == "fix the cron please"
     assert ps.strip_envelope(
-        "[redacted redacted | Slack user <@U07ABC>] can you  send\nthe address"
+        "[Alex Lane | Slack user <@U07ABC>] can you  send\nthe address"
     ) == "can you send the address"
     # Plain prose that merely starts with a bracket is still text once
     # the bracketed bit is gone; nothing is lost that the user typed.
@@ -157,7 +157,7 @@ def test_fts5_query_quotes_operator_tokens(ps):
 # ── sessions: visible-name matching ──────────────────────────────────
 
 def test_sessions_match_visible_name_not_message_bodies(plugin, ps, state_db):
-    _session(state_db, "s1", "chat-a", 1000.0, title="Fix redacted calendar cron")
+    _session(state_db, "s1", "chat-a", 1000.0, title="Fix Q7 investor calendar cron")
     _msg(state_db, "s1", "user", "please look at the calendar sync", 1001.0)
     _msg(state_db, "s1", "assistant", "done", 1002.0)
     _session(state_db, "s2", "chat-b", 2000.0, title="Daily recap")
@@ -168,7 +168,7 @@ def test_sessions_match_visible_name_not_message_bodies(plugin, ps, state_db):
     # Only the chat whose NAME contains both terms is a session hit…
     assert [s["id"] for s in sessions] == ["parley:chat-a"]
     assert sessions[0]["match"] == "title"
-    assert sessions[0]["title"] == "Fix redacted calendar cron"
+    assert sessions[0]["title"] == "Fix Q7 investor calendar cron"
     assert sessions[0]["highlights"] == [[0, 3], [25, 29]]
     # …while the message in chat-b is a MESSAGE hit, not a session hit.
     assert [h["session_id"] for h in hits] == ["parley:chat-b"]
@@ -340,11 +340,11 @@ def _link(db, state_db_id, parley_id, kind=None):
 
 
 def test_hit_message_id_is_the_parley_id_when_the_row_is_linked(plugin, ps, state_db):
-    """Field 2026-10-10: the PWA keys a bubble by ``parley_id || id``
+    """Regression: the PWA keys a bubble by ``parley_id || id``
     (projection.ts) and drills by the id the hit carries. A linked row
     surfaced as its bare rowid could be fetched (``around=`` accepts
     both) but never FOUND in the DOM — the "raptor" hit opened the
-    pitch-deck session and the chat never centred."""
+    long session and the chat never centred."""
     _session(state_db, "s1", "chat-a", 1000.0, title="Ops")
     linked = _msg(state_db, "s1", "assistant", "the Super Heavy booster has 33 Raptors", 1001.0)
     _link(state_db, linked, "msg_11ae30a9b2902d3238aa")
@@ -366,7 +366,7 @@ def test_build_hits_accepts_the_older_seven_tuple_shape(plugin, ps):
 class _FakeParleyDb:
     """parley.db stand-in: msg_links(agent_row_id → id), the v3 home of
     message links (the legacy state.db table is gone on a migrated
-    install — the live redacted db has none)."""
+    install — the live server db has none)."""
     def __init__(self, links):
         self.links = {str(k): v for k, v in links.items()}
         self.queries = []

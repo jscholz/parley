@@ -23,7 +23,7 @@ import { startRig } from './proxy-harness.ts';
 
 const TEST_VAPID_PUBLIC = 'BMG3OhLOmIVDPfeI_prefs_test_pub';
 const TEST_VAPID_PRIVATE = 'prefs_test_priv';
-const TEST_VAPID_SUBJECT = 'mailto:prefs@parley.invalid';
+const TEST_VAPID_SUBJECT = 'mailto:prefs@example.org';
 
 async function startPrefsRig() {
   const rig = await startRig();

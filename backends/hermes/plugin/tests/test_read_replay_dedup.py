@@ -1,7 +1,6 @@
 """Read-path filtering of compaction-replay duplicate rows.
 
-Field incident 2026-07-16 (chat parley:redacted, hermes session
-20260715_133109_8bdaf262, "Preparing for redacted Coaching Session"): after
+After
 an in-place context compaction, hermes-core's turn-end flush
 re-appended the ENTIRE rebuilt context into the SAME session (rows
 75969-76028, flush ts 1784208910.7255x). The 2026-07-15 reconcile fix
@@ -47,21 +46,21 @@ from ..parley_db import ParleyDB
 from .. import parley_state as state
 
 
-CHAT_ID = "redacted-3bf1-4eaa-8ba5-ac6d0a3772f8"
-SESSION = "20260715_133109_test"
+CHAT_ID = "00000002-0000-4000-8000-000000000002"
+SESSION = "20260101_120000_test"
 FLUSH_TS = 3000.0
 
 COMPACTION_MARKER = (
     "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted."
 )
 
-U_HEY = "Hey. I have a coaching session with redacted coming up at two, and…"
-A_REPEAT = "## redacted’s repeatback\n\n> I understand the technical development…"
-U_TRUTH = "That is indeed truthful, and I think your separation from sk…"
-SUMMARIZED_TOOL = "[skill_view] name=executive-effectiveness-coaching (8,042 chars)"
+U_HEY = "Hello. The design review starts at noon, and…"
+A_REPEAT = "## Review summary\n\n> The new prototype is ready for testing…"
+U_TRUTH = "That looks accurate, and the distinction between drafts and fi…"
+SUMMARIZED_TOOL = "[skill_view] name=design-review-checklist (8,042 chars)"
 SUMMARIZED_ASSISTANT = (
-    "[Summary of earlier coaching-prep discussion: goals for the redacted "
-    "session, repeatback drills with redacted and redacted personas.]"
+    "[Summary of earlier design review: goals for the next "
+    "session, feedback from two sample reviewers.]"
 )
 
 TOOL_CALLS_JSON = (

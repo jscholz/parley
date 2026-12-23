@@ -1,4 +1,4 @@
-// sw.js navigation handling (field 2026-10-15: deploys "kept not taking"
+// sw.js navigation handling (Regression: deploys updates failed to take effect
 // on the laptop app — the index was served cache-first, so each reload
 // booted the PREVIOUS deploy). Loads sw.js into a fake service-worker
 // global and drives its fetch listener. Strip-only TS.

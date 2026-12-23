@@ -1,4 +1,4 @@
-// Field 2026-08-04 (CAP/iOS): UNPINNED session rows took exactly TWO
+// Regression (CAP/iOS): UNPINNED session rows took exactly TWO
 // taps to switch — first tap highlighted the row, second tap switched.
 // PINNED rows switched in one tap. Root cause: WebKit's tap-to-hover
 // heuristic. The first tap on content whose :hover styles make hidden
@@ -6,7 +6,7 @@
 // tap). styles/app.css hover-reveals the pin icon on unpinned rows
 // (`.sess-pin-btn { opacity: 0 }` + `li:hover .sess-pin-btn { opacity:
 // .55 }`), while pinned rows keep it always visible (`.pinned { opacity:
-// 1 }`) — exactly the pinned-vs-unpinned split redacted saw. Note the
+// 1 }`) — exactly the pinned-vs-unpinned split the user saw. Note the
 // pinned rows' own hover delta (1 → .55 via the same li:hover rule)
 // did NOT trip the heuristic: nonzero → nonzero opacity is not
 // "content appearing". The blocking case is specifically 0 → visible.

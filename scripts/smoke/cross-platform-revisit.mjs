@@ -111,7 +111,7 @@ export default async function run({ page, log }) {
     const lines = await page.evaluate(() => document.querySelectorAll('#transcript .line.s0, #transcript .line.agent').length);
     txt = await transcriptText(page);
     throw new Error(
-      `2nd whatsapp click: body empty (the bug redacted reported).\n` +
+      `2nd whatsapp click: body empty (revisit regression).\n` +
       `  bubbles in DOM: ${lines}\n` +
       `  transcript: ${JSON.stringify(txt.slice(0, 200))}`,
     );

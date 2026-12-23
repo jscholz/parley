@@ -2,7 +2,7 @@
  * @fileoverview Unit tests for the pure anchor state machine
  * (src/util/textAnchor.ts) — the logic behind "dictation finals land at
  * the position captured at utterance start, slid across any manual edits
- * that happened while the transcript was in flight" (redacted field bug
+ * that happened while the transcript was in flight" (a reconnect failure
  * 2026-07-21).
  *
  * Stripped-only TS constraints (see feedback_strip_only_ts.md):

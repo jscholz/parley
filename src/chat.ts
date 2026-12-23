@@ -75,7 +75,7 @@ const foldStateByMsgId = new Map<string, 'expanded' | 'collapsed'>();
 // send, whatever the scroll position was. Parley only followed replies
 // while already pinned, so a send after reading back up a little left
 // the user's own bubble below the fold and the reply streamed unseen
-// (field 2026-11-21). addPendingSend dispatches this for every send
+//. addPendingSend dispatches this for every send
 // path (composer, dictation, voice); the chat on screen re-pins.
 if (typeof window !== 'undefined') {
   window.addEventListener('parley:user-send', (ev) => {
@@ -140,7 +140,7 @@ export const BOTTOM_EDGE_SLACK_PX = 8;
  *  layouts, hence not 8).
  *
  *  "Following the bottom" is a latched state with hysteresis, not a
- *  geometric test (field 2026-11-29, "first three scroll-ups snap back"):
+ *  geometric test (Regression, initial upward scrolls snapped back):
  *    - while following, PINNED_THRESHOLD_PX (300) of slack keeps the latch
  *      through growth below (image decode, play-bars, a streaming reply);
  *    - an upward user gesture — or ending up more than 300px away — drops
@@ -160,7 +160,7 @@ function isAtLiveEdge(): boolean {
 }
 
 let pinnedToBottom = true;
-// Gesture-beats-geometry (field 2026-08-09, "network glitchiness" that
+// Gesture-beats-geometry (Regression, an intermittent connection that
 // wasn't): the scroll listener re-derives pinnedToBottom from GEOMETRY,
 // and PINNED_THRESHOLD_PX is a generous 300px — so scrolling up to the
 // start of a still-short STREAMING reply left the user inside the
@@ -188,7 +188,7 @@ const UPWARD_GESTURE_FRESH_MS = 400;
  *  the geometric re-derivation would re-latch pinned=true — so the
  *  reconcile re-sort's rerender autoScroll snaps to the live edge and the
  *  drilled bubble scrolls out of view (the depin-vs-reconcile-repin race,
- *  field 2026-07-21 activity-row-drills-to-bubble 2/5 flake). Cleared by a
+ *  Regression activity-row-drills-to-bubble 2/5 flake). Cleared by a
  *  real user gesture (user reclaims the scroll), by forceScrollToBottom /
  *  setPinnedToBottom(true) (explicit re-pins win), or by expiry. */
 let unpinnedHoldUntil = 0;
@@ -252,7 +252,7 @@ export function runWithScrollSaveSuppressed(fn: () => void): void {
  *  see src/transcript/keys.ts) to the next visible row that's a real
  *  message. This anchor gets persisted (saveCurrentScrollPosition) and
  *  later fed back as `around=<key>`; a synthetic key there returns
- *  nothing server-side (field 2026-09-05: boot's prewarm for
+ *  nothing server-side (Regression: boot's prewarm for
  *  `pending:turn:umsg_…`). If every visible row is synthetic, returns
  *  null so the caller falls back to a scrollTop-only save. */
 export function getDomAnchor(): { key: string; offsetPx: number } | null {
@@ -311,7 +311,7 @@ export function restoreDomAnchor(anchor: { key: string; offsetPx: number }): boo
   return true;
 }
 
-/** User-gesture guard (#202, field 2026-06-12): a wheel/touch/pointer
+/** User-gesture guard (#202, Regression): a wheel/touch/pointer
  *  gesture on the transcript marks the scroll position as user-owned.
  *  Any in-flight anchor-restore convergence loop is cancelled (gen bump)
  *  so it can't fight the user's scrolling, and resume paths consult the
@@ -322,7 +322,7 @@ let lastUserGestureAt = 0;
 export function lastUserScrollGestureAt(): number { return lastUserGestureAt; }
 export function cancelPendingScrollRestores(): void { _restoreAnchorGen++; }
 
-/** ── [scroll-jump] Relative settle compensator (field 2026-07-27) ──────
+/** ── [scroll-jump] Relative settle compensator (Regression) ──────
  *  "when I'm scrolling in sessions the scroll often JUMPS … goes away
  *  when everything is loaded."
  *
@@ -563,8 +563,7 @@ function updateButton(): void {
  *  the user was scrolled up — not "rows appended while not pinned". The
  *  counter used to live in autoScroll's else-branch, so every render
  *  pass, dictation interim update, batch flush, and resume reconcile
- *  bumped it (field 2026-06-12: badge "happens without a fresh reply,
- *  and is inconsistent"). Live ingestion sites (backendEventHandlers /
+ *  bumped it (Regression: badge the badge changed without a reply). Live ingestion sites (backendEventHandlers /
  *  backendEvents) call this instead, already replay-guarded. */
 export function noteLiveMessage(chatId: string | null | undefined, messageId: string | null | undefined): void {
   const key = messageId ? String(messageId) : '';
@@ -674,7 +673,7 @@ export function forceScrollToBottom(): void {
   // play-bar attach, code reflow, deferred tool body), distance jumps past
   // the threshold and `pinnedToBottom` latches false, which used to abort the
   // loop mid-converge and strand the user above the true bottom (field
-  // 2026-06-17: "down arrow takes 2-3 clicks"). Distinguishing the two means
+  // repeated clicks were needed to reach the bottom). Distinguishing the two means
   // content growth keeps the loop re-scrolling while a genuine scroll-up
   // still yields.
   const startGesture = lastUserGestureAt;
@@ -803,7 +802,7 @@ export function autoScroll(): void {
  *  scrollHeight) lets autoScroll run. */
 /** DEBUG-ONLY: trace every programmatic scroll write on the transcript —
  *  both `el.scrollTo(...)` and `el.scrollTop = …` — with a caller hint, so a
- *  repro names the EXACT code re-asserting a scroll target (field 2026-05-27:
+ *  repro names the EXACT code re-asserting a scroll target (Regression:
  *  scroll-to-bottom snaps back to a saved anchor via an un-logged writer).
  *  Only installed when the debug pill is on: `new Error().stack` per write is
  *  too costly for production. The browser's own smooth-scroll animation
@@ -942,7 +941,7 @@ export function cancelAtBottomRepin(): void {
  *  restore-to-bottom. forceScrollToBottom's rAF loop only covers the first
  *  ~0.5s; late async height (image decode, play-bars, code reflow, deferred
  *  tool bodies) lands after it exits and would otherwise strand the user
- *  above the true bottom (field 2026-06-17: "down arrow takes 2-3 clicks").
+ *  above the true bottom (Regression: jumping to the bottom needed multiple clicks).
  *  sessionResume owns the RO (it has the cancel-on-switch + isPinned-yield
  *  semantics); routed through chat.ts to avoid an import cycle. */
 let _atBottomRepinScheduler: (() => void) | null = null;
@@ -1100,7 +1099,7 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
     // floating window. maybeLoadLater otherwise only runs on scroll
     // events — at the window's bottom edge scrollTop is already at max,
     // so a wheel/drag toward newer produces NO scroll event and the next
-    // page never loads (field: "when i drag down it doesn't load"). The
+    // page never loads (field: scrolling failed to load older messages). The
     // gates inside maybeLoadLater (hasMoreNewer, in-flight, ≤150px from
     // bottom, drill suppression) make this a cheap no-op everywhere else.
     transcriptEl.addEventListener('wheel', (e) => {
@@ -1287,7 +1286,7 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
  *  `role='assistant' (tool_calls JSON)` rows. Follow-up. */
 function persist(): void {
   if (!transcriptEl) return;
-  // Tail invariant (#214, field 2026-06-12): NEVER snapshot a floating
+  // Tail invariant (#214, Regression): NEVER snapshot a floating
   // deep window. The DOM on screen is a disjoint mid-session slice; if it
   // were persisted, the next boot would innerHTML-restore it, the boot
   // resume would upsert the tail page INTO it, and the user would see
@@ -1508,7 +1507,7 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   // handling, long multi-paragraph prompts collapse into a wall of text.
   // Capture transcript paths become doc-open links in BOTH bubble
   // kinds — the "Recording started" line is a user-side message, so
-  // markdown-only linkification would miss it (field 2026-07-09 #6).
+  // markdown-only linkification would miss it (Regression #6).
   const rendered = linkifyCaptureDocs(opts.markdown
     ? renderAgentReply(text)
     : renderUserText(text));
@@ -1637,8 +1636,7 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
     div.appendChild(bar);
   }
 
-  // ── Message footer (2026-11-04, field: "the exact functionality I
-  // want" — Claude's layout; actions unified with the iPhone 2026-12-16,
+  // ── Message footer (regression: provide actions on each message — Claude's layout; actions unified with the iPhone 2026-12-16,
   // spec D1). One row at the BOTTOM of the bubble:
   //   agent: copy · save · speak · mark unread · ⋯ (fork) · time
   //   user:  copy · ⋯ (save, rewind, fork) · ticks+time
@@ -1673,7 +1671,7 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   pinMark.title = 'Saved';
   pinMark.innerHTML = icon('bookmarkFilled', { size: 12 });
   if (isUserLine) {
-    // Time flush against the bubble's edge (field 2026-11-05: at rest the
+    // Time flush against the bubble's edge (Regression: at rest the
     // stamp "floated out in space" leaving room for hover-only icons);
     // the icons grow away from it, into the empty side.
     act(div.querySelector(':scope > .copy-btn'));
@@ -1684,8 +1682,7 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
     act(div.querySelector(':scope > .copy-btn'));
     act(div.querySelector(':scope > .pin-btn'));
     act(div.querySelector(':scope > .play-btn'));
-    // Mark unread, one click (field 2026-11-04: "singleton menus are
-    // weird" — so it stays a button; ⋯ holds only Fork). Agent and
+    // Mark unread, one click (Regression: avoid single-action menus — so it stays a button; ⋯ holds only Fork). Agent and
     // notification bubbles with a durable id only — the thinking
     // placeholder would persist a bogus activity row.
     if (durableId && (div.classList.contains('agent') || div.classList.contains('notification'))) {
@@ -1702,7 +1699,7 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
     div.classList.toggle('actions-open');
   });
   if (isUserLine) {
-    // Claude's layout (field 2026-11-04): the user's row sits BELOW the
+    // Claude's layout: the user's row sits BELOW the
     // tinted bubble, not inside it. The tint moves to a .bubble wrapper
     // around everything built so far; the footer is its sibling. (The
     // .line box itself stays the keyed, content-visibility row.)
@@ -1733,9 +1730,7 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
       if (!src) continue;
       if (att?.purged) {
         // Swept by the storage policy: the record that a file was sent
-        // outlives the file (field 2026-10-24: "there needs to be an
-        // indicator in the UX that there had been an attachment, even if
-        // it's no longer visible").
+        // outlives the file (Regression: show an indicator for attachments).
         const gone = document.createElement('span');
         gone.className = 'pdf-chip file-chip purged';
         gone.title = 'This file was removed by the storage cleanup policy';
@@ -1793,7 +1788,7 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
         // transcript's capture-phase link handler). Prefers the durable
         // copy (user-upload lane) so it works after a reload; a fresh
         // send's data: URL is turned into a blob: URL by the viewer —
-        // Chrome refuses to show data: PDFs (field 2026-10-15).
+        // Chrome refuses to show data: PDFs.
         const a = document.createElement('a');
         a.href = att?.url ? apiUrl(att.url) : src;
         a.dataset.fileName = att.fileName || 'document.pdf';
@@ -1878,7 +1873,7 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
       if (opts.messageId) foldStateByMsgId.set(String(opts.messageId), expanded ? 'expanded' : 'collapsed');
     };
     // Inside the tinted bubble when there is one (user rows), as its
-    // last line, not a row of its own under it (field nit 2026-11-07).
+    // last line, not a row of its own under it.
     (div.querySelector(':scope > .bubble') || div).appendChild(foldBtn);
   }
 
@@ -1972,7 +1967,7 @@ export function onJumpToLatest(cb: () => void) {
  *  preserved at the top of the transcript. */
 export function prependHistory(renderFn: () => void, opts: { deferPersist?: boolean } = {}) {
   if (!transcriptEl) { renderFn(); return; }
-  // Anchor-based preservation (#202, field 2026-06-12): the old
+  // Anchor-based preservation (#202, Regression): the old
   // scrollHeight-diff math is open-loop — prepended rows measure as 100px
   // `content-visibility` placeholders and not-yet-decoded images as 0px at
   // this point, so the diff undershoots their settled heights and the view
@@ -2026,14 +2021,14 @@ export function suppressServerLazyLoadFor(ms: number): void {
 
 async function maybeLoadEarlier() {
   if (Date.now() < suppressLazyLoadUntil) return;
-  // Structural gate (field 2026-08-04, CAP/WKWebView): while a switch
+  // Structural gate (Regression, CAP/WKWebView): while a switch
   // backfill is growing the rendered window, edge pagination must NOT
   // fire. The store already holds the rows the pump is about to render;
   // a ?before= fetch here targets rows ABOVE the full buffer, whose
   // prepend lands outside the window slice and never renders — scrollTop
   // stays at the (partial) top, so the loop refires page after page: an
   // invisible pagination cascade with the edge spinner cycling for its
-  // whole duration (field report: 30-60s). The pump's rolling
+  // whole duration (regression: 30-60s). The pump's rolling
   // suppressLazyLoadFor(400) was the only guard, and on real WKWebView
   // hardware rAF/timer stalls (touch-scroll throttling, foreground
   // transitions) open >400ms gaps between pump ticks that this timer

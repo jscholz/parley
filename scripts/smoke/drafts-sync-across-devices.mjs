@@ -1,5 +1,4 @@
-// FIELD GUARD, redacted 2026-11-03: "Can you make it so drafts sync
-// across devices?"
+// Regression: drafts should follow the user between devices
 //
 // This device is the browser under test; the mock plays the proxy's
 // drafts record and "the other device" (mock.setRemoteDraft). Asserted
@@ -43,11 +42,11 @@ export default async function run({ page, log, mock }) {
 
   // ── U1 — typing goes up ─────────────────────────────────────────────
   await page.click('#composer-input');
-  await page.keyboard.type('hello from this laptop');
+  await page.keyboard.type('hello from ta laptop');
   const deadline = Date.now() + 6_000;
   let row = null;
-  while (Date.now() < deadline) { row = mock.getDrafts()[A]; if (row?.text === 'hello from this laptop') break; await page.waitForTimeout(100); }
-  assert(row?.text === 'hello from this laptop', `U1: the proxy never received the draft: ${JSON.stringify(row)}`);
+  while (Date.now() < deadline) { row = mock.getDrafts()[A]; if (row?.text === 'hello from ta laptop') break; await page.waitForTimeout(100); }
+  assert(row?.text === 'hello from ta laptop', `U1: the proxy never received the draft: ${JSON.stringify(row)}`);
   assert(row.by === deviceId, `U1: draft not stamped with this device: ${row.by} vs ${deviceId}`);
   log(`U1 proxy holds A's draft from ${row.by.slice(0, 12)}`);
 

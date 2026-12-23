@@ -3,7 +3,7 @@
 // bubble behind. The terminal `reply_final` for such a turn carries
 // empty text; the projection used to faithfully emit an assistant
 // bubble for it, rendering an empty bubble next to the activity row
-// (the "sloppy" empty tool-only bubble redacted flagged; also what
+// (the "sloppy" empty tool-only bubble seen on slow clients; also what
 // tripped text-turn's `bubble[0] empty` assertion on a tool-heavy chat).
 //
 // This is NOT an interleaving bug: an all-tools-no-prose turn is a

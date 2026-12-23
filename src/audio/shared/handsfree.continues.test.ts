@@ -1,5 +1,5 @@
 // continuesPastSendword — the rule both call engines use to tell a
-// mid-sentence "over" from a final one (field 2026-10-12).
+// mid-sentence "over" from a final one.
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 

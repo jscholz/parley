@@ -86,7 +86,7 @@ export async function ffmpegStitch(
     segmentFiles.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n'),
   );
   const args = ['-y', '-f', 'concat', '-safe', '0', '-i', listFile];
-  // Speech-level normalisation BEFORE encoding (field 2026-10-09/10): a
+  // Speech-level normalisation BEFORE encoding: a
   // phone on a meeting-room table records at -50 dB mean, and Deepgram's
   // v2 diarizer collapses such audio to a single speaker (a 63-minute
   // four-person meeting rendered as one "Speaker 0" turn; reproduced

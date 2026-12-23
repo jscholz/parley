@@ -402,7 +402,7 @@ async def handle_unread_seen(ctx, request: web.Request) -> web.Response:
     # Pane coupling: opening a chat is the canonical "seen" signal for
     # that chat's notifications-pane items too. Clear them here,
     # atomically with the chat unread, instead of relying on a separate
-    # client POST /v1/activity/seen landing (field 2026-07-20: 8 unread
+    # client POST /v1/activity/seen landing (Regression: 8 unread
     # activity items whose created_at <= their chat's last_read_at).
     # Activity rows store the prefixed `parley:<id>` chat form while
     # this route accepts either shape — mark both. Unresolved approvals

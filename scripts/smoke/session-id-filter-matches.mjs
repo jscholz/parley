@@ -6,7 +6,7 @@
 // the drawer's search field IS the ⌘K palette. Typing into the field opens
 // the palette with the typed text, so that is the path driven here.
 //
-// Field bug 2026-06-11: a row's own id is the `parley:<uuid>` chat id, so
+// Regression: a row's own id is the `parley:<uuid>` chat id, so
 // searching for the agent-reported session id `20260611_223425_98bd2b`
 // matched nothing anywhere. Fix plumbs `session_ids` (space-joined raw ids,
 // GROUP_CONCAT over the chat's session tree incl. rotated/compacted

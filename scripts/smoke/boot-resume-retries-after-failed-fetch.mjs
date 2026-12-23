@@ -2,7 +2,7 @@
 // retry (with backoff) until it succeeds — the user must not be left
 // on a stale cached snapshot with nothing refreshing it.
 //
-// Field bug 2026-06-12 (CAP): transcripts were stale on app open until
+// Regression (CAP): transcripts were stale on app open until
 // a manual refresh or activity-row click. Boot cause: resumeSession
 // NEVER throws — failures come back as `result.error` with an empty
 // transcript — so main.ts's try/catch around the boot resume was dead
@@ -97,7 +97,7 @@ export default async function run({ page, log, mock }) {
     const ids = await page.evaluate(() =>
       Array.from(document.querySelectorAll('#transcript .line[data-message-id]'))
         .map((l) => l.getAttribute('data-message-id')));
-    assert(false, `BUG (#204, field 2026-06-12): boot resume must retry past transient fetch failures — fresh message never rendered (${failed} failed fetches, transcript ids=${JSON.stringify(ids)})`);
+    assert(false, `BUG (#204, Regression): boot resume must retry past transient fetch failures — fresh message never rendered (${failed} failed fetches, transcript ids=${JSON.stringify(ids)})`);
   }
   assert(failed >= 1, `expected the failure window to be exercised; saw ${failed} failed fetches`);
   const text = await page.evaluate(

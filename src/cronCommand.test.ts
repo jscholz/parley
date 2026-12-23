@@ -20,18 +20,18 @@ describe('cronCommand.parseCronCommand', () => {
 
 describe('cronCommand.matchJob', () => {
   const jobs = [
-    { id: 'redacted', name: 'redacted — 3-hour comms sweep' },
-    { id: 'redacted', name: 'redacted meetings calendar' },
+    { id: '0123456789ab', name: 'Q7 Pulse — 3-hour comms sweep' },
+    { id: 'abcdef123456', name: 'Q7 Investor meetings calendar' },
     { id: 'cb5fbd98', name: 'Daily recap' },
   ];
   it('matches id, exact name, unique prefix, unique substring', () => {
     assert.equal((matchJob(jobs, 'cb5fbd98') as any).job.name, 'Daily recap');
     assert.equal((matchJob(jobs, 'daily recap') as any).job.id, 'cb5fbd98');
     assert.equal((matchJob(jobs, 'Daily') as any).job.id, 'cb5fbd98');
-    assert.equal((matchJob(jobs, 'calendar') as any).job.id, 'redacted');
+    assert.equal((matchJob(jobs, 'calendar') as any).job.id, 'abcdef123456');
   });
   it('reports ambiguity and misses', () => {
-    assert.match((matchJob(jobs, 'R2') as any).error, /matches 2 jobs/);
+    assert.match((matchJob(jobs, 'Q7') as any).error, /matches 2 jobs/);
     assert.match((matchJob(jobs, 'zzz') as any).error, /no scheduled job/);
   });
 });

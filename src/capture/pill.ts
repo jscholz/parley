@@ -62,7 +62,7 @@ function fmtElapsed(st: CaptureUiState): string {
     : `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** The chunk pie + ring (field 2026-11-02): the wedge fills over the
+/** The chunk pie + ring: the wedge fills over the
  *  running chunk, the ring is the previous chunk's fate. Runs from
  *  render() and from the 1 s timer tick. */
 function renderChunk(state: CaptureUiState): void {
@@ -98,7 +98,7 @@ function render(state: CaptureUiState, sync: CaptureSyncState = getSyncState()):
     || state.phase === 'finishing' || state.phase === 'failed';
   // No live recording: the pill still has to account for audio that
   // exists only on this device, a backlog being sent, and a transcript
-  // being built (field 2026-10-23: all three were invisible).
+  // being built (Regression: all three were invisible).
   const mode: SyncMode = liveShow ? null : syncMode(sync);
   const show = liveShow || mode !== null;
   pill.hidden = !show;
@@ -157,7 +157,7 @@ function render(state: CaptureUiState, sync: CaptureSyncState = getSyncState()):
     const offline = state.offline && state.phase !== 'failed';
     // A backlog behind a LIVE recording (slow uplink) is worth a word
     // too: "3 to upload" says the meeting is safe here and still being
-    // sent, which is the trust the field report asked for.
+    // sent, which is the trust the regression asked for.
     const backlog = sync.pending >= 2 ? `${sync.pending} to upload` : '';
     const word = state.phase === 'paused' ? 'Paused'
       : state.phase === 'interrupted' ? 'Reconnecting…'
@@ -205,7 +205,7 @@ function toast(message: string): void {
   log(`[capture] ${message}`);
 }
 
-/** Placement-scoped start (field UX 2026-07-09): app-level entry
+/** Placement-scoped start (regression): app-level entry
  *  points (rail button, URL param, capture_control, shortcuts) omit
  *  linkedChat → new dedicated session; the composer mic-menu passes
  *  the viewed chat so the meeting lands where the user is standing —
@@ -216,8 +216,7 @@ async function startFromUi(linkedChat?: string, includeAgent = false): Promise<v
   try {
     const st = await startMeetingCapture({ linkedChat, includeAgent });
     // App-level start mints a NEW session — switch the view to it
-    // (field walking-test 2026-07-10: "it didn't switch sessions when
-    // I pressed the button… I had to switch to it manually"). The
+    // (regression: session selection failed during capture). The
     // composer-menu start is already IN its session, so no jump there.
     if (!linkedChat && st.chatId && openChatCb) {
       try { openChatCb(st.chatId); } catch { /* view stays put — recording unaffected */ }
@@ -292,7 +291,7 @@ export function initCapturePill(opts: { openChat?: (chatId: string) => void } = 
   document.getElementById('capture-pill')?.addEventListener('click', (e) => {
     const pill = e.currentTarget as HTMLElement;
     // Any control in the pill handles its own click. The "Agent speaks" select was missing here, so
-    // clicking it also opened the sheet over its own menu and no choice could be made (2026-12-22).
+    // clicking it also opened the sheet over its own menu and no choice could be made.
     if (e.composedPath().some(node => node instanceof HTMLButtonElement || node instanceof HTMLSelectElement)) return;
     if (!pill.classList.contains('ready')) {
       if (pill.querySelector('#meeting-controls:not([hidden])')) openPillSheet();
@@ -331,7 +330,7 @@ export function initCapturePill(opts: { openChat?: (chatId: string) => void } = 
     status.dataset.live = String(text === 'Live transcript');
   });
   startWithPreferences = initMeetingLive(startMeetingHere);
-  // App-level header button: start ↔ STOP toggle (field 2026-07-09 #2
+  // App-level header button: start ↔ STOP toggle (Regression #2
   // — while a meeting records, its semantics flip to "stop the
   // meeting" and the hover copy says so; render() keeps the title in
   // sync). Stop is the save-everything verb, so no confirm; discard

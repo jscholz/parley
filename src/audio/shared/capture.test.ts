@@ -2,7 +2,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { withPreferredMic, isMissingDeviceError } from './capture.ts';
 
-// Field bug 2026-08-03: the Settings "Input" picker saved micDevice but
+// Regression: the Settings "Input" picker saved micDevice but
 // no capture path ever consumed it — getUserMedia always ran on the OS
 // default input. These pin the constraint-merge + fallback classifier
 // that route the selection through capture.acquire().

@@ -1,7 +1,7 @@
 // #243 follow-up — pin around-window prewarm when pins arrive FROM THE
 // SERVER after boot (fresh CAP install path).
 //
-// Field report (CAP, 2026-06-15): on a FRESH rebuild the user opened the
+// regression (CAP, 2026-06-15): on a FRESH rebuild the user opened the
 // app, let it sit OPEN 30+s on good wifi, then clicked a pin — and that
 // click triggered the around-window load for ALL pins right then, instead
 // of them already being warm. So the boot prewarm warmed nothing and the

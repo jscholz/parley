@@ -1,5 +1,4 @@
-// Field bug (2026-07-07): "approval notifications show up, but when I
-// click on the pin bar to action it, they disappear" — opening the
+// Regression: opening the tray hid pending approvals — opening the
 // Activity tray to ACT on a pending approval resolved it to 'dismissed'
 // while the agent was still blocked waiting on the decision.
 //

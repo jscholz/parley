@@ -38,7 +38,7 @@ Alert pushes carry the same total.
 
 * Open artifacts and pinned messages are inventory, not attention. Their
   counts live in the panel title ("Pinned · 2", "Artifacts · 10"), never on a
-  rail button and never in any badge. Field 2026-11-23: with ten artifacts
+  rail button and never in any badge. Regression: with ten artifacts
   open, two messages pinned, and a badge of 12, the rail chips were read as
   the badge's parts. The 12 was ten unread cron digests plus two chats marked
   unread by hand.

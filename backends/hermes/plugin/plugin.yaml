@@ -2,7 +2,7 @@
 # identity purge, which rewrote every persisted occurrence (state.db
 # session keys, gateway_routing, parley.db chat-id prefixes, hindsight
 # metadata) in the same cutover — see
-# redacted scripts/migrate-sidekick-to-parley.sh.
+# local Hermes fork scripts/migrate-sidekick-to-parley.sh.
 name: parley
 label: Parley
 kind: platform
@@ -23,7 +23,7 @@ description: |
   v0.2.0 — migrated to upstream's plugin-driven platform registration
   (gateway/platform_registry.py). No longer requires a hermes-agent
   patch to add the platform or wire the adapter factory.
-author: redacted
+author: Parley contributors
 provides_hooks:
   - pre_tool_call
   - post_tool_call

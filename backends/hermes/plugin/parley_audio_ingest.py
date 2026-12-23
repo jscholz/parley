@@ -1,6 +1,4 @@
-"""Audio attachments (2026-10-25, field: "I downloaded a voice note from
-WhatsApp that I'd like to upload to my agent. It's an OGG file and it
-was rejected."). A voice note becomes TEXT for the agent: the plugin
+"""Audio attachments (regression: OGG voice notes failed to upload). A voice note becomes TEXT for the agent: the plugin
 keeps the durable copy (so the bubble can play it) and transcribes it
 through Parley's own batch STT — the proxy's ``POST /transcribe``, which
 forwards the bytes to the audio bridge's provider (Deepgram handles

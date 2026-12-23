@@ -75,7 +75,7 @@ export function initNativePushHandlers(): void {
   try {
     pn.addListener('pushNotificationActionPerformed', (ev: any) => {
       const data = ev?.notification?.data;
-      // In-place FIRST (field 2026-09-08): this listener only runs when the
+      // In-place FIRST: this listener only runs when the
       // WebView is already alive, so `location.assign` was reloading a
       // running app — the CAP bundle re-booted, the session list had not
       // been fetched yet ("sessions don't load"), and tapping through

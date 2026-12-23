@@ -5,7 +5,7 @@
  * not express: an upload that keeps MOVING BYTES must be allowed to
  * finish no matter how long that takes, while an upload that has gone
  * quiet must be abandoned promptly. That is the difference between
- * redacted's 400KB dictation draining and looping forever.
+ * the original 400KB dictation draining and looping forever.
  *
  * Driven through a fake XMLHttpRequest so the timing is deterministic
  * (node has no XHR, so installing one also selects the browser code
@@ -63,7 +63,7 @@ class FakeXHR {
   netError() { this.status = 0; this.onerror?.(); }
 }
 
-const BODY = { size: 400 * 1024 } as Blob;   // ~redacted's dictation
+const BODY = { size: 400 * 1024 } as Blob;   // ~the original dictation
 const OK_BODY = JSON.stringify({ ok: true, transcript: 'hello there' });
 
 beforeEach(() => {

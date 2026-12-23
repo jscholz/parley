@@ -2,10 +2,7 @@
 // never render the OUTGOING (busy) session's live reply. The drawer highlight
 // and the transcript content must agree at all times.
 //
-// Field report 2026-06-17 (mobile): "Clicked on comms pinned session to see
-// latest. Was stale so waited ~10s for a load. While waiting the transcript
-// switched to a different session, but the session selection still said comms
-// session. A minute later when I switched app away and back it was correct."
+// Regression (mobile): a stale pinned chat leaked into another view
 //
 // Root cause (residual of #225): three pointers diverge during a slow switch.
 //   (1) switchController.optimistic — flips SYNCHRONOUSLY on tap → drives the

@@ -1,7 +1,5 @@
 // Docs shelf — cross-device state for the right-drawer Docs panel
-// (2026-10-24). Field: "it confuses me to have different write panel
-// documents and meetings open between my laptop and CAP, and having
-// them synchronized would be useful."
+// (2026-10-24). Field: open documents differed across devices
 //
 // Two proxy-owned pieces:
 //   1. The SHELF: which docs are open and in what tab order — metadata

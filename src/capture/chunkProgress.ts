@@ -1,9 +1,7 @@
 /**
  * @fileoverview What the recording pill shows about the chunk in flight.
  *
- * Field 2026-11-02: "when I start recording on laptop I should get a
- * transcript immediately, and an indicator that shows the status of the
- * chunk coming in (eg a pie icon filling out). I don't see anything."
+ * Regression: desktop capture should start transcription immediately
  *
  * The recorder seals a chunk every SEGMENT_MS, uploads it, and the proxy
  * transcribes it and pushes the transcript doc. Three things the user can

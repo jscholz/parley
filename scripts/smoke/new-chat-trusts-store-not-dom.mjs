@@ -1,4 +1,4 @@
-// Field bug (redacted, 2026-06-23): clicking New chat sometimes opens
+// Field bug: clicking New chat sometimes opens
 // an existing chat instead of a fresh one. The 2026-06-22 fix
 // (commit 5a3a812) + four prior new-chat smokes ship green; this is
 // a NEW failure mode the existing smokes don't cover.

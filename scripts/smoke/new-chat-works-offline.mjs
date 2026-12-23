@@ -1,4 +1,4 @@
-// Offline-first #1 (field 2026-07-21, walking test): New chat must be
+// Offline-first #1 (Regression, walking test): New chat must be
 // FULLY LOCAL. The button was gated on backend.isConnected() — the SSE
 // EventSource boolean, which flaps constantly on spotty mobile links —
 // so the tap was silently swallowed (status-line "Gateway offline" is
@@ -74,7 +74,7 @@ export default async function run({ page, log, mock }) {
     }
   }, SEED);
   if (ms < 0) {
-    throw new Error('New chat did nothing while the SSE channel was down — the click was swallowed by a connectivity gate (field bug 2026-07-21)');
+    throw new Error('New chat did nothing while the SSE channel was down — the click was swallowed by a connectivity gate (Regression)');
   }
   log(`view switched to fresh session in ${ms.toFixed(0)}ms while offline`);
   if (ms > 500) {

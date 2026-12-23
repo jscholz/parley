@@ -1,4 +1,4 @@
-// Offline-first #2 (field 2026-07-21): a send while the SSE channel is
+// Offline-first #2: a send while the SSE channel is
 // down must NOT hard-fail (the old isConnected() gate swallowed the tap;
 // after gate removal, an unqueued POST rejection flipped the bubble
 // straight to `.failed`). Contract:

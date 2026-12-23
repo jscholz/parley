@@ -1,4 +1,4 @@
-// Symptom 4 of the new-chat glitch (field report 2026-06-16): the feared
+// Symptom 4 of the new-chat glitch: the feared
 // split-brain — clicking New chat during a WARM in-memory switch leaving
 // the OLD chat's content on screen while the drawer highlight flips to the
 // fresh new chat.

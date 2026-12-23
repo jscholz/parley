@@ -10,7 +10,7 @@ already-installed copy keeps working against the server until it is deleted from
 ## One-time
 
 1. Xcode from the App Store; accept the licence (`sudo xcodebuild -license accept`).
-2. Sign in with the Apple ID of team redacted (Xcode › Settings › Accounts). Accept any pending Apple Developer
+2. Sign in with an Apple ID for your signing team (Xcode › Settings › Accounts). Accept any pending Apple Developer
    Program licence at developer.apple.com/account, or signing fails with "PLA Update available".
 3. `git clone` the parley repo (or `git pull` an existing clone) and open `mobile/ios/ParleyNative.xcodeproj`.
 

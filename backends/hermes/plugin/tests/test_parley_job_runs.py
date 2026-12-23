@@ -264,7 +264,7 @@ def test_run_console_route_handles_missing_session(cron_store, monkeypatch, tmp_
     assert jobs_route.job_run_console("other-job", "e-x", 0, db) is None
 
 
-# ── routes ctx binding (field 2026-09-15: ctx is NOT the adapter) ────
+# ── routes ctx binding (Regression: ctx is NOT the adapter) ────
 
 class _Ctx:
     def __init__(self):

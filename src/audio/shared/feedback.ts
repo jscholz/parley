@@ -48,8 +48,8 @@
  *                is being preserved". Distinct from
  *                'listening' (lower pitch, single tone) and
  *                'call-dropped' (the recurring tick stops
- *                when the call actually gives up). redacted
- *                field bug 2026-06-23: bike-ride reconnect
+ *                when the call actually gives up).
+ *                Previously, reconnect
  *                gaps were silently wiping the dictation
  *                buffer; chime + buffer preservation
  *                together make the recovery transparent.
@@ -61,10 +61,8 @@
  *                bridge's {type:'link-quality'} envelope.
  *                Means "stop talking and wait".
  *   link-restored the same link came back                    (ascending
- *                (redacted 2026-08-27: "it will               perfect fifth,
- *                eventually come back, and I get a chime      D5→A5 — the
- *                to that effect"). Only ever fires if         exact inverse)
- *                link-degraded actually sounded, so the
+ *                Only fires if the degraded cue sounded.     perfect fifth)
+ *                This ensures that the
  *                two are always heard as a pair.
  *
  * ── iOS-PWA constraints ─────────────────────────────────────────────────

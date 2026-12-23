@@ -215,7 +215,7 @@ export function writeOne(
  *  a symlink. `rename()` onto a symlink REPLACES the link with a regular
  *  file, so every later settings write lands on a private copy and the
  *  real file silently stops changing — the failure is invisible until
- *  someone notices their config repo has gone stale (field, 2026-09-07).
+ *  someone notices their config repo has gone stale.
  *  So resolve the link first and stage the temp file beside the REAL
  *  target, which also keeps the rename on one filesystem. */
 export async function persist(doc: YAML.Document.Parsed, target: string): Promise<void> {

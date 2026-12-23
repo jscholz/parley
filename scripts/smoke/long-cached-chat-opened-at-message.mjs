@@ -2,7 +2,7 @@
 // notification, a pin in another chat — lands on that message without
 // putting the whole cache on screen.
 //
-// Field 2026-12-01 (responsiveness watch, first tab on the bounded-mount
+// Regression (responsiveness watch, first tab on the bounded-mount
 // build): a chat opened from an unread Activity item came up with 839 rows
 // / 63,000 DOM nodes. An open with a target message cancelled the mount
 // window outright ("the target must be in the DOM right after the

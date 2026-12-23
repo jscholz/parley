@@ -104,7 +104,7 @@ MAX_PCM_QUEUE = 100
 STT_RETRY_BASE_S = 0.5
 STT_RETRY_MAX_S = 8.0
 
-# ── Transcript-hole diagnostics (field 2026-08-27, bike test) ─────────
+# ── Transcript-hole diagnostics (Regression, bike test) ─────────
 #
 # Three times that night, real mic audio flowed into Deepgram and NO
 # transcripts came back for 11–30+ seconds (once mid-monologue, twice
@@ -175,19 +175,16 @@ DROP_RELOG_S = 2.0
 
 # ── User-facing link quality ({type:'link-quality'}) ──────────────────
 #
-# redacted, 2026-08-27, after losing minutes of speech on a bike ride:
+# Long dictations can disappear during a network stall:
 #
-#   "If it was a real phone call, number one, I would have gotten
-#    feedback after a minute from WhatsApp or whatever service that the
-#    audio was weak. And second, it will eventually come back, and I get
-#    a chime to that effect."
+#   Warn on uplink failure and signal recovery once.
 #
 # The bridge already DETECTED every one of those stalls and told nobody
 # but the journal. This is the envelope that closes that loop.
 #
 # ── Why the RTP gap and NOT the STT hole ─────────────────────────────
 # Two detectors live in this file. Only one of them is honest evidence
-# about HIS radio link:
+# about the radio link:
 #
 #   • RTP gap — `track.recv()` produced nothing for N seconds. No
 #     packets arrived. "Your connection is weak" is then literally true,
@@ -210,7 +207,7 @@ DROP_RELOG_S = 2.0
 # what _LinkQualityMonitor's watchdog task is for.
 #
 # ── Thresholds, from the field ───────────────────────────────────────
-# Every RTP gap in the airport session (2026-08-28 21:45–21:56, three
+# Every RTP gap in the interim-only utterance (2026-08-28 21:45–21:56, three
 # consecutive calls, the worst connectivity on record), in seconds:
 #
 #   1.0  1.2  1.2  1.9  2.0  2.0  2.0  2.1  3.0  3.5  4.9  4.9
@@ -237,7 +234,7 @@ LINK_DEGRADED_AFTER_S = 3.0
 # the user experienced as a single bad patch. A 2 s hold collapses them
 # into one episode with one chime at each end.
 #
-# Replaying the whole airport session through these two numbers yields
+# Replaying the whole interim-only utterance through these two numbers yields
 # THREE degraded/recovered pairs in eleven minutes of the worst link we
 # have ever recorded — roughly one every 3-4 minutes while things are
 # genuinely bad, and nothing at all on an ordinary ride. Pinned by
@@ -268,7 +265,7 @@ LINK_WATCHDOG_TICK_S = 0.25
 # ef904f3 added a ring buffer here: while TTS played, mic frames the
 # bridge's own Silero policy attributed to speech were captured and
 # replayed into Deepgram at gate release, so an interruption wouldn't
-# start mid-word. The walk test of 2026-08-28 11:20 (peer c19f3b6d)
+# start mid-word. A playback test
 # killed that idea:
 #
 #   11:20:36.708  barge-policy speech-active (sustained 7 frames, p=0.784)
@@ -278,8 +275,7 @@ LINK_WATCHDOG_TICK_S = 0.25
 #                 mic audio flushed to Deepgram ahead of live frames
 #
 # No `barge halted TTS` line in that round: the CLIENT never barged.
-# redacted had asked for "a quick reply that I won't interrupt" and then
-# stayed quiet. What fired was bridge-side Silero, on the agent's own
+# The microphone picked up no intentional speech. What fired was bridge-side Silero, on the agent's own
 # voice bleeding out of the speaker at |amp| 0.61 — and the ring handed
 # Deepgram 1.74 s of the agent talking to itself. That is the "1 2 3 …
 # zero" feedback loop, re-entering through the replay path.
@@ -289,12 +285,9 @@ LINK_WATCHDOG_TICK_S = 0.25
 # (src/audio/shared/bargeDetector.ts). So no bridge-side verdict may
 # authorise sending gated audio to Deepgram. And every gated frame is by
 # definition PRE-barge, which makes the whole ring dead machinery under
-# the rule that replaced it (redacted, 2026-08-28):
+# the rule that replaced it:
 #
-#   "It might be better from a user standpoint if the audio was clipped
-#    to synchronize with the barge time that the user hears. So the user
-#    understands that everything before the barge is detected will be
-#    discarded, but everything immediately afterwards will be captured."
+#   Align the recording boundary with the audible interruption.
 #
 # What makes that a good trade rather than a loss is the other half of
 # the change: the client now MUTES the remote output at the barge
@@ -315,7 +308,7 @@ LINK_WATCHDOG_TICK_S = 0.25
 # the agent is speaking, nothing at all while the call is idle.
 TTS_PLAYBACK_PING_S = 1.0
 
-# ── Empty-final recovery (field 2026-08-28, airport session) ──────────
+# ── Empty-final recovery (Regression, interim-only utterance) ──────────
 #
 # Deepgram nova-3 sometimes SHOWS an utterance's words in interim
 # results and then closes the utterance with no non-empty final at all.
@@ -323,9 +316,7 @@ TTS_PLAYBACK_PING_S = 1.0
 # non-empty interims") and drop the words on the floor, because the PWA
 # only moves its dictation state machine on FINALS. Field rate that
 # session: 14 empty finals / 47 finals and 11 / 27 in two rounds —
-# roughly 30% of utterances, and he lost a long dictation to it
-# ("I just dictated a long summary of day and ended with some
-# gratitudes…"). Same hole ate a sendword on 2026-08-27, which
+# roughly 30% of utterances. Losing a send word this way
 # auto-committed a partial when the "over" landed in a vanished final.
 #
 # Fix is REACTIVE, not pre-emptive: nothing waits, nothing is delayed.
@@ -614,7 +605,7 @@ async def _pump_audio(track, pcm_q: "asyncio.Queue[Optional[bytes]]", peer) -> N
                     # Drop the OLDEST frame, not the newest. The consumer
                     # only starts draining once the Deepgram WS handshake
                     # completes, and that handshake is not always fast:
-                    # on 2026-08-27 21:49 (peer c8e08f57) it took 4.5 s,
+                    # one handshake took 4.5 s,
                     # during which this queue filled at 2 s and then
                     # discarded every subsequent frame — so the audio
                     # Deepgram eventually received was the FIRST 2 s
@@ -742,7 +733,7 @@ async def _run_stt(
         # source. See audio-bridge/barge_policy.py.
         barge_policy = peer.extra.get("barge_policy")
         was_active = False
-        # Post-TTS frame-level evidence (field bug 2026-08-26): the
+        # Post-TTS frame-level evidence: the
         # "resuming mic→Deepgram" line only proves the Boolean gate
         # cleared. These counters prove FRAMES: on every TTS-end
         # transition we sample the next ~1s (50 frames) of real mic
@@ -766,8 +757,7 @@ async def _run_stt(
         # ── Playback heartbeat ({type:'tts-playing'}) ────────────────
         # `listening` is EDGE-triggered and fires at most once per turn
         # boundary, which is why the client's ttsPlaying gate could get
-        # latched with nothing to unlatch it (field bug 2026-08-26 and
-        # the three follow-on wedges: stream mode never gets a second
+        # latched after the final edge (three cases: stream mode never gets a second
         # `listening` at all, a barge consumes the turn's only one, and
         # a reply that sanitizes to empty produces no TTS round behind
         # the arming delta). This ping is the LEVEL signal that closes
@@ -1203,7 +1193,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
     behavior, on the theory they were "internal sync points") left the
     client's utterance-end branch permanently dead: the anchor never
     reset, so after a caret move every later utterance still landed at
-    the FIRST utterance's position (redacted field bug 2026-08-09).
+    the FIRST utterance's position.
     Empty interims stay skipped — pure noise.
 
     Empty-final RECOVERY: when an utterance closes empty after we had
@@ -1215,7 +1205,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
     bubble, dictate.ts caret anchor) treats it exactly like any other
     final. There is nothing useful the client could do differently with
     the knowledge, and a new envelope field would have to be understood
-    by the frozen CAP bundle on his phone to be worth anything.
+    by the frozen CAP bundle on installed phones to be worth anything.
     """
     # First transcript after a TTS round ended — the other half of the
     # post-TTS frame evidence (see _pcm_iter): proves the resumed frames

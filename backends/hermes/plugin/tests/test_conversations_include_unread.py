@@ -1,7 +1,7 @@
 """Drawer window completeness — unread chats must never hide behind
 the recency LIMIT.
 
-Field bug 2026-07-08: an unread reply on a session at drawer position
+Regression: an unread reply on a session at drawer position
 72 was invisible in the 50-row sidebar, so the OS app badge (computed
 from the FULL unread set by badge.ts) read 1 while the sidebar read 0
 — permanently, with no way to find or clear it from the UI. The app

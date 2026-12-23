@@ -1,6 +1,4 @@
-// Text uploads (field 2026-10-24: "Enable me to upload text files,
-// including .md files and anything else that is a synonym for a plain
-// text source. Currently, parley rejects it."). The composer accepts
+// Text uploads (Regression: allow plain text and Markdown attachments). The composer accepts
 // text by MIME or by extension when the browser sends none, shows an
 // extension chip, needs no vision capability, and sends it as
 // `type: 'file'` with a truthful MIME so the plugin inlines it.

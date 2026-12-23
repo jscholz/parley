@@ -1,9 +1,7 @@
 // The Parley box's Memory step: how long-term memory embeds text, rendered
 // from the catalogue the box's embedding tool declares (the mock plays the tool
 // behind /api/parley/setup/status's `memory` part, /api/parley/setup/memory and
-// /api/parley/memory/embeddings). The owner, 2026-12-20: "Do NOT force a
-// downgrade of embedding models: the choice is part of install. On a machine
-// with a GPU, recommend what redacted does; without one, the CPU model."
+// /api/parley/memory/embeddings). Preserve the selected embedding model and adapt recommendations to the hardware
 //
 //   1  after Voice, before Notifications (Step 3 of 4); groups in order; the CPU
 //      option is in use and recommended; the GPU option is NOT offered on a box

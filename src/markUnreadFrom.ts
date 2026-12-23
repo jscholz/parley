@@ -34,8 +34,7 @@ export function markUnreadFromLine(line: HTMLElement, chatId: string | null): bo
 }
 
 /** Retire the "New" divider on the first deliberate interaction with the
- *  transcript (2026-10-13, field: "I'm reading the message and clicking
- *  on it, and neither makes it go away"). Slack keeps its line for the
+ *  transcript (regression: mark unread without moving the viewport). Slack keeps its line for the
  *  whole visit because people hop channels; here you stay in one chat,
  *  so the line marks where you left off until you act: a completed tap/click in
  *  the transcript (not on the message menu — its "Mark unread" sets the
@@ -47,7 +46,7 @@ export function installUnreadDividerRetire(transcriptEl: HTMLElement, viewedChat
     const chatId = (e as CustomEvent<{ chatId?: string }>).detail?.chatId;
     if (chatId && unreadFor(chatId) > 0) void clearUnread(chatId);
   });
-  // NOT pointerdown, and never synchronously (field 2026-10-14, laptop
+  // NOT pointerdown, and never synchronously (Regression, laptop
   // "Aw, Snap!" twice): removing the divider row inside a REAL mouse-down
   // on message text — while Chrome is anchoring a text selection — shifts
   // the content under the press and kills the renderer (reproduced on the
@@ -70,8 +69,7 @@ export function installUnreadDividerRetire(transcriptEl: HTMLElement, viewedChat
 export const DIVIDER_SEEN_MS = 4000;
 
 /** Retire the "New" line once it has actually been seen (field
- *  2026-10-16: "the 'new' marker here is stale — the thread was already
- *  read, and the badge is gone"). Seen = the line on screen, the page
+ *  the unread marker persisted after the badge cleared). Seen = the line on screen, the page
  *  visible and focused, for DIVIDER_SEEN_MS. Never removes it while a
  *  pointer is pressed — removing it mid-press crashed Chrome (2026-10-14);
  *  a retirement that comes due during a press waits for the release. */

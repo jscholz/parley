@@ -2,7 +2,7 @@
  * @fileoverview Responsiveness watch: records the moments the page was
  * slow to answer the user, on the user's own machine, and says why.
  *
- * Field 2026-11-29: "keyboard latency even when the agent isn't talking"
+ * Regression: typing lagged even during idle audio
  * and "the first three scroll-ups snap back". A freshly loaded tab was
  * healthy in every condition a rig could build (any history length, 80
  * chat switches, reconnects, a week's worth of sends: ~3 ms of work per

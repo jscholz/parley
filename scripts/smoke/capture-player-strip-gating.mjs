@@ -1,4 +1,4 @@
-// Player-strip gating (field bug 2026-07-09): playback audio exists
+// Player-strip gating: playback audio exists
 // only once a capture is TERMINAL — the endpoint 409s while live, and
 // the native <audio> controls rendered that as a scary "Error" inside
 // the live transcript. The strip must not render for live capture
@@ -24,7 +24,7 @@ export function MOCK_SETUP(mock) {
   });
   // The live doc push below claims a RECORDING capture — the manifest
   // must agree, or the stale-doc reconcile (doc panel open triggers a
-  // sweep; field fix 2026-08-26) would see terminal/404 and heal or
+  // sweep; regression) would see terminal/404 and heal or
   // remove the doc mid-assertion. A live-titled doc whose capture is
   // genuinely recording must be left alone — this smoke now proves that
   // implicitly too.

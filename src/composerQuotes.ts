@@ -54,7 +54,7 @@ let flash: [number, number][] | null = null;
 let flashTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** How long the flash stays before it is removed (the CSS fade is 1.5 s). */
-const FLASH_MS = 2900;   // hold ~1 s, then a slow fade (owner, 2026-12-21: 0.5 s was too quick to see)
+const FLASH_MS = 2900;   // hold ~1 s, then a slow fade (0.5 s was too quick to see)
 const FLASH_REDUCED_MS = 2000;
 
 export function flashCorrections(ranges: ReadonlyArray<{ start: number; end: number }>): void {

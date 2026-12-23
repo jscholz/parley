@@ -1,5 +1,4 @@
-// Audio uploads (field 2026-10-25: "I downloaded a voice note from
-// WhatsApp … It's an OGG file and it was rejected."). The composer
+// Audio uploads (Regression: OGG voice notes failed upload). The composer
 // accepts audio by MIME or by extension (WhatsApp notes arrive as
 // application/ogg, .opus with no MIME, …), chips it, needs no vision
 // capability, sends `type: 'audio'` with a truthful MIME, and a bubble

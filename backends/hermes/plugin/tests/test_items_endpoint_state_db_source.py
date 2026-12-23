@@ -604,7 +604,7 @@ def test_after_result_carries_has_more_key(db, state_db):
     assert result["has_more"] is False
 
 
-# ── mixed-id-space pagination cursors (field bug 2026-07-04) ──────────
+# ── mixed-id-space pagination cursors (Regression) ──────────
 #
 # Items carry ids from TWO spaces: state.db rowids (small ints) and
 # envelope-only rows keyed by created_at epoch-millis (~1.8e12). The
@@ -613,7 +613,7 @@ def test_after_result_carries_has_more_key(db, state_db):
 # envelope-only row, the PWA's delta cursor became an epoch id and
 # `state_row.id > epoch` was False for every durable row FOREVER: new
 # turns never reached the client, and the tail-merge dropped the rows
-# it did have (field report: the agent's long reply vanished; only a
+# it did have (regression: the agent's long reply vanished; only a
 # full-page fetch flashed it back until the next delta killed it again).
 # Cursors must be resolved to their (created_at, id) sort tuple and
 # compared in sort-key space.
@@ -734,7 +734,7 @@ def test_steer_injection_row_is_not_served(db, state_db):
     preamble and/or the out-of-band marker, persisted as its own
     role:user row) never serves — the user's words are already their
     own bubble. This is the builder the live route uses when
-    PARLEY_ITEMS_V3 is unset (field 2026-11-06: the preamble rendered
+    PARLEY_ITEMS_V3 is unset (Regression: the preamble rendered
     as a second user bubble)."""
     _add_session(state_db, "s1")
     _add_msg(state_db, "s1", "user", "finished the call, update the tracker", ts=1000.0)

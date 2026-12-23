@@ -27,7 +27,7 @@ queued, see Phase 2 below)
   read.
 - ``content`` is the full message text. Yes, this duplicates state.db's
   content column. This is the **deliberate pattern** the design memo
-  ``hosts/redacted/parley-supplemental-store-schema.md`` called for,
+  ``hosts/agent-host/parley-supplemental-store-schema.md`` called for,
   matching what iMessage / Slack / WhatsApp do
   for the same problem: one local store keyed by a stable UI id with
   full content, server is sync substrate not content cache.
@@ -135,7 +135,7 @@ CREATE INDEX IF NOT EXISTS idx_msg_links_agent ON msg_links(agent_row_id);
 -- reconcile's full pass (see parley_state.
 -- _classify_replay_duplicate_state_ids). hermes-core's in-place
 -- compaction re-appends the whole rebuilt context into the SAME
--- session on the next turn-end flush (field 2026-07-15/16); the v2
+-- session on the next turn-end flush (Regression); the v2
 -- read path filters its bounded window against this set so the
 -- duplicate copies never render, even when the ORIGINAL row falls
 -- outside the window the read fetched. Rows here are advisory-only:
@@ -374,7 +374,7 @@ CREATE TABLE IF NOT EXISTS user_settings (
 
 # ── Test-isolation guard ───────────────────────────────────────────────
 #
-# Field incident 2026-07: live push_prefs rows were corrupted during a
+# regression: live push_prefs rows were corrupted during a
 # dev/test session running against the production instance — days of
 # silently-dropped pushes. Belt-and-braces: any process that sets
 # PARLEY_TEST_GUARD (the pytest

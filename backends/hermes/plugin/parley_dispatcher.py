@@ -271,7 +271,7 @@ def _build_payload(env: Dict, *, body_override: Optional[str] = None,
     ``badge`` is the server-computed unread TOTAL — sw.js passes it to
     ``navigator.setAppBadge`` alongside showNotification, so the OS
     app badge tracks the same clock as the sidebar even while no page
-    is open (field bug 2026-07-08: the badge went stale-low when
+    is open (Regression: the badge went stale-low when
     pushes arrived with the PWA closed, because nothing updated it
     until a page next opened and reconciled).
 
@@ -396,7 +396,7 @@ def _is_kind_enabled(db, env: Dict) -> bool:
 
 # ── Push-health monitor ────────────────────────────────────────────────
 #
-# Field incident 2026-07: push_kind_* prefs sat at all-false in the live
+# regression: push_kind_* prefs sat at all-false in the live
 # parley.db for 9+ days. The dispatcher dutifully logged
 # `skip … reason=kind_disabled` per envelope, but nobody tails journals
 # — so pushes were silently dead the whole time. This monitor turns the
@@ -589,7 +589,7 @@ class PushDispatcher:
         self.apns_send = apns.send_via_curl
         self._apns_cfg = None
         self._apns_cfg_loaded = False
-        # Aggregate skip observability (field incident 2026-07: all
+        # Aggregate skip observability (regression: all
         # push kinds silently disabled for days). The startup check
         # emits its one loud line right here, before the first
         # envelope, so a structurally-dead config is visible in the

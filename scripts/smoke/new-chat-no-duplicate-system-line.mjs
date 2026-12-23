@@ -1,4 +1,4 @@
-// Symptom 2 of the new-chat glitch (field report 2026-06-16): repeated
+// Symptom 2 of the new-chat glitch: repeated
 // New-chat presses (with a message sent in between) stack multiple
 // "New chat started" system lines in the transcript.
 //

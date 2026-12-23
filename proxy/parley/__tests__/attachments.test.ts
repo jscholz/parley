@@ -67,13 +67,13 @@ function fakeReq(method = 'GET', body = ''): any {
 }
 
 test('register names the file, picks a useful mime, GET downloads with attachment disposition + nosniff', async () => {
-  const f = path.join(dir, 'redacted — v3.pptx');
+  const f = path.join(dir, 'Q7 deck — v3.pptx');
   await fs.writeFile(f, 'PK\u0003\u0004deck bytes');
   const { id, entry } = await registerAttachment(f);
   assert.match(id, /^[a-f0-9]{16}$/);
   assert.equal(entry.mime, 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
-  assert.equal(entry.filename, 'redacted — v3.pptx');
-  assert.equal(attachmentUrl(id, entry), `/api/parley/attachments/${id}/${encodeURIComponent('redacted — v3.pptx')}`);
+  assert.equal(entry.filename, 'Q7 deck — v3.pptx');
+  assert.equal(attachmentUrl(id, entry), `/api/parley/attachments/${id}/${encodeURIComponent('Q7 deck — v3.pptx')}`);
 
   const res = fakeRes();
   await handleAttachmentGet(fakeReq('GET'), res, id);
@@ -81,7 +81,7 @@ test('register names the file, picks a useful mime, GET downloads with attachmen
   assert.equal(res.status, 200);
   assert.equal(res.body.toString(), 'PK\u0003\u0004deck bytes');
   assert.equal(res.headers['X-Content-Type-Options'], 'nosniff');
-  assert.match(String(res.headers['Content-Disposition']), /^attachment; filename="redacted _ v3.pptx"; filename\*=UTF-8''redacted%20%E2%80%94%20v3\.pptx$/);
+  assert.match(String(res.headers['Content-Disposition']), /^attachment; filename="Q7 deck _ v3.pptx"; filename\*=UTF-8''Q7%20deck%20%E2%80%94%20v3\.pptx$/);
 });
 
 test('unknown extensions download as octet-stream — never rendered', async () => {

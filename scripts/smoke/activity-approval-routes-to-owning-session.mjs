@@ -2,7 +2,7 @@
 // the approval, even when the user switches sessions while the action's
 // drill is still in flight.
 //
-// Field bug 2026-06-12 (CAP): sendApprovalAction awaited
+// Regression (CAP): sendApprovalAction awaited
 // drillToChatMessage(owningChat) and then called backend.sendMessage
 // WITHOUT a chat id — proxyClient targets the module-level activeChatId,
 // so a mid-flight switch re-aimed the POST and /approve landed in whatever

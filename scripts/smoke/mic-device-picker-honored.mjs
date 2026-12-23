@@ -1,5 +1,5 @@
 // The Settings "Input" mic picker must actually reach getUserMedia
-// (field bug 2026-08-03: Bose QC selected in the picker, no audio
+// (Regression: Bose QC selected in the picker, no audio
 // through — every capture mode passed DSP-only constraints, so capture
 // ALWAYS ran on the OS default input and the picker was decorative; an
 // open laptop's built-in mic masked it for weeks).

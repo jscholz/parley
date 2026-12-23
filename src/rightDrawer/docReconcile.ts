@@ -1,4 +1,4 @@
-// Stale live-doc reconcile — "Meeting 2026-08-24 (live)" field report
+// Stale live-doc reconcile — "Meeting 2026-08-24 (live)" regression
 // 2026-08-26: a meeting doc stayed live-titled TWO DAYS after the
 // meeting ended, body still "_Live transcript — recording in
 // progress_", player strip hidden (isLiveCaptureDoc gates it on the
@@ -37,7 +37,7 @@ const kindChecked = new Set<string>();
  *  coalesce into one instead of racing duplicate fetches. */
 let sweeping: Promise<void> | null = null;
 
-/** Install the catch-up triggers (field 2026-11-22: the phone sat on the
+/** Install the catch-up triggers (Regression: the phone sat on the
  *  Artifacts tab through the end of a meeting, the page froze, and on
  *  resume nothing re-checked — boot and tab-select were the only
  *  triggers, so the doc stayed "(live)" for three hours). Now also:

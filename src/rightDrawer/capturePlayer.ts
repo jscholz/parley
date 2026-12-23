@@ -3,8 +3,7 @@
  * finished meeting transcript in the doc reader, and the engine cache
  * behind it.
  *
- * Why a module of its own (2026-09-19 field notes: "controls are slow
- * and jumpy, many clicks do nothing", "switch meetings and back and
+ * Why a module of its own (regression: controls responded slowly, "switch meetings and back and
  * the cache seems to get discarded", "a YouTube loading bar is
  * needed"):
  *

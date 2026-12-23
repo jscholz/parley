@@ -47,7 +47,7 @@ export function MOCK_SETUP(mock) {
     transcript_path: PATH,
   });
   // An OLDER meeting in the same chat: reachable from the ▾ menu even
-  // though it is not on the shelf (his 2026-10-09 nit: the Docs tab only
+  // though it is not on the shelf (Regression: the Docs tab only
   // lists what is still open).
   mock.addCapture(MEET_CHAT, {
     id: OLDER_CAP, title: 'Earlier sync', status: 'complete', startedAt: Date.now() - 86_400_000,
@@ -130,16 +130,16 @@ export default async function run({ page, log, mock }) {
   await page.click('#doc-drawer-body .doc-drawer-more');
   await page.click('#doc-drawer-body .doc-drawer-menu [data-action="rename"]');
   await page.waitForSelector('.doc-drawer-title-input', { timeout: 3_000 });
-  await page.fill('.doc-drawer-title-input', 'redacted call');
+  await page.fill('.doc-drawer-title-input', 'Sample project call');
   await page.keyboard.press('Enter');
   await pollUntil(page, async () => {
     const ds = await import('/build/rightDrawer/docStore.mjs');
-    return ds.currentDoc()?.title === 'redacted call';
+    return ds.currentDoc()?.title === 'Sample project call';
   }, undefined, { timeout: 5_000, label: 'rename did not land on the doc' });
   const patch = mock.getCaptureLifecycle().find((e) => e.action === 'patch' && e.id === CAP);
-  assert(patch && patch.body.title === 'redacted call' && patch.body.rename_session === true,
+  assert(patch && patch.body.title === 'Sample project call' && patch.body.rename_session === true,
     `expected a PATCH with rename_session; got ${JSON.stringify(patch)}`);
-  assert(mock.getCaptures().find((c) => c.id === CAP)?.title === 'redacted call', 'mock capture title should update');
+  assert(mock.getCaptures().find((c) => c.id === CAP)?.title === 'Sample project call', 'mock capture title should update');
   log('✎ renamed the meeting and asked for the chat rename ✓');
 
   // 5. ▾ lists every meeting of the chat; picking the older one (not on

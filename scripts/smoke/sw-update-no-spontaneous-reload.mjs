@@ -1,4 +1,4 @@
-// Field bug #225 (Mac, 2026-06-12): the user was mid-text-selection when
+// Regression #225: the user was mid-text-selection when
 // the PWA spontaneously reloaded and landed on a different chat. Cause:
 // sw.js's install handler called self.skipWaiting() unconditionally, so a
 // PASSIVE update check (index.html runs reg.update() on visibilitychange

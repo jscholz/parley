@@ -88,7 +88,7 @@ export interface AttemptBudget {
   stallMs: number;
   responseMs: number;
   ceilingMs: number;
-  /** Escalation multiplier applied — logged so a field report can show
+  /** Escalation multiplier applied — logged so a regression can show
    *  the budget actually grew rather than "it passed eventually". */
   factor: number;
 }

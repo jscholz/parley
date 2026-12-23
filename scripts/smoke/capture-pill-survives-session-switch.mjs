@@ -65,7 +65,7 @@ export default async function run({ page, log, mock }) {
   if (!/^Meeting \d{4}-\d{2}-\d{2}$/.test(title || '')) {
     throw new Error(`pill should show the default instant-start title, got: ${title}`);
   }
-  // Placement semantics (field UX 2026-07-09): the COMPOSER menu item
+  // Placement semantics (regression): the COMPOSER menu item
   // records into the ACTIVE session, not a freshly minted one.
   const first = (await waitForServerCaptures(mock, 1))[0];
   const linked = first?.linked_chat || '';

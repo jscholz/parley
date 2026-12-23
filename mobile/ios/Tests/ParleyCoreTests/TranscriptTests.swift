@@ -158,11 +158,11 @@ final class TranscriptFoldTests: XCTestCase {
     }
 
     func testACronResultIsSplitIntoJobNameAndOutput() {
-        let text = "Cronjob Response: redacted — morning and evening briefing\n(job_id: redacted)\n-------------\n\nredacted — Fri 11 Dec\n\n**Actionables**\n- one\n\nTo stop or manage this job, send me a new message (e.g. \"stop reminder redacted\")."
+        let text = "Cronjob Response: Q7 Pulse — morning and evening briefing\n(job_id: 0123456789ab)\n-------------\n\nQ7 Pulse — Fri 11 Dec\n\n**Actionables**\n- one\n\nTo stop or manage this job, send me a new message (e.g. \"stop reminder Q7 Pulse\")."
         let items = TranscriptItem.fold([MessageRow(id: 1, role: "assistant", content: text)])
         guard case .assistant(let message) = items[0] else { return XCTFail("expected a reply") }
-        XCTAssertEqual(message.cronJob, "redacted — morning and evening briefing")
-        XCTAssertEqual(message.text, "redacted — Fri 11 Dec\n\n**Actionables**\n- one")
+        XCTAssertEqual(message.cronJob, "Q7 Pulse — morning and evening briefing")
+        XCTAssertEqual(message.text, "Q7 Pulse — Fri 11 Dec\n\n**Actionables**\n- one")
     }
 
     func testAnOrdinaryReplyIsNotACronResult() {
@@ -530,7 +530,7 @@ final class InsightsTests: XCTestCase {
 
 final class HealthChecksTests: XCTestCase {
     func testBackupLinesAreReadOutOfTheReport() throws {
-        let json = #"{"id":"hermes","name":"hermes health","worst":"WARN","report":"⚠️ hermes health — redacted\nWARN prompt_head — 21872 head tokens\nOK   backup_age — last run 5h ago ok=True\nOK   backup_growth — local repo 8.57 GB, +46 MB since the previous run\nnot a check line"}"#
+        let json = #"{"id":"hermes","name":"hermes health","worst":"WARN","report":"⚠️ hermes health — server\nWARN prompt_head — 21872 head tokens\nOK   backup_age — last run 5h ago ok=True\nOK   backup_growth — local repo 8.57 GB, +46 MB since the previous run\nnot a check line"}"#
         let item = try JSONDecoder().decode(HealthItem.self, from: Data(json.utf8))
         let checks = item.checks(prefix: "backup_")
         XCTAssertEqual(checks.map(\.name), ["backup_age", "backup_growth"])
@@ -968,7 +968,7 @@ final class DictationInsertTests: XCTestCase {
         XCTAssertEqual(mid.text, "go quickly now")
     }
 
-    /// His 2026-12-17 example, and the rules the web composer shares (dictationSplice.test.ts).
+    /// regression case, and the rules the web composer shares (dictationSplice.test.ts).
     func testDictationIsFittedToWhereItLands() {
         let text = "Can you add a section about where we landed"
         let at = ("Can you add a section" as NSString).length

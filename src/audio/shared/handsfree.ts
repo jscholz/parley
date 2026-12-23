@@ -54,7 +54,7 @@ export function matchSendword(text: string, phrase: string): SendwordMatch {
  *  cannot tell a mid-sentence "over" from a final one. Above 0 the
  *  window is a real CONFIRM window: speech that continues past the
  *  phrase inside it cancels the commit (`continuesPastSendword`).
- *  Field 2026-10-12: with a 1.5 s delay, "it fell over because…" still
+ *  Regression: with a 1.5 s delay, an embedded send word still
  *  sent — the grace timer only postponed the cut, nothing cancelled it. */
 export function sendwordConfirmMs(commitDelaySec: number): number {
   return Math.max(0, Number(commitDelaySec) || 0) * 1000;

@@ -33,7 +33,7 @@ import {
 } from './lib.mjs';
 
 export const NAME = 'cache-match-skip-preserves-inflight';
-export const DESCRIPTION = 'cache-match skip path replays inflight envelopes (field bug 2026-05-12: turn 3 user bubble dropped when cache/server message counts match)';
+export const DESCRIPTION = 'cache-match skip path replays inflight envelopes (Regression: turn 3 user bubble dropped when cache/server message counts match)';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -137,7 +137,7 @@ export default async function run({ page, log, mock }) {
   const survived = afterSwitchBack.some(b => b.text.includes(INFLIGHT_TEXT.slice(0, 15)));
   assert(
     survived,
-    `BUG (field bug 2026-05-12): cache-match skip dropped the inflight user bubble. ` +
+    `BUG: cache-match skip dropped the inflight user bubble. ` +
     `Bubbles after switch-back: ${JSON.stringify(afterSwitchBack)}\n` +
     `Full transcript: ${JSON.stringify(await dumpTranscript(page))}`,
   );

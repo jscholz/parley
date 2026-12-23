@@ -1,6 +1,4 @@
-// Field nit 2026-10-23: "the info pop-up for the three dots menu in the
-// lower left, if I'm low in the scroll bar, is underneath the
-// Refresh/Settings box". The row menu now portals to <body> with fixed
+// Regression: the actions menu was clipped. The row menu now portals to <body> with fixed
 // positioning: fully inside the viewport, never under the sidebar's
 // bottom box, flipping above the ⋮ when there is no room below.
 

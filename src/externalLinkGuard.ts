@@ -1,8 +1,7 @@
 /**
  * @fileoverview Off-origin links open in a NEW browser tab — web / PWA only.
  *
- * Field 2026-10-26: "When I click on links in Parley … it navigates the
- * Chrome window in my desktop PWA to that, and I can't press back." An
+ * Regression: external navigation replaced the native session An
  * installed PWA has no tab strip, so an in-window navigation strands the
  * user. 2026-10-27: an in-app frame was tried and most sites refuse to be
  * framed; "I'm fine if clicking directs straight to Chrome in a new tab as

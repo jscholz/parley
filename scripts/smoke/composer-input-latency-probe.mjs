@@ -1,5 +1,4 @@
-// Composer input latency regression (field 2026-11-17: "subtle cursor lag
-// as I move around a long dictated message to edit it").
+// Composer input latency regression (Regression: caret motion lagged in long drafts).
 //
 // What this pins, under 4x CPU throttle, in a 4.7k-char draft over a
 // 400-row transcript, once the page is warm (the first ~20 s after a cold

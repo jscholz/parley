@@ -1,4 +1,4 @@
-// Field bug 2026-06-12 (missing user bubble, [SF meeting planning]):
+// Regression (missing user bubble, [SF meeting planning]):
 // the TFC-B stale-tail sweep fetches the tiny 12-row prefetch window
 // and merges it into the cached transcript. When a stale chat gained
 // MORE new rows than the window covers, the window does not overlap
@@ -15,11 +15,10 @@
 // delta resume refuses as a cursor, so the next open does a full fetch
 // and heals.
 //
-// That last part changed after a field report: replacing a fuller cache
+// That last part changed after a regression: replacing a fuller cache
 // with the ~12-row window meant a busy chat cached 12 rows of a 279-turn
 // conversation, so every switch into it painted a near-empty transcript
-// for the ~6s the full page took ("I was just looking at this session a
-// few minutes ago so it should have been cached"). Keeping the history
+// for the ~6s the full page took. Keeping the history
 // trades a briefly stale TAIL for a transcript that is actually there;
 // the hole protection and the heal-on-next-open are unchanged, and this
 // scenario still guards both.

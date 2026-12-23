@@ -164,7 +164,7 @@ export default async function run({ page, log, mock }) {
   const haveAfterSecond = afterSecondBack.some(b => b.text.includes(PROMPT.slice(0, 15)));
   assert(
     haveAfterSecond,
-    `BUG (field bug 2026-05-12): 2nd switch-back lost the user bubble. ` +
+    `BUG: 2nd switch-back lost the user bubble. ` +
     `User bubbles after 2nd round-trip: ${JSON.stringify(afterSecondBack)}\n` +
     `Full transcript: ${JSON.stringify(await dumpTranscript(page))}`,
   );

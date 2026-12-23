@@ -128,7 +128,7 @@ export default async function run({ page, log }) {
     ).length;
   }, PINNED_MSG_ID);
   assert(postCount === 1,
-    `BUG (field bug 2026-05-13 "dupes on reload"): heal must dedupe duplicate pinned bubbles, got ${postCount} copies`);
+    `BUG (Regression "dupes on reload"): heal must dedupe duplicate pinned bubbles, got ${postCount} copies`);
   log(`post-heal: exactly 1 bubble for pinned msgId ✓`);
 
   // The survivor must still be .pinned — heal is supposed to STRIP

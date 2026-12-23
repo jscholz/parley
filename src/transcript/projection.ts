@@ -36,7 +36,7 @@ import { stripAttachmentNotes, pdfNotices } from './attachmentNotes.ts';
  *  "/steer X" / "/queue X" sent to an idle agent as a plain message and
  *  stores "X" — so mid-turn the client held "/steer X" under its own key
  *  and the agent's not-yet-linked row "X" under another, and the content
- *  match that collapses such twins missed: two bubbles (field 2026-10-20).
+ *  match that collapses such twins missed: two bubbles.
  *  Display text is untouched; only matching ignores the prefix. */
 export function userIdentityText(text: string): string {
   return stripAttachmentNotes(text || '').replace(/^\/(?:steer|queue)\s+/i, '').trim();
@@ -105,13 +105,13 @@ export function project(state: ChatState): BubbleSpec[] {
   // state.db twin by content match and fails (whitespace difference,
   // etc.) — Pass 2 then inserts a parallel `legacy:<state_id>` row
   // alongside the existing `msg_xyz` row — and compaction re-flush
-  // (field 2026-07-16) appends unannotated verbatim copies. The PWA
+  // (Regression) appends unannotated verbatim copies. The PWA
   // can't tell twins apart by key alone (different parley_ids), so
   // we dedup by content + role — but WINDOWED and artifact-aware, the
   // same way the user rows are dedup'd below. An unconditional whole-
   // window content collapse ate legitimate repeats: slash commands
   // like /reasoning emit BYTE-IDENTICAL replies on every invocation
-  // (field 2026-07-23), and each one must render. Returns the losers
+  // (Regression), and each one must render. Returns the losers
   // to drop; every surviving copy lands as its own bubble.
   const assistantDropKeys = pickDuplicateLosers(
     state.durable, 'assistant', /*liveKeys*/ new Set(), 'msg_');
@@ -319,7 +319,7 @@ export function project(state: ChatState): BubbleSpec[] {
   // live envelopes (the capture start-message lands in a just-minted
   // meeting session; no optimistic pendingSend, no durable rows).
   // Without this the synthetic stamps start at ~0 and every bubble
-  // renders as "01:00 Thu, 1 Jan 1970" (field 2026-07-09).
+  // renders as "01:00 Thu, 1 Jan 1970".
   if (specs.length === 0 && currentTurnTs === 0) inflightTs = Date.now();
   const inflightAssistantByKey = new Map<string, AssistantBubbleSpec>();
   // Pending lookup so user_message echoes inherit source/attachments
@@ -363,7 +363,7 @@ export function project(state: ChatState): BubbleSpec[] {
           inflightTs = Math.max(inflightTs, currentTurnTs + 1);
         } else {
           const pend = pendingByKey.get(key);
-          // Heal-rekey shadow (field 2026-07-15): this echo's key has no
+          // Heal-rekey shadow: this echo's key has no
           // durable row, its turn is already FINALIZED in this same
           // buffer (replay shape — a live send's turn is still open),
           // and durable holds an identical-content user bubble under a
@@ -681,7 +681,7 @@ export function project(state: ChatState): BubbleSpec[] {
   // turn is open the tool strip keeps growing; sorted by its turn
   // timestamp it sat ABOVE any interim reply the agent had already
   // sent, so the live "N tools · running…" line was buried mid-turn
-  // (field 2026-09-05). Pin open rows to the tail; on reply_final
+  //. Pin open rows to the tail; on reply_final
   // `complete` flips and the row settles back into chronological order.
   //
   // A lifecycle backend's word that the turn is over settles every row:
@@ -818,7 +818,7 @@ export function project(state: ChatState): BubbleSpec[] {
             key: `pending:turn:${s.key}`,
             text: '',
             streaming: true,
-            // Field 2026-09-12: the placeholder used to render as a bare
+            // Regression: the placeholder used to render as a bare
             // cursor (its dots had no styling) AND suppressed the status
             // line, so a 3-minute turn showed nothing. It now carries the
             // label itself.
@@ -1198,7 +1198,7 @@ function identityKey(item: ConversationItem): string {
  *  Earlier-and-annotated-wins because every observed duplicate shape
  *  appends a degraded copy AFTER the original: the reconcile legacy:
  *  twin, the platform-ingest double-write (2026-05-27, ~4s later),
- *  and the gateway's compaction re-flush (field 2026-07-16), whose
+ *  and the gateway's compaction re-flush (Regression), whose
  *  replay rows are UNANNOTATED and — for assistant rows — re-stamped
  *  with the flush time. Preferring highest-timestamp there tore the
  *  assistant bubble away from its turn to a flush-time cluster at the
@@ -1243,7 +1243,7 @@ const DEDUP_CLUSTER_WINDOW_MS = 30_000;
 // rows, msg_* for assistant rows) are the SAME message served twice during
 // the envelope→reconcile-link window. state.db stamps rows at turn-END
 // batch-write, so the twins sit a full TURN DURATION apart (91s in the
-// 2026-07-04 field report; minutes for tool-heavy turns) — far beyond the
+// 2026-07-04 regression; minutes for tool-heavy turns) — far beyond the
 // near-simultaneous window above. Bounded so a genuinely old envelope copy
 // can never swallow a fresh identical send.
 const ENVELOPE_SHADOW_WINDOW_MS = 30 * 60_000;
@@ -1268,7 +1268,7 @@ function umsgMintMs(key: string): number | null {
 /** Smallest timestamp a LOCALLY-MINTED user bubble may carry so that it
  *  still renders BELOW every user message this client already sent.
  *
- *  Field 2026-09-01 (walking, dictation early-fire): an utterance
+ *  Regression (walking, dictation early-fire): an utterance
  *  dispatched, he kept talking, and the new streaming bubble rendered
  *  ABOVE the one that had just landed — off-screen above the fold, so it
  *  read exactly like the session had wedged and stopped hearing him.
@@ -1355,7 +1355,7 @@ function takeContentShadowedUserSpec(
  *  empty set + 'msg_'). Identical content is NOT sufficient evidence of a
  *  duplicate: the same short utterance gets sent again minutes apart, and
  *  slash commands like /reasoning emit byte-identical replies on every
- *  invocation (field 2026-07-23 — the old whole-window assistant collapse
+ *  invocation (Regression — the old whole-window assistant collapse
  *  ate every newer copy). Only rows a KNOWN artifact shape explains are
  *  dropped. Per identical-content group, in this exact order:
  *
@@ -1372,7 +1372,7 @@ function takeContentShadowedUserSpec(
  *     annotation (parley_id present, not `legacy:`) are "good"; when
  *     any exist, every non-good row is dropped at ANY time distance —
  *     unannotated compaction-replay copies are re-stamped with the flush
- *     time (field 2026-07-16) and `legacy:` reconcile twins collapse
+ *     time (Regression) and `legacy:` reconcile twins collapse
  *     into their keyed originals. All-legacy groups (pre-write-through
  *     history chats) skip this rule: identical far-apart repeats there
  *     are legitimate, so they fall through to the window below. User
@@ -1402,7 +1402,7 @@ function pickDuplicateLosers(
     // A live call's lines are their own rows, never a twin of a turn.
     if (isLiveLineItem(it) || it.live_ask) continue;
     // User twins can differ only in the agent's model-only attachment notes
-    // (field 2026-10-15: a 94-page PDF turn stored twice — once with the
+    // (Regression: a 94-page PDF turn stored twice — once with the
     // "[Image attached at: …]" lines, once with "[screenshot]" lines).
     // Compare what the bubble actually shows.
     const k = role === 'user' ? userIdentityText(it.content) : it.content;
@@ -1466,7 +1466,7 @@ function pickDuplicateLosers(
       // A row whose key the client's live state already references
       // (inflight echo / pendingSend) wins outright — dropping it would
       // orphan that live state, and the inflight walk would re-add the
-      // key as a ghost bubble (heal-rekeyed twin, field 2026-07-15).
+      // key as a ghost bubble (heal-rekeyed twin, Regression).
       // Among live-keyed rows (or absent any), the usual tiebreak.
       // (userKey computes the parley_id||id join key — same shape for
       // both roles; assistants pass an empty liveKeys set so this loop

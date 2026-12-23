@@ -88,7 +88,7 @@ export default async function run({ page, log, mock }) {
   const color = await page.evaluate(() => getComputedStyle(document.querySelector('#transcript .unread-divider')).color);
   const primary = await page.evaluate(() => { const p = document.createElement('span'); p.style.color = 'var(--primary)'; document.body.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; });
   assert(color === primary, `divider uses the sage primary colour: ${color} vs ${primary}`);
-  // A REAL mouse click on message text (field 2026-10-14: removing the
+  // A REAL mouse click on message text (Regression: removing the
   // divider inside the mouse-down while Chrome anchored a text selection
   // crashed the renderer — synthetic events never reproduced it).
   const box = await page.evaluate(() => {
@@ -127,8 +127,7 @@ export default async function run({ page, log, mock }) {
   assert(!(await dividerAbove(page)), 'a read chat must not keep the divider');
   log('next visit (read): no divider ✓');
 
-  // Seen-retire (field 2026-10-16: a line left showing after he had read
-  // the thread looked stale): on screen + focused for 4 s → gone, no click.
+  // Seen-retire (Regression: the divider stayed visible in a read thread): on screen + focused for 4 s → gone, no click.
   await page.focus('#composer-input');
   for (let i = 0; i < 6; i++) {
     await page.keyboard.press('ArrowUp');

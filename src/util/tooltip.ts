@@ -57,7 +57,7 @@ function placeTip(el: HTMLElement, target: HTMLElement): void {
   const er = el.getBoundingClientRect();
   el.classList.remove('below', 'side');
   // The collapsed left rail: open to the RIGHT, so the bubble never covers the neighbouring
-  // rail button or its unread badge (owner, 2026-12-21).
+  // rail button or its unread badge.
   if (target.closest('#sidebar:not(.expanded)')) {
     el.classList.add('side');
     el.style.top = `${Math.max(4, r.top + r.height / 2 - er.height / 2)}px`;
@@ -136,7 +136,7 @@ export function initAppTooltip(): void {
 
   // Hide tip on scroll/resize since the bounding rect we computed is
   // stale — but only a scroll of something that CONTAINS the target
-  // (field 2026-11-05, "the tooltips aren't appearing consistently": the
+  // (Regression, tooltips appeared inconsistently: the
   // session list, the Docs panel and the transcript's own programmatic
   // scroll writes were all killing a pending tooltip on a message footer).
   // A scroll of the target's own scroller no longer kills the tooltip

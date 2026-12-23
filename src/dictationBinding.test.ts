@@ -79,9 +79,9 @@ describe('deliver — where the words land', () => {
 
   it('parks the transcript in the origin chat\'s draft when focus has moved', () => {
     switchCtl.setViewed(B);
-    const route = deliver('the dream log I dictated', { originChatId: A });
+    const route = deliver('the study log I dictated', { originChatId: A });
     assert.equal(route, 'draft');
-    assert.equal(drafts.getDraft(A), 'the dream log I dictated');
+    assert.equal(drafts.getDraft(A), 'the study log I dictated');
     // The chat on screen must be untouched — this is the whole point.
     assert.equal(drafts.getDraft(B), '');
   });

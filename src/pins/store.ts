@@ -82,7 +82,7 @@ const store = new ServerBackedStore<PinnedItem>({
   refreshOnVisible: true,
   // …and catch-up on focus / online / stream gap, plus a 60 s safety
   // poll while visible: the live pins_changed envelope is lost whenever
-  // this device's stream was down (field 2026-10-12, laptop missed a
+  // this device's stream was down (Regression, laptop missed a
   // pin made on the phone until a manual refresh). One small GET a
   // minute; the diff-aware apply keeps a no-op poll silent.
   resync: { pollMs: 60_000 },
@@ -150,7 +150,7 @@ export async function pinMessage(item: Omit<PinnedItem, 'pinnedAt'>): Promise<vo
         // Backend without a pins endpoint (e.g. the trial stub): the pin
         // DID work — it's persisted device-locally by the optimistic
         // write above — so a red "could not pin" is a false error
-        // (field bug 2026-07-07, first npx tester). Say what's actually
+        // (Regression, first npx tester). Say what's actually
         // true, once per session, and stay quiet after.
         notifyLocalOnlyOnce();
       } else {

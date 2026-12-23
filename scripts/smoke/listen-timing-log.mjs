@@ -6,7 +6,7 @@
 //   recorder-armed  MediaRecorder constructed + started
 //   chime           playFeedback('listening') queued
 //
-// redacted reads these off the device debug relay to see where the
+// the user reads these off the device debug relay to see where the
 // tap→chime latency actually goes. This smoke pins the contract: all
 // four lines fire, in order, with parseable +Xms/(total Yms) values,
 // so the instrumentation can't silently rot before a device session.

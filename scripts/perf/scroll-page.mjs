@@ -1,11 +1,7 @@
 // Perf scenario: scroll-up "load earlier" on a big chat.
 //
 // Target: a chat with several thousand state.db rows so the load-earlier
-// SQL path actually exercises real work. The canonical worst-case in
-// redacted's account is `[pitch deck]` / "redacted Pitch
-// Strategy" (chat_id redacted-..., ~5400 msgs). The chat id is
-// overridable via SMOKE_SCROLL_CHAT for reproducibility on other
-// boxes.
+// SQL path actually exercises real work. Set SMOKE_SCROLL_CHAT to a long chat ID.
 //
 // Two numbers, side by side:
 //
@@ -24,7 +20,7 @@
 // Cleanup: nothing to delete — we only READ an existing chat.
 //
 // 2026-06-23: created alongside the unread-loop-block fix to chase the
-// remaining big-session scroll latency redacted flagged.
+// remaining big-session scroll latency seen on slow clients.
 
 import {
   launchSharedBrowser, launchBrowser, waitForReady, openSidebar, clickRow,
@@ -39,11 +35,7 @@ export const DESCRIPTION = 'Scroll-up load-earlier on a big chat — spinner tim
 export const DEFAULT_RUNS = 3;
 export const BACKEND = 'real';
 
-// Worst-case redacted chat by msg-count (state.db query 2026-06-23):
-// redacted = "redacted Pitch Strategy" with 5425 msgs.
-// Override via env when running against a different account.
-const TARGET_CHAT_ID = process.env.SMOKE_SCROLL_CHAT
-  || 'parley:redacted-53aa-4819-b594-d21652c89397';
+const TARGET_CHAT_ID = process.env.SMOKE_SCROLL_CHAT;
 
 // Gateway HTTP port + token for the blob-load reference. We hit the
 // gateway directly (bypassing the proxy) so the reference number is
@@ -75,6 +67,7 @@ async function blobLoad(chatId, before, limit) {
 }
 
 export default async function run({ N = DEFAULT_RUNS, log = console.log } = {}) {
+  if (!TARGET_CHAT_ID) throw new Error('Set SMOKE_SCROLL_CHAT to a long chat ID');
   const { browser, closeShared } = await launchSharedBrowser({ headed: false });
   const samples = {
     pwa_scroll_to_paint: [],

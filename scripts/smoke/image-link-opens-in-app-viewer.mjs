@@ -1,5 +1,5 @@
 // Agent image links and inline images open in an in-app viewer that can
-// be dismissed — never a new window (field 2026-10-13: an image link
+// be dismissed — never a new window (Regression: an image link
 // spawned a bare PWA window with "no way to dismiss it or go back to the
 // chat").
 import { waitForReady, pollUntil, assert } from './lib.mjs';

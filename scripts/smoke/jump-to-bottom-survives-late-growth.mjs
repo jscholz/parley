@@ -1,9 +1,7 @@
 // Contract: ONE click of the jump-to-bottom chevron must land — and STAY —
 // at the live bottom, even when the transcript grows AFTER the click as
 // late async content settles (image decode, play-bar attach, code-block
-// syntax reflow, deferred tool-call body). Field report 2026-06-17: "the
-// down arrow doesn't go to bottom of transcript — takes 2 and sometimes 3
-// clicks to get to bottom. Feels flaky."
+// syntax reflow, deferred tool-call body). Regression: late layout changes required repeated jumps to the bottom
 //
 // Root cause: the jump-to-bottom button runs chat.forceScrollToBottom(),
 // whose rAF convergence loop gives up after ~0.5s (stable-for-2-frames or a

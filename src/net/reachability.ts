@@ -2,7 +2,7 @@
  * @fileoverview Evidence-based server reachability, independent of the
  * live SSE stream.
  *
- * Field report 2026-09-12 (one bar of 5G on a walk): websites loaded,
+ * Regression (weak cellular signal): websites loaded,
  * yet Parley sat on "disconnected" with four memos queued. `connected`
  * is owned by the EventSource opening — a long-lived connection, the
  * hardest thing to establish on a lossy link — and every opportunistic

@@ -1,6 +1,4 @@
-// Latency follow-up (redacted field 2026-07-13: "new chat sometimes
-// instant, sometimes 3s; placeholder sometimes takes seconds to
-// disappear"): the new-chat critical path awaited an IDB write
+// Latency follow-up (Regression: storage contention delayed the new chat placeholder): the new-chat critical path awaited an IDB write
 // (conversations.setActive) on the SAME database the drawer's
 // list-merge writes rows to. IDB transactions queue — on a
 // months-old profile with churn, the mint stalls behind whatever
@@ -84,11 +82,11 @@ export default async function run({ page, log, mock }) {
   if (ms < 0) throw new Error('new chat never became typeable under IDB contention');
   log(`new chat typeable in ${ms.toFixed(0)}ms under contention`);
   if (ms > 500) {
-    throw new Error(`new chat took ${ms.toFixed(0)}ms under IDB contention — the mint is waiting on the blocked DB (field bug: "sometimes instant, sometimes 3s")`);
+    throw new Error(`new chat took ${ms.toFixed(0)}ms under IDB contention — the mint is waiting on the blocked DB (field bug: inconsistent startup delay)`);
   }
 
   // The sidebar's "New conversation" placeholder must APPEAR promptly
-  // too — not wait for the IDB-bound refresh (field 2026-07-13 v0.628:
+  // too — not wait for the IDB-bound refresh (Regression v0.628:
   // "new chat still takes 3s to create the session entry in sidebar").
   const phAppeared = await page.evaluate(async () => {
     const t0 = performance.now();
@@ -111,7 +109,7 @@ export default async function run({ page, log, mock }) {
   //    drawer refresh is SINGLE-FLIGHT: with a slow /sessions fetch in
   //    flight, new-chat's trailing refresh() returns without queuing —
   //    the placeholder must come from the local derived-view repaint,
-  //    never from the network. Structural contract (redacted): every
+  //    never from the network. Structural contract (the user): every
   //    session operation updates locally NOW, syncs behind.
   await clickRow(page, CHAT_A);
   await new Promise((r) => setTimeout(r, 600));

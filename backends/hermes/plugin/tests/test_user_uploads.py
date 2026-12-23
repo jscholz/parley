@@ -55,19 +55,19 @@ def _link(db, pid, chat, created_at):
 
 
 def test_second_stored_copy_borrows_the_sends_attachments(mods, tmp_path, monkeypatch):
-    """Field 2026-10-15: the served user row was 'legacy:208279' (hermes
+    """Regression: the served user row was 'legacy:208279' (hermes
     stored the turn twice); the PDF was saved under the umsg send 14 s
     earlier. The chip must still appear after a reload."""
     uploads, pdb = mods
     monkeypatch.setenv("PARLEY_HOME", str(tmp_path / "home"))
     db = pdb.open_parley_db(str(tmp_path / "state"))
     chat = "e50f5646-26ed-496e-a55e-f250c6a96a67"
-    umsg = "umsg_1792091098520_sicbeu0u"
+    umsg = "umsg_1700000000000_sample01"
     _link(db, umsg, chat, 1792091099.2)
-    uploads.persist_user_attachment(db, umsg, 0, file_name="Tax Return.pdf", mime="application/pdf", payload=b"%PDF")
+    uploads.persist_user_attachment(db, umsg, 0, file_name="Annual Report.pdf", mime="application/pdf", payload=b"%PDF")
     items = [{"role": "user", "parley_id": "legacy:208279", "created_at": 1792091113, "content": "audit"}]
     uploads.attach_user_attachments(db, items, chat_id=f"parley:{chat}")
-    assert items[0]["attachments"][0]["fileName"] == "Tax Return.pdf"
+    assert items[0]["attachments"][0]["fileName"] == "Annual Report.pdf"
 
 
 def test_nearby_join_is_scoped_by_chat_window_and_used_once(mods, tmp_path, monkeypatch):

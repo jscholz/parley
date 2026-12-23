@@ -35,6 +35,12 @@ Knobs (`~/.hermes/.env`): `PARLEY_PDF_DPI` (150),
 
 ## Tests
 
+`npm test` runs `npm run privacy:check` first on tracked text files, skipping lockfiles.
+It flags home paths, tailnets, private IPs, email, private keys and common tokens.
+Add local names to the ignored `.privacy-terms` file, one case-insensitive literal per line.
+Use `\b` at either end for a word boundary. Blank lines are ignored.
+Review each reported file and line, edit manually and rerun the check.
+
 Parley has **five** gates, not one. A change is "green" only when the ones
 it can plausibly touch have actually been run — and a gate you skipped is
 reported as skipped, never folded into a pass:

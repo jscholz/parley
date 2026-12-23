@@ -14,7 +14,7 @@
 // this family.
 //
 // SCOPE, HONESTLY: post-fix this is defence in depth rather than the
-// primary guard for any one field report. During a connected call the
+// primary guard for any one regression. During a connected call the
 // arming policy is 'data-channel' (talk) or 'playback-only' (stream),
 // so SSE-sourced arming is already ignored there; the window where a
 // replay can still reach this code path is a live SSE replay while no

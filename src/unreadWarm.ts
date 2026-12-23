@@ -1,8 +1,7 @@
 /**
  * @fileoverview Unread-driven transcript warm-up.
  *
- * Field 2026-10-12: "unread sessions from crons take a while to load
- * when I tap them". The boot prefetch warms the top-8 chats once per
+ * Regression: unread scheduled chats opened slowly. The boot prefetch warms the top-8 chats once per
  * page load and the stale-tail sweep only refreshes chats that ALREADY
  * have a cache, so a cron session that produced its output after boot
  * (or was never opened on this device) is a cold miss: the tap pays a

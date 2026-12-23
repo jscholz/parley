@@ -146,7 +146,7 @@ def test_engagement_hidden_clears_immediately(dispatcher, db):
 
 
 def test_engagement_key_uses_stripped_chat_id(dispatcher, db):
-    """Field bug 2026-05-18: visibility was recorded under the
+    """Regression: visibility was recorded under the
     PWA-supplied `parley:<uuid>` form but the dispatch path checks
     the stripped form. The route handler now normalizes via
     `_strip_source_prefix`. This test pins the DISPATCH-side contract:
@@ -539,7 +539,7 @@ def test_is_push_eligible_default_allowlist():
 
 def test_is_push_eligible_agent_question():
     """The agent is parked waiting on an answer, so a missed push costs a
-    stalled turn. Field bug 2026-08-23: questions logged
+    stalled turn. Regression: questions logged
     `reason=not_eligible` and never reached a phone."""
     assert _is_push_eligible({"type": "agent_question"})
     # An explicit flag still wins in both directions.
@@ -554,7 +554,7 @@ def test_agent_question_has_no_kind_category_so_it_cannot_be_silenced(db):
     assert _is_kind_enabled(db, {"type": "agent_question", "kind": "clarify"})
 
 
-# ── App-icon badge count (field bug 2026-07-08) ───────────────────────
+# ── App-icon badge count (Regression) ───────────────────────
 #
 # The OS app badge went stale-LOW while the PWA was closed: pushes
 # arrived but nothing updated the badge until a page next opened and
@@ -585,7 +585,7 @@ def test_dispatch_payload_includes_unread_total(db, monkeypatch):
     sent = []
     monkeypatch.setattr(sd, "webpush", lambda *, subscription_info, data, **kw:
                         sent.append(data))
-    d = PushDispatcher(db, vapid_subject="mailto:t@e.com",
+    d = PushDispatcher(db, vapid_subject="mailto:t@example.com",
                        unread_total_fn=lambda: 7)
     _add_sub(db)
     d.dispatch_envelope({"type": "reply_final", "chat_id": "abc", "text": "yo"})
@@ -593,19 +593,19 @@ def test_dispatch_payload_includes_unread_total(db, monkeypatch):
     assert _json.loads(sent[0])["badge"] == 7
 
     sent.clear()
-    d2 = PushDispatcher(db, vapid_subject="mailto:t@e.com",
+    d2 = PushDispatcher(db, vapid_subject="mailto:t@example.com",
                         unread_total_fn=lambda: 0)
     d2.dispatch_envelope({"type": "reply_final", "chat_id": "abc", "text": "yo"})
     assert _json.loads(sent[0])["badge"] == 1  # floor: this push is itself unread
 
     sent.clear()
-    d3 = PushDispatcher(db, vapid_subject="mailto:t@e.com",
+    d3 = PushDispatcher(db, vapid_subject="mailto:t@example.com",
                         unread_total_fn=lambda: (_ for _ in ()).throw(RuntimeError("boom")))
     d3.dispatch_envelope({"type": "reply_final", "chat_id": "abc", "text": "yo"})
     assert "badge" not in _json.loads(sent[0])  # compute failure never blocks the push
 
 
-# ── hermes 0.21.5 wording (2026-09-28 update; his 2026-10-06 report) ──
+# ── hermes 0.21.5 wording (2026-09-28 update; regression case) ──
 
 NEW_PROMPT = (
     "⚠️ **Hermes wants to run a command that needs your OK**\n"

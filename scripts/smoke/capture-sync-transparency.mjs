@@ -1,4 +1,4 @@
-// Sync transparency (field 2026-10-23: a 2-hour meeting recorded
+// Sync transparency (Regression: a 2-hour meeting recorded
 // offline drained in a 14 s burst nobody saw — "no indication that
 // there was any locally buffered content … couldn't see that it was
 // pushing it … couldn't see that it was processing"). With no live

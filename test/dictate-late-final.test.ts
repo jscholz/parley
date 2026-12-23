@@ -8,7 +8,7 @@
  * copies if the user kept clicking.
  *
  * The original fix dropped every post-move event via a timed abandon
- * window. The 2026-07-21 field bug ("text lands where I moved to; I
+ * window. The regression ("text lands where I moved to; I
  * delete it and it comes back") replaced that with ANCHOR semantics:
  * a caret move mid-utterance detaches the caret (voice stops moving it)
  * but the utterance KEEPS its anchor — late interims/finals replace
@@ -289,7 +289,7 @@ describe('dictate — late final after user-driven reset', () => {
   });
 
   it('caret move AT REST (all speech baked) closes the utterance; the NEXT speech anchors there', () => {
-    // Contract revised 2026-08-09 (redacted field bug: dictate → flush →
+    // Contract revised 2026-08-09 (a reconnect failure: dictate → flush →
     // move caret → keep talking landed at the OLD spot). A caret move
     // while nothing is in flight (interimLen==0 — the last final has
     // baked) is a deliberate repositioning: it CLOSES the utterance in

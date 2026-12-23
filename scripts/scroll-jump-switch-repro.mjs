@@ -28,12 +28,12 @@
 // --base-url at :3001 (see CONTRIBUTING.md → "Smoke tests"; that port is
 // the owner's live deployment).
 
-import { chromium } from '/home/jredacted/code/parley/node_modules/playwright-core/index.mjs';
+import { chromium } from 'playwright-core';
 import {
   CHROMIUM, DEFAULT_URL, waitForReady, openSidebar, clickRow,
   attachConsoleCapture,
-} from '/home/jredacted/code/parley/scripts/smoke/lib.mjs';
-import { installMockBackend } from '/home/jredacted/code/parley/scripts/smoke/mock-backend.mjs';
+} from './smoke/lib.mjs';
+import { installMockBackend } from './smoke/mock-backend.mjs';
 import { writeFileSync } from 'node:fs';
 
 function argNum(flag, dflt) {

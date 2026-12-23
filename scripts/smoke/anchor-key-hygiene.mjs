@@ -1,6 +1,6 @@
 // UX_DETERMINISM_PLAN.md Phase 1 item 4 — placeholder-key anchors.
 //
-// Field bug (2026-09-05, UX_DETERMINISM_PLAN.md §1): boot's pin/activity
+// Regression (UX_DETERMINISM_PLAN.md §1): boot's pin/activity
 // prewarm issued `GET .../items?limit=40&around=pending:turn:umsg_…` —
 // a saved anchor / pinned message keyed by a client-only SYNTHETIC id
 // (the local thinking placeholder). The server has no such row, so the
@@ -123,7 +123,7 @@ export default async function run({ page, log, mock }) {
 
   const badRequests = aroundRequests.filter((r) => r.around === BAD_PIN_KEY);
   assert(badRequests.length === 0,
-    `BUG: ${badRequests.length} request(s) issued with around=${BAD_PIN_KEY} — a synthetic key must never reach the server (field 2026-09-05)`);
+    `BUG: ${badRequests.length} request(s) issued with around=${BAD_PIN_KEY} — a synthetic key must never reach the server (Regression)`);
   log(`no ?around=${BAD_PIN_KEY} request was ever issued (${aroundRequests.length} around-requests total, all for real keys) ✓`);
 
   // ── A. WRITE guard — getDomAnchor() must skip a synthetic first-visible

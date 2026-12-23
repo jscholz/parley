@@ -1,4 +1,4 @@
-// Session-switch feedback ordering (field 2026-08-02, laptop PWA +
+// Session-switch feedback ordering (Regression, laptop PWA +
 // CAP): switching BACK to a huge session took seconds before the drawer
 // row highlight appeared — and it appeared in the SAME frame as the
 // transcript paint. Root cause: the row click handler flips `.active`

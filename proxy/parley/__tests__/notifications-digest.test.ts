@@ -5,11 +5,11 @@
  * Strategy: dispatch pushes through the proxy, capture them via the
  * stub sender, and assert on the title decoration:
  *
- *   1st push:        "redacted"
- *   2nd within 30s:  "(2) redacted"
- *   3rd within 30s:  "(3) redacted"
+ *   1st push:        "Atlas"
+ *   2nd within 30s:  "(2) Atlas"
+ *   3rd within 30s:  "(3) Atlas"
  *   ...
- *   31s later:       "redacted"  (burst window expired)
+ *   31s later:       "Atlas"  (burst window expired)
  *
  * Per-chat isolation: chat A's counter is independent of chat B's.
  */
@@ -23,7 +23,7 @@ import { startRig } from './proxy-harness.ts';
 
 const TEST_VAPID_PUBLIC = 'BMG3OhLOmIVDPfeI_digest_test_pub';
 const TEST_VAPID_PRIVATE = 'digest_test_priv';
-const TEST_VAPID_SUBJECT = 'mailto:digest@parley.invalid';
+const TEST_VAPID_SUBJECT = 'mailto:digest@example.org';
 
 async function startDigestRig() {
   const rig = await startRig();
@@ -83,12 +83,12 @@ test('digest: single push has plain title (no prefix)', async () => {
     await g.pushEnv({
       type: 'reply_final',
       chat_id: 'chat-solo',
-      speaker: 'redacted',
+      speaker: 'Atlas',
       text: 'hi',
       should_push: true,
     });
     assert.equal(g.sent.length, 1);
-    assert.equal(g.sent[0].body.title, '💬 redacted',
+    assert.equal(g.sent[0].body.title, '💬 Atlas',
       'first push in a burst window has the reply-emoji prefix but no count prefix');
   } finally {
     await g.stop();
@@ -98,11 +98,11 @@ test('digest: single push has plain title (no prefix)', async () => {
 test('digest: 2nd push within window prefixes title with (2)', async () => {
   const g = await startDigestRig();
   try {
-    await g.pushEnv({ type: 'reply_final', chat_id: 'chat-burst', speaker: 'redacted', text: 'one', should_push: true });
-    await g.pushEnv({ type: 'reply_final', chat_id: 'chat-burst', speaker: 'redacted', text: 'two', should_push: true });
+    await g.pushEnv({ type: 'reply_final', chat_id: 'chat-burst', speaker: 'Atlas', text: 'one', should_push: true });
+    await g.pushEnv({ type: 'reply_final', chat_id: 'chat-burst', speaker: 'Atlas', text: 'two', should_push: true });
     assert.equal(g.sent.length, 2);
-    assert.equal(g.sent[0].body.title, '💬 redacted');
-    assert.equal(g.sent[1].body.title, '(2) 💬 redacted',
+    assert.equal(g.sent[0].body.title, '💬 Atlas');
+    assert.equal(g.sent[1].body.title, '(2) 💬 Atlas',
       'second push in burst window prefixes title with count (after the reply-emoji prefix)');
   } finally {
     await g.stop();
@@ -116,7 +116,7 @@ test('digest: 5-push burst counts up to (5)', async () => {
       await g.pushEnv({
         type: 'reply_final',
         chat_id: 'chat-five',
-        speaker: 'redacted',
+        speaker: 'Atlas',
         text: `msg ${i}`,
         should_push: true,
       });
@@ -124,11 +124,11 @@ test('digest: 5-push burst counts up to (5)', async () => {
     assert.equal(g.sent.length, 5);
     const titles = g.sent.map(s => s.body.title);
     assert.deepEqual(titles, [
-      '💬 redacted',
-      '(2) 💬 redacted',
-      '(3) 💬 redacted',
-      '(4) 💬 redacted',
-      '(5) 💬 redacted',
+      '💬 Atlas',
+      '(2) 💬 Atlas',
+      '(3) 💬 Atlas',
+      '(4) 💬 Atlas',
+      '(5) 💬 Atlas',
     ], 'burst count climbs monotonically while within the 30s window');
   } finally {
     await g.stop();

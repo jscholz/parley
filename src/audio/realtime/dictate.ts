@@ -16,8 +16,8 @@
  *   1. Human edits are sacrosanct. The user owns the caret: if they move
  *      it (or type elsewhere) mid-utterance, voice NEVER yanks it back —
  *      but the utterance keeps its anchor, so transcripts for speech that
- *      started at P0 land at P0 even while the user edits at P1 (redacted
- *      field bug 2026-07-21: finals used to chase the moved caret).
+ *      started at P0 land at P0 even while the user edits at P1 (the user
+ *      Regression: finals used to chase the moved caret).
  *      Manual edits outside the utterance span slide the anchor by the
  *      edit delta; an edit INSIDE the span (the user touched the dictated
  *      text itself) drops the pending utterance — the fallback when
@@ -1018,7 +1018,7 @@ function writeRange(start: number, end: number, text: string): void {
     // caret follows the speech, but not once the caret is detached — and
     // coming back to the window focuses the composer, which detaches it. The
     // unfinished phrase then sat selected, and the next thing typed or pasted
-    // replaced it (his 2026-12-22 report). Put the selection back ourselves:
+    // replaced it. Put the selection back ourselves:
     // points before the range stay, points after it shift, points inside
     // follow the end of the new text. Only when the browser got it wrong, so
     // a caret the user parked elsewhere sees no programmatic selection call.
@@ -1057,7 +1057,7 @@ function setCursor(pos: number): void {
 /** Close out the current utterance IN PLACE because the user took the
  *  caret (moved it, typed, or focused the composer) while nothing was
  *  in flight (interimLen===0 — all speech baked). Distinct from the
- *  mid-utterance detach (field bug 2026-07-21: while words are still
+ *  mid-utterance detach (Regression: while words are still
  *  streaming, a caret move must NOT re-anchor them): at rest, a
  *  deliberate caret move means "the next thing I say goes HERE", so
  *  the old anchor must die now — not whenever Deepgram's UtteranceEnd
@@ -1101,7 +1101,7 @@ function onUserInput(_ev: Event): void {
   // The user typed (or pasted, or undo'd) DURING an in-flight utterance.
   // Diff our last-observed value against the live one and slide the
   // anchor across the edit so the utterance keeps landing where the
-  // speech started (field bug 2026-07-21). The user owns the caret from
+  // speech started. The user owns the caret from
   // here on — voice stops moving it.
   const edit = diffEdit(observedValue, composerInput.value);
   observedValue = composerInput.value;
@@ -1137,7 +1137,7 @@ function onUserInput(_ev: Event): void {
  *  coming back, not a tap: the caret has not moved and must keep following
  *  the speech. Treating it as a tap detached the caret, so the rest of the
  *  utterance grew AFTER a caret left behind, and the next utterance landed
- *  earlier in the sentence (his 2026-12-22 report). A real click on return
+ *  earlier in the sentence. A real click on return
  *  still moves the selection and is handled by onUserSelectionChange. */
 let refocusIsWindowReturn = false;
 

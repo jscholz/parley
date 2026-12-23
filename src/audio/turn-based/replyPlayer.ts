@@ -360,8 +360,7 @@ function onTranscriptPointerDown(e: Event) {
 }
 
 /** The bar SEEKS the reply that is already playing/paused. It never
- *  starts speech (field 2026-10-23: "that bar shouldn't result in
- *  playing the message … playback is buried inside the context menu" —
+ *  starts speech (Regression: seeking started playback —
  *  a bar tap on an idle bubble, registered by a trackpad tap-to-click
  *  nobody meant, spoke a message unasked). Starting is the play button's
  *  job (the ··· menu synthesizes a click on it). */

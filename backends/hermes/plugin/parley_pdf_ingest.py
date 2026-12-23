@@ -1,6 +1,6 @@
 """PDF uploads as a DOCUMENT, not a stack of page images (2026-10-18).
 
-Field 2026-10-17: a 94-page tax return was rasterized to 94 page images
+Regression: a 94-page annual report was rasterized to 94 page images
 inlined in ONE user turn. Compression can't shrink the turn being
 answered, so the session could never fit the model's window again
 ("Start a new session with /new") — and every later turn failed too.
@@ -42,7 +42,7 @@ logger = logging.getLogger("hermes_plugins.parley.pdf")
 PREVIEW_PAGES = int(env_get("PARLEY_PDF_PREVIEW_PAGES", "") or "2")
 MAX_IMAGE_PAGES = int(env_get("PARLEY_PDF_MAX_IMAGE_PAGES", "") or "6")
 SPARSE_PAGE_CHARS = int(env_get("PARLEY_PDF_SPARSE_PAGE_CHARS", "") or "200")
-# Whole text of a 94-page tax return compacts to ~258k chars (≈65k tokens):
+# Whole text of a 94-page annual report compacts to ~258k chars (≈65k tokens):
 # fits, so a long PDF's text normally rides in complete.
 INLINE_TEXT_MAX_CHARS = int(env_get("PARLEY_PDF_INLINE_TEXT_MAX_CHARS", "") or "320000")   # ≈80k tokens
 # Every page as an image up to this many pages (≈3.1k tokens each on
@@ -92,7 +92,7 @@ _BLANKS = re.compile(r"\n{3,}")
 
 
 def compact_layout(text: str) -> str:
-    """-layout pads table columns with long runs of spaces (a tax return:
+    """-layout pads table columns with long runs of spaces (an annual report:
     439k chars raw → 258k compacted). Keep a visible column gap (two
     spaces), drop trailing space and blank-line runs. Pure; tested."""
     return _BLANKS.sub("\n\n", _TRAIL.sub("", _RUN.sub("  ", text)))

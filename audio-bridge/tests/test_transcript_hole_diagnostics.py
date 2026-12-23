@@ -1,11 +1,7 @@
-"""Clamps for the transcript-hole diagnostics (field 2026-08-27).
+"""Clamps for the transcript-hole diagnostics.
 
-That night's bike test hit an 11–30 s window, three separate times, in
-which real mic audio flowed into the bridge and Deepgram returned
-nothing — including both post-barge rounds ("the post-barge dictation
-wedge": he spoke for 9–30 s after barging and no utterance ever
-dispatched). The logs of the night could not localize it: the bridge
-logged only the FIRST transcript per listening round and sampled mic
+In three 11–30 s gaps, mic audio reached the bridge but no transcript
+returned. Two gaps followed interruptions. The bridge logged only the FIRST transcript per listening round and sampled mic
 peaks for one second, so "Deepgram went quiet", "the mic went quiet"
 and "the client dropped them" were indistinguishable. These tests pin
 the diagnostics that make the next occurrence attributable from the
@@ -255,7 +251,7 @@ async def test_stale_voice_with_a_responsive_deepgram_is_not_a_hole(monkeypatch,
         for 5.0s (round=2) — deepgram last spoke 0.7s ago (78 frames
         this stream)
 
-    Nothing was wrong. He had stopped talking 3.6 s earlier and Deepgram
+    Nothing was wrong. Speech had stopped 3.6 s earlier and Deepgram
     was answering 0.7 s before the line was written. "Voice at some point
     in this listening window" is not the detector's premise — "audio in,
     nothing out" is, and audio 3.6 s ago is not audio in.

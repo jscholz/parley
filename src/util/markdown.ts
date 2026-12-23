@@ -84,7 +84,7 @@ export function miniMarkdown(s) {
   // Inline code
   t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
   // Link TARGETS are lifted out before the emphasis rules: a `*` or `_`
-  // inside a URL is not formatting. Field 2026-10-20: the agent's redaction
+  // inside a URL is not formatting. Regression: the agent's redaction
   // masked a number to `tel:+442****6690` and the bold rule turned the
   // href into "+44 2<strong><strong>6690" on the iPhone dial sheet.
   const hrefs = [];
@@ -434,7 +434,7 @@ function buildTableHtml(header, aligns, body) {
   return `<table><thead><tr>${headerHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`;
 }
 
-/** Wrap meeting-capture transcript paths in doc-open links (field ask
+/** Wrap meeting-capture transcript paths in doc-open links (regression
  *  2026-07-09 #6). Narrow by design: only paths of the capture layout
  *  (…/cap_<ms>_<hex>/transcript[.plain].md) — a GENERAL local-path
  *  linkifier needs a file-serving story the docs shelf doesn't have

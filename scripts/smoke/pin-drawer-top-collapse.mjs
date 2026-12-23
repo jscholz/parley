@@ -2,8 +2,7 @@
 //
 // V2 "body first" puts the caption row — which carries the only caret —
 // BELOW the body. Expanding a long pin therefore pushed its collapse
-// control past the end of the text: "If I expand a message, I have to
-// scroll all the way to the bottom of it to collapse it." A sticky bar
+// control out of view. A sticky bar
 // at the top of the expanded item fixes that.
 //
 // The contract this pins down, in the state that actually broke (an item
@@ -143,7 +142,7 @@ export default async function run({ page, log }) {
   assert(!(await expanded(page)), 'clicking the top caret should collapse the pin');
   log('top caret collapses on a real click ✓');
 
-  // The WHOLE bar is the target, not just the glyph (his nit): click the
+  // The WHOLE bar is the target, not just the glyph: click the
   // empty left end of the strip, far from the caret, and it must fold.
   await page.click('#pin-drawer-list .pin-item-expand-btn');
   assert(await expanded(page), 're-expand for the whole-row hit test');

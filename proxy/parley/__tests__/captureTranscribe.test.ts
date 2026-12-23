@@ -384,7 +384,7 @@ test('reopen after a stale heal: the second finalize re-runs the speaker pass ov
       return out;
     },
   });
-  const m = await createCapture({ title: 'redacted', linkedChat: 'parley:f', diarize: true });
+  const m = await createCapture({ title: 'Workshop', linkedChat: 'parley:f', diarize: true });
   await activateCapture(m.id);
   await seg(m.id, 0, 0);
   await ageOut(m.id);

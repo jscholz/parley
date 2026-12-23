@@ -37,12 +37,12 @@ def test_finish_transcribes_once_and_releases_the_audio():
     class FakeSTT:
         async def transcribe(self, audio, mime):
             seen["mime"], seen["bytes"] = mime, len(audio)
-            return "Send it to Alex and the redacted thread."
+            return "Send it to Alex and the Orchard thread."
 
     peer.extra["stt_provider"] = FakeSTT()
     sent = []
     asyncio.run(dictation_final.finish(peer, "d1", lambda p, msg: sent.append(msg)))
-    assert sent == [{"type": "dictation-final", "id": "d1", "text": "Send it to Alex and the redacted thread."}]
+    assert sent == [{"type": "dictation-final", "id": "d1", "text": "Send it to Alex and the Orchard thread."}]
     assert seen["mime"] == "audio/wav" and seen["bytes"] == 44 + 3200
     assert dictation_final.take(peer) == b""
 

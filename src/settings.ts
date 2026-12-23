@@ -313,8 +313,7 @@ const DEFAULTS = {
   // flip as the header capture button).
   hotkeyToggleMeeting: 'Cmd+Shift+M',
   // Keyboard-only loop between the two things you alternate between:
-  // picking a session and replying in it (his ask, 2026-08-27 — "an
-  // on-keyboard way to jump between sessions and reply"). ArrowUp/Down
+  // picking a session and replying in it (regression case — a shortcut for quick replies). ArrowUp/Down
   // already navigate sessions whenever focus is OUTSIDE a text field
   // (sessionDrawer.ts), so the only missing pieces were the two moves
   // that cross that boundary: get INTO the composer, and get back OUT
@@ -323,8 +322,7 @@ const DEFAULTS = {
   // Cmd+Shift+S is taken (toggle sidebar) — J for "jump to sessions".
   hotkeyFocusComposer: 'Cmd+Shift+Enter',
   hotkeyFocusSessions: 'Cmd+Shift+J',
-  // Right-drawer panes (2026-11-07, his ask: "I'd expect to see
-  // Command-Shift-A, E, and P there"). ⌘⇧A = Artifacts (left hand;
+  // Right-drawer panes (regression: keep drawer panes discoverable). ⌘⇧A = Artifacts (left hand;
   // was Activity), Activity moved to ⌘⇧E (free in Chrome and Safari;
   // ⌘⇧N is a new window, ⌘⇧Z is redo in a field), Saved (was Pins) stays ⌘⇧P.
   hotkeyToggleArtifacts: 'Cmd+Shift+A',
@@ -1625,9 +1623,7 @@ export function hydrate(handlers: {
     navBtns.find((b) => b.dataset.target === was)?.focus({ preventScroll: true });
   });
   window.matchMedia?.('(max-width: 699px)').addEventListener?.('change', () => setDrilled(null));
-  // ── Advanced mode (2026-10-26: "the settings menu is pretty
-  // overwhelming … a toggle in the bottom left for advanced mode which
-  // exposes everything, but by default hides most of the crazy stuff").
+  // ── Advanced mode (show advanced controls on demand).
   // Three sources of "advanced": whole sections / nav buttons marked
   // `data-advanced` in index.html, Parley-native rows marked the same,
   // and agent-declared rows whose schema says `advanced: true`

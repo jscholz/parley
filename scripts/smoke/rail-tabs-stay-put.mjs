@@ -1,6 +1,4 @@
-// FIELD, redacted 2026-11-05: "a vertical shift in the right sidebar when
-// I expand and collapse a markdown document … it moved enough for my
-// cursor to select an alternate document when I just clicked twice."
+// Regression: expanding Markdown shifted the sidebar
 //
 // Cause: the rail buttons above the document tabs were 38 px tall with
 // the drawer open and 30 px collapsed, so the tabs moved 24 px between

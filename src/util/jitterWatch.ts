@@ -2,9 +2,7 @@
  * @fileoverview Transcript jitter watch: notices when what the user is
  * READING moves on its own, back and forth, and reports it once.
  *
- * Field 2026-10-30 (laptop, desktop PWA): "the transcript viewer is
- * wiggling … jumping up and down a few pixels at 3 or 4 hertz. And when I
- * scroll, it jumps on me again." Headless probes of the same chats (every
+ * Regression (laptop, desktop PWA): the transcript oscillated vertically Headless probes of the same chats (every
  * width, Retina scale, sidebar and panels open or closed, overlay
  * scrollbars, pointer parked over every row, mid-chat and live edge, a
  * running turn) held perfectly still. So the trigger lives in something
@@ -159,7 +157,7 @@ export function installJitterWatch(): void {
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
         // A headless probe (my own Playwright runs page the transcript
         // programmatically, which is "uncommanded" by definition) files
-        // under `jitter-probe-…` so a real field report is never confused
+        // under `jitter-probe-…` so a real regression is never confused
         // with one — nine of those landed on 2026-11-05. The smoke that
         // exercises the watch still sees the POST (it needs it).
         const probe = /HeadlessChrome/.test(navigator.userAgent) ? 'probe-' : '';

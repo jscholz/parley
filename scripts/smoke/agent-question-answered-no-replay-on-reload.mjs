@@ -1,4 +1,4 @@
-// Field bug (2026-08-24): redacted answers an `agent_question` pop-up,
+// Regression: the user answers an `agent_question` pop-up,
 // refreshes the PWA, and the SAME question pops again — repeatedly, on
 // every refresh, until its TTL runs out.
 //

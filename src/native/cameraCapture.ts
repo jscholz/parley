@@ -3,8 +3,7 @@
  *
  * Why not the `<input type=file capture>` picker: inside WKWebView that
  * picker is iOS's own UI, and when the app's camera permission is off it
- * opens with a BLACK preview and no error (field 2026-09-13: "camera
- * comes up black but works via the regular Camera app"). The Capacitor
+ * opens with a BLACK preview and no error (Regression: the camera preview was black). The Capacitor
  * Camera plugin asks for permission explicitly and reports denial, so
  * the UI can say what is wrong instead of showing a dark rectangle.
  *

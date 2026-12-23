@@ -1,7 +1,7 @@
 // Contract: a slow /search answer to an EARLIER query never repaints
 // over the answer to the query the input currently holds.
 //
-// His report (2026-09-12, and "ages ago"): a session he wanted flashed
+// A matching session briefly appeared
 // and then vanished. One mechanism: type "alpha", pause, type "beta" —
 // if alpha's response is slow it lands after beta's and the sections
 // flip to alpha's results while the box says beta. The palette now

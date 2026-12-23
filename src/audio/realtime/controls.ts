@@ -33,7 +33,7 @@ import { log, diag } from '../../util/log.ts';
  *  peer is in 'reconnecting' state. ~3s feels recurring enough to read
  *  as "we're still trying" without being a nuisance during a wobbly
  *  network gap (which the give-up timer caps at ~10s). No settings
- *  knob — redacted can ask for one if it needs tuning. */
+ *  knob — the user can ask for one if it needs tuning. */
 const RECONNECT_TICK_MS = 3000;
 let reconnectTickTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -92,7 +92,7 @@ export interface ControlsOpts {
    *  dictation machine is reset, so the host can drain any speech the
    *  user has spoken but not yet sent and park it in the composer.
    *
-   *  redacted field bug 2026-08-30 (in the car, lost signal): the chime
+   *  Regression (signal loss): the chime
    *  came through, reconnect eventually gave up, and the give-up path
    *  transitions 'reconnecting' → 'closing' → 'idle' — straight into the
    *  reset branch below, which deletes the dictation buffer. Several
@@ -100,10 +100,8 @@ export interface ControlsOpts {
    *  BEFORE reset() and is purely local text, so it works fine with a
    *  dead data channel — which is precisely the case that needs it.
    *
-   *  There is deliberately NO button for this (redacted, 2026-08-30:
-   *  "there's no reason for a button if the rule is always that if you
-   *  end a call before saying over, it dumps the text in the composer").
-   *  The rule is unconditional, so the affordance is the absence of one.
+   *  Recovery is automatic. Ending a call before the send word returns
+   *  pending text to the composer without another button.
    *
    *  Must be idempotent: several terminal states can fire for one
    *  teardown ('closing' then 'idle'). Draining is what makes it
@@ -145,10 +143,8 @@ export function init(o: ControlsOpts) {
   // Uplink health → amber indicator + the edge chimes. Registered as a
   // tap for the same reason the playback heartbeat below is: the
   // single-slot setDataChannelListener is swapped save-and-restore by
-  // dictate/STTProvider, and "he only gets told his connection died in
-  // some modes" is precisely the bug class this signal exists to fix.
-  // Dictation is in fact the mode where it matters most — that is the
-  // one where he monologues.
+  // dictate/STTProvider. Keep uplink warnings active across all modes,
+  // particularly during long dictations.
   linkQuality.init({
     setIndicator: paintLinkDegraded,
     playCue: (name) => { try { playFeedback(name); } catch { /* best-effort */ } },
@@ -196,7 +192,7 @@ export function init(o: ControlsOpts) {
     // bridge's `listening` envelope (stall-flush on wake, ring replay
     // on forceReconnect), which re-armed ttsPlaying with no TTS behind
     // it and wedged the user-transcript path for the rest of the call
-    // (field bug 2026-08-26). Every other state falls back to SSE
+    //. Every other state falls back to SSE
     // arming (harmless: suppress.reset() runs on the next call open,
     // and the gate is only read while a call is up).
     //
@@ -260,7 +256,7 @@ export function init(o: ControlsOpts) {
     // safe place to clear (idempotent).
     if (state === 'idle' || state === 'closing' || state === 'failed'
         || state === 'requesting-mic') {
-      // RESCUE BEFORE RESET (redacted field bug 2026-08-30). reset()
+      // RESCUE BEFORE RESET. reset()
       // clears `buffer` outright; every path that ends a call — user
       // hangup, reconnect give-up/'call-dropped', failure, timeout —
       // funnels through here, which is why the loss was total and
@@ -284,10 +280,9 @@ export function init(o: ControlsOpts) {
       linkQuality.reset(state);
     }
     // 'reconnecting' is INTENTIONALLY split out from the reset branch
-    // above — redacted field bug 2026-06-23. Pre-fix the dictation
+    // above. Pre-fix the dictation
     // buffer was wiped every time the network wobbled green→yellow,
-    // forcing the user to start the message over (twice on the same
-    // bike ride). The mid-utterance buffer must survive the reconnect
+    // forcing the user to start the message over. The mid-utterance buffer must survive the reconnect
     // window so the recovered call resumes the same logical sentence
     // the user was speaking; from the user's POV it's a single
     // continuous utterance.
@@ -442,8 +437,8 @@ export async function openCall(mode: conn.CallMode): Promise<void> {
 }
 
 /** Close the call if one is open (or recovering). *source* names the
- *  caller in the [webrtc-close] log line — field bug 2026-08-26 saw
- *  clean client-side closes the user swears he didn't request, and
+ *  caller in the [webrtc-close] log line — a trace showed
+ *  clean client-side closes without an explicit hang-up, and
  *  every close path funnels through here with the same 'user-hangup'
  *  reason, so the reason alone can't attribute them. Pass a stable
  *  short tag (e.g. 'mediasession-pause'). */

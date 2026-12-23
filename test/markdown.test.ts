@@ -124,7 +124,7 @@ describe('miniMarkdown', () => {
     // description line. Previously each item became its own single-item <ol>.
     const src = [
       '1. Title',
-      '   redacted / Interactive robotics for the physical economy.',
+      '   Example Studio / Design tools for distributed teams.',
       '1. Where are the robots?',
       '   Foundation models are making demos impressive.',
       '1. ARM origin story',
@@ -133,7 +133,7 @@ describe('miniMarkdown', () => {
     const result = miniMarkdown(src);
     assert.equal((result.match(/<ol>/g) || []).length, 1, `expected one <ol>, got: ${result}`);
     assert.equal((result.match(/<li>/g) || []).length, 3, `expected 3 <li>, got: ${result}`);
-    assert.ok(result.includes('<li>Title<br>redacted / Interactive robotics for the physical economy.</li>'));
+    assert.ok(result.includes('<li>Title<br>Example Studio / Design tools for distributed teams.</li>'));
     assert.ok(result.includes('<li>Where are the robots?<br>Foundation models are making demos impressive.</li>'));
   });
 
@@ -145,7 +145,7 @@ describe('miniMarkdown', () => {
   });
 
   it('renders <br> between adjacent **bold** lines in one paragraph', () => {
-    // Field bug 2026-05-17: when a chunk starts with <strong> (or any
+    // Regression: when a chunk starts with <strong> (or any
     // inline element), the old paragraph step skipped the \n→<br> rewrite
     // and the two lines collapsed onto one. New behavior: only true
     // block-level openers skip the wrap, so this paragraph gets <p>…<br>…</p>.
@@ -252,7 +252,7 @@ describe('miniMarkdown — math', () => {
     });
     after(() => __setMathLib(null));
 
-    it("renders redacted's display example to MathML", () => {
+    it("renders the original display example to MathML", () => {
       const out = miniMarkdown(`Given:\n${EX_DISPLAY}\nSo the power is a pairing.`);
       assert.ok(out.includes('<div class="math-block"><math'), out);
       assert.ok(out.includes('display="block"'), out);
@@ -262,7 +262,7 @@ describe('miniMarkdown — math', () => {
       assert.ok(!out.includes('math-pending'), out);
     });
 
-    it("renders redacted's inline example to MathML inside the prose", () => {
+    it("renders the original inline example to MathML inside the prose", () => {
       const out = miniMarkdown(EX_INLINE);
       assert.ok(/<span class="math-inline"><math>/.test(out), out);
       assert.ok(out.includes('has no kinematic signature.'), out);
@@ -386,7 +386,7 @@ describe('miniMarkdown — math', () => {
   });
 });
 
-describe('miniMarkdown — link targets and phone links (field 2026-10-20)', () => {
+describe('miniMarkdown — link targets and phone links (Regression)', () => {
   it('a masked tel: target is rebuilt from the label; no <strong> leaks into the href', () => {
     const h = miniMarkdown('- **Landline:** [020 3974 6690](tel:+442****6690)');
     assert.match(h, /<a class="phone-link" href="tel:02039746690" data-phone="020 3974 6690">020 3974 6690<\/a>/);

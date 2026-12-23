@@ -1,5 +1,4 @@
-// Fork from a message opens the forked chat (field 2026-11-21: "when I
-// click the fork button it doesn't switch me to the new chat").
+// Fork from a message opens the forked chat (Regression: forking left the original chat open).
 // /branch answers with hermes' link reply
 // ("⑂ Branched to **T** … Thread: [open the new chat](/?chat=parley:<id>)");
 // the fork flow must follow that link into the copy.
@@ -12,7 +11,7 @@ const CHAT_ID = 'parley:fork-src';
 const COPY_ID = 'parley:1b2c3d4e-0000-4000-8000-00000000f0f0';
 export function MOCK_SETUP(mock) {
   const t0 = Date.now() / 1000 - 600;
-  mock.addChat(CHAT_ID, { title: 'redacted', source: 'parley', messages: [
+  mock.addChat(CHAT_ID, { title: 'Design Materials', source: 'parley', messages: [
     { role: 'user', content: 'first question', parley_id: 'umsg_f_1', timestamp: t0 },
     { role: 'assistant', content: 'first answer', parley_id: 'msg_f_1', timestamp: t0 + 1 },
     { role: 'user', content: 'second question', parley_id: 'umsg_f_2', timestamp: t0 + 2 },
@@ -22,11 +21,11 @@ export function MOCK_SETUP(mock) {
   mock.setReplier((text) => {
     if (!text.startsWith('/branch')) return null;
     // The copy exists server-side the moment hermes answers.
-    mock.addChat(COPY_ID, { title: 'redacted (fork)', source: 'parley', messages: [
+    mock.addChat(COPY_ID, { title: 'Design Materials (fork)', source: 'parley', messages: [
       { role: 'user', content: 'first question', parley_id: 'umsg_c_1', timestamp: t0 },
       { role: 'assistant', content: 'first answer', parley_id: 'msg_c_1', timestamp: t0 + 1 },
     ], lastActiveAt: Date.now() });
-    return `⑂ Branched to **redacted (fork)** in a new thread (2 messages copied)\nThread: [open the new chat](/?chat=${COPY_ID})\nOriginal: \`20260713_183455\` — this chat stays on it\nBranch: \`20261115_124145\``;
+    return `⑂ Branched to **Design Materials (fork)** in a new thread (2 messages copied)\nThread: [open the new chat](/?chat=${COPY_ID})\nOriginal: \`20260713_183455\` — this chat stays on it\nBranch: \`20261115_124145\``;
   });
 }
 export default async function run({ page, log }) {

@@ -1,6 +1,5 @@
-// Tail invariant (#214, field 2026-06-12; updated for #227 splice model).
-// Field complaint: "sessions don't look the same across devices or time —
-// the UI forgot the end of the session", with no gap indicator and a dead
+// Tail invariant (#214, Regression; updated for #227 splice model).
+// Field complaint: deep jumps displaced the latest messages, with no gap indicator and a dead
 // drag-down. The old deep-drill REPLACED the tail-anchored transcript with
 // a floating around-window, chat.persist() then serialized that windowed
 // DOM, and the next boot grafted the newest page onto a mid-session slice

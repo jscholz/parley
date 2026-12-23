@@ -12,7 +12,7 @@
  * Pure helpers (name, text) are kept free of the DOM for the unit tests.
  */
 
-/** "redacted.redacted.ts.net" → "redacted"; anything not a plain name → "box". */
+/** "backup.example.ts.net" → "backup"; anything not a plain name → "box". */
 export function boxLabel(host: string | null | undefined): string {
   const h = String(host || '').trim().toLowerCase();
   if (!h || h === 'localhost' || /^[\d.]+$/.test(h) || h.includes(':')) return 'box';

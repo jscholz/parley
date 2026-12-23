@@ -23,7 +23,7 @@ export function MOCK_SETUP(mock) {
     prompt: 'p', deliver: 'origin', model: '', provider: '', skills: [], origin: { platform: 'parley', chat_id: 'chat-x', label: 'x' },
     last_run: null,
   });
-  mock.setJobs([job('job-a', 'redacted comms sweep'), job('job-b', 'redacted calendar'), job('job-c', 'Daily recap')]);
+  mock.setJobs([job('job-a', 'Q7 Pulse comms sweep'), job('job-b', 'Q7 Investor calendar'), job('job-c', 'Daily recap')]);
   mock.setAutoReplyEnabled(false);
 }
 
@@ -58,7 +58,7 @@ export default async function run({ page, log, mock }) {
   });
 
   // 2. Ambiguous reference → error status, no POST.
-  await typeCommand(page, '/cron run R2');
+  await typeCommand(page, '/cron run Q7');
   await page.waitForFunction(() => /matches 2 jobs/.test(document.getElementById('status-text')?.textContent || ''), null, { timeout: 5_000 });
   assert(mock.getLastJobPost() === null, 'ambiguous /cron run posts nothing');
   log('ambiguous /cron run named the candidates ✓');

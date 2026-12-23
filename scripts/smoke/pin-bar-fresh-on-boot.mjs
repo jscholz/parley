@@ -2,7 +2,7 @@
 // banner) is populated on the FIRST boot render — no toggle, no pin
 // action, no reload needed.
 //
-// Field bug 2026-06-12 (CAP): pin bar booted empty until manually
+// Regression (CAP): pin bar booted empty until manually
 // toggled. Two compounding causes:
 //   1. initPinDrawer built + rendered the drawer host BEFORE pins
 //      hydrated (the only hydratePins call sat in chat.ts after an
@@ -82,7 +82,7 @@ export default async function run({ page, log }) {
   } catch {
     const n = await page.evaluate(() => document.querySelectorAll('#pin-drawer-list .pin-drawer-item').length);
     const empty = await page.evaluate(() => !document.getElementById('pin-drawer-empty')?.hidden);
-    assert(false, `BUG (#205, field 2026-06-12): pin bar must be populated on first boot render without a toggle — got ${n} row(s), empty-state visible=${empty}`);
+    assert(false, `BUG (#205, Regression): pin bar must be populated on first boot render without a toggle — got ${n} row(s), empty-state visible=${empty}`);
   }
   log('2 pin rows on first render ✓');
 

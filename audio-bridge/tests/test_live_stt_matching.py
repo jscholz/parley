@@ -46,7 +46,7 @@ def test_words_inside_one_utterance():
 
 
 def test_utterance_that_started_late_still_gets_its_words():
-    """An interruption: Sage opens the utterance a second after the first word (2026-12-23, web barge)."""
+    """During a web interruption, Sage opens the utterance after the first word."""
     t, got = make()
     utterance(t, "u1", 7.9, 9.0)
     final(t, "Tell me about ancient Rome.", 6.4, 8.7)      # midpoint 7.55 is before the utterance
@@ -95,7 +95,7 @@ ECHO_THEN_USER = [("Start", 3.4, 3.7), ("by", 3.7, 3.9), ("measuring", 3.9, 4.5)
 
 
 def test_echo_words_well_before_the_utterance_opened_are_cut():
-    """One final spans the agent's echo and the interruption (2026-12-23). Sage opened the utterance at 6.3 s,
+    """One final spans the agent's echo and the interruption. Sage opened the utterance at 6.3 s,
     0.9 s after the user's first word; words that ended more than 1.5 s before that are not the user's."""
     t, got = make()
     utterance(t, "u1", 6.3, 9.0)

@@ -1,15 +1,8 @@
-// FIELD GUARD, redacted 2026-10-29 (on a walk, call mode):
-//
-//   "the instant I stop talking, it sends … without hitting a send word
-//    or anything." And, days earlier: "the send word delay for over
-//    wasn't working, and I couldn't use the word over in a sentence
-//    without it automatically sending."
-//
-// ROOT CAUSE: not the dictation state machine. A smoke run on
-// 2026-10-27 loaded `/?listen=1&silence_sec=1`. main.ts applied that
+// Call mode must wait for the send word even after a pause.
+// A smoke run once loaded `/?listen=1&silence_sec=1`. main.ts applied that
 // test flag through settings.set(), which PUTs to the ACCOUNT's synced
 // prefs, and the "isolated" smoke server forwarded the PUT to the real
-// plugin. His account then carried silenceSec=1: every one-second
+// plugin. The account then carried silenceSec=1: every one-second
 // breath was an end of turn, and a mid-sentence "over" (1.5 s confirm
 // window) lost the race to that one-second silence timer.
 //
@@ -19,10 +12,10 @@
 //   P1  a page loads with the test flag. It must not write the synced
 //       pref, and the flag must still work in-page (the listen smokes
 //       depend on it).
-//   P2  a FRESH load of the app — the phone after the damage — with his
-//       real settings (sendword "over", 1.5 s confirm, silence default).
+//   P2  a FRESH load of the app — a second device — with the
+//       baseline settings (sendword "over", 1.5 s confirm, silence default).
 //       Nothing here calls settings.set: the call runs on whatever the
-//       account holds, which is exactly what bit him.
+//       account holds.
 //   R1  he pauses mid-thought for 4 s → nothing sends.
 //   R2  he says "over" mid-sentence, breathes for 0.9 s, and keeps
 //       talking (his words arrive as an interim inside the 1.5 s
@@ -37,15 +30,15 @@ import {
 } from './lib-callround.mjs';
 
 export const NAME = 'call-mode-waits-for-sendword';
-export const DESCRIPTION = 'Test URL flags never write synced prefs; with his settings a call never sends on a pause or a mid-sentence "over", only on a trailing "over"';
+export const DESCRIPTION = 'Test URL flags never write synced prefs; with these settings a call never sends on a pause or a mid-sentence "over", only on a trailing "over"';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
-/** His account as it stood before the damage (prefs on 2026-10-29). */
-const HIS_PREFS = { commitPhrase: 'over', commitDelaySec: 1.5, silenceSec: 30 };
+/** Baseline preferences. */
+const BASE_PREFS = { commitPhrase: 'over', commitDelaySec: 1.5, silenceSec: 30 };
 
 export default async function run({ page, log, url, mock }) {
-  for (const [k, v] of Object.entries(HIS_PREFS)) mock.seedUserSetting(k, v);
+  for (const [k, v] of Object.entries(BASE_PREFS)) mock.seedUserSetting(k, v);
   await installFakePeer(page);
   const failures = [];
 
@@ -65,7 +58,7 @@ export default async function run({ page, log, url, mock }) {
   });
   const stored = mock.getUserSetting('silenceSec');
   log(`P1 in-page silenceSec=${inPage}; account silenceSec=${stored}; prefs PUTs: ${JSON.stringify(prefsPuts)}`);
-  if (prefsPuts.includes('silenceSec') || stored !== HIS_PREFS.silenceSec) {
+  if (prefsPuts.includes('silenceSec') || stored !== BASE_PREFS.silenceSec) {
     failures.push(`P1: the ?silence_sec test flag wrote the account's synced silenceSec (now ${stored}) — every later call inherits it`);
   }
   if (inPage !== 1) {
@@ -77,7 +70,7 @@ export default async function run({ page, log, url, mock }) {
   await pollUntil(
     page,
     (want) => import('/build/settings.mjs').then((s) => s.get().commitDelaySec === want),
-    HIS_PREFS.commitDelaySec,
+    BASE_PREFS.commitDelaySec,
     { timeout: 8_000, label: 'P2: synced prefs never loaded' },
   );
   const live = await page.evaluate(async () => {
@@ -118,7 +111,7 @@ export default async function run({ page, log, url, mock }) {
   const d1 = await dispatches();
   log(`R1 dispatches after a 4 s pause: ${d1 - d0}`);
   if (d1 !== d0) {
-    failures.push(`R1: a 4 s pause sent the message (silenceSec=${live.silenceSec}) — "the instant I stop talking, it sends"`);
+    failures.push(`R1: a 4 s pause sent the message (silenceSec=${live.silenceSec})`);
   }
 
   // ── R2 — "over" mid-sentence, then a breath, then more words ───────
@@ -144,7 +137,7 @@ export default async function run({ page, log, url, mock }) {
       .map((s) => { try { return JSON.parse(s); } catch { return null; } })
       .filter((o) => o && o.type === 'dispatch').length > n,
     d2,
-    { timeout: HIS_PREFS.commitDelaySec * 1000 + 3_000, label: 'R3: a trailing "over" never sent' },
+    { timeout: BASE_PREFS.commitDelaySec * 1000 + 3_000, label: 'R3: a trailing "over" never sent' },
   ).catch((e) => { failures.push(e.message); return false; });
   if (sent) {
     const all = await upstream(page, 'dispatch');

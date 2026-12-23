@@ -1,4 +1,4 @@
-// Regression guard for the composer typing lag (field 2026-11-29, his Mac).
+// Regression guard for the composer typing lag (Regression, a Mac).
 //
 // Every store notify reconciles every rendered row, and every row's
 // timestamp used to call `toLocaleDateString(undefined, opts)` — which

@@ -7,7 +7,7 @@ const at = (text: string, marker: string) => {
   return { before: text.slice(0, i), after: text.slice(i + marker.length) };
 };
 
-test('his 2026-12-17 example: dictated mid-sentence, the words join the sentence', () => {
+test('Regression: dictated mid-sentence, the words join the sentence', () => {
   const { before, after } = at('Can you add a section| about where we landed', '|');
   const insert = spliceDictation('At the bottom.', before, after);
   assert.equal(before + insert + after, 'Can you add a section at the bottom about where we landed');
@@ -25,9 +25,9 @@ test('an empty composer or the end of the text keeps the formatting', () => {
 });
 
 test('names keep their capital mid-sentence', () => {
-  const vocab = new Set(['redacted', 'Raspberry Pi']);
+  const vocab = new Set(['Atlas', 'Raspberry Pi']);
   for (const [word, kept] of [['I think so.', 'I think so'], ['MRI results.', 'MRI results'], ['iPhone app.', 'iPhone app'],
-    ['redacted said.', 'redacted said'], ['Raspberry Pi board.', 'Raspberry Pi board'], ['The plan.', 'the plan']] as const) {
+    ['Atlas said.', 'Atlas said'], ['Raspberry Pi board.', 'Raspberry Pi board'], ['The plan.', 'the plan']] as const) {
     assert.equal(fitDictation(word, 'see ', ' more', vocab), kept);
   }
 });
@@ -45,7 +45,7 @@ test('after a newline is a new line of thought', () => {
 
 // ── Live dictation (2026-12-17) ──────────────────────────────────────────
 
-test('live: his example — a final dictated mid-sentence joins the sentence', () => {
+test('live: regression case — a final dictated mid-sentence joins the sentence', () => {
   const { before, after } = at('Can you add a section| about where we landed', '|');
   const s = spliceLive('At the bottom.', before, after);
   assert.equal(before + s.insert + after, 'Can you add a section at the bottom about where we landed');

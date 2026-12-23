@@ -1,6 +1,6 @@
 // A reconcile landing on a slow link must never move the reading position.
 //
-// Field 2026-10-09 (morning walk, CAP, cellular): phone out of the
+// Regression (morning walk, CAP, cellular): phone out of the
 // pocket after a long idle, "started scrolling around in one of the
 // sessions, and then it did a big jump". Two things land late on a slow
 // link while the user is already scrolling:

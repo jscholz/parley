@@ -112,7 +112,7 @@ test('sessions list — gateway endpoint surfaces multi-source rows', async () =
 });
 
 test('sessions list — forwards turn_count + tool_count split through to PWA', async () => {
-  // Field bug 2026-05-17: drawer was rendering raw `message_count`
+  // Regression: drawer was rendering raw `message_count`
   // which inflates by tool-call rows. Plugin now emits a turn/tool
   // split; proxy must forward both so the drawer can show
   // "N turns · M tools".

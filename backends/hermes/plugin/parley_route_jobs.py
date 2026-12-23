@@ -364,8 +364,7 @@ def run_job(job_id: str, note: Optional[str] = None, *, loop: Any = None,
     """Fire the job NOW through the gateway's claim-and-fire path and return
     the job view with ``last_run`` = the execution just started.
 
-    Replaces the old "mark due for the next 60 s tick" (his report
-    2026-09-12: the button appeared to do nothing). A duplicate press while
+    Replaces the old "mark due for the next 60 s tick" (previously, the button appeared to do nothing). A duplicate press while
     the run holds the fire claim raises ``JobRunConflict`` (409). ``note``
     rides along as hermes' single-fire ``manual_run_prompt``.
     """
@@ -599,7 +598,7 @@ def _state_db_path(ctx) -> Any:
 def _envelope_emitter(ctx):
     """Async ``emit(env)`` over whichever fan-out the context offers: the
     adapter's full ``_safe_send_envelope`` (adapter or ctx.send_envelope),
-    else the out-of-turn ``emit_envelope``. Field 2026-09-15: the routes ctx
+    else the out-of-turn ``emit_envelope``. Regression: the routes ctx
     is NOT the adapter, so a hard ``adapter._safe_send_envelope`` raised on
     every watcher tick and no ``job_run`` envelope ever reached the PWA."""
     send = getattr(ctx, "send_envelope", None) or getattr(ctx, "_safe_send_envelope", None)

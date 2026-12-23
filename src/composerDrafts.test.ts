@@ -1,6 +1,6 @@
 /**
  * draftChatIds — the accessor that keeps an UNSTARTED conversation
- * reachable (his report 2026-09-08).
+ * reachable.
  *
  * He started typing in a brand-new chat, an approval banner pulled him
  * elsewhere, and the draft became unreachable: an unstarted conversation

@@ -7,13 +7,11 @@
 // whole corpus on purpose. The design note of 2026-11-07 drew the line
 // where the mainstream apps draw it — a history of what the agent showed
 // you, never the filesystem — and the workspace (~6k files) stays out.
-// Field trigger: "I wanted to open a document I remembered from the
-// other day about a company called Trajectory, and it's not in the
-// recent documents list" — it was in the cache (3 days old).
+// Field trigger: find documents by remembered content — it was in the cache (3 days old).
 //
 // In memory, loaded lazily on the first query and kept current by the
 // cache write hook (docShelf.onDocCached); a directory mtime check
-// catches writes from another process (the redacted tenant has its own
+// catches writes from another process (the second tenant has its own
 // proxy and cache, so in practice only a cold start). ~1k docs × a few
 // KB of lowercase text is a few MB; a SQLite FTS index is the phase-3
 // answer if that grows.

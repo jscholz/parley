@@ -54,9 +54,7 @@ TTS_FRAME_BYTES = TTS_FRAME_SAMPLES * 2
 # `cancelRemotePlayback`: a 25 ms gain ramp to zero, not an unbind), so
 # the 100–300 ms sitting in the browser's jitter buffer plays into a
 # zeroed gain and never reaches the speaker. That mute IS the cut the
-# user hears, and it is what redacted asked for: "everything before the
-# barge is detected will be discarded, but everything immediately
-# afterwards will be captured."
+# user hears. Discard pre-barge audio and retain subsequent speech.
 #
 # So this window is no longer "how long the speaker keeps talking". It
 # is one thing only: UPLINK SKEW — mic frames captured just BEFORE the
@@ -553,8 +551,7 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
         for ~400 ms the mic→Deepgram path was open while the phone was
         still emitting the drained TTS tail; the client compensated by
         blanket-dropping every user transcript for 1.5 s, which also ate
-        the user's genuine post-barge words (field 2026-08-27 23:04:25,
-        "during barge drain: 1 interim/1 final"). Suppressing the echo
+        the first genuine post-barge interim and final. Suppressing the echo
         where the AUDIO is means the client can trust every transcript
         it receives.
         """

@@ -1,15 +1,15 @@
 // Scenario: a row tap that lands BEFORE the boot restore begins its
 // switch must win. Boot restore is programmatic; the tap is the user.
 //
-// Field incident 2026-09-06 (docs/UX_DETERMINISM_PLAN.md §1): on a slow
+// regression (docs/UX_DETERMINISM_PLAN.md §1): on a slow
 // radio the app painted the drawer from the sessions list within a
-// second, the user tapped "Time management" at 14:58:21, and the boot
-// restore of the LAST-VIEWED chat ("Notion MCP Health Monitoring")
+// second, the user tapped "Team scheduling" at 14:58:21, and the boot
+// restore of the LAST-VIEWED chat ("Service Health Monitoring")
 // reached its switchCtl.begin() three seconds later. The switch epoch is
 // last-writer-wins with no notion of authority, so boot's newer
 // generation superseded the tap: every continuation of the user's switch
 // bailed at isCurrent(), boot painted Notion, committed viewed=Notion and
-// re-aimed the send pointer. Nine minutes later a dictated dream log went
+// re-aimed the send pointer. Nine minutes later a dictated study log went
 // to the wrong chat. Nothing on screen ever said the app had
 // re-navigated.
 //
@@ -73,7 +73,7 @@ const B_MESSAGES_DELAY_MS = 3_000;
 export function MOCK_SETUP(mock) {
   mock.addChat(CHAT_A, {
     source: 'parley',
-    title: 'Time management',
+    title: 'Team scheduling',
     messages: [
       { role: 'user', content: MARKER_A, timestamp: Date.now() / 1000 - 300 },
       { role: 'assistant', content: 'alpha-reply', timestamp: Date.now() / 1000 - 299 },
@@ -82,7 +82,7 @@ export function MOCK_SETUP(mock) {
   });
   mock.addChat(CHAT_B, {
     source: 'parley',
-    title: 'Notion MCP Health Monitoring',
+    title: 'Service Health Monitoring',
     messages: [
       { role: 'user', content: MARKER_B, timestamp: Date.now() / 1000 - 60 },
       { role: 'assistant', content: 'bravo-reply', timestamp: Date.now() / 1000 - 59 },

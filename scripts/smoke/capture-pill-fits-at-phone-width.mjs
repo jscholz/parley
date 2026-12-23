@@ -1,8 +1,7 @@
 // The capture pill must contain its own controls — every phase, phone
 // width, long recordings included.
 //
-// His report 2026-08-27, from ending a real meeting: "this stop button
-// was misaligned with the bubble that it sat in" — the Stop button was
+// regression case, from ending a real meeting: the stop control overflowed — the Stop button was
 // hanging outside the pill's right edge at 1:22:15 / Uploading.
 //
 // Why it happened, and why an assertion is the right guard: nothing in
@@ -21,7 +20,7 @@
 // GEOMETRY: no child's right edge may exceed the pill's, in any phase.
 //
 // Boundary-adversarial (the #223 rule — stage past the window, not up to
-// it): the timer is driven to 1:22:15 to match the field report AND to
+// it): the timer is driven to 1:22:15 to match the regression AND to
 // 10:00:00, which is one glyph wider than any case the layout was ever
 // designed against. If a future change buys headroom by assuming a
 // 5-glyph timer, the 10-hour case is what fails.
@@ -34,7 +33,7 @@ export const BACKEND = 'mocked';
 export const MOBILE = true;
 
 const PHASES = ['starting', 'recording', 'paused', 'interrupted', 'finishing', 'failed'];
-// 1:22:15 is his field case; 10:00:00 is one glyph wider than anything
+// 1:22:15 models a long meeting; 10:00:00 is one glyph wider than anything
 // the layout was designed for.
 const DURATIONS = [
   { label: '1:22:15', ms: 4_935_000 },

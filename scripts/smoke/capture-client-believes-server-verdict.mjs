@@ -1,11 +1,10 @@
 // A recording the SERVER has written off must stop claiming to record.
 //
-// Incident 2026-08-27. An hour-long meeting produced zero audio. The
+// An hour-long meeting produced zero audio. The
 // server's sweep failed the capture at 14:18 ("stale recording — no
 // activity, no audio"). The client never found out: the pill kept
 // counting to 1:22:15 and then said "Uploading…" with nothing to upload.
-// He only learned the meeting was gone when he asked the agent about it
-// and there was no transcript.
+// No transcript was available.
 //
 // The envelope was already being broadcast. `capture_changed` reaches
 // the client fine — it just had exactly ONE consumer, the sidebar's
@@ -17,7 +16,7 @@
 //   1. envelope  — a capture_changed naming our capture id
 //   2. resume    — visibilitychange, the hook proxyClient already uses
 //                  to forceReconnect (confirmed firing in the CAP shell
-//                  from his own Web Inspector console that day)
+//                  using Web Inspector)
 // and that the resulting state is HONEST: pill visible, failure worded
 // for a human, and none of the mid-meeting controls still offered.
 import { waitForReady, assert, pollUntil } from './lib.mjs';

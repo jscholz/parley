@@ -347,7 +347,7 @@ describe('replyNavigator — currentBubble after grace lapses / reset', () => {
   });
 });
 
-// Regression, 2026-09-08: the grace window used to arm ONLY on a terminal
+// Regression: the grace window used to arm ONLY on a terminal
 // tts event ('ended'/'stopped'). When a playback finished by a path that
 // emitted neither, lastTtsEndAt stayed null and the very next skip was
 // refused with "sinceLastTts=n/a" — an intermittent mediasession-skip

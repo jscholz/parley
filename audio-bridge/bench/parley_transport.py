@@ -279,7 +279,7 @@ async def main(name, route="socket"):
     if ir := os.getenv("BENCH_IR"):
         case["acoustics"].update(mode="measured", path=ir, delay=0, gain=1)
     logging.disable(logging.CRITICAL)
-    env = dotenv_values("/home/jredacted/code/parley/.env")
+    env = dotenv_values(os.path.join(os.path.dirname(__file__), "../../.env"))
     for key in ("PARLEY_PLATFORM_URL", "PARLEY_PLATFORM_TOKEN", "DEEPGRAM_API_KEY"):
         os.environ[key] = env[key]
     if env.get("PARLEY_LIVE_DECIDER_URL"):

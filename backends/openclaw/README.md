@@ -19,8 +19,8 @@ envelopes (`unread_changed`, `pins_changed`).
 # 1. Ensure openclaw CLI is on PATH:
 which openclaw
 
-# 2. Link this directory into openclaw's profile:
-openclaw --profile sk-integ plugins install ~/code/backends/openclaw --link
+# 2. From the Parley root, link the plugin into the OpenClaw profile:
+openclaw --profile sk-integ plugins install ./backends/openclaw --link
 
 # 3. Start the gateway:
 openclaw --profile sk-integ gateway run --port 8646 --dev --auth none --bind loopback
@@ -100,7 +100,7 @@ changes.
 | `OPENCLAW_SK_AGENT` | Agent ID within profile | `dev` |
 | `OPENCLAW_STATE_DIR` | Override openclaw state dir | `~/.openclaw-<profile>` |
 | `OPENCLAW_GATEWAY_PORT` | Gateway WS port | `8646` |
-| `PARLEY_VAPID_SUBJECT` | WebPush subject mailto | `mailto:admin@example.com` |
+| `PARLEY_VAPID_SUBJECT` | Set before first use, e.g. `mailto:ops@example.org`. Existing identities retain their stored subject. | `mailto:admin@example.com` |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | One-time bootstrap into `vapid_keys` table | Generated fresh if absent |
 
 ### Differences from the hermes plugin

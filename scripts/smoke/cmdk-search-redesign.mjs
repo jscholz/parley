@@ -1,7 +1,4 @@
-// Contract (search redesign, 2026-09-12 — his report: "it's not clear why
-// it matches sessions… I'd expect session results to match the session
-// name and message hits to match the string… I search 'fix cron', briefly
-// see a session I want, then it disappears"):
+// Contract (search redesign, 2026-09-12 — Regression: search results lacked match context):
 //
 //   1. Sessions section = rows whose VISIBLE name contains every term.
 //      A chat whose messages match but whose name does not is NOT a
@@ -25,7 +22,7 @@ export const BACKEND = 'mocked';
 
 const TITLED = 'parley:mock-search-titled';
 const BODIES = 'parley:mock-search-bodies';
-const TITLE_ONLY = 'Fix redacted calendar cron';
+const TITLE_ONLY = 'Fix Q7 investor calendar cron';
 
 export function MOCK_SETUP(mock) {
   const t0 = Date.now() / 1000 - 900;

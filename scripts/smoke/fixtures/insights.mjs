@@ -95,8 +95,8 @@ description: Search arXiv and fetch papers by id.
 Query the arXiv API and return the top results with abstracts.
 `;
 
-export const MEMORY_MD = 'redacted prefers short answers with the conclusion first.\n§\nThe redacted tracker lives in Notion under "VC Tracker".\n§\nredacted is the active host; redacted is standby.';
-export const USER_MD = 'Name: redacted. Based in London.\n§\nWorks on robotics; runs Parley daily on desktop and phone.';
+export const MEMORY_MD = 'Alex prefers short answers with the conclusion first.\n§\nThe Q7 project tracker lives in Notion under "Roadmap".\n§\nServer is the active host; backup is standby.';
+export const USER_MD = 'Name: Alex. Based in Example City.\n§\nWorks on design; runs Parley daily on desktop and phone.';
 
 export function agentFiles() {
   return {

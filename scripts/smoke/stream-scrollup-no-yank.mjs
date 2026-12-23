@@ -1,6 +1,5 @@
 // Streaming reply + scroll-up must NOT yank the user back to the bottom
-// (redacted field bug 2026-08-09, long misfiled as "network
-// glitchiness": an agent turn streams in, he wheels up to read the
+// (Regression, long misfiled as an intermittent connection: an agent turn streams in, he wheels up to read the
 // message from its start, and moments later the view jumps to the end —
 // repeatedly).
 //

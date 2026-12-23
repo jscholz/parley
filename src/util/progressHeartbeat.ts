@@ -8,7 +8,7 @@
  *    - activityStore.pruneSupersededApprovals — the backend plugin persists
  *      push-delivered heartbeats as agent_reply Activity rows server-side
  *      (_persist_activity_for_push), so the snapshot-time prune sees them
- *      too (field bug 2026-07-07: opening the tray dismissed a pending
+ *      too (Regression: opening the tray dismissed a pending
  *      approval because a newer heartbeat row was in the snapshot).
  *  Two matchers: the ⏳-prefixed form, plus a structural fallback in case
  *  the emoji is stripped upstream. KEEP IN SYNC with the server-side push
@@ -41,7 +41,7 @@ export function formatTurnStatus(raw: string): string {
  *  messages: the hindsight recall / retain indicators ("👁️ Hindsight —
  *  recalled 44 memories"), the progress heartbeat (older plugins) and
  *  the inactivity warning. They are not replies — nothing to read aloud,
- *  nothing to step through with the media keys. Field 2026-10-23: a
+ *  nothing to step through with the media keys. Regression: a
  *  pointer-down on the play bar of a recall note spoke it unasked
  *  ("just got a spoken message without asking for it"). Every consumer
  *  that offers playback must exclude these: chat.addLine (no play

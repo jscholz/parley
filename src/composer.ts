@@ -33,7 +33,7 @@ let onSubmit = () => {};
  *  utterance STARTED, slid across subsequent edits by the 'input'
  *  listener below so a transcript arriving seconds (or, via the durable
  *  outbox, minutes) later still lands where the speech was aimed
- *  (redacted field bug 2026-07-21: appendText used to chase the live
+ *  (Regression: appendText used to chase the live
  *  caret). An anchor whose position gets deleted is dropped from the
  *  map — appendText then falls back to the legacy at-caret insert.
  *  Anchors don't survive a reload (in-memory), which is fine: a
@@ -201,7 +201,7 @@ export function releaseAnchor(id: number | null | undefined): void {
 /** Whether a dictation/quote insert may call focus() on the textarea.
  *  execCommand('insertText') needs focus — but on a phone, focus() RAISES
  *  THE SOFT KEYBOARD, which then covers the composer the dictation is
- *  filling (his 2026-10-08 report: tap ✓ to drop the keyboard, tap the
+ *  filling (Regression: tap ✓ to drop the keyboard, tap the
  *  text to see it, repeat). Hands-free dictation must not summon a
  *  keyboard the user never asked for: on touch-primary devices we only
  *  steal focus when the textarea already has it (the user is editing),

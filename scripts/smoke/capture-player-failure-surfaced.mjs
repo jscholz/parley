@@ -1,5 +1,4 @@
-// Player-strip honesty (field 2026-09-19: "the play button does
-// nothing"). The strip's play() rejection used to be swallowed, so a
+// Player-strip honesty (Regression: playback failed silently). The strip's play() rejection used to be swallowed, so a
 // server that answered 409/410/500 left a button that visibly did
 // nothing. Contract now:
 //

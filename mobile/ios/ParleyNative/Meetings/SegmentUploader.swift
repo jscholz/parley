@@ -20,7 +20,7 @@ protocol SegmentUploaderDelegate: AnyObject {
 /// on the JS side, which waits for this lane to be empty before posting
 /// the deferred stop.
 ///
-/// TWO LANES (field 2026-11-17/18: two meetings recorded perfectly to disk
+/// TWO LANES (Regression: two meetings recorded perfectly to disk
 /// and the server received nothing for hours). The first version put every
 /// upload on a *background* URLSession. That session lives in a system
 /// daemon which retries a failed task on its own slow schedule, invisible
@@ -288,7 +288,7 @@ final class SegmentUploader: NSObject {
     }
 
     /// The lane is decided from the PROCESS STATE at kick time, never from a
-    /// remembered flag (field 2026-11-18: a cold launch from Xcode has no
+    /// remembered flag (Regression: a cold launch from Xcode has no
     /// willEnterForeground, the flag said background, and two daemon tasks
     /// held both slots for an hour while the app sat open — "due=142
     /// inFlight=2 lane=bg" every few seconds). The in-process session is

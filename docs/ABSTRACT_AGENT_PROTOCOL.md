@@ -297,7 +297,7 @@ client-side and leaves the Messages section empty.
     {
       "id": "parley:709f…",
       "source": "parley",
-      "title": "Fix redacted calendar cron",
+      "title": "Fix Q7 investor calendar cron",
       "snippet": "please look at the calendar sync",
       "messageCount": 12,
       "lastMessageAt": 1757650000.0,
@@ -731,7 +731,7 @@ null). Run view:
 
 ```json
 {
-  "id": "faf73758…", "job_id": "redacted",
+  "id": "faf73758…", "job_id": "0123456789ab",
   "status": "running",              // queued | running | succeeded | failed | unknown
   "source": "manual",               // manual | scheduled
   "note": "focus on Slack",         // the run's note, or null
@@ -869,7 +869,7 @@ the section says so.
     "last_run_at": null, "report": "stdio · npx\ncredentials present (NOTION_API_KEY)\nnot tested yet",
     "can_run": true, "counts": { "fail": 0, "warn": 0, "ok": 0 },
     "integration": { "kind": "mcp", "provider": "notion", "connected": true,
-                     "account": "redacted@…", "docs_url": "https://…",
+                     "account": "alex@…", "docs_url": "https://…",
                      "description": "…", "setup_markdown": "…" } }
 ```
 

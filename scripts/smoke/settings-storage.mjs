@@ -1,5 +1,4 @@
-// Settings › Storage (2026-10-24: "easy to see how big ParleyDB is and
-// what needs to be purged … settings … that control automated TTLs").
+// Settings › Storage (show disk usage and expose retention settings).
 // Mocked /api/parley/storage: the section shows the total, per-category
 // sizes, what the next sweep frees, and the policy knobs; editing a TTL
 // PUTs the policy; "Run cleanup now" POSTs the sweep and re-reads.

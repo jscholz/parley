@@ -1,8 +1,7 @@
 """Message filters — one place that decides whether an agent/gateway line
 is conversation, a pulse, or noise (2026-11-19).
 
-Field: "I often get hindsight update messages as notifications at random
-times in the turns, and they're never informative." Those are gateway
+Background memory notices interrupted conversations. These are gateway
 lifecycle notices hermes emits through the adapter's send() with the
 ``_interim_send`` marker — "👁️ Hindsight — recalled 55 memories",
 "💾 Self-improvement review: Skill 'x' patched" — and until now Parley
@@ -98,7 +97,7 @@ BUILTIN_RULES: Tuple[Rule, ...] = (
           r"^\s*ℹ\ufe0f?\s*Codex\s+\S+\s+caps context at\s+\d+K,\s+so auto-compaction was raised\b",
           "hide", "assistant", "Context-window housekeeping (“caps context at …K, so auto-compaction was raised”)"),
     # The model-facing copy of a mid-turn /steer: Parley already shows the
-    # user's own words (parley_state._is_steer_injection, field 2026-11-06).
+    # user's own words (parley_state._is_steer_injection, Regression).
     _rule("steer-injection",
           r"^\s*(?:\[OUT-OF-BAND USER MESSAGE|Gateway message origin \(JSON data)",
           "hide", "user", "Mid-turn steer injections (model-facing copies)"),

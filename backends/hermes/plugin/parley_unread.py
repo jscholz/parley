@@ -56,12 +56,12 @@ _cache_lock = threading.Lock()
 # reply_delta persists status='streaming', tool_call/tool_result persist
 # role='tool', user_message persists role='user'; none can move a badge.
 #
-# Field diagnosis 2026-08-26: __init__.py invalidated the cache on
+# Cache invalidation regression: __init__.py invalidated the cache on
 # EVERY record_envelope call — including every streaming reply_delta —
 # so during any turn the cache was permanently cold and each /unread
 # poll re-ran the full multi-second scan. Two executor threads sat in
 # _compute_unread_uncached continuously (~200% gateway CPU, "5-30s
-# replies" field report). Gate invalidation on this set instead: a
+# replies" regression). Gate invalidation on this set instead: a
 # set-membership check costs nanoseconds; a spurious clear costs a
 # full recompute per poller.
 _UNREAD_AFFECTING_ENVELOPE_TYPES = frozenset({"reply_final", "notification"})
@@ -269,7 +269,7 @@ def _compute_unread_uncached(
     # groups by; child/rotated sessions have user_id NULL and roll up
     # to these roots). The badge must be a sum over chats the drawer
     # can actually show, or an unservable chat becomes a permanent
-    # unclearable +1 (field 2026-07-20: `parley:upgrade-probe-…` had
+    # unclearable +1 (Regression: `parley:upgrade-probe-…` had
     # one msg_links row, no state.db session, and badged forever).
     #
     # msg_links chat_ids are deliberately NOT added to the universe —

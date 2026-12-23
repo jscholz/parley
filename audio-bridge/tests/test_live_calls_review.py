@@ -576,16 +576,16 @@ def test_meeting_private_lines():
     assert "clinic" in output(reply)["reply"]
     partial = output(AgentReply(False, "PRIVATE: secret"), meeting=True)
     assert partial["partial_reply"] == "I've sent that to the owner privately."
-    assert LiveConfig.from_env(meeting="redacted", save="full").save == "off"
+    assert LiveConfig.from_env(meeting="Atlas", save="full").save == "off"
 
 
 @pytest.mark.asyncio
 async def test_meeting_controls_and_rollover():
     import dispatch_listener
     server = FakeRealtimeServer(sage=True)
-    async with call(server, meeting="redacted", save="off") as c:
+    async with call(server, meeting="Atlas", save="off") as c:
         c.peer.extra["live_session"] = c.session
-        options = {"speak": "when_addressed", "names": ["redacted"]}
+        options = {"speak": "when_addressed", "names": ["Atlas"]}
         assert server.sent("session.update")[0]["session"]["sage"] == options
         await server.user_speaks("hello")
         await server.hold_reply()
@@ -624,7 +624,7 @@ async def test_meeting_handover_only_returns_public_text():
     def routes(app):
         app.router.add_get("/api/parley/captures/cap_1_abcdef/transcript", transcript)
 
-    async with serve(routes) as url, call(server, proxy=proxy, meeting="redacted", save="off") as c:
+    async with serve(routes) as url, call(server, proxy=proxy, meeting="Atlas", save="off") as c:
         c.session.peer.extra.update(chat_id="room", meeting_url=url + "/api/parley/captures/cap_1_abcdef/transcript")
         await server.call_function("ask_agent", {"request": "Free tomorrow?"})
         await until(lambda: proxy.posts)
@@ -642,7 +642,7 @@ async def test_meeting_handover_only_returns_public_text():
 @pytest.mark.asyncio
 async def test_meeting_requires_speak_control_before_room_audio():
     server = FakeRealtimeServer()
-    async with call(server, meeting="redacted", wait_ready=False) as c:
+    async with call(server, meeting="Atlas", wait_ready=False) as c:
         async with mic(c.session):
             await until(lambda: "ended" in c.states())
         assert "audio" not in server.on_connection(1)

@@ -1,4 +1,4 @@
-// Contract (2026-09-12 field report — one bar of 5G on a walk: websites
+// Contract (2026-09-12 regression — weak cellular signal: websites
 // loaded, Parley said "disconnected", four memos sat queued): the live
 // SSE stream being down is NOT a reason to hold queued work. Short HTTP
 // requests are attempted anyway, a successful answer marks the server

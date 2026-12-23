@@ -2,7 +2,7 @@
  * @fileoverview Canvas protocol types (v1).
  *
  * These JSDoc typedefs are the contract between the agent, the fallback
- * parser, and the card renderer. Every card — whether emitted by redacted
+ * parser, and the card renderer. Every card — whether emitted by Atlas
  * via CLI tool, parsed from reply text, or synthesised by a client intent —
  * passes through as a CanvasCard before it reaches the renderer.
  *

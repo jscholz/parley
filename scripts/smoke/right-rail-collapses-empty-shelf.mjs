@@ -1,5 +1,4 @@
-// FIELD, 2026-12-19 (a fresh box): "I expanded the right sidebar, but it
-// won't collapse."
+// Regression (a fresh box): the expanded shelf was empty
 //
 // Cause: with NO documents the doc panel forces its view back to 'reader'
 // on every render (the empty state is not a list). The Documents rail

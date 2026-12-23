@@ -1,4 +1,4 @@
-// Stale live-doc reconcile ("Meeting 2026-08-24 (live)" field report
+// Stale live-doc reconcile ("Meeting 2026-08-24 (live)" regression
 // 2026-08-26): a meeting doc stayed live-titled two days after the
 // meeting ended — body still "_Live transcript — recording in
 // progress_", player strip hidden. Root cause: the finished doc_show
@@ -168,7 +168,7 @@ export default async function run({ page, log, mock }) {
   assert(reader.body.includes('FINAL-HEAL-MARKER'), 'reader body must show the final transcript');
   log('reader: final title + meta, player strip present, glyph neutral');
 
-  // ── Resume while the panel is ALREADY open (field 2026-11-22) ──
+  // ── Resume while the panel is ALREADY open (Regression) ──
   // The phone sat on the Artifacts tab through the end of a meeting; the
   // page froze; on resume nothing re-checked (boot and tab-select were
   // the only triggers) and the doc stayed "(live)" for three hours.

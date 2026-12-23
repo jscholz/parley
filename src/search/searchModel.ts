@@ -96,7 +96,7 @@ export function viewFromServer(row: SearchSessionRow, terms: string[]): SessionV
 
 /** Merge the instant client paint with the server's answer.
  *
- *  Rule (his report 2026-09-12 — "fix cron" flashed then vanished): the
+ *  Rule (regression case — "fix cron" flashed then vanished): the
  *  server result ADDS to the client rows, it never replaces them. A row
  *  the client matched on its visible name stays even when the server
  *  didn't list it (e.g. a backend that only ranks message hits). Rows
@@ -145,7 +145,7 @@ export function reconcileSessions(clientRows: SessionView[], serverRows: Session
 }
 
 /** Monotonic query sequence so a slow response for an earlier query can
- *  never repaint over a newer one (his report: results "disappear before
+ *  never repaint over a newer one (Regression: results "disappear before
  *  I can screenshot" — one cause was an out-of-order reply). */
 export class QuerySequence {
   private seq = 0;

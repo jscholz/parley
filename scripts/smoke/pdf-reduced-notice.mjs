@@ -26,7 +26,7 @@ export function MOCK_SETUP(mock) {
     + '[PDF attached: memo.pdf — 3 pages. Complete: every page is attached as an image; extracted text of ALL pages below.]\n'
     + '--- page 1 ---\nMemo body\n[end of PDF: memo.pdf]';
   mock.addChat(CHAT, {
-    title: 'Tax return',
+    title: 'Annual report',
     lastActiveAt: Date.now() - 1000,
     messages: [
       { role: 'user', content: reduced, parley_id: U_REDUCED, timestamp: t0,

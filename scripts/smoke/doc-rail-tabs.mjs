@@ -11,7 +11,7 @@
 //      drawer closed; clicking again reopens it.
 //   5. The generic Docs rail button now opens the LIST view (management
 //      home) — the tabs are the reader entry points.
-//   6. Rail honesty (field report 2026-08-26): the reader carries NO
+//   6. Rail honesty: the reader carries NO
 //      `‹ All artifacts` breadcrumb, and while the LIST view is showing the
 //      Docs rail button is the selected element with ZERO doc tabs
 //      aria-selected; selecting a doc from the list restores its tab's
@@ -96,9 +96,7 @@ export default async function run({ page, log, mock }) {
   if (await selected() !== 0) throw new Error('clicked tab must become aria-selected');
   log('tab click switches the reader; active state tracks');
 
-  // 6a. Breadcrumb GONE from the reader (2026-08-26: "the 'all docs'
-  // link … feels like it's doing that in the current tab since there's
-  // no panel tint highlight change") — the rail button/+N chip are the
+  // 6a. Breadcrumb GONE from the reader (the all-docs link looked like in-tab navigation) — the rail button/+N chip are the
   // list entries now.
   const crumb = await page.evaluate(() => !!document.querySelector('.doc-drawer-listbtn'));
   if (crumb) throw new Error('reader must not render the `‹ All artifacts` breadcrumb (removed 2026-08-26)');
@@ -124,8 +122,7 @@ export default async function run({ page, log, mock }) {
   // 5. The generic Docs rail button opens the LIST view now (the tabs
   // took over per-doc reader entry; management — Clear all — lives in
   // the list). From a READER it goes straight to the list — NOT the
-  // close-toggle (field nit 2026-10-21: "I expect to go back to the main
-  // menu to select docs, but instead it collapses the sidebar"); same
+  // close-toggle (Regression: the Docs tab collapsed instead of returning to the list); same
   // contract as ⌘0. Toggle parity remains for the list itself: a second
   // click on the open list closes the drawer, a third reopens the list.
   await page.click('#btn-doc-drawer-rail');   // reader in front → list view, drawer stays open
@@ -150,7 +147,7 @@ export default async function run({ page, log, mock }) {
 
   // 6b. Rail honesty in LIST view: the Docs button carries the selected
   // tint and NO doc tab does — a tinted tab would claim a reader that
-  // isn't showing (the exact lie the field report called out).
+  // isn't showing (the exact lie the regression called out).
   const listState = await page.evaluate(() => ({
     docsBtnSelected: document.getElementById('btn-doc-drawer-rail')?.getAttribute('aria-selected'),
     tintedTabs: document.querySelectorAll('#doc-rail-tabs .doc-rail-tab[aria-selected="true"]').length,

@@ -1,6 +1,6 @@
-// Math rendering, end to end (field ask 2026-09-01).
+// Math rendering, end to end (regression).
 //
-// redacted's agent emits LaTeX and the bubble showed it raw:
+// the original agent emits LaTeX and the bubble showed it raw:
 //
 //     \[
 //     P = w^\top v

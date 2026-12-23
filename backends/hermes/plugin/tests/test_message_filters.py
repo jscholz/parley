@@ -33,7 +33,7 @@ RECALL = [
 ]
 REVIEW = [
     "💾 Self-improvement review: Skill 'notion' patched · Skill 'notion' patched (references/meeting-transcript-subdocs.md)",
-    "💾 Skill 'redacted' patched.",
+    "💾 Skill 'q7-design' patched.",
 ]
 HOUSEKEEPING = [
     # The box's first real call (2026-12-20), verbatim.

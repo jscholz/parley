@@ -1,6 +1,6 @@
 // Composer clear (✕) + restore (↩), with a durable per-chat undo buffer.
 //
-// redacted, 2026-08-30, alongside the call-end dictation rescue: a "very
+// Regression, alongside the call-end dictation rescue: a "very
 // subtle x" in the composer's bottom row that appears only when there is
 // content, clears the composer, and is UNDOABLE via a restore icon that
 // appears only while there is something to put back.

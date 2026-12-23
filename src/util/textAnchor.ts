@@ -2,7 +2,7 @@
  * @fileoverview Pure anchor arithmetic for text buffers shared by human
  * edits and asynchronous inserters (dictation finals, queued transcripts).
  *
- * The problem (redacted field bug 2026-07-21): a dictation utterance
+ * The problem: a dictation utterance
  * captures its insertion point when speech STARTS, but the transcript
  * arrives asynchronously — after the user may have moved the caret or
  * edited elsewhere. Inserting at the live caret lands text where the

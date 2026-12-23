@@ -167,7 +167,7 @@ PROTOCOL_VERSION = 1
 #  * 150 DPI keeps PNGs readable for body text without ballooning bytes.
 #  * 100-page cap. Was 50, chosen for a Pi 5 — but a real slide deck
 #    runs past it, and hitting the cap silently truncates the document
-#    the agent reasons about (field 2026-09-04: a deck was cut at
+#    the agent reasons about (Regression: a deck was cut at
 #    exactly 50 and nothing said so). Raising it is NOT free: each page
 #    becomes an inlined base64 image part in the user message, so 71
 #    pages already produced a 12.8 MB message row. Treat this as a
@@ -1001,8 +1001,7 @@ class ParleyAdapter(BasePlatformAdapter):
             # platform is WhatsApp (gateway/session_envelope._native_metadata
             # → "Native admission refused: invalid_params (metadata)"), so
             # the old {"parley_user_message_id": …} tag silently dropped
-            # EVERY message on a current hermes (field report, redacted,
-            # 2026-11-10, B5). The id travels through the lifecycle's
+            # EVERY message on a current hermes (invalid metadata). The id travels through the lifecycle's
             # event→user_message_id map instead (remember_event below;
             # user_message_id_for reads it when metadata is empty).
             metadata={},
@@ -1029,7 +1028,7 @@ class ParleyAdapter(BasePlatformAdapter):
         """The gateway's real approval window (approvals.timeout, default
         300s in 0.21.5+) so the PWA pop-up dies WITH the approval instead
         of the user approving a corpse ("/approve → No pending command",
-        field 2026-07-13)."""
+        Regression)."""
         try:
             from gateway.platforms.base_exec_approval import approval_timeout_seconds  # noqa: WPS433
             return int(approval_timeout_seconds() or 300)
@@ -1203,7 +1202,7 @@ class ParleyAdapter(BasePlatformAdapter):
         native``), pre-analyzing here and stripping the images from
         ``media_urls`` would silently defeat the gateway's native-image
         path — the primary model would get a text description instead of
-        the pixels (field report 2026-06-17). In native mode we leave the
+        the pixels. In native mode we leave the
         images untouched so the gateway attaches them natively; the serial
         multi-page latency this method exists to avoid doesn't apply,
         because native mode skips the vision-enrich loop entirely.
@@ -2003,7 +2002,7 @@ class ParleyAdapter(BasePlatformAdapter):
         This used to invalidate on EVERY call on the theory that
         persist-detection was "much pricier than a dict.clear()" —
         which inverted reality (2026-08-26 200%-CPU diagnosis, "5-30s
-        replies" field report): every streaming reply_delta cleared
+        replies" regression): every streaming reply_delta cleared
         the cache, so each /unread poll during a turn re-ran the full
         multi-second scan and two executor threads sat in
         _compute_unread_uncached continuously. The type gate is a
@@ -2309,7 +2308,7 @@ class ParleyAdapter(BasePlatformAdapter):
             # notification path) re-persisting a PRUNED item must land
             # at its original time, not the replay batch's time.time()
             # — otherwise old items resurrect at the top of the pane
-            # (field 2026-07-20: four cron items spanning Jul 18-20
+            # (Regression: four cron items spanning Jul 18-20
             # re-inserted with one identical replay-batch created_at).
             created_at = _sstate.mint_time_from_activity_id(item_id)
             if created_at is None:
@@ -2439,9 +2438,9 @@ class ParleyAdapter(BasePlatformAdapter):
         link the PWA deep-links through (``/?chat=parley:<id>``). The
         drawer picks the new row up on its next poll (≤5 s; the summaries
         cache is flushed here so that poll sees it). Hermes calls this via
-        the redacted-local ``open_branch_destination`` hook in
+        the server-local ``open_branch_destination`` hook in
         ``gateway/slash_commands_session.py`` — see
-        redacted/hermes-local-patches/branch_open_destination.patch.
+        <hermes-checkout>/hermes-local-patches/branch_open_destination.patch.
         Returning None would branch in place (the pre-2026-10-05 behaviour).
         """
         new_chat_id = str(uuid.uuid4())
@@ -2567,7 +2566,7 @@ class ParleyAdapter(BasePlatformAdapter):
         # already past the loop's last interrupt check still lands here
         # — and letting it through re-adds the chat to known ids, fans
         # out an envelope, and (via turn-end persistence) resurrects
-        # the session as a zombie (field 2026-07-13: a 6s test
+        # the session as a zombie (Regression: a 6s test
         # recording's ingest reply rebuilt its deleted session).
         # Reporting success keeps the gateway loop unwinding normally.
         # Residual: hermes-core turn-end persistence may still recreate

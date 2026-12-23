@@ -25,8 +25,7 @@
 //
 // Also pins the new-chat pagination reset (same deploy): a fresh chat
 // must NOT arm the top edge loader with the previous chat's stale
-// hasMore/cursor (field nit: "why is there spinning when making a new
-// chat?" — it was a bogus load-earlier for the chat just left).
+// hasMore/cursor (field nit: opening a new session triggered a spinner — it was a bogus load-earlier for the chat just left).
 
 import { waitForReady, openSidebar, clickRow, captureNextChatId, clickNewChat, waitForDrawerQuiet } from './lib.mjs';
 

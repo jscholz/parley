@@ -1,4 +1,4 @@
-// Field 2026-09-08: the in-transcript "Working" bubble only ever came
+// Regression: the in-transcript "Working" bubble only ever came
 // from a `status` envelope (backend plugin's conversion of the gateway's
 // periodic heartbeat, default 180s), so any turn under ~3 minutes showed
 // no indicator at all. This suite covers the pure decision
@@ -138,7 +138,7 @@ describe('noteTyping / noteStatus — per-chat wiring into transcript/store', ()
   });
 });
 
-// ── end-of-turn (field 2026-09-11) ─────────────────────────────────────
+// ── end-of-turn (Regression) ─────────────────────────────────────
 // "Stale thinking dots at the end of turns, which go away when I do
 // /agents or /status." Nothing was wired to reply_final, so the dots sat
 // out the staleness window; the slash command only "fixed" it because its
@@ -180,7 +180,7 @@ describe('noteTurnEnded', () => {
   });
 });
 
-// ── turn start releases the end-of-turn latch (field 2026-09-11) ───────
+// ── turn start releases the end-of-turn latch (Regression) ───────
 // The latch that stops a straggler `typing` resurrecting a finished turn
 // also muted the FIRST dots of the next turn for the whole staleness
 // window. A user message is the unambiguous new-turn signal.

@@ -34,8 +34,7 @@ proper versioning.
     registration name + platform id `sidekick`, source value
     `sidekick`, session-key prefix `agent:main:sidekick:dm:`, the
     `sidekick_id` wire field, `sidekick_msg_links` state.db table,
-    openclaw plugin id, iOS `sidekickReset` bridge handler, appId
-    `com.redacted.sidekick`, `/health` `app:'sidekick'`
+    openclaw plugin id, iOS `sidekickReset` bridge handler, the legacy app ID, `/health` `app:'sidekick'`
     sentinel.
 
 ## Week of May 1–3 — voice stack split + per-bubble TTS  · ~v0.403

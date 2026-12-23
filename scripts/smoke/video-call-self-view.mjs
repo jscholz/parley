@@ -1,4 +1,4 @@
-// A video call's floating self-view (owner, 2026-12-20; src/audio/realtime/
+// A video call's floating self-view (src/audio/realtime/
 // agentPresence.ts, presenceGeometry.ts, liveCamera.ts).
 //
 //   1  Duplex + Camera on: a tap starts the call and the self-view floats

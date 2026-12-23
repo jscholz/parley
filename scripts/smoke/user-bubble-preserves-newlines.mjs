@@ -1,4 +1,4 @@
-// Field bug 2026-05-11 — user bubble loses its newlines.
+// Regression — user bubble loses its newlines.
 //
 // Repro: type a multi-line message into the composer (Shift+Enter
 // separated lines, blank lines between paragraphs), hit send.

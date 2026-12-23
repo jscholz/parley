@@ -1,7 +1,5 @@
 // Closing a doc must not hold the next doc's controls hostage (field
-// 2026-10-12: "the banner that comes up masks the heading of the next
-// message, and isn't dismissable, and doesn't let me click the x of the
-// window below"). The "Closed …" notice is the doc panel's Undo pop-up
+// the notice obscured the next heading and could not be dismissed). The "Closed …" notice is the doc panel's Undo pop-up
 // (.doc-undo-bar). It floats near the close click (2026-10-27) but stops
 // short of the right edge, so the next doc's × stays clickable; both its
 // ✕ and a click on its body dismiss it.

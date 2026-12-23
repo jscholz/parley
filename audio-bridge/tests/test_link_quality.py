@@ -1,22 +1,10 @@
 """Contract for the user-facing {type:'link-quality'} envelope.
 
-redacted lost a long dictation on a bike ride (2026-08-27) and again at
-the airport (2026-08-28 21:45-21:56) talking into a void. The bridge saw
-every one of those stalls and told nobody but the journal:
+A stalled uplink dropped long dictations silently. Send a degraded cue
+during the stall and a recovery cue when audio resumes.
 
-    inbound mic RTP GAP: 4.9s with no frames — uplink stalled;
-    Deepgram heard nothing for the duration
-
-His complaint, verbatim: "If it was a real phone call ... I would have
-gotten feedback after a minute ... that the audio was weak. And second,
-it will eventually come back, and I get a chime to that effect."
-
-Two properties have to hold for that to be worth anything, and they pull
-against each other. The envelope has to arrive DURING the stall (the
-pre-existing gap log is emitted retroactively, from the frame that ENDS
-the gap — by then he has already finished monologuing). And it must not
-cry wolf, because an indicator that lies every ninety seconds is one he
-will learn to ignore, which is strictly worse than silence.
+Report a stall while it is happening. The existing log only appears
+after frames resume. Avoid repeated false alarms during ordinary jitter.
 
 Same fakes/style as test_transcript_hole_diagnostics.py — plain objects,
 no aiortc, no sockets, no sleeping through production thresholds.
@@ -142,10 +130,7 @@ async def _pump(track, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_long_stall_is_announced_while_it_is_still_happening(monkeypatch):
-    """THE point of the feature. A retroactive signal is worthless: he
-    needs to know at second three that nobody is hearing him, so he can
-    stop and wait instead of spending the next two minutes dictating
-    into a void."""
+    """Give the speaker enough warning to pause before more speech is lost."""
     _shrink(monkeypatch)
     # 8 frames; a 0.5 s hole (>> 0.20 degrade threshold) before frame 4.
     track = _ScriptedTrack(total=8, stall_before={4: 0.5})
@@ -168,7 +153,7 @@ async def test_a_long_stall_is_announced_while_it_is_still_happening(monkeypatch
 
 @pytest.mark.asyncio
 async def test_a_short_gap_below_threshold_says_nothing(monkeypatch):
-    """Eight of the twelve gaps in the airport session were 1.0-2.1 s.
+    """Eight of the twelve gaps in the interim-only utterance were 1.0-2.1 s.
     Those are ordinary bike-and-city hiccups; alerting on them is a
     chime every ninety seconds, which is how you teach someone to ignore
     an indicator. Sub-threshold gaps must be completely silent."""
@@ -186,8 +171,7 @@ async def test_a_short_gap_below_threshold_says_nothing(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_recovery_is_announced_exactly_once_when_frames_come_back(monkeypatch):
-    """The second half of what he asked for: "it will eventually come
-    back, and I get a chime to that effect"."""
+    """A recovered stream emits one cue."""
     _shrink(monkeypatch)
     # Stall, then ~40 frames at 5 ms = 0.2 s of clean flow (> 0.15 s
     # recovery hold).
@@ -227,7 +211,7 @@ async def test_persisting_degradation_does_not_re_announce_the_edge(monkeypatch)
 @pytest.mark.asyncio
 async def test_the_degradation_is_also_named_in_the_journal(monkeypatch, caplog):
     """A user-facing signal that leaves no forensic trace is unanswerable
-    when he asks "why did it chime at me"."""
+    when diagnosing an unexpected chime."""
     _shrink(monkeypatch)
     # Long enough after the stall to clear the recovery hold, so both
     # ends of the episode are exercised.
@@ -282,29 +266,22 @@ def _replay(monitor, gaps, total_s, *, frame_dt=0.02, tick_dt=None):
         monitor.tick(when)
 
 
-# The airport session, 2026-08-28 21:45-21:56 — the worst link on
-# record and the one that cost him the dictation. Three consecutive
-# calls, so three peers, so three independent monitors.
+# Replay three consecutive calls with independent link monitors.
 #
 # Each entry is (gap_start_offset_s, duration_s), derived from the
 # journal's `inbound mic RTP GAP: Ns` lines: the line is written when
 # the gap ENDS, so start = end - N. Offsets are relative to a 2 s
 # lead-in of clean audio on each call.
-AIRPORT = {
-    # 21:45:57.596 (3.0s), 21:46:02.637 (4.9s) — note the second gap
-    # begins 0.14 s after the first ends. 21:47:42.601 (1.0s),
-    # 21:47:46.405 (2.0s).
+UPLINK_GAPS = {
+    # The second gap starts 0.14 s after the first ends.
     "peer1": ([(2.0, 3.0), (5.14, 4.9), (109.0, 1.0), (112.8, 2.0)], 120.0),
-    # 21:51:05.512 (2.1s), 21:51:07.608 (1.2s), 21:51:42.746 (4.9s)
     "peer2": ([(2.0, 2.1), (5.0, 1.2), (39.3, 4.9)], 60.0),
-    # 21:54:45.925 (2.0s), 21:54:58.973 (2.0s), 21:55:05.685 (3.5s),
-    # 21:55:53.958 (1.9s), 21:56:08.627 (1.2s)
     "peer3": ([(2.0, 2.0), (15.0, 2.0), (20.3, 3.5), (68.1, 1.9), (82.8, 1.2)], 95.0),
 }
 
 
 def _run_field(name):
-    gaps, total = AIRPORT[name]
+    gaps, total = UPLINK_GAPS[name]
     peer = _FakePeer()
     monitor = stt_bridge._LinkQualityMonitor(peer)
     _replay(monitor, gaps, total)
@@ -316,25 +293,24 @@ def test_airport_session_yields_three_episodes():
 
     Twelve gaps in eleven minutes: 1.0 1.2 1.2 1.9 2.0 2.0 2.0 2.1 3.0
     3.5 4.9 4.9. Alerting on each is a chime every ~80 s. Alerting on
-    none is today's behaviour, which cost him the dictation.
+    none risks silently losing a dictation.
 
     At LINK_DEGRADED_AFTER_S=3.0 / LINK_RECOVERED_AFTER_S=2.0 the whole
     session collapses to ONE episode per call — three chime-pairs in
-    eleven minutes of the worst connectivity we have ever recorded, and
-    silence on an ordinary ride.
+    eleven minutes, with no alert for brief jitter.
     """
-    per_call = {name: _edges(_run_field(name)) for name in AIRPORT}
+    per_call = {name: _edges(_run_field(name)) for name in UPLINK_GAPS}
     assert per_call == {
         "peer1": ["degraded", "ok"],
         "peer2": ["degraded", "ok"],
         "peer3": ["degraded", "ok"],
-    }, f"airport replay changed shape: {per_call}"
+    }, f"uplink replay changed shape: {per_call}"
 
 
 def test_the_four_and_nine_second_burst_is_one_episode_not_two():
     """peer1's 3.0 s gap is followed 0.14 s later by a 4.9 s gap. With no
     recovery hold the user gets degraded/ok/degraded/ok — four cues in
-    five seconds for what he experienced as one bad patch. The 2 s hold
+    five seconds for one sustained outage. The 2 s hold
     is what makes it one episode, and this is the case that sized it."""
     peer = _run_field("peer1")
     q = _quality(peer)
@@ -362,7 +338,7 @@ def test_a_stuttering_link_stays_degraded_rather_than_flapping():
     """Repeated 1.5 s dropouts never reach the 3 s degrade threshold on
     their own, but once we ARE degraded they must keep the indicator up:
     a link dropping a second and a half of speech every few seconds is
-    still bad, and blinking amber at him is worse than either state."""
+    still bad, and a flashing amber light is worse than either state."""
     peer = _FakePeer()
     monitor = stt_bridge._LinkQualityMonitor(peer)
     gaps = [(2.0, 4.0)] + [(8.0 + 3.0 * i, 1.5) for i in range(6)]

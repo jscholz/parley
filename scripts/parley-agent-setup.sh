@@ -60,7 +60,7 @@ else:
 #     on by default) is what both hermes lines resolve correctly. An explicit
 #     row — the owner's old `[hermes-parley, parley]` — is read by 0.21.6 as an
 #     explicit selection and collapsed the session to the memory tools only
-#     (redacted, 2026-10-11). display_doc reaches the session through the plugin
+#     (plugin compatibility). display_doc reaches the session through the plugin
 #     toolset ('parley') with an UNCACHED platform gate, no config needed.
 pts = dict((doc.get("platform_toolsets") or {}))
 if "parley" in pts:

@@ -1,4 +1,4 @@
-// Field 2026-09-08: the in-transcript "Working" bubble was only ever
+// Regression: the in-transcript "Working" bubble was only ever
 // painted by a `status` envelope — the hermes plugin's conversion of the
 // gateway's periodic progress heartbeat, gated by
 // `agent.gateway_notify_interval` (default 180s, not overridden). A
@@ -129,8 +129,7 @@ export default async function run({ page, log, mock }) {
   log('straggler typing after done did not resurrect the bubble ✓');
 
   // A turn that ends with reply_final and NO terminal status must clear the
-  // indicator too (field 2026-09-11: "stale thinking dots at the end of
-  // turns, which go away when I do /agents or /status" — hermes does not
+  // indicator too (Regression: thinking dots persisted after completion — hermes does not
   // reliably send a terminal status, so the dots sat out the staleness
   // window until the slash command's own turn reset the bookkeeping).
   // A user message starts the next turn and releases the end-of-turn latch

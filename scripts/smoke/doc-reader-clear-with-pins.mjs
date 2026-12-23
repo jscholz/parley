@@ -1,4 +1,4 @@
-// Field 2026-10-26 (CAP screenshot: a capture doc open in the reader, pins
+// Regression (CAP screenshot: a capture doc open in the reader, pins
 // badge "2", and "Clear" in the drawer header). The drawer header's Clear
 // button is ONE element shared by every module; the Pins module re-renders
 // on every `parley:sessions-cached` (session list reload) and wrote

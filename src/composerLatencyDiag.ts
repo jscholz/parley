@@ -1,6 +1,5 @@
 /**
- * @fileoverview Composer latency instrument (field 2026-11-17: "subtle
- * cursor lag as I move around a long dictated message"; reported several
+ * @fileoverview Composer latency instrument (Regression: caret motion lagged in long drafts; reported several
  * times, never reproduced in Chromium — the sandbox types a 4.7k-char
  * draft over 400 rows at one frame per key once warm).
  *

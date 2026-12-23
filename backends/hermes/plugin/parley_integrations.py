@@ -22,9 +22,9 @@ Custom registry — ``$HERMES_HOME/integrations/<name>.yaml``::
     name: linkedin-harness           # [a-z0-9_-]{1,20}; defaults to the file stem
     label: LinkedIn (Playwright harness)
     description: Logged-in LinkedIn profile driven by my Playwright scripts.
-    docs: ~/code/redacted/README.md     # optional; shown as a link
+    docs: ~/example-integration/README.md     # optional; shown as a link
     status:                               # optional → UNKNOWN until configured
-      command: ~/code/redacted/bin/status   # exit 0 OK, 1 WARN, 2+ FAIL; stdout = report
+      command: ~/example-integration/bin/status   # exit 0 OK, 1 WARN, 2+ FAIL; stdout = report
       timeout_s: 60
     setup:                                # optional
       kind: instructions                  # phase 1 renders `markdown`; command/api-key are phase 3

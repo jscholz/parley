@@ -1,7 +1,7 @@
 """Run-level view of hermes cron executions for the Parley jobs extension.
 
 Backs the parts of ``/v1/jobs/*`` that answer "what happened when I pressed
-Run now?" (his report 2026-09-12: manual runs on the cheaper cron model
+Run now?" (Regression: manual runs on the cheaper cron model
 gave zero feedback — the button only marked the job due for the next
 60-second tick and the one notice vanished on re-render):
 

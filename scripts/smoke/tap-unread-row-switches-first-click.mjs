@@ -1,5 +1,5 @@
-// Field bug (2026-07): session-row taps in the sidebar often MISS on
-// the first click — redacted habitually double-taps. Mechanism (probed
+// regression: session-row taps in the sidebar often MISS on
+// the first click — the user habitually double-taps. Mechanism (probed
 // empirically, scripts/smoke history): the drawer's unread-first
 // ordering re-sorts on every `parley:unread-changed`, and
 // renderList's full rebuild does innerHTML='' — replacing every <li>.

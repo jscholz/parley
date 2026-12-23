@@ -14,23 +14,23 @@ Three one-time steps happen outside this repo. Everything else is code.
 3. **Download** the `AuthKey_XXXXXXXXXX.p8` — Apple lets you download it exactly once.
    Note the **Key ID** (10 characters) shown on that page.
 4. Your **Team ID** is at https://developer.apple.com/account → Membership details
-   (also in Xcode → Signing). This project's is `redacted`.
+   (also in Xcode → Signing).
 
 One key serves every app on the team and never expires — no yearly renewal.
 
 ## 2. Put the key on the proxy host and configure
 
 ```
-scp AuthKey_XXXXXXXXXX.p8 redacted:~/.hermes/apns/     # any path; keep it 0600
+scp AuthKey_XXXXXXXXXX.p8 server:~/.hermes/apns/     # any path; keep it 0600
 ```
 
 In `~/.hermes/.env` (the hermes plugin sends the pushes):
 
 ```
-APNS_KEY_P8_PATH=/home/jredacted/.hermes/apns/AuthKey_XXXXXXXXXX.p8
+APNS_KEY_P8_PATH=/home/user/.hermes/apns/AuthKey_XXXXXXXXXX.p8
 APNS_KEY_ID=XXXXXXXXXX
-APNS_TEAM_ID=redacted
-APNS_BUNDLE_ID=com.jredacted.parley
+APNS_TEAM_ID=XXXXXXXXXX
+APNS_BUNDLE_ID=com.example.parley.native
 APNS_ENV=sandbox          # Xcode dev builds; "production" for TestFlight / App Store
 ```
 

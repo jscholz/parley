@@ -79,12 +79,12 @@ export default async function run({ page, log, mock }) {
   await page.fill('.int-picker-field input[data-field="label"]', 'LinkedIn (Playwright harness)');
   assert(await page.$eval('[data-role="add"]', (b) => b.disabled), 'an invalid short name keeps Register disabled');
   await page.fill('.int-picker-field input[data-field="name"]', 'linkedin-harness');
-  await page.fill('.int-picker-field input[data-field="status_command"]', '~/code/redacted/bin/status');
+  await page.fill('.int-picker-field input[data-field="status_command"]', '~/example-integration/bin/status');
   await page.fill('.int-picker-field textarea[data-field="setup_markdown"]', 'Run `bin/login` once.');
   await page.click('[data-role="add"]');
   await page.waitForSelector('#integrations-host .integration-card[data-health-check="int-custom-linkedin-harness"]', { timeout: 8_000 });
   const reg = mock.getFlowLog().find((f) => f.kind === 'custom');
-  assert(reg && reg.spec.name === 'linkedin-harness' && reg.spec.status_command === '~/code/redacted/bin/status' && /bin\/login/.test(reg.spec.setup_markdown), `custom spec posted: ${JSON.stringify(reg)}`);
+  assert(reg && reg.spec.name === 'linkedin-harness' && reg.spec.status_command === '~/example-integration/bin/status' && /bin\/login/.test(reg.spec.setup_markdown), `custom spec posted: ${JSON.stringify(reg)}`);
   const custom = await page.$eval('#integrations-host .integration-card[data-health-check="int-custom-linkedin-harness"]', (e) => ({ kind: e.querySelector('[data-role="kind"]')?.textContent, test: e.querySelector('[data-role="run"]')?.textContent, setup: e.querySelector('.int-setup-body')?.textContent || '' }));
   assert(custom.kind === 'Custom' && custom.test === 'Test' && /bin\/login/.test(custom.setup), `custom card: ${JSON.stringify(custom)}`);
   assert(/registered/.test(await page.$eval('[data-role="int-add-status"]', (e) => e.textContent)), 'status says registered');

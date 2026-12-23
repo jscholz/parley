@@ -1,9 +1,9 @@
 # UX determinism plan — session selection and transcript scroll
 
-Written 2026-09-06 after two field reports from the CAP (iOS) build:
+Two failure modes on iOS:
 
-1. A dictated dream log, composed after tapping the **Time management**
-   session, landed in **Notion MCP Health Monitoring**.
+1. A dictated study log, composed after tapping the **Team scheduling**
+   session, landed in **Service Health Monitoring**.
 2. The transcript still jumps under the finger while scrolling on the
    phone. Less than it used to, never on the laptop.
 
@@ -14,7 +14,7 @@ tests. It is a plan, not a change set.
 
 ---
 
-## 1. What happened this morning (from the logs)
+## 1. How boot restore can override a tap
 
 Source: proxy `[messages-trace]` lines (journal) and the plugin's aiohttp
 access log. Times are BST.
@@ -22,30 +22,29 @@ access log. Times are BST.
 | Time | Request | Meaning |
 |---|---|---|
 | 14:58:02–:17 | `GET /v1/gateway/conversations` every 5 s | App booting on a slow radio; the session list retried four times. Boot was **slow**. |
-| 14:58:19 | boot burst: settings, pins, activity, unread, prefs | Boot proper. Also `redacted … around=pending:turn:umsg_…` → a pin/activity prewarm using a saved anchor keyed by a **placeholder id** (n=0). Separate bug, noted in §5. |
-| **14:58:21** | `168b02fb (Time management) limit=200&after=…` | **His tap.** Delta resume of Time management. |
-| 14:58:24 | `168b02fb limit=60&before=114848` (267 KB) | Time management's windowed backfill. His switch **was painting**. |
-| **14:58:24** | `2ae9dc43 (Notion MCP Health Monitoring) limit=200&after=149570` | A **second resume, 3 s after his tap, with no user action.** Same shape as a `resumeSession`. |
-| 15:05–15:07 | `POST /v1/push/visibility` every 8 s | App foregrounded, he is dictating. The plugin's push gate logs `user_engaged` for **2ae9dc43** — the phone was reporting Notion as the viewed chat. |
-| 15:07:28 | `POST /v1/responses` → 2ae9dc43 | The send. |
+| 14:58:19 | boot burst: settings, pins, activity, unread, prefs | Boot proper. Also `12345678 … around=pending:turn:umsg_…` → a pin/activity prewarm using a saved anchor keyed by a **placeholder id** (n=0). Separate bug, noted in §5. |
+| **14:58:21** | `11111111 (Team scheduling) limit=200&after=…` | **Row tap.** Delta resume of Team scheduling. |
+| 14:58:24 | `11111111 limit=60&before=114848` (267 KB) | Team scheduling's windowed backfill. The switch **was painting**. |
+| **14:58:24** | `22222222 (Service Health Monitoring) limit=200&after=149570` | A **second resume, 3 s after the tap, with no user action.** Same shape as a `resumeSession`. |
+| 15:05–15:07 | `POST /v1/push/visibility` every 8 s | App foregrounded, dictation underway. The plugin's push gate logs `user_engaged` for **22222222** — the phone was reporting Monitoring as the viewed chat. |
+| 15:07:28 | `POST /v1/responses` → 22222222 | The send. |
 
-The 14:58:24 resume of Notion is the boot restore of the **last-viewed
-chat** finally reaching its `switchCtl.begin(restoredSid)` in `main.ts`
-(he had read yesterday's health alert in that session). Sequence inside
+The 14:58:24 resume of Monitoring is the boot restore of the **last-viewed
+chat** finally reaching its `switchCtl.begin(restoredSid)` in `main.ts`. Sequence inside
 the client:
 
-1. Tap → `resume('168b02fb')` → `switchCtl.begin()` (gen N), optimistic
+1. Tap → `resume('11111111')` → `switchCtl.begin()` (gen N), optimistic
    highlight, mem paint, `backend.resumeSession()` → `activeChatId =
-   Time management`.
+   Team scheduling`.
 2. Boot restore, delayed by the slow list fetch, reaches
-   `switchCtl.begin(Notion)` (gen N+1). This **supersedes his switch**:
-   every continuation of his tap bails at `isCurrent(tok)`. Boot paints
-   Notion, commits `viewed = Notion`, and `resumeSession(Notion)` sets
-   `activeChatId = Notion`.
+   `switchCtl.begin(Monitoring)` (gen N+1). This **supersedes the switch**:
+   every continuation of the tap bails at `isCurrent(tok)`. Boot paints
+   Monitoring, commits `viewed = Monitoring`, and `resumeSession(Monitoring)` sets
+   `activeChatId = Monitoring`.
 3. Nine minutes later the composer's `currentChatId()` reads
-   `focusedId()` = Notion. The send was **correctly addressed to what the
+   `focusedId()` = Monitoring. The send was **correctly addressed to what the
    app believed was on screen**. The UI was not lying at send time; it had
-   been re-navigated under him at 14:58:24, and nothing on screen said so.
+   been re-navigated automatically at 14:58:24, and nothing on screen said so.
 
 The code comment at the boot site says the token exists "so a user click
 landing DURING the slow boot fetch supersedes it and this paint refuses".
@@ -169,7 +168,7 @@ Acceptance tests are named so "done" is checkable, not felt.
 ### Phase 0 — make the current session visible; instrument (1–2 days)
 
 1. **Session title in the header**, mobile and desktop. During an
-   in-flight switch it shows the *target* ("Opening Time management…"),
+   in-flight switch it shows the *target* ("Opening Team scheduling…"),
    then the committed title. Smoke: after a switch the header equals the
    viewed session's title; during a slowed switch it names the target.
 2. **Named loading state.** The blank-pane spinner gains the target
@@ -186,9 +185,8 @@ Acceptance tests are named so "done" is checkable, not felt.
    goes to the bound chat. (Check `composerDrafts` — drafts are already
    per-chat; extend the binding to the dictation buffer.)
 
-   **SUPERSEDED 2026-09-06 — shipped differently.** redacted rejected
-   the chip and the redirected send: "The Send button always sends what
-   is in the current composer to the session on screen." The binding
+   **Shipped behavior.** Send always posts the visible composer to the
+   chat on screen. The binding
    itself stands, but it routes the TRANSCRIPT, not the send — the
    checkmark files it in the origin chat's per-chat draft, the visible
    composer is untouched, and the user switches back to edit and send
@@ -215,7 +213,7 @@ Acceptance tests are named so "done" is checkable, not felt.
    ledger entry reads `refused`.
 4. **Placeholder-key anchors.** Never persist a scroll anchor or pin
    whose key starts with `pending:turn:` (this morning's `around=` fetch
-   for `redacted` returned nothing because of one). Validate at write.
+   for `12345678` returned nothing because of one). Validate at write.
 
 ### Phase 2 — transcript geometry (1–2 weeks, staged, each stage ships)
 

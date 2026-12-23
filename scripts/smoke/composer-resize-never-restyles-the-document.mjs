@@ -1,7 +1,7 @@
 // Growing or shrinking the composer must not write anything on <html> or
 // <body>.
 //
-// Field 2026-11-29 (responsiveness watch, his Mac): every Shift+Enter,
+// Regression (responsiveness watch, a Mac): every Shift+Enter,
 // paste and line-deleting Backspace spent 115–180 ms in forced
 // style+layout — "lags almost a second" in a burst. The composer's height
 // was published as `--composer-height` on document.documentElement. A

@@ -1,6 +1,6 @@
 // #243 — pin around-window prewarm (boot + on-pin).
 //
-// Field report (CAP, 2026-06-15): every FIRST switch to a pin still
+// regression (CAP, 2026-06-15): every FIRST switch to a pin still
 // spun for "ages" on a slow link; only after cycling through all four
 // pins once did they all become instant. Root cause: a pinned message's
 // deep `around` window only lands in drillWindowCache AFTER the user's

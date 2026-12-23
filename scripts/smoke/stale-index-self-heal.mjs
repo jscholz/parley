@@ -1,4 +1,4 @@
-// Field bug (mobile PWA, 2026-06-14): the installed PWA was "stuck not
+// Regression: the installed PWA was "stuck not
 // loading" across several relaunches — a dead boot that only a delete +
 // reinstall recovered. Not an offline blip: good Wi-Fi, the UI never
 // became responsive.

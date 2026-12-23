@@ -5,7 +5,7 @@ copy unless the adapter can open a sibling (thread platforms). Parley has
 no threads, so until now a branch silently switched the chat on screen to
 the clone — same transcript, original parked behind ``/resume`` — which
 read as "nothing happened". ``open_branch_destination`` (called by the
-redacted-local hermes hook) mints a fresh chat for the clone instead.
+server-local hermes hook) mints a fresh chat for the clone instead.
 """
 from __future__ import annotations
 

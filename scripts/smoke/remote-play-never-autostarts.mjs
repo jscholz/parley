@@ -3,8 +3,7 @@
 // iOS routes a 'play' to the last now-playing app for events that are
 // not a person pressing play: AirPods connecting, a phone call or Siri
 // ending, CarPlay, Control Center "resume". Parley is that app after any
-// reply. Field 2026-10-08 ("another auto play of the audio in the CAP —
-// I've tried to fix this 3 times"): the native shell forwards those as
+// reply. Regression (the native shell started playback without input): the native shell forwards those as
 // `parley:remote-control` play; the web Media Session handler got the
 // same event in the PWA. Both now resume ONLY a reply the user paused
 // deliberately and recently (tts.remoteResumeDecision); a barge pause,

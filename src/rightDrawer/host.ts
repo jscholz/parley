@@ -4,7 +4,7 @@ import { createDrawer, type DrawerHandle } from '../Drawer.ts';
  *  module writes what IT wants (hidden / label / aria) at any time — even
  *  while another module is on screen (pins re-renders on every session
  *  list reload) — and the host applies only the ACTIVE module's wishes to
- *  the real button. Field 2026-10-26 (CAP, two pinned messages): the Pins
+ *  the real button. Regression (CAP, two pinned messages): the Pins
  *  module's background re-render un-hid "Clear" over a doc reader. */
 export interface ClearButtonFacade {
   hidden: boolean;

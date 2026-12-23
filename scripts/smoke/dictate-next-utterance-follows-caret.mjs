@@ -1,5 +1,5 @@
 // Streaming dictation — the NEXT utterance must land at the user's
-// MOVED caret (redacted field bug 2026-08-09: dictate at A, let it
+// MOVED caret (Regression: dictate at A, let it
 // flush, click at B, keep talking → text kept landing back at A).
 //
 // TWO breaks conspired:

@@ -14,14 +14,14 @@ export const DESCRIPTION = 'Markdown link into the attachment lane renders a car
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
-const URL_PATH = '/api/parley/attachments/a1b2c3d4e5f60718/redacted%20v3.pptx';
+const URL_PATH = '/api/parley/attachments/a1b2c3d4e5f60718/Q7%20deck%20v3.pptx';
 
 export default async function run({ page, log }) {
   await waitForReady(page);
 
   await page.evaluate((p) => {
     const ta = document.getElementById('composer-input');
-    ta.value = `Corrected deck attached: 📎 [redacted v3.pptx (1.2 MB)](${p})`;
+    ta.value = `Corrected deck attached: 📎 [Q7 deck v3.pptx (1.2 MB)](${p})`;
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     document.getElementById('composer-send')?.click();
   }, URL_PATH);
@@ -39,7 +39,7 @@ export default async function run({ page, log }) {
       linksCards: document.querySelectorAll('.card-links').length,
     };
   });
-  assert(probe.name === 'redacted v3.pptx', `card name should be the file name; got "${probe.name}"`);
+  assert(probe.name === 'Q7 deck v3.pptx', `card name should be the file name; got "${probe.name}"`);
   assert(probe.size === '1.2 MB', `card should show the size; got "${probe.size}"`);
   assert(probe.href.includes(URL_PATH) && /^https?:\/\//.test(probe.href),
     `Download href must be absolute against the API origin; got ${probe.href}`);

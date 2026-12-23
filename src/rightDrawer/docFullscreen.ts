@@ -1,9 +1,7 @@
 /**
  * @fileoverview Full-screen reading mode for the Docs panel (2026-11-03).
  *
- * Field: "I find myself expanding and contracting the right bar often when
- * I want to read longer documents … a little button to expand the document
- * to full screen, escape to close, or click it again." Decided: the
+ * Field: reading required repeated resizing Decided: the
  * DOCUMENT goes full screen, not the panel — one doc, a reading column
  * capped at a comfortable measure, the shelf's chrome left behind; and
  * switching docs stays full screen via a slim tab strip at the top.

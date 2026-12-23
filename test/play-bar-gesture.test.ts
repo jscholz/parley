@@ -1,5 +1,5 @@
 // classifyBarGesture — a touch on a reply's play bar is a tap, a scroll
-// or a scrub (field 2026-10-12: scrolling started a reply).
+// or a scrub (Regression: scrolling started a reply).
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { classifyBarGesture, BAR_SLOP_PX } from '../src/audio/turn-based/barGesture.ts';

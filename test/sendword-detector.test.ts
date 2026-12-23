@@ -243,7 +243,7 @@ describe('sendword detector — fed mode (caller-driven matching)', () => {
   });
 });
 
-// ── mid-sentence "over" (field 2026-10-12) ──────────────────────────────
+// ── mid-sentence "over" (Regression) ──────────────────────────────
 // A match is a candidate; speech continuing past the phrase fires
 // onUnmatch so the caller cancels the pending commit.
 describe('sendword detector — continued speech cancels a candidate', () => {

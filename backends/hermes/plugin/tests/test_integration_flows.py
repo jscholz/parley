@@ -94,7 +94,7 @@ def test_actions_only_on_oauth_capable_mcp_items(home):
 
 def test_public_origin_prefers_the_client_origin_and_validates(home, monkeypatch):
     monkeypatch.setenv("PARLEY_PROXY_ORIGIN", "http://127.0.0.1:3001")
-    assert flows.public_origin("https://redacted.redacted.ts.net:3001/") == "https://redacted.redacted.ts.net:3001"
+    assert flows.public_origin("https://server.example.ts.net:3001/") == "https://server.example.ts.net:3001"
     assert flows.public_origin("javascript:alert(1)") == "http://127.0.0.1:3001"
     assert flows.public_origin("https://x.example/path") == "http://127.0.0.1:3001"
     monkeypatch.setenv("PARLEY_PUBLIC_ORIGIN", "https://pub.example")
@@ -103,9 +103,9 @@ def test_public_origin_prefers_the_client_origin_and_validates(home, monkeypatch
 
 
 def test_oauth_flow_end_to_end(oauth_env):
-    view = _run(flows.start_oauth("int-mcp-attio", "https://redacted.example:3001"))
+    view = _run(flows.start_oauth("int-mcp-attio", "https://server.example:3001"))
     assert view["status"] == "waiting" and view["authorization_url"].startswith("https://provider.example/authorize")
-    assert oauth_env["probe_calls"][0] == ("attio", "oauth", "https://redacted.example:3001/api/parley/integrations/oauth/callback/attio")
+    assert oauth_env["probe_calls"][0] == ("attio", "oauth", "https://server.example:3001/api/parley/integrations/oauth/callback/attio")
     fid = view["flow_id"]
     # Wrong state → rejected, flow still waiting.
     r = flows.deliver_callback("attio", code="abc", state="WRONG", error=None)

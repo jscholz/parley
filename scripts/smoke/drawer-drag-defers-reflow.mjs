@@ -1,4 +1,4 @@
-// Field 2026-10-28: dragging the right panel cost 46 ms per frame (78 max)
+// Regression: dragging the right panel cost 46 ms per frame (78 max)
 // with 1,097 transcript rows in the DOM — every frame re-wrapped every row
 // because the transcript's width followed the panel live, and the root
 // custom property re-styled every element. Now the panel takes an inline

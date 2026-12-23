@@ -178,7 +178,7 @@ export class ServerBackedStore<T> {
     // A cache load must notify: UI that rendered before hydrate painted
     // from an empty store, and if the server snapshot later equals the
     // cache the diff-aware refresh stays silent — so without this event
-    // that UI never repaints (field bug 2026-06-12: pin bar empty on
+    // that UI never repaints (Regression: pin bar empty on
     // boot until manually toggled).
     if (this.items.size > 0) this.notifyChange();
     try { this.cfg.onFirstHydrate?.(); } catch (e: any) { this.cfg.log?.(`onFirstHydrate failed: ${e?.message ?? e}`); }

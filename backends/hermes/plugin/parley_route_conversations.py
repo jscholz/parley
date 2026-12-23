@@ -251,8 +251,8 @@ def _summaries_by_user_id(
     # probe out. Now: aggregate + sort + LIMIT first (57ms at 200), then
     # two indexed lookups over each surviving row's own session ids.
     # A chat's title comes from ALL its session rows, not just the newest
-    # (field 2026-10-17: a compression rotation started an untitled child
-    # row, so "Tax Return Project Support" vanished from the drawer, and
+    # (Regression: a compression rotation started an untitled child
+    # row, so "Annual Report Project Support" vanished from the drawer, and
     # hermes' auto-titler is free to name that child from the latest
     # question — which would then have replaced his name). Highest
     # authority wins — user (incl. NULL provenance, which hermes ranks as
@@ -319,7 +319,7 @@ def _rows_with_unread_included(adapter, sources, limit: int) -> list:
     """Window completeness: the drawer's recency LIMIT must never hide
     a chat with unread state.
 
-    Field bug 2026-07-08: an unread reply on a session at position 72
+    Regression: an unread reply on a session at position 72
     was invisible in the 50-row drawer, so the OS app badge — which
     badge.ts derives from the FULL unread set served by /v1/unread —
     read 1 while the sidebar read 0, permanently, with no way to find
@@ -519,7 +519,7 @@ async def handle_delete(adapter, request: "web.Request") -> "web.Response":
         )
     source = parsed_source
     # TERMINATE any active agent turn for this chat BEFORE removing its
-    # rows (field 2026-07-13: a meeting-ingest turn survived its session's
+    # rows (Regression: a meeting-ingest turn survived its session's
     # deletion, replied minutes later, and the turn-end persistence
     # resurrected the session as a zombie). Deleting a chat means "stop
     # acting on my behalf in this context" — the interrupt also stops the

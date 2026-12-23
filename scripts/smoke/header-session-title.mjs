@@ -1,10 +1,10 @@
 // Header session title + named loading state (UX_DETERMINISM_PLAN Phase 0
 // #1/#2).
 //
-// Field report this doc reconstructs (docs/UX_DETERMINISM_PLAN.md §1): a
+// regression this doc reconstructs (docs/UX_DETERMINISM_PLAN.md §1): a
 // boot-restore navigation superseded a user's tap 3s after the click, and
 // nothing on screen said the view had moved — a dictation composed for
-// "Time management" landed in "Notion MCP Health Monitoring" instead. The
+// "Team scheduling" landed in "Service Health Monitoring" instead. The
 // header showing only the brand (never the current session) is named as
 // "the single cheapest fix in this document and would have prevented the
 // mis-send on its own."
@@ -35,8 +35,8 @@ export const BACKEND = 'mocked';
 
 const CHAT_A = 'mock-header-title-a';
 const CHAT_B = 'mock-header-title-b';
-const TITLE_A = 'Time management';
-const TITLE_B = 'Notion MCP Health Monitoring';
+const TITLE_A = 'Team scheduling';
+const TITLE_B = 'Service Health Monitoring';
 const A_SEED = 'HEADER-TITLE-A-SEED';
 const B_SEED = 'HEADER-TITLE-B-SEED';
 

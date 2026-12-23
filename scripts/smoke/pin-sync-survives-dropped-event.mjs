@@ -1,7 +1,5 @@
 // A pin made on another device must reach this window even when its
-// pins_changed envelope never arrived (field 2026-10-12: "I'd pinned a
-// message on my mobile that wasn't pinned on my laptop app. I did a
-// refresh and it showed up"). The laptop window stayed open and visible
+// pins_changed envelope never arrived (Regression: a mobile pin never reached the desktop). The laptop window stayed open and visible
 // — no visibilitychange — and its stream had missed the event.
 //
 // Seeds the pin server-side with NO envelope, then proves two catch-up

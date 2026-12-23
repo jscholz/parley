@@ -28,9 +28,9 @@ button (runs `status.command`) and, when present, setup instructions.
 name: linkedin-harness            # optional; defaults to the file stem. [a-z0-9_-]{1,20}
 label: LinkedIn (Playwright harness)
 description: Logged-in LinkedIn profile driven by my Playwright scripts.
-docs: https://github.com/me/redacted#readme   # optional; http(s) URLs become a link
+docs: https://github.com/me/example-integration#readme   # optional; http(s) URLs become a link
 status:                           # optional — without it the card stays UNKNOWN
-  command: ~/code/redacted/bin/status         # exit 0 = OK, 1 = WARN, 2+ = FAIL
+  command: ~/example-integration/bin/status         # exit 0 = OK, 1 = WARN, 2+ = FAIL
   timeout_s: 60                   # default 60; keep probes short and read-only
 setup:                            # optional
   kind: instructions              # phase 1 renders `markdown`; command/api-key come later
@@ -44,7 +44,7 @@ Rules for `status.command`:
   endpoint, verify a process is up. Never log in, post, or mutate state from a
   status probe — the user presses Test freely.
 - Print a short human report on stdout (first line = the summary). The exit
-  code is the verdict; stdout is shown verbatim in the card.
+  code is the verdict; stdout is shown verbatim during signal lossd.
 - `~` and `$VARS` are expanded; relative paths resolve from the registry dir.
 - The command runs with the agent's environment and `H_NO_ALERT=1`.
 

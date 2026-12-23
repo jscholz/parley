@@ -52,7 +52,7 @@ export type SendwordOpts = {
   onMatch: () => void;
   /** Fired when speech continues past a matched phrase (it was
    *  mid-sentence — "it fell over because…"). Caller cancels the
-   *  pending commit. Field 2026-10-12. */
+   *  pending commit. Regression. */
   onUnmatch?: () => void;
   /** When true, this module opens NO SR session — caller will drive
    *  matching by calling `feedTranscript(ev)` on each transcript event

@@ -16,11 +16,11 @@
  *     path (approvals resolve via the agent's own flow, not the questions
  *     route).
  *
- * Lifetime (redacted's spec): the pop-up STICKS until `expires_at`
+ * Lifetime (the original spec): the pop-up STICKS until `expires_at`
  * elapses, with a live countdown; at expiry it flips to a visibly-dead
  * EXPIRED state for a few seconds instead of silently vanishing — a
  * dead approval should look dead, not evaporate ("/approve → No pending
- * command", field 2026-07-13). `expires_at: null` sticks until answered
+ * command", Regression). `expires_at: null` sticks until answered
  * or dismissed (the future claude-code canUseTool mapping).
  *
  * Backend-agnostic by construction: everything the popup needs rides
@@ -53,7 +53,7 @@ let rootEl: HTMLElement | null = null;
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 let current: AgentQuestion | null = null;
 
-// ── Answered-question memory (field bug 2026-08-24) ───────────────────
+// ── Answered-question memory (Regression) ───────────────────
 //
 // `agent_question` rides the proxy's SSE replay ring, and expiry used
 // to be the ONLY thing that stopped a replay from popping. A question

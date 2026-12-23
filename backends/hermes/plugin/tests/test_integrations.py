@@ -91,14 +91,14 @@ def home(tmp_path, monkeypatch):
     (sk / "airtable").mkdir(); (sk / "airtable" / "SKILL.md").write_text("---\nname: airtable\nprerequisites:\n  env_vars: [HASS_TOKEN]\n---\n")
     (sk / "notion-daily-planner-rollover").mkdir(); (sk / "notion-daily-planner-rollover" / "SKILL.md").write_text("---\nname: notion-daily-planner-rollover\nprerequisites:\n  env_vars: [NOTION_API_KEY]\n---\n")
     (sk / "google-workspace").mkdir(); (sk / "google-workspace" / "SKILL.md").write_text("---\nname: google-workspace\ndescription: Gmail, Calendar\nrequired_credential_files:\n  - path: google_token.json\n  - path: google_client_secret.json\n---\n")
-    (h / "google_token.json").write_text(json.dumps({"account": "redacted@example.com", "scopes": ["https://www.googleapis.com/auth/calendar"], "expiry": "2026-04-25T11:49:47Z", "refresh_token": "r"}))
+    (h / "google_token.json").write_text(json.dumps({"account": "alex@example.com", "scopes": ["https://www.googleapis.com/auth/calendar"], "expiry": "2026-04-25T11:49:47Z", "refresh_token": "r"}))
     (sk / "granola").mkdir(); (sk / "granola" / "scripts").mkdir()
     (sk / "granola" / "SKILL.md").write_text("---\nname: granola\ndescription: Granola meetings\nrequired_credential_files:\n  - path: private/granola/api_key\n---\n")
     (sk / "granola" / "scripts" / "granola.py").write_text("import sys; print('notes: 3 (since', sys.argv[sys.argv.index('--since')+1], ')')\n")
     (h / "private" / "granola").mkdir(parents=True); (h / "private" / "granola" / "api_key").write_text("k")
     reg = h / "integrations"; reg.mkdir()
     script = tmp_path / "li-status"
-    script.write_text("#!/usr/bin/env bash\necho 'logged in as redacted · 3 scripts ok'\nexit ${LI_RC:-0}\n")
+    script.write_text("#!/usr/bin/env bash\necho 'logged in as alex · 3 scripts ok'\nexit ${LI_RC:-0}\n")
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     (reg / "linkedin-harness.yaml").write_text(
         "label: LinkedIn (Playwright harness)\ndescription: Logged-in LinkedIn profile driven by my scripts.\n"
@@ -165,7 +165,7 @@ def test_probe_mcp_caches_and_persists(home):
 
 def test_probe_custom_maps_exit_codes(home, monkeypatch):
     ok = integ.run_item("int-custom-linkedin-harness")
-    assert ok["worst"] == "OK" and "logged in as redacted" in ok["report"]
+    assert ok["worst"] == "OK" and "logged in as alex" in ok["report"]
     monkeypatch.setenv("LI_RC", "1")
     assert integ.run_item("int-custom-linkedin-harness")["worst"] == "WARN"
     monkeypatch.setenv("LI_RC", "2")
@@ -206,7 +206,7 @@ def test_skills_with_credentials_are_integrations(home):
     assert items["int-skill-airtable"]["integration"]["connected"] is True   # prerequisites.env_vars convention
     g = items["int-skill-google-workspace"]
     assert g["integration"]["connected"] is False and "missing: google_client_secret.json" in g["report"]
-    assert g["integration"]["account"] == "redacted@example.com" and "calendar" in g["report"] and "refreshable" in g["report"]
+    assert g["integration"]["account"] == "alex@example.com" and "calendar" in g["report"] and "refreshable" in g["report"]
     gr = items["int-skill-granola"]
     assert gr["integration"]["connected"] is True and gr["worst"] == "OK" and gr["can_run"] is True
     out = integ.run_item("int-skill-granola")
@@ -233,7 +233,7 @@ def test_platform_and_provider_probes(home, monkeypatch):
     def fake_get(url, headers=None, timeout=10.0):
         calls.append(url)
         if "api.telegram.org" in url:
-            return {"status": 200, "body": {"ok": True, "result": {"username": "redacted", "first_name": "redacted"}}}
+            return {"status": 200, "body": {"ok": True, "result": {"username": "atlas", "first_name": "Atlas"}}}
         if "slack.com" in url:
             return {"status": 200, "body": {"ok": False, "error": "invalid_auth"}}
         if url.endswith("/models"):
@@ -243,7 +243,7 @@ def test_platform_and_provider_probes(home, monkeypatch):
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb")
     items = _by_id(integ.list_items())
     assert items["int-platform-telegram"]["can_run"] is True and items["int-platform-slack"]["can_run"] is True
-    assert integ.run_item("int-platform-telegram")["worst"] == "OK" and "@redacted" in integ.run_item("int-platform-telegram")["report"]
+    assert integ.run_item("int-platform-telegram")["worst"] == "OK" and "@atlas" in integ.run_item("int-platform-telegram")["report"]
     assert integ.run_item("int-platform-slack")["worst"] == "FAIL"
     with pytest.raises(ValueError, match="no test here"):
         integ.run_item("int-platform-parley")

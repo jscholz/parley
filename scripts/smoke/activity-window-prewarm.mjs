@@ -1,8 +1,6 @@
 // Activity around-window prewarm (boot + activity-changed).
 //
-// Field report (CAP, 2026-06-15): "I'll have a cron update and I click it
-// in the activity bar and it takes me to the right session, but I don't
-// see the message and then it loads 20s later. Bad UX."
+// regression (CAP, 2026-06-15): scheduled updates opened slowly
 //
 // Root cause is identical to the pin-window-prewarm case (#243): an
 // activity item carries BOTH a chatId and a messageId, and clicking the

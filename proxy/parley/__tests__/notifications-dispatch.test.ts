@@ -28,7 +28,7 @@ import { startRig } from './proxy-harness.ts';
 
 const TEST_VAPID_PUBLIC = 'BMG3OhLOmIVDPfeI_dispatch_gate_pub';
 const TEST_VAPID_PRIVATE = 'dispatch_gate_priv';
-const TEST_VAPID_SUBJECT = 'mailto:gate@parley.invalid';
+const TEST_VAPID_SUBJECT = 'mailto:gate@example.org';
 
 // Per-test endpoint identity so concurrent tests don't share state via
 // the storage singleton. Each rig also gets its own dataDir.
@@ -243,13 +243,13 @@ test('payload: envelope → push payload mapping (title, body, tag, url)', async
       type: 'reply_final',
       chat_id: 'chat-payload',
       message_id: 'msg-pl',
-      speaker: 'redacted',
+      speaker: 'Atlas',
       text: 'A short reply',
       should_push: true,
     });
     assert.equal(g.sent.length, 1);
     const sent = g.sent[0];
-    assert.equal(sent.body.title, '💬 redacted',
+    assert.equal(sent.body.title, '💬 Atlas',
       'reply_final title is speaker label prefixed with the reply emoji');
     assert.equal(sent.body.body, 'A short reply');
     assert.equal(sent.body.chat_id, 'chat-payload');
@@ -335,11 +335,11 @@ test('payload: reply_final body preview is pulled from buffered reply_delta text
       type: 'reply_final',
       chat_id: 'chat-preview',
       message_id: 'msg-preview',
-      speaker: 'redacted',
+      speaker: 'Atlas',
       should_push: true,
     });
     assert.equal(g.sent.length, 1, 'only reply_final triggers a push');
-    assert.equal(g.sent[0].body.title, '💬 redacted');
+    assert.equal(g.sent[0].body.title, '💬 Atlas');
     assert.equal(
       g.sent[0].body.body,
       'Hello, the weather today is sunny.',

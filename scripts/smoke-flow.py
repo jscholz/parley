@@ -4,7 +4,7 @@
 Drives the same HTTP surface the PWA uses — fresh chat_id, persistent
 SSE listener, fire-and-forget POSTs — and asserts the agent's replies
 appear on the SSE stream within a reasonable window. Run against a
-live redacted deployment to verify the round-trip without browser
+remote deployment to verify the round-trip without browser
 involvement.
 
 Exit code 0 on success; 1 with diagnostic output otherwise. Prints a

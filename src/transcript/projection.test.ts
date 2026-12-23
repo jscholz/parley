@@ -75,7 +75,7 @@ describe('project: "New" divider (2026-10-13)', () => {
 
 describe('project: user twins that differ only in attachment notes (2026-10-15)', () => {
   it('collapse to one bubble — the send that carries the attachments', () => {
-    const words = 'Please audit the attached return.';
+    const words = 'Please review the attached report.';
     const withPaths = `${words}\n\n[Image attached at: /tmp/a-01.png]\n[Image attached at: /tmp/a-02.png]\n\n[2 images]`;
     const withShots = `${words}\n[screenshot]\n[screenshot]`;
     const send: ConversationItem = { ...u('umsg_17920', withPaths, T0), attachments: [{ idx: 0, url: '/api/parley/uploads/umsg_17920/0', mimeType: 'application/pdf', fileName: 'r.pdf' }] } as any;
@@ -240,7 +240,7 @@ describe('project: inflight', () => {
   it('tool_result with placeholder name infers cronjob from scheduled skill result', () => {
     const result = JSON.stringify({
       success: true,
-      job: { job_id: 'abc', name: 'redacted comms check-in', skill: 'comms-sweep' },
+      job: { job_id: 'abc', name: 'Q7 Pulse comms check-in', skill: 'comms-sweep' },
       skills: ['comms-sweep'],
     });
     const s = state({
@@ -284,7 +284,7 @@ describe('project: inflight', () => {
     const kinds = out.map(s => s.kind);
     // Turn still open (no reply_final): the growing tool strip rides at
     // the very bottom, below the interim reply, followed by the
-    // turn-status line (field 2026-09-05).
+    // turn-status line.
     assert.deepEqual(kinds, ['user', 'assistant', 'activityRow', 'turnStatus']);
   });
 
@@ -434,7 +434,7 @@ describe('project: dedup keys', () => {
     assert.equal(out[0].key, '42');
   });
 
-  it('inflight reply_final does NOT duplicate a durable assistant row that arrived without parley_id (field bug 2026-05-19)', () => {
+  it('inflight reply_final does NOT duplicate a durable assistant row that arrived without parley_id (Regression)', () => {
     // Active-chat dupe scenario: user sent a message, plugin mirrored
     // the assistant row but the link write didn't land (parley_id NULL).
     // Without content-fallback dedup, durable keyed by integer "101" and
@@ -480,7 +480,7 @@ describe('project: dedup keys', () => {
     assert.equal((assistantBubbles[0] as any).text, 'Hi back.');
   });
 
-  it('durable-vs-durable: items endpoint returning two assistant rows with same content renders ONE bubble (field bug 2026-05-19)', () => {
+  it('durable-vs-durable: items endpoint returning two assistant rows with same content renders ONE bubble (Regression)', () => {
     // Server-side bug shape: `parley.db.msg_links` had two rows for
     // the same logical assistant message — one from envelope write-
     // through (parley_id="msg_xyz", real timestamp), one from
@@ -513,7 +513,7 @@ describe('project: dedup keys', () => {
     // second), the projection must still emit one bubble — pick by
     // a stable tiebreak so future runs render identically. LOWER id
     // wins: the original row was persisted first (compaction-replay
-    // twins, field 2026-07-16).
+    // twins, Regression).
     const s = state({
       durable: [
         { id: 100, parley_id: 'msg_a', role: 'assistant', content: 'same text', timestamp: T0 + 1000 },
@@ -618,7 +618,7 @@ describe('project: ordering across turns', () => {
     const s = state({
       durable: [
         u('umsg_1', 'Going via a skill is a good idea', sameSecond - 60),
-        tool('5', 'c1', 'skill_view', '{"name":"redacted-brain"}', sameSecond - 59),
+        tool('5', 'c1', 'skill_view', '{"name":"q7-design-notes"}', sameSecond - 59),
         a('msg_done', 'Done. Split is live.', sameSecond),
         u('umsg_2', '> I preserved the old monolithic skill here', sameSecond),
         tool('6', 'c2', 'skill_view', '{"name":"example-agent"}', sameSecond),
@@ -637,11 +637,8 @@ describe('project: ordering across turns', () => {
   });
 });
 
-describe('project: causal order of the user\'s own turns (field 2026-09-01)', () => {
-  // "I had a dictation early fire... when it's sent and I kept talking, I
-  // thought that the session was wedged and it wasn't recording my input —
-  // until I scrolled up and noticed that the input bubble was actually
-  // ABOVE the bubble that had landed."
+describe('project: causal order of the user\'s own turns (Regression)', () => {
+  // After an early send, new speech appeared above the last message.
   //
   // The sort compares wall-clock, but the two sides are stamped by
   // DIFFERENT clocks: the still-optimistic bubble carries the CLIENT's
@@ -782,11 +779,11 @@ describe('project: causal order of the user\'s own turns (field 2026-09-01)', ()
 
 describe('project: user double-write dedup (time-windowed)', () => {
   it('collapses two identical user rows written seconds apart (the backend double-write)', () => {
-    // Field 2026-05-27: native write (44459) + platform-ingest twin (44461),
+    // Regression: native write (44459) + platform-ingest twin (44461),
     // same content, ~4s apart, different ids → must render ONE bubble.
     const s = state({ durable: [
-      u('44459', 'Hey. I migrated you from redacted to redacted.', T0),
-      u('44461', 'Hey. I migrated you from redacted to redacted.', T0 + 4000),
+      u('44459', 'Hi. I moved the app from staging to production.', T0),
+      u('44461', 'Hi. I moved the app from staging to production.', T0 + 4000),
     ]});
     const out = project(s);
     const userSpecs = out.filter(x => x.kind === 'user');
@@ -817,7 +814,7 @@ describe('project: user double-write dedup (time-windowed)', () => {
 
 describe('project: envelope-shadowed user twin (reconcile-lag window)', () => {
   it('drops the unannotated state.db twin of a umsg_ envelope copy (turn-length skew)', () => {
-    // Field 2026-07-04: user sent at 11:47:54 (envelope-only copy with a
+    // Regression: user sent at 11:47:54 (envelope-only copy with a
     // umsg_* parley_id + epoch-ms id), state.db row batch-written at
     // turn END 11:49:25 — 91s apart, far beyond the 30s double-write
     // window below. Until the background reconcile links them, the items
@@ -860,8 +857,8 @@ describe('project: envelope-shadowed user twin (reconcile-lag window)', () => {
   });
 });
 
-describe('project: heal-rekeyed user twin vs live client state (field 2026-07-15)', () => {
-  // Field shape (chat parley:redacted…, dump missing-bubble-repro-20260715):
+describe('project: heal-rekeyed user twin vs live client state (Regression)', () => {
+  // Field shape (chat parley:00000001…, dump missing-bubble-repro-20260715):
   // the plugin's reconcile pass DOUBLE-persisted two user messages, appending
   // a second state.db row per message with a heal-minted umsg_* key whose
   // embedded mint time PREDATES the send. Same content, same timestamp,
@@ -990,8 +987,8 @@ describe('project: heal-rekeyed user twin vs live client state (field 2026-07-15
   });
 });
 
-describe('project: compaction-replay durable twins (field 2026-07-16)', () => {
-  // Field shape (chat redacted…, session 20260715_133109): the gateway's
+describe('project: compaction-replay durable twins (Regression)', () => {
+  // Field shape (chat 00000002…, session 20260101_120000): the gateway's
   // in-place compaction re-flushed the rebuilt context into the same
   // session — verbatim copies of every recent message, UNANNOTATED
   // (parley_id null; the plugin heal now refuses to link/insert for
@@ -1005,12 +1002,12 @@ describe('project: compaction-replay durable twins (field 2026-07-16)', () => {
   const SENT = 1_784_208_102;      // user send
   const REPLIED = 1_784_208_309;   // original assistant reply
   const FLUSH = 1_784_208_910;     // compaction re-flush batch stamp
-  const redacted = 'Hey. My name is redacted. I’m the redacted.';
-  const REPEATBACK = '## redacted’s repeatback\n\n> I understand the technical development story.';
+  const INTRO = 'Hi. My name is Alex. I’m the designer at Q7.';
+  const REPEATBACK = '## Review summary\n\n> The new prototype is ready for testing story.';
   const replayShape = (): ConversationItem[] => [
-    { id: 75950, parley_id: 'umsg_1784208100938_j9hwifw1', role: 'user', content: redacted, timestamp: SENT },
+    { id: 75950, parley_id: 'umsg_1784208100938_j9hwifw1', role: 'user', content: INTRO, timestamp: SENT },
     { id: 75967, parley_id: 'msg_852640f789b8b3c0f437', role: 'assistant', content: REPEATBACK, timestamp: REPLIED },
-    { id: 76010, parley_id: null, role: 'user', content: redacted, timestamp: SENT },
+    { id: 76010, parley_id: null, role: 'user', content: INTRO, timestamp: SENT },
     { id: 76027, parley_id: null, role: 'assistant', content: REPEATBACK, timestamp: FLUSH },
   ];
 
@@ -1049,7 +1046,7 @@ describe('project: compaction-replay durable twins (field 2026-07-16)', () => {
   });
 });
 
-describe('project: byte-identical assistant repeats (field 2026-07-23, /reasoning)', () => {
+describe('project: byte-identical assistant repeats (Regression, /reasoning)', () => {
   // Field shape: the /reasoning slash command produces BYTE-IDENTICAL
   // assistant replies on every invocation (same settings → same text).
   // The old pickDurableContentWinners collapsed identical-content
@@ -1256,7 +1253,7 @@ describe('local thinking placeholder (latency B1a, 2026-07-13)', () => {
     assert.equal(ph.key, 'pending:turn:umsg_p1');
     assert.equal((ph as any).streaming, true);
     assert.equal(ph.timestamp, now - 500 + 1);
-    // The placeholder carries its own label (field 2026-09-12: it used
+    // The placeholder carries its own label (Regression: it used
     // to render as a bare caret while suppressing the status line).
     assert.equal((ph as any).statusText, 'Thinking');
     assert.ok(!out.some(x => x.kind === 'turnStatus'), 'placeholder replaces the bottom status line');
@@ -1484,7 +1481,7 @@ describe('projection: lifecycle backend (the gateway turn_start/turn_end, 2026-0
   });
 });
 
-describe('project: /steer sent to an idle agent (field 2026-10-20)', () => {
+describe('project: /steer sent to an idle agent (Regression)', () => {
   // The client sent "/steer X" under umsg K; the gateway ran it as a plain
   // message and stored "X". Mid-turn the read served the envelope row
   // (K, "/steer X") AND the agent's not-yet-linked row ("X", no parley_id).

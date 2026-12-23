@@ -103,7 +103,7 @@ export default async function run({ page, log, mock }) {
   // APPROVAL_SPEAKER since 1226186, 2026-10-06). Pinned to the old text only,
   // this scenario was red for weeks (found 2026-11-14).
   assert(/Dangerous command requires approval|wants to run a command that needs your OK/i.test(before.speaker), `speaker is the warning line, got "${before.speaker}"`);
-  assert(!before.hasReplyInstructions, 'the "Reply /approve …" instructions must not render in the card');
+  assert(!before.hasReplyInstructions, 'the "Reply /approve …" instructions must not render during signal lossd');
   assert(before.reason === 'card layout smoke', `reason line rendered, got "${before.reason}"`);
   assert(!before.commandOpen, 'command must be collapsed by default');
   assert(/printf notif_card_approve/.test(before.peek) && /\+1 more/.test(before.peek),

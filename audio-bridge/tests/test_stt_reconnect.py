@@ -1,6 +1,6 @@
 """Pin the STT supervisor's reconnect contract in stt_bridge._run_stt.
 
-Field bug 2026-08-23: a WebRTC reconnect delivered zero mic frames to the
+Regression: a WebRTC reconnect delivered zero mic frames to the
 new peer, so Deepgram hit its ~10s idle timeout and closed the socket.
 `_run_stt` caught the error, closed the provider and RETURNED — and since
 it is spawned exactly once per audio track (guarded by `stt_attached`)

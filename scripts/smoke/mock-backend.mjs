@@ -502,7 +502,7 @@ export async function installMockBackend(page) {
     let failStatus = messageFailStatus.get(chatId) || 0;
     // One-shot variant: fail the NEXT fetch only, then serve normally.
     // Models the transient failure that used to leave a permanently blank
-    // transcript (field 2026-09-10) so a smoke can prove the retry heals it.
+    // transcript (Regression) so a smoke can prove the retry heals it.
     if (messageFailOnce.has(chatId)) {
       failStatus = messageFailOnce.get(chatId) || 503;
       messageFailOnce.delete(chatId);
@@ -1235,7 +1235,7 @@ export async function installMockBackend(page) {
   // server: 404 unknown, 409 while live, 410 purged, else the stitched
   // m4a. The mock has no ffmpeg; a capture may carry a scripted `audio`
   // reply (setCaptureAudio) so smokes can drive the strip's failure
-  // surfacing (field 2026-09-19: a swallowed rejection looked like a
+  // surfacing (Regression: a swallowed rejection looked like a
   // dead button).
   await page.route(/.*\/api\/parley\/captures\/[^/]+\/audio(?:\?.*)?$/, async (route) => {
     const method = route.request().method();
@@ -1268,7 +1268,7 @@ export async function installMockBackend(page) {
     return reply(200, { capture_id: cap.id, lines: cap.lines || [] });
   });
   // GET /captures/{id}/transcript — the reconcile heal path (stale
-  // "(live)" shelf docs, field report 2026-08-26). Mirrors the real
+  // "(live)" shelf docs, Regression). Mirrors the real
   // server: 404 for unknown captures or no transcript content;
   // discarded → status + title WITHOUT content.
   await page.route(/.*\/api\/parley\/captures\/[^/]+\/transcript(?:\?.*)?$/, async (route) => {
@@ -1400,7 +1400,7 @@ export async function installMockBackend(page) {
       // smoke's history endpoint mints synthetic ids that DON'T match
       // the optimistic-bubble or user_message keys — and the smoke
       // silently exercises a different upsert path than production.
-      // Reproducing field bug 2026-05-11: the user bubble in production
+      // Reproducing Regression: the user bubble in production
       // is keyed by umsg_*, the history-replay path ALSO needs to upsert
       // with umsg_* (via parley_id) for the bubble to render after a
       // switch-away-and-back clear-and-replay.

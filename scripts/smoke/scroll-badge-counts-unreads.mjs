@@ -1,8 +1,7 @@
 // Contract (#214 TFC-badge): the jump-to-latest badge counts UNREADS —
 // live messages (replies / notifications / cross-device sends) that
 // arrived while the user was scrolled up — NOT "rows appended while not
-// pinned". Field report 2026-06-12: the badge "happens without a fresh
-// reply, and is inconsistent" because the old counter lived in
+// pinned". Regression: the badge the badge changed without a reply because the old counter lived in
 // autoScroll's else-branch and bumped on every render pass (streaming
 // deltas, tool rows, dictation interims, batch flushes).
 //

@@ -1,12 +1,7 @@
-// END-TO-END GUARD for the turn-taking protocol, redacted field bug
+// END-TO-END GUARD for the turn-taking protocol, a reconnect failure
 // 2026-08-30:
 //
-//   "I was in the middle of a dictation, and I paused to think. And for
-//    some reason, it sent the message, and the agent fired a reply. I
-//    hadn't realized this, so I continued to talk… we started having
-//    this staggered turn dynamic where it was replying to an old chunk
-//    of my previous text… So the turn-taking protocol is broken at
-//    least in the high latency or timeout regime."
+//   A pause sent an incomplete message. Continued speech overlapped the reply.
 //
 // WHAT IT ASSERTS, AND WHY THERE
 //
@@ -98,7 +93,7 @@ export default async function run({ page, log }) {
   await setPeak(0.6);                       // he is speaking
   await dcRecv(page, {
     type: 'transcript', role: 'user',
-    text: 'I just dictated a long summary of day', is_final: true,
+    text: 'We just delivered a new version of this', is_final: true,
   });
   // Keep the mic hot for 3x the window — larger than the window under
   // test, per the #223 boundary-adversarial rule.
@@ -126,8 +121,8 @@ export default async function run({ page, log }) {
     const sent = await upstream(page, 'dispatch');
     const text = String(sent[sent.length - 1]?.text ?? '');
     log(`R2 committed on real silence: ${JSON.stringify(text)}`);
-    if (!text.includes('long summary of day')) {
-      failures.push(`R2: the committed turn lost his words — got ${JSON.stringify(text)}`);
+    if (!text.includes('new version of this')) {
+      failures.push(`R2: the committed turn lost words — got ${JSON.stringify(text)}`);
     }
   }
   // Close out the round the way the bridge would.

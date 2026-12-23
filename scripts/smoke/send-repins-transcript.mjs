@@ -1,5 +1,4 @@
-// Sending re-pins the transcript (field 2026-11-21: "when I send a message
-// and the agent replies, the chat doesn't auto-scroll"). Every chat UI
+// Sending re-pins the transcript (Regression: sending failed to restore tail following). Every chat UI
 // brings the new message and the reply into view on send, whatever the
 // scroll position was; Parley only followed replies while already
 // pinned, so a send after reading back up left the user's bubble below

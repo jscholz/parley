@@ -1,4 +1,4 @@
-// Contract (field 2026-09-12: "sometimes the thinking bubble doesn't work"
+// Contract (Regression: the thinking indicator sometimes failed to appear
 // — a 3-minute turn showed an agent bubble with a blinking caret and no
 // dots). The pending-turn placeholder is an in-bubble indicator: it must
 // render VISIBLE pulsing dots with a label ("Thinking", upgraded in place

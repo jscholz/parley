@@ -102,7 +102,7 @@ export const DEVICE_DEFAULTS: Record<DeviceClass, {
     // Residual bursts post-warmup are ≤300 ms; real "stop"/"wait"
     // sustains 600+ ms easily.
     bargeMinSpeechMs: 600,
-    // Peak-amplitude gate. Field data 2026-05-06:
+    // Peak-amplitude gate. regression:
     //   - AEC residual peaks: typically ≤0.05, but occasional bursts
     //     reach 0.10-0.13 (caught a self-barge through 0.10 gate).
     //   - Real user speech ("One more time, please"): peaks 0.24,

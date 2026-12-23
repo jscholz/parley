@@ -168,7 +168,7 @@ export function applySkinning() {
 
   // Wordmark: mark-as-icon + full name, for every branding. The old
   // glyph-as-first-letter split ("[S]idekick" → "[P]arley") died with
-  // the redacted mark (2026-08-26) — it isn't a letterform, so there
+  // the full-size mark (2026-08-26) — it isn't a letterform, so there
   // is no letter to pose as and no fork-renaming edge case left.
   const wmRest = document.querySelector('.header .wm-rest');
   if (wmRest) wmRest.textContent = name;

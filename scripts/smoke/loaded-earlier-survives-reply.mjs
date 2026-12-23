@@ -1,4 +1,4 @@
-// Field bug (2026-06-15): the user scrolled UP to load a bunch of older
+// Regression: the user scrolled UP to load a bunch of older
 // history, found what they were looking for, then an agent reply landed
 // (while they were in another OS window) — and the loaded-earlier history
 // VANISHED, forcing them to "do the scroll dance again".
@@ -18,8 +18,7 @@
 // load. They're gone until the user scrolls up and re-fetches them.
 //
 // This repro: seed a long chat, scroll to the top to load older pages
-// (confirm an OLD marker is present), land a live reply (the "while I was in
-// another window" beat), then drive a return-to-foreground reconcile
+// (confirm an OLD marker is present), land a live reply in the background, then drive a return-to-foreground reconcile
 // (replay_gap owed + a window 'online' event → forceReconnect → bare-fetch
 // reconcile → onResume tail page). The loaded-earlier head must SURVIVE.
 // Failing-first on pre-fix code (setDurable wholesale-replaces, dropping the
@@ -129,7 +128,7 @@ export default async function run({ page, log, mock }) {
   assert(beforeRequests.length > 0, 'load-earlier never fired (no before= request after 5s)');
 
   // The older page must now be in the buffer/DOM — confirm the old marker
-  // landed. This is the "scrolled up and found what I was looking for" state.
+  // landed.
   await transcriptHas(page, OLD_MARKER, 4000);
   log(`older page loaded; ${OLD_MARKER} present after scroll-up ✓`);
 

@@ -6,7 +6,7 @@
 // top:-2px; right:-2px`, so it positions against its nearest positioned
 // ancestor — and the position:relative rule has TWICE been left naming
 // buttons that no longer exist (604b63a: #btn-pin-drawer only;
-// field 2026-07-11: the rule still named the REMOVED pin/bell header
+// Regression: the rule still named the REMOVED pin/bell header
 // buttons after the header consolidation, so the consolidated
 // #btn-right-drawer badge escaped to the viewport again). This smoke
 // pins the CURRENT host pair (#btn-right-drawer / #right-drawer-count);

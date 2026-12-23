@@ -1,6 +1,4 @@
-// The cc-backend tool-card collapse regression (field 2026-09-08,
-// redacted: "The claude remote UI is still spamming me with tool
-// calls... the 'collapse' arrow still doesn't work").
+// Collapsed tool calls still cluttered the transcript on the cc backend.
 //
 // Pins that claude-code-shaped tool activity (real Claude Code tool
 // names — Bash/Read/Edit — with SDK-shaped args like `command` /
@@ -105,7 +103,7 @@ export default async function run({ page, log }) {
   log('one click expands ✓');
 
   // A second click collapses it again (was a two-click bug historically
-  // — field 2026-05-27 nit 1 — pinned here for the cc-shaped data too).
+  // — Regression nit 1 — pinned here for the cc-shaped data too).
   await page.click('#transcript .activity-row .activity-row-summary');
   await page.waitForTimeout(100);
   after = await rowInfo(page);

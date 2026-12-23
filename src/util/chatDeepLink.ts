@@ -8,7 +8,7 @@
  * it reloads the whole app to get there. Clicks on such links inside the
  * transcript are intercepted and routed through the same in-place switch a
  * notification tap uses (`parley:open-chat`), so the branch link lands you
- * in the new chat without a reload (his 2026-10-05 nit).
+ * in the new chat without a reload.
  *
  * Pure: takes the anchor's href as written plus the page origin, returns
  * the target or null. Off-origin links, other paths and query strings

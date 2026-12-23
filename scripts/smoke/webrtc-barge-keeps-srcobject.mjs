@@ -6,7 +6,7 @@
 // fires once at session setup — nothing rebinds later). One false
 // barge therefore silenced TTS for the rest of the call.
 //
-// 2026-08-28: cancelRemotePlayback() is no longer a no-op. redacted
+// 2026-08-28: cancelRemotePlayback() is no longer a no-op. the user
 // asked for the cut to be audible — "everything before the barge is
 // detected will be discarded, but everything immediately afterwards
 // will be captured" — so it now ramps the remote output to silence over

@@ -121,7 +121,7 @@ export default async function run({ page, log, mock }) {
   if (!rollback.sawToast) throw new Error('no visible "Delete failed" toast after rollback');
   log('failed DELETE rolled back: row restored + error toast shown');
 
-  // ── Deleting the VIEWED chat navigates away (field 2026-07-13: the
+  // ── Deleting the VIEWED chat navigates away (Regression: the
   //    row vanished but the dead transcript stayed in the DOM).
   //    Preference: previously-viewed chat → top pinned → most recent.
   //    Stage the "previous" by visiting B then C, then delete C while

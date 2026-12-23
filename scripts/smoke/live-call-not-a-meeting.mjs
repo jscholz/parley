@@ -1,4 +1,4 @@
-// Live calls are not meetings (owner, 2026-12-20): a meeting is what the
+// Live calls are not meetings: a meeting is what the
 // user creates and manages; a live call is recorded on the side and is
 // replayed from its card in the chat. So a chat whose only capture is a
 // live call gets no meeting badge, is not under the Meetings lens, and has

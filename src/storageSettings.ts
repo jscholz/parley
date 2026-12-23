@@ -1,7 +1,7 @@
 /**
  * @fileoverview Settings › Storage — how big Parley's data home is, by
  * category, what the automatic sweep will take next, and the knobs that
- * govern it (TTLs + ceiling, server-side policy). Field 2026-10-24:
+ * govern it (TTLs + ceiling, server-side policy). Regression:
  * "keeps it from just growing open-endedly without me realizing it …
  * build the feedback mechanism into the UX so that it's easy to see how
  * big ParleyDB is and what needs to be purged."

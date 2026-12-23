@@ -57,9 +57,9 @@ Below are refinements.
 A realtime turn around a substantive consult looks like:
 
 ```
-t0  user_speech    "remind me what redacted's flight number was"
+t0  user_speech    "remind me what a guest's flight number was"
 t1  voice_ack      "let me check…"
-t2  consult_call   {question: "user asked about redacted's flight number"}
+t2  consult_call   {question: "user asked about a guest's flight number"}
 t3  hermes_runs    [memory_search → match → text reply]   (5–20s)
 t4  consult_result "American 1473, departing JFK 6:40am"
 t5  voice_response "American 1473 out of JFK at 6:40 in the morning"

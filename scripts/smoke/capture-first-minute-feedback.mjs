@@ -1,8 +1,6 @@
-// FIELD GUARD, redacted 2026-11-02 (laptop, meeting capture):
+// Regression (laptop, meeting capture):
 //
-//   "when I start recording on laptop I should get a transcript
-//    immediately, and an indicator that shows the status of the chunk
-//    coming in (eg a pie icon filling out). I don't see anything."
+//   Show the transcript and first-chunk progress immediately.
 //
 // The first minute of a recording used to be blank: the transcript doc
 // reached the Docs shelf only after the first 45 s chunk had uploaded

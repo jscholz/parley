@@ -1,7 +1,7 @@
 /**
  * Response compression for the proxy's JSON API.
  *
- * Why (field 2026-10-12, "unread sessions take a while to load"): the
+ * Why (Regression, unread sessions loaded slowly): the
  * server builds a newest-page history response in ~15–50 ms, but that
  * page is 300–700 KB of JSON (tool rows are >90% of it) and it went
  * over the Tailscale link UNCOMPRESSED — nothing in this stack set

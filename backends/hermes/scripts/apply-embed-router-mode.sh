@@ -4,7 +4,7 @@
 # Sibling of apply-memory-profile.sh for the EMBEDDING side of the memory
 # server: set where embeddings are computed and bounce the router that
 # fronts them. The router (the operator's own OpenAI-compatible endpoint;
-# reference: redacted/scripts/embed-router.py) reads
+# reference: <hermes-checkout>/scripts/embed-router.py) reads
 # EMBED_ROUTER_MODE at start:
 #
 #   auto   local server first, cloud fallback on failure   (default)

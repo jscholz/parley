@@ -21,7 +21,7 @@ function resolveUrl(url) {
   return url.startsWith('/') ? apiUrl(url) : url;
 }
 
-/** "redacted.pptx (1.2 MB)" → { name, size } — the plugin folds the size
+/** "Q7 deck.pptx (1.2 MB)" → { name, size } — the plugin folds the size
  *  into the link label; keep the parse forgiving. Exported for tests. */
 export function splitAttachmentLabel(label) {
   // The plugin writes "(1.6 KB)"; an agent following the prompt section

@@ -20,7 +20,7 @@ service runs. `--self-test` checks the wrapper against the installed server
 code and exits; the image build runs it, so a server upgrade that moves the
 function fails the build instead of silently bringing the bug back.
 
-Copied from the reference install (redacted
+Copied from the reference install (local Hermes fork
 hindsight-patches/serve.py); keep the two in step.
 """
 from __future__ import annotations

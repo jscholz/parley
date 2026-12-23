@@ -56,7 +56,7 @@ export function setDevMode(on: boolean): void {
     // One switch for all three module-level flags: the dev pill (dev_mode),
     // diag logging (parley_debug, util/log.ts) and the disk relay
     // (debug_relay) — so the Settings toggle equals ?debug=1&debug-relay=1
-    // in an installed PWA that has no URL bar (field 2026-10-27).
+    // in an installed PWA that has no URL bar.
     for (const k of ['dev_mode', 'parley_debug', 'debug_relay']) {
       if (on) localStorage.setItem(k, '1');
       else localStorage.removeItem(k);

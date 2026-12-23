@@ -231,7 +231,7 @@ function die(lines) {
  *    /api/parley/config/<key>, so pointing this runner at the live proxy
  *    rewrites the user's voice preferences. The snapshot/restore below is
  *    best-effort and does not survive a crash or a kill.
- *  - Missing browser. redacted ran for five days with no Chromium and no
+ *  - Missing browser. Server ran for five days with no Chromium and no
  *    Playwright cache, so every browser test failed at launch with a raw
  *    "executable doesn't exist" — easy to skim past and conclude the
  *    suite is unrunnable. The smoke suite was reported green on that host

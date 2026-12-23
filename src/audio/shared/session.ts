@@ -87,7 +87,7 @@ async function initMediaSession() {
 
   try {
     // Pulled from /config so the community build + personal rebrands
-    // (redacted, etc.) each get their own lockscreen/BT label.
+    // (Q7 "Parley", etc.) each get their own lockscreen/BT label.
     const { getAgentLabel, getAppName } = await import('../../config.ts');
     /** @type {any} */ (navigator).mediaSession.metadata = new MediaMetadata({
       title: getAgentLabel(),

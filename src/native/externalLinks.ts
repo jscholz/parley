@@ -5,15 +5,14 @@
  * `target="_blank"` (chat.ts, reconciler.ts, cards/kinds/*). In a browser
  * or the PWA that opens a tab. Inside WKWebView there is no tab: a
  * `_blank` navigation asks the host for a new web view, Capacitor
- * declines, and the tap does nothing (field 2026-09-05: "when I tap on
- * links the agent provides in the transcript, nothing opens").
+ * declines, and the tap does nothing (Regression: transcript links failed to open).
  *
  * Fix: one delegated click listener, native shell only. Anchors whose
  * href is http(s) and not our own origin are handed to the custom
  * `ExternalBrowser` native plugin (mobile/ios/App/App/
  * ExternalBrowserPlugin.swift) — `UIApplication.shared.open()`, which
  * routes to the OS's registered default browser (Chrome, Edge, etc. as
- * of iOS 14+, not always Safari — he asked 2026-09-06).
+ * of iOS 14+, not always Safari).
  *
  * No first-party `@capacitor/*` plugin (Browser, Camera, PushNotifications,
  * …) is linked into this app: mobile/ios/App/CapApp-SPM/Package.swift only

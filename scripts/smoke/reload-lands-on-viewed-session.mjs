@@ -1,4 +1,4 @@
-// Field bug #225 (Mac, 2026-06-12), part 2: after the forced SW-update
+// Regression #225, part 2: after the forced SW-update
 // reload, the app landed on a DIFFERENT chat — the most-recent one, where
 // an agent was replying — not the chat the user was reading. Cause: the
 // last-viewed session id lived only inside the IDB chat snapshot, which

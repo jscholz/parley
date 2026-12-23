@@ -26,7 +26,7 @@ test('hasNativePush requires Capacitor native platform + plugin surface', () => 
   assert.equal(hasNativePush({ Capacitor: { isNativePlatform: () => true, registerPlugin: () => ({}) } }), true);
 });
 
-// ── notification tap → in-place open (field 2026-09-08) ────────────────
+// ── notification tap → in-place open (Regression) ────────────────
 // Tapping a notification used to call location.assign, reloading a running
 // app: the CAP shell came back with an unpopulated session list and a run of
 // taps paid a full boot each. tapChatId/tapMessageId let both tap paths

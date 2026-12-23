@@ -5,9 +5,7 @@
  *   just now · 8 minutes ago · 14:32 · yesterday 14:32 · 15 Oct 14:32 ·
  *   15 Oct 2025 14:32
  *
- * Field 2026-11-05: "if I'm scrolling back in time through messages, it'd
- * be nice to be able to see when they land without having to hover each
- * one" — so the hour is never hidden behind the tooltip (which keeps the
+ * Regression: show timestamps while browsing older messages — so the hour is never hidden behind the tooltip (which keeps the
  * full locale date-time).
  */
 export function formatRelative(ts: number, now: number = Date.now()): string {

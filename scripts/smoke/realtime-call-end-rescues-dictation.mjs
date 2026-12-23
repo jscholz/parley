@@ -1,14 +1,11 @@
 // Ending a call must never DESTROY buffered speech.
 //
-// redacted, in the car, 2026-08-30: "I was having a call in the car and
-// lost signal. The chime came through, and eventually it timed out, and
-// it dropped the entire dictated block with several minutes of dictation
-// behind a reconnect."
+// A reconnect timeout discarded several minutes of buffered dictation.
 //
 // Mechanism (src/audio/realtime/controls.ts): the call-state listener
 // resets the dictation machine on `idle | closing | failed`, and
 // dictation.reset() clears `buffer` outright. The buffer deliberately
-// SURVIVES 'reconnecting' (the 2026-06-23 bike-ride fix) — but when
+// SURVIVES 'reconnecting' (reconnect buffering) — but when
 // reconnect gives up, realtime.ts's giveUpReconnect() clears the
 // reconnecting flag and calls close(), which emits 'closing' → 'idle'.
 // Straight into the reset branch. Several minutes of transcribed speech
@@ -120,7 +117,7 @@ export default async function run({ page, log }) {
 
   await pollUntil(page, () =>
     (document.getElementById('composer-input')?.value ?? '').includes('ship the recovery work first'),
-  null, { timeout: 10_000, label: 'A: give-up DELETED the buffered dictation (field bug 2026-08-30)' });
+  null, { timeout: 10_000, label: 'A: give-up DELETED the buffered dictation (Regression)' });
   const afterA = await composerValue(page);
   assert(afterA.includes('so the plan for the quarter'),
     `A: the whole dictated block must be rescued, got ${JSON.stringify(afterA)}`);

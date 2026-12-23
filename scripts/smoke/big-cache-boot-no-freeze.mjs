@@ -1,5 +1,5 @@
 // Booting into (and switching to) a chat whose local cache holds
-// thousands of rows must not freeze the page (field 2026-10-16, laptop
+// thousands of rows must not freeze the page (Regression, laptop
 // dev-mode log: boot resume of [pitch deck] with 2,879 cached rows took
 // 10.7 s on the main thread — ~535 bubbles each running autoScroll and a
 // whole-transcript snapshot persist — and every click queued behind it:

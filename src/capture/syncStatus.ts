@@ -1,10 +1,4 @@
-// Capture sync transparency (field report 2026-10-23, after a 2-hour
-// meeting recorded offline and drained in a 14 s burst nobody saw):
-//
-//   "I had no indication that there was any locally buffered content
-//    in the app that was entirely invisible. And when it was pushing
-//    it, I couldn't see that it was pushing it. And when it was
-//    thinking and processing just now, I couldn't see that."
+// Show locally buffered audio, upload progress and server processing.
 //
 // This module is the single source of truth for everything that
 // happens to a meeting's audio AFTER the mic — on this device and on

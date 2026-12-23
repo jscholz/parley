@@ -1,7 +1,7 @@
 /**
  * @fileoverview Where a dictation's text goes — the ONE rule, in one place.
  *
- * redacted, 2026-09-06, after the mis-send in UX_DETERMINISM_PLAN §1:
+ * Regression, after the mis-send in UX_DETERMINISM_PLAN §1:
  *
  *   "The Send button always sends what is in the current composer to the
  *    session on screen. A dictation is bound to the chat where recording

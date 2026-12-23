@@ -1,7 +1,5 @@
 // The words you dictate must look the same while they arrive as after the
-// dictation ends (owner, 2026-12-20: "the font is different for dictation mode
-// versus the final text ... the overall size of the text really jumps and
-// looks smaller after the dictation finalizes").
+// dictation ends (dictation and committed text must share font metrics).
 //
 // While dictating, the composer draws its text through the quote/muted view
 // (composerQuotes.ts: a div BEHIND a transparent textarea) so the phrase in

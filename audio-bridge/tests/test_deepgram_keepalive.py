@@ -1,4 +1,4 @@
-"""A stalled uplink must not churn Deepgram sockets (field 2026-10-18).
+"""A stalled uplink must not churn Deepgram sockets.
 
 The phone's mic track stopped delivering frames while the call stayed
 connected. With nothing sent, Deepgram closed the socket after ~10s

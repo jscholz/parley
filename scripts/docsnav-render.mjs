@@ -68,11 +68,11 @@ async function shoot(browser, { theme }) {
     content: [
       '_Recorded 2026-08-25 10:35 · 1:34:39 · diarized_',
       '',
-      '**redacted:** Walk me through where the demo instance stands.',
+      '**Alex:** Can we review the staging environment?',
       '',
       '**Sam:** HTTPS cert is live; mic permission tested on iOS and desktop Safari. The only open risk is Deepgram quota on the shared key.',
       '',
-      '**redacted:** Gate the HN post on that.',
+      '**Alex:** Wait for that before publishing.',
     ].join('\n'),
   });
 

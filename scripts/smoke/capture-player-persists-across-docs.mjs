@@ -1,4 +1,4 @@
-// Capture player engine cache + honest loading (field 2026-09-19):
+// Capture player engine cache + honest loading:
 //   "the meeting length should be available even if the audio isn't
 //    loaded", "use a separate visual indicator for whether audio is
 //    locally loaded", "switch meetings and back, the cache seems to get

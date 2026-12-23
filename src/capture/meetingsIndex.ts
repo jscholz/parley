@@ -1,4 +1,4 @@
-// Session ↔ meetings index (field ask 2026-07-09 #7): which chats have
+// Session ↔ meetings index (regression #7): which chats have
 // recordings attached, so the sidebar can badge them (◉, with a count
 // when a session hosts several meetings) and filter to meetings-only.
 //
@@ -128,7 +128,7 @@ export function initMeetingsIndex(): void {
   // The stream was down long enough that the server's replay ring may
   // have evicted a capture_changed we needed (proxyClient announces the
   // gap right before it refetches the on-screen transcript for the same
-  // reason). Field 2026-10-09: "Transcript (live)" the morning after.
+  // reason). Regression: "Transcript (live)" the morning after.
   window.addEventListener('parley:stream-gap', () => {
     void refreshMeetingsIndex();
   });

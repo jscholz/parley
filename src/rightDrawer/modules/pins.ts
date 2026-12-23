@@ -38,7 +38,7 @@ export function createPinsModule(opts: {
   };
   // Captions name the source chat from the drawer's cached list; when that
   // list (re)loads after the pins painted, re-render so a raw-id caption
-  // is replaced by the title (field 2026-09-12).
+  // is replaced by the title.
   window.addEventListener('parley:sessions-cached', () => { if (lastCtx) render(lastCtx); });
   return {
     id: 'pins',
@@ -151,12 +151,11 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
 
   // Collapse caret at the TOP of an expanded item. V2 puts the body
   // first and the caption (with the caret) below it, so expanding a long
-  // pin pushed its only collapse control off-screen — "I have to scroll
-  // all the way to the bottom of it to collapse it" (2026-08-27). This
+  // pin pushed its only collapse control off-screen. This
   // bar exists only while expanded and is `position: sticky`, so it
   // stays reachable no matter how far into the body the list is
   // scrolled. The WHOLE bar is the hit target, not just the caret glyph
-  // (his nit, 2026-08-27) — a 14px icon is a poor thing to aim at, and
+  // — a 14px icon is a poor thing to aim at, and
   // widening it costs nothing here: the bar is chrome, holding no
   // selectable text, so "don't let a click fold the message instead of
   // selecting" still holds. The body itself remains expand-only.
@@ -183,7 +182,7 @@ function renderPinItem(item: PinnedItem, opts: { onPinClick: PinClickHandler }, 
     caption.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     expandBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     expandBtn.setAttribute('aria-label', expanded ? 'Collapse saved message' : 'Expand saved message');
-    // Hover tooltip on both carets (his ask, 2026-08-27). The caption
+    // Hover tooltip on both carets. The caption
     // caret is a toggle so its label tracks state; the top bar only ever
     // collapses, so its title is fixed at creation.
     expandBtn.title = expanded ? 'Collapse' : 'Expand';

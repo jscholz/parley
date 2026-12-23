@@ -1,7 +1,7 @@
 // #242 — switch-back must paint from the in-memory transcriptStore
 // SYNCHRONOUSLY, with no blank frame and no `.transcript-loading` spinner.
 //
-// Field report (CAP/WKWebView): every session switch flashed a loading
+// regression (CAP/WKWebView): every session switch flashed a loading
 // spinner — even switching BACK to a session already visited this app-
 // session. Root cause: sessionDrawer.resume() always called
 // showTranscriptLoading() (blanks #transcript + arms the 200ms spinner)

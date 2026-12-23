@@ -1,4 +1,4 @@
-// Bug A (#234, field 2026-06-15): a slash-command (/background) reply for
+// Bug A (#234, Regression): a slash-command (/background) reply for
 // the chat the user is CURRENTLY VIEWING raised a spurious in-app
 // notification banner.
 //

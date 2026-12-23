@@ -2,10 +2,9 @@
 // assistant reply — including replies delivered in adversarial
 // transport orderings.
 //
-// This is the durable guard for the 2026-08-26 field bug
+// This is the durable guard for the regression
 // (docs/bugs/2026-08-26-realtime-talk-post-reply-audio-failures.md):
-// "I think every time you reply, some state gets flipped; it doesn't
-// stream from me anymore."
+// post-reply microphone input was lost
 //
 // WHAT IT ASSERTS, AND WHY THERE
 //
@@ -22,7 +21,7 @@
 //
 // ADVERSARIAL ORDERINGS (the point of the test)
 //
-// The wedge is RACE-dependent in talk mode — redacted had working
+// The wedge is RACE-dependent in talk mode — the user had working
 // multi-turn calls in the weeks before the report. d9a4905 removed the
 // FAILSAFE; it takes a specific ordering to trip. A happy-path
 // multi-round smoke would have stayed green through the whole field
@@ -116,7 +115,7 @@ export default async function run({ page, log, mock }) {
   });
 
   // R2 — the reply's SSE deltas flush AFTER the DC `listening`. The
-  // pocketed-phone ordering from the field report; pre-cc57300 each
+  // pocketed-phone ordering from the regression; pre-cc57300 each
   // late delta re-armed the gate with no TTS round behind it.
   await afterReply('late SSE flush after listening', async () => {
     await bridgeReply(page, ['On it,', ' one moment.']);
@@ -159,8 +158,7 @@ export default async function run({ page, log, mock }) {
 
   // R5 — barge mid-reply, then the aborted reply's trailing deltas.
   //
-  // Staged as the bridge actually behaves (verified against the
-  // 2026-08-27 field logs, peer c24cae28…): a parley-platform reply
+  // Model the bridge ordering: a parley-platform reply
   // arrives as ONE cumulative DC delta immediately followed by the DC
   // final (reply_final trails reply_delta by ~1 ms — the agent ships
   // whole bubbles), and while the Aura audio is on the wire the bridge

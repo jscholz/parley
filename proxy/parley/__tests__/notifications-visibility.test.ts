@@ -24,7 +24,7 @@ import { startRig } from './proxy-harness.ts';
 
 const TEST_VAPID_PUBLIC = 'BMG3OhLOmIVDPfeI_visibility_test_pub';
 const TEST_VAPID_PRIVATE = 'visibility_test_priv';
-const TEST_VAPID_SUBJECT = 'mailto:vis@parley.invalid';
+const TEST_VAPID_SUBJECT = 'mailto:vis@example.org';
 
 function makeSubscription(suffix: string) {
   return {

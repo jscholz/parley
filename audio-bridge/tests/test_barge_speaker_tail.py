@@ -1,7 +1,6 @@
 """The post-barge SPEAKER TAIL must never reach Deepgram.
 
-Field bug 2026-08-27 23:04 (peer b040d3ef), relay log
-/tmp/parley-debug/2026-08-27T22-03-29-dl652e3o.log:
+Example event order:
 
     23:04:23  [webrtc-controls] client-side barge fired — sending upstream
     23:04:24  bridge: first post-TTS transcript (round=2 final=False len=11)
@@ -270,7 +269,7 @@ async def test_speaker_tail_never_reaches_deepgram(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_nothing_from_before_the_cut_reaches_deepgram(monkeypatch):
-    """redacted's rule, stated as an invariant: the ONLY mic audio
+    """Invariant: the ONLY mic audio
     Deepgram sees is what the mic produced with the gate open. Not the
     bleed, not the interrupting words that provoked the barge, not the
     tail — the gate window is silence end to end."""

@@ -42,9 +42,7 @@ const SUPPRESS_GRACE_MS = 1200;
 // defence: main.ts dropped every user transcript while `ttsPlaying`,
 // so holding the flag here for 1.5s blanket-suppressed the drained
 // tail (the "1 2 3 ... zero" feedback loop). That also ate the user's
-// genuine interrupting words — the whole point of a barge — and on
-// 2026-08-27 23:04 it ate the first interim AND final of his
-// post-barge sentence.
+// first genuine interim and final after an interruption.
 //
 // Echo suppression now lives where the AUDIO is: the bridge holds its
 // own mic→Deepgram gate shut across the speaker tail
@@ -149,9 +147,7 @@ let ttsPlayingClearTimer: ReturnType<typeof setTimeout> | null = null;
 // ring-replay of the just-spoken reply. Each such late delta re-armed
 // ttsPlaying with no TTS round behind it, so no `listening` ever
 // followed and EVERY subsequent user transcript was dropped at
-// main.ts's isTtsPlaying() gate until the call was cycled ("every time
-// you reply, some state gets flipped; it doesn't stream from me
-// anymore"). The bridge forwards the same assistant deltas over the
+// main.ts's isTtsPlaying() gate until the call was cycled (post-reply microphone input was lost). The bridge forwards the same assistant deltas over the
 // data channel (rendering parity), and there the ordering IS
 // guaranteed: every DC assistant delta feeds the bridge's TTS queue,
 // and `listening` is only emitted after that audio finishes — so a
@@ -211,7 +207,7 @@ export function isTtsPlaying(): boolean {
  *  exclusively by controls.ts's state listener:
  *    'sse'           — no call up. Historical behavior.
  *    'data-channel'  — talk call connected; only viaDataChannel deltas
- *                      arm (cc57300 / field bug 2026-08-26).
+ *                      arm (cc57300 / Regression).
  *    'playback-only' — stream call connected; text never arms, only
  *                      real playback evidence does.
  *  Idempotent. */
@@ -417,7 +413,7 @@ export function onBarge(): void {
   ttsPlayingClearTimer = setTimeout(() => {
     ttsPlayingClearTimer = null;
     ttsPlaying = false;
-    // Field 2026-08-27: this clear used to be silent — the one healthy
+    // Regression: this clear used to be silent — the one healthy
     // round always logs "playback ended (bridge) — gate open", so its
     // absence after a barge read as "gate never opened" and cost the
     // post-barge wedge diagnosis an hour. One line per barge.

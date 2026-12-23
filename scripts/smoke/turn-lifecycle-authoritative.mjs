@@ -1,5 +1,4 @@
-// Field 2026-09-23 (his report): "I come back to chats that are finished
-// and I see it thinking … it can run for many minutes afterwards." Slack
+// Regression: completed turns showed stale progress. Slack
 // stayed crisp because hermes' Slack adapter rides the gateway's
 // on_processing_start / on_processing_complete hooks (👀 on, 👀 off). The
 // Parley plugin implemented neither, so the PWA inferred turns from

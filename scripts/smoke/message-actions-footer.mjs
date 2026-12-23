@@ -1,4 +1,4 @@
-// FIELD, redacted 2026-11-04: message controls the way Claude lays them
+// Regression: message controls the way Claude lays them
 // out — one footer row at the bottom of each bubble, revealed on hover.
 // Unified with the iPhone 2026-12-16 (spec D1): agent — copy · pin · speak
 // · mark unread · ⋯ (fork) · time (on a hover device the time leads, so it
@@ -123,7 +123,7 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, (s) => { const f = document.querySelector(s)?.querySelector('.msg-foot .more-btn'); return !!f && parseFloat(getComputedStyle(f).opacity) > 0.3; }, agentSel, { timeout: 2_000, label: 'L2: hover did not reveal the icons' });
   log('L2 icons hidden at rest, shown on hover ✓');
 
-  // ── L2b — hover survives a scroll (field 2026-11-05) ────────────────
+  // ── L2b — hover survives a scroll (Regression) ────────────────
   // Park the pointer over the top of the transcript, then scroll a
   // different message under it WITHOUT moving the mouse: :hover goes
   // stale in the browser, so the app marks the message itself.
@@ -144,7 +144,7 @@ export default async function run({ page, log, mock }) {
   assert(!(await page.evaluate(() => !!document.querySelector('.line.hover-sim'))), 'L2b: a real pointer move must hand back to :hover');
   log('L2b hover survives a scroll, hands back on movement ✓');
 
-  // ── T1 — tooltips on the footer are reliable (field 2026-11-05) ─────
+  // ── T1 — tooltips on the footer are reliable (Regression) ─────
   // The stamp's tooltip appears after the app's 300 ms delay, survives a
   // scroll of an UNRELATED scroller (the session list) and a reconcile
   // (a store change re-stamps the row), and the tick has its own.

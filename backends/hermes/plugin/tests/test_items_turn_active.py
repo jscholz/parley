@@ -1,6 +1,6 @@
 """`turn_active` on the items endpoint + phantom in-flight eviction.
 
-His report 2026-09-15: reopening old sessions showed a permanent
+Regression: reopening old sessions showed a permanent
 "Thinking". The turn buffer was only emptied by a ``reply_final``, so a
 turn that ended any other way left an entry the items endpoint replayed
 as ``inflight`` forever. The endpoint now answers from the one source of

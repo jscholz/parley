@@ -476,7 +476,7 @@ def test_badge_sync_resends_an_unchanged_total_after_the_resend_window(db, monke
 
 
 def test_sticky_mark_keeps_the_pane_row_new_despite_its_own_read_flag(db):
-    """Field 2026-11-23: two chats marked unread by hand badged (+2) while
+    """Regression: two chats marked unread by hand badged (+2) while
     the pane showed nothing New for them — their rows had been read in
     the pane before the mark. The pointer (with its sticky flag) is the
     truth; the row flag may not out-vote it."""

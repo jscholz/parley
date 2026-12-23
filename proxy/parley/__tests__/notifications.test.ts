@@ -30,7 +30,7 @@ import { startRig } from './proxy-harness.ts';
 // trips a meaningful assertion.
 const TEST_VAPID_PUBLIC = 'BMG3OhLOmIVDPfeI_test_public_key_base64url_encoded_value';
 const TEST_VAPID_PRIVATE = 'test_private_key_base64url_value';
-const TEST_VAPID_SUBJECT = 'mailto:test@parley.invalid';
+const TEST_VAPID_SUBJECT = 'mailto:test@example.org';
 
 /** Spawn a fresh rig + initialize notifications with isolated VAPID +
  *  a tmp dataDir. Returns the rig + cleanup callback.

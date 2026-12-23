@@ -503,9 +503,7 @@ function applyTurnAck(el: HTMLElement, spec: UserBubbleSpec): void {
     if (!mark) {
       mark = document.createElement('span');
       mark.className = 'turn-ack';
-      // Beside the time, to its LEFT (field 2026-10-27: "the way WhatsApp
-      // does — in our case left rather than right — would leave the caret
-      // menu un-crowded"). Inside .line-ts so the two-line stamp owns it.
+      // Beside the time, to its LEFT (Regression: align delivery marks on the left). Inside .line-ts so the two-line stamp owns it.
       // The stamp lives in the message footer (2026-11-04); older bubble
       // shapes keep it as a direct child.
       const tsEl = el.querySelector(':scope > .msg-foot > .line-ts, :scope > .line-ts') as HTMLElement | null;
@@ -515,8 +513,7 @@ function applyTurnAck(el: HTMLElement, spec: UserBubbleSpec): void {
     if (spec.ack) mark.dataset.ack = spec.ack; else delete mark.dataset.ack;
     if (mark.dataset.state !== want.state) {
       mark.dataset.state = want.state;
-      // Drawn ticks, not text glyphs (field 2026-11-04: "use Claude /
-      // WhatsApp style for the checks"). data-glyph keeps the textual
+      // Drawn ticks, not text glyphs (Regression: use familiar delivery checks). data-glyph keeps the textual
       // meaning for tests and screen readers.
       mark.dataset.glyph = want.glyph;
       mark.innerHTML = deliveryMarkSvg(want.state);
@@ -625,7 +622,7 @@ function createNotification(spec: NotificationBubbleSpec, batch: boolean): HTMLE
 // "⚠️ Dangerous command requires approval:" header, the full command,
 // the reason, and the "Reply /approve …" instructions — two stacked
 // triangles, lots of dead space, nothing clickable, and no way to tell
-// it had been approved from the Activity tray (field 2026-09-05). Now:
+// it had been approved from the Activity tray. Now:
 // ONE warning line (the speaker), the reason, the command collapsed by
 // default, and a footer that is either Approve / Approve session / Deny
 // or the outcome pill. State comes from the Activity store (the same
@@ -771,7 +768,7 @@ if (typeof window !== 'undefined') {
  *  the DOM so it survives the virtualizer unmount/remount — the row's
  *  element (and any dataset.expanded on it) is destroyed when it scrolls
  *  out of the window, so DOM-stored state was lost on scroll-away-and-back
- *  (field 2026-05-27 nit 3: collapse a tool list, scroll away + back, it
+ *  (Regression nit 3: collapse a tool list, scroll away + back, it
  *  re-expanded). Reset on session switch (resetActivityExpandState) so a
  *  session's tool lists default collapsed when you switch back to it. */
 const activityExpandByKey = new Map<string, boolean>();
@@ -794,7 +791,7 @@ function createActivityRow(spec: ActivityRowSpec): HTMLElement {
   // One-click toggle on the summary line. Previously this read
   // dataset.expanded (unset by default) and flipped it, so the FIRST click
   // just re-asserted the already-shown state → it took TWO clicks to
-  // collapse (field 2026-05-27 nit 1). Flip the CURRENT effective state
+  // collapse (Regression nit 1). Flip the CURRENT effective state
   // instead, and persist per-key so the choice survives virt remount/scroll.
   summary.addEventListener('click', () => {
     const current = activityExpandByKey.has(spec.key)
@@ -1050,7 +1047,7 @@ function formatDate(timestamp: number): string {
     // called for every rendered row on every store notify, i.e. per
     // streamed delta — it was two thirds of all main-thread time while a
     // reply streamed, and the cause of the composer's typing lag
-    // (profiled on his Mac, 2026-11-29: 1288 of 1926 ms).
+    // (profiled on a Mac, 2026-11-29: 1288 of 1926 ms).
     const fmt = sameYear
       ? (dateFmtSameYear ??= new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))
       : (dateFmtOtherYear ??= new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }));
@@ -1225,8 +1222,7 @@ function applyActivityRowView(row: HTMLElement, spec: ActivityRowSpec): void {
   row.style.display = '';
   // Default COLLAPSED, ALWAYS — including while the turn is actively
   // streaming. Only an explicit user toggle (activityExpandByKey,
-  // per-key, reset on session switch) expands. Field 2026-08-11
-  // (redacted, reaffirming a long-standing preference): during a long
+  // per-key, reset on session switch) expands. Previously, during a long
   // tool-heavy turn the row used to auto-expand on stream-start and
   // collapse on completion — a distracting self-expanding/collapsing
   // flicker while waiting. The collapsed summary already shows the

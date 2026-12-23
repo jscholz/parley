@@ -1,4 +1,4 @@
-// FIELD GUARD, redacted 2026-10-30 (laptop, desktop PWA):
+// Regression (laptop, desktop PWA):
 //
 //   "the transcript viewer is wiggling … jumping up and down a few pixels
 //    at 3 or 4 hertz. And when I scroll, it jumps on me again."
@@ -15,7 +15,7 @@
 //   S5  mid-chat after a wheel scroll up, at rest
 //
 // Then the field instrument itself (util/jitterWatch.ts), which runs on
-// his laptop to catch the wobble where it happens:
+// a laptop to catch the wobble where it happens:
 //
 //   W1  it stayed silent through all of the above (no false alarm)
 //   W2  a staged 3–4 Hz wobble IS caught, and the report reaches the
@@ -35,7 +35,7 @@ function seedMessages() {
   const out = [];
   for (let i = 0; i < 70; i++) {
     const long = i % 5 === 0
-      ? `Paragraph ${i}: ${'the redacted need a tighter narrative and cleaner numbers. '.repeat(6)}\n\n- point one for ${i}\n- point two with **bold** and \`code\`\n- point three`
+      ? `Paragraph ${i}: ${'the design materials need a tighter narrative and cleaner numbers. '.repeat(6)}\n\n- point one for ${i}\n- point two with **bold** and \`code\`\n- point three`
       : i % 3 === 0 ? `Short note ${i}.` : `Message ${i}: ${'a few sentences of ordinary chat to wrap across lines. '.repeat(2 + (i % 4))}`;
     out.push({ role: i % 2 ? 'assistant' : 'user', content: long, parley_id: `${i % 2 ? 'msg' : 'umsg'}_hs${i}`, timestamp: now - (70 - i) * 60 });
   }
@@ -119,7 +119,7 @@ export default async function run({ page, log, mock }) {
   // W1 — no false alarm through all of that.
   const quiet = await page.evaluate(() => (window.__parleyJitterReports || []).length);
   log(`W1 jitter reports at rest: ${quiet}`);
-  if (quiet !== 0) failures.push(`W1: the jitter watch fired ${quiet}× with nothing wobbling — it would cry wolf on his laptop`);
+  if (quiet !== 0) failures.push(`W1: the jitter watch fired ${quiet}× with nothing wobbling — it would cry wolf on a laptop`);
 
   // W2 — stage a real 3–4 Hz wobble (the page shifts 3px every 140 ms,
   // the shape he described) and require a report on the relay.

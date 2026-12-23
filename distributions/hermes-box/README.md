@@ -308,7 +308,7 @@ embedding server you already run" with its embedding router
 (`http://127.0.0.1:8012/v1`, model `qwen3-embedding-4b`; 2000 dims), and keep
 them.
 
-How it was tested (redacted, 2026-12-20, no GPU): option GPU not offered
+How it was tested (backup, 2026-12-20, no GPU): option GPU not offered
 (nothing visible); an own server returning 2560 dims refused; one honouring
 `dimensions` with a key accepted at 2000; re-index CPU → own server (56
 memories, recall the same before and after; 5 HNSW indexes rebuilt); recall
@@ -488,7 +488,7 @@ at its path, creates a fresh PostgreSQL cluster with the restored password and
 `pg_restore`s the memory dump into it, removes the dumps, makes everything
 owned by the box's user. At the next start the box rebuilds `installs/` (about
 30 s, needs the package index) and carries on with the same recovery key and
-destinations. Tested 2026-12-20 on redacted (chats, a memory recall and a
+destinations. Tested 2026-12-20 on backup (chats, a memory recall and a
 meeting recording's bytes identical after restoring a downloaded backup, and
 from an S3 destination, into a wiped box).
 

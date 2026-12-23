@@ -38,12 +38,12 @@ test('health — integration flows pass through with origin; callback renders a 
     assert.equal((await cat.json()).data[0].provider, 'linear');
 
     const act = await fetch(`${rig.proxyUrl}/api/parley/health/int-mcp-attio/actions/connect`, {
-      method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://redacted.example:3001' }, body: '{}',
+      method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://server.example:3001' }, body: '{}',
     });
     assert.equal(act.status, 202);
     assert.equal((await act.json()).authorization_url, 'https://provider.example/authorize?state=good');
     assert.equal(rig.fakeAgent.lastHealthFlowBody?.route, 'action:int-mcp-attio/connect');
-    assert.equal(rig.fakeAgent.lastHealthFlowBody?.body.origin, 'https://redacted.example:3001');
+    assert.equal(rig.fakeAgent.lastHealthFlowBody?.body.origin, 'https://server.example:3001');
 
     // No Origin header (same-origin fetch from an installed PWA): Host decides.
     const add = await fetch(`${rig.proxyUrl}/api/parley/health/catalog/linear/add`, {

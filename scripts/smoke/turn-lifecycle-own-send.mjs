@@ -1,4 +1,4 @@
-// Own-send half of turn-lifecycle-authoritative (field 2026-09-23). With a
+// Own-send half of turn-lifecycle-authoritative. With a
 // lifecycle backend the PWA no longer guesses "a turn is running" from a
 // committed send — it waits for hermes' turn_start. The gap between the
 // two must still show the indicator (the young, not-yet-acked send

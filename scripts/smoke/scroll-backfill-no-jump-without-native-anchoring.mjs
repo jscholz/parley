@@ -1,6 +1,4 @@
-// FAILING-FIRST repro (field bug 2026-07-27, redacted): "when I'm
-// scrolling in sessions the scroll often JUMPS. Some sort of loading
-// artifact — if everything is loaded it seems to go away."
+// FAILING-FIRST repro (Regression, the user): backfill shifted the reading position
 //
 // Invariant pinned: while the user is ACTIVELY scrolling through a
 // transcript whose older history is still backfilling (scroll-up

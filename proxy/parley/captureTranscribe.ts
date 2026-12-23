@@ -222,7 +222,7 @@ export async function coverageCause(m: CaptureManifest): Promise<string | null> 
 
 /** "2026-10-23 18:53" in the server's LOCAL time zone. The header used
  *  toISOString() and printed UTC — a meeting recorded at 18:53 BST read
- *  "Recorded 17:53" in the doc (field 2026-10-23). */
+ *  "Recorded 17:53" in the doc. */
 export function fmtLocalStamp(ms: number): string {
   const d = new Date(ms);
   const p = (n: number) => String(n).padStart(2, '0');
@@ -316,8 +316,7 @@ async function renderTranscript(id: string): Promise<string> {
     markIdx += 1;
   }
   // The meta line. The doc exists from the moment the recording goes
-  // live (field 2026-11-02: "when I start recording I should get a
-  // transcript immediately"), so before the first chunk lands it says
+  // live (Regression: transcription should begin with recording), so before the first chunk lands it says
   // honestly what it is waiting for instead of showing a bare title.
   lines[2] = live
     ? (captions.length ? '_Live transcript — recording in progress._' : '_Live transcript — recording in progress — the first words land after audio uploads._')
@@ -375,7 +374,7 @@ async function pushDoc(id: string, opts?: { immediate?: boolean }): Promise<void
       source: 'capture',
       // The player strip resolves its audio URL from this (§3.6).
       capture_id: m.id,
-      // Meeting length without loading audio (field 2026-09-19).
+      // Meeting length without loading audio.
       duration_ms: captureDurationMs(m),
       // Transcript card (docs/ARTIFACTS.md): still being written, and
       // when the meeting began — where its card sits in the chat.

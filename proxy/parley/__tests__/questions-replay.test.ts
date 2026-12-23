@@ -1,6 +1,6 @@
 /**
  * Answered `agent_question` envelopes must be retired from the SSE
- * replay ring (field bug 2026-08-24).
+ * replay ring.
  *
  * Symptom: answer a question, refresh the PWA, the SAME question pops
  * again — every refresh, until its TTL expires. `agent_question` rides

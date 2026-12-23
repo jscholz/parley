@@ -12,8 +12,7 @@
 // itself and starts the mic with no network at all; the uploader
 // registers the capture upstream when it can, drains the audio, then
 // posts the deferred stop. The ledger is what survives a reload between
-// those steps (field ask: "record arbitrarily long audio without an
-// internet connection that syncs when it's ready").
+// those steps (regression: permit long recordings offline).
 //
 // The storage backend is injectable: production uses IndexedDB
 // (db `parley-capture`, stores `segments` + `captures`); tests use the
@@ -114,7 +113,7 @@ function openDb(idb: IDBFactory): Promise<IDBDatabase> {
 /** The browser took the connection away underneath us. WebKit closes
  *  IndexedDB connections behind a backgrounded PWA / CAP shell (storage
  *  pressure, a long sleep) and the cached handle then throws on every
- *  transaction — field 2026-10-11, "Could not start recording: Failed
+ *  transaction — Regression, "Could not start recording: Failed
  *  to execute 'transaction' on 'IDBDatabase': The database connection
  *  is closing", from a handle opened hours earlier. Reopening is the
  *  whole fix; the error is not about the data. */

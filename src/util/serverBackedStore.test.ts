@@ -197,7 +197,7 @@ describe('ServerBackedStore stale-snapshot guards', () => {
   });
 
   it('non-empty cache hydrate notifies so pre-hydrate UI repaints (#205)', async () => {
-    // Field bug 2026-06-12: pin bar booted empty until toggled. The
+    // Regression: pin bar booted empty until toggled. The
     // cache loaded silently and the server snapshot equaled it, so the
     // diff-aware refresh never notified either.
     const storage = new Map<string, string>();

@@ -146,7 +146,7 @@ test('csrf: the app, the native app, loopback tools and fronts keep working', as
   assert.equal(await post('/api/debug/logs', LOG, json), 204, 'no Origin: URLSession, the bridge, the plugin, curl');
   assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'application/json; charset=utf-8' }), 204);
   assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: 'capacitor://localhost' }), 204, 'the old native shell');
-  assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: 'https://host.example.ts.net', 'x-forwarded-host': 'host.example.ts.net' }), 204,
+  assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: 'https://box.your-tailnet.ts.net', 'x-forwarded-host': 'box.your-tailnet.ts.net' }), 204,
     'behind tailscale serve / a TLS front');
   assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: 'https://box.example.ts.net' }), 204, 'PARLEY_TRUSTED_ORIGINS');
   // Bodiless state changes need no type; raw-body routes take any type.

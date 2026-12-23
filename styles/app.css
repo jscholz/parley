@@ -91,7 +91,7 @@
     padding-left: 48px;
     /* No padding transition: animating the body's padding re-wraps the
        whole transcript on every frame (46 ms/frame with 1,097 rows on a
-       long session, field 2026-10-28). The panels still animate their own
+       long session, Regression). The panels still animate their own
        width; the content snaps to its new width once. */
     /* --content-size: 15px; comes from :root, controlled by settings slider */
   }
@@ -101,7 +101,7 @@
    * baseline. */
   /* The root --sidebar-width only changes on drag RELEASE (the panel takes an
      inline width while dragging — Drawer.ts / sidebarResize.ts), so the
-     transcript re-wraps once per drag. Field 2026-10-28: 46 ms per frame at
+     transcript re-wraps once per drag. Regression: 46 ms per frame at
      1,097 rows when it followed the panel live. */
   body.sidebar-expanded { padding-left: var(--sidebar-width, var(--drawer-expanded-width)); }
 
@@ -306,7 +306,7 @@
   #sidebar.collapsed .sessions-list { display: none; }
   /* Off-screen session rows skip style + layout (like transcript rows):
      opening the sidebar laid out every one of ~200 rows from scratch —
-     ~40 ms of a 77 ms first frame on his session list (2026-10-28). */
+     ~40 ms of a 77 ms first frame on a long list (2026-10-28). */
   #sessions-list > li { content-visibility: auto; contain-intrinsic-size: auto 60px; }
   /* The list keeps its expanded width while the panel's width animates,
      so the slide clips it instead of re-wrapping every visible row per
@@ -808,7 +808,7 @@
    * the old var(--surface-2) stopped reading the moment rows went
    * transparent: #181818 over the sidebar's #141414 is a 4-point delta
    * nobody can see, where against the old boxed rows' #0a0a0a it had
-   * real contrast (field nit 2026-08-25, same-day regression from the
+   * real contrast (Regression, same-day regression from the
    * de-boxing). Sits below hover (6%) and active (10%) so states still
    * stack visibly on top. The small pin mark before the title
    * (.sess-pin-mark) is the per-row pinned-state indicator.
@@ -2447,7 +2447,7 @@
    * pinned content in a long transcript at a glance, without it being
    * loud enough to disrupt reading. */
   /* Pinned: a bar in the GUTTER beside the message, not a border that
-     re-flows it (field 2026-11-05: "pinning shifts the entire message
+     re-flows it (Regression: "pinning shifts the entire message
      — feels like click-jacking"). The row's painted box is extended
      into the gutter by the same amount it is padded, so the text does
      not move and the bar stays inside paint containment. */
@@ -2871,7 +2871,7 @@
        meta line   proportional secondary text, no chips
        meetings    the player strip, inside the head so it sticks with it
      ONE sticky block, the body's first child (design pass 2026-11-06,
-     field nit: "I have to scroll all the way to the top to close it").
+     field nit: closing the reader required scrolling).
      Opaque so text scrolls under it. */
   .doc-drawer-header {
     display: grid; align-items: center;
@@ -2881,7 +2881,7 @@
       ".     meta  meta    meta"
       "player player player player";
     border-bottom: 1px solid var(--border);
-    /* Full column width (field nit 2026-11-07: "not full width … justified
+    /* Full column width (Regression: "not full width … justified
        against the text … no padding around the word"): bleed across the
        body's 14px gutters and give the text that gutter back as padding. */
     margin: 0 -14px; padding: 6px 10px 8px 14px;
@@ -3705,7 +3705,7 @@
   .line .msg-foot .turn-ack[data-state="failure"], .line .msg-foot .turn-ack[data-state="failed"] { color: var(--danger); }
   @media (hover: none) {
     /* No hover on a phone: the row is always on, dimmed — the convention
-       of the Claude and ChatGPT apps (field 2026-11-05: tap-to-reveal
+       of the Claude and ChatGPT apps (Regression: tap-to-reveal
        "is probably not obvious to people"). The row hangs below the
        message, so it costs no space inside the bubble. */
     .line .msg-foot .act { opacity: 0.8; }   /* the row is already secondary text; the native row shows it undimmed */
@@ -3890,7 +3890,7 @@
   .line.streaming .thinking-dots.hidden { display: none; }
   /* The dots themselves — previously styled only under .turn-status, so an
      in-bubble placeholder rendered as a bare blinking caret (field
-     2026-09-12: "thinking bubble doesn't work", 3-minute turn). */
+     the thinking indicator failed to appear, 3-minute turn). */
   .line.streaming .thinking-dots { display: inline-flex; align-items: center; gap: 4px; margin-top: 0; }
   .line.streaming .thinking-dots span {
     display: inline-block; width: 6px; height: 6px; border-radius: 50%;
@@ -4685,7 +4685,7 @@
          measured 31x27). The padding box IS the target — the glyph
          stays 16px so "very subtle" survives the big touch area.
        - SUBTLE AT REST, not invisible: --muted at 0.55, full --fg on
-         hover/focus. redacted asked for "a very subtle x"; a control
+         hover/focus. the user asked for "a very subtle x"; a control
          you cannot find is not subtle, it is missing. */
   /* ── Clear / restore corner (2026-08-31) ──────────────────────────
      Moved out of the action row at his request: an x sitting beside the
@@ -6168,7 +6168,7 @@
 
 /* ── Doc shelf (v2 multi-doc — rightDrawer/modules/doc.ts) ────────────
  * List + single reader. List rows echo the activity-drawer idiom. The
- * reader's `‹ All docs (n)` breadcrumb is GONE (field report 2026-08-26:
+ * reader's `‹ All docs (n)` breadcrumb is GONE (Regression:
  * it jumped views "in the current tab" with no rail tint change) — the
  * Docs rail button / "+N" chip are the list entries; its header slot now
  * hosts the Open-chat companion-session link below. */
@@ -6220,7 +6220,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 .doc-fullscreen-column > .doc-drawer-body > .doc-drawer-header:first-child { margin: 0; padding: 14px 0 6px; }
 /* The borrowed body: a reading column, not a panel. Its width is the
    per-device "Reading width" setting (Settings › Advanced, % of the
-   window; --reader-width from settings.ts applyVisuals). Field 2026-11-04:
+   window; --reader-width from settings.ts applyVisuals). Regression:
    72ch read as "pretty big gutters" on his wide display; default 65%,
    adjustable up to the full width. Phones always use the full width. */
 .doc-fullscreen-column > .doc-drawer-body {
@@ -6626,7 +6626,7 @@ body.doc-fullscreen-open { overflow: hidden; }
   color: var(--approval);
 }
 /* Per-phase controls: hide the buttons that CANNOT ACT in the current
-   phase (his report 2026-08-27 — the Stop button hanging outside the
+   phase (regression case — the Stop button hanging outside the
    pill on a 1:22:15 upload).
 
    The overflow and the dead buttons are the same bug. Nothing in this
@@ -6889,14 +6889,14 @@ body.doc-fullscreen-open { overflow: hidden; }
   animation: capture-pill-pulse 1.6s ease-in-out infinite;
   /* SVG transforms pivot on the viewBox origin unless the box is the
      element itself — without this the scale() pulse was invisible
-     (field 2026-07-09 #1). */
+     (Regression #1). */
   transform-box: fill-box;
   transform-origin: center;
 }
-/* Floating status bubble (field nit 2026-07-09: the in-flow banner
+/* Floating status bubble (Regression: the in-flow banner
    shifted the panel content down). Overlays the BOTTOM of the drawer
    content — never the top, where every panel keeps its controls (the
-   doc reader's title row and ×; field 2026-10-12: closing one doc put
+   doc reader's title row and ×; Regression: closing one doc put
    the bubble over the next doc's × for 5 s). Tap dismisses it.
    .info = neutral chrome for benign notices (doc closed), default stays
    danger-tinted for errors. */
@@ -7006,7 +7006,7 @@ body.doc-fullscreen-open { overflow: hidden; }
    2026-07-09 #7). Same ring+dot record glyph as everywhere. */
 .sess-meeting-badge { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); }
 .sess-meeting-badge svg { width: 12px; height: 12px; }
-/* Lens chips under the search field (2026-10-20, WhatsApp-style):
+/* Lens chips under the search Regression, WhatsApp-style):
    All · Meetings · Unread · Drafts. Active chip = sage tint.
    ONE row (spec B2, 2026-12-16, as the iPhone): when the drawer is too
    narrow the row scrolls sideways. The 2026-11-19 objection to a scroller
@@ -7057,8 +7057,7 @@ body.doc-fullscreen-open { overflow: hidden; }
    scrubber-less blob on iOS at strip size). Mirrors the reply-TTS
    player idiom: round play button, thin track + primary played fill,
    generous scrub hit area. */
-/* Hit areas sized for a mouse as well as a thumb (2026-09-19: "the
-   receptive field for the click is still too small on desktop"). */
+/* Hit areas sized for a mouse as well as a thumb (desktop click targets were too small). */
 .doc-player-play {
   width: 40px; height: 40px; border-radius: 50%; flex: none;
   border: none; cursor: pointer;
@@ -7533,7 +7532,7 @@ a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cu
 #sessions-list li.sess-reveal { animation: sess-reveal-pulse 1.3s ease-out; }
 
 /* ── Docs panel Undo bar (rightDrawer/modules/doc.ts createUndoBar;
-   field nit 2026-10-22: "a temporary undo popup after closing a doc or
+   Regression: "a temporary undo popup after closing a doc or
    clearing all docs … that doesn't shadow buttons or content"). IN-FLOW,
    first child of the panel: it pushes the reader / list / empty state
    down instead of floating over them, so nothing underneath is ever
@@ -7583,7 +7582,7 @@ a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cu
 .doc-undo-dismiss:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
 
 /* ── Capture pill: sync states with NO live recording (capture/pill.ts
-   syncMode; field 2026-10-23 "no indication that there was locally
+   syncMode; Regression "no indication that there was locally
    buffered content … couldn't see that it was pushing it … couldn't see
    that it was processing"). Neutral chrome — nothing here is red,
    because nothing here is a recording. Controls are hidden: there is

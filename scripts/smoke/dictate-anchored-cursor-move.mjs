@@ -1,8 +1,7 @@
 // Streaming dictation — utterance anchoring across mid-utterance cursor
-// moves (redacted field bug 2026-07-21: "I'll be speaking, then I'll move
-// the cursor, and some text will land that I didn't want").
+// moves (Regression: late speech landed at the new caret).
 //
-// Preferred semantics (his words): a final for audio spoken BEFORE a
+// Preferred semantics: a final for audio spoken BEFORE a
 // cursor move "lands at the OLD location regardless of where the cursor
 // is" — and must NOT yank the caret away from wherever the user moved it
 // (they're editing there).

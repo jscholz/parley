@@ -12,7 +12,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { envelopeToPayload, isProgressHeartbeat, isPushEligible } from './dispatch.ts';
 
-const CID = 'parley:redacted-pitch-deck';
+const CID = 'parley:12345678-pitch-deck';
 
 test('approval and reply pushes for the same chat use different tags', () => {
   const approval = envelopeToPayload({
@@ -67,7 +67,7 @@ test('real replies and approvals are NOT treated as heartbeats', () => {
 });
 
 test('agent questions are push-eligible — the agent is blocked waiting', () => {
-  // Field bug 2026-08-23: agent_question was absent from the allowlist
+  // Regression: agent_question was absent from the allowlist
   // and the envelope carries no should_push, so every question was
   // dropped with reason=not_eligible and never reached a phone.
   assert.ok(isPushEligible({ type: 'agent_question' }));

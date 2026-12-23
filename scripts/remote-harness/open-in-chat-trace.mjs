@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Remote Playwright harness: trace the Parley "Open in chat" drill.
 //
-// Runs on a remote machine (redacted) so we can exploit real
-// network distance to redacted/London — the latency is what surfaces
+// Runs on a remote Mac so we can exploit real
+// network distance to the server — the latency is what surfaces
 // the drill race (slow highlight flicker + redundant transcript fetches).
 //
 // Drives installed Google Chrome via channel:'chrome' with a dedicated
@@ -16,10 +16,10 @@
 //
 // Scenario: open the pins drawer, click a .pin-item-jump-btn, record until
 // the target bubble is on screen (or timeout). Repeats to measure cold (cache
-// miss) vs warm (cached) — the user reports it "never gets faster" warm.
+// miss) versus warm (cached) latency.
 //
 // Env:
-//   PARLEY_URL   (default https://redacted.redacted.ts.net:3001)
+//   PARLEY_URL   required target URL
 //   PIN_INDEX      which pin to click (default 0)
 //   REPEATS        click count: 1=cold only, 2=cold+warm (default 2)
 //   DRILL_TIMEOUT  ms to wait for bubble visible (default 30000)
@@ -29,7 +29,8 @@ import { chromium } from 'playwright-core';
 import os from 'node:os';
 import path from 'node:path';
 
-const URL = process.env.PARLEY_URL || process.env.PARLEY_URL || 'https://redacted.redacted.ts.net:3001';
+const URL = process.env.PARLEY_URL;
+if (!URL) throw new Error('Set PARLEY_URL');
 const PIN_INDEX = Number(process.env.PIN_INDEX || 0);
 const REPEATS = Number(process.env.REPEATS || 2);
 const DRILL_TIMEOUT = Number(process.env.DRILL_TIMEOUT || 30000);

@@ -20,7 +20,7 @@ export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
 const CHAT_ID = 'mock-double-write';
-const DUP = 'Hey. I migrated you from redacted to redacted.';
+const DUP = 'Hi. I moved the app from staging to production.';
 const REPEAT = '1 2 3 4 5 6 7 8 9 10';
 const now = Date.now() / 1000;
 

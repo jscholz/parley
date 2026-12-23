@@ -1,7 +1,5 @@
 // Keyboard loop between picking a session and replying in it
-// (his ask, 2026-08-27: "hotkeys to focus the composer, and to focus the
-// session sidebar... pressing enter while in session focus should take
-// to composer in that session").
+// (Regression: provide focus shortcuts).
 //
 // The three moves, and why each is asserted the way it is:
 //   - Enter (bare, not typing) drops into the composer. The value of

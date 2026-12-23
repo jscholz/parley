@@ -55,7 +55,7 @@ logger = logging.getLogger(__name__)
 #
 # So a doc that references `assets/stills/tile-inspect-grade.jpg`
 # renders as broken-image icons no matter how correct the file on disk
-# is (field 2026-09-04, the redacted mockup — all six tiles present,
+# is (Regression, a sample mosaic mockup — all six tiles present,
 # all six broken in the panel).
 #
 # Fix both halves: the client relaxes the sandbox to allow-same-origin
@@ -309,7 +309,7 @@ def _make_display_doc_handler(get_adapter: Callable[[], Any]):
                 # THE timestamp the PWA shows ("26s ago") — one server
                 # value keeps it constant across devices, and the SSE
                 # ring replays this envelope verbatim so boot/reconnect
-                # can't reset it to 0s (field bug 2026-07-08).
+                # can't reset it to 0s.
                 "displayed_at": int(time.time() * 1000),
             })
         except Exception as e:
@@ -399,7 +399,7 @@ def register_display_doc_tool(get_adapter: Callable[[], Any], ctx: Any = None) -
     Preferred path: ``ctx.register_tool`` (hermes' PluginContext API). It
     registers into the plugin's profile SCOPE and tracks ownership; a direct
     ``tools.registry.register`` from plugin code lands in the global slot,
-    which hermes 0.21.6 no longer resolves into a session's toolset — redacted's
+    which hermes 0.21.6 no longer resolves into a session's toolset — a user's
     agent on 0.21.6 reported "display_doc isn't available" while the owner's
     0.21.5 kept working (2026-10-11). The direct call stays as the fallback
     for a hermes that predates ``register_tool``.

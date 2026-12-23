@@ -137,7 +137,7 @@ export async function handleParleyModelCapabilities(
     // used to produce a 502 per request, and the PWA's attach-gate
     // retried each failure instantly: a zero-backoff loop hammering
     // ~500 req/s that pegged the tab until the browser killed it
-    // (field bug 2026-07-07: white screen ~5-10s after load on npx
+    // (Regression: white screen ~5-10s after load on npx
     // installs). known:false IS the correct answer for "nobody can
     // vouch for this model" — serve it as a 200 and cache it under the
     // same TTL so recovery (plugin upgrade, token added) still lands

@@ -12,9 +12,9 @@
 // the user loses count of how many arrived. With this counter, we
 // prefix the title with `(N)` so the user sees:
 //
-//   redacted        "Let me check that..."
-//   (2) redacted    "Here's what I found:"
-//   (3) redacted    "Actually, one more thing..."
+//   Atlas        "Let me check that..."
+//   (2) Atlas    "Here's what I found:"
+//   (3) Atlas    "Actually, one more thing..."
 //
 // = same single banner, updated three times, final state shows "(3)".
 //

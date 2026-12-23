@@ -1,4 +1,4 @@
-// Field 2026-10-26/27: links must never navigate the installed PWA (no tab
+// Regression: links must never navigate the installed PWA (no tab
 // strip → no way back). Off-origin links open a NEW browser tab, straight
 // away — an in-app frame was tried and most sites refuse to be framed.
 // The doc reader stamps target=_blank rel=noopener on its anchors and the

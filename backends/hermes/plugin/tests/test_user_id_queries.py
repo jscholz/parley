@@ -662,7 +662,7 @@ def test_drawer_session_ids_includes_rotated_children(plugin, state_db):
     session id that rolls up into it (root + compacted children), so
     the client's session filter can match a pasted raw session id —
     including a rotated child's id, which is exactly what the user
-    pastes from agent output (field bug 2026-06-11: a rotated child's
+    pastes from agent output (Regression: a rotated child's
     id matched nothing in the Filter Sessions box)."""
     _insert_session(state_db, "20260601_root", "parley", "u", 1000.0,
                     system_prompt=_PARLEY_PROMPT)
@@ -1115,11 +1115,11 @@ def _chain(state_db, chat, root_title, child_title):
 
 def test_untitled_compression_child_keeps_the_chat_title(plugin, state_db):
     """Field: a rotation left the newest row untitled and the drawer lost
-    'Tax Return Project Support'."""
+    'Annual Report Project Support'."""
     _with_title_source(state_db)
-    _chain(state_db, "chat-untitled-child", "Tax Return Project Support", None)
+    _chain(state_db, "chat-untitled-child", "Annual Report Project Support", None)
     drawer = _make_adapter(plugin, state_db)._summaries_by_user_id(("parley",), 50)
-    assert drawer[0][3] == "Tax Return Project Support"
+    assert drawer[0][3] == "Annual Report Project Support"
 
 
 def test_auto_title_on_the_child_does_not_replace_a_user_title(plugin, state_db):
@@ -1150,7 +1150,7 @@ def test_steer_injection_rows_are_not_served(plugin, state_db):
     the model-facing copy, wrapped in the out-of-band marker and/or the
     gateway's "Gateway message origin" JSON preamble. Parley already
     holds the user's words as their own bubble (user_message envelope),
-    so the copy must never be served: field 2026-11-06, the preamble
+    so the copy must never be served: Regression, the preamble
     rendered as a second user bubble above his actual message."""
     chat = "493cb020-abaf-450d-91f0-afe755bb5ace"
     _insert_session(state_db, "s", "parley", chat, 1000.0, title="S")

@@ -1,5 +1,4 @@
-// Field 2026-10-23: "just got a spoken message without asking for it —
-// '👁️ Hindsight — recalled 44 memories'". The playback audit showed a
+// Regression: status updates triggered speech. The playback audit showed a
 // pointer-down on that bubble's play bar. Hindsight's recall/retain
 // indicators are persisted by hermes as ordinary assistant messages, so
 // they rendered as full agent bubbles with a play button and bar. Now

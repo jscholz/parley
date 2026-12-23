@@ -43,7 +43,7 @@ export function MOCK_SETUP(mock) {
   // Source chat: tail history AFTER the target reply so the drill lands
   // mid-chat (not at the bottom). Without this, autoScroll's snap-to-
   // bottom could accidentally pass the in-view assertion even when
-  // drillScrollTo never ran (field 2026-05-29 on a 191-message chat —
+  // drillScrollTo never ran (Regression on a 191-message chat —
   // drill landed mid-history, then rerenderInto autoScroll'd back to
   // bottom and masked a real regression).
   const tail = [];

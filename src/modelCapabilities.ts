@@ -43,7 +43,7 @@ const capsByModel = new Map<string, ModelCaps>();
 const capsInFlight = new Map<string, Promise<ModelCaps | null>>();
 // Failure entries (fetch error / non-OK) are cached as known:false with
 // an expiry so they retry eventually — but NEVER in a tight loop.
-// Field bug 2026-07-07: fetchModelCaps cached nothing on failure, so
+// Regression: fetchModelCaps cached nothing on failure, so
 // updateAttachButtonsState's fetch→then→re-run chain retried a failing
 // endpoint with zero backoff (~500 req/s) until the browser killed the
 // tab (white screen on npx trial installs, whose proxy 502'd this

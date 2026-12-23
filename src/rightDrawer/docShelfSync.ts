@@ -1,9 +1,5 @@
 // Docs shelf sync — keep the OPEN SET and TAB ORDER of the Docs panel
-// the same on every device (2026-10-24). Field: "it confuses me to have
-// different write panel documents and meetings open between my laptop
-// and CAP, and having them synchronized would be useful … any new
-// document that gets opened on one device will get opened by the other,
-// ideally in the background, or at least when the user is in the UI."
+// consistent across devices, including documents opened in the background.
 //
 // Shape (proxy/parley/docShelf.ts owns the record):
 //   outbound — any local shelf change (open/close/reorder) → debounced
@@ -164,7 +160,7 @@ async function applyRemote(remote: any): Promise<void> {
     }
     if (plan.toClose.length) {
       // Offer Undo for closes that arrived from ANOTHER device too (field
-      // 2026-10-26: "closed a doc and didn't see an undo" while two
+      // closing a document hid the undo action while two
       // devices were in use). The doc panel listens and restores from
       // this snapshot; the restore is then contributed back to the shelf.
       const snapshot = snapshotDocs();

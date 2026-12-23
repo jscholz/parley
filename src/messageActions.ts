@@ -1,8 +1,7 @@
 /**
  * @fileoverview Rewind and fork from a message (2026-11-04).
  *
- * Field: "they also have a rewind so that you can undo a send and redirect
- * the conversation … this is basically the exact functionality I want."
+ * Field: offer an undo action
  *
  * The gateway offers two session commands to clients and nothing
  * finer: `/undo N` soft-deletes the last N user turns and everything

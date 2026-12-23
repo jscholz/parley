@@ -53,7 +53,7 @@ export default async function run({ page, log, mock }) {
     chat_id: CHAT,
     question_id: 'clarify_smoke_1',
     kind: 'clarify',
-    question: 'Auto-post nightly as redacted, or generate a draft?',
+    question: 'Auto-post nightly as atlas, or generate a draft?',
     choices: ['Auto-post nightly', 'Nightly draft for me'],
     allow_free_text: true,
     expires_at: Date.now() + 60_000,
@@ -71,7 +71,7 @@ export default async function run({ page, log, mock }) {
       hasFreeText: !!p?.querySelector('.q-freetext'),
     };
   });
-  if (!shape.question.includes('redacted')) throw new Error('question text missing from pop-up');
+  if (!shape.question.includes('atlas')) throw new Error('question text missing from pop-up');
   if (!shape.buttons.includes('Auto-post nightly')) throw new Error(`choice buttons missing: ${JSON.stringify(shape.buttons)}`);
   if (!/\d+(s|m)/.test(shape.countdown)) throw new Error(`countdown not rendering: "${shape.countdown}"`);
   if (!shape.hasFreeText) throw new Error('free-text input missing on allow_free_text question');

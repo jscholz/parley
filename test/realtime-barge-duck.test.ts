@@ -2,11 +2,7 @@
  * @fileoverview The audible cut at barge — src/audio/realtime/realtime.ts
  * `cancelRemotePlayback()` / `restoreRemotePlayback()`.
  *
- * redacted's rule (2026-08-28): "It might be better from a user
- * standpoint if the audio was clipped to synchronize with the barge time
- * that the user hears. So the user understands that everything before
- * the barge is detected will be discarded, but everything immediately
- * afterwards will be captured."
+ * Align the recording boundary with the audible interruption.
  *
  * For that to be honest the cut has to be AUDIBLE. Pre-fix
  * `cancelRemotePlayback()` was a deliberate no-op, so 100-300 ms of

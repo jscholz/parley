@@ -1,5 +1,4 @@
 // The live voice slot's Sage preset and its Test connection button
-// (owner, 2026-12-20).
 //
 //   1  Sage preset: the URL field shows the shape of an address (a
 //      placeholder, not a value), the model is cleared, no key is asked

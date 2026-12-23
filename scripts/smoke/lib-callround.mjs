@@ -2,8 +2,7 @@
 //
 // WHY THIS EXISTS
 //
-// The 2026-08-26 field bug ("every time you reply, some state gets
-// flipped; it doesn't stream from me anymore") was invisible to every
+// The regression (post-reply microphone input was lost) was invisible to every
 // unit assertion in the repo, because every internal gate LOOKED
 // healthy: the bridge logged "resuming mic→Deepgram", it logged
 // "announced listening", the peer stayed connected, the mic track
@@ -30,7 +29,7 @@
 // delta LARGER than the window).
 //
 // NOTE ON RACE-DEPENDENCE: the wedge is not deterministic in talk mode
-// — redacted had working multi-turn calls in the weeks before the field
+// — the user had working multi-turn calls in the weeks before the field
 // report. d9a4905 removed the FAILSAFE; it takes an adversarial
 // ordering to actually trip. That is precisely why the orderings are
 // staged explicitly here instead of hoped for. The stream-mode and

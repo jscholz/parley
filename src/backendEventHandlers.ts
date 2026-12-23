@@ -115,7 +115,7 @@ export function handleReplyDelta({ replyId, cumulativeText, conversation, messag
   // drives suppression, because SSE deltas can arrive AFTER the bridge's
   // `listening` envelope (stall-flush/ring-replay) and would re-arm
   // ttsPlaying with no TTS behind it, wedging the user-transcript path
-  // for the rest of the call (field bug 2026-08-26).
+  // for the rest of the call.
   //
   // `!isReplay` because a replayed envelope is, by definition, text the
   // agent already spoke — there is no TTS round behind it, so arming
@@ -386,7 +386,7 @@ export function handleReplyFinal({ replyId, text, content = [], conversation, me
       : 'turnbased-tts';
     diag(`[reply-route] ${route} replyId=${replyId} len=${finalText.length} turnbased=${turnbased.getState()} webrtcOpen=${webrtcOpen} isReplay=${isReplay}`);
     // Status notes (hindsight "recalled N memories", heartbeats) are not
-    // replies — listen mode must not read them aloud (field 2026-10-23).
+    // replies — listen mode must not read them aloud.
     if (!isReplay && inListen && !webrtcOpen && !isStatusNoteText(finalText) && listenReply.shouldAutoPlay(conversation)) {
       // Use the rendered bubble's id (bare message_id, = spec.key) as the
       // TTS reply id, NOT the sk-${message_id} `replyId` from the adapter.

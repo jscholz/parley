@@ -1,6 +1,6 @@
 """Unit tests for display_doc's local-asset rewriting.
 
-Field report (2026-09-04): the redacted mockup rendered six
+Regression: a sample mosaic mockup rendered six
 broken-image icons in the Docs panel although all six files were present
 on disk under exactly the referenced names.
 

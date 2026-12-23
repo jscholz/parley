@@ -1,7 +1,6 @@
 """Reconcile idempotency under hermes-core compaction-replay double-persist.
 
-Field incident 2026-07-15 (chat parley:redacted, hermes session
-20260715_190037_60a6a385): after an interrupted turn, hermes-core's
+After an interrupted turn, hermes-core's
 context compressor rebuilt the in-memory transcript, stripped the
 ``_db_persisted`` markers, and the next turn-end flush re-appended the
 ENTIRE rebuilt context (129 rows, 74423-74555) into the SAME session —
@@ -41,8 +40,8 @@ from ..parley_db import ParleyDB
 from .. import parley_state as state
 
 
-CHAT_ID = "redacted-c4b4-4c1f-a817-a4a3fd9bccd4"
-SESSION = "20260715_190037_test"
+CHAT_ID = "00000001-0000-4000-8000-000000000001"
+SESSION = "20260101_140000_test"
 
 PRIOR_CONTEXT_HEADER = (
     "[PRIOR CONTEXT — for reference only; not a new message]\n\n[Earlier turns…]"
@@ -52,7 +51,7 @@ COMPACTION_MARKER = (
 )
 
 TOOL_CALLS_JSON = (
-    '[{"id": "call_46T4xvOhMXM2qSfhifOLtoPQ", '
+    '[{"id": "call_1234567890abcdefghijklmn", '
     '"function": {"name": "terminal", "arguments": "{}"}}]'
 )
 
@@ -149,7 +148,7 @@ def _seed_field_shape(db, state_db):
         state_db, "assistant", "", 2036.0, tool_calls=TOOL_CALLS_JSON)
     ids["t_rm"] = _add_msg(
         state_db, "tool", '{"output": "REMOVED /tmp/cca-check"}', 2038.0,
-        tool_name="terminal", tool_call_id="call_46T4xvOhMXM2qSfhifOLtoPQ")
+        tool_name="terminal", tool_call_id="call_1234567890abcdefghijklmn")
     ids["a_done"] = _add_msg(
         state_db, "assistant", "Deleted and verified all four are gone. 🧹", 2044.0)
     ids["u_approve"] = _add_msg(
@@ -170,7 +169,7 @@ def _seed_field_shape(db, state_db):
     })
     state.record_envelope(db, {
         "type": "tool_result", "chat_id": CHAT_ID,
-        "call_id": "call_46T4xvOhMXM2qSfhifOLtoPQ", "tool_name": "terminal",
+        "call_id": "call_1234567890abcdefghijklmn", "tool_name": "terminal",
         "result": '{"output": "REMOVED /tmp/cca-check"}',
     })
     state.record_envelope(db, {
@@ -203,7 +202,7 @@ def _flush_compaction_replay(state_db, flush_ts=3000.0):
         state_db, "assistant", "", flush_ts, tool_calls=TOOL_CALLS_JSON)
     dup["t_rm"] = _add_msg(
         state_db, "tool", "[terminal] ran `rm -rf /tmp/cca-check`", flush_ts,
-        tool_name="terminal", tool_call_id="call_46T4xvOhMXM2qSfhifOLtoPQ")
+        tool_name="terminal", tool_call_id="call_1234567890abcdefghijklmn")
     dup["a_done"] = _add_msg(
         state_db, "assistant", "Deleted and verified all four are gone. 🧹",
         flush_ts)
@@ -276,7 +275,7 @@ def test_replay_flush_on_fresh_parley_db_backfills_once(db, state_db):
         state_db, "assistant", "", 2036.0, tool_calls=TOOL_CALLS_JSON)
     ids["t_rm"] = _add_msg(
         state_db, "tool", '{"output": "REMOVED /tmp/cca-check"}', 2038.0,
-        tool_name="terminal", tool_call_id="call_46T4xvOhMXM2qSfhifOLtoPQ")
+        tool_name="terminal", tool_call_id="call_1234567890abcdefghijklmn")
     ids["a_done"] = _add_msg(
         state_db, "assistant", "Deleted and verified all four are gone. 🧹", 2044.0)
     ids["u_approve"] = _add_msg(
@@ -368,7 +367,7 @@ def test_status_bubble_never_zipped_onto_orchestration_row(db, state_db):
     orch = _add_msg(state_db, "assistant", "", 1001.0,
                     tool_calls=TOOL_CALLS_JSON)
     _add_msg(state_db, "tool", '{"ok": true}', 1002.0, tool_name="terminal",
-             tool_call_id="call_46T4xvOhMXM2qSfhifOLtoPQ")
+             tool_call_id="call_1234567890abcdefghijklmn")
     _add_msg(state_db, "assistant", "done, file written", 1003.0)
     # The heartbeat bubble — nothing in state.db corresponds to it.
     state.record_envelope(db, {

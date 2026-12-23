@@ -1,8 +1,7 @@
 """When the PCM queue overflows, keep the NEWEST audio, not the oldest.
 
 The queue is only drained once the Deepgram WebSocket handshake finishes,
-and that handshake is not always fast. Field, 2026-08-27 21:49 (peer
-c8e08f57):
+and that handshake is not always fast. Example timing:
 
     21:49:21.530  frames=1                    ← first mic frame pumped
     21:49:23.53   pcm queue full; dropping frame   (×100+, one line each)
@@ -10,7 +9,7 @@ c8e08f57):
 
 4.5 s between the mic starting and the consumer starting. Pre-fix the
 queue filled at its 2 s cap and then discarded every subsequent frame, so
-what Deepgram finally received was the first 2 s of his sentence followed
+what Deepgram finally received was the first 2 s of the sentence followed
 by a 2.5 s hole spliced straight onto the resumed audio — "audio in,
 nothing sensible out". Dropping the oldest frame instead keeps the
 surviving audio contiguous AND recent.

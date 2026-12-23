@@ -17,7 +17,7 @@
  *    easy one, or people route around the guard.
  *  - Hand-rolled setups leak. A backgrounded server survives the shell
  *    that started it, and `kill <pid>` misses it because the nohup'd node
- *    spawns a CHILD (redacted, 2026-08-25: two orphaned stacks, found only
+ *    spawns a CHILD (server, 2026-08-25: two orphaned stacks, found only
  *    by `ss -ltn`). This spawns a process GROUP and kills the group.
  */
 import { spawn } from 'node:child_process';
@@ -97,7 +97,7 @@ copyFileSync(path.join(ROOT, 'example.parley.config.yaml'), config);
 // proxy's own files, but the proxy still forwarded to the agent on its
 // default port — and the plugin serves /v1/user-settings to any loopback
 // caller. A real-backend smoke run here (spoken-turn-real, pulled in by a
-// name filter) PUT silenceSec=1 into redacted's ACCOUNT; for two days call
+// name filter) PUT silenceSec=1 into the synced account; for two days call
 // mode sent on every one-second pause. So every outward target points at
 // a port nobody listens on, the setup wizard writes inside the sandbox
 // home instead of the repo .env, and verifyNoUpstream() below proves it

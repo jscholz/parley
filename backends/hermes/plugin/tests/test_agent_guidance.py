@@ -44,8 +44,8 @@ def test_proxy_origin_precedence(guidance, monkeypatch):
     assert guidance.proxy_origin() == "http://127.0.0.1:4001"
     monkeypatch.setenv("SIDECLAW_URL", "http://127.0.0.1:5001/")
     assert guidance.proxy_origin() == "http://127.0.0.1:5001"
-    monkeypatch.setenv("PARLEY_PROXY_ORIGIN", "https://redacted.example:4001")
-    assert guidance.proxy_origin() == "https://redacted.example:4001"
+    monkeypatch.setenv("PARLEY_PROXY_ORIGIN", "https://server.example:4001")
+    assert guidance.proxy_origin() == "https://server.example:4001"
 
 
 def test_register_uses_the_hermes_hook_and_tolerates_its_absence(guidance):
@@ -67,7 +67,12 @@ def test_shipped_skills_are_well_formed_and_owner_agnostic(guidance):
         head = md.read_text().split("---")[1]
         assert re.search(rf"^name:\s*{re.escape(name)}\s*$", head, re.M), name
         assert re.search(r"^description:\s*\S", head, re.M), name
+    # Keep deployment details out of the skills without repeating them here.
+    license_text = (guidance.SKILLS_DIR.parents[3] / "LICENSE").read_text()
+    first, last = re.search(r"Copyright .*?\d{4} (\w+) (\w+)", license_text).groups()
+    login = (first[0] + last).lower()
     for f in guidance.SKILLS_DIR.rglob("*"):
         if f.is_file() and f.suffix in (".md", ".mjs", ".py"):
             body = f.read_text(errors="ignore")
-            assert not re.search(r"jredacted|/home/redacted|redacted's|redacted|#raise", body), f
+            assert login not in body.lower() and first.lower() not in body.lower(), f
+            assert not re.search(r"/home/\w+|\w+-ops|#raise", body), f

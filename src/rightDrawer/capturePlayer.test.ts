@@ -51,7 +51,7 @@ test('fmtClock', () => {
   assert.equal(fmtClock(NaN), '–:––');
 });
 
-// ── playbackFailureMessage (player strip honesty, field 2026-09-19:
+// ── playbackFailureMessage (player strip honesty, Regression:
 //    "play button does nothing" — every failure was swallowed). ──
 test('playbackFailureMessage: the server\'s reason wins when the probe has one', () => {
   assert.equal(

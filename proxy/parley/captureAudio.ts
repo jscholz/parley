@@ -128,8 +128,7 @@ export async function handleCaptureAudio(
     const { size, mtimeMs } = await fs.stat(file);
     // Validator so a browser may KEEP the bytes it already pulled: the
     // media element re-created on every reader render used to refetch
-    // from zero (field 2026-09-19: "switch meetings and back, the cache
-    // seems to get discarded"). `no-cache` = store, but revalidate —
+    // from zero (Regression: switching meetings discarded cached audio). `no-cache` = store, but revalidate —
     // one 304 per element instead of the whole file again. The tag
     // moves whenever the file does (re-stitch, retro segment).
     const etag = `"${size}-${Math.floor(mtimeMs)}"`;

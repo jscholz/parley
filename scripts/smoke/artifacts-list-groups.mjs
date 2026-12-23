@@ -6,8 +6,7 @@
 //       across a reload (per device)
 //   G3  the toolbar holds the back link and the Kind | Recent switch
 //   K1  ⌘⇧A toggles the Artifacts pane; ⌘⇧E toggles Activity
-//       (⌘⇧A used to be Activity — "I want to toggle that bar with my
-//       left hand")
+//       (⌘⇧A previously opened Activity)
 
 import { waitForReady, assert, pollUntil } from './lib.mjs';
 

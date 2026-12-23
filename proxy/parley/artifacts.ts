@@ -173,7 +173,7 @@ export interface ArtifactLookup {
  *  Parley chat as `parley:<uuid>`. A bare id handed to a client opens a
  *  look-alike chat — the history reads fine (reads strip the prefix) but a
  *  send to it starts a NEW agent session (2026-12-18: a doc's "Chat" button
- *  opened redacted under its bare id; the next message landed in a
+ *  opened Design Materials under its bare id; the next message landed in a
  *  stray "0 messages" session as well). Ids that already name a source pass
  *  through. */
 export function clientChatId(id: string): string {

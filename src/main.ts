@@ -302,7 +302,7 @@ function updateSendButtonState() {
 /** Gate the composer's clear (✕) and restore (↩) controls on the state
  *  that makes each meaningful — content in the box, and an un-spent undo
  *  buffer for the bound chat respectively. Neither adds chrome at rest
- *  (redacted, 2026-08-30). Module-level so updateSendButtonState can
+ * . Module-level so updateSendButtonState can
  *  reach it; queries the DOM per call, like its neighbour. */
 function syncComposerEditButtons(): void {
   const input = document.getElementById('composer-input') as HTMLTextAreaElement | null;
@@ -372,7 +372,7 @@ async function populateMicPicker() {
   }
 }
 
-// ─── Offline-first send queue (field 2026-07-21) ────────────────────────────
+// ─── Offline-first send queue (Regression) ────────────────────────────
 // Sends are never GATED on backend.isConnected(): it mirrors the SSE
 // EventSource state, which flaps constantly on spotty mobile links even
 // while a plain POST would succeed (the walking-with-phone case). Every
@@ -779,7 +779,7 @@ async function boot() {
     // otherwise the user is staring at a locked screen with nothing
     // happening, and the unlock-swipe affordance is just confusing.
     // Gate on voiceActive() (memo || dictate || webrtc || listen) OR a
-    // live meeting capture (field ask 2026-07-09: pocketing the phone
+    // live meeting capture (regression: pocketing the phone
     // mid-meeting is exactly what capture is FOR).
     if (!voiceActive() && !getCaptureState().active) {
       try { status.setStatus('Start a call or recording first', 'err'); } catch {}
@@ -962,8 +962,8 @@ async function boot() {
     const serverKnowsRow = !!cached && cached.messageCount > 0;
     if (serverKnowsRow) return;
     // An unstarted chat holding a DRAFT is not abandoned — it is work in
-    // progress (his report 2026-09-08: he started typing in a new chat, an
-    // approval banner pulled him elsewhere, and the draft was gone). The
+    // progress (Regression: a user started typing in a new chat, an
+    // approval changed focus, and the draft was gone). The
     // text itself lives in IDB keyed by chat id, so what this cleanup took
     // was the conversation the draft belonged to, leaving it unreachable.
     // Keep the chat; the drawer paints it a placeholder row (renderList's
@@ -1112,7 +1112,7 @@ async function boot() {
       // brand-new chat the list hasn't picked up yet) do we pay a server
       // round-trip to distinguish "deleted" from "not-yet-listed". This
       // removes the ~1MB blocking fetchSessionMessages that used to gate
-      // EVERY activity jump with no feedback (field 2026-05-29).
+      // EVERY activity jump with no feedback.
       const bare = (x: string) => String(x || '').replace(/^parley:/, '');
       const known = sessionDrawer.getCachedSessions()
         .some((s: any) => bare(s.id) === bare(chatId));
@@ -1179,9 +1179,7 @@ async function boot() {
     msgId: string | null,
   ): Promise<void> => {
     const cmd = approvalCommandForAction(action);
-    // Deliberately does NOT navigate (his ask, 2026-09-08: "when I click an
-    // approve pop-up, don't switch sessions, just route the approve
-    // message"). Approving from a banner while composing elsewhere used to
+    // Deliberately does NOT navigate (Regression: approvals should preserve the current session). Approving from a banner while composing elsewhere used to
     // yank the view — and worse, if the chat you were in was an unstarted
     // new conversation, the switch made it unreachable and the draft went
     // with it. Routing is already chat-pinned: addPendingSend and
@@ -1205,7 +1203,7 @@ async function boot() {
       // chatId pinned at tap time: without it sendMessage targets the
       // module-level active chat, so switching sessions while the
       // drill above is in flight routed /approve into the wrong chat
-      // (field bug 2026-06-12, CAP).
+      // (Regression, CAP).
       const p = backend.sendMessage(cmd, { userMessageId, chatId });
       if (p && typeof (p as any).catch === 'function') {
         (p as Promise<unknown>).then(() => transcriptStore.markPendingSendAccepted(chatId, userMessageId))
@@ -1219,9 +1217,7 @@ async function boot() {
     onPinClick: (chatId, msgId) => { void drillToChatMessage(chatId, msgId); },
     onActivityOpen: (chatId, msgId) => drillToChatMessage(chatId, msgId, { validateExists: true }),
     onApprovalAction: (chatId, action, msgId) => { void sendApprovalAction(chatId, action, msgId); },
-    // Doc reader "Open chat" (2026-08-26: "a link from the meeting
-    // recording doc to the companion session so the user can ask
-    // questions about it") — same drill path as a pin jump, no target
+    // Doc reader "Open chat" (link the recording to its companion session) — same drill path as a pin jump, no target
     // message: land on the session's tail.
     // … or, when the document has a transcript card there, on the card.
     onOpenChat: (chatId, artifactId) => { void drillToChatMessage(chatId, artifactId ?? null); },
@@ -1303,7 +1299,7 @@ async function boot() {
   // prewarm an independent, earlier trigger that doesn't depend on the
   // store's diff/debounce timing landing a `pins-changed` we don't miss —
   // so pins warm in the background instead of staying cold until the first
-  // manual drill (field report: CAP fresh install, all 4 pins loaded only
+  // manual drill (regression: CAP fresh install, all 4 pins loaded only
   // on the first click). Redundant fires are cheap: prewarmedPinKeys skips
   // already-warm windows and prewarmRunning/prewarmDirty single-flights the
   // run, so an extra kick that sees no new pins is a no-op.
@@ -1312,7 +1308,7 @@ async function boot() {
   // Same fix for the activity tray: a cron/agent_reply row click drills via
   // the bounded ?around= window centered on the item's (often DEEP)
   // messageId, so the FIRST click pays the cold round trip and the message
-  // appears ~20s late (field report, CAP 2026-06-15). Warm each activity
+  // appears ~20s late (regression). Warm each activity
   // item's around-window in the background so the click is a cache hit. The
   // (chatId, messageId) is known at ingest, well before the click.
   // `parley:activity-changed` fires on boot hydrate + every local mutation;
@@ -1325,7 +1321,7 @@ async function boot() {
   void prewarmActivityWindows();
   // Notification taps (native push via notifications/native.ts, and the
   // service worker's notificationclick for the installed PWA) funnel here
-  // instead of navigating the document. Field 2026-09-08: a tap called
+  // instead of navigating the document. Regression: a tap called
   // location.assign / client.navigate, which reloaded an already-running
   // app — the CAP shell came back with an unpopulated session list and
   // every tap in a run of notifications paid a full boot. Same drill the
@@ -1603,9 +1599,7 @@ async function boot() {
     // for the session you're on. Completes the keyboard loop — ↑/↓ pick
     // a session (sessionDrawer's document listener, which is live
     // precisely when focus is OUTSIDE a text field), Enter drops into
-    // the reply box, Esc comes back out. His framing, 2026-08-27:
-    // "pressing enter while in session focus should take to composer in
-    // that session."
+    // the reply box, Esc comes back out.
     //
     // Enter is a heavily-overloaded key, so this yields rather than
     // competes: anything focusable that DOES something with Enter keeps
@@ -1757,7 +1751,7 @@ async function boot() {
       }
       // Offline-first: same queued dispatch as the composer path — a
       // draft flushed while the link is down stays `.pending` and POSTs
-      // on reconnect (field 2026-07-21). Previously this was a bare
+      // on reconnect. Previously this was a bare
       // sendMessage whose offline rejection went unhandled.
       // Addressed at flush time (the moment the user committed the
       // dictated text); sendOrQueueMessage carries it into the retry
@@ -1825,7 +1819,7 @@ async function boot() {
   // viewport-aware bubble that hides on iOS tap. See util/tooltip.ts.
   initAppTooltip();
 
-  // TEMPORARY: scroll-jump diagnostic (field report 2026-06-16). Inert
+  // TEMPORARY: scroll-jump diagnostic. Inert
   // unless localStorage 'sk-scroll-diag' === '1'. Remove once diagnosed.
   initScrollDiag();
 
@@ -1893,7 +1887,7 @@ async function boot() {
   // yank the view — worst case, a freshly-minted (still server-unknown)
   // new chat resumes empty and the most-recent fallback repaints the
   // PREVIOUS session over it (the exact "new chat fell back" class,
-  // field 2026-07-21). Reconnect reconciliation of the active chat is
+  // Regression). Reconnect reconciliation of the active chat is
   // the adapter's job (ring replay + epoch-guarded onResume), so the
   // landing runs exactly once.
   let sessionLandingRan = false;
@@ -1973,7 +1967,7 @@ async function boot() {
           // anyway (that is the safety net, and it also covers a tap
           // that lands mid-await); this check is the readable intent,
           // and it keeps us from firing the resume fetches at all.
-          // Field 2026-09-06: without it, boot's begin() took the newer
+          // Regression: without it, boot's begin() took the newer
           // generation 3s after his tap and repainted a different chat
           // under him.
           const userAlreadyNavigated = switchCtl.hasUserNavigated();
@@ -1995,7 +1989,7 @@ async function boot() {
           // Hoisted out of the try below so the fallback can ask whether
           // boot's own switch is still the live one.
           let bootTok: switchCtl.SwitchToken | null = null;
-          // #204 (field 2026-06-12, CAP): resumeSession NEVER throws —
+          // #204 (Regression, CAP): resumeSession NEVER throws —
           // failures come back as `result.error` with an empty
           // transcript, so the try/catch around the boot resume was
           // dead code and an errored fetch (radio not up yet at cold
@@ -2351,7 +2345,7 @@ async function boot() {
   // connection is what tells iOS "this tab is doing real work, don't
   // suspend its JS" — without it, the WebRTC peer's ICE consent
   // freshness pings stop firing in background and the call drops after
-  // ~5 minutes. Field bug 2026-05-24: locked-screen call survived
+  // ~5 minutes. Regression: locked-screen call survived
   // ~6 minutes, then died; relay log showed `visibilitychange hidden
   // → close stream channel` immediately after the lock, followed by
   // `[webrtc] data channel close` six minutes later. The keepalive
@@ -2398,8 +2392,7 @@ async function boot() {
   // handler has already cleared the live per-utterance state.
   let lastDispatchedBubble: { id: string; chatId: string | null } | null = null;
   // Per-window tally of what the half-duplex gate did to user
-  // transcripts. Field 2026-08-27: without this, "the bridge sent
-  // transcripts and the client ate them" and "the bridge sent nothing"
+  // transcripts. Regression: without this, the client discarded delivered transcripts and "the bridge sent nothing"
   // produce byte-identical client logs. Flushed as ONE line when the
   // pipe reopens.
   //
@@ -2561,9 +2554,7 @@ async function boot() {
       }
       // No toast when the text lands in the composer he is looking at:
       // the text appearing IS the notification, and the banner sat over
-      // the composer it was pointing at (his note, 2026-08-31: "it
-      // actually overshadowed the composer, and it's just annoying...
-      // users will figure it out pretty quick").
+      // the composer it was pointing at.
       return;
     }
     const visible = composerDrafts.appendDraft(chatId, trimmed);
@@ -2577,7 +2568,7 @@ async function boot() {
   }
   /** Terminal-call rescue. Wired to webrtcControls.onRescueBufferedSpeech
    *  and run before dictation.reset() on every path that ends a call.
-   *  redacted field bug 2026-08-30: reconnect gave up in the car and
+   *  Regression: reconnect gave up during signal loss and
    *  several minutes of dictation were deleted with no trace. */
   function rescueBufferedSpeech(reason: string): void {
     const text = drainUnsentSpeech();
@@ -2703,7 +2694,7 @@ async function boot() {
     if (ev.type !== 'transcript' || typeof ev.text !== 'string') return;
     if (ev.role === 'assistant') {
       // Talk-mode suppression arming rides the DATA CHANNEL, not the SSE
-      // reply stream (field bug 2026-08-26). The bridge forwards every
+      // reply stream. The bridge forwards every
       // assistant delta it TTSes over this ordered channel, and its
       // `listening` envelope is guaranteed to arrive AFTER the last
       // delta of the last TTS round — so a ttsPlaying armed here always
@@ -2731,7 +2722,7 @@ async function boot() {
       // for full playback coverage; client-side BargeWindow handles
       // the legitimate barge case independently.
       //
-      // Diagnostics (field 2026-08-27): these drops were INVISIBLE — a
+      // Diagnostics: these drops were INVISIBLE — a
       // reply window that eats a final of real pre-reply speech and a
       // wedged round that receives nothing look identical in the log.
       // Count what the gate drops, attributed to the reply window vs
@@ -2744,7 +2735,7 @@ async function boot() {
       // STT and cannot become a transcript in the first place. Any user
       // transcript that arrives after a barge is therefore genuine
       // speech BY CONSTRUCTION, and dropping it only loses the user's
-      // words: field 2026-08-27 23:04:25 ate his first post-barge
+      // words. A previous version dropped the first post-barge
       // interim AND final ("during barge drain: 1 interim/1 final")
       // while the bridge journal showed it had delivered them
       // (`first post-TTS transcript (round=2 final=False len=11)`).
@@ -2770,8 +2761,8 @@ async function boot() {
       // minted a pendingSend for it via ensureUserBubble(''), leaving
       // an EMPTY user bubble after every dispatch — which in turn
       // baited the projection's thinking placeholder into rendering an
-      // empty redacted bubble under it (the two ghost bubbles of the
-      // 2026-08-27 field screenshot). It has no dictation effect either
+      // empty ATLAS bubble under it (the two ghost bubbles of the
+      // regression). It has no dictation effect either
       // (handleUserFinal no-ops on empty). Ignore it entirely.
       if (typeof ev.text !== 'string' || !ev.text.trim()) return;
       if (!ev.is_final) {
@@ -2785,7 +2776,7 @@ async function boot() {
         ensureUserBubble(display);
         setUserBubbleText(display);
         // Speech continuing inside a sendword candidate's confirm window
-        // cancels it (mid-sentence "over", field 2026-10-12).
+        // cancels it (mid-sentence "over", Regression).
         webrtcDictation.handleUserInterim(ev.text);
         return;
       }
@@ -2831,7 +2822,7 @@ async function boot() {
   // already looked up when the first onComposerState fires.)
 
   // ── Composer clear (✕) + restore (↩) ────────────────────────────────
-  // redacted, 2026-08-30: "a very subtle x" that shows only when the
+  // Regression: a discreet close control that shows only when the
   // composer has content and clears it, plus a restore icon that shows
   // only while the cleared text can be put back. This is the discard
   // gesture for dictation the call-end rescue parks here — the reason
@@ -2992,7 +2983,7 @@ async function boot() {
    *  `bottom: calc(var(--composer-height) + …)`) how tall it is — on THOSE
    *  ELEMENTS, never on :root.
    *
-   *  Field 2026-11-29 (perfWatch, his Mac): every Shift+Enter, paste and
+   *  Regression (perfWatch, a Mac): every Shift+Enter, paste and
    *  line-deleting Backspace cost 115–180 ms of forced style+layout, "lags
    *  almost a second" in a burst. The height used to be written to
    *  document.documentElement; a custom property on the root is inherited
@@ -3077,7 +3068,7 @@ async function boot() {
     const transcriptEl = document.getElementById('transcript');
     // Was the reader at the LITERAL bottom edge (chat.BOTTOM_EDGE_SLACK_PX,
     // 8px — not the generous 300px zone, which yanked a reader sitting
-    // ~50px up on every keystroke, field 2026-09-0x)? Read before the
+    // ~50px up on every keystroke, regression)? Read before the
     // height changes; a growing composer must not push the live edge out
     // of view for someone who was on it.
     const wasPinned = transcriptEl
@@ -3097,7 +3088,7 @@ async function boot() {
   // Spell/grammar checking in the box. Browsers re-check the PARAGRAPH
   // around the caret on every selection change; a dictated message is one
   // paragraph of thousands of characters, so every arrow key re-checked
-  // all of it and the caret visibly lagged (field 2026-11-17; measured in
+  // all of it and the caret visibly lagged (Regression; measured in
   // smoke composer-input-latency-probe: ArrowLeft in a 4.7k-char draft
   // 272 ms keydown→paint with spellcheck on, 16 ms off; typing unaffected).
   // Rule: on (per-device setting) while the draft is short enough for the
@@ -3173,7 +3164,7 @@ async function boot() {
       // (stub backend still on its echo LLM) a send is HELD, not errored
       // — the wizard opens and the text stays in the composer.
       if (setupWizard.gateIfNeeded()) return;
-      // NO connectivity gate here (field 2026-07-21): isConnected()
+      // NO connectivity gate here: isConnected()
       // mirrors the SSE EventSource, which flaps on spotty links while
       // a POST would succeed. The send proceeds optimistically; a
       // connectivity failure queues it for reconnect (sendOrQueueMessage)
@@ -3310,7 +3301,7 @@ async function boot() {
       autoResize();
       updateSendButtonState();
     } else if (draft.hasContent()) {
-      // NO connectivity gate (field 2026-07-21): flush unconditionally —
+      // NO connectivity gate: flush unconditionally —
       // the draft's onFlush path dispatches via sendOrQueueMessage, so a
       // flush while the link is down renders a `.pending` bubble and
       // POSTs on reconnect instead of swallowing the tap.
@@ -3354,7 +3345,7 @@ async function boot() {
   // the failed pendingSend so the user can re-send. Mirrors the old
   // chat.markBubbleFailed onRetry callback the reconciler replaces.
   //
-  // Field bug #224 (2026-06-12): Retry restored the TEXT but silently
+  // Regression #224: Retry restored the TEXT but silently
   // dropped the attachment — the user re-sent a photo-less message
   // without noticing. Inline (data:) echo attachments survive in the
   // pendingSend, so rebuild Files from them and re-queue. Large
@@ -3398,7 +3389,7 @@ async function boot() {
   // popover; main.ts supplies onDispatch.
   //
   // onDispatch renders an OPTIMISTIC user bubble before POSTing, same
-  // as sendTypedMessage's regular-text path. Field bug 2026-05-17:
+  // as sendTypedMessage's regular-text path. Regression:
   // without the optimistic bubble, slash-command replies (which
   // are fast — millisecond turns for diagnostic commands like
   // /agents) raced ahead of the server's out-of-turn user_message
@@ -3513,7 +3504,7 @@ async function boot() {
       // CAP shell: the web view's built-in picker shows a BLACK preview
       // when the app's camera permission is off (iOS gives no error), so
       // go through the native camera plugin, which asks explicitly and
-      // lets us say what is wrong (field 2026-09-13). Falls back to the
+      // lets us say what is wrong. Falls back to the
       // file input when the plugin is unavailable.
       if (document.documentElement.classList.contains('capacitor-app')) {
         const cam = await import('./native/cameraCapture.ts');
@@ -3668,7 +3659,7 @@ async function boot() {
   const btnNewChat = document.getElementById('sb-new-chat');
   if (btnNewChat) {
     btnNewChat.onclick = async () => {
-      // NO connectivity gate (field 2026-07-21, walking-test): new chat
+      // NO connectivity gate (Regression, walking-test): new chat
       // is FULLY LOCAL — backend.newSession() mints the chat_id
       // synchronously and its only I/O is a fire-and-forget IDB
       // setActive; there is no server-side rotation call (the server
@@ -3698,7 +3689,7 @@ async function boot() {
       //
       // Each of those would FALSELY trigger the no-op, leaving the
       // user on the existing (populated) chat and making the click
-      // look like "New chat opened an existing chat" (redacted field
+      // look like "New chat opened an existing chat" (the user field
       // bug 2026-06-23). The store check is shape-agnostic — any
       // row in ANY of the three buckets (durable, inflight, pendingSends)
       // counts as content. Durable alone is not enough — between
@@ -3746,7 +3737,7 @@ async function boot() {
       // new-chat never bumped the generation), repaints the PRIOR session's
       // transcript over the fresh new chat, and re-commits viewed. Bumping
       // gen here makes that continuation bail; clearing optimistic re-points
-      // focusedId() at the new chat. Field bug 2026-06-16 (new-session glitch).
+      // focusedId() at the new chat. Regression (new-session glitch).
       switchCtl.invalidate();
       switchCtl.setOptimistic(null);
       // Intentionally do NOT stop streaming or cancel memo — new-chat is a
@@ -3763,7 +3754,7 @@ async function boot() {
         // → chat.ts scroll listener saves scrollTop=0 against
         // viewedSessionIdRef (which still points at prevViewed) →
         // prevViewed's saved scroll position is poisoned to 0. Restore
-        // on return reads 0 → scrollTo top. Field bug 2026-05-24
+        // on return reads 0 → scrollTo top. Regression
         // (scroll_save_failing2.mov): mid-history → New chat → send
         // → return jumped to top of prior chat.
         chat.saveCurrentScrollPosition();
@@ -3791,12 +3782,12 @@ async function boot() {
       // persistence — durability, not correctness — and IDB writes
       // queue behind whatever else is writing, which made new-chat
       // "sometimes instant, sometimes seconds" on a busy profile
-      // (field 2026-07-13). Fire-and-forget; a reload racing the write
+      //. Fire-and-forget; a reload racing the write
       // just boots into the previous session, same as before the mint.
       void backend.newSession?.();
       // Hard-reset the on-screen transcript before painting the blank chat.
       // transcriptStore.clearAll above drops the projection BUBBLES, but two
-      // DOM artifacts survive it (field bug 2026-06-16):
+      // DOM artifacts survive it:
       //   - KEYLESS `.line.system` rows the reconciler deliberately
       //     PRESERVES. Post-phase-4 these come only from the boot
       //     HTML-snapshot restore (addSystemLine now writes keyed
@@ -3849,7 +3840,7 @@ async function boot() {
       // maybeLoadEarlier sees the stale hasMore and fires a bogus
       // load-earlier for the chat we just LEFT (top edge spinner over
       // a brand-new chat + a wasted fetch whose paint gets refused
-      // downstream; field nit 2026-07-13).
+      // downstream; Regression).
       chat.setPaginationState(null, false, null, false);
       chat.addSystemLine('New chat started');
       // New chat is always parley-source; ensure composer is enabled
@@ -3863,12 +3854,9 @@ async function boot() {
       // active highlight (new one isn't in response_store.db yet —
       // the optimistic placeholder row covers it).
       sessionDrawer.refresh();
-      // No auto-cleanup of empty drawer rows. Removed 2026-05-05 after
-      // confirmed data loss: at least 2 parley sessions
-      // (20260430_092241_ff0bada3 "Series A pitch deck init",
-      // 20260501_062917_89254e19 "YouTube investment memo") were wiped
-      // by this sweep when their messageCount transiently read 0 during
-      // agent session-rotation/compression. Reaches into server state
+      // Never auto-delete apparently empty sessions. Message counts can
+      // transiently fall to zero during session rotation or compaction.
+      // A previous sweep deleted real conversations. Reaches into server state
       // for "tidiness" — a backend-destructive optimization with no
       // user signal. Hard rule: parley never auto-deletes
       // server-side data. Stale empty rows live in the drawer until the
@@ -3974,7 +3962,7 @@ async function boot() {
 
   // ── A chat switch while the mic is still running ────────────────────
   //
-  // redacted's rule binds a dictation to the chat recording started in,
+  // the original rule binds a dictation to the chat recording started in,
   // which leaves one question the rule doesn't answer: what happens to
   // the RECORDER when the user walks away mid-sentence? The two modes
   // get different answers because their recorder UIs mean different
@@ -4070,7 +4058,7 @@ async function boot() {
     // The transcript can land seconds — or, via the durable outbox
     // retry, minutes — later; the anchor slides with edits in between
     // so the text lands where the utterance was aimed, not wherever
-    // the caret sits at flush time (redacted field bug 2026-07-21).
+    // the caret sits at flush time.
     const dictateAnchorId = dictateToComposer ? composer.createAnchor(initialCursor) : null;
     // …and BIND THE DICTATION to the chat it is being spoken into, at the
     // same instant. The anchor answers "where in the box"; this answers
@@ -4495,7 +4483,7 @@ async function boot() {
         // chunking + timeout budgets), sendword strip, and auto-send.
         // The previous inline fetch here had NO timeout and NO
         // persistence: a dead connection mid-call hung the turn and
-        // ending the call evaporated it (2026-06-10 field report).
+        // ending the call evaporated it (2026-06-10 regression).
         // chatId captured now so a late flush never sends cross-chat.
         try {
           const chatId = resolveOrMintSendChatId();
@@ -4716,7 +4704,7 @@ async function boot() {
     // "still recording" zone; outside the padded rect arms discard.
     // 200ms originally — too tight for a deliberate "tap" gesture
     // (natural finger lift takes ~250ms). Was 350ms (iOS long-press
-    // range) but felt laggy in field use 2026-05-09; 280 splits the
+    // range) but felt laggy in regression; 280 splits the
     // difference: PTT triggers crisply for deliberate holds while
     // ~250ms tap-releases still classify as taps. If you start hitting
     // "I tapped to toggle but it recorded" misfires, bump back up.
@@ -5795,7 +5783,7 @@ async function boot() {
   // Registered in CAPTURE phase (third arg `true`) so we run BEFORE any
   // other document-level keydown handler that might preventDefault or
   // stopPropagation us (e.g. the debug-panel Ctrl+Shift+D handler at
-  // boot, or any future addition). Field reports of "⌘⇧D does nothing
+  // boot, or any future addition). regressions of "⌘⇧D does nothing
   // regardless of cursor" pointed at exactly this scenario — handler
   // ordering / phase gymnastics. Capture-phase first listener with
   // stopPropagation gives the global hotkeys deterministic priority.
@@ -5894,8 +5882,7 @@ async function boot() {
           (needAlt ? e.altKey : !e.altKey) &&
           (needShift ? e.shiftKey : !e.shiftKey);
         if (modifierOK && (needMeta || needCtrl)) {
-          // ⌘0 → All docs (his ask, 2026-08-26: "cmd+0 for going to all
-          // docs") — completes the browser-tab idiom under the SAME
+          // ⌘0 → All docs (Regression: open the full document list with the keyboard) — completes the browser-tab idiom under the SAME
           // stored prefix as ⌘1…9 (no new setting key; a synced key
           // costs two places — settings.ts + frontend-config). Routes
           // through openAllDocs: the identical list-view aim + select
@@ -5992,9 +5979,7 @@ async function boot() {
       btn?.click();
       return;
     }
-    // ⌘⇧A = Artifacts (2026-11-07: "I use that hotkey, but it does it
-    // via the notifications pane … I want to toggle that bar with my
-    // left hand"). Activity moved to ⌘⇧E: left-hand, and free in Chrome
+    // ⌘⇧A = Artifacts (provide a left-hand shortcut). Activity moved to ⌘⇧E: left-hand, and free in Chrome
     // and Safari (⌘⇧N is a new window, ⌘⇧Z is redo in a field).
     if (matches((s as any).hotkeyToggleArtifacts)) {
       claim();

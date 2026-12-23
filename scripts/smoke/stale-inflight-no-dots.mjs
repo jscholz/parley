@@ -1,6 +1,4 @@
-// Contract (2026-09-15 — his report: "i keep reopening old sessions and
-// that thinking thing is still there … these signals need to be
-// correlated with real agent state"): the in-flight indicator follows the
+// Contract (2026-09-15 — Regression: old sessions showed stale activity): the in-flight indicator follows the
 // SERVER's word on whether a turn is running (items `turnActive`), never
 // history alone.
 //

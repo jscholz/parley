@@ -1,7 +1,5 @@
 // #230b field fix: the scroll-load edge spinner must be an INSTANT,
-// reliable "loading from server" signal. Field complaint: "the spinner
-// should be instant ... and once the request is initiated it shouldn't go
-// away until loaded" — the old 150ms fade-in delay made it blink in and
+// reliable "loading from server" signal. Field complaint: the loading indicator appeared late — the old 150ms fade-in delay made it blink in and
 // out on slow links. Two invariants locked here (the sibling
 // scroll-load-shows-spinner covers basic show/hide):
 //   (a) INSTANT: the `.visible` state has no fade-in transition delay.

@@ -2,7 +2,7 @@
 // ACTIONABLE in the Activity tray even if a server refresh races in
 // before the server snapshot knows about it.
 //
-// Field bug (2026-06-06): the pending approval did not surface in the
+// Regression: the pending approval did not surface in the
 // activity bar quickly enough for the user to tap inline Approve/Deny —
 // by the time it appeared it was already resolved. Root cause is a
 // clobber race in activityStore.refreshFromServer: a pending approval is

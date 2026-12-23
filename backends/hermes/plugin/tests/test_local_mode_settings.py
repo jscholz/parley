@@ -379,9 +379,9 @@ def test_memory_status_reads_the_unit_and_the_journal(monkeypatch):
     import datetime as dt
     now = dt.datetime(2026, 9, 7, 12, 0, 0, tzinfo=dt.timezone.utc)
     journal = "\n".join([
-        "2026-09-07T10:00:00+0000 box hindsight[1]: RETAIN_BATCH START: redacted",
+        "2026-09-07T10:00:00+0000 box hindsight[1]: RETAIN_BATCH START: alex",
         "2026-09-07T10:01:00+0000 box hindsight[1]: extraction failed: boom",
-        "2026-09-07T11:57:00+0000 box hindsight[1]: RETAIN_BATCH START: redacted",
+        "2026-09-07T11:57:00+0000 box hindsight[1]: RETAIN_BATCH START: alex",
         "2026-09-07T11:58:00+0000 box hindsight[1]: RateLimitError from upstream",
     ])
 
@@ -445,7 +445,9 @@ def test_memory_profile_script_default_resolves_inside_this_repo(monkeypatch):
     monkeypatch.delenv("PARLEY_MEMORY_PROFILE_SCRIPT", raising=False)
     script = st._memory_profile_script()
     assert script.is_absolute()
-    assert "redacted" not in str(script)
+    from pathlib import Path
+    assert "-private" not in str(script)
+    assert script.resolve() == Path(__file__).resolve().parents[2] / "scripts" / "apply-memory-profile.sh"
     assert script.parts[-3:] == ("hermes", "scripts", "apply-memory-profile.sh")
     assert script.exists()
     import os as _os

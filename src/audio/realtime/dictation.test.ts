@@ -1,7 +1,7 @@
 /**
  * @fileoverview Pause/resume the dictation silence timer across a
- * 'reconnecting' window. Regression test for redacted field bug
- * 2026-06-23 — bike ride, realtime CALL mode, two green→yellow network
+ * 'reconnecting' window. Regression test for a reconnect failure
+ * Unstable network, realtime CALL mode, two green→yellow network
  * wobbles each wiped the in-flight utterance buffer and forced the user
  * to start the message over. Fix preserves the buffer through the gap
  * and holds the silence countdown so the half-utterance doesn't
@@ -35,7 +35,7 @@ import * as settings from '../../settings.ts';
 // production default is 30s — we override before each test.
 const FAST_SILENCE_SEC = 0.05;  // 50 ms
 
-describe('dictation — reconnect buffer preservation (redacted bug 2026-06-23)', () => {
+describe('dictation — reconnect buffer preservation (Regression)', () => {
   let bubbles: string[];
 
   beforeEach(() => {
@@ -217,7 +217,7 @@ describe('dictation — sendword commitDelaySec grace window (2026-08-04 audit f
   });
 
   it('speech continuing inside the window means "over" was mid-sentence: no send, words kept', async () => {
-    // Field 2026-10-12: "…And it fell over / Because people didn't believe"
+    // Regression: an embedded send word split a sentence
     // sent at "fell over" with a 1.5 s delay set. A later final is
     // continued speech — the candidate is cancelled, not ridden along.
     dictation.handleUserFinal('and it fell over');
@@ -268,7 +268,7 @@ describe('dictation — sendword commitDelaySec grace window (2026-08-04 audit f
   });
 });
 
-describe('dictation — takeBufferedText rescue drain (redacted bug 2026-08-30)', () => {
+describe('dictation — takeBufferedText rescue drain (Regression)', () => {
   beforeEach(() => {
     settings.set('silenceSec', 30);
     settings.set('commitPhrase', '');

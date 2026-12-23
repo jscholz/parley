@@ -312,7 +312,7 @@ def _items_by_user_id(
         # This used to test `[CONTEXT COMPACTION` inline and so missed
         # the compressor's `[PRIOR CONTEXT —` merged-summary header,
         # which an in-place (non-child) compaction re-persists into the
-        # SAME session on every post-compaction flush. Field 2026-09-04:
+        # SAME session on every post-compaction flush. Regression:
         # one 55 KB `[PRIOR CONTEXT —` blob had accumulated SIXTEEN
         # copies in a single chat and all sixteen were served to the
         # PWA, which is a large part of why that transcript ground the
@@ -432,7 +432,7 @@ def resolve_inflight(adapter, chat_id: str) -> Tuple[bool, list]:
     final — left a phantom entry that this endpoint replayed as
     ``inflight`` forever, so every reopen of that chat painted a user
     message with no reply and the PWA showed "Thinking" for a turn that
-    had been dead for hours (field 2026-09-13/15). Now the buffer is
+    had been dead for hours. Now the buffer is
     consulted ONLY while the turn is live; a phantom is evicted on sight.
     """
     active = turn_is_active(adapter, chat_id)
@@ -682,8 +682,7 @@ async def handle_get_items(adapter, request: "web.Request") -> "web.Response":
         "first_id": first_id,
         "has_more": has_more,
         # Authoritative "is the agent working on this chat right now".
-        # The PWA gates every in-flight indicator on it (his 2026-09-15
-        # report: reopening old sessions showed a permanent "Thinking").
+        # The PWA gates every in-flight indicator on it (previously, reopening old sessions showed a permanent "Thinking").
         "turn_active": turn_active,
         # Capability + per-message marks: this backend brackets turns with
         # turn_start/turn_end envelopes, so the PWA may stop inferring.

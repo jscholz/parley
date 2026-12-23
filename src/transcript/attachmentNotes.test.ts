@@ -39,7 +39,7 @@ test('a reduced PDF block yields its user-facing note; the bubble text still hid
   assert.deepEqual(pdfNotices('Complete PDF, no note'), []);
 });
 
-test('the gateway memory-context block stored in a multimodal user row is hidden (field 2026-10-20)', () => {
+test('the gateway memory-context block stored in a multimodal user row is hidden (Regression)', () => {
   const t = 'Can’t copy these numbers\nPls fix now and in future\n\n[Image attached at: /tmp/parley-attach-x.png]\n[screenshot]\n<memory-context>\n[System note: recalled]\n\n- fact one\n</memory-context>';
   assert.equal(stripAttachmentNotes(t), 'Can’t copy these numbers\nPls fix now and in future');
 });

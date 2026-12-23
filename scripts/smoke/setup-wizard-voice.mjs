@@ -1,8 +1,6 @@
 // Step 2, Voice — rendered from the AUDIO BRIDGE's provider catalogue (the
 // mock plays the bridge; the proxy's real translation builds the document).
-// The owner, 2026-12-19: "This menu should have a list of options for voice
-// models, including options for both speech to text and text to speech, and
-// duplex. And this should be the right arrow expand thing."
+// Offer both speech input and output options
 //
 //   1  one group per slot, the catalogue's options in its order; capability
 //      caveats and notes are the catalogue's own sentences

@@ -1,5 +1,5 @@
 """Mid-turn replay must not crash when tool_call ``started_at`` (ISO string
-from the adapter) meets tool_result ``ts`` (epoch float) — field 2026-09-07:
+from the adapter) meets tool_result ``ts`` (epoch float) — Regression:
 every GET /items for an in-flight turn with ≥1 call+result raised TypeError."""
 import datetime as dt
 import time

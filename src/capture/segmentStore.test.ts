@@ -1,5 +1,5 @@
 // IndexedDB backend: a connection the browser closed underneath us is
-// reopened, not reported (field 2026-10-11: "Could not start recording:
+// reopened, not reported (Regression: "Could not start recording:
 // Failed to execute 'transaction' on 'IDBDatabase': The database
 // connection is closing" on Start meeting — WebKit had evicted the
 // handle cached since the app last woke). Fake IDBFactory: one shared

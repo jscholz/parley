@@ -90,7 +90,7 @@ function unreadChatIds(): Set<string> {
 /** Sum of unread across every chat — the app-icon badge number.
  *  DEFINED as Σ unreadFor(id): the OS badge and the sidebar row chips
  *  read the SAME per-chat accessor, so they cannot disagree by
- *  construction (field bug 2026-07-09: the old total counted
+ *  construction (Regression: the old total counted
  *  marked-unread chats that unreadFor() ignored — two formulas over
  *  one map, permanently divergent surfaces). */
 function totalUnread(): number {

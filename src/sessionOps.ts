@@ -70,7 +70,7 @@ export function recentlyDeletedSize(): number {
 }
 
 // ── Pending renames ─────────────────────────────────────────────────────
-// The optimistic-rename twin of recentlyDeleted (field 2026-07-22: rename
+// The optimistic-rename twin of recentlyDeleted (Regression: rename
 // patched the in-memory row instantly — latency audit A3 — but a list
 // response already IN FLIGHT at rename time landed seconds later carrying
 // the OLD title and repainted it over the optimistic one until the

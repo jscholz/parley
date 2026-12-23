@@ -1,5 +1,4 @@
-// Contract (field 2026-09-12: "sometimes … session names don't load and I
-// have to refresh" — the Pinned panel captioned pins with raw id slugs):
+// Contract (Regression: session names were missing until reload — the Pinned panel captioned pins with raw id slugs):
 // a pin caption names its source chat by TITLE, and when the pins paint
 // before the session list has loaded, the caption is re-rendered the
 // moment the list arrives — no manual refresh.

@@ -24,7 +24,7 @@
 import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
 
 export const NAME = 'tool-row-cold-load-many-turns';
-export const DESCRIPTION = 'many-turn cold-load: activity rows stay inline per-turn (redacted field repro)';
+export const DESCRIPTION = 'many-turn cold-load: activity rows stay inline per-turn (the user field repro)';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 

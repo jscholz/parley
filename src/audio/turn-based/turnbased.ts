@@ -707,8 +707,7 @@ function clearSendwordCommitTimer(): void {
  *  call only from state==='armed'; otherwise no-op. */
 export function commitFromSendword(): void {
   if (state !== 'armed') return;
-  // A match is a CANDIDATE (field 2026-10-12: "if I use the word over in
-  // a sentence, it immediately sends"). With commitDelaySec > 0 it
+  // A match is a CANDIDATE (Regression: mid-sentence send words dispatched prematurely). With commitDelaySec > 0 it
   // commits when that window elapses unless the detector reports speech
   // continuing past the phrase (cancelSendwordCommit); 0 = instant. The chime marks the real commit, so it
   // never plays for a mid-sentence "over"; it still lands before the

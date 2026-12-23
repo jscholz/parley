@@ -1,7 +1,6 @@
-"""Turn lifecycle from hermes' processing hooks (field 2026-09-23).
+"""Turn lifecycle from hermes' processing hooks.
 
-His report: "I come back to chats that are finished and I see it
-thinking … it can run for many minutes afterwards." Slack stayed crisp
+Completed chats continued showing activity. Slack stayed crisp
 because its adapter rides ``on_processing_start``/``on_processing_complete``
 (👀 on, 👀 off); the Parley plugin implemented neither, so the PWA
 guessed from typing pulses and a straggler typing after the final
@@ -229,7 +228,7 @@ def test_real_reply_marks_turn_replied_interim_does_not(plugin, monkeypatch):
 
 
 def test_internal_event_without_message_id_closes_its_own_turn(plugin, monkeypatch):
-    """Field 2026-10-05: a watch-pattern / delegation-complete injection is a
+    """Regression: a watch-pattern / delegation-complete injection is a
     ``MessageEvent(internal=True)`` with NO message_id. start() minted a
     random turn id, complete() looked up "" — the turn never closed and the
     chat showed "Thinking" after every later turn until a gateway restart."""
@@ -270,7 +269,7 @@ def test_nameless_complete_closes_the_oldest_anonymous_turn_only():
     assert lc.is_active("c1") is False
 
 
-# ── metadata must stay EMPTY on inbound events (field report 2026-11-10) ──
+# ── metadata must stay EMPTY on inbound events (Regression) ──
 #
 # hermes ≥ 298a96d51c refuses admission of any non-WhatsApp event that
 # carries metadata ("Native admission refused: invalid_params (metadata)"),

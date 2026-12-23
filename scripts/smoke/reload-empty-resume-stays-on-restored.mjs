@@ -1,4 +1,4 @@
-// Residual #225 / #239 (field 2026-06-14): a plain reload yanked the user
+// Residual #225 / #239: a plain reload yanked the user
 // to the most-recently-active chat — the busy agent thread — instead of the
 // chat they were on.
 //

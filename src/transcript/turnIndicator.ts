@@ -1,5 +1,5 @@
 /**
- * @fileoverview Turn-status indicator decision model (field 2026-09-08).
+ * @fileoverview Turn-status indicator decision model.
  *
  * Bug: the in-transcript "Working" bubble (`transcript/store.ts`'s
  * `turnStatus`, rendered by projection.ts as the bottom-pinned
@@ -187,8 +187,7 @@ export function noteTurnStarted(chatId: string, opts: NoteOpts = {}): void {
 /** A turn finished: clear the indicator now rather than waiting for the
  *  staleness sweep.
  *
- *  Field 2026-09-11: "stale thinking dots at the end of turns, which go
- *  away when I do /agents or /status." Nothing was wired to the definitive
+ *  Regression: thinking dots persisted after completion Nothing was wired to the definitive
  *  end-of-turn signal, so the dots sat there for up to
  *  TURN_INDICATOR_STALE_MS + the sweep's own interval — and the reason a
  *  slash command "fixed" it is that the next turn's envelopes reset the

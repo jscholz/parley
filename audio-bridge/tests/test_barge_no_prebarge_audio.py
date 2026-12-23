@@ -3,8 +3,7 @@
 This file used to pin the opposite contract (ef904f3's "barge ring":
 capture gated mic audio while the bridge's Silero policy reported
 speech, replay it into Deepgram at gate release so an interruption
-didn't start mid-word). The walk test of 2026-08-28 11:20 showed why
-that could not stand.
+didn't start mid-word). Speaker bleed broke that assumption.
 
     11:20:36.708  barge-policy speech-active (sustained 7 frames, p=0.784)
     11:20:37.687  barge-policy speech-inactive (sustained silence 25 frames)
@@ -14,8 +13,7 @@ that could not stand.
                   mic audio flushed to Deepgram ahead of live frames
 
 There is no `barge halted TTS` line in that round because the CLIENT
-never barged — redacted had said "give me a quick reply that I won't
-interrupt" and then stayed quiet. What fired was the BRIDGE's Silero,
+never barged during playback. What fired was the BRIDGE's Silero,
 on the agent's own voice bleeding out of the speaker at |amp| 0.61.
 The ring then replayed 1.74 s of the agent's own speech into Deepgram
 as if it were the user: the "1 2 3 … zero" feedback-loop class,
@@ -28,12 +26,9 @@ verdict may authorise sending gated audio to Deepgram, and since ALL
 gated audio is by definition pre-barge, the ring has no remaining
 purpose and is gone.
 
-What replaced it is redacted's own rule, in his words:
+The replacement rule is simple.
 
-    "It might be better from a user standpoint if the audio was clipped
-    to synchronize with the barge time that the user hears. So the user
-    understands that everything before the barge is detected will be
-    discarded, but everything immediately afterwards will be captured."
+    Align the recording boundary with the audible interruption.
 
 The client now makes that cut audible (realtime.ts cancelRemotePlayback
 ramps the remote output to silence in 25 ms), so the echo stops at the
@@ -183,7 +178,7 @@ def _scenario(pre=5, bleed=40, barge=30, post=60):
 
 @pytest.mark.asyncio
 async def test_bridge_vad_alone_never_sends_one_gated_byte(monkeypatch):
-    """THE round-0 regression, 2026-08-28 11:20:38.
+    """Round-zero regression.
 
     The bridge's Silero fires during the playback window (here on
     `BARGE`-shaped frames — in the field it was the agent's own voice at

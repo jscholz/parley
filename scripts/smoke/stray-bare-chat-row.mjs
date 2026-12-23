@@ -1,7 +1,7 @@
 // A stray LOCAL chat row under a bare id (no `parley:`) must never be
 // shown, reopened, or deleted through.
 //
-// 2026-12-18 (field): a document's "Chat" button opened redacted
+// Regression: a document's "Chat" button opened Design Materials
 // under the agent store's bare uuid. The history read fine (reads strip the
 // prefix); the next send went to the bare id, the client hydrated a local
 // row for it, and — the server never lists a bare id — that row stayed in
@@ -22,13 +22,13 @@ export const DESCRIPTION = 'A local chat row under a bare id (no parley:) is dro
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
-const UUID = 'redacted-0000-4000-8000-bareidtwin01';
+const UUID = '12345678-0000-4000-8000-bareidtwin01';
 const REAL = `parley:${UUID}`;
 const OTHER = 'parley:188ebca3-0000-4000-8000-bareidother1';
 
 export function MOCK_SETUP(mock) {
   mock.addChat(REAL, {
-    title: 'redacted', source: 'parley',
+    title: 'Design Materials', source: 'parley',
     messages: [
       { role: 'user', content: 'real-msg', timestamp: Date.now() / 1000 - 120 },
       { role: 'assistant', content: 'real-reply', timestamp: Date.now() / 1000 - 119 },

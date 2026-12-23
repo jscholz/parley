@@ -1,6 +1,5 @@
 // Pure decision for reconciling this device's Docs shelf with the shared
-// one (2026-10-24, field: "my expectation is for these to merge open
-// documents rather than intersect them" — the first build closed every
+// one (regression: merge open documents across devices — the first build closed every
 // doc the phone had that the laptop's shelf lacked, on first contact).
 //
 // The rule: a doc is closed here ONLY when this device has previously

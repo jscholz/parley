@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Ship the Open-in-chat harness to redacted and run it there.
+# Ship the Open-in-chat harness to a remote Mac and run it there.
 #
-# The Mac sits far from redacted/London, so the real network latency that
+# The Mac sits far from the server, so the real network latency that
 # surfaces the drill race is in play. Chrome + playwright-core@1.59.1 are
 # already installed in ~/parley-harness on the Mac. Node is only on PATH
 # under a login shell, so we invoke via `bash -lc`.
@@ -10,7 +10,8 @@
 #   env passthrough: PARLEY_URL VERBOSE DRILL_TIMEOUT
 set -euo pipefail
 
-HOST="${HARNESS_HOST:-redacted}"
+HOST="${HARNESS_HOST:?Set HARNESS_HOST}"
+: "${PARLEY_URL:?Set PARLEY_URL}"
 REMOTE_DIR="\$HOME/parley-harness"
 LOCAL="$(cd "$(dirname "$0")" && pwd)/open-in-chat-trace.mjs"
 PIN_INDEX="${1:-0}"

@@ -2,7 +2,7 @@
  * @fileoverview POST a Blob and get JSON back, bounded by a STALL timer
  * instead of a wall clock.
  *
- * WHY THIS EXISTS (field bug 2026-09-01, "Stalled — 1 queued (2:28)"):
+ * WHY THIS EXISTS (Regression, "Stalled — 1 queued (2:28)"):
  * /transcribe used fetchWithTimeout, which can only bound WALL CLOCK.
  * The budget was picked from the blob's SIZE — a proxy for how long the
  * upload takes that only holds while bandwidth is good. On a slow

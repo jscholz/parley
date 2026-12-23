@@ -134,8 +134,8 @@ test('one active capture at a time; stale recording auto-heals', async () => {
 test('patch: rename, re-link, diarize toggle; diarize frozen after finish', async () => {
   const m = await createCapture({ title: 'Meeting 2026-07-08' });
   await activateCapture(m.id);
-  const p1 = await patchCapture(m.id, { title: 'redacted sync', linkedChat: 'parley:xyz' });
-  assert.equal(p1.title, 'redacted sync');
+  const p1 = await patchCapture(m.id, { title: 'Q7 fundraise sync', linkedChat: 'parley:xyz' });
+  assert.equal(p1.title, 'Q7 fundraise sync');
   assert.equal(p1.linked_chat, 'parley:xyz');
   const p2 = await patchCapture(m.id, { diarize: false });
   assert.equal(p2.diarize, false);
@@ -371,7 +371,7 @@ test('segment upload reads x-parley-* headers', async () => {
 //
 // The finished doc_show push is a ONE-SHOT SSE envelope: a client not
 // connected when the meeting ended misses it and its persisted shelf
-// doc stays "(live)" forever ("Meeting 2026-08-24 (live)" field report
+// doc stays "(live)" forever ("Meeting 2026-08-24 (live)" regression
 // 2026-08-26 — same missed-envelope class as the answered-question
 // replay bug fixed 2026-08-25). This endpoint is the pull-based truth
 // clients reconcile against.
@@ -623,7 +623,7 @@ test('offline meeting: stale-heal marks healed_by_sweep; a late segment REOPENS 
 });
 
 test('zero segments on the server but audio on the device (health) → stale heal keeps the capture reopenable, never failed', async () => {
-  // Field 2026-11-17: 83 segments sealed on the phone over 63 minutes, none
+  // Regression: 83 segments sealed on the phone over 63 minutes, none
   // reached the server. The old heal failed the "husk"; the phone's late
   // uploads would then have been frozen out (409) and parked for good.
   const a = await createCapture({ title: 'Cellular meeting' });
@@ -704,15 +704,15 @@ test('patch fires onPatched; the transcript endpoint carries path/chat_id for re
   const c = await createCapture({ title: 'Meeting 2026-10-08', linkedChat: 'parley:abc' });
   await activateCapture(c.id);
   await putSegment(c.id, 0, Buffer.from('x'), { t0Ms: 0, mime: 'audio/mp4' });
-  await patchCapture(c.id, { title: 'redacted call' });
-  assert.deepEqual(patched, ['redacted call']);
+  await patchCapture(c.id, { title: 'Sample project call' });
+  assert.deepEqual(patched, ['Sample project call']);
   await fs.mkdir(path.dirname(transcriptFilePath(c.id)), { recursive: true });
-  await fs.writeFile(transcriptFilePath(c.id), '# redacted call\n\nwords');
+  await fs.writeFile(transcriptFilePath(c.id), '# Sample project call\n\nwords');
   const res = fakeRes();
   await handleCaptureTranscript({} as any, res, c.id);
   await res.done;
   const body = JSON.parse(res.body.toString());
-  assert.equal(body.title, 'redacted call');
+  assert.equal(body.title, 'Sample project call');
   assert.equal(body.path, transcriptFilePath(c.id));
   assert.equal(body.chat_id, 'parley:abc');
   assert.equal(typeof body.started_at, 'number');
@@ -788,7 +788,7 @@ test('endedAtFor: a stalled capture ends at its last AUDIO (t0-based), a normal 
   assert.equal(endedAtFor({ started_at: 1_000_000, stalled_since: 2_000_000, segments: [] }, now), now);        // nothing recorded
 });
 
-// ── upload backlog is not a dead phone (redacted, 2026-10-09) ────────────
+// ── upload backlog is not a dead phone (slow upload) ────────────
 // The phone recorded all 63 minutes; the uplink fell 12 then 26 minutes
 // behind; the sweep, trusting only the server's audio clock, healed the
 // capture at 24:45 and the ingest summarised a quarter of the meeting.
@@ -809,7 +809,7 @@ async function auditActions(id: string): Promise<string[]> {
 
 test('backlogged but recording: a fresh ping with a moving chunk counter blocks both the stall warning and the heal', async () => {
   const { recordHealth } = await import('../capture.ts');
-  const a = await createCapture({ title: 'redacted' });
+  const a = await createCapture({ title: 'Workshop' });
   await activateCapture(a.id);
   await putSegment(a.id, 0, Buffer.from('first 45s'), { t0Ms: 0, mime: 'audio/mp4' });
   await ageOut(a.id);                       // no audio reached us for 11 minutes
@@ -926,9 +926,9 @@ test('stall: a push lane that throws is audited as a miss, and the stall itself 
 test('captureCoverage: finds the missing stretches of the two 2026-12-09 recordings, none in a whole one', async () => {
   const { captureCoverage } = await import('../capture.ts');
   const segs = (...t0s: number[]) => t0s.map((t0_ms, seq) => ({ seq, t0_ms, bytes: 1, mime: 'audio/mp4', sha256: '' })) as any;
-  // redacted & redacted: 26 segments, t0 1 s … 1120 s (one early seal at 361→400), stopped at 2361 s.
-  const redacted = [1, 46, 91, 136, 181, 226, 271, 316, 361, 400, 445, 490, 535, 580, 625, 670, 715, 760, 805, 850, 895, 940, 985, 1030, 1075, 1120].map((s) => s * 1000);
-  const a = captureCoverage({ started_at: 1_000_000, ended_at: 1_000_000 + 2_361_266, segments: segs(...redacted) });
+  // Two speakers: 26 segments, t0 1 s … 1120 s (one early seal at 361→400), stopped at 2361 s.
+  const timelineSample = [1, 46, 91, 136, 181, 226, 271, 316, 361, 400, 445, 490, 535, 580, 625, 670, 715, 760, 805, 850, 895, 940, 985, 1030, 1075, 1120].map((s) => s * 1000);
+  const a = captureCoverage({ started_at: 1_000_000, ended_at: 1_000_000 + 2_361_266, segments: segs(...timelineSample) });
   assert.equal(a.gaps.length, 1);
   assert.equal(a.gaps[0].from_ms, 1_165_000);                       // last segment can reach 1120 s + 45 s
   assert.equal(a.gaps[0].to_ms, 2_361_266);

@@ -120,7 +120,7 @@ let reconcileTimer: ReturnType<typeof setTimeout> | null = null;
  *  a large gap when the next forceReconnect fires (Date.now() minus the
  *  previous reconnect time). */
 let lastReconnectAt = 0;
-/** Reconcile debt (#204, field 2026-06-12): a gap-triggered transcript
+/** Reconcile debt (#204, Regression): a gap-triggered transcript
  *  reconcile that FAILS must stay owed until one succeeds. Without
  *  this, the failure path was terminal: visibility-visible fired a
  *  reconcile while the radio was still down, the fetch failed, and the
@@ -538,7 +538,7 @@ function scheduleReconcile(gapMs: number): void {
     // Anything that mirrors server state FROM ENVELOPES (the meetings
     // index, …) is as stale as the on-screen transcript after a long
     // gap — the 128-entry ring cannot replay 12 hours of a phone in a
-    // pocket. Field 2026-10-09: the header said "Transcript (live)" the
+    // pocket. Regression: the header said "Transcript (live)" the
     // morning after a meeting that completed at 19:51 the night before,
     // because the capture_changed → complete envelope was evicted
     // before the phone came back. Announce the gap once so those
@@ -581,7 +581,7 @@ async function reconcileActiveChat(gapMs: number, isRetry = false): Promise<void
   // payload with the post-await value made the shell's epoch guard
   // (main.ts onResume: focusedId() !== e.conversation) compare the new
   // chat against itself, so it always passed and the OLD chat's
-  // transcript painted over the fresh one. Field bug 2026-07-12 (CAP
+  // transcript painted over the fresh one. Regression (CAP
   // walking test): "new chat… some lag… then left me in current
   // session".
   const reconcilingChatId = switchCtl.viewedId();
@@ -651,7 +651,7 @@ function scheduleReconcileRetry(reason: string): void {
  *  set by WebRTC controls when a call is open. When the hint is true,
  *  we keep the SSE stream channel alive on visibilitychange-hidden so
  *  iOS doesn't suspend the tab's JS context and starve the WebRTC
- *  peer's ICE consent freshness pings. Field bug 2026-05-24
+ *  peer's ICE consent freshness pings. Regression
  *  (post-8025949): locked-screen calls were dying ~5-6 min into
  *  background because the SSE close on hidden removed the iOS
  *  "active connection" signal that kept the tab live. */
@@ -804,7 +804,7 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
     }
 
     case 'typing':
-      // Immediate in-transcript feedback (field 2026-09-08): paint the
+      // Immediate in-transcript feedback: paint the
       // plain "Thinking" placeholder on the FIRST typing pulse of a
       // turn so the working indicator doesn't wait on the ~180s
       // `status` heartbeat. noteTyping no-ops on replay — same gate as
@@ -864,8 +864,7 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
       subs?.onActivity?.({ working: false, conversation: chatId });
       // End-of-turn clears the in-transcript working indicator. Without
       // this it lingered until the staleness sweep noticed (field
-      // 2026-09-11: "stale thinking dots at the end of turns, which go
-      // away when I do /agents or /status" — the slash command's own turn
+      // typing indicators persisted after completion — the slash command's own turn
       // was what reset the bookkeeping). Interim finals are heartbeat
       // sends mid-turn and must NOT clear it.
       noteTurnEnded(chatId, { isReplay, interim: env?.interim === true });
@@ -971,7 +970,7 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
       // A REPLAYED one (stream reconnect after a drop) is exactly the
       // notice we missed while down, so it triggers the same pull — the
       // pull is one idempotent GET and resolveRemote decides per chat
-      // (field 2026-11-17: a dictation from the phone never reached the
+      // (Regression: a dictation from the phone never reached the
       // desktop until a hard refresh).
       try {
         window.dispatchEvent(new CustomEvent('parley:drafts-changed', {
@@ -1303,7 +1302,7 @@ export const proxyClientAdapter = {
   },
 
   async sendMessage(text: string, opts: any = {}) {
-    // Offline-first (field 2026-07-21): do NOT gate the POST on
+    // Offline-first: do NOT gate the POST on
     // `connected` — that boolean mirrors the SSE EventSource, which
     // flaps constantly on spotty mobile links even while a plain HTTP
     // POST would succeed. Attempt the send regardless; if the link is
@@ -1321,8 +1320,8 @@ export const proxyClientAdapter = {
     // popup, slash commands, the voice draft flush, the memo outbox drain
     // and the offline retry queue all resolve one and carry it. Reading a
     // module-level pointer at completion time is precisely how /approve
-    // ×5 landed in the wrong session (field 2026-06-12) and how the
-    // 2026-09-06 dream log went to Notion.
+    // ×5 landed in the wrong session (Regression) and how the
+    // 2026-09-06 study log went to Notion.
     //
     // Missing chatId is a PROGRAMMING error, not a user-facing one, so it
     // is loud where a developer will see it and survivable where the user

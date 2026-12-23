@@ -106,7 +106,7 @@ export default async function run({ page, log }) {
     `post-drill (desktop): pin drawer should stay open (todo-list semantic)`);
   log(`pin drawer stayed open ✓`);
   assert(await sidebarOpen(page),
-    `BUG (field bug 2026-05-13): sidebar must remain open after pin-drill on desktop`);
+    `BUG: sidebar must remain open after pin-drill on desktop`);
   log(`sidebar preserved ✓`);
 
   // Target bubble visible in transcript.

@@ -58,7 +58,7 @@ struct AppShell: View {
             .animation(.snappy, value: MeetingRecorder.shared.phase)
             .animation(.snappy, value: docs.fresh)
             // No .clipped() here: it cut the navigation stack off at the safe area, leaving the window's black
-            // showing behind the status bar and the home indicator (2026-12-22).
+            // showing behind the status bar and the home indicator.
             navigation
         }
         .background(Theme.Colors.bg.ignoresSafeArea())

@@ -1,4 +1,4 @@
-// Field bug #224 (2026-06-12), part 2: when a send with an attachment
+// Regression #224, part 2: when a send with an attachment
 // fails ("Send failed." on bad cafe wifi), the Retry button restores
 // the composer TEXT but silently drops the attachment (main.ts retry
 // handler ignores pendingSend.attachments) — the user re-sends a

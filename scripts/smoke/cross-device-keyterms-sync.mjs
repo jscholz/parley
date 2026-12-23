@@ -58,7 +58,7 @@ export default async function run({ page, log, mock }) {
   // Step 2: local edit WRITES through — add a chip via the input.
   await page.evaluate(() => {
     const input = document.getElementById('set-stt-keyterms');
-    input.value = 'redacted';
+    input.value = 'Pineapple';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
   await page.waitForFunction(
@@ -73,7 +73,7 @@ export default async function run({ page, log, mock }) {
     async () => {
       const r = await fetch('/api/parley/prefs/stt_keyterms');
       const body = await r.json();
-      return Array.isArray(body?.value) && body.value.includes('redacted');
+      return Array.isArray(body?.value) && body.value.includes('Pineapple');
     },
     null,
     { timeout: 3_000, polling: 100, label: 'added keyterm never reached the synced server row' },
@@ -82,7 +82,7 @@ export default async function run({ page, log, mock }) {
     const r = await fetch('/api/parley/prefs/stt_keyterms');
     return (await r.json()).value;
   });
-  assert(serverList.includes('redacted'), `server row should include the added term; got ${JSON.stringify(serverList)}`);
+  assert(serverList.includes('Pineapple'), `server row should include the added term; got ${JSON.stringify(serverList)}`);
   for (const term of SEEDED) {
     assert(serverList.includes(term), `server row should retain seeded term "${term}"; got ${JSON.stringify(serverList)}`);
   }

@@ -281,7 +281,7 @@ export function captureKind(m: Pick<CaptureManifest, 'kind'> | null | undefined)
 let capturesDirOverride: string | null = null;
 
 /** Test seam + explicit boot configuration. Production resolution
- *  order: PARLEY_CAPTURES_DIR (redacted points this at his agent
+ *  order: PARLEY_CAPTURES_DIR (this can point at an agent
  *  workspace so the gateway reads transcripts as plain files) → the
  *  parley data home (dataHome(): PARLEY_HOME, else ~/.parley)
  *  /captures. */
@@ -437,8 +437,7 @@ export interface CaptureSummary {
 /** Meeting length from the MANIFEST — wall clock when the capture has
  *  ended, else the last sealed segment's offset. Independent of the
  *  audio: the client shows this before (or without) loading a byte of
- *  playback (field 2026-09-19: "meeting length should be available even
- *  if the audio isn't loaded"). */
+ *  playback (Regression: duration must be available before audio loads). */
 export function captureDurationMs(m: Pick<CaptureManifest, 'started_at' | 'ended_at' | 'segments'>): number {
   const last = m.segments[m.segments.length - 1];
   return m.ended_at ? Math.max(0, m.ended_at - m.started_at) : (last ? last.t0_ms : 0);
@@ -690,7 +689,7 @@ async function sweepLocked(opts?: { supersedePending?: boolean }): Promise<void>
           }
           // A capture with NO segments here but audio ON THE DEVICE (the
           // client's health pings reported sealed segments / chunks) is a
-          // meeting whose uploads never arrived — field 2026-11-17: 83
+          // meeting whose uploads never arrived — Regression: 83
           // segments sealed on the phone over 63 min, zero reached the
           // server. Failing it would freeze those segments out for good
           // (409 → the client parks them). It is healed like a
@@ -1342,7 +1341,7 @@ const CLIENT_PROOF_MS = 90_000;
  *  and the cumulative chunk counter advanced recently — i.e. audio is
  *  being captured on the phone even though none is reaching us.
  *
- *  Field 2026-10-09 (redacted, 63 min): the conference-room uplink was
+ *  Regression (Workshop, 63 min): the conference-room uplink was
  *  slower than the recording, the upload backlog grew to 12 minutes,
  *  then a 15-minute dead patch — and the stale sweep, keyed on the
  *  server's AUDIO clock only, declared the meeting over at 24:45 while
@@ -1625,7 +1624,7 @@ export async function getCapture(id: string): Promise<CaptureManifest> {
   return readManifest(id);
 }
 
-/** Storage hygiene (field 2026-07-09 #7): delete the AUDIO, keep the
+/** Storage hygiene (Regression #7): delete the AUDIO, keep the
  *  transcript(s) + per-segment text. Audio is the only thing that
  *  meaningfully eats disk (~22MB/h stitched + raw segments); the words
  *  keep their value forever. Irreversible: playback and retro-diarize
@@ -2450,7 +2449,7 @@ export async function handleCaptureMark(
 }
 
 /** Which kinds a capture list shows. Live calls are NOT user-facing
- *  records the way meetings are (owner, 2026-12-20): a meeting is what the
+ *  records the way meetings are: a meeting is what the
  *  user creates and manages; a call is recorded on the side and replayed
  *  from its card in the chat. So every list a person sees (the web app's
  *  Meetings index, Recently Deleted, the iPhone app's Meetings screen)
@@ -2520,7 +2519,7 @@ export async function handleCaptureGet(
  *  a client that wasn't connected when the meeting ended misses it
  *  (the 128-entry replay ring churns fast — every reply_delta rides
  *  it) and its localStorage-persisted shelf doc stays titled "(live)"
- *  forever ("Meeting 2026-08-24 (live)" field report 2026-08-26; same
+ *  forever ("Meeting 2026-08-24 (live)" Regression; same
  *  missed-envelope class as the answered-question replay bug fixed
  *  2026-08-25). This endpoint lets any client reconcile a persisted
  *  capture doc against reality on demand.

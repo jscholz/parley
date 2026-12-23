@@ -46,12 +46,12 @@ function handlersRecorder() {
 
 test('start maps the contract onto the plugin and reports recording', async () => {
   const plugin = fakePlugin();
-  const eng = createNativeEngine(plugin, { uploadBase: () => 'https://redacted:3001' });
+  const eng = createNativeEngine(plugin, { uploadBase: () => 'https://server:3001' });
   const { events, handlers } = handlersRecorder();
   await eng.start({ captureId: 'cap_1', segmentMs: 5_000, startedAt: 1_000, handlers });
   const [name, o] = plugin.calls[0];
   assert.equal(name, 'start');
-  assert.deepEqual(o, { captureId: 'cap_1', segmentMs: 5_000, startedAtMs: 1_000, uploadBase: 'https://redacted:3001', client: 'cap-recorder' });
+  assert.deepEqual(o, { captureId: 'cap_1', segmentMs: 5_000, startedAtMs: 1_000, uploadBase: 'https://server:3001', client: 'cap-recorder' });
   assert.deepEqual(events, [['state', 'recording', null]]);
   assert.equal(eng.kind, 'native');
   assert.equal(eng.health().engine, 'native');

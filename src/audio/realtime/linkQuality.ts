@@ -1,18 +1,12 @@
 /**
  * @fileoverview In-call "your audio link is weak / it's back" signal.
  *
- * redacted, 2026-08-27, after losing minutes of speech on a bike ride:
+ * Long dictations can disappear during a network stall:
  *
- *   "If it was a real phone call, number one, I would have gotten
- *    feedback after a minute from WhatsApp or whatever service that the
- *    audio was weak. And second, it will eventually come back, and I get
- *    a chime to that effect. We engineered the system to be like that,
- *    and it definitely didn't behave that way today."
+ *   Warn on uplink failure and signal recovery once.
  *
- * He was right, and the gap was not detection — the bridge had already
- * spotted every stall and written it to the journal. The gap was that
- * nothing ever reached him. This module is the client half of closing
- * that loop: it consumes the bridge's `{type:'link-quality'}` envelope
+ * The bridge logged stalls without alerting the speaker. The client
+ * consumes the bridge's `{type:'link-quality'}` envelope
  * (audio-bridge/stt_bridge.py `_LinkQualityMonitor`) and turns it into
  * one glanceable indicator plus one chime at each end of an episode.
  *
@@ -22,7 +16,7 @@
  * itself (see the deadline below). The CUE is an EDGE — once when the
  * link goes bad, once when it comes back, never in between. A chirp
  * every second through a ten-second dead zone would be the fastest
- * possible way to teach him to ignore the sound.
+ * way to make the sound easy to ignore.
  *
  * ── The indicator can never be left stuck on ─────────────────────────
  * That is the safety property, and — following the duck in realtime.ts,
@@ -39,11 +33,11 @@
  * Only (1) is audible. (2) and (3) clear the indicator SILENTLY: we do
  * not know the link recovered, we only know the bridge stopped talking,
  * and chiming "you're back" at a man whose call just died would be a
- * lie in the one direction that costs him a dictation.
+ * lie in the one direction that can lose a dictation.
  *
  * ── Cues are always paired, or absent ────────────────────────────────
  * The recovery cue only fires if the degradation cue actually sounded.
- * A lone "all clear" for a problem he was never told about is noise.
+ * A lone "all clear" for a problem that went unannounced is noise.
  */
 
 import { diag } from '../../util/log.ts';
@@ -111,7 +105,7 @@ export function init(h: LinkQualityHooks): void {
   episodeStartedAt = 0;
 }
 
-/** True while the bridge says his uplink is stalled. Diagnostic. */
+/** True while the bridge says the uplink is stalled. Diagnostic. */
 export function isDegraded(): boolean {
   return degraded;
 }
@@ -184,7 +178,7 @@ export function onEnvelope(ev: any): void {
     degraded = false;
     diag('[link-quality] recovered');
     try { hooks.setIndicator(false); } catch { /* best-effort */ }
-    // Paired-or-absent: no "all clear" for a problem he never heard.
+    // Paired-or-absent: no "all clear" for a problem with no audible warning.
     if (cueSounded) {
       try { hooks.playCue('link-restored'); } catch { /* best-effort */ }
     }

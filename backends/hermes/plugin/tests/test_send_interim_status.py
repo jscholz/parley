@@ -1,4 +1,4 @@
-"""``ParleyAdapter.send()`` mid-turn semantics (field 2026-09-05).
+"""``ParleyAdapter.send()`` mid-turn semantics.
 
 Hermes' gateway routes three kinds of mid-turn output through the
 adapter's ``send()`` (we deliberately don't implement ``edit_message``):
@@ -92,7 +92,7 @@ def test_heartbeat_becomes_status_envelope_not_a_bubble(plugin):
 
 
 def test_lease_wait_pulses_become_one_status_line_not_bubbles(plugin):
-    """Field 2026-11-13: 80 lease-wait pulses over 20 min each rendered as a
+    """Regression: 80 lease-wait pulses over 20 min each rendered as a
     bubble + alert push + unread row. They are a pulse: one status key per
     chat, replaced in place, no reserved id consumed, no push."""
     adapter, sent = _adapter(plugin)

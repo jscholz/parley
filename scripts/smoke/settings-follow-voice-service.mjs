@@ -1,7 +1,5 @@
 // What Settings shows is a function of the voice service that is set up.
-// The owner, 2026-12-19: "that whole concept [key terms] might be specific
-// to the model provider … if when they set up the box they went with the
-// Deepgram key, then the Deepgram settings are activated, but not otherwise."
+// Only show key terms for providers that support them
 //
 // The app decides from ONE document (GET /api/parley/speech/effective: the
 // provider per slot and the capabilities it declares) — the mock's OpenAI
@@ -92,9 +90,9 @@ export default async function run({ page, log, mock }) {
   assert(await page.evaluate(() => getComputedStyle(document.getElementById('speech-setup-row')).display === 'none'), 'A: the pointer row is really not on screen');
   assert(r.voices.length === 9 && r.voices[0] === 'aura-2-thalia-en' && r.ttsEngine === 'Server (Deepgram Aura)', `A: the picker lists the Aura voices: ${r.voices.length} ${r.ttsEngine}`);
   // The user's own values under Deepgram: a key term and a voice.
-  await page.fill('#set-stt-keyterms', 'redacted');
+  await page.fill('#set-stt-keyterms', 'Atlas');
   await page.press('#set-stt-keyterms', 'Enter');
-  await until(page, () => [...document.querySelectorAll('#keyterms-chips > *')].some((c) => /redacted/.test(c.textContent)), 'A: the key term chip never appeared');
+  await until(page, () => [...document.querySelectorAll('#keyterms-chips > *')].some((c) => /Atlas/.test(c.textContent)), 'A: the key term chip never appeared');
   await pickVoice(page, 'aura-2-luna-en');
   await pollUntil(page, async () => (await import('/build/settings.mjs')).get().voice === 'aura-2-luna-en', undefined, { timeout: 8_000, label: 'A: voice not stored' });
   log('A Deepgram: all rows, Aura voices ✓');
@@ -108,7 +106,7 @@ export default async function run({ page, log, mock }) {
   r = await rows(page);
   assert(r.keytermsOff && r.diarizeOff && !r.twoPassOff && !r.liveDictationOff, `B: key terms and speaker labels go, the rest stays: ${JSON.stringify(r)}`);
   assert(r.hint && !r.pointer && r.sttEngine === 'Server (OpenAI)', `B: one line says why; the engine names the service: ${JSON.stringify([r.hint, r.sttEngine])}`);
-  assert(r.chips.includes('redacted'), 'B: the key term is kept while its row is hidden');
+  assert(r.chips.includes('Atlas'), 'B: the key term is kept while its row is hidden');
   let send = await wouldSend(page);
   assert(send.keyterms === false && send.diarize === false, `B: nothing unsupported is sent: ${JSON.stringify(send)}`);
   assert((await stored(page)).diarize !== false, 'B: the stored speaker-labels default is untouched');
@@ -145,7 +143,7 @@ export default async function run({ page, log, mock }) {
   await useSaved(page, 'tts', 'deepgram_aura');
   await until(page, () => document.getElementById('set-voice').dataset.voiceProvider === 'deepgram_aura' && !document.querySelector('.row[data-speech-needs="keyterms"]').classList.contains('speech-off'), 'C: rows did not come back with Deepgram');
   r = await rows(page);
-  assert(r.voice === 'aura-2-luna-en' && r.chips.includes('redacted') && !r.diarizeOff && !r.hint, `C: the vocabulary and the voice are back: ${JSON.stringify([r.voice, r.chips, r.diarizeOff, r.hint])}`);
+  assert(r.voice === 'aura-2-luna-en' && r.chips.includes('Atlas') && !r.diarizeOff && !r.hint, `C: the vocabulary and the voice are back: ${JSON.stringify([r.voice, r.chips, r.diarizeOff, r.hint])}`);
   send = await wouldSend(page);
   assert(send.keyterms && send.callVoice === 'aura-2-luna-en', `C: and are sent again: ${JSON.stringify(send)}`);
   // …and the other provider's choice is still there when it returns.

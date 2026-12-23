@@ -26,7 +26,7 @@ const CRON_MSG_ID = 'msg_cron_unread_1';
 export function MOCK_SETUP(mock) {
   // E: a cron notification bubble (role=assistant + kind='cron' — renders
   // as `.line.notification`, NOT `.line.agent`) must offer Mark unread
-  // too (field 2026-09-19: "seems not to be an option").
+  // too (Regression: the unread action was missing).
   const t0 = Date.now() / 1000 - 600;
   mock.addChat(CRON_CHAT, {
     title: 'Cron digest',

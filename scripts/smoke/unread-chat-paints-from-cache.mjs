@@ -1,8 +1,7 @@
 // An unread chat must paint from the IndexedDB cache on tap, not from
 // a fresh (slow) history fetch.
 //
-// Field 2026-10-12: "unread sessions from crons take a while to load
-// when I click them". The boot prefetch covers the top-8 chats once per
+// Regression: unread scheduled chats opened slowly. The boot prefetch covers the top-8 chats once per
 // page load and the stale-tail sweep only refreshes chats that already
 // have a cache, so a chat that produced its output after boot was a
 // cold miss on tap — a full newest page over cellular before anything

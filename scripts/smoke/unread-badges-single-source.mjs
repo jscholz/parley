@@ -1,5 +1,4 @@
-// THE badge invariant (field escalation 2026-07-09: "sidebar 0,
-// sessions 1, app badge 2 — should be impossible by construction"):
+// THE badge invariant (regression: badge counts disagreed):
 //
 //   OS app badge  ≡  totalUnreadCount()  ≡  Σ unreadFor(chat)  ≡  Σ visible row chips
 //
@@ -8,7 +7,7 @@
 // force-includes unread chats in the sessions window, and the sidebar
 // sorts unread rows to the top of the unpinned region so every badge
 // unit has a VISIBLE chip. This smoke seeds the exact divergence shapes
-// from the field report:
+// from the regression:
 //   - an unread chat DEEP in the recency order (was: below the fold,
 //     counted by the badge, invisible in the sidebar)
 //   - a marked-unread chat with no new messages (was: counted by the

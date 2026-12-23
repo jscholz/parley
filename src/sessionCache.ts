@@ -137,7 +137,7 @@ export async function putListCache(sessions: any[]): Promise<void> {
  *                    would leave a permanent mid-transcript hole (the
  *                    window is entirely newer than anything cached), and
  *                    REPLACING throws away history the user can see —
- *                    field 2026-09-11: a 279-turn chat cached 12 rows, so
+ *                    Regression: a 279-turn chat cached 12 rows, so
  *                    every switch painted a near-empty transcript until
  *                    the full page arrived ~6s later. A busy chat reaches
  *                    this state whenever it advances by more than the

@@ -4,7 +4,7 @@ import { splitAttachmentLabel } from './attachment.ts';
 
 describe('splitAttachmentLabel', () => {
   it('splits the plugin label into name and size', () => {
-    assert.deepEqual(splitAttachmentLabel('redacted.pptx (2.0 KB)'), { name: 'redacted.pptx', size: '2.0 KB' });
+    assert.deepEqual(splitAttachmentLabel('Q7 deck.pptx (2.0 KB)'), { name: 'Q7 deck.pptx', size: '2.0 KB' });
     assert.deepEqual(splitAttachmentLabel('report (final).pdf (12.3 MB)'), { name: 'report (final).pdf', size: '12.3 MB' });
     // agent-written sizes (prompt-section lane), not the plugin's humanized form
     assert.deepEqual(splitAttachmentLabel('Delivery test.pdf (1,630 bytes)'), { name: 'Delivery test.pdf', size: '1,630 bytes' });

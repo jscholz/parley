@@ -36,7 +36,7 @@ function deepgram(calls: string[], opts: { failAt?: number } = {}) {
 test('speech text: markdown, links and emoji are not read out; a cron wrapper is dropped', () => {
   assert.equal(cleanForSpeech('**Yes.** Use `E27` 👍\n- [two-pack](https://x.y/z?a=1)\n- see https://e.com/p\n```js\nlet x\n```'),
     'Yes. Use E27 two-pack see (link) [code block]');
-  assert.equal(cleanForSpeech('Cronjob Response: redacted\n(job_id: abc123)\n------\n\n# Brief\nAll quiet.\n\nTo stop or manage this job, send me a new message.'),
+  assert.equal(cleanForSpeech('Cronjob Response: Q7 Pulse\n(job_id: abc123)\n------\n\n# Brief\nAll quiet.\n\nTo stop or manage this job, send me a new message.'),
     'Brief All quiet.');
 });
 

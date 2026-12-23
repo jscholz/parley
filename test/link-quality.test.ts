@@ -2,13 +2,9 @@
  * @fileoverview The in-call "your audio link is weak / it's back" signal
  * — src/audio/realtime/linkQuality.ts.
  *
- * redacted, 2026-08-27, after losing minutes of speech on a bike ride:
+ * Long dictations can disappear during a network stall:
  *
- *   "If it was a real phone call ... I would have gotten feedback after
- *    a minute ... that the audio was weak. And second, it will
- *    eventually come back, and I get a chime to that effect. We
- *    engineered the system to be like that, and it definitely didn't
- *    behave that way today."
+ *   Warn on uplink failure and signal recovery once.
  *
  * The bridge had detected every stall and told nobody. This suite pins
  * the client half, and in particular the two properties that make the

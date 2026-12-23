@@ -1,6 +1,4 @@
-// Field 2026-10-24: "I uploaded a PDF on my mobile from the CAP and then
-// looked at it from my desktop, and I didn't see any evidence that the
-// PDF was attached." The cross-device user_message broadcast carried
+// Regression: mobile PDFs were missing on desktop. The cross-device user_message broadcast carried
 // only the text. It now carries the files' durable metadata, and the
 // bubble another device paints from it shows the chips and download
 // links — the same as the sender's own bubble.

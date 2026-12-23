@@ -5,7 +5,7 @@
  * via a symlink. The original tmp+rename wrote the temp file next to the
  * link path and renamed onto it, which replaces the link with a regular
  * file: every later settings write then lands on a private copy while the
- * real file silently goes stale. Found in the field 2026-09-07, the day
+ * real file silently goes stale. Found in the Regression, the day
  * the config was first wired up.
  */
 import { test } from 'node:test';
@@ -25,7 +25,7 @@ test('persist writes through a symlink and leaves the link intact', async () => 
   const dir = await tmpdir();
   const real = path.join(dir, 'real.config.yaml');
   const link = path.join(dir, 'parley.config.yaml');
-  await fs.writeFile(real, 'app:\n  agent_label: redacted\nfrontend:\n  streaming:\n    tts: true\n', 'utf8');
+  await fs.writeFile(real, 'app:\n  agent_label: Atlas\nfrontend:\n  streaming:\n    tts: true\n', 'utf8');
   await fs.symlink(real, link);
 
   const doc = YAML.parseDocument(await fs.readFile(link, 'utf8'));
@@ -36,7 +36,7 @@ test('persist writes through a symlink and leaves the link intact', async () => 
   assert.equal(await fs.realpath(link), await fs.realpath(real));
   const written = YAML.parse(await fs.readFile(real, 'utf8'));
   assert.equal(written.frontend.streaming.silenceSec, 45, 'value must land in the REAL file');
-  assert.equal(written.app.agent_label, 'redacted', 'unrelated keys preserved');
+  assert.equal(written.app.agent_label, 'Atlas', 'unrelated keys preserved');
   // No temp file left behind next to either path.
   const leftovers = (await fs.readdir(dir)).filter((f) => f.includes('.tmp-'));
   assert.deepEqual(leftovers, []);

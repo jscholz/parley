@@ -96,7 +96,7 @@ class BridgeLink:
             request_wrapper=self.wrap, on_decision=self.decision, log=self.log,
             on_utterance=self.stt.event, on_event=self.sync_names,
             # In a meeting the supervisor judges whether a turn is meant for the agent; the wake name
-            # is a sure trigger, not the only one (his direction, 2026-12-22: let the model tell
+            # is a sure trigger, not the only one (let the model tell
             # "talking to it" from "talking to each other" before adding hard rules).
             judged_address=bool(session.config.meeting),
             # The one-call audit that replaces supervisor + check + backend. "shadow" acts on the

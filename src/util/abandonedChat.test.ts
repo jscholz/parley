@@ -10,7 +10,7 @@ describe('shouldDropAbandonedChat', () => {
     assert.equal(shouldDropAbandonedChat({ serverKnowsRow: false, draftText: undefined }), true);
   });
 
-  it('KEEPS an unstarted chat that holds a draft — his 2026-09-08 report', () => {
+  it('KEEPS an unstarted chat that holds a draft — regression case', () => {
     assert.equal(
       shouldDropAbandonedChat({ serverKnowsRow: false, draftText: 'the thing I was about to ask' }),
       false,

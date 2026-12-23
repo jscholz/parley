@@ -1,16 +1,13 @@
 """Empty-final recovery — Deepgram shows the words, then finalises EMPTY.
 
-Field evidence, airport session 2026-08-28 21:46–21:56 (peer rounds):
+regression, interim-only utterance 2026-08-28 21:46–21:56 (peer rounds):
 
     interims=147 finals=47 empty_finals=14
     interims=139 finals=27 empty_finals=11
 
 …roughly 30% of utterances closing empty, and three
 "utterance closed EMPTY after N non-empty interims" lines in the
-journal. He lost a long dictation to it in-call: "Are you there? That's
-a bummer. I just dictated a long summary of day and ended with some
-gratitudes…". The same hole ate a sendword on 2026-08-27 and
-auto-committed a partial.
+journal. A missing final can discard a long dictation or lose a send word.
 
 Pre-fix the bridge LOGGED the shape and dropped the content. These tests
 pin that it now forwards the last non-empty interim as the utterance's
@@ -113,25 +110,25 @@ def _user_finals(peer):
 
 @pytest.mark.asyncio
 async def test_empty_final_after_interims_recovers_the_last_interim(monkeypatch, caplog):
-    """THE airport bug. Interims showed the words; the utterance closed
+    """Empty final regression. Interims showed the words; the utterance closed
     empty; pre-fix the client got nothing it could act on (its dictation
     machine only moves on non-empty finals) and the dictation was lost."""
     caplog.set_level(logging.INFO, logger="stt_bridge")
     script = {
-        2: [Transcript(text="I just dictated", is_final=False)],
-        3: [Transcript(text="I just dictated a long summary", is_final=False)],
-        4: [Transcript(text="I just dictated a long summary of day", is_final=False)],
+        2: [Transcript(text="We just delivered", is_final=False)],
+        3: [Transcript(text="We just delivered a new version", is_final=False)],
+        4: [Transcript(text="We just delivered a new version of this", is_final=False)],
         5: [Transcript(text="", is_final=True)],  # UtteranceEnd, content eaten
     }
     peer = await _drive(monkeypatch, total=10, script=script)
 
     finals = _user_finals(peer)
-    assert finals == ["I just dictated a long summary of day"], (
+    assert finals == ["We just delivered a new version of this"], (
         "the last non-empty interim must be forwarded as the utterance's "
         f"final — got {finals}"
     )
     # …and exactly once.
-    assert finals.count("I just dictated a long summary of day") == 1
+    assert finals.count("We just delivered a new version of this") == 1
 
     # The empty end-of-utterance marker still ships (dictate.ts's caret
     # re-anchor depends on it) and lands AFTER the recovered text.
@@ -151,7 +148,7 @@ async def test_empty_final_after_interims_recovers_the_last_interim(monkeypatch,
 
 @pytest.mark.asyncio
 async def test_recovered_sendword_reaches_the_client(monkeypatch):
-    """The second, independent field failure (2026-08-27): the sendword
+    """The second, independent regression: the sendword
     landed in a final that then vanished, so 'over' never reached the
     PWA's matchSendword and a partial auto-committed on the silence
     timer instead. The recovered final must carry the sendword."""
@@ -250,7 +247,7 @@ async def test_recovery_reaches_the_on_transcript_hook_once(monkeypatch):
 
     peer.on_transcript = _hook
     script = {
-        2: [Transcript(text="gratitudes", is_final=False)],
+        2: [Transcript(text="appendices", is_final=False)],
         3: [Transcript(text="", is_final=True)],
     }
     monkeypatch.setattr(stt_bridge, "get_stt_provider", lambda spec: _ScriptedSTT(script))
@@ -264,7 +261,7 @@ async def test_recovery_reaches_the_on_transcript_hook_once(monkeypatch):
     finally:
         pump.cancel()
 
-    assert seen == [("gratitudes", False), ("gratitudes", True), ("", True)], seen
+    assert seen == [("appendices", False), ("appendices", True), ("", True)], seen
 
 
 @pytest.mark.asyncio
@@ -281,7 +278,7 @@ async def test_delayed_boundary_does_not_duplicate_next_interim(monkeypatch):
             }]},
         })
 
-    sentence = "We did, but redacted sent me a cancellation just before lunch."
+    sentence = "All set, but Atlas sent another reminder just before noon."
 
     class Replay:
         async def __aiter__(self):

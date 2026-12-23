@@ -175,7 +175,7 @@ export function originClass(o: NavOrigin): 'user' | 'programmatic' {
     case 'new-chat':
     case 'capture-landing':
     // 'retry' re-attempts the user's OWN navigation to the SAME chat after
-    // its transcript fetch failed (field 2026-09-10: a flaky link left a
+    // its transcript fetch failed (Regression: a flaky link left a
     // permanently blank transcript). Classed as user because it inherits
     // the authority of the tap it is finishing — a programmatic class
     // would be refused outright, since `userNavigated` is sticky for the

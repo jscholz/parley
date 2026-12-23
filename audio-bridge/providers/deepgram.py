@@ -162,7 +162,7 @@ class DeepgramSTT(STTProvider):
 
         send_task: Optional[asyncio.Task] = None
 
-        # KeepAlive while no audio flows (field 2026-10-18): when the
+        # KeepAlive while no audio flows: when the
         # phone's uplink stalls, the mic track delivers nothing, Deepgram
         # closes the socket after ~10s ("did not receive audio data …",
         # 1011) and the bridge reopened it every ~20s for minutes — 23

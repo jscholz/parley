@@ -32,11 +32,11 @@ function cleanForTts(text: string): string {
 
 describe('cleanForTts — speaker-tag stripping', () => {
   it('strips leading [Label] prefix', () => {
-    assert.equal(cleanForTts('[redacted] Hello there'), 'Hello there');
+    assert.equal(cleanForTts('[Atlas] Hello there'), 'Hello there');
   });
 
   it('strips leading bracket with numbers and dashes', () => {
-    assert.equal(cleanForTts('[redacted] reply body'), 'reply body');
+    assert.equal(cleanForTts('[Q7-Assistant] reply body'), 'reply body');
   });
 
   it('does not strip brackets mid-sentence', () => {
@@ -86,8 +86,7 @@ describe('cleanForTts — markdown stripping', () => {
 });
 
 describe('cleanForTts — asterisks should never leak', () => {
-  // Regression tests for the "agent says 'asterisk asterisk' around bold
-  // words" bug. Any surviving `*` gets pronounced by Deepgram Aura.
+  // Regression tests for the speech read Markdown emphasis markers aloud bug. Any surviving `*` gets pronounced by Deepgram Aura.
 
   it('kills unpaired mid-word asterisk', () => {
     assert.ok(!cleanForTts('some*thing').includes('*'));

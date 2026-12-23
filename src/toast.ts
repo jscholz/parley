@@ -102,7 +102,7 @@ function ensureToast(): void {
   wireDismiss(toastEl);
 }
 
-/** Tap a visible toast to dismiss it (field 2026-10-12: notices that
+/** Tap a visible toast to dismiss it (Regression: notices that
  *  can't be dismissed hold the controls under them hostage). An action
  *  toast keeps its own buttons: a tap on Undo runs Undo, a tap anywhere
  *  else on it dismisses. */

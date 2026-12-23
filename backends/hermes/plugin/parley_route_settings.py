@@ -418,8 +418,7 @@ _MEMORY_LOCATION_CUSTOM = "custom"
 # no longer has a Memory pane).
 MEMORY_CATEGORY = "Agent"
 # Group headings, in pane order: the location rows sit right under the
-# one-click Runtime profile they follow (his 2026-09-28 review: "a new
-# user will never figure that out" when they were a screen apart).
+# one-click Runtime profile they follow (Regression: the settings were hard to discover when they were a screen apart).
 _RUNTIME_GROUP = "Where models run"
 _FILES_GROUP = "Memory · Hermes notes"
 _HINDSIGHT_GROUP = "Memory · Hindsight"

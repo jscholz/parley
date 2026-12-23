@@ -76,7 +76,7 @@ describe('sessionFilter.applyFilter', () => {
 
   it('hidden fields never produce a text match (2026-09-12 redesign)', () => {
     // Every row here has a title, so the snippet is not rendered — a
-    // term that only appears in the snippet must NOT match. His report:
+    // term that only appears in the snippet must NOT match. regression case:
     // "why is there a hit without a string match?"
     assert.deepEqual(applyFilter(sessions, parseQuery('flights')), []);
     assert.deepEqual(applyFilter(sessions, parseQuery('migration')), []);
@@ -129,7 +129,7 @@ describe('sessionFilter.applyFilter', () => {
   });
 
   it('matches raw hermes session ids via sessionIds', () => {
-    // Field bug 2026-06-11: the row's own id is the parley:<uuid>
+    // Regression: the row's own id is the parley:<uuid>
     // chat id, so pasting a raw hermes session id (incl. a rotated
     // child's) matched nothing. sessionIds carries the space-joined
     // raw ids from the backend listing.

@@ -8,7 +8,7 @@
  *     contains a pasted id fragment, badged "id match"). Painted
  *     instantly from the cached drawer list, then RECONCILED with the
  *     backend's answer: the server adds rows the cache didn't have; it
- *     never removes a row the client matched (his 2026-09-12 report:
+ *     never removes a row the client matched (regression case:
  *     "fix cron" flashed then vanished because the server repaint used
  *     to replace the section wholesale).
  *   Messages — backend hits only. Each row is a plain-text excerpt with
@@ -494,8 +494,7 @@ function renderSessionRow(v: SessionView): HTMLLIElement {
   const parts: string[] = [];
   if (v.source) parts.push(v.source);
   if (typeof v.messageCount === 'number') parts.push(`${v.messageCount} msgs`);
-  // When the chat was last active (2026-11-08: "include dates on search
-  // results so I can see what's most recent") — same compact form as the
+  // When the chat was last active (dates make recent hits easier to identify) — same compact form as the
   // message hits below.
   const when = typeof v.lastMessageAt === 'number' ? formatHitTime(v.lastMessageAt) : '';
   if (when) parts.push(when);

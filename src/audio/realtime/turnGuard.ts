@@ -32,11 +32,9 @@
  * first TTS audio arriving. BargeDetector's whole tick is gated on
  * `isPlayingCb()`; in that window there is nothing playing, so it is
  * silent by construction — yet in a high-latency regime that window is
- * seconds long, and it is precisely where redacted resumed talking:
+ * seconds long, and it is precisely where the user resumed talking:
  *
- *   "I was in the middle of a dictation, and I paused to think. And for
- *    some reason, it sent the message, and the agent fired a reply. I
- *    hadn't realized this, so I continued to talk."
+ *   A pause sent an incomplete message. Continued speech overlapped the reply.
  *
  * In that window there is no agent audio in the room, so mic voice
  * cannot be echo — self-bleed is impossible, not merely unlikely. That
@@ -63,7 +61,7 @@
  *   [dispatch → first assistant delta]  ← this module (latch + halt)
  *   [first delta → playback end]        ← BargeDetector (unchanged)
  *
- * with no gap and no overlap. In the high-latency regime redacted hit,
+ * with no gap and no overlap. In the high-latency regime the user hit,
  * the first half is the long one — which is why nothing owned it.
  */
 

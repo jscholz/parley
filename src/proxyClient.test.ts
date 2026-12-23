@@ -8,7 +8,7 @@
 // "opts.chatId, else the module-level activeChatId", and that pointer
 // was re-aimed as a side effect of resumeSession() — which boot restore,
 // cmd-K, drills and the foreground reconcile all call. Both wrong-chat
-// field bugs (2026-06-12 /approve ×5, 2026-09-06 the dictated dream log)
+// regression (2026-06-12 /approve ×5, 2026-09-06 the dictated study log)
 // are that shape. The rules below are cheap to state and were expensive
 // to learn, so they get assertions.
 //
@@ -57,7 +57,7 @@ async function withDevMode(on: boolean, fn: () => Promise<void>): Promise<void> 
 test('addressed send: the POST carries the caller\'s chat id', async () => {
   stubFetch();
   // The view says one thing; the send was composed somewhere else. The
-  // send wins — that is the whole invariant. (Field 2026-06-12: an
+  // send wins — that is the whole invariant. (Regression: an
   // approval tapped in chat A while a switch to B was in flight.)
   switchCtl.setViewed('chat-on-screen');
   switchCtl.setOptimistic(null);
@@ -135,7 +135,7 @@ test('deleteSession: a stray bare-id twin never becomes a server DELETE (the ser
   // 2026-12-18: a local row under a bare uuid sat next to the real chat in
   // the sidebar; the backend plugin reads `DELETE /sessions/<bare>` as
   // `parley:<bare>` and hard-deletes it (the 2026-05-03 data loss).
-  const UUID = 'redacted-53aa-4819-b594-d21652c89397';
+  const UUID = '12345678-1234-4234-8234-123456789abc';
   __setServerChatIdsForTests([`parley:${UUID}`, 'parley:other', 'plain-backend-id']);
   assert.equal(strayTwinOf(UUID, new Set([`parley:${UUID}`])), `parley:${UUID}`);
   assert.equal(strayTwinOf(`parley:${UUID}`, new Set([`parley:${UUID}`])), null);

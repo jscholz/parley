@@ -1,6 +1,5 @@
 /**
- * @fileoverview Composer drafts across devices (2026-11-03). Field: "can
- * you make it so drafts sync across devices?"
+ * @fileoverview Composer drafts across devices (2026-11-03). Field: sync composer drafts across devices
  *
  * Storage stays in composerDrafts.ts (IDB, per chat). This module moves
  * drafts between that store and the proxy's tenant-wide record
@@ -135,7 +134,7 @@ export function initDraftSync(): void {
   // A desktop window can be visible-but-unfocused for hours (the same
   // reason badge.ts refreshes on focus): coming back to the browser is
   // the moment a phone's dictation should already be in the box
-  // (field 2026-11-17: it was not until a hard refresh).
+  // (Regression: it was not until a hard refresh).
   window.addEventListener('focus', () => void pull('focus'));
   window.addEventListener('pagehide', () => {
     for (const [chatId, t] of pending) { window.clearTimeout(t); pending.delete(chatId); void push(chatId, { keepalive: true }); }

@@ -1,4 +1,4 @@
-// Per-chat composer drafts (redacted's ask, 2026-07-12) — WhatsApp/
+// Per-chat composer drafts — WhatsApp/
 // Slack/Telegram semantics: type in chat A, switch to B, A's text is
 // waiting on return. Mirrors chatScrollPositions.ts: in-memory Map is
 // the sync read source, IDB persists it, debounced write-through.
@@ -204,7 +204,7 @@ export function getDraft(chatId: string): string {
 /** Chat ids holding a non-blank draft. The session drawer uses this to
  *  keep an UNSTARTED conversation reachable: a chat with no server rows
  *  has no drawer row of its own, so switching away used to strand its
- *  draft with no way back (his report 2026-09-08 — started typing in a
+ *  draft with no way back (regression case — started typing in a
  *  new chat, an approval pulled him elsewhere, draft gone). The draft
  *  itself was never lost (it is keyed by chat id in IDB); the ROW was. */
 export function draftChatIds(): string[] {
@@ -328,7 +328,7 @@ export function stashAndClear(): void {
  *  visible textarea (so the caller can toast "in the composer" rather
  *  than "as a draft").
  *
- *  Built for voice rescue (redacted field bug 2026-08-30 — dropped call
+ *  Built for voice rescue (Regression — dropped call
  *  ate several minutes of dictation). Two properties matter:
  *
  *   - ADDRESSED, not pointed. The call's chat may not be the one on
@@ -377,7 +377,7 @@ export function appendDraft(
 
 // ── Clear-with-undo ────────────────────────────────────────────────────
 //
-// redacted's ask, 2026-08-30: "a very subtle x" in the composer's bottom
+// Regression: a discreet close control in the composer's bottom
 // row that appears only when there's content, and a restore icon that
 // appears only while there's something to put back. This is the DISCARD
 // gesture for text the call-end rescue parked here — which is why it has

@@ -2,7 +2,7 @@
 // assistant replies minutes apart — BOTH must survive the durable
 // merge after a hard refresh.
 //
-// Field bug (2026-07-23, screenshots verified): the /reasoning
+// Regression: the /reasoning
 // command's reply vanished from the transcript after the durable
 // merge. /reasoning emits the same text on every invocation (same
 // settings → same reply), and the projection's old

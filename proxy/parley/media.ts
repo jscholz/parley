@@ -1,6 +1,6 @@
 /**
  * Agent-pushed media — registry + streaming endpoint (2026-08-04,
- * redacted's "push multimedia to the client" ask; trigger case was a
+ * the original "push multimedia to the client" ask; trigger case was a
  * server-side video edit with no lane into the chat).
  *
  *   POST /api/parley/media/register {path} → {id, url, mime, size}
@@ -212,7 +212,7 @@ export async function handleMediaGet(
     } catch {
       throw new MediaError(410, 'media file no longer exists on disk');
     }
-    // Validator (field 2026-10-13: a 1.7 MB generated image re-downloaded
+    // Validator (Regression: a 1.7 MB generated image re-downloaded
     // on every switch back to its chat). `no-cache` alone, with no ETag or
     // Last-Modified, gave the browser nothing to revalidate against, so
     // every re-mounted <img> was a full fetch. The id is stable per PATH

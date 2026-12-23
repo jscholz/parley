@@ -1,5 +1,4 @@
-// Composer drafts — cross-device (2026-11-03). Field: "can you make it
-// so drafts sync across devices?"
+// Composer drafts — cross-device (2026-11-03). Field: sync drafts across devices
 //
 // One proxy-owned record per tenant at <dataHome>/drafts.json: for each
 // chat, the text in the composer that has not been sent, when it was

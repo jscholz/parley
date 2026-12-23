@@ -23,7 +23,7 @@ export const DESCRIPTION = 'Settings → Notifications panel: every toggle label
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
-export function MOCK_SETUP(mock) { mock.seedUserSetting('agentName', 'redacted'); }
+export function MOCK_SETUP(mock) { mock.seedUserSetting('agentName', 'Atlas'); }
 
 export default async function run({ page, log }) {
   await waitForReady(page);
@@ -58,7 +58,7 @@ export default async function run({ page, log }) {
   }
   const dupes = Array.from(counts.entries()).filter(([, n]) => n > 1);
   assert(dupes.length === 0,
-    `BUG (field bug 2026-05-13): duplicate labels in notifications panel: ${
+    `BUG: duplicate labels in notifications panel: ${
       dupes.map(([text, n]) => `${JSON.stringify(text)}×${n}`).join(', ')
     }. Each toggle must have a distinct, scannable label so the user can tell what each one does.`);
   log(`all labels distinct ✓`);
@@ -74,7 +74,7 @@ export default async function run({ page, log }) {
     `master push toggle label (for="set-push") not found`);
   log(`master toggle label: "${masterAnchor.text}" ✓`);
 
-  for (const expected of ['redacted replies', 'Cron output', 'Approvals']) {
+  for (const expected of ['Atlas replies', 'Cron output', 'Approvals']) {
     const found = labelData.labels.find((l) => l.text.includes(expected));
     assert(found, `per-kind label ${JSON.stringify(expected)} not found`);
     assert(found.text !== masterAnchor.text,

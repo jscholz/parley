@@ -18,9 +18,7 @@
  *   2. Commit-phrase match — utterance ends in the configured phrase
  *      (e.g. "over"); the phrase is stripped and the rest is sent.
  *      IMMEDIATE by default (commitDelaySec=0) and deliberately does
- *      not consult the voice window at all: "I like the immediate
- *      reactivity of the send as soon as I say over" (redacted,
- *      2026-08-30). Nothing in this module may add latency there.
+ *      not consult the voice window. Nothing in this module may add latency there.
  *
  * On dispatch:
  *   - Clear the buffer.
@@ -32,7 +30,7 @@
  * survive into the next call — but they must call takeBufferedText()
  * FIRST and park the result somewhere the user can still see it.
  * reset() is destructive by design; ending a call is not allowed to
- * destroy speech (redacted field bug 2026-08-30).
+ * destroy speech.
  */
 
 import * as conn from './realtime.ts';
@@ -62,7 +60,7 @@ let userMessageIdProvider: (() => string) | null = null;
 // When true, the silence countdown is held — armSilenceTimer becomes a
 // no-op and any in-flight timer is cleared. Set during a 'reconnecting'
 // gap so the silenceSec window doesn't elapse while the bridge is dead
-// and prematurely dispatch a half-utterance. See redacted field bug
+// and prematurely dispatch a half-utterance. See a reconnect failure
 // 2026-06-23: mid-utterance buffer must survive the reconnect window
 // so the recovered call resumes the same logical sentence.
 let silencePaused = false;
@@ -96,8 +94,8 @@ export function setDispatchFailedHandler(cb: ((text: string) => void) | null): v
  *  string, leaving the machine empty (timers cleared, pause flag
  *  untouched — reset() owns that).
  *
- *  This is the rescue seam for redacted's 2026-08-30 field bug: a call
- *  in the car lost signal, reconnect gave up, and controls.ts's
+ *  This is the rescue seam for a dropped call: a call
+ *  during signal loss lost signal, reconnect gave up, and controls.ts's
  *  terminal-state branch called reset() — which drops `buffer` on the
  *  floor. Several minutes of transcribed speech vanished with no trace
  *  and no undo. Callers now drain FIRST and park the text in the
@@ -260,11 +258,8 @@ function dispatchNow(): void {
  * hop stopped producing text" the SAME EVENT to this module. They are
  * not remotely the same thing, and the difference is a whole dictation:
  *
- *   "I was in the middle of a dictation, and I paused to think. And for
- *    some reason, it sent the message, and the agent fired a reply. I
- *    hadn't realized this, so I continued to talk… we started having
- *    this staggered turn dynamic where it was replying to an old chunk
- *    of my previous text."   — redacted, 2026-08-30
+ *   A pause triggered a premature send. Continued speech then overlapped
+ *   the reply to an incomplete message.
  *
  * A run of empty finals (Phase 1's bug — ~30% of utterances that
  * session) or a transcript hole (2026-08-27, 11-30 s three times) is
@@ -349,7 +344,7 @@ function scheduleSilenceCheck(delayMs: number): void {
 /** Test-only introspection — returns a shallow copy of the current
  *  utterance buffer. Production code never reads the buffer directly;
  *  this exists so unit tests can assert the pause/resume preserves
- *  content across a 'reconnecting' window (redacted field bug
+ *  content across a 'reconnecting' window (a reconnect failure
  *  2026-06-23). */
 export function __getBufferForTests(): string[] {
   return buffer.slice();
@@ -388,7 +383,7 @@ export function handleUserFinal(text: string): void {
     // commitDelaySec the dispatch waits out the grace window (finals
     // arriving inside it append and ride along; a repeated sendword
     // re-arms the window).
-    // A candidate, not a commit (field 2026-10-12, mid-sentence "over"):
+    // A candidate, not a commit (Regression, mid-sentence "over"):
     // it stands for the confirm window (commitDelaySec; 0 = instant)
     // and is cancelled by any further
     // speech (handleUserInterim / a non-matching final below). The

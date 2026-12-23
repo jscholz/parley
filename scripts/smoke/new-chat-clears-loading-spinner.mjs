@@ -1,4 +1,4 @@
-// Symptom 3 of the new-chat glitch (field report 2026-06-16): clicking
+// Symptom 3 of the new-chat glitch: clicking
 // New chat WHILE a cold session-switch resume is still in flight leaves
 // the `.transcript-loading` spinner armed forever — the fresh blank chat
 // shows "New chat started" with a spinner overlaying it that never goes

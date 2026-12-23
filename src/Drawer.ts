@@ -108,10 +108,9 @@ export function createDrawer(cfg: DrawerConfig): DrawerHandle | null {
   const isOpen = () => open;
 
   // ── Flat slide (2026-11-05) ────────────────────────────────────────
-  // Field: "expanding and collapsing the sidebar is slow and clunky in
-  // heavy sessions". The slide used to be a `width` transition: every one
+  // Field: drawer transitions stuttered. The slide used to be a `width` transition: every one
   // of its ~18 frames re-laid-out and repainted the page (the trace on
-  // redacted: Layout 72 ms + Paint 53 ms per open, scaling with
+  // Design Materials: Layout 72 ms + Paint 53 ms per open, scaling with
   // the session). Now the panel takes its final width at once — ONE
   // layout, ONE paint — and the reveal is a composited clip-path
   // animation that uncovers it from the rail, which looks the same and
@@ -189,7 +188,7 @@ export function createDrawer(cfg: DrawerConfig): DrawerHandle | null {
     const glideClose = !immediate && !exp && wasOpen && !!cfg.glideSelector && desktop;
     if (defer) {
       // 0 = one frame after the panel starts moving: content and panel move
-      // together (A/B on his session 2026-10-28: shifting AFTER the slide
+      // together (A/B on Regression: shifting AFTER the slide
       // started faster but popped half-hidden under the panel).
       if (cfg.deferBodyShiftMs === 0) {
         shiftTimer = window.setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(shiftBody)), 0);
@@ -335,8 +334,7 @@ function initResizer(
     document.documentElement.style.setProperty(cfg.cssVar, `${clamp(w)}px`);
   // One layout per frame during a drag, however fast the pointer reports.
   let pendingW: number | null = null;
-  // Drag timing probe (field 2026-10-27: "the right panel feels laggy …
-  // correlated with session length"): per drag, the frame cost of the
+  // Drag timing probe (Regression: panel latency grew with session length): per drag, the frame cost of the
   // width change — forced style+layout right after the write — with the
   // transcript row count, as one diag line the dev relay ships.
   let probe: { frames: number; maxMs: number; sumMs: number } | null = null;
@@ -359,11 +357,11 @@ function initResizer(
   };
   // While dragging, the transcript's offset is frozen (`--…-pad`, read by
   // the body padding rule): only the panel resizes per frame, and the
-  // transcript re-wraps ONCE at release. Field 2026-10-28: re-wrapping
+  // transcript re-wraps ONCE at release. Regression: re-wrapping
   // every frame cost 46 ms/frame (78 max) with 1,097 rows in the DOM.
   // While dragging, nothing the transcript depends on changes: the panel
   // takes an inline width per frame, and the root variable (which the body
-  // padding reads) is written once at release. Field 2026-10-28: writing
+  // padding reads) is written once at release. Regression: writing
   // the root variable per frame cost 46 ms/frame (78 max) at 1,097 rows.
   let commitMs = 0;
   const commitWidth = () => {
@@ -398,7 +396,7 @@ function initResizer(
   let dragging = false;
   // The panel is a share of the viewport, so a window resize re-applies it.
   // Once per frame, not once per resize event, with every panel's reads
-  // done before any panel's write (onWindowResized below). Field 2026-11-30
+  // done before any panel's write (onWindowResized below). Regression
   // (responsiveness watch): this handler forced a 57–206 ms layout per
   // resize EVENT in a 950-row chat — each panel wrote a root variable, the
   // next panel's clamp read layout — inside frames of 1.5–4 s while the

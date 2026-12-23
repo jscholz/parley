@@ -17,11 +17,9 @@ import webpush from 'web-push';
 
 const { generateVAPIDKeys } = webpush;
 
-// PARLEY_/PARLEY_ fallback matches proxy/env.mjs in the parley repo
-// (this plugin installs standalone, so the shim is inlined here).
+// The contact is persisted with the first VAPID identity.
 const DEFAULT_VAPID_SUBJECT = process.env.PARLEY_VAPID_SUBJECT
-  || process.env.PARLEY_VAPID_SUBJECT
-  || 'mailto:jredacted@redacted';
+  || 'mailto:admin@example.com';
 
 /** Get the active VAPID identity, generating one on first call. */
 export function ensureVapidKeys(db, { subject = DEFAULT_VAPID_SUBJECT } = {}) {

@@ -25,7 +25,7 @@ export function MOCK_SETUP(mock) {
       can_run: false, counts: { fail: 0, warn: 0, ok: 1 }, integration: { kind: 'platform', provider: 'telegram', connected: true } },
     { id: 'int-model-provider-openrouter', name: 'OpenRouter', worst: 'OK', last_run_at: null, report: 'active provider\ncredential: env:OPENROUTER_API_KEY',
       can_run: false, counts: { fail: 0, warn: 0, ok: 1 }, integration: { kind: 'model-provider', provider: 'openrouter', connected: true, docs_url: 'https://openrouter.ai' } },
-    { id: 'int-custom-linkedin-harness', name: 'LinkedIn (Playwright harness)', worst: 'UNKNOWN', last_run_at: null, report: 'status check: ~/code/redacted/bin/status\nnot tested yet — press Test',
+    { id: 'int-custom-linkedin-harness', name: 'LinkedIn (Playwright harness)', worst: 'UNKNOWN', last_run_at: null, report: 'status check: ~/example-integration/bin/status\nnot tested yet — press Test',
       can_run: true, counts: { fail: 0, warn: 0, ok: 0 },
       integration: { kind: 'custom', provider: 'linkedin-harness', connected: null, description: 'Logged-in LinkedIn profile driven by my scripts.',
                      setup_markdown: 'Log in once in the harness profile: `bin/login`, then run `bin/status`.' } },
@@ -58,7 +58,7 @@ export default async function run({ page, log, mock }) {
   assert(cards[0].id === 'int-mcp-linear', `needs-attention sorts first: ${cards.map((c) => c.id).join(',')}`);
   assert(by['int-mcp-notion'].kind === 'MCP server' && by['int-mcp-notion'].connected === 'connected' && /not tested yet/.test(by['int-mcp-notion'].meta), JSON.stringify(by['int-mcp-notion']));
   assert(by['int-mcp-linear'].pill === 'warn' && by['int-mcp-linear'].connected === 'not connected', JSON.stringify(by['int-mcp-linear']));
-  // No probe for a platform: no greyed-out Test, the meta says where the status comes from (field 2026-10-26).
+  // No probe for a platform: no greyed-out Test, the meta says where the status comes from.
   assert(by['int-platform-telegram'].kind === 'Chat platform' && by['int-platform-telegram'].testDisabled === undefined && /status from configuration/.test(by['int-platform-telegram'].meta), JSON.stringify(by['int-platform-telegram']));
   assert(by['int-model-provider-openrouter'].kind === 'Model provider' && by['int-model-provider-openrouter'].docs === 'https://openrouter.ai', JSON.stringify(by['int-model-provider-openrouter']));
   const li = by['int-custom-linkedin-harness'];

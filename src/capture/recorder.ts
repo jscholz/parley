@@ -55,7 +55,7 @@ export interface CaptureUiState {
   marks: number;
   /** Wall-clock ms spent paused/interrupted so far (completed spans). */
   stalledTotalMs: number;
-  /** Chunk feedback (field 2026-11-02, capture/chunkProgress.ts): when the
+  /** Chunk feedback (Regression, capture/chunkProgress.ts): when the
    *  running chunk started (0 = none running), how many sealed chunks the
    *  server has acked, and how many transcript pushes have landed for
    *  this capture. The pill's pie and ring render from these. */
@@ -73,7 +73,7 @@ export interface CaptureUiState {
   offline: boolean;
   /** Start of the CURRENT paused/interrupted span (null while
    *  recording). The pill timer shows RECORDED time — it freezes
-   *  during pause (field nit 2026-07-09) — while segment t0/marks stay
+   *  during pause — while segment t0/marks stay
    *  wall-relative so transcript offsets line up with real gaps. */
   stalledSince: number | null;
   /** Which engine is recording ('web' | 'native'); null when idle. */
@@ -613,7 +613,7 @@ export async function stopMeetingCapture(): Promise<void> {
   log(`[capture] stopped ${captureId}`);
 }
 
-/** Cancel = discard WITHOUT ingesting (field ask 2026-07-09), with
+/** Cancel = discard WITHOUT ingesting (regression), with
  *  Recently-Deleted semantics (postmortem P0 #2): the server capture is
  *  soft-discarded (restorable ~7 days) — never hard-DELETEd — and the
  *  engine's durable audio is NOT cleared. Returns the tombstoned id so

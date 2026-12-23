@@ -110,7 +110,7 @@ function buildTab(doc: DocState, position: number): HTMLElement {
   tab.className = 'doc-rail-tab';
   tab.setAttribute('role', 'tab');
   tab.dataset.docId = doc.id;
-  // Rail honesty (field report 2026-08-26: the old reader→list jump
+  // Rail honesty (Regression: the old reader→list jump
   // "feels like it's doing that in the current tab since there's no
   // panel tint highlight change"): while the doc panel's view is the
   // LIST, no tab is tinted — the generic Docs button carries the
@@ -168,7 +168,7 @@ function render(): void {
     const prefix = hotkeyGlyph();
     // The tooltip ("Artifacts · ⌘⇧A", the configurable pane hotkey) is
     // main.ts's — a title set here overrode it on every render (field
-    // 2026-11-07: "tooltipped at Command-0 again"). ⌘0 still opens the
+    // the shortcut tooltip was stale). ⌘0 still opens the
     // list; the hotkeys help says so.
     void prefix;
     docsBtn.setAttribute('aria-label', 'Documents');

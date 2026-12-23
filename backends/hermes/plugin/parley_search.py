@@ -17,7 +17,7 @@ the PWA only ever see the contract:
             the first hit of a chat carries ``more_in_session`` = how
             many further matches that chat has in the candidate set.
 
-Why the contract matters (his report 2026-09-12): the previous route
+Why the contract matters: the previous route
 returned "sessions" that were just the chats owning the top-N message
 hits, never a title match, and its message hits were scored over
 hermes' FTS column — which hermes populates with
@@ -337,7 +337,7 @@ def fetch_candidates(conn: sqlite3.Connection, q: str, sources: Sequence[str],
     the PWA keys its bubbles by ``parley_id || id`` (projection.ts), so
     a hit must carry the same id the transcript route surfaces or the
     drill lands in a session it cannot find the message in (field
-    2026-10-10: "raptor" hit → pitch-deck session, chat never centred;
+    A search hit opened a long session, chat never centred;
     the client crawled ten older pages from the tail for a row 150k ids
     away). Rows are pre-filtered in
     SQL to user/assistant roles with non-empty content (drops the tens

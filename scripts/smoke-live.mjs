@@ -24,7 +24,7 @@
  * loading the app, benign, and scoped to the most-recent session.
  *
  * Usage:
- *   npm run smoke:live                       # default target = redacted
+ *   npm run smoke:live                       # requires SMOKE_LIVE_URL or SMOKE_URL
  *   SMOKE_LIVE_URL=https://host:3001 npm run smoke:live
  *   SMOKE_LIVE_TOKEN=<bearer> npm run smoke:live   # if the proxy gates
  *   npm run smoke:live -- --http-only        # skip the browser phase
@@ -35,8 +35,9 @@
 import { chromium } from 'playwright-core';
 import { CHROMIUM } from './smoke/lib.mjs';
 
-const URL = (process.env.SMOKE_LIVE_URL || process.env.SMOKE_URL
-  || 'https://redacted.redacted.ts.net:3001').replace(/\/+$/, '');
+const target = process.env.SMOKE_LIVE_URL || process.env.SMOKE_URL;
+if (!target) throw new Error('Set SMOKE_LIVE_URL or SMOKE_URL');
+const URL = target.replace(/\/+$/, '');
 const TOKEN = (process.env.SMOKE_LIVE_TOKEN || '').trim();
 const HTTP_ONLY = process.argv.includes('--http-only');
 const HEADED = process.argv.includes('--headed');

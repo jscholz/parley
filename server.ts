@@ -845,8 +845,7 @@ async function handleParleyConfigSet(req, res, key: string) {
 // POSTs 500'd against a directory the first had created (2026-10-10).
 // A sandbox (smoke:isolated, any non-live PARLEY_HOME) keeps its relay
 // under its own home: it used to share this directory and its boot-time
-// prune deleted real sessions' files — including a field report a user's
-// browser had just filed (2026-10-31, the transcript-jitter hunt).
+// prune deleted live debug logs during a test run.
 const DEBUG_LOG_DIR = isLiveDataHome()
   ? path.join(os.tmpdir(), `parley-debug-${os.userInfo().username}`)
   : path.join(dataHome(), 'debug-logs');
@@ -865,7 +864,7 @@ function pruneDebugLogs(): void {
   try {
     if (!fsSync.existsSync(DEBUG_LOG_DIR)) return;
     const entries = fsSync.readdirSync(DEBUG_LOG_DIR)
-      // jitter-*.log are one-shot field reports (util/jitterWatch.ts);
+      // jitter-*.log are one-shot regressions (util/jitterWatch.ts);
       // they are the evidence, never housekeeping.
       // perf-*.log likewise: the responsiveness watch's field records
       // (src/perfWatch.ts), one small file per tab per day; aged out below.
@@ -881,7 +880,7 @@ function pruneDebugLogs(): void {
       try { fsSync.unlinkSync(e.p); }
       catch (err: any) { console.error('[debug-relay] unlink failed:', err?.message); }
     }
-    // Field reports are kept by AGE, not by count: 14 days.
+    // regressions are kept by AGE, not by count: 14 days.
     const cutoff = Date.now() - 14 * 86_400_000;
     for (const f of fsSync.readdirSync(DEBUG_LOG_DIR)) {
       if (!f.endsWith('.log') || !f.startsWith('perf-')) continue;
@@ -945,7 +944,7 @@ async function handleDebugLogs(req, res) {
     // Update the latest.log symlink to point at this file. Best-
     // effort: if symlink update fails (Windows, mount permissions),
     // the per-session file still grows fine.
-    // …for interactive debug sessions only: a background field report
+    // …for interactive debug sessions only: a background regression
     // (jitter-, perf-) must not steal `latest.log` from the session a
     // developer is tailing.
     if (!/^(jitter|perf)-/.test(sid)) {
@@ -1194,7 +1193,7 @@ function applyCors(req: http.IncomingMessage, res: http.ServerResponse): void {
 const requestHandler: http.RequestListener = async (req, res) => {
   applyCors(req, res);
   // gzip for JSON bodies (newest-page history is 300–700 KB raw and went
-  // over cellular uncompressed — field 2026-10-12). Streams are untouched.
+  // over cellular uncompressed — Regression). Streams are untouched.
   installJsonCompression(req, res);
   if (req.method === 'OPTIONS') {
     const origin = req.headers.origin;
@@ -1390,7 +1389,7 @@ const requestHandler: http.RequestListener = async (req, res) => {
     // Transcript as data, not fanout — the heal path for shelf docs
     // stuck on "(live)" because the finished doc_show envelope was a
     // one-shot SSE push no client was connected to hear ("Meeting
-    // 2026-08-24 (live)" field report 2026-08-26).
+    // 2026-08-24 (live)" Regression).
     const capTranscript = req.method === 'GET'
       && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/transcript(?:\?.*)?$/);
     if (capTranscript) {

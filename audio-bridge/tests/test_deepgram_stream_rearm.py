@@ -15,7 +15,7 @@ loop for good.
 
 Net effect: one idle timeout permanently deafened the rest of the call,
 with no error line in the journal — the same failure mode as the
-2026-08-23 field bug, re-created one layer below where it was fixed.
+regression, re-created one layer below where it was fixed.
 
 Drives the real DeepgramSTT.stream() against a fake `websockets` module.
 No network.

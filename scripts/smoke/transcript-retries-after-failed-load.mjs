@@ -1,5 +1,5 @@
 // A transient /messages failure must not leave a permanently blank
-// transcript (field report 2026-09-10, CAP on flaky 5G): he switched away
+// transcript (Regression, CAP on flaky 5G): a user switched away
 // from a chat and back, and it came back EMPTY — only the live turn
 // indicator, which rides SSE and so survives independently.
 //

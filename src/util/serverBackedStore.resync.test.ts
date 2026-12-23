@@ -1,4 +1,4 @@
-// Catch-up refresh triggers (field 2026-10-12: a pin made on the phone
+// Catch-up refresh triggers (Regression: a pin made on the phone
 // never reached a laptop window that stayed open). Strip-only TS.
 import { test, beforeEach, afterEach } from 'node:test';
 import * as assert from 'node:assert/strict';

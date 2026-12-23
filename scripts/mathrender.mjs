@@ -4,11 +4,11 @@
  * free port with a throwaway PARLEY_HOME — same shape as
  * run-smoke-isolated.mjs, and here for the same reason: CONTRIBUTING's
  * rule is never point a harness at the live :3001, and a render harness
- * that seeds chats and prefs must not do it against his real data.
+ * that seeds chats and prefs must not do it against live data.
  *
  *   node scripts/mathrender.mjs [label]     # default label: math
  *
- * Seeds a transcript of redacted's actual example plus the cases the
+ * Seeds a transcript of a sample conversation plus the cases the
  * styling has to survive — a long expression that must scroll at 390px, a
  * matrix, math inside a code fence, and a deliberately malformed
  * expression (which must show its literal source) — then shoots
@@ -100,7 +100,7 @@ const URL_ = `http://127.0.0.1:${port}`;
 const CHAT = 'math-demo';
 const tSec = Date.now() / 1000;
 
-// redacted's screenshot, verbatim, plus the cases the CSS must survive.
+// Sample layout, plus the cases the CSS must survive.
 const MESSAGES = [
   {
     role: 'user',

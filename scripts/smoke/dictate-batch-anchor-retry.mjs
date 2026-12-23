@@ -1,5 +1,5 @@
 // Batch dictation (dictateRealtime=OFF → memoOutbox.transcribeToComposer)
-// — two legs of the redacted field bug 2026-07-21:
+// — two legs of the Regression:
 //
 //   1. ANCHOR: the transcript must land at the composer position captured
 //      when the utterance STARTED (recording start), not wherever the

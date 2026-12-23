@@ -45,3 +45,7 @@ distributions/hermes-box/box.env
 # smoke:fast shard logs + per-scenario timings (local)
 .smoke-shards/
 scripts/.smoke-durations.json
+
+# Local privacy terms and audio benchmark settings
+.privacy-terms
+bench.local.env

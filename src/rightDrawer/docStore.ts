@@ -32,7 +32,7 @@ export interface DocPayload {
    *  `displayed_at` into the doc_show envelope). THE clock for the
    *  "26s ago" meta: one server value → constant across devices, and a
    *  ring-replayed envelope carries the ORIGINAL stamp so boot/reconnect
-   *  can't reset it to 0s (field bug 2026-07-08). */
+   *  can't reset it to 0s. */
   displayedAt?: number;
   /** Producer tag: 'capture' = meeting transcript (rendered with the
    *  record glyph — ring+dot — instead of emoji in the title). */
@@ -41,7 +41,7 @@ export interface DocPayload {
    *  streams /api/parley/captures/{captureId}/audio. */
   captureId?: string;
   /** For capture docs: meeting length in ms from the capture manifest
-   *  — shown before any audio loads (field 2026-09-19). */
+   *  — shown before any audio loads. */
   durationMs?: number;
   startedAt?: number;
   /** The document's most recent transcript card and the chat it is in
@@ -322,7 +322,7 @@ export function removeDoc(id: string): void {
 }
 
 /** Close every doc owned by a deleted chat or capture (2026-07-13,
- *  redacted's nit: deleting a meeting / a session containing one should
+ *  Deleting a meeting / a session containing one should
  *  take its shelf docs with it — "delete means gone"). View-layer only:
  *  the transcript FILES on disk live with the capture's own lifecycle;
  *  this just stops the shelf pointing at content the user removed. */

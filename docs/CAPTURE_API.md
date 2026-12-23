@@ -436,7 +436,7 @@ was whatever arrived.
 Swift cannot be compiled or run on the server. Compile on the Mac
 (`xcodebuild -project mobile/ios/App/App.xcodeproj -scheme App -sdk iphoneos
 -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO build`), then on
-the phone, after an Xcode build from `jredacted/cap-test`:
+the phone, after an Xcode build from `a capture test branch`:
 
 1. Start a recording, **lock the phone**, leave it 3 minutes, unlock, stop.
 2. Start another, lock, **call the phone and decline (or take a 20 s

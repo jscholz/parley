@@ -34,7 +34,7 @@ const MAX_BYTES = 100_000_000;
 // 50 MB cap even after base64 inflation, while avoiding an extra HTTP
 // round-trip for the common small-photo case.
 const UPLOAD_THRESHOLD = 5_000_000;
-// Field bug #224 (2026-06-12): a native-res iPhone photo (HEIC→JPEG
+// Regression #224: a native-res iPhone photo (HEIC→JPEG
 // transcoded at pick, often 3-6MB — just under UPLOAD_THRESHOLD) rode
 // the inline base64 path as a ~5MB+ JSON POST with no timeout/retry;
 // one socket stall on bad wifi = "Send failed." Models don't benefit

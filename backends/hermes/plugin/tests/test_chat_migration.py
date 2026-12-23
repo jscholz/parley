@@ -262,7 +262,7 @@ def test_backfill_preserves_legacy_twin_on_orchestration_row(db, state_db):
     assert str(_link(db, f"legacy:{orch}")["agent_row_id"]) == str(orch)
 
 
-# ── tr:/tc: wrong-call-id mislink heal (field 2026-07-29, bf6edbf4) ───
+# ── tr:/tc: wrong-call-id mislink heal (Regression, bf6edbf4) ───
 #
 # Pre-fix content-fingerprint linking could zip a ``tr:<call_X>``
 # envelope onto the state row of a DIFFERENT call whose result content

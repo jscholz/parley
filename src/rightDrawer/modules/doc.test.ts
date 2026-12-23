@@ -16,7 +16,7 @@ test('parseTsToken: rolling, mark, diarized, and hour-long forms', () => {
 });
 
 // ── wireTapToSeek: tap a transcript line seeks, but never STARTS audio
-//    (field 2026-08-14: clicking text to read unexpectedly played the
+//    (Regression: clicking text to read unexpectedly played the
 //    recording, esp. after the first manual play unlocked autoplay). ──
 test('wireTapToSeek: seeks in both states, plays ONLY when already playing', () => {
   // Minimal fake DOM exercising the REAL handler branch: parseTsToken
@@ -109,10 +109,10 @@ test('splitLeadingMetaLine: lifts the meta line from under a leading heading', (
 });
 
 test('splitLeadingMetaLine: speaker-count meta (2026-10-09) lifts cleanly', () => {
-  const body = '# redacted\n\n_Recorded 2026-10-09 20:05 · 1:03:16 · diarized (4 speakers)_\n\n**Speaker 0** [0:03]: hi';
+  const body = '# Workshop\n\n_Recorded 2026-10-09 20:05 · 1:03:16 · diarized (4 speakers)_\n\n**Speaker 0** [0:03]: hi';
   const { meta, rest } = splitLeadingMetaLine(body, 'markdown');
   assert.equal(meta, 'Recorded 2026-10-09 20:05 · 1:03:16 · diarized (4 speakers)');
-  assert.equal(rest, '# redacted\n\n**Speaker 0** [0:03]: hi');
+  assert.equal(rest, '# Workshop\n\n**Speaker 0** [0:03]: hi');
 });
 
 test('splitLeadingMetaLine: heading + finished-capture meta', () => {
@@ -155,7 +155,7 @@ test('speakerName: strips the colon and any timestamp token', () => {
   assert.equal(speakerName('Alex:'), 'Alex');
   assert.equal(speakerName('Speaker 0 [0:44]:'), 'Speaker 0');
   assert.equal(speakerName('Speaker 1 0:44:'), 'Speaker 1');
-  assert.equal(speakerName('Dr. redacted redacted: '), 'Dr. redacted redacted');
+  assert.equal(speakerName('Dr. Alex Lane: '), 'Dr. Alex Lane');
 });
 
 test('meetingMetaParts: date, length and speakers from the Recorded line', () => {

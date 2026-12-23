@@ -2,9 +2,7 @@
  * @fileoverview What speech can do right now, and which settings that makes
  * meaningful.
  *
- * The owner, 2026-12-19: "that whole concept [key terms] might be specific
- * to the model provider … we need to find a way to make what's presented in
- * settings a function of the user's install path."
+ * Derive available settings from provider capabilities
  *
  * ONE document decides it: GET /api/parley/speech/effective — the provider
  * the audio service runs per slot, the capabilities that provider declares

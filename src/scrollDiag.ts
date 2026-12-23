@@ -1,5 +1,5 @@
 // TEMPORARY diagnostic harness for the "scroll jumps for ~10s after a
-// session switch" field report (2026-06-16). Inert unless the user opts
+// session switch" Regression. Inert unless the user opts
 // in with `localStorage.setItem('sk-scroll-diag','1')` and reloads. It
 // records a timestamped timeline of every scroll-affecting event on
 // #transcript — scroll position changes, DOM mutations (rows added/

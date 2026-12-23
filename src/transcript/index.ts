@@ -107,7 +107,7 @@ export function bindTranscriptPipeline(opts: BindOpts): () => void {
  *  has any).
  *
  *  `label` (UX_DETERMINISM_PLAN Phase 0 #2) names the target underneath
- *  the spinner — e.g. "Opening Time management…" — so the blank pane
+ *  the spinner — e.g. "Opening Team scheduling…" — so the blank pane
  *  during a slow switch says where it's going instead of just spinning.
  *  Rendered as a real DOM element (not `::after` content) tagged
  *  `data-island` so the reconciler's keyed-child sweep leaves it in place
@@ -212,7 +212,7 @@ function rerenderInto(chatId: string): void {
   // whole-transcript snapshot persist here — this function already does
   // ONE autoScroll and ONE debounced persist after the reconcile (below).
   // Per-bubble, they made a render O(n²): each new bubble forced a layout
-  // and cloned + serialized the entire transcript so far. Field 2026-10-16
+  // and cloned + serialized the entire transcript so far. Regression
   // (laptop dev-mode log): boot resume of a chat with 2,879 cached rows
   // froze the page for 10.7 s and every click queued behind it.
   reconcile(el, renderSpecs, { batchBubbles: true });
@@ -237,7 +237,7 @@ function rerenderInto(chatId: string): void {
   scheduleSnapshotPersist();
 }
 
-// ── Windowed replay + time-sliced backfill (field 2026-08-02 follow-up) ──
+// ── Windowed replay + time-sliced backfill (Regression follow-up) ──
 //
 // A session-switch replay of a huge transcript used to project +
 // reconcile EVERY durable row in one synchronous task — 1.4-1.6s of
@@ -585,7 +585,7 @@ function resolveWindow(el: HTMLElement, w: ReplayWindowState, specs: BubbleSpec[
   //
   // Only when the DOM really holds (nearly) all of it, though: a boot
   // snapshot is a PARTIAL render, and a local cache can hold thousands of
-  // rows. Field 2026-10-16: snapshot had the tail, cache had 2,879 rows,
+  // rows. Regression: snapshot had the tail, cache had 2,879 rows,
   // the bail rendered the ~535 missing bubbles in one 10.7 s block. When
   // most rows are missing, window anyway — a few tail nodes get re-made,
   // nothing blocks.

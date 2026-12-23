@@ -1,12 +1,7 @@
 /**
- * @fileoverview Turn-taking protocol, redacted field bug 2026-08-30:
+ * @fileoverview Turn-taking protocol, Regression:
  *
- *   "I was in the middle of a dictation, and I paused to think. And for
- *    some reason, it sent the message, and the agent fired a reply. I
- *    hadn't realized this, so I continued to talk. And basically we
- *    started having this staggered turn dynamic where it was replying
- *    to an old chunk of my previous text… So the turn-taking protocol
- *    is broken at least in the high latency or timeout regime."
+ *   A pause sent an incomplete message. Continued speech overlapped the reply.
  *
  * Two independent defects, one per describe block:
  *
@@ -73,7 +68,7 @@ describe('end-of-turn commits on MIC SILENCE, not on transcript silence', () => 
   it('does NOT commit while he is audibly still talking and the transcripts have gone quiet', async () => {
     // THE TRAP. One final lands, then Deepgram goes dark (empty finals
     // / an STT hole) while he keeps speaking for well over the window.
-    dictation.handleUserFinal('I just dictated a long summary of day');
+    dictation.handleUserFinal('We just delivered a new version of this');
     const keepTalking = setInterval(() => dictation.noteVoice(), 20);
     await sleep(SILENCE_SEC * 1000 * 3);
     clearInterval(keepTalking);
@@ -82,7 +77,7 @@ describe('end-of-turn commits on MIC SILENCE, not on transcript silence', () => 
       + 'this is the 2026-08-30 staggered-turn bug');
     // …and when he finally does stop, it commits normally.
     await sleep(SILENCE_SEC * 1000 + 80);
-    assert.deepEqual(bubbles, ['I just dictated a long summary of day'],
+    assert.deepEqual(bubbles, ['We just delivered a new version of this'],
       'the turn must still end once the mic is genuinely quiet');
   });
 
