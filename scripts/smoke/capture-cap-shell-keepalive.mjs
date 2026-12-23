@@ -7,7 +7,7 @@
 // the first synchronous statement of the start tap, so it is already
 // playing when the lock button is pressed. Stop/cancel release it.
 
-import { waitForReady, assert } from './lib.mjs';
+import { startComposerMeeting, waitForReady, assert } from './lib.mjs';
 
 export const NAME = 'capture-cap-shell-keepalive';
 export const DESCRIPTION = 'Native shell: a meeting recording starts the silent keepalive at once and keeps it playing in the foreground; stop releases it';
@@ -58,9 +58,7 @@ export default async function run({ page, log }) {
   assert(!idle.playing, 'nothing may play before a recording starts');
   assert(!idle.holders.includes('meeting'), 'no holder before a recording starts');
 
-  await page.evaluate(() => {
-    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  });
+  await startComposerMeeting(page);
 
   // The hold is taken synchronously inside the tap — before the mic is
   // even acquired — so the keepalive is live while the pill still says

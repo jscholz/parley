@@ -3,7 +3,7 @@
 // a meeting recording. Browser tabs get no lock-screen treatment from
 // it, and on desktop Chrome the element interferes with SpeechSynthesis.
 
-import { waitForReady, assert } from './lib.mjs';
+import { startComposerMeeting, waitForReady, assert } from './lib.mjs';
 
 export const NAME = 'capture-browser-tab-no-keepalive';
 export const DESCRIPTION = 'Browser tab: a meeting recording registers its keepalive intent but never plays the silent element';
@@ -12,9 +12,7 @@ export const BACKEND = 'mocked';
 
 export default async function run({ page, log }) {
   await waitForReady(page);
-  await page.evaluate(() => {
-    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  });
+  await startComposerMeeting(page);
   await page.waitForFunction(() => {
     const pill = document.getElementById('capture-pill');
     return !!(pill && !pill.hidden && !pill.classList.contains('starting'));

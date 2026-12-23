@@ -248,6 +248,8 @@ export function startMeetingHere(): void {
   void startFromUi(switchCtl.viewedId() || undefined);
 }
 
+let startWithPreferences = startMeetingHere;
+
 /** Global hotkey entry point (meeting-polish #25, Cmd+Shift+M):
  *  TOGGLE semantics, mirroring the header button's start↔stop flip —
  *  one binding both starts and stops, so a user mid-meeting never
@@ -260,7 +262,7 @@ export function hotkeyToggleMeetingCapture(): void {
   if (captureInProgress()) {
     void stopMeetingCapture();
   } else {
-    void startFromUi(switchCtl.viewedId() || undefined);
+    startWithPreferences();
   }
 }
 
@@ -321,10 +323,6 @@ export function initCapturePill(opts: { openChat?: (chatId: string) => void } = 
     btn?.classList.add('flashed');
     window.setTimeout(() => btn?.classList.remove('flashed'), 400);
   });
-  // Composer placement → this chat ("Record a meeting" in the + menu, and
-  // the empty-chat screen's big button — spec C1 / "Empty chat"). The +
-  // menu closes itself on any item (composerPlusMenu.ts).
-  document.getElementById('plus-menu-record-meeting')?.addEventListener('click', startMeetingHere);
   const status = document.querySelector<HTMLElement>('#meeting-controls .meeting-status');
   window.addEventListener(MEETING_STATUS, event => {
     const { captureId, text } = (event as CustomEvent<{ captureId: string | null; text: string }>).detail;
@@ -332,7 +330,7 @@ export function initCapturePill(opts: { openChat?: (chatId: string) => void } = 
     status.textContent = status.title = text;
     status.dataset.live = String(text === 'Live transcript');
   });
-  initMeetingLive(startMeetingHere);
+  startWithPreferences = initMeetingLive(startMeetingHere);
   // App-level header button: start ↔ STOP toggle (field 2026-07-09 #2
   // — while a meeting records, its semantics flip to "stop the
   // meeting" and the hover copy says so; render() keeps the title in

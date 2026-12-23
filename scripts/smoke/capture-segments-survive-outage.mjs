@@ -9,7 +9,7 @@
 //   sealing → outage OFF → stop → every segment acked exactly once,
 //   IDB buffer drained, capture complete.
 
-import { waitForReady } from './lib.mjs';
+import { startComposerMeeting, waitForReady } from './lib.mjs';
 
 export const NAME = 'capture-segments-survive-outage';
 export const DESCRIPTION = 'Capture uploader: IDB-buffered segments survive a server outage and drain exactly-once on recovery';
@@ -30,11 +30,8 @@ export function MOCK_SETUP(mock) {
 export default async function run({ page, log, mock }) {
   await waitForReady(page);
 
-  // Start capture via the mic menu.
-  await page.evaluate(() => {
-    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(
-      new MouseEvent('click', { bubbles: true }));
-  });
+  // Start capture via the composer.
+  await startComposerMeeting(page);
   // Wait past the honest 'starting' phase — the capture is live once
   // the pill leaves it (activation confirmed).
   await page.waitForFunction(

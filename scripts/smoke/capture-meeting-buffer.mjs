@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { installMockBackend } from './mock-backend.mjs';
-import { pollUntil, waitForReady } from './lib.mjs';
+import { startComposerMeeting, pollUntil, waitForReady } from './lib.mjs';
 
 export const NAME = 'capture-meeting-buffer';
 export const DESCRIPTION = '30s offline during recording drains ordered, independently decodable units to both readers';
@@ -48,7 +48,7 @@ export default async function run({ page, mock }) {
       landed.push({ seq, t0Ms });
       await route.fulfill({ json: { ok: true, seq } });
     });
-    await page.evaluate(() => document.getElementById('plus-menu-record-meeting').click());
+    await startComposerMeeting(page);
     await pollUntil(page, async () => (await import('/build/capture/recorder.mjs')).getCaptureState().registered);
     const { captureId, segmentMs } = await page.evaluate(async () => (await import('/build/capture/recorder.mjs')).getCaptureState());
     assert.equal(segmentMs, 5000);

@@ -20,7 +20,7 @@
 //       landed count 1
 //   P4  resume → a fresh chunk, pie restarts near zero, label says chunk 2
 
-import { waitForReady, pollUntil } from './lib.mjs';
+import { startComposerMeeting, waitForReady, pollUntil } from './lib.mjs';
 
 export const NAME = 'capture-first-minute-feedback';
 export const DESCRIPTION = 'Recording: the live transcript doc appears at once; the pill pie fills over the chunk and its ring reports the last chunk uploading → transcribing → landed';
@@ -53,9 +53,7 @@ const pie = (page) => page.evaluate(() => {
 
 export default async function run({ page, log, mock }) {
   await waitForReady(page);
-  await page.evaluate(() => {
-    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  });
+  await startComposerMeeting(page);
   await page.waitForFunction(() => {
     const pill = document.getElementById('capture-pill');
     return !!(pill && !pill.hidden && !pill.classList.contains('starting'));

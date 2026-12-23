@@ -5,7 +5,7 @@
 // lifecycle (torn down on switch) is exactly what this smoke catches.
 //
 // Covered:
-//   1. Mic menu "🎙 Record meeting" → instant start (no prompt), pill
+//   1. Composer + → Record a meeting → Enter, pill
 //      visible with default "Meeting <date>" title, timer ticking.
 //   2. Switch to another session + send a text turn → pill still
 //      visible, recorder still active.
@@ -13,7 +13,7 @@
 //   4. Stop → pill leaves, mock capture is status=complete with ≥1
 //      sealed segment uploaded (fake mic produces real chunks).
 
-import { waitForReady } from './lib.mjs';
+import { startComposerMeeting, waitForReady } from './lib.mjs';
 
 /** Offline-first recorder (2026-10-05): the server learns about a capture
  *  from the uploader a tick AFTER the mic is live, not before — so a
@@ -49,11 +49,8 @@ export function MOCK_SETUP(mock) {
 export default async function run({ page, log, mock }) {
   await waitForReady(page);
 
-  // 1. Start from the composer's + menu (instant start — no prompts).
-  await page.evaluate(() => {
-    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(
-      new MouseEvent('click', { bubbles: true }));
-  });
+  // 1. Start from the composer's + menu.
+  await startComposerMeeting(page);
   // The pill first appears in the honest 'starting' phase ("Starting
   // microphone…" — postmortem 2026-08-18); the meeting title lands once
   // activation is confirmed. Wait past 'starting' before asserting.

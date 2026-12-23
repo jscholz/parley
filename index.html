@@ -1022,7 +1022,7 @@
         <button id="meeting-options" type="button" aria-label="Meeting options" aria-expanded="false" aria-controls="meeting-menu">
           <span data-glyph="chevronDown" data-glyph-size="16"></span>
         </button>
-        <div id="meeting-menu" class="mic-mode-menu call-mode-menu" hidden>
+        <div id="meeting-menu" role="group" aria-label="Meeting options" class="mic-mode-menu call-mode-menu" hidden>
           <div class="call-style-group" role="radiogroup" aria-label="Meeting type">
             <button type="button" class="mic-toggle-row call-style-row" role="radio" aria-checked="true" data-meeting-mode="audio">
               <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="dictate" data-glyph-size="18"></span></span>
@@ -1038,6 +1038,12 @@
             <span class="mic-toggle-label">Include agent</span>
             <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
           </button>
+          <fieldset id="meeting-speak-options" hidden>
+            <legend>Agent speaks</legend>
+            <label><input type="radio" name="meeting-speak-mode" value="addressed"> When addressed</label>
+            <label><input type="radio" name="meeting-speak-mode" value="free"> Freely</label>
+          </fieldset>
+          <button id="meeting-confirm" type="button" hidden>Start</button>
         </div>
       </div>
     </div>

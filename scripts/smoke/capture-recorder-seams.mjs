@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import { waitForReady } from './lib.mjs';
+import { startComposerMeeting, waitForReady } from './lib.mjs';
 export { MOCK_SETUP } from './capture-segments-survive-outage.mjs';
 
 export const DESCRIPTION = 'Overlapping web segments cover every seam and stitch once';
@@ -27,7 +27,7 @@ export default async function run({ page, log, mock }) {
       data: req.postDataBuffer(),
     };
   });
-  await page.evaluate(() => document.getElementById('plus-menu-record-meeting').click());
+  await startComposerMeeting(page);
   await page.waitForSelector('#capture-pill:not(.starting):visible');
   await page.waitForTimeout(31100);
   await page.click('#capture-pill-stop');

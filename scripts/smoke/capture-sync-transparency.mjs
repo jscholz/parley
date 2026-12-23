@@ -9,7 +9,7 @@
 //   3. deferred stop lands → "Transcribing…" while the server works;
 //   4. settled → "Transcript ready — tap to open" (tap opens it), then gone.
 
-import { waitForReady, assert } from './lib.mjs';
+import { startComposerMeeting, waitForReady, assert } from './lib.mjs';
 
 export const NAME = 'capture-sync-transparency';
 export const DESCRIPTION = 'Pill with no live recording: saved-on-device, uploading k of N, transcribing, transcript ready (tap opens) — nothing about the audio is invisible';
@@ -47,9 +47,7 @@ async function until(page, pred, ms, every = 100) {
 }
 
 async function startCapture(page) {
-  await page.evaluate(() => {
-    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  });
+  await startComposerMeeting(page);
   await page.waitForFunction(() => {
     const pill = document.getElementById('capture-pill');
     return !!(pill && !pill.hidden && !pill.classList.contains('starting'));

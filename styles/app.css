@@ -6519,6 +6519,19 @@ body.doc-fullscreen-open { overflow: hidden; }
 }
 #meeting-options:hover, #meeting-options[aria-expanded="true"] { background: var(--primary-soft); }
 #meeting-menu { min-width: 100%; width: max-content; max-width: 85vw; font-size: 14px; max-height: 40dvh; }
+.plus-wrap #meeting-menu { bottom: calc(100% + 14px); left: 0; right: auto; width: 272px; max-height: 65dvh; }
+#meeting-menu [hidden] { display: none; }
+#meeting-speak-options {
+  margin: 4px 0; padding: 0 10px; border: 0; color: var(--fg); font-size: 13px;
+  display: flex; justify-content: space-between; gap: 6px;
+}
+#meeting-speak-options legend { padding: 0; font-weight: 600; }
+#meeting-speak-options label { display: flex; align-items: center; gap: 5px; min-height: 36px; cursor: pointer; }
+#meeting-speak-options input { margin: 0; accent-color: var(--primary); }
+#meeting-confirm {
+  background: var(--primary); color: var(--bg); border: none; border-radius: 8px;
+  font: inherit; font-weight: 600; min-height: 40px; margin-top: 4px; cursor: pointer;
+}
 #meeting-menu .mic-menu-icon svg { width: 18px; height: 18px; color: inherit; }
 #meeting-join { width: 100%; border-top: 1px solid var(--border); min-height: 44px; }
 

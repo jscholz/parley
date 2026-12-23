@@ -5,7 +5,7 @@
 // (same key the seal overwrites). The uploader must ignore partial rows;
 // the seal replaces the row and the upload proceeds exactly once.
 
-import { waitForReady, assert } from './lib.mjs';
+import { startComposerMeeting, waitForReady, assert } from './lib.mjs';
 
 export const NAME = 'capture-partial-segment-persists';
 export const DESCRIPTION = 'Capture: the running segment is flushed to IDB as a partial row within seconds; uploader skips it; the seal replaces it and uploads once';
@@ -21,9 +21,7 @@ async function pending(page) {
 
 export default async function run({ page, log, mock }) {
   await waitForReady(page);
-  await page.evaluate(() => {
-    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  });
+  await startComposerMeeting(page);
   await page.waitForFunction(() => {
     const pill = document.getElementById('capture-pill');
     return !!(pill && !pill.hidden && !pill.classList.contains('starting'));

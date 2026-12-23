@@ -16,33 +16,56 @@ import * as agentPresence from '../audio/realtime/agentPresence.ts';
 export const MEETING_STATUS = 'parley:meeting-status';
 const preference = 'parley.meetingMode';
 
-export function initMeetingLive(start: () => void): void {
+export function initMeetingLive(start: () => void): () => void {
+  const record = document.getElementById('plus-menu-record-meeting');
   const controls = document.getElementById('meeting-controls');
   if (!controls || !document.getElementById('meeting-menu')) {
     // An older cached shell must still be able to start a recording.
     document.getElementById('empty-chat-record')?.addEventListener('click', start);
-    return;
+    record?.addEventListener('click', start);
+    return start;
   }
   const cameraButton = document.querySelector<HTMLButtonElement>('#meeting-camera')!;
   const choices = document.querySelectorAll<HTMLButtonElement>('[data-meeting-mode]');
   const menu = document.getElementById('meeting-menu')!;
   const caret = document.getElementById('meeting-options')!;
-  function showMenu(open: boolean): void {
-    menu.hidden = !open;
-    caret.setAttribute('aria-expanded', String(open));
-    if (open) menu.querySelector<HTMLButtonElement>('[role=radio][aria-checked=true]')?.focus();
+  const landing = caret.parentElement!;
+  const plus = document.getElementById('btn-plus');
+  const confirm = menu.querySelector<HTMLButtonElement>('#meeting-confirm');
+  // Move the same controls between anchors, preserving their state and listeners.
+  function closeMenu(): void {
+    menu.hidden = true;
+    caret.setAttribute('aria-expanded', 'false');
+    if (menu.parentElement !== landing) landing.append(menu);
+    if (confirm) confirm.hidden = true;
   }
-  caret.onclick = () => showMenu(!!menu.hidden);
+  function openMenu(composer: boolean): void {
+    if (composer && plus && confirm) {
+      plus.parentElement!.append(menu);
+      confirm.hidden = false;
+    }
+    caret.setAttribute('aria-expanded', String(!composer));
+    menu.hidden = false;
+    (composer ? confirm : menu.querySelector<HTMLButtonElement>('[role=radio][aria-checked=true]'))?.focus();
+  }
+  caret.onclick = () => menu.hidden ? openMenu(false) : closeMenu();
+  record?.addEventListener('click', () => confirm && plus ? openMenu(true) : startSelected());
   document.addEventListener('pointerdown', e => {
-    if (!menu.hidden && !caret.parentElement!.contains(e.target as Node)) showMenu(false);
+    if (!menu.hidden && !menu.contains(e.target as Node) && !caret.contains(e.target as Node)) closeMenu();
   });
-  caret.parentElement!.addEventListener('focusout', e => {
-    if (e.relatedTarget && !caret.parentElement!.contains(e.relatedTarget as Node)) showMenu(false);
+  menu.addEventListener('focusout', e => {
+    if (e.relatedTarget && !menu.contains(e.relatedTarget as Node) && e.relatedTarget !== caret) closeMenu();
   });
-  caret.parentElement!.addEventListener('keydown', e => {
-    if (!menu.hidden && e.key === 'Escape') {
-      showMenu(false);
-      caret.focus();
+  menu.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      const trigger = menu.parentElement === landing ? caret : plus;
+      closeMenu();
+      trigger?.focus();
+    } else if (e.key === 'Enter' && menu.parentElement !== landing) {
+      e.preventDefault();
+      startSelected();
     }
   });
   let video = false;
@@ -71,7 +94,11 @@ export function initMeetingLive(start: () => void): void {
     try { localStorage.setItem(preference, video ? 'video' : 'audio'); } catch { /* session only */ }
   }));
 
-  // Only starts from the landing button inherit this device’s choices.
+  const speech = menu.querySelector<HTMLElement>('#meeting-speak-options');
+  const modes = menu.querySelectorAll<HTMLInputElement>('input[name="meeting-speak-mode"]');
+  modes.forEach(input => {
+    input.onchange = () => settings.set('meetingAgentSpeak', input.value);
+  });
   const join = document.querySelector<HTMLElement>('#meeting-join')!;
   let inviteAgent = false;
   const invite = document.querySelector<HTMLButtonElement>('#meeting-invite')!;
@@ -87,6 +114,12 @@ export function initMeetingLive(start: () => void): void {
   let peer: AbortController | undefined;
   const refresh = () => {
     join.hidden = !available();
+    join.querySelector('.mic-toggle-label')!.textContent = 'Include ' + agentRoleLabel().toLowerCase();
+    if (speech) {
+      speech.hidden = join.hidden || !inviteAgent;
+      speech.querySelector('legend')!.textContent = agentRoleLabel() + ' speaks';
+      modes.forEach(input => { input.checked = input.value === settings.get().meetingAgentSpeak; });
+    }
     invite.hidden = !chat || (!joined && !available());
     invite.setAttribute('aria-pressed', String(joined));
     invite.title = (joined ? 'Remove ' : 'Include ') + agentRoleLabel().toLowerCase();
@@ -106,6 +139,7 @@ export function initMeetingLive(start: () => void): void {
   join.onclick = () => {
     inviteAgent = !inviteAgent;
     join.setAttribute('aria-checked', String(inviteAgent));
+    refresh();
     try { localStorage.setItem('parley.meetingJoin', inviteAgent ? '1' : '0'); } catch { /* session only */ }
   };
   let connectionLost = false;
@@ -154,12 +188,16 @@ export function initMeetingLive(start: () => void): void {
     });
   }
   cameraButton.onclick = () => setCamera(!useCamera);
-  document.getElementById('empty-chat-record')?.addEventListener('click', () => {
-    showMenu(false);
+  function startSelected(): void {
+    closeMenu();
+    const state = getCaptureState();
+    if (state.active || state.phase === 'starting') return;
     useCamera = video;
     joined = inviteAgent && available();
     start();
-  });
+  }
+  confirm?.addEventListener('click', startSelected);
+  document.getElementById('empty-chat-record')?.addEventListener('click', startSelected);
 
   let captureId: string | null = null;
   let chat: string | null = null;
@@ -201,6 +239,7 @@ export function initMeetingLive(start: () => void): void {
       if (useCamera) setCamera(true);
     });
   });
+  return startSelected;
 }
 
 function startVideo(state: CaptureUiState, signal: AbortSignal,

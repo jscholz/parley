@@ -662,3 +662,10 @@ export async function growTranscriptCache(page, chatId, messages) {
     return rows.length;
   }, { cid: chatId, rows });
 }
+
+export async function startComposerMeeting(page) {
+  await page.click('#btn-plus');
+  await page.click('#plus-menu-record-meeting');
+  await page.waitForSelector('#meeting-confirm:focus');
+  await page.keyboard.press('Enter');
+}

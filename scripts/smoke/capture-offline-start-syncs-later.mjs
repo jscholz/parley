@@ -12,7 +12,7 @@
 // → network ON → create, activate, every segment, stop land in that
 // order on the server; IDB buffer + ledger are empty afterwards.
 
-import { waitForReady, pollUntil } from './lib.mjs';
+import { startComposerMeeting, waitForReady, pollUntil } from './lib.mjs';
 
 export const NAME = 'capture-offline-start-syncs-later';
 export const DESCRIPTION = 'Meeting capture starts with no network, buffers locally, and syncs create→segments→stop when the network returns';
@@ -36,10 +36,7 @@ export default async function run({ page, log, mock }) {
   // The room has no network before the meeting even starts.
   mock.setCaptureOffline(true);
 
-  await page.evaluate(() => {
-    document.getElementById('plus-menu-record-meeting')?.dispatchEvent(
-      new MouseEvent('click', { bubbles: true }));
-  });
+  await startComposerMeeting(page);
   // The capture must go LIVE without the server: the pill leaves
   // 'starting' on the strength of mic + MediaRecorder alone.
   await page.waitForFunction(

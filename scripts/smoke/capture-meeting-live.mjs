@@ -27,27 +27,7 @@ export default async function run({ page, mock }) {
   assert.equal(await mode('video').getAttribute('aria-checked'), 'true');
   assert.equal(await page.evaluate(() => localStorage.getItem('parley.meetingMode')), 'video');
 
-  // Keep the browser's real MediaRecorder, fake camera device and JPEG encoder.
-  await page.evaluate(async () => {
-    const caps = await import('/build/speechCapabilities.mjs');
-    caps.set({ stt: { provider: 'mock', capabilities: ['live'] }, live: { configured: true }, read_aloud: {} });
-    window.addEventListener('parley:meeting-status', ev => { window.meetingStatus = ev.detail; });
-    window.RTCPeerConnection = class {
-      addTransceiver(track) { window.captionTrack = track; }
-      createDataChannel() { return window.captionChannel = Object.assign(new EventTarget(), {
-        readyState: 'open', bufferedAmount: 0, pieces: [],
-        send(data) {
-          const msg = JSON.parse(data);
-          if (msg.type === 'live-frame') this.pieces.push(msg);
-          else window.meetingControl = msg;
-        },
-      }); }
-      async createOffer() { return { type: 'offer', sdp: 'mock' }; }
-      async setLocalDescription(desc) { this.localDescription = desc; }
-      async setRemoteDescription() { window.captionChannel.onopen(); }
-      close() {}
-    };
-  });
+  await installMeetingPeer(page);
   let offer;
   const modes = [];
   await page.route('**/api/rtc/offer', route => {
@@ -85,7 +65,7 @@ export default async function run({ page, mock }) {
   }
   await page.setViewportSize(originalSize);
   await join.click();
-  assert.ok(await join.isChecked());
+  await page.waitForSelector('#meeting-speak-options input[value=addressed]:checked');
   assert.ok(await mode('video').locator('.call-style-check').isVisible());
   assert.equal(await mode('audio').locator('.call-style-check').isVisible(), false);
   await page.keyboard.press('Escape');
@@ -271,4 +251,28 @@ export default async function run({ page, mock }) {
   await page.waitForSelector('.doc-drawer-content:has-text("Finished transcript")', { state: 'attached', timeout: 5000 });
   await page.waitForSelector('#agent-presence', { state: 'hidden' });
   await page.waitForSelector('#meeting-controls', { state: 'hidden' });
+}
+
+export async function installMeetingPeer(page) {
+  // Keep the browser's real MediaRecorder, fake camera device and JPEG encoder.
+  await page.evaluate(async () => {
+    const caps = await import('/build/speechCapabilities.mjs');
+    caps.set({ stt: { provider: 'mock', capabilities: ['live'] }, live: { configured: true }, read_aloud: {} });
+    window.addEventListener('parley:meeting-status', ev => { window.meetingStatus = ev.detail; });
+    window.RTCPeerConnection = class {
+      addTransceiver(track) { window.captionTrack = track; }
+      createDataChannel() { return window.captionChannel = Object.assign(new EventTarget(), {
+        readyState: 'open', bufferedAmount: 0, pieces: [],
+        send(data) {
+          const msg = JSON.parse(data);
+          if (msg.type === 'live-frame') this.pieces.push(msg);
+          else window.meetingControl = msg;
+        },
+      }); }
+      async createOffer() { return { type: 'offer', sdp: 'mock' }; }
+      async setLocalDescription(desc) { this.localDescription = desc; }
+      async setRemoteDescription() { window.captionChannel.onopen(); }
+      close() {}
+    };
+  });
 }
