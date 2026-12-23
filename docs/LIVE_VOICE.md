@@ -766,7 +766,7 @@ request to land in.
 
 ## Sage microphone echo
 
-Follow Sage’s [Integrating a client: audio](https://github.com/jredacted/sage-realtime/blob/c0abac2/docs/protocol/README.md#integrating-a-client-audio).
+Follow Sage’s [Integrating a client: audio](https://github.com/jredacted/sage-realtime/blob/main/docs/protocol/README.md#integrating-a-client-audio).
 With `echo_cancel`, the iPhone meeting socket declares `raw`. Browser calls
 and meetings declare `cancelled` when the WebRTC track confirms echo
 cancellation and `raw` otherwise. The bridge checks the selected mode before
