@@ -85,12 +85,17 @@ class Transcriber:
             await asyncio.sleep(.5)
             self.reset()
 
+    # A final whose words fall just outside every utterance still belongs to
+    # the nearest one: Sage's boundaries are whole seconds and it splits or
+    # trims an utterance spoken over a reply.
+    NEAR = RATE
+
     def final(self, tx, base=0):
-        # Deepgram's result window includes silence before the first word.
-        # Its midpoint can precede the Sage utterance by several seconds.
+        # Deepgram's result window includes silence before the first word,
+        # so use the span of the words themselves.
         start, end = tx.speech_span or (tx.start, tx.start + tx.duration)
-        sample = base + round((start + end) * RATE / 2)
-        self.segments[sample] = tx.text
+        key = base + round(start * RATE)
+        self.segments[key] = (base + round(end * RATE), tx.text)
         if len(self.segments) > 128:
             del self.segments[min(self.segments)]
         self.submit()
@@ -108,12 +113,33 @@ class Transcriber:
             self.closed.append((uid, self.windows.pop(uid), boundary))
             self.submit()
 
+    def owner_of(self, start, end):
+        """The utterance a final's words belong to: the one they overlap most,
+        else the nearest within NEAR. An utterance still open may be the
+        owner; its words wait until it closes."""
+        spans = [(uid, a, b) for uid, a, b in self.closed]
+        spans += [(uid, a, max(self.offset, a + 1)) for uid, a in self.windows.items()]
+        best, score = None, None
+        for uid, a, b in spans:
+            overlap = min(end, b) - max(start, a)
+            gap = max(a - end, start - b, 0)
+            if overlap <= 0 and gap > self.NEAR:
+                continue
+            rank = (overlap > 0, overlap if overlap > 0 else -gap)
+            if score is None or rank > score:
+                best, score = uid, rank
+        return best
+
     def submit(self):
         # Finals can precede or follow the closing boundary. ExternalTranscripts
         # waits for the last unit and handles revisions under the same id.
-        segments = sorted(self.segments.items())
-        for uid, start, end in self.closed:
-            parts = [text for pos, text in segments if start <= pos < end]
+        owned = {}
+        for start, (end, text) in sorted(self.segments.items()):
+            uid = self.owner_of(start, end)
+            if uid is not None:
+                owned.setdefault(uid, []).append(text)
+        for uid, _, _ in self.closed:
+            parts = owned.get(uid)
             if parts and self.sent.get(uid) != parts:
                 self.sent[uid] = parts
                 self.owner.source.submit(Transcript(uid, " ".join(parts)))
