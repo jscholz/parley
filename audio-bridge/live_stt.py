@@ -1,5 +1,6 @@
 """A bounded branch of the 24 kHz input stream. All offsets are client samples."""
 import asyncio
+import os
 import logging
 from collections import deque
 from dataclasses import replace
@@ -93,7 +94,7 @@ class Transcriber:
     # mic, an interruption). Words that ended this long before Sage opened
     # the utterance are not part of it. Sage opens an utterance up to a couple
     # of seconds after the first word of an interruption, hence the size.
-    LEAD = round(1.5 * RATE)
+    LEAD = round(float(os.getenv("PARLEY_STT_LEAD_S") or 1.5) * RATE)
 
     def final(self, tx, base=0):
         # Deepgram's result window includes silence before the first word,
