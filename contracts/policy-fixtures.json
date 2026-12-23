@@ -1,0 +1,122 @@
+[
+  {
+    "description": "Private calls override audio consent",
+    "prefs": {
+      "callOffRecord": true,
+      "callKeepAudio": true
+    },
+    "client": "full",
+    "retention": "off",
+    "handoverAllowed": false
+  },
+  {
+    "description": "Text preference limits a full request",
+    "prefs": {
+      "callOffRecord": false,
+      "callKeepAudio": false
+    },
+    "client": "full",
+    "retention": "text",
+    "handoverAllowed": true
+  },
+  {
+    "description": "Audio requires agreement",
+    "prefs": {
+      "callOffRecord": false,
+      "callKeepAudio": true
+    },
+    "client": "full",
+    "retention": "full",
+    "handoverAllowed": true
+  },
+  {
+    "description": "Client can request text only",
+    "prefs": {
+      "callOffRecord": false,
+      "callKeepAudio": true
+    },
+    "client": "text",
+    "retention": "text",
+    "handoverAllowed": true
+  },
+  {
+    "description": "Client can opt out",
+    "prefs": {
+      "callOffRecord": false,
+      "callKeepAudio": true
+    },
+    "client": "off",
+    "retention": "off",
+    "handoverAllowed": false
+  },
+  {
+    "description": "Unreadable settings prevent audio",
+    "prefs": null,
+    "client": "full",
+    "retention": "text",
+    "handoverAllowed": true
+  },
+  {
+    "description": "Unreadable settings preserve privacy requests",
+    "prefs": null,
+    "client": "off",
+    "retention": "off",
+    "handoverAllowed": false
+  },
+  {
+    "description": "Default settings keep text",
+    "prefs": {},
+    "client": "full",
+    "retention": "text",
+    "handoverAllowed": true
+  },
+  {
+    "description": "Legacy private preference",
+    "prefs": {
+      "liveCallSave": "off"
+    },
+    "client": "text",
+    "retention": "off",
+    "handoverAllowed": false
+  },
+  {
+    "description": "Legacy audio preference",
+    "prefs": {
+      "liveCallSave": "full"
+    },
+    "client": "full",
+    "retention": "full",
+    "handoverAllowed": true
+  },
+  {
+    "description": "Explicit settings override the legacy toggle",
+    "prefs": {
+      "liveCallSave": "off",
+      "callOffRecord": false,
+      "callKeepAudio": true
+    },
+    "client": "full",
+    "retention": "full",
+    "handoverAllowed": true
+  },
+  {
+    "description": "Missing client choice keeps text",
+    "prefs": {
+      "callOffRecord": false,
+      "callKeepAudio": true
+    },
+    "client": null,
+    "retention": "text",
+    "handoverAllowed": true
+  },
+  {
+    "description": "Unknown client choice keeps text",
+    "prefs": {
+      "callOffRecord": false,
+      "callKeepAudio": true
+    },
+    "client": "invalid",
+    "retention": "text",
+    "handoverAllowed": true
+  }
+]

@@ -17,6 +17,7 @@ import numpy as np
 from aiohttp import web
 from scipy.io import wavfile
 
+import agent_turn
 import meeting_socket as bridge
 from agent_turn import AgentReply
 from bench.playout import Playout
@@ -35,7 +36,7 @@ SAGE = "ws://127.0.0.1:18080/v1/realtime"
 
 
 class MeetingTransport:
-    agent_module = bridge
+    agent_module = agent_turn
 
     def __init__(self, url):
         if url != SAGE:
@@ -83,7 +84,7 @@ class MeetingTransport:
 
     def instrument(self):
         owner = self
-        original = LiveSession._on_event
+        original = LiveSession.on_provider_event
         log = BridgeLink.log
 
         async def observe(session, event):
@@ -117,7 +118,7 @@ class MeetingTransport:
                 owner.emit(dict(type="call", call_id=cid, query=live_ask.get("request")))
                 return AgentReply(True, await owner.pending[cid])
 
-        for obj, key, value in [(LiveSession, "_on_event", observe), (BridgeLink, "log", assist),
+        for obj, key, value in [(LiveSession, "on_provider_event", observe), (BridgeLink, "log", assist),
                                 (self.agent_module, "AgentTurns", lambda *_: Agent())]:
             self.stack.enter_context(patch.object(obj, key, value))
 
@@ -180,7 +181,7 @@ class MeetingTransport:
             kind, rid = e["type"], e.get("reply_id")
             if kind == "live-reply":
                 self.fifo.begin(rid)
-                self.ids[rid] = self.session.peer.reply_items[rid]
+                self.ids[rid] = self.session.io.reply_items[rid]
                 if e.get("playback_ack"):
                     self.ack.add(rid)
                 self.emit(dict(type="reply_start", reply_id=self.ids[rid]))
@@ -218,10 +219,10 @@ class MeetingTransport:
         # Sage can finish generating seconds before the socket drains.
         # Delay bench after_reply scheduling until the phone has drained too.
         for item in list(self.done):
-            in_flight = any(name == item for _, name in self.session.peer.groups.values())
+            in_flight = any(name == item for _, name in self.session.io.groups.values())
             if in_flight and item not in self.ids.values():
                 continue
-            if item != self.session.peer.item and not any(
+            if item != self.session.io.item and not any(
                     name == item and (self.fifo.current == rid or self.fifo.queued[rid])
                     for rid, name in self.ids.items()):
                 self.emit(self.done.pop(item))
@@ -304,7 +305,7 @@ async def main(name, route="socket"):
         r["ratio"] = played/n if n else None
         r["wav"] = f"reply-{i+1}.wav"
         wavfile.write(folder/r["wav"], RATE, np.frombuffer(transport.audio[rid], "<i2", count=played))
-    for stats in transport.session.dump.stt_sessions:
+    for stats in transport.session.sinks.dump.stt_sessions:
         transport.trace.append(dict(type="stt_input", t=time.monotonic()-transport.start, **asdict(stats)))
     result.update(events=transport.trace, drops=transport.fifo.drops, underruns=transport.fifo.underruns,
                   failures=failures(result, case.get("expect", {})))

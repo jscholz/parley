@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import live_protocol as proto
-from live_stt import RATE, Transcriber
+from live_stt import RATE, SttPort, Transcriber
 
 
 class Tx(SimpleNamespace):
@@ -17,9 +17,8 @@ class Tx(SimpleNamespace):
 
 def make():
     got = []
-    owner = SimpleNamespace(session=SimpleNamespace(_dc=lambda *_: None),
-                            source=SimpleNamespace(submit=got.append))
-    t = Transcriber(owner, None, [])
+    port = SttPort(lambda _: True, lambda *_: None, got.append)
+    t = Transcriber(port, None, [])
     return t, got
 
 
@@ -183,7 +182,7 @@ async def test_sustained_lag_rebases_provider(monkeypatch, caplog):
 
     monkeypatch.setattr(providers, "get_stt_provider", lambda spec: Provider())
     monkeypatch.delenv("PARLEY_LIVE_DUMP_DIR", raising=False)
-    t.owner.session.dump = LiveDump("fake")
+    t.port = SttPort(t.port.emit, LiveDump("fake").record, t.port.submit)
     t.spec = ProviderSpec("deepgram", options={"sample_rate": RATE})
     t.task = asyncio.create_task(t.run())
     await asyncio.sleep(0)

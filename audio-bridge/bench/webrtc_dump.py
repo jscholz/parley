@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 from scipy.io import wavfile
 
-import live_voice
+import live_io
 from live_dump import LiveDump
 
 
@@ -27,7 +27,7 @@ class WebRTCDump:
         self.before.append(frame.to_ndarray().ravel().copy())
 
     def instrument(self, stack):
-        convert = live_voice.mic_frame_to_pcm
+        convert = live_io.mic_frame_to_pcm
         record = LiveDump.record
         converted = {}
 
@@ -48,7 +48,7 @@ class WebRTCDump:
             if kind == "audio":
                 self.pending.update(reference=dump.ref.getnframes()-len(data)//2)
 
-        stack.enter_context(patch.object(live_voice, "mic_frame_to_pcm", decode))
+        stack.enter_context(patch.object(live_io, "mic_frame_to_pcm", decode))
         stack.enter_context(patch.object(LiveDump, "record", observe))
 
     def sent(self, pts, item, now, count):

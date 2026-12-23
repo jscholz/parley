@@ -12,6 +12,7 @@ import av
 import numpy as np
 
 import live_voice
+import agent_turn
 import signaling
 from bench.parley_transport import FRAME, RATE, MeetingTransport, runner, voice_config_from_env
 from bench.webrtc_dump import WebRTCDump
@@ -40,7 +41,7 @@ class Microphone(aiortc.AudioStreamTrack):
 
 
 class WebRTCTransport(MeetingTransport):
-    agent_module = live_voice
+    agent_module = agent_turn
 
     def __init__(self, url, mode):
         super().__init__(url)
@@ -91,12 +92,12 @@ class WebRTCTransport(MeetingTransport):
 
         self.stack.enter_context(patch.object(runner.Microphone, "mix", render))
         original = live_voice.LiveSession.sent_frame
-        send = live_voice.LiveSession._send
+        send = live_voice.LiveSession.send_provider
 
         def mark(session, item, pcm, **kwargs):
             # PCMTrack PTS includes continuous silence. aiortc normalizes the
             # decoded RTP timeline to zero, at twice the bridge sample rate.
-            pts, now = session.track._pts * 2, time.monotonic()
+            pts, now = session.io.track._pts * 2, time.monotonic()
             self.speaker.mark(pts, item, now)
             if self.dump:
                 self.dump.sent(pts, item, now, session.input_samples)
@@ -109,7 +110,7 @@ class WebRTCTransport(MeetingTransport):
             return ok
 
         self.stack.enter_context(patch.object(live_voice.LiveSession, "sent_frame", mark))
-        self.stack.enter_context(patch.object(live_voice.LiveSession, "_send", forwarded))
+        self.stack.enter_context(patch.object(live_voice.LiveSession, "send_provider", forwarded))
 
     async def handshake(self, base, path, settings):
         self.base = base + path
@@ -214,7 +215,7 @@ class WebRTCTransport(MeetingTransport):
                 self.audio[rid].extend(pcm.tobytes())
                 self.queue.put_nowait(dict(type="audio", reply_id=rid, pcm=pcm))
         for rid in list(self.done):
-            if not self.session.track.queued_frames() and not self.speaker.pending[rid]:
+            if not self.session.io.track.queued_frames() and not self.speaker.pending[rid]:
                 self.emit(self.done.pop(rid))
         barrier = asyncio.get_running_loop().create_future()
         self.queue.put_nowait(barrier)
@@ -235,7 +236,7 @@ class WebRTCTransport(MeetingTransport):
         finally:
             await super().close()
             if self.dump and self.peer_id and self.dump.played:
-                self.dump.save(self.peer_id, self.session.dump.start)
+                self.dump.save(self.peer_id, self.session.sinks.dump.start)
 
     def annotate(self, result):
         result.update(device_ms=self.speaker.delay*1000, route="webrtc-"+self.mode)

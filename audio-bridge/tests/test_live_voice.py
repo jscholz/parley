@@ -21,11 +21,15 @@ from fakes import SECRET, dominant_hz, rms, serve, tone  # noqa: E402
 
 import agent_turn  # noqa: E402
 import live_protocol as proto  # noqa: E402
+import live_session
 import live_voice  # noqa: E402
 import signaling  # noqa: E402
 from agent_turn import AgentTurns  # noqa: E402
 from catalogue import build_catalogue  # noqa: E402
 from config import VoiceConfig  # noqa: E402
+from live_sinks import SinkDeps, sinks_for
+from live_io import RtcIO
+from live_context import StartContext
 from live_voice import INSTRUCTIONS, TOOL, LiveConfig, LiveSession  # noqa: E402
 from tts_bridge import PCMTrack  # noqa: E402
 
@@ -67,7 +71,7 @@ async def until(predicate, timeout=3.0):
 
 
 @contextlib.asynccontextmanager
-async def live_call(server, proxy=None, *, wait_ready=True, **config):
+async def live_call(server, proxy=None, *, wait_ready=True, start=None, spec=None, transcript_proxy=None, **config):
     async with contextlib.AsyncExitStack() as stack:
         base = await stack.enter_async_context(serve(server.routes))
         agent = agent_task = None
@@ -77,8 +81,14 @@ async def live_call(server, proxy=None, *, wait_ready=True, **config):
             agent_task = asyncio.create_task(agent.run())
         peer, sent = _Peer(), []
         track = PCMTrack(sample_rate=proto.SAMPLE_RATE, max_frames=live_voice.MAX_PLAYBACK_FRAMES)
-        cfg = LiveConfig(**{"url": base + "/v1/realtime", "api_key": SECRET, "model": "test-realtime", "voice": "marin", **config})
-        session = LiveSession(peer, cfg, track, agent, lambda _peer, payload: (sent.append(payload), True)[1])
+        from dataclasses import replace
+        cfg = replace(LiveConfig.from_env(), **{"url": base + "/v1/realtime", "api_key": SECRET, "model": "test-realtime", "voice": "marin", **config})
+        context = StartContext.admit(cfg, peer.peer_id, start or {}, stt_spec=spec,
+                                     keyterms=(start or {}).get("keyterms", ()),
+                                     chat_id="room" if transcript_proxy else "chat-1",
+                                     proxy_url=transcript_proxy or (agent.proxy_url if agent else None))
+        sinks = sinks_for(context, SinkDeps(lambda *_: agent, lambda *_: None))
+        session = LiveSession(context, RtcIO(peer, track, lambda _peer, payload: (sent.append(payload), True)[1]), sinks)
         task = asyncio.create_task(session.run())
         call = _Call(session, track, peer, sent, task)
         try:
@@ -95,8 +105,8 @@ async def live_call(server, proxy=None, *, wait_ready=True, **config):
 
 @pytest.fixture(autouse=True)
 def _fast_reconnects(monkeypatch):
-    monkeypatch.setattr(live_voice, "RECONNECT_BASE_S", 0.02)
-    monkeypatch.setattr(live_voice, "RECONNECT_MAX_S", 0.05)
+    monkeypatch.setattr(live_session, "RECONNECT_BASE_S", 0.02)
+    monkeypatch.setattr(live_session, "RECONNECT_MAX_S", 0.05)
 
 
 # ── session setup ─────────────────────────────────────────────────────
@@ -276,7 +286,7 @@ async def test_off_answers_locally_without_agent_rows_or_dump(monkeypatch, tmp_p
     caplog.set_level(logging.INFO)
     server, proxy = FakeRealtimeServer(), FakeProxy()
     async with live_call(server, proxy, save="off") as call:
-        assert call.session.agent is None and call.session.recorder is None
+        assert call.session.sinks.agent is None and call.session.sinks.recorder is None
         assert not server.events[0]["session"]["tools"]
         assert "off the record" in server.events[0]["session"]["instructions"]
         await server.user_speaks("Private words", item_id="item_u1")
@@ -298,7 +308,7 @@ async def test_ask_agent_round_trip_through_the_proxy(caplog):
     caplog.set_level(logging.DEBUG)
     server, proxy = FakeRealtimeServer(), FakeProxy()
     async with live_call(server, proxy) as call:
-        call.peer.extra["agent_label"] = "Atlas"
+        await call.session.update_profile(call.session.identity.updated({"agentLabel": "Atlas"}))
         await server.call_function("ask_agent", {"request": "What is on my calendar tomorrow?"})
         await asyncio.wait_for(proxy.posted.wait(), 3)
         post = proxy.posts[0]
@@ -397,7 +407,7 @@ async def test_preview_generation_event_names_are_understood():
 
 
 def test_event_names_live_in_one_module():
-    source = open(os.path.join(os.path.dirname(__file__), "..", "live_voice.py")).read()
+    source = open(os.path.join(os.path.dirname(__file__), "..", "live_session.py")).read()
     literal = re.compile(r"""["'](?:session|response|conversation|input_audio_buffer|output_audio_buffer)\.[a-z_.]+["']""")
     assert literal.findall(source) == []
 
@@ -426,7 +436,9 @@ async def test_state_is_announced_once_the_data_channel_can_carry_it():
             return channel_open[0]
 
         track = PCMTrack(sample_rate=proto.SAMPLE_RATE, max_frames=100)
-        session = LiveSession(peer, LiveConfig(url=base + "/v1/realtime"), track, None, send)
+        context = StartContext.admit(LiveConfig(url=base + "/v1/realtime"), peer.peer_id, {})
+        sinks = sinks_for(context, SinkDeps(lambda *_: None, lambda *_: None))
+        session = LiveSession(context, RtcIO(peer, track, send), sinks)
         task = asyncio.create_task(session.run())
         try:
             await until(lambda: session._ready)  # noqa: SLF001
@@ -497,7 +509,7 @@ async def test_a_refused_key_fails_once_and_an_unreachable_server_gives_up(monke
         await asyncio.sleep(0.1)
         assert len(server.connections) == 1              # a wrong key is not retried
         assert "HTTP 401" in call.of("live-state")[-1]["detail"]
-    monkeypatch.setattr(live_voice, "MAX_CONNECT_FAILURES", 3)
+    monkeypatch.setattr(live_session, "MAX_CONNECT_FAILURES", 3)
     server = FakeRealtimeServer(refuse=503)
     async with live_call(server, wait_ready=False) as call:
         await until(lambda: "failed" in call.states())
@@ -578,9 +590,9 @@ async def test_live_offers_are_refused_until_configured(monkeypatch):
 @pytest.mark.asyncio
 async def test_restart_holds_agent_answer_through_twenty_seconds_of_502(monkeypatch):
     # Scale wall time by 20 while retaining the production backoff shape.
-    monkeypatch.setattr(live_voice, "RECONNECT_BASE_S", 0.5 / 20)
-    monkeypatch.setattr(live_voice, "RECONNECT_MAX_S", 5 / 20)
-    monkeypatch.setattr(live_voice, "RECONNECT_WINDOW_S", 60 / 20)
+    monkeypatch.setattr(live_session, "RECONNECT_BASE_S", 0.5 / 20)
+    monkeypatch.setattr(live_session, "RECONNECT_MAX_S", 5 / 20)
+    monkeypatch.setattr(live_session, "RECONNECT_WINDOW_S", 60 / 20)
     server, proxy = FakeRealtimeServer(), FakeProxy()
     async with live_call(server, proxy) as call:
         await server.call_function("ask_agent", {"request": "Ping"})
@@ -602,7 +614,7 @@ async def test_restart_holds_agent_answer_through_twenty_seconds_of_502(monkeypa
 
 @pytest.mark.asyncio
 async def test_reconnect_window_limits_a_persistent_502(monkeypatch):
-    monkeypatch.setattr(live_voice, "RECONNECT_WINDOW_S", 0.15)
+    monkeypatch.setattr(live_session, "RECONNECT_WINDOW_S", 0.15)
     server = FakeRealtimeServer()
     async with live_call(server) as call:
         server.refuse = 502

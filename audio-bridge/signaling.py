@@ -219,22 +219,24 @@ async def handle_offer(request: "web.Request") -> "web.Response":
     # bridge falls back to whatever options were resolved at startup.
     peer_keyterms = payload.get("keyterms") or []
     if isinstance(peer_keyterms, list):
-        peer.extra["keyterms"] = [
+        keyterms = [
             str(t).strip() for t in peer_keyterms if isinstance(t, (str, int, float)) and str(t).strip()
         ]
     else:
-        peer.extra["keyterms"] = []
+        keyterms = []
     # Vocabulary biasing is a provider feature: a list sent for a provider
     # without it is dropped (logged once), never a reason to fail the call.
     from providers import acceptable_voice, supported_keyterms
-    peer.extra["keyterms"] = supported_keyterms(_VOICE_CONFIG.stt.provider, peer.extra["keyterms"], "call")
+    keyterms = supported_keyterms(_VOICE_CONFIG.stt.provider, keyterms, "call")
+    if mode != "live":
+        peer.extra["keyterms"] = keyterms
     # Log count unconditionally so an empty offer is visible too — the
     # only signal we have for "PWA didn't send anything." Without this,
     # an empty list silently slips through and STT runs un-biased.
     logger.info(
         "[signaling] peer %s offer keyterms=%d %s",
-        peer_id, len(peer.extra["keyterms"]),
-        f"first={peer.extra['keyterms'][0]!r}" if peer.extra["keyterms"] else "(empty)",
+        peer_id, len(keyterms),
+        f"first={keyterms[0]!r}" if keyterms else "(empty)",
     )
     # Per-peer TTS voice, forwarded by the PWA the same way keyterms
     # are (Voice-output picker / per-session identity override); the
@@ -270,17 +272,11 @@ async def handle_offer(request: "web.Request") -> "web.Response":
     import dispatch_listener
     import barge_policy
 
-    if live_config and live_config.meeting and _PROXY_URL:
-        capture = payload.get("capture_id")
-        if isinstance(capture, str) and re.fullmatch(r"cap_[0-9]+_[0-9a-f]{6}", capture):
-            peer.extra["meeting_url"] = f"{_PROXY_URL.rstrip('/')}/api/parley/captures/{capture}/transcript"
-
     if mode == "live":
-        import live_voice
-        from live_assist import configure_profile
-        peer.extra["echo_cancelled"] = payload.get("echoCancelled") is True
-        configure_profile(peer, payload)
-        live_voice.attach(peer, live_config, proxy_url=_PROXY_URL, stt_spec=getattr(_VOICE_CONFIG, "stt", None))
+        from live_context import StartContext
+        context = StartContext.admit(live_config, peer_id, payload, chat_id=chat_id, proxy_url=_PROXY_URL,
+                                     keyterms=keyterms, stt_spec=_VOICE_CONFIG.stt)
+        live_voice.attach(peer, context)
     else:
         stt_bridge.attach(peer, voice_config=_VOICE_CONFIG, api_server=_API_SERVER_REF)
     if mode == "talk":
@@ -328,7 +324,7 @@ async def handle_offer(request: "web.Request") -> "web.Response":
             peer_id, channel.label, channel.id,
         )
         dispatch_listener.bind_if_pending(peer, channel)
-        live = peer.extra.get("live_session")
+        live = peer.live_session
         if live is not None:
             live.on_data_channel_open()
 

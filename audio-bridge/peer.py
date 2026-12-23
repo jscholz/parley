@@ -47,7 +47,10 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable, Dict, Optional
+from typing import TYPE_CHECKING, Awaitable, Callable, Dict, Optional
+
+if TYPE_CHECKING:
+    from live_session import VoiceSession
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +104,7 @@ class PeerSession:
     # mode='live' only: the session with the Realtime-compatible server
     # (live_voice.py). In that mode stt_task is the mic forwarder and
     # parley_stream_task the watcher for delegated agent turns.
+    live_session: Optional[VoiceSession] = None
     live_task: Optional[asyncio.Task] = None
     # Both meeting peer modes can run one background batch request.
     meeting_task: Optional[asyncio.Task] = None

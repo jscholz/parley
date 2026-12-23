@@ -12,7 +12,7 @@ def test_live_dump(tmp_path, monkeypatch):
     monkeypatch.setenv("PARLEY_LIVE_DUMP_DIR", str(tmp_path))
     clock = 42
     monkeypatch.setattr("live_dump.time.monotonic", lambda: clock)
-    dump = LiveDump("peer")
+    dump = LiveDump("peer", root=tmp_path)
     pcm = b"\x01\x02" * 480
     dump.record("mic", pcm)
     clock += .02

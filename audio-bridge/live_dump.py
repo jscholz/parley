@@ -2,7 +2,6 @@
 from dataclasses import asdict
 import json
 import logging
-import os
 from pathlib import Path
 import time
 import wave
@@ -13,7 +12,7 @@ LIMIT = 600 * RATE
 
 
 class LiveDump:
-    def __init__(self, peer, *, enabled=True):
+    def __init__(self, peer, *, root=None, enabled=True):
         self.files = ExitStack()
         self.start = None
         self.replies = {}
@@ -21,7 +20,7 @@ class LiveDump:
         self.active = False
         if not enabled:
             return
-        if root := os.getenv("PARLEY_LIVE_DUMP_DIR"):
+        if root:
             try:
                 path = Path(root) / peer
                 path.mkdir(mode=0o700, parents=True)

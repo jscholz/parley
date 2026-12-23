@@ -14,7 +14,7 @@ model server and never sees its key.
 
 This document is the contract for anyone building a compatible server.
 Its machine form is `audio-bridge/live_protocol.py`; the reference
-client is `audio-bridge/live_voice.py`; a small server that satisfies it
+client is `audio-bridge/live_session.py`; a small server that satisfies it
 is `audio-bridge/tests/fake_realtime.py`.
 
 **Status.** Written from OpenAI's documentation as read on 2026-12-19
@@ -25,9 +25,42 @@ run the probe (see "Checklist for a server"):
 python audio-bridge/tools/realtime_probe.py --url wss://host/v1/realtime [--token KEY] [--wav speech.wav] [--image photo.jpg]
 ```
 
+## Bridge structure
+
+A call and a meeting both run one `VoiceSession` across provider reconnects.
+The modules in `audio-bridge/` divide the work as follows.
+
+- `live_context.py` builds a frozen `StartContext` from the admitted offer or
+  socket start and `LiveConfig.from_env()`. Profile, speak mode and mute can
+  change during a session. Retention stays fixed.
+- `live_io.py` defines `VoiceIO`. `RtcIO` and `MeetingSocketIO` deliver
+  control events and reply PCM. They report playout at track dequeue or
+  after a socket write. Both feed mic PCM through `send_audio`.
+- `live_sinks.py` selects `Sinks` once. Calls use the capture service for
+  text and optional media. Meetings append assistant lines to chat and the
+  existing document. Private calls have no durable outputs or hand-overs.
+- `live_session.py` owns negotiation, seeding, reconnects, interruption,
+  tools and idle handling. It gives `BridgeLink` an `AssistPort` and the
+  transcriber receives a `SttPort`. These callbacks carry provider commands,
+  transcripts, health events and diagnostics.
+
+To **add a transport**, implement `VoiceIO`, validate its start message and
+construct `VoiceSession(context, io, sinks_for(context))`. Start the agent
+watcher if present. Tag queued mic chunks with `audio_generation` and discard
+them when it changes or becomes unavailable.
+
+To **add an output**, register a callable consuming `SpokenLine` in the
+factory. Use `background()` for detached writes so shutdown drains them.
+For media, use the mic, speaker and frame hooks on `Sinks`.
+
+To **add a retention mode**, add a `CallOutputs` entry in `live_sinks.py`,
+admit the value in the proxy and `LiveConfig`, and add cases to
+`contracts/policy-fixtures.json` and the sink table test. A meeting's
+`off` suppresses a duplicate recorder while its own capture stays active.
+
 ## Setting it up
 
-Environment of the audio bridge, read once at boot:
+The audio bridge reads these settings when it admits a session.
 
 | Variable | Required | Meaning |
 |---|---|---|
@@ -135,7 +168,7 @@ The bridge configures the socket with one initial `session.update`.
   "type": "session.update",
   "session": {
     "type": "realtime",
-    "instructions": "<text; see INSTRUCTIONS in live_voice.py>",
+    "instructions": "<text; see INSTRUCTIONS in live_session.py>",
     "output_modalities": ["audio"],
     "audio": {
       "input": {

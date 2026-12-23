@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -81,18 +81,17 @@ test('meeting upgrade binds a single invitation to the active capture and exact 
 });
 
 test('live offers respect both retention choices even when settings are unavailable', async () => {
-  for (const [callOffRecord, callKeepAudio, client, expected] of [
-    [true, true, 'full', 'off'], [false, false, 'full', 'text'],
-    [false, true, 'full', 'full'], [false, true, 'text', 'text'],
-    [false, true, 'off', 'off'], [null, null, 'full', 'text'], [null, null, 'off', 'off'],
-  ] as const) {
-    const offer = { mode: 'LIVE', liveCallSave: client };
+  const file = new URL('../../../contracts/policy-fixtures.json', import.meta.url);
+  const cases = JSON.parse(await readFile(file, 'utf8'));
+  for (const { description, prefs, client, retention, handoverAllowed } of cases) {
+    const offer = { mode: 'LIVE', ...(client === null ? {} : { liveCallSave: client }) };
     const result = await admitOffer(offer, async () => {
-      if (callOffRecord === null) throw Error('unavailable');
-      return { callOffRecord, callKeepAudio };
+      if (prefs === null) throw Error('unavailable');
+      return prefs;
     }, async () => 'Atlas');
-    assert.equal(result, 200);
-    assert.equal(offer.liveCallSave, expected);
+    assert.equal(result, 200, description);
+    assert.equal(offer.liveCallSave, retention, description);
+    assert.equal(offer.liveCallSave !== 'off', handoverAllowed, description);
   }
 });
 

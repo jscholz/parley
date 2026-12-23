@@ -2,9 +2,9 @@
 import asyncio
 import base64
 import logging
-import os
 import time
 from collections import deque
+from typing import Callable
 from dataclasses import dataclass, replace
 
 from sage_assist import Transcript
@@ -24,9 +24,21 @@ class InputStats:
     fallback: bool = False
 
 
+@dataclass(frozen=True)
+class SttPort:
+    emit: Callable[[dict], bool]
+    record: Callable[[str, bytes], None]
+    submit: Callable[[Transcript], None]
+
+
 class Transcriber:
-    def __init__(self, owner, spec, names):
-        self.owner, self.names = owner, names
+    def __init__(self, port: SttPort, spec, names, lead_s=1.5):
+        # One final can span the agent's own echo and then the user's words (raw
+        # mic, an interruption). Words that ended this long before Sage opened
+        # the utterance are not part of it. Sage opens an utterance up to a couple
+        # of seconds after the first word of an interruption, hence the size.
+        self.lead = round(lead_s * RATE)
+        self.port, self.names = port, names
         self.queue = asyncio.Queue(150)
         # One Transcriber per Sage connection. Provider restarts keep these clocks.
         self.stats = InputStats()
@@ -43,7 +55,7 @@ class Transcriber:
             self.spec = spec
             self.task = asyncio.create_task(self.run())
         else:
-            owner.session._dc({"type": "stt-down"})
+            port.emit({"type": "stt-down"})
             logging.warning("Client assists need Deepgram credentials; STT unavailable")
 
     @property
@@ -131,7 +143,7 @@ class Transcriber:
     def _enqueue(self, pcm):
         if self.queue.full():
             self.down = True
-            self.owner.session._dc({"type": "stt-down"})
+            self.port.emit({"type": "stt-down"})
             self.restart(self.names)
         self.queue.put_nowait(pcm)
         self.offset += len(pcm)//2
@@ -142,7 +154,7 @@ class Transcriber:
         converter = av.AudioResampler(format="s16", layout="mono", rate=rate)
         while True:
             pcm = await queue.get()
-            self.owner.session.dump.record("stt", pcm)
+            self.port.record("stt", pcm)
             frame = av.AudioFrame(format="s16", layout="mono", samples=len(pcm)//2)
             frame.sample_rate = RATE
             frame.planes[0].update(pcm)
@@ -161,13 +173,13 @@ class Transcriber:
                         continue
                     if self.down:
                         self.down = False
-                        self.owner.session._dc({"type": "stt-up"})
+                        self.port.emit({"type": "stt-up"})
                     if tx.is_final:
                         self.final(tx, base)
             except Exception as exc:
                 logging.warning("Live STT stream reset (%s)", type(exc).__name__)
             self.down = True
-            self.owner.session._dc({"type": "stt-down"})
+            self.port.emit({"type": "stt-down"})
             await asyncio.sleep(.5)
             self.reset()
 
@@ -175,12 +187,6 @@ class Transcriber:
     # the nearest one: Sage's boundaries are whole seconds and it splits or
     # trims an utterance spoken over a reply.
     NEAR = RATE
-    # One final can span the agent's own echo and then the user's words (raw
-    # mic, an interruption). Words that ended this long before Sage opened
-    # the utterance are not part of it. Sage opens an utterance up to a couple
-    # of seconds after the first word of an interruption, hence the size.
-    LEAD = round(float(os.getenv("PARLEY_STT_LEAD_S") or 1.5) * RATE)
-
     def final(self, tx, base=0):
         # Deepgram's result window includes silence before the first word,
         # so use the span of the words themselves.
@@ -252,7 +258,7 @@ class Transcriber:
             answer = self.answers.get(uid)
             if words:
                 kept = [w for w, a, b in words
-                        if b > opened[uid] - self.LEAD and (answer is None or a < answer)]
+                        if b > opened[uid] - self.lead and (answer is None or a < answer)]
                 if not kept:
                     continue
                 if len(kept) < len(words):
@@ -264,4 +270,4 @@ class Transcriber:
             parts = owned.get(uid)
             if parts and self.sent.get(uid) != parts:
                 self.sent[uid] = parts
-                self.owner.source.submit(Transcript(uid, " ".join(parts)))
+                self.port.submit(Transcript(uid, " ".join(parts)))

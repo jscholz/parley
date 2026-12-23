@@ -26,9 +26,13 @@ from fakes import dominant_hz, rms, serve, tone  # noqa: E402
 import live_frames  # noqa: E402
 import live_protocol as proto  # noqa: E402
 import live_recording  # noqa: E402
+import live_session
 import live_voice  # noqa: E402
 from agent_turn import AgentReply, AgentTurns  # noqa: E402
 from live_recording import LiveRecorder, StereoAligner, encode_segment, wav_bytes  # noqa: E402
+from live_sinks import SinkDeps, sinks_for
+from live_io import RtcIO
+from live_context import StartContext
 from live_voice import LiveConfig, LiveSession  # noqa: E402
 from tts_bridge import PCMTrack  # noqa: E402
 
@@ -72,8 +76,8 @@ class _Peer:
 
 @pytest.fixture(autouse=True)
 def _fast(monkeypatch):
-    monkeypatch.setattr(live_voice, "RECONNECT_BASE_S", 0.02)
-    monkeypatch.setattr(live_voice, "RECONNECT_MAX_S", 0.05)
+    monkeypatch.setattr(live_session, "RECONNECT_BASE_S", 0.02)
+    monkeypatch.setattr(live_session, "RECONNECT_MAX_S", 0.05)
     monkeypatch.setattr(live_recording, "UPLOAD_RETRY_BASE_S", 0.01)
     monkeypatch.setattr(live_recording, "UPLOAD_RETRY_MAX_S", 0.02)
 
@@ -219,10 +223,9 @@ async def recorded_call(server, *, proxy=None, segment_s=60.0):
         peer, sent = _Peer(), []
         track = PCMTrack(sample_rate=RATE, max_frames=live_voice.MAX_PLAYBACK_FRAMES)
         rec = LiveRecorder(cap_base, "chat-1", encode=wav_encode)
-        track.on_frame = rec.feed_model
-        session = LiveSession(peer, LiveConfig(url=base + "/v1/realtime", save="full"), track, agent,
-                              lambda _p, payload: (sent.append(payload), True)[1], recorder=rec)
-        rec.on_open = lambda _cid: session.announce_recording()
+        context = StartContext.admit(LiveConfig(url=base + "/v1/realtime", save="full"), peer.peer_id, {}, chat_id="chat-1")
+        sinks = sinks_for(context, SinkDeps(lambda *_: agent, lambda *_: rec))
+        session = LiveSession(context, RtcIO(peer, track, lambda _p, payload: (sent.append(payload), True)[1]), sinks)
         rec.start()
         task = asyncio.create_task(session.run())
         try:
@@ -309,7 +312,7 @@ async def test_reconnect_keeps_one_capture_and_says_where():
 
 @pytest.mark.asyncio
 async def test_server_gone_for_good_closes_the_capture(monkeypatch):
-    monkeypatch.setattr(live_voice, "MAX_CONNECT_FAILURES", 2)
+    monkeypatch.setattr(live_session, "MAX_CONNECT_FAILURES", 2)
     server = FakeRealtimeServer()
     caps = FakeCaptures()
     async with serve(caps.routes) as cap_base:
@@ -318,8 +321,9 @@ async def test_server_gone_for_good_closes_the_capture(monkeypatch):
             track = PCMTrack(sample_rate=RATE, max_frames=100)
             rec = LiveRecorder(cap_base, "chat-1", encode=wav_encode)
             rec.start()
-            session = LiveSession(peer, LiveConfig(url=base + "/v1/realtime", save="full"), track, None,
-                                  lambda *_: True, recorder=rec)
+            context = StartContext.admit(LiveConfig(url=base + "/v1/realtime", save="full"), peer.peer_id, {}, chat_id="chat-1")
+            sinks = sinks_for(context, SinkDeps(lambda *_: None, lambda *_: rec))
+            session = LiveSession(context, RtcIO(peer, track, lambda *_: True), sinks)
             task = asyncio.create_task(session.run())
             await until(lambda: session._ready)  # noqa: SLF001
             server.refuse = 503                  # busy: retried…
@@ -371,7 +375,7 @@ def test_spoken_result_is_plain_and_capped():
 async def test_ask_agent_carries_the_digest_and_the_lines_are_recorded():
     server, proxy = FakeRealtimeServer(), FakeProxy()
     async with recorded_call(server, proxy=proxy) as (session, track, rec, caps, sent, peer):
-        peer.extra["agent_label"] = "Atlas"
+        await session.update_profile(session.identity.updated({"agentLabel": "Atlas"}))
         await server.user_speaks("Can you check my calendar for tomorrow?", item_id="item_u1")
         await server.say("Sure, one moment.", tone(RATE, 0.1), "resp_1", "item_a1")
         await server.call_function("ask_agent", {"request": "What is on the calendar tomorrow?"})
@@ -435,8 +439,9 @@ async def test_frames_go_to_the_model_the_realtime_way_and_all_are_kept():
 
 @pytest.mark.asyncio
 async def test_frames_while_disconnected_are_dropped_for_the_model():
-    session = LiveSession(_Peer(), LiveConfig(url="ws://127.0.0.1:9/x"), PCMTrack(sample_rate=RATE, max_frames=10),
-                          None, lambda *_: True)
+    context = StartContext.admit(LiveConfig(url="ws://127.0.0.1:9/x"), _Peer().peer_id, {}, chat_id="chat-1")
+    sinks = sinks_for(context, SinkDeps(lambda *_: None, lambda *_: None))
+    session = LiveSession(context, RtcIO(_Peer(), PCMTrack(sample_rate=RATE, max_frames=10), lambda *_: True), sinks)
     for m in live_frames.split_frame(0, JPEG):
         session.on_frame_message(m)
     assert session.frames_dropped == 1 and session.frames_forwarded == 0
@@ -444,7 +449,9 @@ async def test_frames_while_disconnected_are_dropped_for_the_model():
 
 @pytest.mark.parametrize("save", ["off", "text"])
 def test_ephemeral_camera_frames_never_become_agent_attachments(save):
-    session = LiveSession(_Peer(), LiveConfig(save=save), None, None, lambda *_: True)
+    context = StartContext.admit(LiveConfig(save=save), _Peer().peer_id, {}, chat_id="chat-1")
+    sinks = sinks_for(context, SinkDeps(lambda *_: None, lambda *_: None))
+    session = LiveSession(context, RtcIO(_Peer(), None, lambda *_: True), sinks)
     for piece in live_frames.split_frame(1, JPEG):
         session.on_frame_message(piece)
     assert session.request_attachments() == []
@@ -592,7 +599,7 @@ async def test_camera_off_forgets_recent_frames_so_ask_agent_carries_none():
             await until(lambda: not session._frame_inflight)  # noqa: SLF001
         # Through the data channel, the way the client says it.
         import dispatch_listener
-        peer.extra["live_session"] = session
+        peer.live_session = session
         dispatch_listener._handle_inbound(peer, json.dumps({"type": "live-camera-off"}))  # noqa: SLF001
         assert session.frames_forgotten == 3
         await server.call_function("ask_agent", {"request": "What do you see?"})

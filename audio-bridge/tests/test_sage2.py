@@ -10,6 +10,7 @@ from fake_realtime import FakeProxy, FakeRealtimeServer
 from fakes import serve
 from providers import Transcript
 import live_assist
+import live_session
 import live_voice
 
 ROOT = Path(__file__).parent / "sage2"
@@ -49,7 +50,7 @@ async def test_trace(monkeypatch, path):
             if e["type"] == "session.updated" and e["session"]["sage"]["assists"] != "client":
                 # before_audio switches owners twice. Parley never switches owners mid-call.
                 with pytest.raises(ValueError):
-                    await s._on_event(e)
+                    await s.on_provider_event(e)
                 continue
             if e["type"] == "sage.command":
                 cid = e["id"]
@@ -140,11 +141,10 @@ async def test_mic_tee_and_grant_after_early_hold(monkeypatch, raw):
         return Provider()
 
     monkeypatch.setattr(providers, "get_stt_provider", make_provider)
-    async with live_call(server, meeting="Atlas", wait_ready=False) as call:
+    async with live_call(server, meeting="Atlas", wait_ready=False,
+                         start=dict(keyterms=["Dictation only"], agentAliases=["At las"]),
+                         spec=ProviderSpec("deepgram", "TEST_STT")) as call:
         s = call.session
-        s.peer.extra["keyterms"] = ["Dictation only"]
-        s.peer.extra["agentAliases"] = ["At las"]
-        s.stt_spec = ProviderSpec("deepgram", "TEST_STT")
         await until(lambda: s._ws)
         pcm = bytes(48000)
         await s.send_audio(pcm)
@@ -161,7 +161,7 @@ async def test_mic_tee_and_grant_after_early_hold(monkeypatch, raw):
                 original(event)
 
             s.link.assist.log = record
-            s.sent_frame("item_42", bytes(960), socket=True)
+            s.sent_frame("item_42", bytes(960))
             await s.playback(dict(reply_id="item_42", played_ms=500, at_sample=12000, queued_ms=0))
             assert s.link.assist.self_speech.reports["item_42"]["played_ms"] == 500
             # Generation far from playout. Only the report aligns these words.
@@ -216,19 +216,17 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
     monkeypatch.delenv("PARLEY_PLATFORM_TOKEN", raising=False)
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
     proxy = FakeProxy()
-    async with live_call(server, proxy, meeting="Atlas") as call:
+    async with live_call(server, proxy, meeting="Atlas", start=dict(capture_id="cap_123_abcdef")) as call:
         s = call.session
-        s.peer.extra.update(chat_id="chat-1", meeting_url=(
-            s.agent.proxy_url + "/api/parley/captures/cap_123_abcdef/transcript"))
         for e in server.trace[2:10]:
-            await s._on_event(e)
+            await s.on_provider_event(e)
         assert not server.sent("response.create")
         # Deepgram finishes just after the original 750 ms close deadline.
         await asyncio.sleep(.85)
         s.link.stt.final(Transcript("Atlas, check that.", True, .9, start=0, duration=.8))
         await until(lambda: server.sent("response.create"))
-        await s._on_event(server.trace[10])
-        await s._on_event(server.trace[14])
+        await s.on_provider_event(server.trace[10])
+        await s.on_provider_event(server.trace[14])
         await until(lambda: proxy.posts)
         assert proxy.posts[0]["live_ask"]["meeting"]
         assert live_voice.MEETING_PREAMBLE in proxy.posts[0]["text"]
@@ -238,13 +236,13 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
         assert json.loads(output["output"]) == {"reply": "Paris. I've put the details on the owner's screen."}
         await until(lambda: any("completion" in row for row in proxy.live_rows))
         s._on_transcript("assistant", dict(item_id="reply", transcript="Paris."), final=True)
-        await s._on_event(dict(type="sage.reply.done", reply_id="reply", reason="completed"))
+        await s.on_provider_event(dict(type="sage.reply.done", reply_id="reply", reason="completed"))
         await until(lambda: proxy.meeting_posts)
         line, = proxy.meeting_posts[0]["lines"]
         assert line["name"] == "Atlas" and line["text"] == "Paris."
         second = server.trace[-2]
         assert second["type"] == "sage.reply_held"
-        await s._on_event(second)
+        await s.on_provider_event(second)
         await until(lambda: len(server.sent("response.create")) == 2)
         grants = server.sent("response.create")
         assert [e["sage"]["held_id"] for e in grants] == [server.trace[8]["held_id"], second["held_id"]]
@@ -262,11 +260,11 @@ async def test_call_leaves_interruption_to_sage(monkeypatch):
         s._active_response = "resp_1"
         call.track.feed(bytes(960))
         before = len(server.sent("response.cancel"))
-        await s._on_event(dict(type="input_audio_buffer.speech_started", item_id="u0"))
+        await s.on_provider_event(dict(type="input_audio_buffer.speech_started", item_id="u0"))
         assert call.track.queued_frames(), "an utterance start must not flush the reply"
         assert not call.of("live-interrupted")
         assert len(server.sent("response.cancel")) == before, "and must not cancel it on the server"
-        await s._on_event(dict(type="output_audio_buffer.cleared", response_id="resp_1", reason="you started talking"))
+        await s.on_provider_event(dict(type="output_audio_buffer.cleared", response_id="resp_1", reason="you started talking"))
         assert not call.track.queued_frames(), "Sage's own clear does"
 
 
@@ -279,9 +277,9 @@ async def test_meeting_leaves_interruption_to_sage(monkeypatch):
         call.track.feed(bytes(960))
         for i, ms in enumerate([80, 600]):
             uid = f"u{i}"
-            await s._on_event(dict(type="input_audio_buffer.speech_started", item_id=uid))
+            await s.on_provider_event(dict(type="input_audio_buffer.speech_started", item_id=uid))
             assert call.track.queued_frames()
-            await s._on_event(dict(server.trace[4], n=i+1, seq=5+i, utterance_id=uid, voice_ms=ms))
+            await s.on_provider_event(dict(server.trace[4], n=i+1, seq=5+i, utterance_id=uid, voice_ms=ms))
         assert call.track.queued_frames()
         assert not call.of("live-interrupted")
 
@@ -297,7 +295,7 @@ async def test_word_clock_after_long_silence(monkeypatch):
         for event in server.trace[2:10]:
             if event.get("client_samples"):
                 event = dict(event, client_samples=[n + 312000 for n in event["client_samples"]])
-            await s._on_event(event)
+            await s.on_provider_event(event)
         # The provider's 12.73s result midpoint precedes Sage's 13s
         # boundary. Only the actual words are inside this utterance.
         tx, = _parse_results(dict(is_final=True, start=10.8, duration=3.86, channel=dict(alternatives=[
@@ -313,14 +311,14 @@ async def test_profile_change(monkeypatch):
     monkeypatch.setenv("PARLEY_OWNER_LABEL", "Sam")
     async with live_call(server, meeting="Atlas") as call:
         s = call.session
-        await live_assist.update_profile(s, dict(agentAliases=["Al"], agentAbout="read calendars"))
+        await s.update_profile(s.identity.updated(dict(agentAliases=["Al"], agentAbout="read calendars")))
         await until(lambda: len(server.sent("session.update")) == 2)
         update = server.sent("session.update")[-1]
         p = update["session"]["sage"]["profile"]
         assert p["abilities"] == "read calendars" and p["user"]["name"] == "Sam"
         assert p["tell_model"] == "none"
         echo = server.trace[1]
-        await s._on_event(dict(echo, seq=3, event_id=update["event_id"],
+        await s.on_provider_event(dict(echo, seq=3, event_id=update["event_id"],
                                session=dict(sage=dict(echo["session"]["sage"], profile_set=True))))
         await until(lambda: s.link.assist.names == ("Atlas", "Al"))
         assert live_assist.public_result("PRIVATE: test", user_name="Sam") == "I've put the details on Sam's screen."
@@ -442,7 +440,7 @@ async def test_relay_and_agent_check_share_utterance(monkeypatch, custom):
             assert "profile" not in server.events[0]["session"]["sage"]
             s = call.session
             for event in server.trace[2:9]:
-                await s._on_event(event)
+                await s.on_provider_event(event)
             s.link.stt.final(Transcript("What's on my calendar?", True, start=0, duration=.8))
             await until(lambda: requests)
             auth, body = requests[0]
@@ -450,7 +448,7 @@ async def test_relay_and_agent_check_share_utterance(monkeypatch, custom):
             assert body["model"] == ("bench" if custom else "hermes")
             assert body["timeout"] > 0
             assert body["response_format"]["type"] == "json_schema"
-            await s._on_event(dict(server.trace[16], text="Your calendar has a meeting at noon."))
+            await s.on_provider_event(dict(server.trace[16], text="Your calendar has a meeting at noon."))
             await until(lambda: proxy.posts)
             ask = proxy.posts[0]["live_ask"]
             assert ask["kind"] == "check" and ask["reply_id"] == "item_2"
@@ -477,22 +475,22 @@ async def test_meeting_speech_mode_echo_without_local_cut(monkeypatch, owner, ad
     async with live_call(server, meeting="Atlas") as call:
         s = call.session
         for seq, (mode, expected) in enumerate([("free", "always"), ("addressed", addressed)], 3):
-            await live_assist.update_profile(s, dict(meetingAgentSpeak=mode))
+            await s.update_profile(s.identity.updated(dict(meetingAgentSpeak=mode)))
             await until(lambda: len(server.sent("session.update")) == seq - 1)
             assert server.sent("session.update")[-1]["session"]["sage"]["speak"] == expected
-            await s._on_event(dict(type="session.updated", seq=seq, session=dict(sage=dict(echo, speak=expected))))
+            await s.on_provider_event(dict(type="session.updated", seq=seq, session=dict(sage=dict(echo, speak=expected))))
             assert s.effective["speak"] == expected
         call.track.feed(bytes(960))
         for i, (measured, ms) in enumerate([(True, 800), (False, 400), (True, 349), (True, 350)]):
-            await s._on_event(dict(type="input_audio_buffer.speech_started", item_id=f"u{i}"))
+            await s.on_provider_event(dict(type="input_audio_buffer.speech_started", item_id=f"u{i}"))
             assert call.track.queued_frames()
-            await s._on_event(dict(server.trace[4], n=i+1, seq=5+i, utterance_id=f"u{i}",
+            await s.on_provider_event(dict(server.trace[4], n=i+1, seq=5+i, utterance_id=f"u{i}",
                                    voice_measured=measured, voice_ms=ms))
         assert call.track.queued_frames()
-        await s._on_event(dict(type="sage.reply.done", reply_id="r", reason="complete", source="model", seq=9))
+        await s.on_provider_event(dict(type="sage.reply.done", reply_id="r", reason="complete", source="model", seq=9))
         assert "[live] reply ended: complete source=model" in caplog.text
-        await live_assist.update_profile(s, dict(agentLabel="", agentAliases=["Old"]))
-        assert live_assist.profile(s) is None
+        await s.update_profile(s.identity.updated(dict(agentLabel="", agentAliases=["Old"])))
+        assert live_assist.profile(s.config, s.identity) is None
         if s.link:
             assert s.link.assist.names == ("Agent",)
             assert not s.link.assist.profile
@@ -504,17 +502,17 @@ async def test_free_meeting_start_and_rapid_switch(monkeypatch):
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
     echo = server.trace[1]["session"]["sage"]
     echo.update(speak="always")
-    async with live_call(server, meeting="Agent", wait_ready=False) as call:
+    async with live_call(server, meeting="Agent", wait_ready=False,
+                         start=dict(agentLabel="", meetingAgentSpeak="free")) as call:
         s = call.session
-        live_assist.configure_profile(s.peer, dict(agentLabel="", meetingAgentSpeak="free"))
         await until(lambda: s._ready)
         initial = server.sent("session.update")[0]["session"]["sage"]
         assert initial["speak"] == "always" and "profile" not in initial
         assert s.link.stt.names == []
-        await live_assist.update_profile(s, dict(meetingAgentSpeak="addressed"))
-        await live_assist.update_profile(s, dict(meetingAgentSpeak="free"))
+        await s.update_profile(s.identity.updated(dict(meetingAgentSpeak="addressed")))
+        await s.update_profile(s.identity.updated(dict(meetingAgentSpeak="free")))
         for seq, mode in enumerate(["never", "always"], 3):
-            await s._on_event(dict(type="session.updated", seq=seq, session=dict(sage=dict(echo, speak=mode))))
+            await s.on_provider_event(dict(type="session.updated", seq=seq, session=dict(sage=dict(echo, speak=mode))))
             assert s.effective["speak"] == mode
         await until(lambda: not s.link.assist.wake_enabled)
 
@@ -723,7 +721,6 @@ async def test_meeting_played_pcm(monkeypatch, via_proxy, tmp_path):
 
 @pytest.mark.asyncio
 async def test_meeting_cut_during_marker(monkeypatch, caplog):
-    import meeting_socket
     from types import SimpleNamespace
     marker, resume = asyncio.Event(), asyncio.Event()
     sent = []
@@ -736,17 +733,18 @@ async def test_meeting_cut_during_marker(monkeypatch, caplog):
     async def send_bytes(data):
         sent.append(data)
 
-    track = meeting_socket.MeetingSocket(SimpleNamespace(send_json=send_json, send_bytes=send_bytes))
-    track.session = SimpleNamespace(wants_playback=False, meeting_muted=False, sent_frame=lambda *a, **kw: None)
+    import live_io
+    track = live_io.MeetingSocketIO(SimpleNamespace(send_json=send_json, send_bytes=send_bytes), "test")
+    track.progress(lambda *a: None, False)
     track.ready.set()
     task = asyncio.create_task(track.playback())
     try:
-        monkeypatch.setattr(meeting_socket, "MAX_PLAYBACK_FRAMES", 1)
-        track.feed(bytes(960), item="a")
+        monkeypatch.setattr(live_io, "MAX_PLAYBACK_FRAMES", 1)
+        track.play(bytes(960), item="a")
         await asyncio.wait_for(marker.wait(), 1)
-        track.halt(item="a")
-        track.feed(bytes([7])*960, item="b")
-        track.feed(bytes(960), item="b")
+        track.cut(item="a")
+        track.play(bytes([7])*960, item="b")
+        track.play(bytes(960), item="b")
         assert track.drops["speaker"] == 1 and "dropped=1" in caplog.text
         resume.set()
         await until(lambda: sent)
@@ -769,7 +767,7 @@ async def test_stt_input_negotiation(monkeypatch, tmp_path, capable, cancelled):
     monkeypatch.setenv("PARLEY_STT_CLEANED", "1")
     monkeypatch.setenv("PARLEY_LIVE_DUMP_DIR", str(tmp_path))
     monkeypatch.setenv("TEST_STT", "test")
-    monkeypatch.setattr(live_voice, "RECONNECT_BASE_S", .01)
+    monkeypatch.setattr(live_session, "RECONNECT_BASE_S", .01)
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
     caps = server.trace[0]["session"]["sage"]["capabilities"]
     caps.append("echo_cancel")
@@ -790,10 +788,10 @@ async def test_stt_input_negotiation(monkeypatch, tmp_path, capable, cancelled):
 
     monkeypatch.setattr(providers, "get_stt_provider", lambda spec: Provider())
     raw, returned = b"ab" * 480, b"cd" * 480
-    async with live_call(server, meeting="Atlas", wait_ready=False) as call:
+    async with live_call(server, meeting="Atlas", wait_ready=False,
+                         start=dict(echoCancelled=cancelled),
+                         spec=ProviderSpec("deepgram", "TEST_STT", options={"sample_rate": 24000})) as call:
         s = call.session
-        s.peer.extra["echo_cancelled"] = cancelled
-        s.stt_spec = ProviderSpec("deepgram", "TEST_STT", options={"sample_rate": 24000})
         await until(lambda: s._ready)
         assert server.sent("session.update")[0]["session"]["sage"]["input"] == inputs
         stt = s.link.stt
@@ -813,7 +811,7 @@ async def test_stt_input_negotiation(monkeypatch, tmp_path, capable, cancelled):
             fresh = s.link.stt
             assert fresh.source == "cleaned" and fresh.appended == fresh.offset == fresh.stats.aec_false == 0
 
-    folder = tmp_path / s.peer.peer_id
+    folder = tmp_path / s.context.peer_id
     for name, expected in [("mic-as-sent", raw), ("stt-input", received)]:
         with wave.open(str(folder / f"{name}.wav")) as wav:
             assert wav.getframerate() == 24000
@@ -850,7 +848,7 @@ async def test_off_record_disconnects_the_assist_agent(monkeypatch):
     monkeypatch.setattr(live_assist, "Assist", observe)
     async with live_call(server, proxy, save="off") as call:
         assert call.session.link and agents == [None]
-        await call.session._on_event(dict(type="response.function_call_arguments.done",
+        await call.session.on_provider_event(dict(type="response.function_call_arguments.done",
                                           name="ask_agent", call_id="private", arguments="{}"))
         await until(lambda: server.sent("conversation.item.create"))
         item = server.sent("conversation.item.create")[-1]["item"]
@@ -863,10 +861,8 @@ async def test_off_record_disconnects_the_assist_agent(monkeypatch):
 async def test_meeting_final(order):
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
     proxy = FakeProxy()
-    async with live_call(server, proxy, meeting="Atlas", save="off") as call:
+    async with live_call(server, proxy, meeting="Atlas", save="off", start=dict(capture_id="cap_123_abcdef")) as call:
         s = call.session
-        s.peer.extra.update(chat_id="chat-1", meeting_url=(
-            s.agent.proxy_url + "/api/parley/captures/cap_123_abcdef/transcript"))
 
         def transcript():
             s._on_transcript("assistant", dict(item_id="a", transcript="Hello"), final=True)
@@ -877,7 +873,7 @@ async def test_meeting_final(order):
             await server.drop()
             await until(lambda: len(server.connections) == 2)
         else:
-            await s._on_event(dict(type="sage.reply.done", reply_id="a", reason="interrupted", text="Hello"))
+            await s.on_provider_event(dict(type="sage.reply.done", reply_id="a", reason="interrupted", text="Hello"))
         if order == "reply-first":
             transcript()
         await live_voice.drain_closing()
@@ -890,8 +886,8 @@ async def test_meeting_final(order):
 
 
 def test_socket_delegation():
-    import meeting_socket
-    track = meeting_socket.MeetingSocket(None)
+    import live_io
+    track = live_io.MeetingSocketIO(None, "test")
     msg = dict(type="live-delegation", state="started")
-    track.control(None, msg)
+    track.send_event(msg)
     assert track.controls.get_nowait() == msg

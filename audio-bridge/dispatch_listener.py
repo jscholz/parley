@@ -122,6 +122,7 @@ def _handle_inbound(peer, raw) -> None:
     if touch is not None:
         touch()
 
+    live = getattr(peer, "live_session", None)
     msg_type = payload.get("type")
     if msg_type == "dispatch":
         text = (payload.get("text") or "").strip()
@@ -181,32 +182,27 @@ def _handle_inbound(peer, raw) -> None:
             )
     elif msg_type == "live-frame":
         # A piece of a camera frame in a live call (live_frames.py).
-        live = peer.extra.get("live_session")
         if live is not None:
             live.on_frame_message(payload)
     elif msg_type == "live-camera-off":
         # The user turned the camera off in a live call: no earlier frame
-        # may reach the agent after this (live_voice.on_camera_off).
-        live = peer.extra.get("live_session")
+        # may reach the agent after this (VoiceSession.on_camera_off).
         if live is not None:
             live.on_camera_off()
     elif msg_type == "agent-profile":
         import asyncio
-        from live_assist import update_profile
-        if live := peer.extra.get("live_session"):
-            asyncio.create_task(update_profile(live, payload))
+        if live is not None:
+            asyncio.create_task(live.patch_profile(payload))
     elif msg_type == "live-playback":
         import asyncio
-        if live := peer.extra.get("live_session"):
+        if live is not None:
             asyncio.create_task(live.playback(payload))
     elif msg_type == "meeting-mute":
         import asyncio
-        live = peer.extra.get("live_session")
         if live is not None and isinstance(payload.get("muted"), bool):
             asyncio.create_task(live.set_meeting_mute(payload["muted"]))
     elif msg_type == "live-keepalive":
-        # "Keep going" on a live call's idle warning (live_voice.on_keepalive).
-        live = peer.extra.get("live_session")
+        # "Keep going" on a live call's idle warning (VoiceSession.on_keepalive).
         if live is not None:
             live.on_keepalive()
     elif msg_type == "interrupt":
@@ -223,10 +219,9 @@ def _handle_inbound(peer, raw) -> None:
         # reopens it once the echo can no longer be in the room.
         # Idempotent: a second barge envelope after the track has
         # already halted is a cheap no-op (it just re-stamps the tail).
-        live = peer.extra.get("live_session")
         if live is not None:
             # Live voice: the session flushes playback AND tells the
-            # model server how much was heard and to stop (live_voice.py).
+            # model server how much was heard and to stop (live_session.py).
             import asyncio
             asyncio.create_task(
                 live.interrupt("the client reported a barge"),

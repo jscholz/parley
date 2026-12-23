@@ -25,10 +25,14 @@ from fakes import SECRET, serve, tone  # noqa: E402
 import live_protocol as proto  # noqa: E402
 import live_recording  # noqa: E402
 import live_test  # noqa: E402
+import live_session
 import live_voice  # noqa: E402
 import signaling  # noqa: E402
 from agent_turn import AgentTurns  # noqa: E402
 from live_recording import LiveRecorder, wav_bytes  # noqa: E402
+from live_sinks import SinkDeps, sinks_for
+from live_io import RtcIO
+from live_context import StartContext
 from live_voice import LiveConfig, LiveSession  # noqa: E402
 from tts_bridge import PCMTrack  # noqa: E402
 
@@ -72,16 +76,16 @@ class _Call:
 
 @pytest.fixture(autouse=True)
 def _fast(monkeypatch):
-    monkeypatch.setattr(live_voice, "RECONNECT_BASE_S", 0.02)
-    monkeypatch.setattr(live_voice, "RECONNECT_MAX_S", 0.05)
-    monkeypatch.setattr(live_voice, "TERMINAL_GRACE_S", 0.05)
+    monkeypatch.setattr(live_session, "RECONNECT_BASE_S", 0.02)
+    monkeypatch.setattr(live_session, "RECONNECT_MAX_S", 0.05)
+    monkeypatch.setattr(live_session, "TERMINAL_GRACE_S", 0.05)
     monkeypatch.setattr(live_recording, "UPLOAD_RETRY_BASE_S", 0.01)
     monkeypatch.setattr(live_recording, "UPLOAD_RETRY_MAX_S", 0.02)
     monkeypatch.setattr(live_recording, "LIFECYCLE_RETRY_BASE_S", 0.01)
 
 
 @contextlib.asynccontextmanager
-async def call(server, *, proxy=None, recorder=None, wait_ready=True, **config):
+async def call(server, *, proxy=None, recorder=None, wait_ready=True, start=None, spec=None, transcript_proxy=None, **config):
     async with contextlib.AsyncExitStack() as stack:
         base = await stack.enter_async_context(serve(server.routes))
         agent = agent_task = None
@@ -91,9 +95,14 @@ async def call(server, *, proxy=None, recorder=None, wait_ready=True, **config):
             agent_task = asyncio.create_task(agent.run())
         peer, sent = _Peer(), []
         track = PCMTrack(sample_rate=RATE, max_frames=live_voice.MAX_PLAYBACK_FRAMES)
-        cfg = LiveConfig(**{"url": base + "/v1/realtime", "api_key": SECRET, **config})
-        session = LiveSession(peer, cfg, track, agent, lambda _p, payload: (sent.append(payload), True)[1],
-                              recorder=recorder)
+        from dataclasses import replace
+        cfg = replace(LiveConfig.from_env(), **{"url": base + "/v1/realtime", "api_key": SECRET, **config})
+        context = StartContext.admit(cfg, peer.peer_id, start or {}, stt_spec=spec,
+                                     keyterms=(start or {}).get("keyterms", ()),
+                                     chat_id="room" if transcript_proxy else "chat-1",
+                                     proxy_url=transcript_proxy or (agent.proxy_url if agent else None))
+        sinks = sinks_for(context, SinkDeps(lambda *_: agent, lambda *_: recorder))
+        session = LiveSession(context, RtcIO(peer, track, lambda _p, payload: (sent.append(payload), True)[1]), sinks)
         task = asyncio.create_task(session.run())
         c = _Call(session, track, peer, sent)
         c.task = task
@@ -181,7 +190,7 @@ async def test_camera_off_asks_a_sage_server_to_forget_its_frames():
     server = FakeRealtimeServer(sage=True)
     async with call(server) as c:
         assert c.session._caps.has(proto.CAP_FRAMES_CLEAR)  # noqa: SLF001
-        await c.session._send(proto.input_image_item(base64.b64encode(JPEG).decode()))  # noqa: SLF001
+        await c.session.send_provider(proto.input_image_item(base64.b64encode(JPEG).decode()))  # noqa: SLF001
         c.session.on_camera_off()
         await until(lambda: server.sent("sage.frames.clear"))
         await until(lambda: c.session.frames_cleared_server == 1)
@@ -208,7 +217,7 @@ async def test_idle_warning_reaches_the_call_and_keep_going_sends_keepalive():
         assert c.of("live-idle-warning")[0]["seconds_left"] == 60
         # "Keep going", through the data channel as the client sends it.
         import dispatch_listener
-        c.peer.extra["live_session"] = c.session
+        c.peer.live_session = c.session
         dispatch_listener._handle_inbound(c.peer, json.dumps({"type": "live-keepalive"}))  # noqa: SLF001
         await until(lambda: server.sent("sage.keepalive"))
         assert c.of("live-idle-cleared") == [{"type": "live-idle-cleared"}]
@@ -237,7 +246,7 @@ async def test_session_ending_ends_the_call_cleanly_without_reconnecting():
 async def test_a_server_gone_for_good_ends_the_peer_too(monkeypatch):
     """duplex #10: after the last retry the peer (mic, camera frames) does
     not stay up with no model behind it."""
-    monkeypatch.setattr(live_voice, "MAX_CONNECT_FAILURES", 2)
+    monkeypatch.setattr(live_session, "MAX_CONNECT_FAILURES", 2)
     server = FakeRealtimeServer(refuse=503)
     async with call(server, wait_ready=False) as c:
         await until(lambda: "failed" in c.states())
@@ -287,7 +296,7 @@ async def test_reconnect_to_a_plain_server_sends_no_seed_and_keeps_the_audio():
 
 @pytest.mark.asyncio
 async def test_a_slow_session_created_does_not_hold_the_mic_forever(monkeypatch):
-    monkeypatch.setattr(live_voice, "SEED_WAIT_S", 0.1)
+    monkeypatch.setattr(live_session, "SEED_WAIT_S", 0.1)
     server = FakeRealtimeServer()
     async with call(server) as c:
         async with mic(c.session):
@@ -385,8 +394,9 @@ def test_recording_announcement_is_retried_when_the_channel_is_not_open():
     rec.capture_id = "cap_1"
     out = []
     ok = {"v": False}
-    session = LiveSession(peer, LiveConfig(url="ws://x/v1/realtime"), None, None,
-                          lambda _p, payload: (out.append(payload), ok["v"])[1], recorder=rec)
+    context = StartContext.admit(LiveConfig(url="ws://x/v1/realtime"), peer.peer_id, {}, chat_id="chat-1")
+    sinks = sinks_for(context, SinkDeps(lambda *_: None, lambda *_: rec))
+    session = LiveSession(context, RtcIO(peer, None, lambda _p, payload: (out.append(payload), ok["v"])[1]), sinks)
     session.announce_recording()
     assert session._unannounced is True  # noqa: SLF001
     ok["v"] = True
@@ -584,7 +594,7 @@ async def test_meeting_controls_and_rollover():
     import dispatch_listener
     server = FakeRealtimeServer(sage=True)
     async with call(server, meeting="Atlas", save="off") as c:
-        c.peer.extra["live_session"] = c.session
+        c.peer.live_session = c.session
         options = {"speak": "when_addressed", "names": ["Atlas"]}
         assert server.sent("session.update")[0]["session"]["sage"] == options
         await server.user_speaks("hello")
@@ -624,8 +634,8 @@ async def test_meeting_handover_only_returns_public_text():
     def routes(app):
         app.router.add_get("/api/parley/captures/cap_1_abcdef/transcript", transcript)
 
-    async with serve(routes) as url, call(server, proxy=proxy, meeting="Atlas", save="off") as c:
-        c.session.peer.extra.update(chat_id="room", meeting_url=url + "/api/parley/captures/cap_1_abcdef/transcript")
+    async with serve(routes) as url, call(server, proxy=proxy, meeting="Atlas", save="off",
+                                        start=dict(capture_id="cap_1_abcdef"), transcript_proxy=url) as c:
         await server.call_function("ask_agent", {"request": "Free tomorrow?"})
         await until(lambda: proxy.posts)
         assert proxy.posts[0]["text"].startswith("[Meeting with other people")
