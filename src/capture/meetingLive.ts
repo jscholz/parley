@@ -1,7 +1,7 @@
 // Observe the recorder. Nothing in the recording path awaits these extras.
 import * as settings from '../settings.ts';
 import { frameBuffer } from './frameBuffer.ts';
-import { getCaptureState, type CaptureUiState } from './recorder.ts';
+import { getCaptureState, prepareMeetingAgent, type CaptureUiState } from './recorder.ts';
 import { routeMeetingReconnect } from '../status.ts';
 import { toast } from '../toast.ts';
 import { icon } from '../ui/icons.ts';
@@ -16,13 +16,13 @@ import * as agentPresence from '../audio/realtime/agentPresence.ts';
 export const MEETING_STATUS = 'parley:meeting-status';
 const preference = 'parley.meetingMode';
 
-export function initMeetingLive(start: () => void): () => void {
+export function initMeetingLive(start: (includeAgent?: boolean) => void): () => void {
   const record = document.getElementById('plus-menu-record-meeting');
   const controls = document.getElementById('meeting-controls');
   if (!controls || !document.getElementById('meeting-menu')) {
     // An older cached shell must still be able to start a recording.
-    document.getElementById('empty-chat-record')?.addEventListener('click', start);
-    record?.addEventListener('click', start);
+    document.getElementById('empty-chat-record')?.addEventListener('click', () => start());
+    record?.addEventListener('click', () => start());
     return start;
   }
   const cameraButton = document.querySelector<HTMLButtonElement>('#meeting-camera')!;
@@ -161,10 +161,13 @@ export function initMeetingLive(start: () => void): () => void {
     status(reason ? `${agentRoleLabel()} unavailable (${reason})`
       : joined ? agentRoleLabel() + ' connecting…' : 'Live transcript');
     if (joined && chat && captureId) {
+      // The recording event reconnects the requested peer after a restart.
+      const source = prepareMeetingAgent();
+      if (source === 'restarting') return;
       agentPresence.open('meeting', () => setCamera(!useCamera));
       restorePreview?.();
       joinMeeting(signal, captureId, {
-        chat, startedAt, name: agentRoleLabel(), button: voice, refresh,
+        shareMic: source === 'clone', chat, startedAt, name: agentRoleLabel(), button: voice, refresh,
         onChannel: current => { channel = current; },
         status,
         unavailable: reason => switchPeer(false, reason),
@@ -194,7 +197,7 @@ export function initMeetingLive(start: () => void): () => void {
     if (state.active || state.phase === 'starting') return;
     useCamera = video;
     joined = inviteAgent && available();
-    start();
+    start(joined);
   }
   confirm?.addEventListener('click', startSelected);
   document.getElementById('empty-chat-record')?.addEventListener('click', startSelected);

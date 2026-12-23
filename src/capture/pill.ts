@@ -212,9 +212,9 @@ function toast(message: string): void {
  *  matching what each button's LOCATION already implies. */
 let openChatCb: ((chatId: string) => void) | null = null;
 
-async function startFromUi(linkedChat?: string): Promise<void> {
+async function startFromUi(linkedChat?: string, includeAgent = false): Promise<void> {
   try {
-    const st = await startMeetingCapture({ linkedChat });
+    const st = await startMeetingCapture({ linkedChat, includeAgent });
     // App-level start mints a NEW session — switch the view to it
     // (field walking-test 2026-07-10: "it didn't switch sessions when
     // I pressed the button… I had to switch to it manually"). The
@@ -244,8 +244,8 @@ async function startFromUi(linkedChat?: string): Promise<void> {
 /** Start a meeting recording in the chat on screen (the + menu item and
  *  the empty-chat button). With no chat in view it degrades to the
  *  app-level start (a new meeting chat, which the view then opens). */
-export function startMeetingHere(): void {
-  void startFromUi(switchCtl.viewedId() || undefined);
+export function startMeetingHere(includeAgent = false): void {
+  void startFromUi(switchCtl.viewedId() || undefined, includeAgent);
 }
 
 let startWithPreferences = startMeetingHere;

@@ -53,6 +53,7 @@ export interface EngineStateDetail {
 }
 
 export interface EngineHandlers {
+  onJournal?(line: string): void;
   /** State transitions, in order. The same state may repeat with a new
    *  reason; handlers must be idempotent. */
   onState(state: EngineState, detail?: EngineStateDetail): void;
@@ -71,6 +72,8 @@ export interface EngineHandlers {
 }
 
 export interface EngineStartOpts {
+  includeAgent?: boolean;
+  meetingAgentEcho?: string;
   captureId: string;
   /** Target segment length. */
   segmentMs: number;
@@ -99,6 +102,7 @@ export interface EngineHealth {
 }
 
 export interface CaptureEngine {
+  prepareAgent?(): 'clone' | 'separate' | 'restarting';
   readonly kind: 'web' | 'native';
   /** Synchronous, called INSIDE the user's start tap before any await:
    *  whatever a platform can only do from a user gesture (the web engine

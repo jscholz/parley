@@ -73,14 +73,19 @@ const WATCHDOG_SILENCE_MS = 20_000;
  *  the signal we were waiting for (unmute) is never coming. */
 const INTERRUPTED_ORPHAN_MS = 30_000;
 
-// Far-field room capture tuning: AGC ON lifts distant speakers; AEC OFF
-// (nothing plays through the speaker during capture); NS OFF (STT models
-// prefer unshaped spectra; Deepgram does its own).
-const MIC_CONSTRAINTS: MediaTrackConstraints = {
-  echoCancellation: false,
-  noiseSuppression: false,
-  autoGainControl: true,
-};
+// Keep far-field AGC and unshaped spectra for transcription in both modes.
+export function meetingMicConstraints(included: boolean, mode: string,
+  capabilities?: (boolean | string)[]): MediaTrackConstraints {
+  const browser = included && mode === 'browser';
+  return {
+    echoCancellation: browser && capabilities?.includes('remote-only') ? 'remote-only' : browser,
+    // Before a track exists, ask for remote-only as an optional refinement
+    // of true. Unsupported advanced sets are skipped by getUserMedia.
+    ...(browser && !capabilities ? { advanced: [{ echoCancellation: 'remote-only' }] } : {}),
+    noiseSuppression: false,
+    autoGainControl: true,
+  };
+}
 
 function pickMime(): string {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -98,6 +103,10 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
   let engineState: EngineState = 'stopped';
   let active = false;                 // start() succeeded, stop/cancel not yet called
 
+  let echoMode = 'server';
+  let shared = false;
+  let capabilities: (boolean | string)[] | undefined;
+  let seamStart: number | undefined;
   let stream: MediaStream | null = null;
   let recorder: MediaRecorder | null = null;
   let segTimer: number | null = null;
@@ -155,6 +164,10 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
     rec.onstart = () => {
       started = true;
       t0Ms = nowMs();
+      if (seamStart != null && recorder === rec) {
+        handlers?.onJournal?.(`RESUMED agent echo=${echoMode} at ${t0Ms}ms, seam ${t0Ms - seamStart}ms`);
+        seamStart = undefined;
+      }
       // Break the reference chain to earlier recorders and their blobs.
       const outgoing = previous;
       previous = undefined;
@@ -248,18 +261,20 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
    *  'interrupted' comes through here, so the re-acquire poll is ALWAYS
    *  armed — nothing else can leave the state, and nothing waits on a
    *  signal that may never come. */
-  function handleInterruption(reason: string): void {
+  function handleInterruption(reason: string, immediate = false): void {
     if (!active) return;
     if (engineState !== 'interrupted') setState('interrupted', reason);
     sealCurrent();
     try { mic.release('meeting'); } catch { /* released */ }
     stream = null;
     clearReacquire();
+    const id = captureId;
     const tryReacquire = async () => {
+      if (captureId !== id) return;
       reacquireTimer = null;
       if (!active || engineState !== 'interrupted') return;
       try {
-        const acquired = await mic.acquire('meeting', MIC_CONSTRAINTS);
+        const acquired = await acquireRecordingMic();
         // Re-check AFTER the await (audit 2026-07-09 #2): a stop/cancel
         // that landed while getUserMedia was pending must not strand a
         // live mic with no pill.
@@ -273,10 +288,13 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
         if (!startSegment()) { handleInterruption('restart after re-acquire failed'); return; }
         log('[capture:web] mic re-acquired after interruption');
       } catch {
-        reacquireTimer = window.setTimeout(tryReacquire, 3000);
+        if (active && captureId === id && engineState === 'interrupted') {
+          reacquireTimer = window.setTimeout(tryReacquire, 3000);
+        }
       }
     };
-    reacquireTimer = window.setTimeout(tryReacquire, 1000);
+    if (immediate) void tryReacquire();
+    else reacquireTimer = window.setTimeout(tryReacquire, 1000);
   }
 
   function watchTracks(): void {
@@ -328,12 +346,46 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
     if (watchdogTimer != null) { window.clearInterval(watchdogTimer); watchdogTimer = null; }
   }
 
+  async function acquireRecordingMic(): Promise<MediaStream> {
+    const id = captureId;
+    const starting = !active;
+    const ended = () => id !== captureId || (!starting && !active);
+    const constraints = meetingMicConstraints(shared, echoMode, capabilities);
+    if (!shared) return starting ? acquireMicBounded(constraints) : mic.acquire('meeting', constraints);
+    let current: MediaStream | undefined;
+    try {
+      current = await acquireMicBounded(constraints);
+      if (ended()) return current; // caller releases late grants
+      let track = current.getAudioTracks()[0];
+      // Some implementations ignore advanced constraints. If the device
+      // advertises remote-only, retry explicitly before starting a segment.
+      capabilities = track.getCapabilities?.().echoCancellation ?? [];
+      if (constraints.echoCancellation === true && capabilities.includes('remote-only')
+          && track.getSettings().echoCancellation === true) {
+        mic.release('meeting');
+        current = undefined;
+        current = await acquireMicBounded(meetingMicConstraints(true, echoMode, capabilities));
+        track = current.getAudioTracks()[0];
+      }
+      const echo = track.getSettings().echoCancellation;
+      if (echo === true || echo === 'remote-only' || echo === 'all') return current;
+    } catch {
+      // Retry raw below, including when the browser rejects the constraint.
+    }
+    if (current) mic.release('meeting');
+    if (ended()) throw new Error('capture ended');
+    log('[capture:web] browser echo cancellation unavailable, reverting to server for this meeting');
+    shared = false;
+    echoMode = 'server';
+    return acquireMicBounded(meetingMicConstraints(false, echoMode));
+  }
+
   /** getUserMedia with a hard deadline. If the OS grants the mic after we
    *  already gave up, it is released on the spot — never a live mic with
    *  no pill. */
-  async function acquireMicBounded(): Promise<MediaStream> {
+  async function acquireMicBounded(constraints: MediaTrackConstraints): Promise<MediaStream> {
     let gaveUp = false;
-    const acquireP = mic.acquire('meeting', MIC_CONSTRAINTS);
+    const acquireP = mic.acquire('meeting', constraints);
     acquireP.then(
       () => { if (gaveUp) { try { mic.release('meeting'); } catch { /* fine */ } } },
       () => { /* rejection surfaces through the race below */ },
@@ -376,7 +428,11 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
       segmentMs = opts.segmentMs;
       startedAt = performance.now() - (Date.now() - opts.startedAt);
       seq = 0; chunkCount = 0; sealedSegments = 0; lastChunkAt = 0; interruptedSince = 0;
-      stream = await acquireMicBounded();
+      echoMode = opts.meetingAgentEcho ?? 'server';
+      shared = echoMode === 'browser' && !!opts.includeAgent;
+      seamStart = undefined;
+      capabilities = undefined;
+      stream = await acquireRecordingMic();
       mimeType = pickMime();
       active = true;
       engineState = 'recording';
@@ -388,6 +444,18 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
       watchTracks();
       startWatchdog();
       handlers.onState('recording');
+    },
+
+    prepareAgent() {
+      if (echoMode !== 'browser') return 'separate';
+      if (shared) return 'clone';
+      // Keep processing on through removal/rejoin to avoid another gap.
+      capabilities = stream?.getAudioTracks()[0]?.getCapabilities?.().echoCancellation ?? [];
+      shared = true;
+      seamStart = nowMs();
+      handlers?.onJournal?.(`INTERRUPTED enabling agent echo at ${seamStart}ms`);
+      handleInterruption('enabling agent echo', true);
+      return 'restarting';
     },
 
     async stop() {
@@ -426,7 +494,7 @@ export function createWebEngine(sink: WebSegmentSink): CaptureEngine {
 
     async resume() {
       if (!active || engineState !== 'paused') return;
-      const acquired = await mic.acquire('meeting', MIC_CONSTRAINTS);
+      const acquired = await acquireRecordingMic();
       if (!active || engineState !== 'paused') {
         try { mic.release('meeting'); } catch { /* fine */ }
         return;

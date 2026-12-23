@@ -8,6 +8,7 @@ import * as mic from '../shared/capture.ts';
 import { postIce, liveProfile, watchProfile } from './realtime.ts';
 
 export interface MeetingAgent {
+  shareMic: boolean;
   chat: string;
   startedAt: number;
   name: string;
@@ -73,13 +74,13 @@ export function joinMeeting(
     if (mic.currentOwner() !== 'meeting') return fail();
     const raw = mic.getActiveStream()?.getAudioTracks()[0];
     if (!raw) return fail();
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+    input = agent.shareMic ? raw.clone() : (await navigator.mediaDevices.getUserMedia({ audio: {
       echoCancellation: true, noiseSuppression: false, autoGainControl: false,
-    } });
-    input = stream.getAudioTracks()[0];
+    } })).getAudioTracks()[0];
     if (closed) return input.stop();
     if (mic.currentOwner() !== 'meeting' || raw.readyState !== 'live') return fail();
-    const echoCancelled = input.getSettings().echoCancellation === true;
+    const echo = input.getSettings().echoCancellation;
+    const echoCancelled = echo === true || (agent.shareMic && (echo === 'remote-only' || echo === 'all'));
     if (!echoCancelled) console.info('[meeting] microphone is raw');
     input.onended = () => fail('microphone disconnected');
     pc = new RTCPeerConnection({ iceServers: [] });

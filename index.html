@@ -658,6 +658,13 @@
         <span class="hint">In meetings, Freely lets the agent decide when to join the discussion.</span></div>
       <div class="row-control"><select id="set-meeting-agent-speak"><option value="addressed">When addressed</option><option value="free">Freely</option></select></div>
     </div>
+    <div class="row row-wide" data-advanced>
+      <div class="row-text"><label for="set-meeting-agent-echo">Agent echo handling</label></div>
+      <div class="row-control"><select id="set-meeting-agent-echo">
+        <option value="server">Server</option>
+        <option value="browser">Browser (recommended with speakers)</option>
+      </select></div>
+    </div>
     <div class="group-label">Voice input</div>
     <!-- Shown ALONE when no speech provider is set up on the server
          (src/speechSettingsUi.ts): one way forward instead of a page of

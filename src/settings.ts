@@ -352,6 +352,7 @@ const DEFAULTS = {
   liveVoice: false,
   agentName: '',
   meetingAgentSpeak: 'addressed',
+  meetingAgentEcho: 'server',
   agentAliases: [],
   agentAbout: '',
   liveCallSave: 'text',
@@ -878,6 +879,8 @@ export function hydrate(handlers: {
   const setVoice = $sel('set-voice');
   const setWake = $inp('set-wake');
   const name = $inp('set-agent-name');
+  const echo = $sel('set-meeting-agent-echo');
+  if (echo) echo.onchange = () => set('meetingAgentEcho', echo.value);
   const speak = $sel('set-meeting-agent-speak');
   if (name) name.onchange = () => set('agentName', name.value.trim());
   if (speak) {
@@ -969,6 +972,7 @@ export function hydrate(handlers: {
       setDev.onchange = () => { setDevMode(setDev.checked); window.location.reload(); };
     }
     if (name) name.value = current.agentName;
+    if (echo) echo.value = current.meetingAgentEcho;
     if (speak) speak.value = current.meetingAgentSpeak;
     if (aliases) aliases.value = current.agentAliases.join(', ');
     if (about) about.value = current.agentAbout;

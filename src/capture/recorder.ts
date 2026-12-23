@@ -311,6 +311,12 @@ function onEngineState(captureId: string, next: EngineState, detail?: EngineStat
 
 function engineHandlers(captureId: string) {
   return {
+    onJournal(line: string) {
+      void fetch(apiUrl('/api/parley/captures/' + captureId + '/journal'), {
+        method: 'POST', headers: lifecycleHeaders(true),
+        body: JSON.stringify({ lines: [new Date().toISOString() + ' ' + line] }),
+      }).catch(() => { /* diagnostics only */ });
+    },
     onState: (s: EngineState, d?: EngineStateDetail) => onEngineState(captureId, s, d),
     onSegmentSealed: () => {
       if (state.captureId !== captureId) return;
@@ -445,8 +451,12 @@ async function forceLocalStop(remoteStatus: string, reasonText?: string): Promis
 
 // ── lifecycle ─────────────────────────────────────────────────────────
 
+export function prepareMeetingAgent() {
+  return engine?.prepareAgent?.() ?? 'separate';
+}
+
 export async function startMeetingCapture(
-  opts: { title?: string; linkedChat?: string } = {},
+  opts: { title?: string; linkedChat?: string; includeAgent?: boolean } = {},
 ): Promise<CaptureUiState> {
   if (state.active || state.phase === 'starting') return getCaptureState();
   const eng = ensureEngine();
@@ -517,6 +527,7 @@ export async function startMeetingCapture(
   try {
     await eng.start({
       captureId: capture.id, segmentMs: SEGMENT_MS, startedAt,
+      includeAgent: opts.includeAgent, meetingAgentEcho: settings.get().meetingAgentEcho,
       handlers: engineHandlers(capture.id),
     });
   } catch (e) {

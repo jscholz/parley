@@ -101,6 +101,7 @@ export const FRONTEND_SETTINGS = {
   // provider configured (docs/LIVE_VOICE.md). See src/settings.ts
   // DEFAULTS.liveVoice and src/audio/realtime/callStyle.ts.
   agentName:              { category: 'streaming',       default: '' },
+  meetingAgentEcho:       { category: 'streaming',       default: 'server' },
   meetingAgentSpeak:      { category: 'streaming',       default: 'addressed' },
   agentAliases:           { category: 'streaming',       default: [] },
   agentAbout:             { category: 'streaming',       default: '' },
@@ -165,6 +166,7 @@ export function coerceValue(key: FrontendSettingKey, raw: unknown): FrontendSett
     if (raw.trim().length > 64) throw new Error('Name exceeds 64 characters');
     return raw.trim();
   }
+  if (key === 'meetingAgentEcho' && raw !== 'server' && raw !== 'browser') throw new Error('Invalid meeting echo mode');
   if (key === 'meetingAgentSpeak' && raw !== 'free' && raw !== 'addressed') throw new Error('Invalid meeting speech mode');
   if (key === 'agentAliases') {
     if (!Array.isArray(raw) || raw.length > 8 || raw.some(n => typeof n !== 'string' || !n.trim() || n.length > 64))
