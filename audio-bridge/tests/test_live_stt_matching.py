@@ -27,8 +27,8 @@ def utterance(t, uid, start_s, end_s=None):
                  "client_samples": [round(end_s * RATE), 0]})
 
 
-def final(t, text, start_s, end_s):
-    t.final(Tx(text=text, start=start_s, duration=end_s - start_s, speech_span=(start_s, end_s)))
+def final(t, text, start_s, end_s, words=None):
+    t.final(Tx(text=text, start=start_s, duration=end_s - start_s, speech_span=(start_s, end_s), words=words))
 
 
 def texts(got):
@@ -85,3 +85,30 @@ def test_two_finals_for_one_utterance_join_in_order_and_revise():
     final(t, "world", 3.0, 3.5)
     final(t, "hello", 1.2, 1.8)
     assert got[-1].text == "hello world"
+
+
+ECHO_THEN_USER = [("Start", 3.4, 3.7), ("by", 3.7, 3.9), ("measuring", 3.9, 4.5), ("the", 4.5, 4.7), ("flower.", 4.7, 5.2),
+                  ("Tell", 5.4, 5.7), ("me", 5.7, 5.8), ("about", 5.8, 6.1), ("ancient", 6.1, 6.7), ("Rome.", 6.7, 7.6)]
+
+
+def test_echo_words_well_before_the_utterance_opened_are_cut():
+    """One final spans the agent's echo and the interruption (2026-12-23). Sage opened the utterance at 6.3 s,
+    0.9 s after the user's first word; words that ended more than 1.5 s before that are not the user's."""
+    t, got = make()
+    utterance(t, "u1", 6.3, 9.0)
+    final(t, "Start by measuring the flower. Tell me about ancient Rome.", 3.4, 7.6, ECHO_THEN_USER)
+    assert texts(got) == {"u1": "flower. Tell me about ancient Rome."}
+
+
+def test_a_late_utterance_start_keeps_the_users_first_words():
+    t, got = make()
+    utterance(t, "u1", 6.8, 9.0)                 # opened 1.4 s after "Tell"
+    final(t, "Tell me about ancient Rome.", 5.4, 7.6, ECHO_THEN_USER[5:])
+    assert texts(got) == {"u1": "Tell me about ancient Rome."}
+
+
+def test_finals_without_word_times_are_left_whole():
+    t, got = make()
+    utterance(t, "u1", 6.3, 9.0)
+    final(t, "Start by measuring the flower. Tell me about ancient Rome.", 3.4, 7.6)
+    assert texts(got) == {"u1": "Start by measuring the flower. Tell me about ancient Rome."}

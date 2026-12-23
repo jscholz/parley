@@ -515,6 +515,8 @@ def _parse_results(payload: dict):
         speaker=speaker,
         start=payload.get("start"), duration=payload.get("duration"),
         speech_span=(words[0]["start"], words[-1]["end"]) if words and "start" in words[0] and "end" in words[-1] else None,
+        words=[(w.get("punctuated_word") or w.get("word") or "", w["start"], w["end"])
+               for w in words if "start" in w and "end" in w] or None,
     )
 
 

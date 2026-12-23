@@ -39,6 +39,9 @@ class Transcript:
     start: Optional[float] = None
     duration: Optional[float] = None
     speech_span: Optional[tuple[float, float]] = None
+    # Per-word (text, start, end) in seconds on the stream's clock, when the
+    # provider reports them. Text keeps the provider's punctuation.
+    words: Optional[list] = None
 
 
 class STTProvider(Protocol):

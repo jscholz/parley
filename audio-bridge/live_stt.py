@@ -89,13 +89,19 @@ class Transcriber:
     # the nearest one: Sage's boundaries are whole seconds and it splits or
     # trims an utterance spoken over a reply.
     NEAR = RATE
+    # One final can span the agent's own echo and then the user's words (raw
+    # mic, an interruption). Words that ended this long before Sage opened
+    # the utterance are not part of it. Sage opens an utterance up to a couple
+    # of seconds after the first word of an interruption, hence the size.
+    LEAD = round(1.5 * RATE)
 
     def final(self, tx, base=0):
         # Deepgram's result window includes silence before the first word,
         # so use the span of the words themselves.
         start, end = tx.speech_span or (tx.start, tx.start + tx.duration)
         key = base + round(start * RATE)
-        self.segments[key] = (base + round(end * RATE), tx.text)
+        words = [(text, base + round(a * RATE), base + round(b * RATE)) for text, a, b in getattr(tx, "words", None) or []]
+        self.segments[key] = (base + round(end * RATE), tx.text, words)
         if len(self.segments) > 128:
             del self.segments[min(self.segments)]
         self.submit()
@@ -134,10 +140,19 @@ class Transcriber:
         # Finals can precede or follow the closing boundary. ExternalTranscripts
         # waits for the last unit and handles revisions under the same id.
         owned = {}
-        for start, (end, text) in sorted(self.segments.items()):
+        opened = {uid: a for uid, a, _ in self.closed}
+        opened.update(self.windows)
+        for start, (end, text, words) in sorted(self.segments.items()):
             uid = self.owner_of(start, end)
-            if uid is not None:
-                owned.setdefault(uid, []).append(text)
+            if uid is None:
+                continue
+            if words:
+                kept = [w for w, _, b in words if b > opened[uid] - self.LEAD]
+                if not kept:
+                    continue
+                if len(kept) < len(words):
+                    text = " ".join(kept)
+            owned.setdefault(uid, []).append(text)
         for uid, _, _ in self.closed:
             parts = owned.get(uid)
             if parts and self.sent.get(uid) != parts:
