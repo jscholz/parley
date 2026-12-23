@@ -253,3 +253,17 @@ def test_an_answer_time_arriving_late_revises_the_line():
     assert got[-1].text == "Who invented it? Got it."        # attached as the nearest utterance, as before
     t.answered("u1", round(7.2 * RATE))
     assert got[-1].text == "Who invented it?"
+
+
+def test_a_reply_already_playing_when_the_utterance_began_is_not_its_answer():
+    """An interruption: the reply being talked over started BEFORE the utterance, so it must not cut it."""
+    t, got = make()
+    utterance(t, "u1", 7.0, 12.0)
+    t.answered("u1", round(4.4 * RATE))             # the interrupted reply, named alongside u1 by a unit
+    final(t, "Actually, tell me about the Roman Empire instead.", 7.4, 11.1,
+          [("Actually,", 7.4, 7.9), ("tell", 8.0, 8.2), ("me", 8.2, 8.3), ("about", 8.3, 8.6), ("the", 8.6, 8.7),
+           ("Roman", 8.7, 9.1), ("Empire", 9.1, 9.6), ("instead.", 10.4, 11.1)])
+    assert texts(got) == {"u1": "Actually, tell me about the Roman Empire instead."}
+    t.answered("u1", round(12.2 * RATE))            # the real answer still registers afterwards
+    final(t, "The Roman Empire", 12.5, 13.4, [("The", 12.5, 12.6), ("Roman", 12.6, 13.0), ("Empire", 13.0, 13.4)])
+    assert got[-1].text == "Actually, tell me about the Roman Empire instead."

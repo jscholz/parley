@@ -227,7 +227,13 @@ class Transcriber:
         picks up from then on is that reply coming back, not more of the
         question: without this the start of the answer was appended to the
         user's line ("No, that's not what I asked. Got it.")."""
-        if uid and uid not in self.answers:
+        # Sage's per-second units name the listener's CURRENT utterance next to
+        # whatever reply is playing, so a reply that was already playing when the
+        # utterance began can arrive here too. A reply cannot answer something
+        # said after it started: ignore it (it once erased whole interruptions).
+        started = dict(self.windows)
+        started.update({u: a for u, a, _ in self.closed})
+        if uid and uid not in self.answers and uid in started and sample > started[uid]:
             self.answers[uid] = sample
             if len(self.answers) > 64:
                 del self.answers[next(iter(self.answers))]
