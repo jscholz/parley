@@ -44,7 +44,7 @@ export default async function run({ page, log }) {
       return stream;
     };
   });
-  assert.equal(await page.evaluate(() => prefs.get().meetingAgentEcho), 'server');
+  assert.equal(await page.evaluate(() => prefs.get().meetingAgentEcho), 'browser');   // the default: cancel on the device
   for (const scenario of ['server', 'browser', 'ignore', 'mid', 'reject']) {
     const mid = scenario === 'mid' || scenario === 'reject';
     const shared = scenario === 'mid' || scenario === 'browser';
@@ -53,7 +53,7 @@ export default async function run({ page, log }) {
     await page.evaluate(scenario => {
       window.inputs = [];
       window.refusal = ['ignore', 'reject'].includes(scenario) && scenario;
-      if (scenario !== 'server') prefs.set('meetingAgentEcho', 'browser');
+      prefs.set('meetingAgentEcho', scenario === 'server' ? 'server' : 'browser');
     }, scenario);
     await page.click('#meeting-options');
     if (await page.isChecked('#meeting-join') !== !mid) await page.click('#meeting-join');

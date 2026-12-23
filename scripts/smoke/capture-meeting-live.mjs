@@ -75,9 +75,13 @@ export default async function run({ page, mock }) {
     const mic = await import('/build/audio/shared/capture.mjs');
     const raw = mic.getActiveStream().getAudioTracks()[0].getSettings();
     const voice = window.captionTrack.getSettings();
-    if (raw.echoCancellation || raw.noiseSuppression || raw.groupId !== voice.groupId) throw Error('Recorder settings changed');
+    // One capture for recorder and agent, through the browser's canceller (the agent will speak into the room).
+    // Noise suppression stays off and both use the same device.
+    if (!raw.echoCancellation || raw.noiseSuppression || raw.groupId !== voice.groupId) throw Error('Recorder is not on the shared echo-cancelled capture');
     return voice.echoCancellation;
   });
+  assert.ok(aec === true || aec === 'remote-only' || aec === 'all', 'the agent hears the cancelled mic');
+  assert.equal(offer.echoCancelled, true);
   assert.equal(offer.mode, 'live');
   assert.ok(offer.meeting && offer.chat_id);
   assert.ok(Number.isInteger(offer.recorder_ms) && offer.recorder_ms >= 0);
@@ -149,7 +153,7 @@ export default async function run({ page, mock }) {
   await event({ type: 'live-transcript', role: 'assistant', item_id: 'a', text: 'Let me check that for you.', is_final: true });
   await page.waitForSelector('#meeting-voice.speaking');
   assert.equal(await page.evaluate(() => window.captionTrack.enabled), true);
-  assert.equal(offer.echoCancelled, aec === true);
+  assert.equal(offer.echoCancelled, true);
   assert.ok(await page.evaluate(async () => {
     const mic = await import('/build/audio/shared/capture.mjs');
     return mic.getActiveStream().getAudioTracks()[0].enabled;

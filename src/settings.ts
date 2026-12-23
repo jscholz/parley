@@ -352,7 +352,7 @@ const DEFAULTS = {
   liveVoice: false,
   agentName: '',
   meetingAgentSpeak: 'addressed',
-  meetingAgentEcho: 'server',
+  meetingAgentEcho: 'browser',
   agentAliases: [],
   agentAbout: '',
   liveCallSave: 'text',

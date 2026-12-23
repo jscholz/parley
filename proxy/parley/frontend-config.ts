@@ -101,7 +101,7 @@ export const FRONTEND_SETTINGS = {
   // provider configured (docs/LIVE_VOICE.md). See src/settings.ts
   // DEFAULTS.liveVoice and src/audio/realtime/callStyle.ts.
   agentName:              { category: 'streaming',       default: '' },
-  meetingAgentEcho:       { category: 'streaming',       default: 'server' },
+  meetingAgentEcho:       { category: 'streaming',       default: 'browser' },
   meetingAgentSpeak:      { category: 'streaming',       default: 'addressed' },
   agentAliases:           { category: 'streaming',       default: [] },
   agentAbout:             { category: 'streaming',       default: '' },
