@@ -71,6 +71,7 @@ S_PLAYBACK_CLEARED = "output_audio_buffer.cleared"
 S_SESSION_CREATED = "session.created"
 S_SESSION_UPDATED = "session.updated"
 S_ERROR = "error"
+S_INPUT_CLEANED = "input_audio_buffer.cleaned"
 S_SPEECH_STARTED = "input_audio_buffer.speech_started"
 S_SPEECH_STOPPED = "input_audio_buffer.speech_stopped"
 S_INPUT_TRANSCRIPT_DELTA = "conversation.item.input_audio_transcription.delta"
@@ -141,6 +142,7 @@ FRAME_MIME = "image/jpeg"
 #                  = earlier turns.  S: sage.context_trimmed {dropped_items,
 #                  kept_items, kept_tokens} when it kept fewer.
 #   speak_control  meeting session.update sets sage.speak and sage.names.
+CAP_CLEANED_AUDIO = "cleaned_audio"
 CAP_SPEAK_CONTROL = "speak_control"
 CAP_CONTEXT_SEED = "context_seed"
 CAP_FRAMES_CLEAR = "frames_clear"
@@ -241,6 +243,9 @@ def session_update(
     tools: List[Dict[str, Any]],
     voice: Optional[str] = None,
     transcription_model: Optional[str] = None,
+    sage: Optional[Dict[str, Any]] = None,
+    echo: Optional[str] = None,
+    cleaned_audio: bool = False,
 ) -> Dict[str, Any]:
     """The one configuration message, sent right after the socket opens.
 
@@ -258,10 +263,16 @@ def session_update(
     audio_out: Dict[str, Any] = {"format": dict(AUDIO_FORMAT)}
     if voice:
         audio_out["voice"] = voice
+    settings = dict(sage or {})
+    if echo:
+        settings["input"] = {"echo": echo}
+        if echo == "raw" and cleaned_audio:
+            settings["input"]["cleaned_audio"] = True
     return {
         "type": C_SESSION_UPDATE,
         "session": {
             "type": "realtime",
+            **({"sage": settings} if settings else {}),
             "instructions": instructions,
             "output_modalities": ["audio"],
             "audio": {"input": audio_in, "output": audio_out},

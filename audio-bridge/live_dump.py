@@ -1,4 +1,5 @@
 """Opt-in, ten-minute live audio trace. Times are relative to first mic PCM."""
+from dataclasses import asdict
 import json
 import logging
 import os
@@ -16,6 +17,7 @@ class LiveDump:
         self.files = ExitStack()
         self.start = None
         self.replies = {}
+        self.stt_sessions = []
         self.active = False
         if root := os.getenv("PARLEY_LIVE_DUMP_DIR"):
             try:
@@ -26,6 +28,8 @@ class LiveDump:
                     out.setparams((1, 2, RATE, 0, "NONE", ""))
                     return out
                 self.mic = audio("mic-as-sent.wav")
+                self.stt = audio("stt-input.wav")
+                self.summary = self.files.enter_context((path / "stt-input.jsonl").open("w"))
                 self.ref = audio("reference.wav")
                 self.lines = self.files.enter_context((path / "replies.jsonl").open("w"))
                 self.reports = self.files.enter_context((path / "playout.jsonl").open("w"))
@@ -49,6 +53,8 @@ class LiveDump:
         try:
             if kind == "mic":
                 self.mic.writeframesraw(data[:2 * (LIMIT - self.mic.getnframes())])
+            elif kind == "stt":
+                self.stt.writeframesraw(data[:2 * (LIMIT - self.stt.getnframes())])
             elif kind == "report":
                 print(json.dumps(dict(data, received_ms=offset / 24)), file=self.reports, flush=True)
             else:
@@ -76,6 +82,8 @@ class LiveDump:
             with self.files:
                 if self.active:
                     self.active = False
+                    for stats in self.stt_sessions:
+                        print(json.dumps(asdict(stats)), file=self.summary)
                     self.pad(self.mic.getnframes())
                     for line in self.replies.values():
                         if "start_ms" in line:

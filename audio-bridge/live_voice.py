@@ -770,10 +770,6 @@ class LiveSession:
             self.config.voice or "<server default>",
         )
         try:
-            update = proto.session_update(
-                instructions=INSTRUCTIONS, tools=[TOOL], voice=self.config.voice,
-                transcription_model=self.config.transcribe_model,
-            )
             try:
                 hello = proto.parse(await asyncio.wait_for(ws.recv(), SEED_WAIT_S)) or {}
             except asyncio.TimeoutError:
@@ -802,15 +798,17 @@ class LiveSession:
                     settings["profile"] = asdict(p)
                 if self.meeting_muted:
                     settings["mute"] = True
-            if settings or meeting:
-                update["session"]["sage"] = settings or meeting
             mode = None
             if self._caps.has("echo_cancel"):
-                sage = update["session"].setdefault("sage", {})
                 mode = "cancelled" if self.peer.extra.get("echo_cancelled") else "raw"
-                sage.setdefault("input", {})["echo"] = mode
-            if self.client:
-                update["session"]["audio"]["input"].pop("transcription", None)
+            # Opt-in until the acceptance loop has run against a server that offers it.
+            self._cleaned_audio = (mode == "raw" and self._caps.has(proto.CAP_CLEANED_AUDIO)
+                                   and os.getenv("PARLEY_STT_CLEANED", "0") == "1")
+            update = proto.session_update(
+                instructions=INSTRUCTIONS, tools=[TOOL], voice=self.config.voice,
+                transcription_model=None if self.client else self.config.transcribe_model,
+                sage=settings or meeting, echo=mode, cleaned_audio=self._cleaned_audio,
+            )
             await ws.send(json.dumps(update))
             if not self.sage2 and not meeting and not mode:
                 await self._seed_then_open_audio()
@@ -819,10 +817,13 @@ class LiveSession:
                 if not echo or echo.get("type") != proto.S_SESSION_UPDATED:
                     raise ValueError("missing Sage settings")
                 if mode:
-                    actual = echo["session"]["sage"].get("input", {}).get("echo")
+                    inputs = echo["session"]["sage"].get("input", {})
+                    actual = inputs.get("echo")
                     logger.info("[live] peer %s input.echo=%s requested=%s", self.peer.peer_id, actual, mode)
                     if actual != mode:
                         raise ValueError("unexpected Sage input echo")
+                    if "cleaned_audio" in inputs and inputs["cleaned_audio"] is not self._cleaned_audio:
+                        raise ValueError("unexpected Sage cleaned_audio setting")
                 await self._on_event(echo)
             async for raw in ws:
                 event = proto.parse(raw)
@@ -834,6 +835,7 @@ class LiveSession:
             logger.warning("[live] peer %s connection lost: %s", self.peer.peer_id, type(e).__name__)
         finally:
             if self.link:
+                logger.info("[live] peer %s speech-to-text summary %s", self.peer.peer_id, self.link.stt.stats)
                 await self.link.aclose()
                 self.link = None
             self._held_audio.clear()
@@ -957,6 +959,13 @@ class LiveSession:
             if event["seq"] <= self._last_seq:
                 return
             self._last_seq = event["seq"]
+        if kind == proto.S_INPUT_CLEANED:
+            if self.client and self.link and self.link.stt:
+                try:
+                    self.link.stt.cleaned(event)
+                except Exception as exc:  # a malformed event must not end the call
+                    self.link.stt.fall_back(f"bad cleaned audio event ({type(exc).__name__})")
+            return
         if kind == proto.S_SAGE_REPLY_DONE and event.get("reason") in ("interrupted", "cancelled", "canceled"):
             logger.info("[live] sage.reply.done id=%s cause=%s evidence=%s",
                         event.get("reply_id"), event.get("cause"), event.get("evidence"))
@@ -995,6 +1004,11 @@ class LiveSession:
                 if self.client:
                     from live_assist import BridgeLink
                     self.link = BridgeLink(self)
+                    stt = self.link.stt
+                    if self._cleaned_audio:
+                        stt.source = "cleaned"
+                    self.dump.stt_sessions.append(stt.stats)
+                    logger.info("[live] peer %s speech-to-text input: %s", self.peer.peer_id, stt.source)
                 if self.meeting_muted != echo.get("mute"):
                     await self.command(proto.C_SAGE_MUTE, on=self.meeting_muted)
                 if self.quiet != echo.get("quiet"):

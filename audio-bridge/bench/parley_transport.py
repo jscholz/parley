@@ -1,5 +1,6 @@
 """Single-session private bridge for sage_bench. No production listener or proxy."""
 import asyncio
+from dataclasses import asdict
 import json
 import logging
 import os
@@ -303,6 +304,8 @@ async def main(name, route="socket"):
         r["ratio"] = played/n if n else None
         r["wav"] = f"reply-{i+1}.wav"
         wavfile.write(folder/r["wav"], RATE, np.frombuffer(transport.audio[rid], "<i2", count=played))
+    for stats in transport.session.dump.stt_sessions:
+        transport.trace.append(dict(type="stt_input", t=time.monotonic()-transport.start, **asdict(stats)))
     result.update(events=transport.trace, drops=transport.fifo.drops, underruns=transport.fifo.underruns,
                   failures=failures(result, case.get("expect", {})))
     (folder/"result.json").write_text(json.dumps(result, indent=2))

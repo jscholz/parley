@@ -1,7 +1,10 @@
 """Which Sage utterance a speech-to-text final belongs to (live_stt.Transcriber)."""
+import asyncio
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import live_protocol as proto
@@ -112,3 +115,111 @@ def test_finals_without_word_times_are_left_whole():
     utterance(t, "u1", 6.3, 9.0)
     final(t, "Start by measuring the flower. Tell me about ancient Rome.", 3.4, 7.6)
     assert texts(got) == {"u1": "Start by measuring the flower. Tell me about ancient Rome."}
+
+
+def cleaned_input():
+    t, got = make()
+    t.task = object()  # inspect the queue without running a provider
+    t.source = "cleaned"
+    return t, got
+
+
+def deliver(t, start, pcm, **fields):
+    import base64
+    t.cleaned(dict(client_samples=[start, start + len(pcm)//2],
+                   audio=base64.b64encode(pcm).decode(), **fields))
+
+
+def test_cleaned_variable_frames_and_word_clock():
+    t, got = cleaned_input()
+    for _ in range(3):
+        t.feed(bytes(960))
+    assert t.queue.empty() and t.offset == 0 and t.appended == 1440
+    for start, size in [(0, 240), (240, 720), (960, 480)]:
+        pcm = b"ab" * size
+        deliver(t, start, pcm)
+        assert t.queue.get_nowait() == pcm
+        assert t.offset == start + size
+    utterance(t, "first", 0, .01)
+    utterance(t, "second", .01, .06)
+    final(t, "Stop", 0, .06, [("Stop", .02, .05)])
+    assert texts(got) == {"second": "Stop"}
+
+
+def test_cleaned_discontinuities(caplog):
+    t, _ = cleaned_input()
+    t.feed(bytes(40))
+    t.cleaned(dict(client_samples=[0, 3], gap=True))
+    deliver(t, 5, b"aabb", aec=False)
+    deliver(t, 5, b"aabb")
+    deliver(t, 6, b"bbcc", aec=False)
+    assert [t.queue.get_nowait() for _ in range(4)] == [bytes(6), bytes(4), b"aabb", b"cc"]
+    assert t.queue.empty() and t.offset == 8
+    assert (t.stats.gaps, t.stats.gap_samples, t.stats.overlaps, t.stats.aec_false) == (2, 5, 2, 2)
+    assert caplog.text.count("cleaned audio gap") == 1 and "padding 3 samples" in caplog.text
+    assert caplog.text.count("cleaned audio overlap") == caplog.text.count("aec:false") == 1
+
+
+@pytest.mark.asyncio
+async def test_sustained_lag_rebases_provider(monkeypatch, caplog):
+    import live_stt
+    t, got = cleaned_input()
+    monkeypatch.setattr(live_stt, "time", SimpleNamespace(monotonic=lambda: now))
+    import providers
+    from config import ProviderSpec
+    from live_dump import LiveDump
+
+    received = []
+    ready = asyncio.Event()
+
+    class Provider:
+        async def stream(self, audio):
+            async for chunk in audio:
+                received.append(chunk)
+                if len(received) == 2:
+                    yield Tx(text="Stop", is_final=True, start=0, duration=.03,
+                             speech_span=(0, .03), words=[("Stop", 0, .03)])
+                    ready.set()
+
+    monkeypatch.setattr(providers, "get_stt_provider", lambda spec: Provider())
+    monkeypatch.delenv("PARLEY_LIVE_DUMP_DIR", raising=False)
+    t.owner.session.dump = LiveDump("fake")
+    t.spec = ProviderSpec("deepgram", options={"sample_rate": RATE})
+    t.task = asyncio.create_task(t.run())
+    await asyncio.sleep(0)
+    now = 0
+    t.feed(bytes(RATE))
+    assert t.lag_since is None
+    t.feed(bytes(960))
+    now = .199
+    t.feed(bytes(960))
+    assert t.queue.empty()
+    now = .2
+    start = t.appended
+    t.feed(b"ab" * 480)
+    assert t.floor == start and t.stats.fallback and t.source == "raw"
+    deliver(t, 0, b"xx")
+    t.feed(b"cd" * 480)
+    assert t.offset == t.appended == start + 960
+    assert caplog.text.count("cleaned audio lagging") == 1
+    utterance(t, "old", 0, .5)
+    utterance(t, "new", start/RATE, t.offset/RATE)
+    try:
+        await asyncio.wait_for(ready.wait(), 1)
+    finally:
+        t.task.cancel()
+        await asyncio.gather(t.task, return_exceptions=True)
+    assert received == [b"ab" * 480, b"cd" * 480] and t.queue.empty()
+    assert texts(got) == {"new": "Stop"}
+
+
+def test_cleaned_recovery_breaks_lag_streak(monkeypatch):
+    import live_stt
+    t, _ = cleaned_input()
+    monkeypatch.setattr(live_stt, "time", SimpleNamespace(monotonic=lambda: now))
+    now = 0
+    t.feed(bytes(RATE + 480))
+    deliver(t, 0, bytes(480))
+    now = .3
+    t.feed(bytes(480))
+    assert t.source == "cleaned" and t.lag_since == now

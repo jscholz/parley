@@ -1,9 +1,11 @@
 """A bounded branch of the 24 kHz input stream. All offsets are client samples."""
 import asyncio
-import os
+import base64
 import logging
+import os
+import time
 from collections import deque
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from sage_assist import Transcript
 
@@ -12,11 +14,24 @@ import live_protocol as proto
 RATE = proto.SAMPLE_RATE
 
 
+@dataclass
+class InputStats:
+    source: str = "raw"
+    gaps: int = 0
+    gap_samples: int = 0
+    overlaps: int = 0
+    aec_false: int = 0
+    fallback: bool = False
+
+
 class Transcriber:
     def __init__(self, owner, spec, names):
         self.owner, self.names = owner, names
         self.queue = asyncio.Queue(150)
-        self.offset = self.floor = 0
+        # One Transcriber per Sage connection. Provider restarts keep these clocks.
+        self.stats = InputStats()
+        self.appended = self.offset = self.floor = 0
+        self.lag_since = None
         self.segments = {}
         self.closed = deque(maxlen=32)
         self.sent = {}
@@ -30,11 +45,19 @@ class Transcriber:
             owner.session._dc({"type": "stt-down"})
             logging.warning("Client assists need Deepgram credentials; STT unavailable")
 
+    @property
+    def source(self):
+        return self.stats.source
+
+    @source.setter
+    def source(self, value):
+        self.stats.source = value
+
     def reset(self):
         self.floor = self.offset
         self.segments.clear()
-        while not self.queue.empty():
-            self.queue.get_nowait()
+        # A cancelled provider's PCM pump may still be awaiting the old queue.
+        self.queue = asyncio.Queue(self.queue.maxsize)
 
     def restart(self, names):
         self.task.cancel()
@@ -45,6 +68,66 @@ class Transcriber:
     def feed(self, pcm):
         if not self.task:
             return
+        start = self.appended
+        self.appended += len(pcm) // 2
+        if self.source == "cleaned":
+            if self.appended - self.offset <= RATE // 2:
+                self.lag_since = None
+                return
+            now = time.monotonic()
+            if self.lag_since is None:
+                self.lag_since = now
+                return
+            if now < self.lag_since + .2:
+                return
+            # Abandon the missing interval. Provider time zero is the start
+            # of this append, including when this append alone is >500 ms.
+            self.fall_back("cleaned audio lagging", start)
+        self._enqueue(pcm)
+
+    def fall_back(self, why, start=None):
+        """Use the raw mic for the rest of this connection."""
+        if self.source != "cleaned":
+            return
+        logging.warning("%s, using the raw mic for speech-to-text", why)
+        self.source = "raw"
+        self.stats.fallback = True
+        self.offset = self.appended if start is None else start
+        if self.task:
+            self.restart(self.names)
+
+    def cleaned(self, event):
+        if not self.task or self.source != "cleaned":
+            return
+        a, b = event["client_samples"]
+        if not 0 <= a < b <= self.appended:
+            raise ValueError("invalid cleaned audio range")
+        if event.get("aec") is False:
+            self.stats.aec_false += 1
+            if self.stats.aec_false == 1:
+                logging.warning("cleaned audio aec:false, passing through mic audio")
+        if a < self.offset:
+            self.stats.overlaps += 1
+            if self.stats.overlaps == 1:
+                logging.warning("cleaned audio overlap, dropping %d samples", min(b, self.offset) - a)
+            if b <= self.offset:
+                return
+        missing = (b if event.get("gap") else a) - self.offset
+        if missing > 0:
+            self.stats.gaps += 1
+            self.stats.gap_samples += missing
+            if self.stats.gaps == 1:
+                logging.warning("cleaned audio gap, padding %d samples", missing)
+            self._enqueue(bytes(2 * missing))
+        if not event.get("gap"):
+            pcm = base64.b64decode(event["audio"], validate=True)
+            if len(pcm) != 2 * (b - a):
+                raise ValueError("cleaned audio length mismatch")
+            self._enqueue(pcm[2 * (self.offset - a):])
+        if self.appended - self.offset <= RATE // 2:
+            self.lag_since = None
+
+    def _enqueue(self, pcm):
         if self.queue.full():
             self.down = True
             self.owner.session._dc({"type": "stt-down"})
@@ -52,12 +135,13 @@ class Transcriber:
         self.queue.put_nowait(pcm)
         self.offset += len(pcm)//2
 
-    async def audio(self):
+    async def audio(self, queue):
         import av
         rate = int(self.spec.options.get("sample_rate", 16000))
         converter = av.AudioResampler(format="s16", layout="mono", rate=rate)
         while True:
-            pcm = await self.queue.get()
+            pcm = await queue.get()
+            self.owner.session.dump.record("stt", pcm)
             frame = av.AudioFrame(format="s16", layout="mono", samples=len(pcm)//2)
             frame.sample_rate = RATE
             frame.planes[0].update(pcm)
@@ -71,7 +155,7 @@ class Transcriber:
             try:
                 options = dict(self.spec.options, model="nova-3", keyterms=self.names)
                 provider = get_stt_provider(replace(self.spec, options=options))
-                async for tx in provider.stream(self.audio()):
+                async for tx in provider.stream(self.audio(self.queue)):
                     if tx.start is None or not tx.duration or not tx.text or base != self.floor:
                         continue
                     if self.down:

@@ -749,3 +749,81 @@ async def test_meeting_cut_during_marker(monkeypatch, caplog):
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capable,cancelled", [(True, False), (True, True), (False, False)])
+async def test_stt_input_negotiation(monkeypatch, tmp_path, capable, cancelled):
+    import base64
+    import wave
+    from config import ProviderSpec
+    import providers
+
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
+    monkeypatch.setenv("PARLEY_STT_CLEANED", "1")
+    monkeypatch.setenv("PARLEY_LIVE_DUMP_DIR", str(tmp_path))
+    monkeypatch.setenv("TEST_STT", "test")
+    monkeypatch.setattr(live_voice, "RECONNECT_BASE_S", .01)
+    server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
+    caps = server.trace[0]["session"]["sage"]["capabilities"]
+    caps.append("echo_cancel")
+    if capable:
+        caps.append("cleaned_audio")
+    cleaned = capable and not cancelled
+    inputs = {"echo": "cancelled" if cancelled else "raw"}
+    if cleaned:
+        inputs["cleaned_audio"] = True
+    server.trace[1]["session"]["sage"]["input"] = inputs
+    received = bytearray()
+
+    class Provider:
+        async def stream(self, audio):
+            async for pcm in audio:
+                received.extend(pcm)
+                yield Transcript("test", False, .9, start=0, duration=.01)
+
+    monkeypatch.setattr(providers, "get_stt_provider", lambda spec: Provider())
+    raw, returned = b"ab" * 480, b"cd" * 480
+    async with live_call(server, meeting="redacted", wait_ready=False) as call:
+        s = call.session
+        s.peer.extra["echo_cancelled"] = cancelled
+        s.stt_spec = ProviderSpec("deepgram", "TEST_STT", options={"sample_rate": 24000})
+        await until(lambda: s._ready)
+        assert server.sent("session.update")[0]["session"]["sage"]["input"] == inputs
+        stt = s.link.stt
+        assert stt.source == ("cleaned" if cleaned else "raw")
+        await s.send_audio(raw)
+        await until(lambda: server.audio == raw)
+        if cleaned:
+            assert stt.offset == 0 and not received
+            await server.send("input_audio_buffer.cleaned", client_samples=[0, 480],
+                              audio=base64.b64encode(returned).decode(), aec=False)
+        await until(lambda: received)
+        assert received == (returned if cleaned else raw)
+        if cleaned:
+            assert stt.stats.aec_false == 1
+            await server.ws.close()
+            await until(lambda: s._ready and s.link and s.link.stt is not stt)
+            fresh = s.link.stt
+            assert fresh.source == "cleaned" and fresh.appended == fresh.offset == fresh.stats.aec_false == 0
+
+    folder = tmp_path / s.peer.peer_id
+    for name, expected in [("mic-as-sent", raw), ("stt-input", received)]:
+        with wave.open(str(folder / f"{name}.wav")) as wav:
+            assert wav.getframerate() == 24000
+            assert wav.readframes(1000) == expected
+    summary = json.loads((folder / "stt-input.jsonl").read_text().splitlines()[0])
+    assert summary["source"] == stt.source and summary["aec_false"] == int(cleaned)
+
+
+@pytest.mark.asyncio
+async def test_cleaned_audio_is_opt_in(monkeypatch):
+    """A server that offers cleaned audio is not asked for it unless PARLEY_STT_CLEANED=1."""
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
+    monkeypatch.delenv("PARLEY_STT_CLEANED", raising=False)
+    server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
+    server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "cleaned_audio"])
+    server.trace[1]["session"]["sage"]["input"] = {"echo": "raw"}
+    async with live_call(server, meeting="redacted") as call:
+        assert "cleaned_audio" not in server.sent("session.update")[0]["session"]["sage"]["input"]
+        assert call.session.link.stt.source == "raw"
