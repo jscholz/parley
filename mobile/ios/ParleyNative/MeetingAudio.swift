@@ -52,9 +52,9 @@ final class MeetingAudio {
     func toggle() {
         guard let player else { return }
         if playing { player.pause(); playing = false; return }
-        guard !CallSession.inProgress else { return }
+        guard !CallSession.inProgress, AudioOwner.shared.current != .dictation else { return }
         // While a meeting is being recorded, its audio session is left alone and this plays through it.
-        if !NativeRecorder.shared.isRunning {
+        if AudioOwner.shared.current != .meeting && !NativeRecorder.shared.isRunning {
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try? AVAudioSession.sharedInstance().setActive(true)
         }

@@ -127,6 +127,14 @@ struct AppShell: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let reason = audio.player.refusal {
+                HStack {
+                    Text(reason).font(Theme.Fonts.small)
+                    Spacer()
+                    Button("Dismiss") { audio.player.refusal = nil }
+                }
+                .padding(Theme.Space.md).background(Theme.Colors.surface)
+            }
             if audio.call.isActive && !audio.call.realtimeActive && audio.call.chatID != path.last?.chatID {
                 CallBar(call: audio.call).background(Theme.Colors.surface)
             } else if path.isEmpty, let message = audio.call.error {

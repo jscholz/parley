@@ -124,6 +124,7 @@ final class CallSession {
     private var prefsAPI: ParleyAPI?
     private var saveWrite: Task<Void, Never>?
     private var saveRevision = 0
+    private(set) var privacyWarning: String?
     private var saveNeedsRetry = false
 
     func chooseOffRecord(_ value: Bool) {
@@ -149,29 +150,32 @@ final class CallSession {
         }
     }
 
-    private func refreshSave(api: ParleyAPI) async {
+    @discardableResult
+    private func refreshSave(api: ParleyAPI) async -> Bool {
         prefsAPI = api
+        if saveNeedsRetry { chooseOffRecord(privacy.offRecord) }
+        await saveWrite?.value
         let revision = saveRevision
-        if saveNeedsRetry {
-            chooseOffRecord(privacy.offRecord)
-            return
+        guard !saveNeedsRetry, saveWrite == nil, let choice = try? await api.callPrivacy(),
+              revision == saveRevision else {
+            privacy = privacy.afterLoadFailure()
+            return false
         }
-        guard saveWrite == nil, let choice = try? await api.callPrivacy(), revision == saveRevision else { return }
         privacy = choice
+        return true
     }
 
     func refreshStyles(api: ParleyAPI) async {
         await refreshSave(api: api)
+        await refreshCapabilities(api: api)
+    }
+
+    private func refreshCapabilities(api: ParleyAPI) async {
         if let speech = await api.callCapabilities() {
             capabilities = speech
             checked = Date()
         }
     }
-
-    private static let factory: RTCPeerConnectionFactory = {
-        RTCInitializeSSL()
-        return RTCPeerConnectionFactory()
-    }()
 
     private var api: ParleyAPI?
     private var voice = ""
@@ -238,6 +242,7 @@ final class CallSession {
             error = "A meeting is being recorded. Stop it before starting a call."
             return
         }
+        if let reason = AudioOwner.shared.request(.call, by: self) { error = reason; return }
         Self.current = self
         phase = .connecting
         let run = generation
@@ -245,13 +250,16 @@ final class CallSession {
         self.api = api
         chatID = chat
         attempt = 0
-        if Date().timeIntervalSince(checked) > 60 { await refreshStyles(api: api) }
-        else { await refreshSave(api: api) }
+        privacyWarning = nil
+        if Date().timeIntervalSince(checked) > 60 { await refreshCapabilities(api: api) }
+        guard generation == run else { return }
+        let loaded = await refreshSave(api: api)
         guard generation == run else { return }
         guard !styles.isEmpty else { return fail("No call styles are configured on this server.") }
         transport = selectedTransport
         guard !privacy.offRecord || transport == .duplex else { return fail("Off the record requires Realtime.") }
-        live = LiveCallState(save: privacy.save)
+        privacyWarning = loaded ? nil : "Couldn’t load call settings. Audio won’t be saved."
+        live = LiveCallState(save: loaded ? privacy.save : privacy.afterLoadFailure().save)
         speechChat = transport == .duplex ? chat : nil
         useServerVoice = serverVoice
         self.voice = capabilities?.voice(defaultVoice: voice, choices: voices) ?? voice
@@ -287,6 +295,7 @@ final class CallSession {
         teardown()
         // WebRTC deactivates its own audio unit after peer.close(). A synchronous
         // category change here would race that teardown and reactivate the session.
+        AudioOwner.shared.release(self)
         if audioConfigured { AudioSessionController.shared.noteCapture(active: false); audioConfigured = false }
         micLevels = []
         locked = false
@@ -350,7 +359,7 @@ final class CallSession {
             guard let self, self.recordedTurn.sample(level, at: Date(), silence: self.silence) else { return }
             self.finishRecording()
         }
-        await clip.start { self.recorder === clip }
+        await clip.start(call: self) { self.recorder === clip }
         guard recorder === clip else { return }
         guard clip.isRecording else { return fail(clip.error ?? "Couldn't start recording.") }
         phase = .listening
@@ -403,7 +412,7 @@ final class CallSession {
         phase = .speaking
         reading = player
         player.toggle(Message(id: -3, key: envelope.messageID, text: text, date: nil),
-                      chat: chatID, api: api, voice: voice, title: agentRoleLabel())
+                      chat: chatID, api: api, voice: voice, title: agentRoleLabel(), call: self)
         if player.playingID == nil { playbackEnded() }
     }
 
@@ -423,12 +432,12 @@ final class CallSession {
         guard let api, let chatID else { return }
         generation += 1
         let run = generation
-        configureAudio()
+        guard let factory = AudioOwner.shared.rtc(for: self) else { return fail("Call audio is unavailable.") }
         let config = RTCConfiguration()
         config.sdpSemantics = .unifiedPlan
         config.iceServers = []          // the tailnet is the path; no STUN or TURN, as on the web
         let relay = Relay(session: self, generation: run)
-        guard let peer = Self.factory.peerConnection(with: config, constraints: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil), delegate: relay) else {
+        guard let peer = factory.peerConnection(with: config, constraints: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil), delegate: relay) else {
             return fail("Couldn't set up the call.")
         }
         self.relay = relay
@@ -441,8 +450,8 @@ final class CallSession {
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: [
             "googEchoCancellation": "true", "googNoiseSuppression": "false", "googAutoGainControl": "false", "googHighpassFilter": "false",
         ])
-        let source = Self.factory.audioSource(with: constraints)
-        let track = Self.factory.audioTrack(with: source, trackId: "mic")
+        let source = factory.audioSource(with: constraints)
+        let track = factory.audioTrack(with: source, trackId: "mic")
         track.isEnabled = !muted
         peer.add(track, streamIds: ["call"])
         mic = track
@@ -487,15 +496,6 @@ final class CallSession {
             guard run == generation else { return }
             connectionLost(error.localizedDescription)
         }
-    }
-
-    private func configureAudio() {
-        // Voice-chat mode gives the system's echo canceller; the speaker is the default, a headset wins if present.
-        let config = RTCAudioSessionConfiguration.webRTC()
-        config.category = AVAudioSession.Category.playAndRecord.rawValue
-        config.mode = AVAudioSession.Mode.voiceChat.rawValue
-        config.categoryOptions = AudioSessionController.options(for: .playAndRecord).subtracting(.mixWithOthers)
-        RTCAudioSessionConfiguration.setWebRTC(config)
     }
 
     private func teardown() {
@@ -846,6 +846,9 @@ struct CallBar: View {
                             .accessibilityLabel("Weak connection")
                     }
                 }
+                if let warning = call.privacyWarning {
+                    Text(warning).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.danger)
+                }
                 Text(call.poorLink ? "Weak connection" : hint)
                     .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
                     .lineLimit(1).truncationMode(.tail)
@@ -925,6 +928,9 @@ struct RealtimeStatus: View {
                 Text(call.live.save == .off ? "Off the record" : call.presence.label).font(Theme.Fonts.small.weight(.semibold))
                 if call.poorLink { Image(systemName: "wifi.exclamationmark").accessibilityLabel("Weak connection") }
                 Waveform(levels: call.micLevels).frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+            }
+            if let warning = call.privacyWarning {
+                Text(warning).foregroundStyle(Theme.Colors.danger)
             }
             if call.live.save != .off && (call.live.recording == .off || call.live.recording == .unknown) {
                 Text(call.live.recordingLabel).foregroundStyle(Theme.Colors.danger)

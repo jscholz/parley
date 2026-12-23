@@ -22,11 +22,6 @@ final class LiveDictation {
     /// Called with each update: the in-progress phrase (final == false) or a finished one (final == true).
     var onWords: ((String, Bool) -> Void)?
 
-    private static let factory: RTCPeerConnectionFactory = {
-        RTCInitializeSSL()
-        return RTCPeerConnectionFactory()
-    }()
-
     private var api: ParleyAPI?
     private var peer: RTCPeerConnection?
     private var channel: RTCDataChannel?
@@ -51,6 +46,8 @@ final class LiveDictation {
             error = "Microphone access is off. Turn it on in Settings › Parley."
             return
         }
+        guard state == .idle, !Task.isCancelled else { return }
+        if let reason = AudioOwner.shared.request(.dictation, by: self) { error = reason; return }
         self.api = api
         pending = ""
         lastFinal = ""
@@ -60,25 +57,20 @@ final class LiveDictation {
         generation += 1
         let run = generation
 
-        let config = RTCAudioSessionConfiguration.webRTC()
-        config.category = AVAudioSession.Category.playAndRecord.rawValue
-        config.mode = AVAudioSession.Mode.default.rawValue
-        config.categoryOptions = [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
-        RTCAudioSessionConfiguration.setWebRTC(config)
-
+        guard let factory = AudioOwner.shared.rtc(for: self) else { return fail("Dictation audio is unavailable.") }
         let rtc = RTCConfiguration()
         rtc.sdpSemantics = .unifiedPlan
         rtc.iceServers = []
         let relay = LiveRelay(owner: self, generation: run)
-        guard let peer = Self.factory.peerConnection(with: rtc, constraints: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil), delegate: relay) else {
+        guard let peer = factory.peerConnection(with: rtc, constraints: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil), delegate: relay) else {
             return fail("Couldn't start dictation.")
         }
         self.relay = relay
         self.peer = peer
-        let source = Self.factory.audioSource(with: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: [
+        let source = factory.audioSource(with: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: [
             "googEchoCancellation": "false", "googNoiseSuppression": "false", "googAutoGainControl": "false", "googHighpassFilter": "false",
         ]))
-        let track = Self.factory.audioTrack(with: source, trackId: "dictation")
+        let track = factory.audioTrack(with: source, trackId: "dictation")
         peer.add(track, streamIds: ["dictation"])
         mic = track
         let channelConfig = RTCDataChannelConfiguration()
@@ -129,6 +121,7 @@ final class LiveDictation {
         guard let channel, channel.readyState == .open else { close(); return nil }
         state = .finishing
         let id = UUID().uuidString
+        let run = generation
         let text: String? = await withCheckedContinuation { done in
             var resumed = false
             let resume: (String?) -> Void = { value in
@@ -146,6 +139,7 @@ final class LiveDictation {
                 resume(nil)
             }
         }
+        guard run == generation else { return nil }
         close()
         return text
     }
@@ -168,6 +162,7 @@ final class LiveDictation {
         channel = nil
         peer?.close()
         peer = nil
+        AudioOwner.shared.release(self)
         relay = nil
         mic = nil
         peerID = nil

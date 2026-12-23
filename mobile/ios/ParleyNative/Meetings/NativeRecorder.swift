@@ -306,7 +306,7 @@ final class NativeRecorder {
     func resume() throws {
         try queue.sync {
             guard state == .paused else { return }
-            do { try startSegmentLocked(resuming: true) }
+            do { try startSegmentLocked() }
             catch { stopEngineLocked(); throw error }
             setStateLocked(.recording, reason: "resumed")
         }
@@ -383,7 +383,7 @@ final class NativeRecorder {
         journalLocked("capture=raw fallback: \(reason)")
     }
 
-    private func startSegmentLocked(resuming: Bool = false) throws {
+    private func startSegmentLocked() throws {
         let processing = captureMode == .voiceProcessed
         if processing {
             do {
@@ -398,7 +398,7 @@ final class NativeRecorder {
                 fallbackLocked(Self.describe(error))
             }
         }
-        if !resuming || processing { try configureSessionLocked() }
+        try configureSessionLocked()
         installObservers()
         do { try buildEngineLocked() }
         catch {

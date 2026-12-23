@@ -98,3 +98,25 @@ struct MeetingPCM {
         return packets
     }
 }
+
+/// All relay announcements originate on the same serial recorder queue.
+struct RelayOrder {
+    private var latest = 0
+
+    mutating func accept(_ epoch: Int) -> Bool {
+        guard epoch > latest else { return false }
+        latest = epoch
+        return true
+    }
+}
+
+struct MeetingRetry {
+    private var attempts = 0
+
+    mutating func delayMilliseconds(for failure: MeetingVoiceFailure) -> Int? {
+        guard failure == .socket || failure == .timeout || failure == .server,
+              attempts < 4 else { return nil }
+        defer { attempts += 1 }
+        return 500 << attempts
+    }
+}

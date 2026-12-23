@@ -26,6 +26,9 @@ final class MeetingAgent {
     private var chat = ""
     private var api: ParleyAPI?
     private var relay: MeetingRelay?
+    private var order = RelayOrder()
+    private var retry = MeetingRetry()
+    private var retryTask: Task<Void, Never>?
     private var activated = false
     private var socket: URLSessionWebSocketTask?
     private var token = UUID()
@@ -63,16 +66,17 @@ final class MeetingAgent {
         connect()
     }
 
-    func ready(_ link: MeetingRelay, capture id: String, audible: Bool) {
-        guard capture == id, available else { return }
-        if relay !== link { disconnect() }
+    func ready(_ link: MeetingRelay, capture id: String, audible: Bool, epoch: Int) {
+        guard capture == id, available, order.accept(epoch) else { return }
+        // A newer ready can overtake lost even when the graph reuses its relay.
+        disconnect()
         relay = link
         self.audible = audible
         connect()
     }
 
-    func lost(_ link: MeetingRelay) {
-        guard relay === link else { return }
+    func lost(_ link: MeetingRelay, epoch: Int) {
+        guard order.accept(epoch), relay === link else { return }
         disconnect()
         relay = nil
     }
@@ -105,6 +109,7 @@ final class MeetingAgent {
     func remove() {
         pendingInvite = nil
         invited = false
+        retry = MeetingRetry()
         reconnecting = false
         disconnect()
         muted = false
@@ -165,6 +170,8 @@ final class MeetingAgent {
 
     private func disconnect() {
         token = UUID()
+        retryTask?.cancel()
+        retryTask = nil
         profileObserver?.cancel()
         profileObserver = nil
         preparing?.cancel()
@@ -189,12 +196,25 @@ final class MeetingAgent {
 
     private func fail(_ id: UUID, _ reason: MeetingVoiceFailure = .socket) {
         guard token == id else { return }
-        remove()
-        failure = reason.message
+        guard invited, let delay = retry.delayMilliseconds(for: reason) else {
+            remove()
+            failure = reason.message
+            return
+        }
+        disconnect()
+        reconnecting = true
+        let next = token
+        // VERIFY-COMPILE: Check MainActor isolation of retry cancellation and token checks.
+        retryTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+            guard token == next, invited else { return }
+            retryTask = nil
+            connect()
+        }
     }
 
     private func connect() {
-        guard pendingInvite == nil, invited, activated, socket == nil, relay != nil, let api, let capture else { return }
+        guard retryTask == nil, pendingInvite == nil, invited, activated, socket == nil, relay != nil, let api, let capture else { return }
         let id = token
         guard preparing == nil else { return }
         guard let resource = api.absolute("/api/parley/captures/\(capture)/transcript") else { return fail(id, .invalidReply) }
@@ -203,10 +223,13 @@ final class MeetingAgent {
             await modeWrite?.value
             guard token == id, !Task.isCancelled else { return }
             let prefs = try? await api.prefs()
+            guard token == id, !Task.isCancelled else { return }
             var access = URLRequest(url: resource, cachePolicy: .reloadIgnoringLocalCacheData)
             access.setValue("invite", forHTTPHeaderField: "X-Parley-Meeting")
             guard let (_, response) = try? await api.session.data(for: access) else { return fail(id) }
-            guard (response as? HTTPURLResponse)?.statusCode == 204 else { return fail(id, .refused) }
+            guard let status = (response as? HTTPURLResponse)?.statusCode else { return fail(id, .invalidReply) }
+            if status >= 500 || status == 408 { return fail(id, .server) }
+            guard status == 204 else { return fail(id, .refused) }
             guard token == id, !Task.isCancelled else { return }
             preparing = nil
             open(api, capture: capture, id: id, prefs: prefs ?? [:])
@@ -248,7 +271,10 @@ final class MeetingAgent {
                 ws.sendPing { error in
                     Task { @MainActor in
                         guard self.token == id else { return }
-                        if error != nil { self.fail(id) } else { self.lastPong = Date() }
+                        if error != nil { return self.fail(id) }
+                        self.lastPong = Date()
+                        // A flapping socket can reach ready without surviving a ping.
+                        self.retry = MeetingRetry()
                     }
                 }
             }

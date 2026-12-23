@@ -67,7 +67,7 @@ final class Dictation {
 
     var isRecording: Bool { if case .recording = state { return true } else { return false } }
 
-    func start(stillWanted: () -> Bool = { true }) async {
+    func start(call: CallSession? = nil, stillWanted: () -> Bool = { true }) async {
         guard state == .idle else { return }
         error = nil
         // The meeting recorder owns the microphone and the audio session while it runs.
@@ -79,7 +79,8 @@ final class Dictation {
             error = "Microphone access is off. Turn it on in Settings › Parley."
             return
         }
-        guard stillWanted() else { return }
+        guard stillWanted(), state == .idle, !Task.isCancelled else { return }
+        if let reason = AudioOwner.shared.recordClip(self, for: call) { error = reason; return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
@@ -130,6 +131,7 @@ final class Dictation {
         state = .transcribing
         Haptics.tap()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        AudioOwner.shared.release(self)
         defer {
             levels = []
             state = .idle
@@ -163,6 +165,7 @@ final class Dictation {
         state = .idle
         try? FileManager.default.removeItem(at: file)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        AudioOwner.shared.release(self)
     }
 }
 
@@ -214,6 +217,19 @@ private final class AudioWriter: @unchecked Sendable {
 /// has arrived is kept, so pausing, resuming, scrubbing back and replaying are immediate.
 @MainActor @Observable
 final class ReplyPlayer {
+    var refusal: String?
+    private var routeObserver: NSObjectProtocol?
+
+    private func routeAllowed() -> Bool {
+        guard playingID != nil else { return false }
+        if AudioOwner.shared.current == .meeting && !AudioOwner.shared.headphones {
+            stop()
+            refusal = AudioUse.meeting.refusal(for: .readAloud)
+            return false
+        }
+        return true
+    }
+
     /// The message being read (playing or paused), if any.
     private(set) var playingID: Int?
     private(set) var paused = false
@@ -250,9 +266,10 @@ final class ReplyPlayer {
     private let cacheLimit = 12 * 1024 * 1024
 
     /// Play, or pause and resume if this message is the one being read.
-    func toggle(_ message: Message, chat: String, api: ParleyAPI, voice: String, title: String) {
-        guard playingID == message.id else { return start(message, chat: chat, api: api, voice: voice, title: title) }
+    func toggle(_ message: Message, chat: String, api: ParleyAPI, voice: String, title: String, call: CallSession? = nil) {
+        guard playingID == message.id else { return start(message, chat: chat, api: api, voice: voice, title: title, call: call) }
         if paused {
+            guard routeAllowed() else { return }
             paused = false
             try? engine.start()
             node.play()
@@ -272,6 +289,9 @@ final class ReplyPlayer {
     }
 
     func stop() {
+        guard playingID != nil else { return }
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        routeObserver = nil
         generation += 1
         task?.cancel()
         task = nil
@@ -286,20 +306,30 @@ final class ReplyPlayer {
         pieces = []
         whole = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        if !NativeRecorder.shared.isRunning {
+        if AudioOwner.shared.current == .readAloud {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
+        AudioOwner.shared.release(self)
     }
 
-    private func start(_ message: Message, chat: String, api: ParleyAPI, voice: String, title: String) {
+    private func start(_ message: Message, chat: String, api: ParleyAPI, voice: String, title: String, call: CallSession?) {
         stop()
-        if MeetingAudio.shared.playing { MeetingAudio.shared.toggle() }
         let parts = ReplyPart.split(message.text)
         let cleaned = SpeechText.clean(parts.filter { !$0.locked }.map(\.text).joined(separator: "\n"))
         // A saved message is prepared and read by the server as one stream; anything else is cut up here.
         let saved = parts.contains(where: { $0.locked }) ? nil : message.key.flatMap { $0.hasPrefix("msg_") ? api.savedSpeechRequest(chat: chat, message: $0, voice: voice) : nil }
         let pieces = saved != nil ? [cleaned] : SpeechText.chunks(cleaned)
         guard !pieces.isEmpty, !cleaned.isEmpty else { return }
+        refusal = AudioOwner.shared.read(self, for: call)
+        guard refusal == nil else { return }
+        if MeetingAudio.shared.playing { MeetingAudio.shared.toggle() }
+        if AudioOwner.shared.current == .meeting {
+            // VERIFY-COMPILE: Check route notification delivery while playback is paused.
+            routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
+                                                                     object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { _ = self?.routeAllowed() }
+            }
+        }
         self.pieces = pieces
         whole = saved
         prepared = cleaned
@@ -322,10 +352,10 @@ final class ReplyPlayer {
         node.stop()
         index = start
         task = Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.generation == run, self.routeAllowed() else { return }
             do {
                 // While a meeting is being recorded its audio session stays as it is; replies play through it.
-                if !NativeRecorder.shared.isRunning {
+                if AudioOwner.shared.current != .meeting {
                     let session = AVAudioSession.sharedInstance()
                     try session.setCategory(.playback, mode: .spokenAudio)
                     try session.setActive(true)
@@ -399,7 +429,7 @@ final class ReplyPlayer {
     }
 
     private func schedule(_ buffer: AVAudioPCMBuffer, run: Int) throws {
-        guard generation == run else { return }
+        guard generation == run, routeAllowed() else { return }
         if !attached {
             engine.attach(node)
             attached = true
@@ -469,7 +499,7 @@ final class ReplyPlayer {
         }
         center.playCommand.addTarget { [weak self] _ in
             Task { @MainActor in
-                if let self, self.playingID != nil, self.paused { self.paused = false; try? self.engine.start(); self.node.play() }
+                if let self, self.playingID != nil, self.paused, self.routeAllowed() { self.paused = false; try? self.engine.start(); self.node.play() }
             }
             return .success
         }

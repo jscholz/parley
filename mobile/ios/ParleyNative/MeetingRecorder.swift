@@ -97,10 +97,11 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         guard phase == .idle, let api else { return }
         error = nil
         let video = UserDefaults.standard.bool(forKey: "parley.videoMeeting")
-        guard !CallSession.inProgress else { error = "End the call before recording a meeting."; return }
+        if let reason = AudioOwner.shared.request(.meeting, by: self) { error = reason; return }
         MeetingAudio.shared.stop()
         phase = .starting
         guard await AVAudioApplication.requestRecordPermission() else {
+            AudioOwner.shared.release(self)
             phase = .idle
             error = "Microphone access is off. Turn it on in Settings › Parley."
             return
@@ -127,6 +128,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
             agent.end()
             ledger.removeAll { $0.id == entry.id }
             save()
+            AudioOwner.shared.release(self)
             phase = .idle
             self.error = "Couldn't start recording: \(NativeRecorder.describe(error))"
             return
@@ -235,6 +237,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         UIApplication.shared.isIdleTimerDisabled = false
         await pingHealth(force: true)
         _ = await Task.detached(priority: .userInitiated) { NativeRecorder.shared.stop() }.value
+        AudioOwner.shared.release(self)
         SegmentUploader.shared.kick()
         if let i = ledger.firstIndex(where: { $0.id == id }) { ledger[i].stopRequested = true; save() }
         refreshPending()
@@ -247,6 +250,7 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         phase = .finishing
         endVideo()
         await Task.detached { NativeRecorder.shared.cancel() }.value
+        AudioOwner.shared.release(self)
         UIApplication.shared.isIdleTimerDisabled = false
         let wasRegistered = ledger.first { $0.id == id }?.registered ?? false
         ledger.removeAll { $0.id == id }

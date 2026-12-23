@@ -5,9 +5,18 @@ struct CallPrivacy: Equatable, Sendable {
     var offRecord: Bool
 
     init(prefs: [String: Any]) {
-        let legacy = prefs["liveCallSave"] as? String
+        let legacy = Self.legacyValue(in: prefs)
         keepAudio = prefs["callKeepAudio"] as? Bool ?? (legacy == "full")
         offRecord = prefs["callOffRecord"] as? Bool ?? (legacy == "off")
+    }
+
+    static func legacyValue(in prefs: [String: Any]) -> String? {
+        guard prefs["callKeepAudio"] == nil, prefs["callOffRecord"] == nil else { return nil }
+        return prefs["liveCallSave"] as? String
+    }
+
+    func afterLoadFailure() -> Self {
+        CallPrivacy(prefs: ["callOffRecord": offRecord])
     }
 
     var save: LiveCallSave { offRecord ? .off : keepAudio ? .full : .text }
@@ -21,9 +30,12 @@ extension ParleyAPI {
     func callPrivacy() async throws -> CallPrivacy {
         let values = try await prefs()
         let privacy = CallPrivacy(prefs: values)
-        if values["liveCallSave"] != nil {
-            if values["callOffRecord"] == nil { try? await setPref("callOffRecord", privacy.offRecord) }
-            if values["callKeepAudio"] == nil { try? await setPref("callKeepAudio", privacy.keepAudio) }
+        // Migrate only the effective choice. A partial write must never mask legacy off.
+        switch CallPrivacy.legacyValue(in: values) {
+        case "off": try? await setPref("callOffRecord", true)
+        case "full": try? await setPref("callKeepAudio", true)
+        case "text": try? await setPref("callKeepAudio", false)
+        default: break
         }
         return privacy
     }

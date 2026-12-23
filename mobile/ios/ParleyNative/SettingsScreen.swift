@@ -92,11 +92,20 @@ final class SettingsModel {
     func number(_ key: String, _ fallback: Double) -> Double { (prefs[key] as? Double) ?? (prefs[key] as? String).flatMap(Double.init) ?? fallback }
 
     func setPref(_ key: String, _ value: Any) {
+        // Settings can open before the call menu has migrated legacy privacy.
+        let preserveOff = key == "callKeepAudio" && CallPrivacy.legacyValue(in: prefs) == "off"
         let before = prefs[key]
-        prefs[key] = value
+        if !preserveOff { prefs[key] = value }
         note = nil
         Task {
-            do { try await api.setPref(key, value) } catch {
+            do {
+                if preserveOff {
+                    try await api.setPref("callOffRecord", true)
+                    prefs["callOffRecord"] = true
+                    prefs[key] = value
+                }
+                try await api.setPref(key, value)
+            } catch {
                 prefs[key] = before
                 if key == "agentName" { UserDefaults.standard.set(before, forKey: key) }
                 if ["agentName", "agentAliases", "agentAbout", "meetingAgentSpeak"].contains(key) {

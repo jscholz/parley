@@ -72,11 +72,21 @@ final class MeetingRelay {
         worker.async { self.pcm = MeetingPCM() }
     }
 
+    // Shared across graph replacements. Only the serial recorder queue issues epochs.
+    // VERIFY-COMPILE: Check queue-confined static storage under strict concurrency.
+    private static var epoch = 0
+
+    private func nextEpoch() -> Int {
+        Self.epoch += 1
+        return Self.epoch
+    }
+
     func invalidate() {
         connect(nil)
         listen(nil)
         announced = false
-        Task { @MainActor in MeetingRecorder.shared.agent.lost(self) }
+        let epoch = nextEpoch()
+        Task { @MainActor in MeetingRecorder.shared.agent.lost(self, epoch: epoch) }
     }
 
     func offer(_ buffer: AVAudioPCMBuffer, time: AVAudioTime, capture: String) {
@@ -86,7 +96,8 @@ final class MeetingRelay {
             let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
             checkedRoute = outputs.count == 1 && outputs.first?.portType == .builtInSpeaker
             let audible = checkedRoute
-            Task { @MainActor in MeetingRecorder.shared.agent.ready(self, capture: capture, audible: audible) }
+            let epoch = nextEpoch()
+            Task { @MainActor in MeetingRecorder.shared.agent.ready(self, capture: capture, audible: audible, epoch: epoch) }
         }
         let n = Int(buffer.frameLength)
         guard let token, n > 0, n <= 16384, slot.wait(timeout: .now()) == .success else { return }

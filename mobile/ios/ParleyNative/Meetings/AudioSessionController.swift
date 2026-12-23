@@ -17,20 +17,8 @@ import AVFoundation
 /// `desiredCategory` so they re-assert whatever the app currently wants
 /// rather than unconditionally forcing record.
 ///
-/// NOTE: nothing currently calls beginCapture()/endCapture(), so
-/// `desiredCategory` stays `.playback` for the whole life of the process and
-/// the CAP build leaves the category to WKWebView's own getUserMedia
-/// negotiation. A CAPPlugin bridge that let JS drive these existed here but
-/// was never registered (Capacitor 8 does not auto-discover local plugins),
-/// so it never ran; switching it on 2026-09-06 produced a route-change
-/// feedback loop that froze the device, and it was deleted rather than left
-/// as a trap. Before wiring this up again, fix
-/// AppDelegate.handleAudioRouteChange: it re-asserts the category on EVERY
-/// route change including `.categoryChange`, which is the app's own change
-/// echoing back — setCategory → .categoryChange → setCategory → …, with
-/// setActive(true) failing CannotInterruptOthers ('!int', OSStatus
-/// 560557684) because these options include `.mixWithOthers`. That loop is
-/// unreachable only because desiredCategory never changes today.
+/// NativeRecorder ends capture on its recorder queue. A later owner
+/// must be able to invalidate the queued playback reset before it runs.
 ///
 /// Thread-safety: category mutation + setActive are funneled onto the main
 /// queue (AVAudioSession state is not safe to mutate concurrently).
@@ -80,9 +68,28 @@ final class AudioSessionController {
         setCategory(.playAndRecord)
     }
 
-    /// Return to `.playback` after capture ends. Idempotent.
+    private let resetLock = NSLock()
+    private var generation = 0
+
+    @MainActor func cancelPendingReset() {
+        resetLock.lock()
+        generation += 1
+        resetLock.unlock()
+    }
+
+    private var resetGeneration: Int {
+        resetLock.lock()
+        defer { resetLock.unlock() }
+        return generation
+    }
+
+    /// Return to `.playback` only if no new owner has claimed the session.
     func endCapture() {
-        setCategory(.playback)
+        let scheduled = resetGeneration
+        DispatchQueue.main.async {
+            guard self.resetGeneration == scheduled else { return }
+            self.setCategory(.playback)
+        }
     }
 
     private func setCategory(_ category: AVAudioSession.Category) {
