@@ -98,6 +98,10 @@ def voice_wire(request, monkeypatch):
     monkeypatch.setattr(RtcIO, "send_event", send)
     monkeypatch.setattr(MeetingSocketIO, "__init__", socket)
     yield
+    # A test that was skipped or already failed has no complete recording to compare.
+    call = getattr(request.node, "rep_call", None)
+    if call is None or not call.passed:
+        return
     path = Path(__file__).with_name("voice-wire.json")
     key = request.path.stem + "::" + request.node.name
     recording = request.config.getoption("--record-voice")
@@ -121,3 +125,10 @@ def voice_wire(request, monkeypatch):
 
         if key in golden:
             assert list(stable(frames)) == list(stable(golden[key]))
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    setattr(item, "rep_" + report.when, report)
