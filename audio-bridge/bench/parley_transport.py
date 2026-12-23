@@ -60,6 +60,9 @@ class MeetingTransport:
         if kind == "error":
             self.emit(dict(type="upstream_error", code=(raw.get("error") or {}).get("code")))
             return
+        if kind == "sage.unit":   # per-second listener evidence (near_end, coherence, …), for diagnosis only
+            self.trace.append(dict(raw, t=round(time.monotonic()-self.start, 4)))
+            return
         if kind == "response.function_call_arguments.done":
             return  # Only actual AgentTurns requests should launch answer timers.
         event = normalize(raw)
