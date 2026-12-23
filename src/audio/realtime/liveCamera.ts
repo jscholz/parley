@@ -20,6 +20,7 @@
  * Strip-only TS (no enums / parameter properties).
  */
 
+import { voiceMessage } from './voiceProtocol.ts';
 import * as conn from './realtime.ts';
 import { log } from '../../util/log.ts';
 
@@ -53,7 +54,7 @@ export function framePieces(id: number, b64: string, piece = PIECE_CHARS): Array
   const parts = Math.max(1, Math.ceil(b64.length / piece));
   const out: Array<Record<string, unknown>> = [];
   for (let i = 0; i < parts; i++) {
-    out.push({ type: 'live-frame', id, part: i, parts, data: b64.slice(i * piece, (i + 1) * piece) });
+    out.push(voiceMessage.frame(id, i, parts, b64.slice(i * piece, (i + 1) * piece)));
   }
   return out;
 }
@@ -82,7 +83,7 @@ export interface CameraHooks {
 /** What the bridge is told when the camera stops in a live call: forget
  *  the frames taken so far, so none reaches the agent afterwards
  *  (audio-bridge/live_voice.py on_camera_off). */
-export const CAMERA_OFF_MESSAGE = Object.freeze({ type: 'live-camera-off' });
+export const CAMERA_OFF_MESSAGE = Object.freeze(voiceMessage.cameraOff());
 
 /** Which way a camera faces, from its track settings. Desktop webcams say
  *  nothing; they face the user. */

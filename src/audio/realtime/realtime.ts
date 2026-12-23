@@ -31,6 +31,7 @@
  *     - close PC, stop tracks, POST /api/rtc/close
  */
 
+import { receiveVoice, voiceMessage, type VoiceDataEvent } from './voiceProtocol.ts';
 import { meetingBlocks } from '../shared/capture.ts';
 import { createRtcVoiceLink, liveProfile, type RtcVoiceLink } from './rtcVoiceLink.ts';
 import { callOffer } from './voiceOffers.ts';
@@ -109,9 +110,6 @@ interface TranscriptEvent {
 interface BargeEvent {
   type: 'barge';
 }
-interface ListeningEvent {
-  type: 'listening';
-}
 /**
  * Bridge-side VAD fired a sustained speech-active state change. The
  * client's BridgeVadSource consumes these to drive the unified
@@ -159,54 +157,20 @@ interface TtsPlayingEvent {
  *
  * A bridge predating this protocol sends none, and the client keeps
  * today's behaviour: no indicator, no chime, nothing stuck.
- */
-interface LinkQualityEvent {
-  type: 'link-quality';
-  state: 'degraded' | 'ok';
-  /** Diagnostic only — how long the uplink had been silent. */
-  stalled_s?: number;
-}
-/**
+ *
  * `live` mode only (audio-bridge/live_voice.py). Where the session with
  * the speech-to-speech server stands: `error` is something that went
  * wrong while the session continues, `failed` means the bridge gave up,
  * `ended` means the server closed the call on purpose (detail `idle` or
  * `max_seconds`). failed/ended are terminal: the client hangs up.
  */
-interface LiveStateEvent {
-  type: 'live-state';
-  state: 'connecting' | 'ready' | 'reconnecting' | 'error' | 'failed' | 'ended';
-  detail?: string;
-}
-/** `live` mode only: what the user or the model said, as text. */
-interface LiveTranscriptEvent {
-  type: 'live-transcript';
-  role: 'user' | 'assistant';
-  text: string;
-  is_final: boolean;
-  item_id?: string;
-  interrupted?: boolean;
-}
-/** `live` mode only: the model handed a request to the agent. */
-interface LiveDelegationEvent {
-  type: 'live-delegation';
-  state: 'started' | 'finished' | 'failed';
-  request?: string;
-  detail?: string;
-}
 export type DataChannelEvent =
-  | { type: 'live-interrupted' }
-  | { type: 'live-playout' }
+  | VoiceDataEvent
   | TranscriptEvent
-  | LiveStateEvent
-  | LiveTranscriptEvent
-  | LiveDelegationEvent
   | BargeEvent
-  | ListeningEvent
   | SpeechActiveEvent
   | BargeVadEvent
-  | TtsPlayingEvent
-  | LinkQualityEvent;
+  | TtsPlayingEvent;
 
 let onDataChannelEvent: ((ev: DataChannelEvent) => void) | null = null;
 
@@ -758,7 +722,7 @@ export function sendBarge(): boolean {
   if (!active || !active.link.channel) return false;
   if (active.link.channel.readyState !== 'open') return false;
   try {
-    active.link.channel.send(JSON.stringify({ type: 'barge' }));
+    active.link.channel.send(JSON.stringify(voiceMessage.barge()));
     return true;
   } catch (e: any) {
     diag('[webrtc] barge send failed', e?.message);
@@ -949,7 +913,7 @@ export async function open(
   const heldDcMessages: string[] = [];
   const deliverDcMessage = (data: string) => {
     let parsed: any;
-    try { parsed = JSON.parse(data); }
+    try { parsed = mode === 'live' ? receiveVoice(data) : JSON.parse(data); }
     catch (e: any) { diag('[webrtc] dc bad json:', e?.message); return; }
     if (!parsed || typeof parsed.type !== 'string') return;
     // Before any listener: the un-duck must not be hostage to a

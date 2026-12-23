@@ -1,3 +1,4 @@
+import { type VoiceEvent, voiceMessage, voiceType } from './voiceProtocol.ts';
 // Call lifecycle and bridge status. The shared presence owns the DOM.
 import * as camera from './liveCamera.ts';
 import * as presence from './agentPresence.ts';
@@ -9,7 +10,7 @@ export type RecordingState = 'pending' | 'on' | 'off';
 
 /** What the "Keep going" button sends: the bridge turns it into the
  *  server's keepalive (audio-bridge/live_voice.py, `sage.keepalive`). */
-export const KEEPALIVE_MESSAGE = Object.freeze({ type: 'live-keepalive' });
+export const KEEPALIVE_MESSAGE = Object.freeze(voiceMessage.keepalive());
 
 /** The idle warning's words. Pure. */
 export function idleWarningLabel(secondsLeft: number): string {
@@ -136,18 +137,18 @@ export function hide(): void {
 }
 
 /** A data-channel envelope from the bridge. */
-export function onEnvelope(ev: any): void {
+export function onEnvelope(ev: VoiceEvent): void {
   if (!ev || typeof ev.type !== 'string') return;
-  if (ev.type === 'live-recording') {
+  if (ev.type === voiceType.recording) {
     recording = ev.state === 'on' ? 'on' : 'off';
     recordingDetail = typeof ev.detail === 'string' ? ev.detail : '';
     paint();
-  } else if (ev.type === 'live-idle-warning') {
+  } else if (ev.type === voiceType.warning) {
     const left = Number(ev.seconds_left);
     setIdleWarning(Number.isFinite(left) && left > 0 ? left : 60);
-  } else if (ev.type === 'live-idle-cleared') {
+  } else if (ev.type === voiceType.cleared) {
     setIdleWarning(null);
-  } else if (ev.type === 'live-camera' && ev.state === 'dropped') {
+  } else if (ev.type === voiceType.camera && ev.state === 'dropped') {
     toast('The agent skipped some camera snapshots.', 'err');
   }
 }

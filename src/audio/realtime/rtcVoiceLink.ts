@@ -1,3 +1,4 @@
+import { receiveAnswer, voiceMessage } from './voiceProtocol.ts';
 import { log, diag } from '../../util/log.ts';
 import { apiUrl } from '../../apiBase.ts';
 import * as audioPlatform from '../shared/platform.ts';
@@ -168,7 +169,8 @@ export function createRtcVoiceLink(options: LinkOptions) {
       const txt = await res.text().catch(() => '');
       throw new Error(`offer ${res.status}: ${txt.slice(0, 200)}`);
     }
-    const answer = await res.json();
+    const bodyJson = await res.json();
+    const answer = options.live ? receiveAnswer(bodyJson) : bodyJson;
     markOpen('offer-rtt');
     const tPostJson = performance.now();
     log(
@@ -266,7 +268,7 @@ function watchProfile(channel: RTCDataChannel) {
     const profile = liveProfile();
     const current = JSON.stringify(profile);
     if (current !== previous && channel.readyState === 'open') {
-      channel.send(JSON.stringify({ type: 'agent-profile', ...profile }));
+      channel.send(JSON.stringify(voiceMessage.profile(profile)));
       previous = current;
     }
   };

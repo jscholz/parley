@@ -1,3 +1,4 @@
+import { receiveVoice, voiceMessage, voiceType } from './voiceProtocol.ts';
 // RTP carries continuous audio (including silence). The bridge marks reply
 // frames at dequeue. Estimate presentation from the receiver's jitter buffer.
 export function watchPlayback(pc: RTCPeerConnection, channel: RTCDataChannel,
@@ -33,8 +34,7 @@ export function watchPlayback(pc: RTCPeerConnection, channel: RTCDataChannel,
       if (sample == null && !samples) return;
       const played = Math.min(sent, Math.round(elapsed - (drained && !element ? 0 : delay)));
       if (played > reported) {
-        channel.send(JSON.stringify({ type: 'live-playback', reply_id: id,
-          played_ms: played, at_sample: samples, queued_ms: sent - played }));
+        channel.send(JSON.stringify(voiceMessage.playback(id, played, samples, sent - played)));
         reported = played;
       }
       // The last packet may still be in the jitter buffer at queue drain.
@@ -46,21 +46,20 @@ export function watchPlayback(pc: RTCPeerConnection, channel: RTCDataChannel,
   }
 
   channel.addEventListener('message', ({ data }) => {
-    let marker;
-    try { marker = JSON.parse(data); } catch { return; }
-    if (marker?.type === 'live-interrupted' || marker?.state === 'reconnecting') {
+    const marker = receiveVoice(data);
+    if (!marker) return;
+    if (marker.type === voiceType.interrupted || (marker.type === voiceType.state && marker.state === 'reconnecting')) {
       clearTimeout(timer);
-      if (reply && sample != null && marker.type === 'live-interrupted' && channel.readyState === 'open') {
+      if (reply && sample != null && marker.type === voiceType.interrupted && channel.readyState === 'open') {
         const element = audio();
         const position = element ? Math.round(element.currentTime * 1000 - origin - delay) : reported;
         const played = Math.max(reported, Math.min(position, lastSent));
-        channel.send(JSON.stringify({ type: 'live-playback', reply_id: reply,
-          played_ms: played, at_sample: inputSample(), queued_ms: 0 }));
+        channel.send(JSON.stringify(voiceMessage.playback(reply, played, inputSample(), 0)));
       }
       reply = '';
       return;
     }
-    if (marker?.type !== 'live-playout') return;
+    if (marker.type !== voiceType.playout) return;
     clearTimeout(timer);
     // Anchor each estimate to this Sage connection's first append, even
     // when the RTP sender has been running across a reconnect.

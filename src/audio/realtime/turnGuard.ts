@@ -65,6 +65,7 @@
  * the first half is the long one — which is why nothing owned it.
  */
 
+import { voiceType } from './voiceProtocol.ts';
 import { log, diag } from '../../util/log.ts';
 import * as audioPlatform from '../shared/platform.ts';
 import { getBargeThreshold } from '../../voiceTuning.ts';
@@ -202,7 +203,7 @@ export function __stateForTests(): { replyInFlight: boolean; staleLatched: boole
 
 function onEnvelope(ev: any): void {
   if (!ev || !opts) return;
-  if (ev.type === 'listening') {
+  if (ev.type === voiceType.listening) {
     // Turn boundary. The bridge announces this at call start and after
     // every TTS-end — including the case a latch would otherwise leak
     // through: a reply that sanitized to nothing and produced NO TTS

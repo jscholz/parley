@@ -1,3 +1,4 @@
+import { voiceType } from './voiceProtocol.ts';
 import * as presence from './agentPresence.ts';
 import { notifyMicPeak } from '../shared/micMeter.ts';
 import { levelProbe } from '../shared/platform.ts';
@@ -70,22 +71,22 @@ export function onEvent(ev: conn.DataChannelEvent): void {
   // The ordered channel can open before the connected state callback.
   if (stopPresence == null && ev.type.startsWith('live-')) begin();
   // Playout markers cover the gap before audible samples or transcript text.
-  if (ev.type === 'live-playout') playoutUntil = Date.now() + 300;
-  if (ev.type === 'listening' || ev.type === 'live-interrupted') playoutUntil = 0;
-  if (ev.type === 'live-state') {
+  if (ev.type === voiceType.playout) playoutUntil = Date.now() + 300;
+  if (ev.type === voiceType.listening || ev.type === voiceType.interrupted) playoutUntil = 0;
+  if (ev.type === voiceType.state) {
     bridge = ev.state === 'ready' ? null
       : ev.state === 'connecting' || ev.state === 'reconnecting' ? ev.state : 'failed';
     paint(0);
   }
-  if (ev.type === 'live-transcript' && ev.item_id && typeof ev.text === 'string'
+  if (ev.type === voiceType.transcript && ev.item_id && typeof ev.text === 'string'
       && (ev.role === 'assistant' || ev.role === 'user')) {
     const id = ev.item_id;
     const call = conn.callChat();
     if (call && conn.activeCallSave() !== 'off') receiveSpeech(call, 'live_dc_' + session + '_' + ev.role + '_' + id,
-      id, ev, Date.now(), audible);
-  } else if (ev.type === 'live-delegation') asking = ev.state === 'started';
-  else if (ev.type === 'live-interrupted' || (ev.type === 'live-state' && ev.state === 'reconnecting')) {
-    if (ev.type === 'live-state') asking = false;
+      id, ev as Parameters<typeof receiveSpeech>[3], Date.now(), audible);
+  } else if (ev.type === voiceType.delegation) asking = ev.state === 'started';
+  else if (ev.type === voiceType.interrupted || (ev.type === voiceType.state && ev.state === 'reconnecting')) {
+    if (ev.type === voiceType.state) asking = false;
     tickSpeech(conn.callChat(), Date.now(), false, true);
   }
 }

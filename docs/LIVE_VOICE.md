@@ -797,9 +797,11 @@ May ignore: `voice`, the transcription model name, `tool_choice`,
 The owners of the JSON contract are `audio-bridge/voice_protocol.py`,
 `src/audio/realtime/voiceProtocol.ts` and `mobile/ios/ParleyNative/Core/VoiceProtocol.swift`.
 All three read [the same examples](../contracts/voice-events-fixtures.json) in tests.
-Swift and the bridge use their codecs in production. The web entries describe
-the existing readers pending adoption. The bridge constructs outgoing events
-in wire order and forwards provider hold and drop extensions intact.
+All three use their codecs in production. Web calls and meetings build messages
+in wire order and decode incoming frames before dispatch. Unknown types and
+extra fields are ignored. Older playout markers without a sample clock use
+WebRTC sender statistics. The bridge forwards provider hold and drop extensions
+intact.
 
 Direction names the sender. DC means the WebRTC data channel for calls and
 web meetings. Socket means the phone meeting WebSocket. Signaling covers

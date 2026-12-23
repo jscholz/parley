@@ -40,6 +40,7 @@
  * A lone "all clear" for a problem that went unannounced is noise.
  */
 
+import { voiceType } from './voiceProtocol.ts';
 import { diag } from '../../util/log.ts';
 
 /** How long to keep the indicator up after the last `degraded` envelope.
@@ -157,7 +158,7 @@ export function onEnvelope(ev: any): void {
     if (ev.active === false) maybePlayDegradedCue();
     return;
   }
-  if (ev.type !== 'link-quality') return;
+  if (ev.type !== voiceType.quality) return;
 
   if (ev.state === 'degraded') {
     if (!degraded) {

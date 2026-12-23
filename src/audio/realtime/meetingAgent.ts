@@ -1,3 +1,4 @@
+import { receiveVoice, voiceMessage, voiceType } from './voiceProtocol.ts';
 import * as presence from './agentPresence.ts';
 // One voice peer per invitation, independent of the call bar and composer.
 import { meetingOffer } from './voiceOffers.ts';
@@ -87,7 +88,7 @@ export function joinMeeting(
       audio.muted = !audio.muted;
       agent.onMuted(audio.muted);
       if (audio.muted) tickSpeech(chat, Date.now(), false, true);
-      if (channel.readyState === 'open') channel.send(JSON.stringify({ type: 'meeting-mute', muted: audio.muted }));
+      if (channel.readyState === 'open') channel.send(JSON.stringify(voiceMessage.mute(audio.muted)));
     });
     stopPresence = presence.watchPresence(chat, () => audio.muted ? null : link?.stream ?? null, sample => {
       const { speaking, level } = sample;
@@ -104,34 +105,34 @@ export function joinMeeting(
       ready = true;
       agent.onChannel(channel);
       agent.status('Live transcript');
-      if (audio?.muted) channel.send(JSON.stringify({ type: 'meeting-mute', muted: true }));
+      if (audio?.muted) channel.send(JSON.stringify(voiceMessage.mute(true)));
     };
     channel.onerror = channel.onclose = () => fail('connection closed');
     channel.onmessage = ({ data }) => {
       if (closed) return;
-      let ev;
-      try { ev = JSON.parse(data); } catch { return; }
-      if (ev?.type === 'live-playout') playoutUntil = Date.now() + 300;
-      if (ev?.type === 'live-interrupted' || ev?.type === 'listening') playoutUntil = 0;
-      if (ev?.type === 'live-delegation') asking = ev.state === 'started';
-      if (ev?.type === 'live-state') recovering = ev.state === 'reconnecting';
-      if (ev?.type === 'live-state' && ['failed', 'ended'].includes(ev.state)) return fail(typeof ev.detail === 'string' && ev.detail.trim() ? ev.detail.slice(0, 100) : 'session ended');
-      if (ev?.type === 'live-state') agent.status(ev.state === 'reconnecting' ? agent.name + ' reconnecting…' : 'Live transcript');
-      if (ev?.type === 'live-state' && ev.state === 'reconnecting') {
+      const ev = receiveVoice(data);
+      if (!ev) return;
+      if (ev.type === voiceType.playout) playoutUntil = Date.now() + 300;
+      if (ev.type === voiceType.interrupted || ev.type === voiceType.listening) playoutUntil = 0;
+      if (ev.type === voiceType.delegation) asking = ev.state === 'started';
+      if (ev.type === voiceType.state) recovering = ev.state === 'reconnecting';
+      if (ev.type === voiceType.state && ['failed', 'ended'].includes(ev.state)) return fail(typeof ev.detail === 'string' && ev.detail.trim() ? ev.detail.slice(0, 100) : 'session ended');
+      if (ev.type === voiceType.state) agent.status(ev.state === 'reconnecting' ? agent.name + ' reconnecting…' : 'Live transcript');
+      if (ev.type === voiceType.state && ev.state === 'reconnecting') {
         asking = false;
         tickSpeech(agent.chat, Date.now(), false, true);
       }
-      if (ev?.type === 'live-interrupted') tickSpeech(agent.chat, Date.now(), false, true);
-      if (ev?.type === 'live-reply-held') {
+      if (ev.type === voiceType.interrupted) tickSpeech(agent.chat, Date.now(), false, true);
+      if (ev.type === voiceType.held) {
         agent.indicate('held', true);
         clearTimeout(held);
         held = setTimeout(() => agent.indicate('held', false), 1100);
       }
-      if (ev?.type !== 'live-transcript' || typeof ev.text !== 'string') return;
+      if (ev.type !== voiceType.transcript || typeof ev.text !== 'string') return;
       const peerId = link?.peerId;
       if (ev.role === 'assistant' && ev.item_id && peerId) {
         const item = peerId + ':' + ev.item_id;
-        receiveSpeech(agent.chat, 'live_dc_' + item, item, ev, Date.now(), audible);
+        receiveSpeech(agent.chat, 'live_dc_' + item, item, ev as Parameters<typeof receiveSpeech>[3], Date.now(), audible);
       }
     };
     await link.negotiate(local => meetingOffer(local, liveProfile(), captureId,

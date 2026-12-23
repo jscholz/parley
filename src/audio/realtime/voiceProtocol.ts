@@ -1,3 +1,6 @@
+import type { CallMode } from './realtime.ts';
+import type { LiveCallSave } from './callStyle.ts';
+
 // JSON object boundary only. Admission, timing and provider events belong to the session.
 export type Transport = 'socket' | 'dc' | 'signaling';
 const profile = { agentLabel: 'string?', agentAliases: 'strings?', agentAbout: 'string?', meetingAgentSpeak: 'string?' } as const;
@@ -18,14 +21,14 @@ const shapes = {
   'live-reply-dropped': { held_id: 'string?', reason: 'string?', seq: 'int?' },
   'live-reply': { reply_id: 'uint32', playback_ack: 'bool?' },
   'live-reply-end': { reply_id: 'uint32' }, 'live-interrupted': { reply_id: 'uint32?' },
-  'live-playout': { reply_id: 'string', sent_ms: 'int', at_sample: 'int' },
+  'live-playout': { reply_id: 'string', sent_ms: 'int', at_sample: 'int?' },
   'live-playback': { reply_id: 'id', played_ms: 'int', at_sample: 'int', queued_ms: 'int?' },
-  'meeting-mute': { muted: 'bool' }, 'agent-profile': profile, 'live-keepalive': {},
+  barge: {}, 'meeting-mute': { muted: 'bool' }, 'agent-profile': profile, 'live-keepalive': {},
   'live-frame': { id: 'int', part: 'int', parts: 'int', data: 'string' },
   'live-camera-off': {}, 'camera-frame': { jpeg: 'string' }, 'camera-off': {},
 } as const;
 type Values = { string: string; nullable: string | null; strings: string[]; bool: boolean; number: number;
-  int: number; uint32: number; id: string | number; object: Record<string, unknown> };
+  int: number; uint32: number; id: string | number; object: object };
 type Fields<S> = { [K in keyof S as S[K] extends keyof Values ? K : never]: Values[S[K] & keyof Values] }
   & { [K in keyof S as S[K] extends keyof Values ? never : K]?: S[K] extends `${infer T extends keyof Values}?` ? Values[T] : never };
 type Kind = keyof typeof shapes;
@@ -69,6 +72,8 @@ export function decodeVoice(wire: unknown, transport: Transport, policy: 'strict
     }
     result[key] = value;
   }
+  // Older DC peers omit the sample clock. Playback falls back to sender stats.
+  if (type === 'live-playout' && policy === 'strict' && result.at_sample === undefined) throw Error('invalid');
   if (type === 'start' && (result.mode !== 'live' || result.liveCallSave !== 'off')) throw Error('invalid');
   return result as VoiceEvent;
 }
@@ -77,4 +82,69 @@ export function encodeVoice(event: VoiceEvent, transport: Transport): VoiceEvent
   const wire = decodeVoice(event, transport);
   if (!wire) throw Error('invalid');
   return wire;
+}
+
+export const voiceType = {
+  state: 'live-state', transcript: 'live-transcript', delegation: 'live-delegation',
+  interrupted: 'live-interrupted', playout: 'live-playout', held: 'live-reply-held',
+  recording: 'live-recording', warning: 'live-idle-warning', cleared: 'live-idle-cleared',
+  camera: 'live-camera', listening: 'listening', quality: 'link-quality',
+} as const satisfies Record<string, Kind>;
+
+// The app listener also receives non-live events on other call modes.
+export type VoiceDataEvent = Extract<VoiceEvent, {
+  type: (typeof voiceType)[keyof typeof voiceType] | 'live-reply-dropped' | 'stt-up' | 'stt-down';
+}>;
+
+export function receiveVoice(data: unknown): VoiceEvent | null {
+  try {
+    return typeof data === 'string' ? decodeVoice(JSON.parse(data), 'dc', 'receiving') : null;
+  } catch { return null; }
+}
+
+export function receiveAnswer(body: unknown) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  try {
+    const answer = decodeVoice({ type: 'answer', sdp: '', ...body }, 'signaling', 'receiving');
+    return answer?.type === 'answer' ? answer : null;
+  } catch { return null; }
+}
+
+// Construct in wire order. encodeVoice normalizes into schema order instead.
+export const voiceMessage = {
+  barge: () => ({ type: 'barge' } satisfies VoiceEvent),
+  keepalive: () => ({ type: 'live-keepalive' } satisfies VoiceEvent),
+  cameraOff: () => ({ type: 'live-camera-off' } satisfies VoiceEvent),
+  mute: (muted: boolean) => ({ type: 'meeting-mute', muted } satisfies VoiceEvent),
+  profile: (fields: Fields<typeof profile>) => ({ type: 'agent-profile', ...fields } satisfies VoiceEvent),
+  frame: (id: number, part: number, parts: number, data: string) =>
+    ({ type: 'live-frame', id, part, parts, data } satisfies VoiceEvent),
+  playback: (reply_id: string, played_ms: number, at_sample: number, queued_ms: number) =>
+    ({ type: 'live-playback', reply_id, played_ms, at_sample, queued_ms } satisfies VoiceEvent),
+};
+
+type Profile = Fields<typeof profile>;
+type Local = RTCSessionDescriptionInit | null;
+
+export function callOffer(local: Local, options: {
+  mode: CallMode; profile?: Profile; liveCallSave: LiveCallSave; echoCancelled: boolean;
+  sessionId?: string | null; chatId?: string | null; keyterms: string[]; voice: string;
+}) {
+  const { mode, profile, liveCallSave, sessionId, chatId, keyterms, voice, echoCancelled } = options;
+  return {
+    sdp: local?.sdp ?? '', type: local?.type as 'offer' ?? 'offer', mode,
+    ...(mode === 'live' ? { liveCallSave, ...profile } : {}),
+    conv_name: sessionId || null, keyterms,
+    ...(voice && { voice }), ...(chatId && { chat_id: chatId }),
+    ...(mode === 'live' && { echoCancelled }),
+  } satisfies VoiceEvent;
+}
+
+export function meetingOffer(local: Local, profile: Profile, captureId: string,
+  elapsed: number, echoCancelled: boolean, chat: string) {
+  return {
+    type: 'offer', capture_id: captureId, recorder_ms: Math.max(0, elapsed),
+    sdp: local?.sdp, mode: 'live', meeting: profile.agentLabel || 'Agent', echoCancelled,
+    ...profile, chat_id: chat, liveCallSave: 'off',
+  } satisfies VoiceEvent;
 }

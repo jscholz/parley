@@ -3,6 +3,7 @@
  * No logic lives here — just imports + initialization + cross-module callbacks.
  */
 
+import { voiceType } from './audio/realtime/voiceProtocol.ts';
 import { loadConfig, getConfig, gwWsUrl, getAppName, applyAgentLabel, applySkinning, onConfigUnreachable, onConfigChanged } from './config.ts';
 import { applyCapabilitiesAtBoot } from './capabilities.ts';
 import { log, diag, setDebugElement } from './util/log.ts';
@@ -2642,7 +2643,7 @@ async function boot() {
   });
   webrtcDictation.setUserMessageIdProvider(getOrMintUserMessageId);
   webrtcConnection.setDataChannelListener((ev) => {
-    if (ev.type === 'listening') {
+    if (ev.type === voiceType.listening) {
       // Bridge announced "STT pipe is hot" — fires at call-start AND
       // after every TTS-end transition (i.e. it's the user's turn
       // again in a multi-turn call). Plays the soft two-tone "your
@@ -2678,7 +2679,7 @@ async function boot() {
       if (btn) btn.classList.add('listening');
       return;
     }
-    if (ev.type === 'live-state') {
+    if (ev.type === voiceType.state) {
       // Live voice: where the session with the model server stands.
       // `ready` needs no words (the listening cue plays); the rest do.
       log('[live] state', ev.state, ev.detail || '');
@@ -2695,7 +2696,7 @@ async function boot() {
       else if (ev.state === 'ready') status.setStatus('On call · realtime', 'ok');
       return;
     }
-    if (ev.type === 'live-delegation') {
+    if (ev.type === voiceType.delegation) {
       if (ev.state === 'started') status.setStatus('Asking the agent…', 'live');
       else if (ev.state === 'failed') status.setStatus(`The agent did not answer: ${ev.detail || 'unknown reason'}`, 'err');
       else status.setStatus('On call · realtime', 'ok');
