@@ -83,7 +83,12 @@ export default async function run({ page, log, mock }) {
   // ── 3. Realtime and a live server → live ───────────────────────────────
   mock.setSetup({ needs_setup: false, speech: { connected: { stt: 'deepgram', tts: 'deepgram_aura', live: true } } });
   await waitForReady(page);
-  await pickRealtime();
+  await page.evaluate(async () => (await import('/build/settings.mjs')).openSettingsTo('voice'));
+  await page.click('#row-call-style > button');
+  await page.click('#row-call-style [data-value=realtime]');
+  await pollUntil(page, () => document.querySelector('#row-call-style .menu-value')?.textContent === 'Realtime');
+  await page.keyboard.press('Escape');
+  await pollUntil(page, () => !document.getElementById('settings').classList.contains('on'));
   // A chat to delegate into (a call opened before any chat exists has none).
   const chatIdP = captureNextChatId(page);
   await send(page, 'seed the chat');

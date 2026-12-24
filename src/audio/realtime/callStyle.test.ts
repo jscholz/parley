@@ -120,8 +120,8 @@ test('turn-based opens by the Live transcription switch; realtime is the live mo
 test('menu rows: picker only with both styles; camera with realtime; the rest Advanced and turn-based only', () => {
   const both: ['turn-based', 'realtime'] = ['turn-based', 'realtime'];
   // Advanced off.
-  assert.deepEqual(menuRows(both, 'turn-based', false, true), { picker: true, camera: false, speak: false, barge: false, menu: true });
-  assert.deepEqual(menuRows(both, 'realtime', false, true), { picker: true, camera: true, speak: false, barge: false, menu: true });
+  assert.deepEqual(menuRows(both, 'turn-based', false, true), { picker: false, camera: false, speak: false, barge: false, menu: false });
+  assert.deepEqual(menuRows(both, 'realtime', false, true), { picker: false, camera: true, speak: false, barge: false, menu: true });
   // No duplex server, Advanced off: nothing to show, no caret.
   assert.deepEqual(menuRows(['turn-based'], 'turn-based', false, true), { picker: false, camera: false, speak: false, barge: false, menu: false });
   // Advanced on.

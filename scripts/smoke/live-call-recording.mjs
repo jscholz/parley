@@ -210,9 +210,12 @@ export default async function run({ page, log, mock }) {
   log('R3 the call card opens the call player (lines, audio, frame scrubber), no document');
 
   await page.evaluate(() => {
-    document.getElementById('btn-call-mode').click();
-    document.querySelector('[data-call-style="realtime"]').click();
+    const advanced = document.getElementById('settings-advanced-toggle');
+    if (!advanced.checked) advanced.click();
   });
+  await page.click('#btn-call-mode');
+  await page.click('[data-call-picker] > button');
+  await page.click('[data-call-picker] [data-call-style="realtime"]');
   await pollUntil(page, () => document.querySelector('[data-call-camera]:not([hidden])')?.getAttribute('role') === 'switch',
     null, { timeout: 5000, label: 'R4: missing Camera switch' });
   await page.evaluate(() => {
@@ -221,6 +224,7 @@ export default async function run({ page, log, mock }) {
     if (!advanced.checked) advanced.click();
     document.getElementById('set-call-keep-audio').click();
   });
+  await pollUntil(page, async () => (await import('/build/settings.mjs')).get().callKeepAudio, null, { label: 'Troubleshooting preference enabled' });
   const offer = () => page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/rtc/offer')).then(r => r.postDataJSON().liveCallSave);
   let offers = 0;
   page.on('request', r => {
@@ -371,7 +375,7 @@ export default async function run({ page, log, mock }) {
     document.getElementById('settings-advanced-toggle').click();
     if (document.getElementById('call-mode-menu').hidden) document.getElementById('btn-call-mode').click();
   });
-  await page.waitForSelector('[data-call-private][aria-checked=true]:visible');
+  await page.waitForSelector('[data-call-private][aria-checked=true]');
   await page.keyboard.press('Escape');
   const privateOffer = offer();
   await openConnectedCall(page, 'live');

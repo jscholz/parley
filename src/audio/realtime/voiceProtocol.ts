@@ -5,6 +5,7 @@ import type { LiveCallSave } from './callStyle.ts';
 export type Transport = 'socket' | 'dc' | 'signaling';
 const profile = { agentLabel: 'string?', agentAliases: 'strings?', agentAbout: 'string?', meetingAgentSpeak: 'string?' } as const;
 const admission = { ...profile, echoCancelled: 'bool?', recorder_ms: 'int?', mode: 'string', liveCallSave: 'string?' } as const;
+const dictationStart = { chat_id: 'string', take_id: 'string', keyterms: 'strings', sample_rate: 'int', resume_from: 'int?' } as const;
 const shapes = {
   start: { ...admission, meeting: 'string', chat_id: 'string', capture_id: 'string', muted: 'bool', continuous_pcm: 'bool?', liveCallSave: 'string' },
   offer: { ...admission, meeting: 'string?', chat_id: 'string?', capture_id: 'string?', sdp: 'string', conv_name: 'nullable?', voice: 'string?', keyterms: 'strings?' },
@@ -27,12 +28,17 @@ const shapes = {
   'live-frame': { id: 'int', part: 'int', parts: 'int', data: 'string' },
   'live-camera-off': {}, 'camera-frame': { jpeg: 'string' }, 'camera-off': {},
 } as const;
+const socketShapes = { ...shapes,
+  ack: { seq: 'int' }, finish: { two_pass: 'bool?' },
+  transcript: { role: 'string', text: 'string', is_final: 'bool' },
+  'dictation-final': { id: 'nullable', text: 'string?', error: 'string?' },
+} as const;
 type Values = { string: string; nullable: string | null; strings: string[]; bool: boolean; number: number;
   int: number; uint32: number; id: string | number; object: object };
 type Fields<S> = { [K in keyof S as S[K] extends keyof Values ? K : never]: Values[S[K] & keyof Values] }
   & { [K in keyof S as S[K] extends keyof Values ? never : K]?: S[K] extends `${infer T extends keyof Values}?` ? Values[T] : never };
-type Kind = keyof typeof shapes;
-export type VoiceEvent = { [K in Kind]: { type: K } & Fields<typeof shapes[K]> }[Kind];
+type Kind = keyof typeof socketShapes;
+export type VoiceEvent = ({ type: 'start' } & Fields<typeof dictationStart>) | { [K in Kind]: { type: K } & Fields<typeof socketShapes[K]> }[Kind];
 
 function valid(rule: string, value: unknown, transport: Transport): boolean {
   switch (rule) {
@@ -54,14 +60,15 @@ export function decodeVoice(wire: unknown, transport: Transport, policy: 'strict
   const input = wire as Record<string, unknown>;
   const type = input.type;
   if (typeof type !== 'string') throw Error('invalid');
-  if (!Object.hasOwn(shapes, type)) return null;
+  if (!Object.hasOwn(transport === 'socket' ? socketShapes : shapes, type)) return null;
   if (policy === 'strict' && 'version' in input && input.version !== 1) throw Error('version');
   if (type === 'offer') {
     if ('conv_name' in input && !valid('nullable', input.conv_name, transport)) throw Error('invalid');
     if ('session_id' in input && typeof input.session_id !== 'string') throw Error('invalid');
   }
   const result: Record<string, unknown> = { type };
-  const fields: Record<string, string> = { ...shapes[type as Kind] };
+  const dictation = type === 'start' && 'sample_rate' in input;
+  const fields: Record<string, string> = { ...(dictation ? dictationStart : socketShapes[type as Kind]) };
   if (type === 'live-interrupted' && transport === 'socket') fields.reply_id = 'uint32';
   for (const [key, rule] of Object.entries(fields)) {
     const value = key === 'conv_name' && !input[key] && input.session_id ? input.session_id : input[key];
@@ -74,7 +81,7 @@ export function decodeVoice(wire: unknown, transport: Transport, policy: 'strict
   }
   // Older DC peers omit the sample clock. Playback falls back to sender stats.
   if (type === 'live-playout' && policy === 'strict' && result.at_sample === undefined) throw Error('invalid');
-  if (type === 'start' && (result.mode !== 'live' || result.liveCallSave !== 'off')) throw Error('invalid');
+  if (!dictation && type === 'start' && (result.mode !== 'live' || result.liveCallSave !== 'off')) throw Error('invalid');
   return result as VoiceEvent;
 }
 

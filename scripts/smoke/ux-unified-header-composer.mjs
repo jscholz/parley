@@ -174,10 +174,11 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, () => document.querySelector('.call-mode-wrap')?.dataset.empty === '0', undefined, { timeout: 3_000, label: 'C: Advanced mode should give the options menu rows' });
   await page.click('#btn-call-mode');
   await pollUntil(page, () => !document.getElementById('call-mode-menu')?.hidden, undefined, { timeout: 3_000, label: 'C: the chevron should open the options menu' });
-  const labels = await page.evaluate(() => Array.from(document.querySelectorAll('#call-mode-menu .mic-toggle-label')).filter((e) => !e.closest('[hidden]')).map((e) => e.textContent.trim()));
-  assert(!labels.includes('Live transcription') && labels.includes('Speak replies'),
-    `C: Speak replies in menu, Live transcription in Settings (got ${JSON.stringify(labels)})`);
-  assert(!labels.includes('Streaming') && !labels.includes('Duplex') && !labels.includes('Live dictation'), `C: the old names are gone (got ${JSON.stringify(labels)})`);
+  await pollUntil(page, () => {
+    const labels = [...document.querySelectorAll('#call-mode-menu .menu-label')]
+      .filter(e => !e.closest('[hidden]')).map(e => e.textContent.trim());
+    return labels.includes('Speak replies') && !['Live transcription', 'Streaming', 'Duplex', 'Live dictation'].some(l => labels.includes(l));
+  }, undefined, { label: 'C: Speak replies in menu, Live transcription in Settings' });
   await page.keyboard.press('Escape');
   await pollUntil(page, () => document.getElementById('call-mode-menu')?.hidden, undefined, { timeout: 3_000, label: 'C: Esc should close the options menu' });
   await page.evaluate(() => {

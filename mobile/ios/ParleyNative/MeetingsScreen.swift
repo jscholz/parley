@@ -94,7 +94,7 @@ struct RecordingCard: View {
                 }
             }
             if !recorder.title.isEmpty { Text(recorder.title).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.textSecondary) }
-            if recorder.phase == .recording { MeetingVoiceControls(agent: recorder.agent) }
+            if recorder.phase == .recording { MeetingVoiceControls(recorder: recorder) }
             if let detail { Text(detail).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary) }
             if recorder.isRecording && recorder.captureID != nil {
                 HStack {
@@ -139,10 +139,19 @@ private struct RecordingTime: View {
     }
 }
 
+// Refresh at touch-down, before the native menu takes its snapshot.
+// Keep the initial preload for keyboard and accessibility activation.
+extension View {
+    func refreshMeetingMenu(api: ParleyAPI? = nil) -> some View {
+        simultaneousGesture(LongPressGesture(minimumDuration: 0).onEnded { _ in
+            Task { await MeetingRecorder.shared.agent.loadSpeakMode(api: api) }
+        })
+    }
+}
+
 struct MeetingStart: View {
     let api: ParleyAPI
     let start: () -> Void
-    @State private var showingOptions = false
     @AppStorage("parley.videoMeeting") private var video = false
 
     var body: some View {
@@ -153,17 +162,14 @@ struct MeetingStart: View {
                     .padding(.horizontal, Theme.Space.md).frame(minHeight: 52)
             }
             Divider().frame(height: 24)
-            Button { showingOptions = true } label: {
+            Menu {
+                MeetingStartOptions(api: api)
+            } label: {
                 Image(systemName: "chevron.down").frame(width: 48, height: 52).contentShape(Rectangle())
             }
             .accessibilityLabel("Meeting options")
-            // VERIFY-COMPILE: Check compact popover sizing and switch interaction on iPhone.
-            .popover(isPresented: $showingOptions) {
-                MeetingStartOptions(api: api)
-                    .padding(10)
-                    .frame(idealWidth: 320, maxWidth: 320)
-                    .presentationCompactAdaptation(.popover)
-            }
+            .refreshMeetingMenu(api: api)
+            .task { await MeetingRecorder.shared.agent.loadSpeakMode(api: api) }
         }
         .buttonStyle(.plain)
         .font(Theme.Fonts.body.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
@@ -183,7 +189,6 @@ struct MeetingStartOptions: View {
         MeetingStartFields(video: $video, available: MeetingVoicePolicy.available(in: call.styles),
                            invite: $invite, speakMode: Binding(get: { agent.speakMode },
                                                              set: { agent.setSpeakMode($0, using: api) }))
-            .task { await agent.loadSpeakMode(api: api) }
     }
 }
 
@@ -192,25 +197,26 @@ struct MeetingStartFields: View {
     let available: Bool
     @Binding var invite: Bool
     @Binding var speakMode: String
+    @AppStorage("agentName") private var configuredAgent = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Picker("Meeting format", selection: $video) {
-                Text("Audio").tag(false)
-                Text("Video").tag(true)
-            }.pickerStyle(.segmented)
-            if available {
-                VoiceOptionSwitch(title: "Include " + agentRoleLabel().lowercased(), icon: "person.badge.plus", isOn: $invite)
-                if invite {
-                    Text(agentRoleLabel() + " speaks").font(.caption).foregroundStyle(Theme.Colors.text)
-                    Picker(agentRoleLabel() + " speaks", selection: $speakMode) {
-                        Text("When addressed").tag("addressed")
-                        Text("Freely").tag("free")
-                    }.pickerStyle(.segmented)
+        Toggle(isOn: $video) { Label("Camera", systemImage: "video") }
+            .menuActionDismissBehavior(.disabled)
+        if available {
+            let name = agentName(configuredAgent)
+            Section {
+                Picker(name, selection: Binding(get: { invite ? speakMode : "none" }, set: { value in
+                    if let mode = MeetingVoicePolicy.speakModeToWrite(for: value) { speakMode = mode }
+                    invite = value != "none"
+                })) {
+                    Text("No " + agentRoleLabel().lowercased()).tag("none")
+                    Text(name + " when addressed").tag("addressed")
+                    Text(name + " speaks freely").tag("free")
                 }
+                .pickerStyle(.inline)
+                .menuActionDismissBehavior(.disabled)
             }
         }
-        .font(.subheadline).foregroundStyle(Theme.Colors.text)
     }
 }
 
@@ -277,7 +283,7 @@ struct RecordingPill: View {
                             .foregroundStyle(Theme.Colors.danger)
                     }
                     if recorder.phase == .recording {
-                        MeetingVoiceControls(agent: recorder.agent)
+                        MeetingVoiceControls(recorder: recorder)
                             .disabled(recorder.changingPause)
                     }
                     if let flag = recorder.flagStatus { Text(flag).font(.caption) }
@@ -437,55 +443,45 @@ struct MeetingsLibrary: View {
 }
 
 private struct MeetingVoiceControls: View {
-    let agent: MeetingAgent
+    @AppStorage("agentName") private var configuredAgent = ""
+    let recorder: MeetingRecorder
+    private var agent: MeetingAgent { recorder.agent }
 
     var body: some View {
-        let name = agentRoleLabel()
-        let role = name.lowercased()
+        let name = agentName(configuredAgent)
         if let failure = agent.failure {
-            Text(failure)
-                .font(Theme.Fonts.caption)
-                .foregroundStyle(Theme.Colors.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            Text(failure).font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
         }
-        if agent.available {
-            HStack {
-                if agent.invited {
-                    if !agent.connected {
-                        Text("\(name) connecting…")
-                    } else if !agent.audible {
-                        Text("\(name) · Listening only on this output")
-                    } else {
-                        Button { agent.toggleMute() } label: {
-                            Label(agent.muted ? "Unmute \(role)" : "Mute \(role)",
-                                  systemImage: agent.muted ? "speaker.slash.fill" : agent.speaking ? "waveform" : "speaker.wave.2")
-                                .foregroundStyle(agent.speaking ? Theme.Colors.accent : Theme.Colors.text)
-                                .frame(minHeight: 44)
-                        }
-                        .accessibilityValue(agent.speaking ? "Speaking" : "")
-                        // VERIFY-COMPILE: Check menu label compression on narrow screens.
-                        Menu {
-                            Picker("Agent speaks", selection: Binding(get: { agent.speakMode }, set: { agent.setSpeakMode($0) })) {
-                                Text("When addressed").tag("addressed")
-                                Text("Freely").tag("free")
-                            }
-                        } label: {
-                            VStack {
-                                Text("Agent speaks")
-                                Text(agent.speakMode == "free" ? "Freely" : "When addressed")
-                            }.frame(minHeight: 44)
-                        }
-                    }
-                    Spacer()
-                    Button("Remove \(role)") { agent.remove() }.frame(minHeight: 44)
-                } else {
-                    Button("Include \(role)", systemImage: "person.badge.plus") { agent.invite() }
-                        .frame(minHeight: 44)
+        if agent.invited && !agent.connected {
+            Text("\(name) connecting…").font(Theme.Fonts.caption)
+        } else if agent.invited && !agent.audible {
+            Text("\(name) · Listening only on this output").font(Theme.Fonts.caption)
+        }
+        Menu {
+            MeetingStartFields(video: Binding(get: { recorder.camera.busy }, set: { _ in recorder.toggleCamera() }),
+                               available: agent.available || agent.invited,
+                               invite: Binding(get: { agent.invited }, set: { included in
+                                   if included != agent.invited {
+                                       if included { agent.invite() } else { agent.remove() }
+                                   }
+                               }),
+                               speakMode: Binding(get: { agent.speakMode }, set: { agent.setSpeakMode($0) }))
+            if agent.invited && agent.connected && agent.audible {
+                Toggle(isOn: Binding(get: { agent.muted }, set: { _ in agent.toggleMute() })) {
+                    Label("Mute " + name, systemImage: "speaker.slash")
                 }
             }
-            .font(Theme.Fonts.caption.weight(.semibold))
-            .buttonStyle(.plain)
+            Toggle(isOn: Binding(get: { recorder.locked }, set: { recorder.locked = $0 })) {
+                Label("Pocket lock", systemImage: "lock")
+            }
+        } label: {
+            Label("Meeting options", systemImage: agent.speaking ? "waveform" : "ellipsis.circle")
+                .foregroundStyle(agent.speaking ? Theme.Colors.accent : Theme.Colors.text)
+                .frame(minHeight: 44)
         }
+        .refreshMeetingMenu()
+        .task { await agent.loadSpeakMode() }
+        .accessibilityValue(agent.speaking ? "Speaking" : "")
+        .disabled(recorder.changingPause)
     }
 }

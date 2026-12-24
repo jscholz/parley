@@ -14,7 +14,8 @@ export default async function run({ page }) {
   await page.route('**/api/rtc/offer', route => route.fulfill({ json: { type: 'answer', sdp: 'mock', peer_id: 'agent' } }));
   await page.route('**/api/rtc/close', route => route.fulfill({ json: {} }));
   await page.click('#meeting-options');
-  await page.click('#meeting-join');
+  await page.click('#meeting-agent > button');
+  await page.click('#meeting-agent [data-value=addressed]');
   await page.keyboard.press('Escape');
   await page.click('#empty-chat-record');
   await page.waitForSelector('#agent-presence:visible');

@@ -13,8 +13,9 @@ export default async function run({ page }) {
   await page.waitForSelector('#empty-chat-record');
   await installMeetingPeer(page);
   await page.click('#meeting-options');
-  await page.click('[data-meeting-mode=video]');
-  await page.click('#meeting-join');
+  await page.click('#meeting-video');
+  await page.click('#meeting-agent > button');
+  await page.click('#meeting-agent [data-value=addressed]');
   await page.keyboard.press('Escape');
   await page.evaluate(async () => {
     const mic = await import('/build/audio/shared/capture.mjs');

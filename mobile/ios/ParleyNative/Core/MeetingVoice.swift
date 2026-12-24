@@ -11,6 +11,17 @@ enum MeetingCaptureMode: String {
 enum MeetingVoicePolicy {
     static let joinKey = "parley.meetingJoin"
 
+    // An explicit pick is authoritative even if the local cache already
+    // shows it. Excluding the agent preserves the server's preference.
+    static func speakModeToWrite(for choice: String) -> String? {
+        choice == "addressed" || choice == "free" ? choice : nil
+    }
+
+    // A choice made during the invitation wins over its earlier snapshot.
+    static func inviteMode(server: String?, current: String, changed: Bool) -> String {
+        changed ? current : (server ?? current)
+    }
+
     static func available(in styles: [CallStyle]) -> Bool {
         styles.contains(.realtime)
     }
@@ -62,7 +73,28 @@ struct MeetingReplies {
 
 /// Continuous fractional box filter. Keep both the partial input interval
 /// and the partial output packet across taps (including 44.1 kHz input).
-struct MeetingPCM {
+typealias MeetingPCM = FramedPCM
+
+struct FramedPCM {
+    let sampleRate: Int
+
+    init(sampleRate: Int = 24000) { self.sampleRate = sampleRate }
+
+    mutating func flush() -> Data? {
+        if weight > 0 { frame.append(Float(sum / weight)) }
+        guard !frame.isEmpty else { return nil }
+        frame += Array(repeating: 0, count: sampleRate / 50 - frame.count)
+        weight = 0
+        sum = 0
+        return packet()
+    }
+
+    private mutating func packet() -> Data {
+        let words = frame.map { Int16(max(-32768, min(32767, $0 * 32768))).littleEndian }
+        frame.removeAll(keepingCapacity: true)
+        return words.withUnsafeBytes { Data($0) }
+    }
+
     private var weight = 0.0
     private var sum = 0.0
     private var frame: [Float] = []
@@ -72,7 +104,7 @@ struct MeetingPCM {
         if let next, abs(time - next) > 0.003 { frame.removeAll(); weight = 0; sum = 0 }
         next = time + Double(input.count) / rate
         var packets: [Data] = []
-        let step = rate / 24000
+        let step = rate / Double(sampleRate)
         for (i, sample) in input.enumerated() {
             var left = 1.0
             while left > 1e-9 {
@@ -84,13 +116,9 @@ struct MeetingPCM {
                     frame.append(Float(sum / step))
                     weight = 0
                     sum = 0
-                    if frame.count == 480 {
+                    if frame.count == sampleRate / 50 {
                         packetEnd = time + (Double(i + 1) - left) / rate
-                        let words = frame.map {
-                            Int16(max(-32768, min(32767, $0 * 32768))).littleEndian
-                        }
-                        packets.append(words.withUnsafeBytes { Data($0) })
-                        frame.removeAll(keepingCapacity: true)
+                        packets.append(packet())
                     }
                 }
             }

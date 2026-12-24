@@ -16,16 +16,10 @@ export default async function run({ page, mock }) {
   await waitForReady(page);
   await page.click('#btn-new-chat-header');
   await page.waitForSelector('#empty-chat-record');
-  const mode = value => page.locator(`[data-meeting-mode="${value}"]`);
-  assert.equal(await mode('audio').isVisible(), false);
   await page.click('#meeting-options');
-  await mode('audio').click();
-  assert.equal(await mode('audio').getAttribute('aria-checked'), 'true');
-  assert.equal((await mode('video').textContent()).trim(), 'Video');
-  assert.equal(await mode('video').getAttribute('title'), null);
-  await mode('video').click();
-  assert.equal(await mode('video').getAttribute('aria-checked'), 'true');
-  assert.equal(await page.evaluate(() => localStorage.getItem('parley.meetingMode')), 'video');
+  await page.click('#meeting-video[aria-checked=false]');
+  await page.waitForSelector('#meeting-video[aria-checked=true]');
+  await page.waitForFunction(() => localStorage.getItem('parley.meetingMode') === 'video');
 
   await installMeetingPeer(page);
   let offer;
@@ -44,28 +38,17 @@ export default async function run({ page, mock }) {
   });
   assert.equal(await page.textContent('#meeting-start-label'), 'Record a video meeting');
   assert.ok(await page.isVisible('#meeting-video-icon'));
-  const join = page.locator('#meeting-join');
-  assert.equal((await join.textContent()).trim(), 'Include agent');
-  assert.equal(await join.getAttribute('role'), 'switch');
-  assert.ok(await join.locator('.mic-toggle-switch').isVisible());
-  assert.equal(await join.isChecked(), false);
-  const originalSize = page.viewportSize();
-  const menu = page.locator('#meeting-menu');
-  for (const [layout, width, height] of [['desktop', 1280, 900], ['mobile', 390, 844]]) {
-    await page.setViewportSize({ width, height });
-    await page.mouse.move(0, 0);
-    await menu.screenshot({ path: `/tmp/menu-icons-${layout}.png`, animations: 'disabled' });
-    assert.equal(await menu.locator('[role=radio]').count(), 2);
-    assert.ok(await join.locator('.mic-menu-icon svg').isVisible());
-  }
-  await page.setViewportSize(originalSize);
-  await join.click();
-  await page.waitForSelector('#meeting-speak-options input[value=addressed]:checked');
-  assert.equal(await mode('video').getAttribute('aria-checked'), 'true');
-  assert.equal(await mode('audio').getAttribute('aria-checked'), 'false');
+  await page.click('#meeting-agent > button');
+  await page.waitForSelector('#meeting-agent [data-value=none][aria-checked=true]:focus');
   await page.keyboard.press('Escape');
-  assert.equal(await join.isVisible(), false);
-  assert.equal(await page.evaluate(() => localStorage.getItem('parley.meetingJoin')), '1');
+  await page.waitForSelector('#meeting-agent > button:focus');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Space');
+  await page.waitForSelector('#meeting-agent .menu-value:text-is("When addressed")');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#meeting-menu', { state: 'hidden' });
+  await page.waitForFunction(() => localStorage.getItem('parley.meetingJoin') === '1');
   const connected = page.waitForResponse(r => r.url().endsWith('/api/rtc/offer') && r.ok());
   await page.click('#empty-chat-record');
   await page.waitForSelector('#agent-presence[data-content=camera]:visible');
@@ -94,12 +77,36 @@ export default async function run({ page, mock }) {
   assert.equal(offer.agentLabel, '');
   assert.equal(offer.meeting, 'Agent');
   assert.equal(offer.meetingAgentSpeak, 'addressed');
-  // A real click on the select must not open the pill's sheet over it.
-  await page.click('#meeting-speak');
-  assert.equal(await page.locator('.capture-sheet-overlay').count(), 0, 'clicking Agent speaks opens only its own menu');
+  await page.click('#capture-pill-timer');
+  for (const text of ['Agent connecting…', 'Live transcript']) {
+    await page.evaluate(async text => {
+      const { captureId } = (await import('/build/capture/recorder.mjs')).getCaptureState();
+      window.dispatchEvent(new CustomEvent('parley:meeting-status', { detail: { captureId, text } }));
+    }, text);
+    await page.waitForSelector('.capture-sheet-sub:text-is("' + text + '")');
+  }
+  const trigger = '.capture-sheet [aria-expanded]';
+  await page.focus(trigger);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForSelector('.capture-sheet [data-value=addressed][tabindex="0"]:focus');
+  await page.keyboard.press('ArrowDown');
+  await page.waitForSelector('.capture-sheet [data-value=free][tabindex="0"]:focus');
+  assert.equal(await page.locator('.capture-sheet [role=radio][tabindex="0"]').count(), 1);
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForSelector(trigger + ':focus');
+  await page.keyboard.press('Tab');
+  await page.waitForSelector('.capture-sheet [data-value=free]:focus');
+  await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Escape');
-  await page.selectOption('#meeting-speak', 'free');
-  assert.equal(await page.evaluate(() => window.meetingControl.meetingAgentSpeak), 'free');
+  await page.waitForSelector('.capture-sheet [aria-expanded=false]:focus');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.capture-sheet', { state: 'hidden' });
+  await page.click('#capture-pill-timer');
+  await page.click('.capture-sheet [aria-expanded=false]');
+  await page.click('.capture-sheet [data-value=free]');
+  await page.waitForSelector('.capture-sheet [role=switch]:has-text("Pocket lock")');
+  await page.waitForFunction(() => window.meetingControl.meetingAgentSpeak === 'free');
+  await page.click('.capture-sheet-close');
   assert.deepEqual(offer.agentAliases, []);
   assert.equal(offer.agentAbout, '');
   await page.evaluate(async () => {
@@ -128,15 +135,19 @@ export default async function run({ page, mock }) {
   assert.equal(await page.evaluate(() => window.meetingControl.type), 'live-camera-off');
   const desktop = page.viewportSize();
   await page.locator('#capture-pill').evaluate(pill => { pill.style.width = '366px'; });
-  assert.ok(await page.evaluate(() => {
+  await pollUntil(page, () => {
     const pill = document.querySelector('#capture-pill');
     return document.querySelector('#transcript').getBoundingClientRect().bottom <= pill.getBoundingClientRect().top + 1
       && pill.scrollWidth <= pill.clientWidth && !document.querySelector('#meeting-camera').offsetWidth
-      && document.querySelector('#meeting-speak').offsetWidth > 0;
-  }));
+      && document.querySelector('#meeting-voice').offsetWidth > 0;
+  });
   await page.click('#capture-pill-timer');
-  await page.waitForSelector('.capture-sheet-row:text-matches("^Mute ")');
-  await page.click('.capture-sheet-row:text-is("Turn camera on")');
+  await page.waitForSelector('.capture-sheet .menu-label:text-is("Mute Atlas")');
+  await page.click('.capture-sheet [aria-expanded=false]');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.capture-sheet [aria-expanded=false]:focus');
+  await page.click('.capture-sheet .menu-row:has-text("Camera")');
+  await page.click('.capture-sheet-close');
   await page.waitForSelector('#agent-presence[data-content=camera]:visible');
   await page.locator('#capture-pill').evaluate(pill => { pill.style.width = ''; });
   const view = await page.locator('#agent-presence').boundingBox();

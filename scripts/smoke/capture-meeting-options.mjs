@@ -28,16 +28,17 @@ export default async function run({ page }) {
     await idle();
   };
   await open();
-  await page.click('[data-meeting-mode=video]');
-  await page.click('#meeting-join[aria-checked=false]');
-  await page.check('#meeting-speak-options input[value=free]');
+  await page.click('#meeting-video');
+  await page.click('#meeting-agent > button');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#meeting-agent > button:focus');
   await page.keyboard.press('Escape');
   await page.waitForSelector('#meeting-menu', { state: 'hidden' });
   await idle();
   await open();
-  await page.waitForSelector('[data-meeting-mode=video][aria-checked=true]');
-  await page.waitForSelector('#meeting-join[aria-checked=true]');
-  await page.waitForSelector('#meeting-speak-options input[value=free]:checked');
+  await page.waitForSelector('#meeting-video[aria-checked=true]');
+  await page.waitForSelector('#meeting-agent .menu-value:text-is("Freely")');
   await page.setViewportSize({ width: 360, height: 740 });
   await page.waitForFunction(() => {
     const box = document.querySelector('#meeting-menu').getBoundingClientRect();

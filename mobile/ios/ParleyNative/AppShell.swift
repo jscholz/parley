@@ -120,7 +120,10 @@ struct AppShell: View {
         }
         .tint(Theme.Colors.text)   // bar icons are neutral; green is kept for send, links and selection
         .background(Theme.Colors.bg)
-        .sheet(isPresented: $showMore, onDismiss: { Task { await audio.loadSettings(api: api) } }) {
+        .sheet(isPresented: $showMore, onDismiss: {
+            Task { await audio.loadSettings(api: api) }
+            Task { await MeetingRecorder.shared.agent.loadSpeakMode(api: api) }
+        }) {
             MoreSheet(api: api, docs: docs, chatTitle: chatTitle, attention: attention, startAt: moreStart) { chatID, title in
                 showMore = false
                 openChat(chatID, title: title)
@@ -913,6 +916,11 @@ struct MoreSheet: View {
         .modifier(PocketLockCover(call: call))
         .presentationDetents([.large])
         .onAppear { if let startAt { path = [startAt] } }
+        .onChange(of: path) { old, new in
+            if old.contains(.settings) && !new.contains(.settings) {
+                Task { await MeetingRecorder.shared.agent.loadSpeakMode(api: api) }
+            }
+        }
     }
 
 }

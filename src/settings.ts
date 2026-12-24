@@ -900,7 +900,7 @@ export function hydrate(handlers: {
   const setSilenceVal = $any('set-silence-val');
   const setListenStt = $sel('set-listen-stt');
   // Barge controls (set-barge, set-barge-sens) moved to call-mode menu
-  // in v0.421 — see main.ts wiring of #call-mode-barge-slider. The
+  // in v0.421 — see main.ts and settings/callSettings.ts. The
   // settings-panel rows are gone; these vars stay null and the
   // applyToDOM/handler blocks below no-op gracefully.
   const setBarge = $inp('set-barge');
@@ -1536,6 +1536,7 @@ export function hydrate(handlers: {
   };
   const closePanel = () => {
     for (const guard of closeGuards) if (!guard()) return;
+    window.dispatchEvent(new CustomEvent('parley:settings-closed'));
     // Re-fetch the schema on close so changes made by parallel clients
     // (CLI, sibling tab) surface the next time the panel opens. Cheap:
     // one HTTP roundtrip; runs after the close animation starts so it

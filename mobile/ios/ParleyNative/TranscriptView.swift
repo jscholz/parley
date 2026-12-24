@@ -95,7 +95,7 @@ struct ChatScreen: View {
                         VStack(spacing: Theme.Space.xl) {
                             Greeting()
                             // One press from a cold launch: record a meeting into this new chat.
-                            if !MeetingRecorder.shared.isBusy && !audio.call.isActive && !audio.live.isActive && audio.dictation.state == .idle {
+                            if !MeetingRecorder.shared.isBusy && !audio.call.isActive && audio.dictation.state == .idle {
                                 MeetingStart(api: api) {
                                     audio.player.stop()
                                     Task { await MeetingRecorder.shared.start(linkedChat: chatID, newChat: true, styles: audio.call.styles, landing: true) }
@@ -856,23 +856,12 @@ extension MarkdownUI.Theme {
     }
 }
 
-struct MeetingStartSheet<Fields: View>: View {
-    let disabled: Bool
+private struct MicPressStyle: ButtonStyle {
     let start: () -> Void
-    @ViewBuilder let fields: () -> Fields
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            fields()
-            Button(action: start) {
-                Text("Start").frame(maxWidth: .infinity, minHeight: 36)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(disabled)
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.onChange(of: configuration.isPressed) { _, pressed in
+            if pressed { start() }
         }
-        .padding(10)
-        .frame(idealWidth: 320, maxWidth: 320)
-        .presentationCompactAdaptation(.popover)
     }
 }
 
@@ -887,7 +876,9 @@ struct ComposerVoiceButtons: View {
         if call.realtimeActive {
             CallMuteButton(call: call)
         } else {
+            // Touch down starts capture. Keep the button action for accessibility activation.
             Button(action: dictate) { BareIcon(symbol: "mic") }
+                .buttonStyle(MicPressStyle(start: dictate))
                 .disabled(call.isActive || recording)
                 .accessibilityLabel("Dictate")
         }
@@ -906,6 +897,7 @@ struct ComposerRow<Options: View, Buttons: View, DictationContent: View>: View {
     let placeholder: String
     let dictating: Bool
     let expanded: Bool
+    var meetingAPI: ParleyAPI? = nil
     @ViewBuilder let menu: () -> Options
     @ViewBuilder let trailingButtons: () -> Buttons
     @ViewBuilder let dictationRow: () -> DictationContent
@@ -917,6 +909,7 @@ struct ComposerRow<Options: View, Buttons: View, DictationContent: View>: View {
             BareIcon(symbol: "plus")
         }
         .accessibilityLabel("Attach")
+        .refreshMeetingMenu(api: meetingAPI)
     }
 
     var body: some View {
@@ -982,6 +975,7 @@ private struct ComposerBar: View {
     let send: (String, [OutgoingAttachment], Bool) async -> Bool
     /// The draft holds words that came from dictation and have not been sent yet.
     @State private var dictated = false
+    @State private var micStart = DictationStart()
     /// Where the caret was, so dictation lands there (the text box is swapped for the recording bar meanwhile).
     @State private var caret = ComposerCaret()
     @State private var loadedDraft = false
@@ -994,7 +988,6 @@ private struct ComposerBar: View {
     @State private var showPhotos = false
     @State private var showFiles = false
     @State private var showCamera = false
-    @State private var showMeetingOptions = false
     @State private var focused = false
     /// The text box reports whether its text wraps; once it does the composer is two rows until emptied.
     @State private var wraps = false
@@ -1029,12 +1022,12 @@ private struct ComposerBar: View {
             if !audio.call.isActive || audio.call.chatID != chatID || audio.call.transport == .duplex {
                 ComposerRow(call: audio.call, files: $files, text: $draft.text, focused: $focused,
                             quoteInsertion: $quoteInsertion, caret: caret, wraps: $wraps, placeholder: placeholder,
-                            dictating: dictating, expanded: expanded, menu: { attachmentOptions },
+                            dictating: dictating, expanded: expanded, meetingAPI: api, menu: { attachmentOptions },
                             trailingButtons: { trailingButtons }) {
                     if dictating {
-                        DictationRow(levels: audio.live.isActive ? audio.live.levels : audio.dictation.levels,
-                                     since: audio.live.isActive ? audio.live.since : dictationSince,
-                                     status: dictationStatus,
+                        DictationRow(levels: audio.dictation.levels,
+                                     since: dictationSince,
+                                     status: dictationStatus, offline: audio.dictation.link?.offline == true,
                                      cancel: cancelDictation, stop: { stopDictation(send: false) }, send: { stopDictation(send: true) })
                     }
                 }
@@ -1045,6 +1038,7 @@ private struct ComposerBar: View {
         .padding(.top, Theme.Space.sm)
         .padding(.bottom, Theme.Space.sm)
         .onAppear {
+            audio.dictation.prepareCue()
             draft = ComposerDraft.load(chat: chatID)
             // Nothing typed here, but a draft was left on another device: pick it up.
             if draft.text.isEmpty, let sharedDraft, !sharedDraft.isEmpty { draft.text = sharedDraft }
@@ -1061,6 +1055,9 @@ private struct ComposerBar: View {
                 Task { await audio.call.start(chat: chatID, api: api, voice: audio.voice, keyterms: audio.keyterms) }
             }
         }
+        .onChange(of: audio.dictation.state) { _, state in
+            if state == .idle { audio.dictation.prepareCue() }
+        }
         .onChange(of: wraps) { _, now in if now { expanded = true } }
         .onChange(of: draft.text) { _, text in if text.isEmpty { expanded = false } }
         .onChange(of: draft) { old, new in
@@ -1074,6 +1071,7 @@ private struct ComposerBar: View {
         // Leaving the chat before the pause below has passed: share the draft now, or it is missing from the chat
         // list's "Draft:" line and from the other devices (2026-12-17).
         .onDisappear {
+            cancelDictation()
             if loadedDraft, UserDefaults.standard.string(forKey: "draft") == nil, draft.text != lastShared {
                 lastShared = draft.text
                 onDraftChange(draft.text)
@@ -1118,15 +1116,7 @@ private struct ComposerBar: View {
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { files.append(contentsOf: urls.compactMap(AttachmentPrep.file(at:))) }
         }
-        .popover(isPresented: $showMeetingOptions, attachmentAnchor: .point(.bottomLeading)) {
-            MeetingStartSheet(disabled: MeetingRecorder.shared.isBusy || audio.call.isActive || dictating,
-                              start: {
-                                  showMeetingOptions = false
-                                  onRecordMeeting()
-                              }) {
-                MeetingStartOptions(api: api)
-            }
-        }
+        .task { await MeetingRecorder.shared.agent.loadSpeakMode(api: api) }
         .fullScreenCover(isPresented: $showCamera) {
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
                 CameraPicker { image in
@@ -1171,9 +1161,16 @@ private extension ComposerBar {
         Button("Files", systemImage: "folder") { showFiles = true }
         if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
             Divider()
-            Button("Record a meeting", systemImage: "record.circle") {
-                focused = false
-                showMeetingOptions = true
+            Menu {
+                MeetingStartOptions(api: api)
+                Divider()
+                Button("Start", systemImage: "record.circle") {
+                    focused = false
+                    onRecordMeeting()
+                }
+                .disabled(MeetingRecorder.shared.isBusy || audio.call.isActive || dictating)
+            } label: {
+                Label("Record a meeting", systemImage: "record.circle")
             }
         }
     }
@@ -1223,51 +1220,55 @@ private extension ComposerBar {
     }
 
     /// Dictating, live or recorded: the text box stays, the recording row replaces the buttons.
-    var dictating: Bool { audio.live.isActive || audio.dictation.state != .idle }
+    var dictating: Bool { audio.dictation.state != .idle }
 
     var dictationSince: Date {
         if case .recording(let since) = audio.dictation.state { return since }
         return Date()
     }
 
-    /// "Connecting…" while live dictation reaches the bridge, "Transcribing…" while a recording is turned into text.
     var dictationStatus: String? {
-        if audio.live.state == .connecting { return "Connecting…" }
-        if audio.live.state == .finishing { return "Finishing…" }
-        if audio.dictation.state != .idle, case .recording = audio.dictation.state { return nil }
-        return audio.dictation.state == .idle ? nil : "Transcribing…"
+        audio.dictation.state == .transcribing ? "Transcribing…" : nil
     }
 
-    /// The same Live transcription choice controls the mic and Turn-based calls.
     func startDictation() {
+        let touched = ProcessInfo.processInfo.systemUptime
+        guard audio.dictation.state == .idle, !audio.dictation.starting else { return }
         audio.player.stop()
-        if audio.call.liveTranscription {
+        micStart.schedule {
+            let link = audio.call.liveTranscription ? DictationLink() : nil
+            await audio.dictation.start(touched: touched, live: link)
+            guard !Task.isCancelled, audio.dictation.isRecording else { return }
+            audio.dictation.onCaptureFailure = { stopDictation(send: false) }
+            guard let link, audio.dictation.link === link else { return }
             caret.view?.beginLive(at: caret.location)
             let vocabulary = Set(audio.keyterms)
-            audio.live.onWords = { [weak view = caret.view] words, final in view?.liveWords(words, final: final, vocabulary: vocabulary) }
-            Task { await audio.live.start(chat: chatID, api: api, keyterms: audio.keyterms) }
-        } else {
-            Task { await audio.dictation.start() }
+            link.onRestart = { [weak view = caret.view, weak link] in
+                guard let view, view.canReplayDictation else { link?.onWords = nil; return }
+                view.restartLive()
+            }
+            link.onWords = { [weak view = caret.view] words, final in
+                view?.liveWords(words, final: final, vocabulary: vocabulary)
+            }
+            link.start(api: api, chat: chatID, terms: audio.keyterms, twoPass: audio.dictationTwoPass)
         }
     }
 
     func stopDictation(send: Bool) {
-        if audio.live.isActive {
-            guard audio.live.state != .finishing else { return }
-            dictated = true
-            if audio.dictationTwoPass {
-                // Two-pass: the whole dictation transcribed again in one pass replaces the live text (memo-quality
-                // punctuation); the live text stays if that fails or the user typed meanwhile.
-                let vocabulary = Set(audio.keyterms)
-                Task {
-                    if let polished = await audio.live.finish() { caret.view?.replaceDictated(with: polished, vocabulary: vocabulary) }
-                    caret.view?.endLive()
-                    if send { submit() }
+        guard audio.dictation.isRecording else { return }
+        if audio.dictation.link != nil {
+            Task {
+                guard audio.dictation.isRecording else { return }
+                let words = await audio.dictation.finish(api: api, keyterms: audio.keyterms) {
+                    caret.view?.canReplayDictation == true
                 }
-            } else {
-                audio.live.stop()
-                caret.view?.endLive()
-                if send { submit() }
+                if let words {
+                    caret.view?.replaceDictated(with: words, vocabulary: Set(audio.keyterms))
+                    dictated = true
+                }
+                let edited = caret.view?.hasEditedDictation == true
+                caret.view?.endLive(keepInterim: words == nil)
+                if send && (words != nil || edited) { submit() }
             }
         } else {
             Task { await takeDictation(sendNow: send) }
@@ -1275,12 +1276,9 @@ private extension ComposerBar {
     }
 
     func cancelDictation() {
-        if audio.live.isActive {
-            audio.live.cancel()
-            caret.view?.endLive()
-        } else {
-            audio.dictation.cancel()
-        }
+        micStart.cancel()
+        caret.view?.cancelLive()
+        audio.dictation.cancel()
     }
 
     func takeDictation(sendNow: Bool) async {
@@ -1299,19 +1297,25 @@ private struct DictationRow: View {
     let levels: [Double]
     let since: Date
     let status: String?
+    let offline: Bool
     let cancel: () -> Void
     let stop: () -> Void
     let send: () -> Void
 
     var body: some View {
         HStack(spacing: Theme.Space.sm) {
-            Button(action: cancel) { BareIcon(symbol: "xmark") }.accessibilityLabel("Stop dictating and drop the unfinished phrase")
+            Button(action: cancel) { BareIcon(symbol: "xmark") }.accessibilityLabel("Cancel dictation")
             if let status {
                 ProgressView().controlSize(.small)
                 Text(status).font(Theme.Fonts.small).foregroundStyle(Theme.Colors.textSecondary)
                 Spacer()
             } else {
-                Waveform(levels: levels).frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+                VStack(spacing: 0) {
+                    Waveform(levels: levels).frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+                    if offline {
+                        Text("Offline, still recording").font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                    }
+                }
                 Text(since, style: .timer).font(Theme.Fonts.small.monospacedDigit()).foregroundStyle(Theme.Colors.textSecondary)
             }
             Button(action: stop) {
@@ -1319,11 +1323,15 @@ private struct DictationRow: View {
                     .background(Theme.Colors.surfaceRaised, in: Circle())
             }
             .accessibilityLabel("Stop dictating")
+            .disabled(status != nil)
+            .opacity(status == nil ? 1 : 0.4)
             Button(action: send) {
                 Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).symbolRenderingMode(.palette)
                     .foregroundStyle(Theme.Colors.onAccent, Theme.Colors.accent).frame(width: 40, height: 44)
             }
             .accessibilityLabel("Stop and send")
+            .disabled(status != nil)
+            .opacity(status == nil ? 1 : 0.4)
         }
         .buttonStyle(.plain)
         .foregroundStyle(Theme.Colors.text)

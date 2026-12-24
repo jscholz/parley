@@ -1,5 +1,15 @@
 import Foundation
 
+struct CallMenuVisibility {
+    let caret: Bool
+    let privacy: Bool
+
+    init(advanced: Bool, realtime: Bool, selection: CallStyle, offRecord: Bool) {
+        privacy = offRecord || (advanced && realtime)
+        caret = offRecord || advanced || selection == .realtime
+    }
+}
+
 struct CallPrivacy: Equatable, Sendable {
     var keepAudio: Bool
     var offRecord: Bool

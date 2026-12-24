@@ -176,7 +176,7 @@ export function callButtonLabel(style: CallStyle, video: boolean): string {
 export function menuRows(available: readonly CallStyle[], style: CallStyle, advanced: boolean, bargePossible: boolean): {
   picker: boolean; camera: boolean; speak: boolean; barge: boolean; menu: boolean;
 } {
-  const picker = available.length > 1;
+  const picker = advanced && available.length > 1;
   const camera = style === 'realtime';
   const speak = advanced && style === 'turn-based';
   const barge = advanced && style === 'turn-based' && bargePossible;

@@ -698,14 +698,20 @@ def peer_stt(peer, base_spec):
     return get_stt_provider(spec)
 
 
+def start_pcm_stream(peer, config, audio):
+    """Start the stream-mode consumer for a backpressured PCM source."""
+    peer.extra["stt_provider"] = peer_stt(peer, config.stt)
+    return asyncio.create_task(_run_stt(peer, config, audio, None))
+
+
 async def _run_stt(
     peer,
     voice_config: VoiceConfig,
     pcm_q: "asyncio.Queue[Optional[bytes]]",
-    pump_task: asyncio.Task,
+    pump_task: Optional[asyncio.Task],
 ) -> None:
     """Consume the PCM queue, drive the STT provider, forward transcripts to the data channel."""
-    stt = peer_stt(peer, voice_config.stt)
+    stt = peer.extra["stt_provider"] if pump_task is None else peer_stt(peer, voice_config.stt)
     # Two-pass dictation's batch transcript uses this peer's provider (its keyterms).
     peer.extra["stt_provider"] = stt
 
@@ -718,6 +724,11 @@ async def _run_stt(
     silence_frame = bytes(640)
 
     async def _pcm_iter() -> AsyncIterator[bytes]:
+        if pump_task is None:
+            # Socket PCM is already framed, with no playback or echo gate.
+            while (chunk := await pcm_q.get()) is not None:
+                yield chunk
+            return
         tts_track = peer.extra.get("tts_track")
         # Bridge-side BargePolicy — set in attach() if silero-vad is
         # available. Fed every mic frame here BEFORE the half-duplex
@@ -1025,7 +1036,9 @@ async def _run_stt(
                 # sentinel, so the track is gone and there is nothing left
                 # to reconnect to.
                 break
-            if pump_task.done():
+            if pump_task is None and peer.extra.get("dictation_finishing"):
+                break
+            if pump_task is not None and pump_task.done():
                 break
             attempt += 1
             delay = min(STT_RETRY_MAX_S, STT_RETRY_BASE_S * (2 ** (attempt - 1)))
@@ -1049,7 +1062,7 @@ async def _run_stt(
             await stt.aclose()
         except Exception:  # pragma: no cover
             pass
-        if not pump_task.done():
+        if pump_task is not None and not pump_task.done():
             pump_task.cancel()
             try:
                 await pump_task
@@ -1154,6 +1167,9 @@ def send_data_channel(peer, payload: dict) -> bool:
     only flips True after a successful send so a too-early send doesn't
     consume the once-per-turn flag).
     """
+    sink = getattr(peer, "event_sink", None)
+    if sink is not None:
+        return sink(payload)
     dc = peer.data_channel
     if dc is None:
         return False
@@ -1296,12 +1312,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
                 await peer.on_transcript(recovered_text, True)
             except Exception as e:  # pragma: no cover
                 logger.warning("[stt-bridge] peer %s on_transcript hook raised: %s", peer.peer_id, e)
-        send_data_channel(peer, {
-            "type": "transcript",
-            "text": recovered_text,
-            "is_final": True,
-            "role": "user",
-        })
+        send_data_channel(peer, vp.stream_words(recovered_text, True))
 
     if peer.on_transcript is not None:
         try:
@@ -1312,12 +1323,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
     if not tx.text and not tx.is_final:
         return
 
-    send_data_channel(peer, {
-        "type": "transcript",
-        "text": tx.text,
-        "is_final": tx.is_final,
-        "role": "user",
-    })
+    send_data_channel(peer, vp.stream_words(tx.text, tx.is_final))
 
 
 async def dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[str] = None) -> None:
@@ -1473,10 +1479,7 @@ class _ParleyStreamReader:
             # arming envelope. Same for a reply silenced by a barge.
             if not tts_delta:
                 return
-            send_data_channel(self.peer, {
-                "type": "transcript", "text": delta,
-                "is_final": False, "role": "assistant",
-            })
+            send_data_channel(self.peer, vp.stream_words(delta, False, "assistant"))
             return
 
         if event_name == "reply_final":
@@ -1497,12 +1500,7 @@ class _ParleyStreamReader:
             # Forward end-of-reply to the data channel for the PWA
             # streaming-cursor drop. (PWA also has its own subscriber;
             # this is parity with the legacy per-utterance path.)
-            send_data_channel(self.peer, {
-                "type": "transcript",
-                "text": "",
-                "is_final": True,
-                "role": "assistant",
-            })
+            send_data_channel(self.peer, vp.stream_words("", True, "assistant"))
             return
 
         # Other envelope types (typing, tool_call, tool_result, error,
@@ -1748,10 +1746,7 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
                     try: await peer.on_transcript(delta, False)
                     except Exception: pass
                 if speak:
-                    send_data_channel(peer, {
-                        "type": "transcript", "text": delta,
-                        "is_final": False, "role": "assistant",
-                    })
+                    send_data_channel(peer, vp.stream_words(delta, False, "assistant"))
             return False
         if event_name == "response.completed":
             logger.info(
@@ -1800,10 +1795,7 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
             # round) behind it. See the comment there.
             if not tts_delta:
                 return False
-            send_data_channel(peer, {
-                "type": "transcript", "text": delta,
-                "is_final": False, "role": "assistant",
-            })
+            send_data_channel(peer, vp.stream_words(delta, False, "assistant"))
             return False
         if event_name == "reply_final":
             logger.info(
@@ -1860,12 +1852,7 @@ async def _dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[
                         text_queue.put_nowait(None)
                     except asyncio.QueueFull:
                         pass
-                send_data_channel(peer, {
-                    "type": "transcript",
-                    "text": "",
-                    "is_final": True,
-                    "role": "assistant",
-                })
+                send_data_channel(peer, vp.stream_words("", True, "assistant"))
                 logger.info(
                     "[stt-bridge] peer %s dispatch finally (route=responses cumulative_len=%d)",
                     peer.peer_id, len(prev_cumulative),

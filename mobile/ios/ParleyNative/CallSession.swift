@@ -359,6 +359,7 @@ final class CallSession {
             guard let self, self.recordedTurn.sample(level, at: Date(), silence: self.silence) else { return }
             self.finishRecording()
         }
+        clip.onCaptureFailure = { [weak self] in self?.finishRecording() }
         await clip.start(call: self) { self.recorder === clip }
         guard recorder === clip else { return }
         guard clip.isRecording else { return fail(clip.error ?? "Couldn't start recording.") }
@@ -979,7 +980,6 @@ struct CallButton: View {
         return call.selection == .realtime && call.camera.wanted
     }
 
-    @State private var showingOptions = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1009,84 +1009,77 @@ struct CallButton: View {
             }
         }
         .accessibilityLabel(video ? "Start a Realtime video call" : "Start a call, " + call.selection.label)
-        if advanced || call.privacy.offRecord || call.styles.count > 1 || call.selection == .realtime {
-            Button { showingOptions = true } label: {
+        if CallMenuVisibility(advanced: advanced, realtime: call.styles.contains(.realtime),
+                              selection: call.selection, offRecord: call.privacy.offRecord).caret {
+            Menu {
+                CallMenuFields(advanced: advanced, styles: call.styles,
+                               selection: Binding(get: { call.selection }, set: { call.selection = $0 }),
+                               camera: Binding(get: { video }, set: { call.camera.wanted = $0 }),
+                               privacy: Binding(get: { call.privacy.offRecord }, set: { call.chooseOffRecord($0) }),
+                               replies: Binding(get: { call.serverVoice }, set: { call.serverVoice = $0 }),
+                               sensitivity: Binding(get: { call.sensitivity }, set: { call.sensitivity = $0 }),
+                               transcription: call.liveTranscription)
+            } label: {
                 Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
                     .frame(width: 30, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Call options, " + call.selection.label)
-            .popover(isPresented: $showingOptions) {
-                ViewThatFits(in: .vertical) {
-                    options(advanced: advanced).fixedSize(horizontal: false, vertical: true)
-                    ScrollView { options(advanced: advanced) }
-                }
-                .frame(idealWidth: 320, maxWidth: 320)
-                .presentationCompactAdaptation(.popover)
-            }
         }
-    }
-
-    func options(advanced: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if call.styles.count > 1 {
-                Picker("Call style", selection: Binding(get: { call.selection }, set: { call.selection = $0 })) {
-                    ForEach(call.styles, id: \.self) { style in Text(style.label).tag(style) }
-                }
-                .pickerStyle(.segmented)
-                .disabled(call.privacy.offRecord)
-                Text(call.privacy.offRecord ? "The voice model answers alone." :
-                     call.selection == .realtime ? "Talk live with a voice model and the agent." :
-                     "The agent replies after you finish speaking.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-            }
-            if call.selection == .realtime {
-                VoiceOptionSwitch(title: "Camera", icon: "video",
-                                  isOn: Binding(get: { video }, set: { call.camera.wanted = $0 }))
-            }
-            if call.privacy.offRecord || (advanced && call.styles.contains(.realtime)) {
-                VoiceOptionSwitch(title: "Off the record", icon: "lock",
-                                  isOn: Binding(get: { call.privacy.offRecord }, set: { call.chooseOffRecord($0) }))
-            }
-            if advanced {
-                if call.selection == .turnBased {
-                    if call.styles.count > 1 || call.privacy.offRecord { Divider() }
-                    VoiceOptionSwitch(title: "Speak replies", icon: "speaker.wave.2",
-                                      isOn: Binding(get: { call.serverVoice }, set: { call.serverVoice = $0 }))
-                    VStack(spacing: 0) {
-                        HStack(spacing: 10) {
-                            Image(systemName: "slider.horizontal.3").frame(width: 22).foregroundStyle(.secondary)
-                            Text("Barge sensitivity")
-                            Spacer()
-                            Text(call.sensitivity == 0 ? "Off" : "\(call.sensitivity)%").monospacedDigit()
-                        }
-                        Slider(value: Binding(get: { Double(call.sensitivity) }, set: { call.sensitivity = Int($0) }),
-                               in: 0...100, step: 5)
-                            .accessibilityLabel("Barge sensitivity")
-                    }
-                    .padding(10)
-                    .disabled(!call.liveTranscription || !call.serverVoice)
-                }
-            }
-        }
-        .font(.subheadline)
-        .padding(10)
     }
 }
 
-struct VoiceOptionSwitch: View {
-    let title: String
-    let icon: String
-    @Binding var isOn: Bool
+struct CallMenuFields: View {
+    let advanced: Bool
+    let styles: [CallStyle]
+    @Binding var selection: CallStyle
+    @Binding var camera: Bool
+    @Binding var privacy: Bool
+    @Binding var replies: Bool
+    @Binding var sensitivity: Int
+    let transcription: Bool
 
     var body: some View {
-        Toggle(isOn: $isOn) {
-            HStack(spacing: 10) {
-                Image(systemName: icon).frame(width: 22).foregroundStyle(.secondary)
-                Text(title).foregroundStyle(Theme.Colors.text)
+        if selection == .realtime {
+            Toggle(isOn: $camera) { Label("Camera", systemImage: "video") }
+        }
+        if CallMenuVisibility(advanced: advanced, realtime: styles.contains(.realtime),
+                              selection: selection, offRecord: privacy).privacy {
+            Toggle(isOn: $privacy) { Label("Off the record", systemImage: "eye.slash") }
+        }
+        if advanced {
+            if styles.count > 1 {
+                Section { CallStylePicker(selection: $selection).disabled(privacy) }
+            }
+            if selection == .turnBased {
+                Toggle(isOn: $replies) { Label("Speak replies", systemImage: "speaker.wave.2") }
+                Menu {
+                    Picker("Barge sensitivity", selection: $sensitivity) {
+                        ForEach(0...20, id: \.self) { step in
+                            Text(step == 0 ? "Off" : "\(step * 5)%").tag(step * 5)
+                        }
+                    }.pickerStyle(.inline)
+                } label: {
+                    Label("Barge sensitivity", systemImage: "slider.horizontal.3")
+                    Text(sensitivity == 0 ? "Off" : "\(sensitivity)%")
+                }
+                .disabled(!transcription || !replies)
             }
         }
-        .toggleStyle(.switch)
-        .padding(.horizontal, 10).frame(minHeight: 44)
+    }
+}
+
+struct CallStylePicker: View {
+    @Binding var selection: CallStyle
+
+    var body: some View {
+        Picker("Call style", selection: $selection) {
+            ForEach([CallStyle.realtime, .turnBased], id: \.self) { style in
+                VStack(alignment: .leading) {
+                    Text(style.label)
+                    Text(style == .realtime ? "Talk naturally and interrupt at any time." :
+                            "You speak, then the agent replies.")
+                }.tag(style)
+            }
+        }.pickerStyle(.inline)
     }
 }

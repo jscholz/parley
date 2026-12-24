@@ -7,6 +7,9 @@
 // "pill sheet" recorder.ts's rename/diarize comments point at — those
 // rows land here when they ship.
 
+import { agentChoice, agentOptions, agentSettings, choiceRow, menuRow } from '../ui/menuRows.ts';
+import { getAgentLabel } from '../config.ts';
+import * as settings from '../settings.ts';
 import { confirmDialog } from '../confirmDialog.ts';
 import {
   cancelMeetingCapture, restoreDiscardedCapture, getCaptureState,
@@ -43,25 +46,43 @@ export function openPillSheet(): void {
   status.className = 'capture-sheet-sub';
   options.append(status);
   sheet.append(options);
-  const rows = Array.from(controls?.querySelectorAll('button') ?? [], button => {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'capture-sheet-row';
-    row.onclick = () => { dismiss(); button.click(); };
-    options.append(row);
-    return { button, row };
+  const camera = controls?.querySelector<HTMLButtonElement>('#meeting-camera');
+  const invite = controls?.querySelector<HTMLButtonElement>('#meeting-invite');
+  const voice = controls?.querySelector<HTMLButtonElement>('#meeting-voice');
+  const cameraRow = menuRow(document.createElement('button'), 'camera', 'Camera');
+  const host = document.createElement('div');
+  const mute = menuRow(document.createElement('button'), 'voice', 'Mute ' + getAgentLabel());
+  const lock = menuRow(document.createElement('button'), 'lock', 'Pocket lock');
+  lock.setAttribute('aria-checked', 'false');
+  lock.onclick = () => {
+    dismiss();
+    document.getElementById('capture-pill-lock')?.click();
+  };
+  options.append(cameraRow, host, mute, lock);
+  cameraRow.onclick = () => camera?.click();
+  mute.onclick = () => voice?.click();
+  const included = () => invite?.getAttribute('aria-pressed') === 'true';
+  const agent = choiceRow(host, 'agent', getAgentLabel(), agentOptions, value => {
+    const next = agentSettings(value, settings.get().meetingAgentSpeak);
+    if (next.speak !== settings.get().meetingAgentSpeak) settings.set('meetingAgentSpeak', next.speak);
+    if (next.include !== included()) invite?.click();
+    syncControls();
   });
   function syncControls(): void {
     options.hidden = !controls || controls.hidden;
     status.textContent = controls?.querySelector('.meeting-status')?.textContent ?? '';
-    for (const { button, row } of rows) {
-      row.hidden = button.hidden;
-      row.textContent = button.title;
-    }
+    cameraRow.setAttribute('aria-checked', camera?.getAttribute('aria-pressed') ?? 'false');
+    mute.hidden = !voice || voice.hidden;
+    mute.setAttribute('aria-checked', voice?.getAttribute('aria-pressed') ?? 'false');
+    host.hidden = !invite || invite.hidden;
+    mute.querySelector('.menu-label')!.textContent = 'Mute ' + getAgentLabel();
+    agent.paint(agentChoice(included(), settings.get().meetingAgentSpeak), getAgentLabel());
   }
+  window.addEventListener('parley:agent-profile', syncControls);
+  window.addEventListener('parley:settings-changed', syncControls);
   const observer = new MutationObserver(syncControls);
   syncControls();
-  if (controls) observer.observe(controls, { subtree: true, attributes: true, attributeFilter: ['hidden', 'title'] });
+  if (controls) observer.observe(controls, { subtree: true, attributes: true, attributeFilter: ['hidden', 'aria-pressed', 'title', 'data-live'] });
 
   const discard = document.createElement('button');
   discard.type = 'button';
@@ -84,11 +105,19 @@ export function openPillSheet(): void {
 
   const dismiss = () => {
     document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('parley:agent-profile', syncControls);
+    window.removeEventListener('parley:settings-changed', syncControls);
     observer.disconnect();
     overlay.remove();
   };
   const onKey = (ev: KeyboardEvent) => {
-    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); dismiss(); }
+    if (ev.key !== 'Escape' && ev.key !== 'ArrowLeft') return;
+    if (!agent.closeAndFocus()) {
+      if (ev.key !== 'Escape') return;
+      dismiss();
+    }
+    ev.preventDefault();
+    ev.stopPropagation();
   };
   document.addEventListener('keydown', onKey, true);
   overlay.addEventListener('click', (ev) => { if (ev.target === overlay) dismiss(); });

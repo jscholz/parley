@@ -731,16 +731,7 @@
        options menu. src/settings/callSettings.ts wires them. -->
   <div class="settings-group" data-section="voice-calls" data-nav-target="voice" hidden>
     <div class="group-label">Calls</div>
-    <div class="row" id="row-call-style">
-      <div class="row-text">
-        <label for="set-call-style">Call style</label>
-        <span class="hint">what the call button starts on this device. Turn-based: the agent answers after you finish speaking, read aloud. Realtime: a voice model talks with you and asks the agent</span>
-      </div>
-      <div class="row-control"><select id="set-call-style">
-        <option value="turn-based">Turn-based</option>
-        <option value="realtime">Realtime</option>
-      </select></div>
-    </div>
+    <div class="row row-wide" id="row-call-style" hidden></div>
     <div class="row" data-advanced>
       <div class="row-text">
         <label for="set-call-keep-audio">Keep call audio for troubleshooting</label>
@@ -1036,24 +1027,8 @@
           <span data-glyph="chevronDown" data-glyph-size="16"></span>
         </button>
         <div id="meeting-menu" role="group" aria-label="Meeting options" class="mic-mode-menu call-mode-menu" hidden>
-          <div class="call-style-group" role="radiogroup" aria-label="Meeting type">
-            <button type="button" class="mic-toggle-row call-style-row" role="radio" aria-checked="true" data-meeting-mode="audio">
-              Audio
-            </button>
-            <button type="button" class="mic-toggle-row call-style-row" role="radio" aria-checked="false" data-meeting-mode="video">Video</button>
-          </div>
-          <button type="button" id="meeting-join" class="mic-toggle-row" role="switch" aria-checked="false" hidden>
-            <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="inviteAgent" data-glyph-size="18"></span></span>
-            <span class="mic-toggle-label">Include agent</span>
-            <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
-          </button>
-          <fieldset id="meeting-speak-options" hidden>
-            <legend>Agent speaks</legend>
-            <div class="call-style-group">
-              <label><input type="radio" name="meeting-speak-mode" value="addressed"> When addressed</label>
-              <label><input type="radio" name="meeting-speak-mode" value="free"> Freely</label>
-            </div>
-          </fieldset>
+          <button id="meeting-video" aria-checked="false"></button>
+          <div id="meeting-agent" hidden></div>
           <button id="meeting-confirm" type="button" hidden>Start</button>
         </div>
       </div>
@@ -1107,7 +1082,6 @@
         <button id="meeting-voice" class="capture-pill-btn" type="button" hidden aria-pressed="false">
           <svg class="voice-waveform" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 8v4m4-7v10m4-13v16m4-13v10m4-7v4"/></svg>
         </button>
-        <select id="meeting-speak" aria-label="Agent speaks" title="Agent speaks" hidden><option value="addressed">When addressed</option><option value="free">Freely</option></select>
         <button id="meeting-camera" class="capture-pill-btn" type="button"></button>
       </div>
       <!-- Destructive actions stay in the overflow sheet behind confirmation. -->
@@ -1236,57 +1210,18 @@
                the call button inside the composer bubble (box round 1, "like
                Claude"). Opened by the caret, a right-click on the call button,
                a long press on it (touch) or a tap on it during a call.
-               Top: the call STYLE, per device (src/audio/realtime/callStyle.ts),
-               shown only when the box can do both; the Camera switch for a
-               Realtime call. Advanced mode adds Off the record, and for turn-based calls
-               Speak replies, barge sensitivity and VAD source. With nothing to
-               show, the caret is hidden. -->
+               Advanced adds style, privacy and turn-based options. -->
           <div class="call-mode-wrap">
-            <button id="btn-call-mode" class="composer-chevron" type="button" aria-label="Call options" aria-haspopup="true" aria-expanded="false">
+            <button id="btn-call-mode" class="composer-chevron" type="button" aria-label="Call options" aria-controls="call-mode-menu" aria-expanded="false">
               <span data-glyph="chevronDown" data-glyph-size="16"></span>
             </button>
-            <div id="call-mode-menu" class="mic-mode-menu call-mode-menu" role="menu" aria-label="Call options" aria-hidden="true" hidden>
-              <div class="call-style-group" role="group" aria-label="Call style" data-call-picker>
-                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="turn-based" aria-checked="false">Turn-based</button>
-                <button type="button" class="mic-toggle-row call-style-row" role="menuitemradio" data-call-style="realtime" aria-checked="false">Realtime</button>
-              </div>
-              <div class="mic-toggle-sub call-description" data-call-picker></div>
-              <button type="button" class="mic-toggle-row call-camera-row" role="switch" data-call-camera aria-checked="false" hidden>
-                <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="videoCall" data-glyph-size="18"></span></span>
-                <span class="mic-toggle-text"><span class="mic-toggle-label">Camera</span></span>
-                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
-              </button>
-              <button type="button" class="mic-toggle-row" role="switch" data-call-private aria-checked="false" hidden>
-                <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="pocketLock" data-glyph-size="18"></span></span>
-                <span class="mic-toggle-text"><span class="mic-toggle-label">Off the record</span></span>
-                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
-              </button>
-              <div class="call-menu-sep" role="separator" data-call-adv-sep hidden></div>
-              <button type="button" class="mic-toggle-row" role="switch" data-toggle="tts" data-call-adv="speak" aria-checked="false" hidden>
-                <span class="mic-menu-icon" aria-hidden="true"><span data-glyph="speak" data-glyph-size="18"></span></span>
-                <span class="mic-toggle-text"><span class="mic-toggle-label">Speak replies</span></span>
-                <span class="mic-toggle-switch" aria-hidden="true"><span class="mic-toggle-thumb"></span></span>
-              </button>
-              <!-- Barge: combined ON/OFF + sensitivity. Slider value 0
-                   = OFF; 5–100 = ON with that sensitivity. Turn-based
-                   calls only, and not where barge is acoustically
-                   impossible (audio/shared/headphones.ts). -->
-              <div id="call-mode-barge-row" class="mic-barge-row" role="group" data-call-adv="barge" aria-label="Barge sensitivity" title="How easily talking interrupts the reply. 0% = off; higher = more sensitive (more interruptions, more false fires)." hidden>
-                <span class="mic-barge-label">Barge sensitivity</span>
-                <input type="range" id="call-mode-barge-slider" min="0" max="100" step="5" value="60" aria-label="Barge sensitivity (0 = off, higher = more sensitive)" title="0% = off · higher = more sensitive">
-                <span class="mic-barge-val" id="call-mode-barge-val">60%</span>
-              </div>
-              <!-- VAD source override — testing scaffolding for the
-                   bridge-VAD migration (src/audio/shared/vadRouting.ts).
-                   Advanced, turn-based calls only, like Barge. -->
-              <div id="call-mode-vad-row" class="mic-vad-row" role="group" data-call-adv="vad" aria-label="VAD source" title="Where speech detection runs. Auto picks per device (iOS=client, others=bridge). Pin one to A/B test." hidden>
-                <span class="mic-vad-label">VAD source</span>
-                <div class="mic-vad-options" role="radiogroup">
-                  <button type="button" class="mic-vad-option" data-vad-option="auto" role="radio" aria-checked="true">Auto</button>
-                  <button type="button" class="mic-vad-option" data-vad-option="client" role="radio" aria-checked="false">Client</button>
-                  <button type="button" class="mic-vad-option" data-vad-option="bridge" role="radio" aria-checked="false">Bridge</button>
-                </div>
-              </div>
+            <div id="call-mode-menu" class="mic-mode-menu call-mode-menu" role="group" aria-label="Call options" aria-hidden="true" hidden>
+              <button data-call-camera hidden></button>
+              <button data-call-private hidden></button>
+              <div data-call-picker hidden></div>
+              <button data-toggle="tts" data-call-adv="speak" hidden></button>
+              <div id="call-mode-barge-row" data-call-adv="barge" hidden></div>
+              <div id="call-mode-vad-row" data-call-adv="vad" hidden></div>
             </div>
           </div>
         </div>

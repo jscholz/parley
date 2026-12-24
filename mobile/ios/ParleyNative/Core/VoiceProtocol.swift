@@ -6,6 +6,7 @@ struct VoiceProtocol: Sendable {
     enum Transport: String { case dc, socket, signaling }
     enum Failure: String, Error { case invalid, version }
     enum Kind: String, Sendable {
+        case ack, finish, streamWords = "transcript", dictationFinal = "dictation-final"
         case offer, answer, start, ready, error, listening
         case sttDown = "stt-down", sttUp = "stt-up"
         case state = "live-state", transcript = "live-transcript", delegation = "live-delegation"
@@ -22,6 +23,7 @@ struct VoiceProtocol: Sendable {
     let kind: Kind
 
     let state, detail, code, captureID, role, text, itemID, speakMode: String?
+    let sequence: Int?
     let secondsLeft: Double?
     let isFinal: Bool?
     let interrupted, speakControl, playbackAck: Bool
@@ -66,6 +68,7 @@ struct VoiceProtocol: Sendable {
     private init(kind: Kind, fields: [String: Any]) {
         self.kind = kind
         self.fields = fields.mapValues(Value.init)
+        sequence = fields["seq"] as? Int
         state = fields["state"] as? String
         detail = fields["detail"] as? String
         code = fields["code"] as? String
@@ -122,6 +125,10 @@ struct VoiceProtocol: Sendable {
         case .start:
             return (["mode": .string, "meeting": .string, "capture_id": .string, "chat_id": .string,
                      "liveCallSave": .string, "muted": .bool], admission.merging(["continuous_pcm": .bool]) { _, new in new })
+        case .ack: return (["seq": .integer], [:])
+        case .finish: return ([:], ["two_pass": .bool])
+        case .streamWords: return (["role": .string, "text": .string, "is_final": .bool], [:])
+        case .dictationFinal: return (["id": .nullable], ["text": .string, "error": .string])
         case .ready: return ([:], ["speak_control": .bool])
         case .error: return ([:], ["code": .string])
         case .state: return (["state": .string], ["detail": .string])
@@ -179,10 +186,16 @@ struct VoiceProtocol: Sendable {
                 if (input["conv_name"] as? String ?? "").isEmpty && !name.isEmpty { input["conv_name"] = name }
             }
         }
-        if policy == .strict, kind == .start, input["mode"] as? String != "live" || input["liveCallSave"] as? String != "off" {
+        if transport != .socket && [Kind.streamWords, .dictationFinal, .finish, .ack].contains(kind) { return nil }
+        let dictation = transport == .socket && kind == .start && input["sample_rate"] != nil
+        if policy == .strict, kind == .start, !dictation, input["mode"] as? String != "live" || input["liveCallSave"] as? String != "off" {
             throw Failure.invalid
         }
-        let (required, optional) = shape(kind, transport)
+        var (required, optional) = shape(kind, transport)
+        if dictation {
+            required = ["take_id": .string, "chat_id": .string, "sample_rate": .integer, "keyterms": .strings]
+            optional = ["resume_from": .integer]
+        }
         var fields: [String: Any] = [:]
         for (key, rule) in required.merging(optional, uniquingKeysWith: { _, new in new }) {
             guard let value = input[key] else {
@@ -208,6 +221,15 @@ struct VoiceProtocol: Sendable {
             throw Failure.invalid
         }
         return try JSONSerialization.data(withJSONObject: checked.object, options: .withoutEscapingSlashes)
+    }
+
+    static func dictation(chat: String, take: String, terms: [String], resume: Int) -> VoiceProtocol {
+        VoiceProtocol(kind: .start, fields: ["chat_id": chat, "take_id": take, "sample_rate": 16000,
+                                              "keyterms": terms, "resume_from": resume])
+    }
+
+    static func finish(twoPass: Bool) -> VoiceProtocol {
+        VoiceProtocol(kind: .finish, fields: ["two_pass": twoPass])
     }
 
     static func offer(sdp: String, chat: String, keyterms: [String], save: LiveCallSave) -> VoiceProtocol {

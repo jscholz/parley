@@ -56,7 +56,8 @@ export default async function run({ page, log }) {
       prefs.set('meetingAgentEcho', scenario === 'server' ? 'server' : 'browser');
     }, scenario);
     await page.click('#meeting-options');
-    if (await page.isChecked('#meeting-join') !== !mid) await page.click('#meeting-join');
+    await page.click('#meeting-agent > button');
+    await page.click(mid ? '#meeting-agent [data-value=none]' : '#meeting-agent [data-value=addressed]');
     await page.keyboard.press('Escape');
     segments.length = journal.length = 0;
     const offered = page.waitForRequest('**/api/rtc/offer');

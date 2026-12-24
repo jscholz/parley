@@ -6,8 +6,6 @@ import SwiftUI
 @MainActor @Observable
 final class AudioServices {
     let dictation = Dictation()
-    /// Words streaming into the text box as they are spoken (when Live dictation is on).
-    let live = LiveDictation()
     let player = ReplyPlayer()
     let call = CallSession()
 
@@ -60,59 +58,228 @@ final class Dictation {
     /// Loudness that fills a bar. Speech with the system's voice processing off sits around 0.05–0.15 RMS.
     private static let fullScale: Float = 0.1
 
-    private let engine = AVAudioEngine()
+    private var engine: AVAudioEngine?
+    private var hardwareFormat: AVAudioFormat?
+    private var inputUID: String?
     private var writer: AudioWriter?
+    private let cue = RecordingCue()
+    private var audible = false
+    private var observers: [NSObjectProtocol] = []
+    private var pendingRoutes = Set<UInt>()
+    private var recovery: Task<Void, Never>?
+    private var watchdog: Task<Void, Never>?
+    private var interrupted = false
+    private var lastAudio = Date()
+    var onCaptureFailure: (() -> Void)?
+
+    func prepareCue() {
+        if state == .idle && !starting && AudioOwner.shared.current == .none { cue.prepare() }
+    }
+    private(set) var link: DictationLink?
+    private(set) var starting = false
+    private var restoreHaptics = false
+    private var transcription: Task<String, Error>?
+    private var cancelled = false
+    private var generation = UUID()
     private let file = FileManager.default.temporaryDirectory.appendingPathComponent("parley-\(UUID()).m4a")
     var onLevel: ((Double) -> Void)?
 
     var isRecording: Bool { if case .recording = state { return true } else { return false } }
 
-    func start(call: CallSession? = nil, stillWanted: () -> Bool = { true }) async {
-        guard state == .idle else { return }
+    func start(call: CallSession? = nil, touched: TimeInterval = ProcessInfo.processInfo.systemUptime,
+               live: DictationLink? = nil, stillWanted: () -> Bool = { true }) async {
+        guard state == .idle, !starting else { return }
+        starting = true
+        defer { starting = false }
+        generation = UUID()
+        let run = generation
+        cancelled = false
         error = nil
         // The meeting recorder owns the microphone and the audio session while it runs.
         guard !NativeRecorder.shared.isRunning else {
             error = "Dictation is off while a meeting is being recorded."
             return
         }
-        guard await AVAudioApplication.requestRecordPermission() else {
+        if AVAudioApplication.shared.recordPermission != .granted,
+           !(await AVAudioApplication.requestRecordPermission()) {
             error = "Microphone access is off. Turn it on in Settings › Parley."
             return
         }
-        guard stillWanted(), state == .idle, !Task.isCancelled else { return }
+        guard !cancelled, stillWanted(), state == .idle, !Task.isCancelled else { return }
         if let reason = AudioOwner.shared.recordClip(self, for: call) { error = reason; return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            if call == nil && Haptics.enabled && !session.allowHapticsAndSystemSoundsDuringRecording {
+                try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+                restoreHaptics = true
+            }
             try session.setActive(true)
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else { throw NSError(domain: "Parley", code: 2) }
             try? FileManager.default.removeItem(at: file)
-            // Speech-sized AAC at the microphone's own rate: a format the server accepts as is.
             let output = try AVAudioFile(forWriting: file, settings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate, AVNumberOfChannelsKey: format.channelCount,
-                AVEncoderBitRateKey: 40_000 * Int(format.channelCount),
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
+                AVEncoderBitRateKey: 40000,
             ], commonFormat: .pcmFormatFloat32, interleaved: false)
-            let writer = AudioWriter(file: output, samplesPerBar: Int(format.sampleRate / Self.barsPerSecond), fullScale: Self.fullScale) { [weak self] level in
-                Task { @MainActor in self?.push(level) }
+            link = live
+            let writer = AudioWriter(file: output, buffer: live?.buffer, touched: touched, first: { [weak self] date in
+                Task { @MainActor in
+                    guard let self, self.generation == run, self.isRecording else { return }
+                    self.state = .recording(since: date)
+                }
+            }, samplesPerBar: Int(16000 / Self.barsPerSecond), fullScale: Self.fullScale,
+               failed: { [weak self] in
+                Task { @MainActor in self?.captureFailed(run) }
+            }) { [weak self] level in
+                Task { @MainActor in
+                    guard let self, self.generation == run else { return }
+                    self.push(level)
+                }
             }
             self.writer = writer
-            input.removeTap(onBus: 0)
-            input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in writer.take(buffer) }
-            engine.prepare()
-            try engine.start()
+            audible = call == nil
+            lastAudio = Date()
+            observeInput(run)
+            do { try installInput(writer) }
+            catch { restartInput(run) }
             levels = []
             state = .recording(since: Date())
-            Haptics.tap(.medium)
+            if call == nil { cue.play() }
+            else { Haptics.tap(.medium) }
         } catch {
             self.error = "Couldn't start recording."
             teardown()
         }
     }
 
+    private func installInput(_ writer: AudioWriter) throws {
+        let session = AVAudioSession.sharedInstance()
+        guard session.isInputAvailable else { throw DictationPCM.Failure.conversion }
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let hardware = input.inputFormat(forBus: 0)
+        let format = input.outputFormat(forBus: 0)
+        guard hardware.sampleRate > 0, hardware.channelCount > 0,
+              hardware.sampleRate == format.sampleRate,
+              hardware.channelCount == format.channelCount else { throw DictationPCM.Failure.conversion }
+        let converter = try DictationPCM(input: format)
+        writer.install(converter)
+        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in
+            writer.take(buffer, converter: converter)
+        }
+        self.engine = engine
+        hardwareFormat = hardware
+        inputUID = session.currentRoute.inputs.first?.uid
+        engine.prepare()
+        do { try engine.start() }
+        catch {
+            removeInput()
+            throw error
+        }
+    }
+
+    private func removeInput() {
+        guard let engine else { return }
+        self.engine = nil
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+
+    private func routeNeedsRestart(_ raw: UInt) -> Bool {
+        guard let engine, let hardwareFormat else { return false } // Already rebuilding.
+        let running = engine.isRunning
+        let current = running ? engine.inputNode.inputFormat(forBus: 0) : hardwareFormat
+        let uid = AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid
+        return shouldRestartCapture(reason: (raw, uid != inputUID), engineRunning: running,
+                                    formatChanged: current.sampleRate != hardwareFormat.sampleRate ||
+                                        current.channelCount != hardwareFormat.channelCount)
+    }
+
+    private func observeInput(_ run: UUID) {
+        let center = NotificationCenter.default
+        let interruption = AVAudioSession.interruptionNotification
+        for name in [Notification.Name.AVAudioEngineConfigurationChange, AVAudioSession.routeChangeNotification, interruption] {
+            let token = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+                let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
+                let changed = note.object as? AVAudioEngine
+                Task { @MainActor [weak changed] in
+                    guard let self, self.generation == run, self.isRecording else { return }
+                    if name == interruption {
+                        self.interrupted = type == AVAudioSession.InterruptionType.began.rawValue
+                    }
+                    guard !self.interrupted else { return }
+                    if name == AVAudioSession.routeChangeNotification {
+                        if self.routeNeedsRestart(reason) { self.restartInput(run, route: reason) }
+                        return
+                    }
+                    if name == .AVAudioEngineConfigurationChange {
+                        guard let changed, changed === self.engine else { return }
+                    }
+                    self.restartInput(run)
+                }
+            }
+            observers.append(token)
+        }
+        // Some devices report a successful start but supply no samples. Also
+        // bound interruptions for which the system never sends an ended event.
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, self.generation == run, self.isRecording else { return }
+                if Date().timeIntervalSince(self.lastAudio) > 6 {
+                    self.captureFailed(run)
+                    return
+                }
+            }
+        }
+    }
+
+    private func restartInput(_ run: UUID, route: UInt? = nil) {
+        // Coalesce route notifications without postponing recovery or
+        // overriding a mandatory configuration/interruption restart.
+        if let route {
+            pendingRoutes.insert(route)
+            if recovery != nil { return }
+        }
+        recovery?.cancel()
+        recovery = Task { [weak self] in
+            var delay = 150
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, let self, self.generation == run, self.isRecording,
+                      !self.interrupted, let writer = self.writer else { return }
+                // The route may have settled back before the first attempt.
+                let reasons = self.pendingRoutes
+                self.pendingRoutes.removeAll()
+                if route != nil, self.engine != nil, !reasons.contains(where: { self.routeNeedsRestart($0) }) {
+                    self.recovery = nil
+                    return
+                }
+                self.removeInput()
+                do {
+                    try AVAudioSession.sharedInstance().setActive(true)
+                    try self.installInput(writer)
+                    self.recovery = nil
+                    return
+                } catch {
+                    // Bluetooth negotiation can outlast several attempts. The
+                    // no-audio watchdog owns the deadline across all retries.
+                    delay = min(delay * 2, 1200)
+                }
+            }
+        }
+    }
+
+    private func captureFailed(_ run: UUID) {
+        guard generation == run, isRecording else { return }
+        error = "Microphone stopped. Recording ended."
+        if let onCaptureFailure { onCaptureFailure() }
+        else { teardown() }
+    }
+
     private func push(_ level: Double) {
         guard isRecording else { return }
+        lastAudio = Date()
         levels.append(level)
         onLevel?(level)
         if levels.count > Self.waveformBars { levels.removeFirst(levels.count - Self.waveformBars) }
@@ -120,47 +287,80 @@ final class Dictation {
 
     /// Throw the recording away.
     func cancel() {
+        cancelled = true
+        transcription?.cancel()
+        if state == .transcribing { cue.stop() }
+        link?.cancel()
+        link = nil
         guard isRecording else { return }
         teardown()
     }
 
     /// Stop and return the words. Nil if nothing was recorded or the server couldn't transcribe it (`error` says why).
-    func finish(api: ParleyAPI, keyterms: [String]) async -> String? {
+    func finish(api: ParleyAPI, keyterms: [String], canReplace: () -> Bool = { true }) async -> String? {
         guard isRecording else { return nil }
         stopEngine()
         state = .transcribing
         Haptics.tap()
+        if audible { await cue.finish() }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         AudioOwner.shared.release(self)
         defer {
+            transcription = nil
+            link = nil
             levels = []
             state = .idle
             try? FileManager.default.removeItem(at: file)
+        }
+        guard !cancelled, canReplace() else { link?.cancel(); return nil }
+        let words = await link?.finish()
+        switch DictationFinish.action(words: words, wanted: !cancelled && canReplace()) {
+        case .ignore: return nil
+        case .replace(let text): return text
+        case .upload: break
         }
         guard let data = try? Data(contentsOf: file), data.count > 1_000 else {
             error = "Nothing was recorded."
             return nil
         }
         do {
-            let text = try await api.transcribe(data, mimeType: "audio/mp4", keyterms: keyterms)
+            let upload = Task { try await api.transcribe(data, mimeType: "audio/mp4", keyterms: keyterms) }
+            transcription = upload
+            let text = try await upload.value
+            guard !cancelled, canReplace() else { return nil }
             if text.isEmpty { error = "No speech was heard." }
             return text.isEmpty ? nil : text
         } catch {
-            self.error = error.localizedDescription
+            if !cancelled { self.error = error.localizedDescription }
             return nil
         }
     }
 
     /// Stop capturing and close the file (closing is what makes it a complete, readable clip).
     private func stopEngine() {
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        for token in observers { NotificationCenter.default.removeObserver(token) }
+        observers.removeAll()
+        interrupted = false
+        pendingRoutes.removeAll()
+        recovery?.cancel()
+        recovery = nil
+        watchdog?.cancel()
+        onCaptureFailure = nil
+        cue.stopStart()
+        removeInput()
         writer?.close()
         writer = nil
+        if restoreHaptics {
+            try? AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(false)
+            restoreHaptics = false
+        }
     }
 
     private func teardown() {
+        link?.cancel()
+        link = nil
         stopEngine()
+        cue.stop()
         levels = []
         state = .idle
         try? FileManager.default.removeItem(at: file)
@@ -169,9 +369,11 @@ final class Dictation {
     }
 }
 
-/// Runs on the audio thread: saves each buffer and reports the loudness of every bar's worth of samples.
+/// Only the copy and dispatch run on the tap thread. All writer state belongs to work.
 private final class AudioWriter: @unchecked Sendable {
-    private let lock = NSLock()
+    private let work = DispatchQueue(label: "parley.dictation.writer", qos: .userInitiated)
+    private var converter: DictationPCM?
+    private let failed: () -> Void
     private var file: AVAudioFile?
     private let samplesPerBar: Int
     private let fullScale: Float
@@ -179,19 +381,61 @@ private final class AudioWriter: @unchecked Sendable {
     private var sumOfSquares: Float = 0
     private var counted = 0
 
-    init(file: AVAudioFile, samplesPerBar: Int, fullScale: Float, onBar: @escaping (Double) -> Void) {
+    private let queue: DictationBuffer?
+    private let touched: TimeInterval
+    private var first: ((Date) -> Void)?
+
+    init(file: AVAudioFile, buffer: DictationBuffer?, touched: TimeInterval, first: @escaping (Date) -> Void,
+         samplesPerBar: Int, fullScale: Float, failed: @escaping () -> Void, onBar: @escaping (Double) -> Void) {
+        self.failed = failed
+        self.queue = buffer
+        self.touched = touched
+        self.first = first
         self.file = file
         self.samplesPerBar = max(1, samplesPerBar)
         self.fullScale = fullScale
         self.onBar = onBar
     }
 
-    func take(_ buffer: AVAudioPCMBuffer) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let file else { return }
-        try? file.write(from: buffer)
-        guard let samples = buffer.floatChannelData?[0] else { return }
+    func install(_ next: DictationPCM) {
+        work.sync {
+            drain()
+            converter = next
+        }
+    }
+
+    func take(_ buffer: AVAudioPCMBuffer, converter: DictationPCM) {
+        guard buffer.frameLength > 0 else { return }
+        let copy = DictationPCM.copy(buffer)
+        work.async { [self] in
+            guard self.converter === converter else { return }
+            do {
+                guard let copy else { throw DictationPCM.Failure.conversion }
+                try write(converter.convert(copy))
+            } catch {
+                self.converter = nil
+                failed()
+            }
+        }
+    }
+
+    private func drain() {
+        guard let converter else { return }
+        self.converter = nil
+        do { try write(converter.convert(nil)) } catch { failed() }
+    }
+
+    private func write(_ buffer: AVAudioPCMBuffer) throws {
+        guard let file, buffer.frameLength > 0 else { return }
+        if let first {
+            let ms = Int((ProcessInfo.processInfo.systemUptime - touched) * 1000)
+            first(Date())
+            self.first = nil
+            DispatchQueue.global().async { NSLog("dictation first audio %ld ms", ms) }
+        }
+        try file.write(from: buffer)
+        guard let samples = buffer.floatChannelData?[0] else { throw DictationPCM.Failure.conversion }
+        queue?.append(UnsafeBufferPointer(start: samples, count: Int(buffer.frameLength)), rate: 16000)
         for i in 0..<Int(buffer.frameLength) {
             sumOfSquares += samples[i] * samples[i]
             counted += 1
@@ -205,9 +449,11 @@ private final class AudioWriter: @unchecked Sendable {
     }
 
     func close() {
-        lock.lock()
-        file = nil          // releasing the file finishes the AAC container
-        lock.unlock()
+        work.sync {
+            drain()
+            queue?.flush()
+            file = nil          // releasing the file finishes the AAC container
+        }
     }
 }
 

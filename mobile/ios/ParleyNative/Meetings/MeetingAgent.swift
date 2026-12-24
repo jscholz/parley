@@ -121,15 +121,33 @@ final class MeetingAgent {
     private var modeWrite: Task<Void, Never>?
     private var modeRevision = 0
 
-    func loadSpeakMode(api: ParleyAPI) async {
+    // The recorder owns one agent for its lifetime. Settings can change
+    // before the first invitation and between socket connections.
+    init() {
+        profileObserver = LiveAgentProfile.observe { [weak self] fields in
+            guard let self else { return }
+            if let mode = fields.speakMode, self.modeWrite == nil {
+                self.modeRevision += 1
+                self.speakMode = mode
+            }
+            if self.connected { self.control(fields) }
+        }
+    }
+
+    func loadSpeakMode(api settingsAPI: ParleyAPI? = nil) async {
+        guard let api = settingsAPI ?? self.api, modeWrite == nil else { return }
+        modeRevision += 1
         let revision = modeRevision
-        guard !invited, modeWrite == nil, let prefs = try? await api.prefs(),
-              !invited, revision == modeRevision else { return }
-        speakMode = prefs["meetingAgentSpeak"] as? String ?? "addressed"
+        guard let prefs = try? await api.prefs(), revision == modeRevision else { return }
+        let mode = prefs["meetingAgentSpeak"] as? String ?? "addressed"
+        if mode != speakMode {
+            speakMode = mode
+            control(.speak(mode))
+        }
     }
 
     func setSpeakMode(_ mode: String, using settingsAPI: ParleyAPI? = nil) {
-        guard let api = settingsAPI ?? self.api, mode != speakMode else { return }
+        guard let api = settingsAPI ?? self.api else { return }
         modeRevision += 1
         let revision = modeRevision
         let pendingWrite = modeWrite
@@ -171,8 +189,6 @@ final class MeetingAgent {
         token = UUID()
         retryTask?.cancel()
         retryTask = nil
-        profileObserver?.cancel()
-        profileObserver = nil
         preparing?.cancel()
         preparing = nil
         watchdog?.cancel()
@@ -219,9 +235,11 @@ final class MeetingAgent {
         guard let resource = api.absolute("/api/parley/captures/\(capture)/transcript") else { return fail(id, .invalidReply) }
         // VERIFY-COMPILE: Verify cookie storage and task cancellation across recorder replacements.
         preparing = Task {
-            await modeWrite?.value
+            while let write = modeWrite { await write.value }
             guard token == id, !Task.isCancelled else { return }
-            let prefs = try? await api.prefs()
+            modeRevision += 1
+            let revision = modeRevision
+            var prefs = (try? await api.prefs()) ?? [:]
             guard token == id, !Task.isCancelled else { return }
             var access = URLRequest(url: resource, cachePolicy: .reloadIgnoringLocalCacheData)
             access.setValue("invite", forHTTPHeaderField: "X-Parley-Meeting")
@@ -231,7 +249,10 @@ final class MeetingAgent {
             guard status == 204 else { return fail(id, .refused) }
             guard token == id, !Task.isCancelled else { return }
             preparing = nil
-            open(api, capture: capture, id: id, prefs: prefs ?? [:])
+            prefs["meetingAgentSpeak"] = MeetingVoicePolicy.inviteMode(
+                server: prefs["meetingAgentSpeak"] as? String, current: speakMode, changed: revision != modeRevision
+            )
+            open(api, capture: capture, id: id, prefs: prefs)
         }
     }
 
@@ -321,10 +342,6 @@ final class MeetingAgent {
             reconnecting = false
             connected = true
             control(.mute(muted || !audible))
-            profileObserver = LiveAgentProfile.observe { [weak self] fields in
-                if let mode = fields.speakMode { self?.speakMode = mode }
-                self?.control(fields)
-            }
             NativeRecorder.shared.withRelay(relay) { $0.listen(id) }
         case .delegation:
             if let state = event.state, let step = LiveCallState.Delegation(rawValue: state) {

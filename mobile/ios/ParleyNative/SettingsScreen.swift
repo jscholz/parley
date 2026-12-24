@@ -466,6 +466,16 @@ private struct VoiceSettings: View {
                     SettingsLabel("Dictation vocabulary", icon: "character.book.closed", value: vocabularyValue)
                 }
             } footer: { if !advanced { MoreInAdvanced(count: 4) } }
+            if call.styles.count > 1 {
+                Section {
+                    Menu {
+                        CallStylePicker(selection: Binding(get: { call.selection }, set: { call.selection = $0 }))
+                    } label: {
+                        SettingsLabel("Call style", icon: "waveform", value: call.selection.label)
+                    }
+                    .disabled(call.privacy.offRecord)
+                }
+            }
             if advanced {
                 Section {
                     Picker("Reading voice", selection: Binding(get: { model.string("voice", "aura-2-thalia-en") }, set: { model.setPref("voice", $0) })) {

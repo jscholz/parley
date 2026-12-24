@@ -12,6 +12,7 @@
  * `parley:settings-changed` / `parley:call-style-changed`. Strip-only TS.
  */
 
+import { choiceRow, callOptions } from '../ui/menuRows.ts';
 import * as settings from '../settings.ts';
 import * as callStyle from '../audio/realtime/callStyle.ts';
 import * as speechCaps from '../speechCapabilities.ts';
@@ -20,24 +21,26 @@ let wired = false;
 
 export function initCallSettings(): void {
   if (wired || typeof document === 'undefined') return;
-  const styleSel = document.getElementById('set-call-style') as HTMLSelectElement | null;
   const styleRow = document.getElementById('row-call-style');
   const keep = document.getElementById('set-call-keep-audio') as HTMLInputElement | null;
   const live = document.getElementById('set-live-transcription') as HTMLInputElement | null;
   const speak = document.getElementById('set-speak-replies') as HTMLInputElement | null;
   const barge = document.getElementById('set-barge-sensitivity') as HTMLInputElement | null;
   const bargeVal = document.getElementById('set-barge-sensitivity-val');
-  if (!styleSel && !live && !speak && !barge) return;
+  if (!styleRow && !live && !speak && !barge) return;
   wired = true;
 
+  const style = styleRow && choiceRow(styleRow, 'style', 'Call style', callOptions, value => {
+    callStyle.rememberStyle(value as callStyle.CallStyle);
+    window.dispatchEvent(new CustomEvent('parley:call-style-changed'));
+    changed();
+  });
   const paint = (): void => {
     const s = settings.get() as any;
     const e = speechCaps.get();
     const available = callStyle.availableStyles(e, s);
-    if (styleSel) {
-      for (const o of Array.from(styleSel.options)) o.hidden = !available.includes(o.value as callStyle.CallStyle);
-      styleSel.value = callStyle.effectiveStyle(e, s);
-    }
+    style?.paint(callStyle.effectiveStyle(e, s));
+    style?.buttons.forEach(b => { b.disabled = !!s.callOffRecord && b.dataset.value === 'turn-based'; });
     // One style (or none): nothing to choose here either.
     if (styleRow) styleRow.hidden = available.length < 2;
     if (keep) keep.checked = s.callKeepAudio;
@@ -51,11 +54,6 @@ export function initCallSettings(): void {
   };
   const changed = (): void => { window.dispatchEvent(new CustomEvent('parley:settings-changed')); };
 
-  styleSel?.addEventListener('change', () => {
-    callStyle.rememberStyle(styleSel.value as callStyle.CallStyle);
-    window.dispatchEvent(new CustomEvent('parley:call-style-changed'));
-    changed();
-  });
   keep?.addEventListener('change', () => { settings.set('callKeepAudio', keep.checked); changed(); });
   live?.addEventListener('change', () => { settings.set('dictateRealtime', live.checked); changed(); });
   speak?.addEventListener('change', () => { settings.set('tts', speak.checked); changed(); });
@@ -67,6 +65,7 @@ export function initCallSettings(): void {
   });
   barge?.addEventListener('change', changed);
 
+  if (style) window.addEventListener('parley:settings-closed', style.close);
   window.addEventListener('parley:settings-changed', paint);
   window.addEventListener('parley:call-style-changed', paint);
   window.addEventListener(speechCaps.CHANGED_EVENT, paint);

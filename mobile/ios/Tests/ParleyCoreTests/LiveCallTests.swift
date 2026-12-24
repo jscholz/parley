@@ -6,6 +6,19 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
 }
 
 final class CallStyleTests: XCTestCase {
+    func testActivePrivacyAlwaysHasAnExit() {
+        for advanced in [true, false] {
+            for realtime in [true, false] {
+                let active = CallMenuVisibility(advanced: advanced, realtime: realtime, selection: .turnBased, offRecord: true)
+                XCTAssertTrue(active.caret)
+                XCTAssertTrue(active.privacy)
+                let idle = CallMenuVisibility(advanced: advanced, realtime: realtime, selection: .turnBased, offRecord: false)
+                XCTAssertEqual(idle.privacy, advanced && realtime)
+                XCTAssertEqual(idle.caret, advanced)
+            }
+        }
+    }
+
     func testDuplexOnlyNeedsNoTranscriber() throws {
         let caps = try decode(CallCapabilities.self, #"{"live":{"configured":true},"stt":null,"tts":null}"#)
         let styles = CallCapabilities.styles(caps)

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import struct
+import voice_protocol as vp
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -49,11 +50,11 @@ def reset(peer) -> None:
     peer.extra[_KEY] = bytearray()
 
 
-def take(peer) -> bytes:
+def take(peer) -> bytearray:
     """The audio kept so far, released."""
     buf = peer.extra.get(_KEY) or bytearray()
     peer.extra[_KEY] = bytearray()
-    return bytes(buf)
+    return buf
 
 
 def wav(pcm: bytes, rate: int = SAMPLE_RATE) -> bytes:
@@ -67,21 +68,24 @@ def wav(pcm: bytes, rate: int = SAMPLE_RATE) -> bytes:
 async def finish(peer, request_id: Optional[str], send) -> None:
     """Transcribe the kept audio in one pass and send it back as `dictation-final`."""
     pcm = take(peer)
+    duration = len(pcm) / (SAMPLE_RATE * 2)
     stt = peer.extra.get("stt_provider")
-    reply = {"type": "dictation-final", "id": request_id}
+    reply = vp.dictation_result(request_id)
     if not pcm:
         reply["text"] = ""
     elif stt is None or not hasattr(stt, "transcribe"):
         reply["error"] = "no batch transcriber"
     else:
         try:
-            reply["text"] = (await stt.transcribe(wav(pcm), "audio/wav")) or ""
+            audio = wav(pcm)
+            pcm.clear()
+            reply["text"] = (await stt.transcribe(audio, "audio/wav")) or ""
         except Exception as e:  # network, provider
             logger.warning("[dictation-final] peer %s transcribe failed: %s", getattr(peer, "peer_id", "?"), e)
             reply["error"] = str(e) or "transcription failed"
     logger.info(
         "[dictation-final] peer %s %.1f s of audio -> %s",
-        getattr(peer, "peer_id", "?"), len(pcm) / (SAMPLE_RATE * 2),
+        getattr(peer, "peer_id", "?"), duration,
         f"{len(reply.get('text') or '')} chars" if "text" in reply else f"error: {reply['error']}",
     )
     send(peer, reply)

@@ -3,6 +3,7 @@
  * No logic lives here — just imports + initialization + cross-module callbacks.
  */
 
+import { choiceRow, callOptions, menuRow } from './ui/menuRows.ts';
 import { voiceType } from './audio/realtime/voiceProtocol.ts';
 import { loadConfig, getConfig, gwWsUrl, getAppName, applyAgentLabel, applySkinning, onConfigUnreachable, onConfigChanged } from './config.ts';
 import { applyCapabilitiesAtBoot } from './capabilities.ts';
@@ -5342,7 +5343,7 @@ async function boot() {
 
   function applyMenuRows(menu: HTMLElement | null, s: any): void {
     if (!menu) return;
-    menu.querySelectorAll<HTMLButtonElement>('button.mic-toggle-row').forEach(b => {
+    menu.querySelectorAll<HTMLButtonElement>('button[data-toggle]').forEach(b => {
       const key = b.dataset.toggle as CallToggleKey | undefined;
       if (!key) return;
       const on = !!s[key];
@@ -5352,9 +5353,16 @@ async function boot() {
     });
   }
 
-  /** The call-style radio rows, the Camera row and the call button's icon
-   *  (callStyle.ts decides; this paints). Rows for styles this box cannot
-   *  do are hidden, the effective one is checked. */
+  const picker = callModeMenu?.querySelector<HTMLElement>('[data-call-picker]');
+  const styleChoice = picker && choiceRow(picker, 'style', 'Call style', callOptions,
+    value => pickCallStyle(value as callStyle.CallStyle));
+  styleChoice?.buttons.forEach(b => { b.dataset.callStyle = b.dataset.value; });
+  if (callModeMenu) {
+    menuRow(callModeMenu.querySelector('[data-call-camera]')!, 'camera', 'Camera');
+    menuRow(callModeMenu.querySelector('[data-call-private]')!, 'privacy', 'Off the record');
+    menuRow(callModeMenu.querySelector('[data-toggle="tts"]')!, 'voice', 'Speak replies');
+  }
+
   function applyCallStyleUi(s: any): void {
     const e = speechCaps.get();
     const available = callStyle.availableStyles(e, s);
@@ -5362,18 +5370,16 @@ async function boot() {
     const camOn = liveCamera.wantsCamera();
     const video = callStyle.isVideoCall(style, camOn);
     const mode = callStyle.callModeFor(style, s, e);
-    // Which rows apply (callStyle.menuRows): the picker only with both
+    // Which rows apply (callStyle.menuRows): the picker in Advanced with both
     // styles, the camera with Realtime, the rest in Advanced mode and, for
     // Speak replies / Barge / VAD, turn-based calls only.
     const rows = callStyle.menuRows(available, style, settings.isAdvancedMode(),
       headphones.isBargeAvailable(mode === null ? 'turnbased' : 'realtime').available);
-    callModeMenu?.querySelectorAll<HTMLElement>('[data-call-picker]').forEach((el) => { el.hidden = !rows.picker; });
-    callModeMenu?.querySelectorAll<HTMLButtonElement>('[data-call-style]').forEach((b) => {
-      const st = b.dataset.callStyle as callStyle.CallStyle;
-      b.hidden = !available.includes(st);
-      b.disabled = s.callOffRecord && st === 'turn-based';
-      b.setAttribute('aria-checked', st === style ? 'true' : 'false');
-      b.classList.toggle('on', st === style);
+    if (picker) picker.hidden = !rows.picker;
+    styleChoice?.paint(style);
+    styleChoice?.buttons.forEach(b => {
+      b.hidden = !available.includes(b.dataset.callStyle as callStyle.CallStyle);
+      b.disabled = s.callOffRecord && b.dataset.callStyle === 'turn-based';
     });
     const privacy = callModeMenu?.querySelector<HTMLButtonElement>('[data-call-private]');
     if (privacy) {
@@ -5381,8 +5387,6 @@ async function boot() {
       privacy.setAttribute('aria-checked', String(s.callOffRecord));
       if (!privacy.hidden) rows.menu = true;
     }
-    const detail = callModeMenu?.querySelector<HTMLElement>('.call-description');
-    if (detail) detail.textContent = s.callOffRecord ? 'The voice model answers alone.' : callStyle.STYLE_TEXT[style].sub;
     const cam = callModeMenu?.querySelector<HTMLButtonElement>('[data-call-camera]');
     if (cam) {
       cam.hidden = !rows.camera;
@@ -5395,8 +5399,6 @@ async function boot() {
       vad: rows.barge && isDevMode(),
     };
     callModeMenu?.querySelectorAll<HTMLElement>('[data-call-adv]').forEach((el) => { el.hidden = !adv[el.dataset.callAdv || '']; });
-    const sep = callModeMenu?.querySelector<HTMLElement>('[data-call-adv-sep]');
-    if (sep) sep.hidden = !((rows.picker || rows.camera) && (rows.speak || rows.barge));
     if (callModeWrap) {
       callModeWrap.dataset.style = style;
       // Older CSS/tests read data-mode: realtime for any WebRTC call.
@@ -5549,97 +5551,32 @@ async function boot() {
   // What this box can do decides which call styles are offered.
   window.addEventListener(speechCaps.CHANGED_EVENT, () => applyMicModeUi());
 
-  // ── Barge slider (call-mode menu) ──────────────────────────────────
-  // Single slider 0..100 that folds the bargeIn boolean into its
-  // leftmost position (0 = OFF). Replaces the prior settings-panel
-  // checkbox + slider pair. iOS speakerphone hides the row entirely
-  // because barge is acoustically impossible there (no AEC against
-  // <audio>-element TTS playing through the same physical device).
-  // See audio/shared/headphones.ts for the routing detector.
-  {
-    const slider = document.getElementById('call-mode-barge-slider') as HTMLInputElement | null;
-    const valEl = document.getElementById('call-mode-barge-val');
-    const row = document.getElementById('call-mode-barge-row');
-    function readSettingsToSlider(): void {
-      if (!slider || !valEl) return;
-      const s = settings.get() as any;
-      const sens = s.bargeIn
-        ? settings.vadThresholdToSensitivity(s.bargeVadThreshold)
-        : 0;
-      slider.value = String(sens);
-      valEl.textContent = sens === 0 ? 'Off' : `${sens}%`;
-    }
-    function writeSliderToSettings(): void {
-      if (!slider || !valEl) return;
-      const sens = Number(slider.value);
-      valEl.textContent = sens === 0 ? 'Off' : `${sens}%`;
-      if (sens === 0) {
-        // Kill switch — bargeIn=false skips detector creation AND
-        // VAD asset prefetch entirely (see prefetch site below).
-        void settings.set('bargeIn', false);
-      } else {
-        void settings.set('bargeIn', true);
-        void settings.set('bargeVadThreshold' as any, settings.sensitivityToVadThreshold(sens));
-      }
-    }
-    slider?.addEventListener('input', writeSliderToSettings);
-    slider?.addEventListener('change', () => window.dispatchEvent(new CustomEvent('parley:settings-changed')));
-    readSettingsToSlider();
-    // Hide the slider row whenever barge is physically unavailable —
-    // SSOT lives in headphones.isBargeAvailable() so future callers
-    // (settings hints, tap-to-interrupt fallback decision, etc.)
-    // read from the same function and stay in sync.
-    // Whether the row shows is the menu's call (applyCallStyleUi →
-    // callStyle.menuRows): Advanced, turn-based, and barge possible here.
-    function applyBargeRowVisibility(): void {
-      if (row) applyMicModeUi();
-    }
-    headphones.onChange(() => applyBargeRowVisibility());
-    window.addEventListener('parley:settings-changed', () => {
-      readSettingsToSlider();
-      applyBargeRowVisibility();
+  // Preserve all slider steps, including zero (off).
+  const bargeHost = document.getElementById('call-mode-barge-row');
+  const bargeChoice = bargeHost && choiceRow(bargeHost, 'adjust', 'Barge sensitivity',
+    Array.from({ length: 21 }, (_, i) => ({ value: String(i * 5), label: i ? i * 5 + '%' : 'Off' })),
+    value => {
+      settings.set('bargeIn', value !== '0');
+      if (value !== '0') settings.set('bargeVadThreshold', settings.sensitivityToVadThreshold(Number(value)));
+      window.dispatchEvent(new CustomEvent('parley:settings-changed'));
     });
-    window.addEventListener('parley:call-style-changed', applyBargeRowVisibility);
-    window.addEventListener(speechCaps.CHANGED_EVENT, applyBargeRowVisibility);
-    applyBargeRowVisibility();
+  function paintBarge() {
+    const s = settings.get();
+    bargeChoice?.paint(String(s.bargeIn ? settings.vadThresholdToSensitivity(s.bargeVadThreshold) : 0));
   }
+  paintBarge();
+  headphones.onChange(() => applyMicModeUi());
+  window.addEventListener('parley:settings-changed', paintBarge);
+  window.addEventListener('parley:call-style-changed', applyMicModeUi);
 
-  // ── VAD source override (call-mode menu) ────────────────────────────
-  // Three buttons (Auto / Client / Bridge) that pin the VAD strategy.
-  // Auto defers to chooseVadStrategy() (default: bridge). Backed by
-  // localStorage (parley_vad_override) so it survives PWA reloads —
-  // the URL ?vad= override is unreachable inside an installed PWA
-  // (browser caches the entry URL).
-  //
-  // Dev-mode-only: the row is testing scaffolding for VAD experiments,
-  // not user-facing config. Hide unless dev mode is on so non-dev
-  // users don't see a confusing "VAD source: Auto / Client / Bridge"
-  // toggle in the call menu.
-  {
-    // Shown by applyCallStyleUi: Advanced + developer mode, turn-based calls.
-    const buttons = Array.from(
-      document.querySelectorAll<HTMLButtonElement>('.mic-vad-option'),
-    );
-    function refresh(): void {
-      const cur = vadRouting.getVadStrategyOverrideSetting();
-      for (const btn of buttons) {
-        const opt = btn.dataset.vadOption;
-        btn.setAttribute('aria-checked', String(opt === cur));
-      }
-    }
-    for (const btn of buttons) {
-      btn.addEventListener('click', () => {
-        const opt = btn.dataset.vadOption as 'auto' | 'client' | 'bridge';
-        vadRouting.setVadStrategyOverrideSetting(opt);
-        refresh();
-        // Note: takes effect on the NEXT call open. Active calls keep
-        // their VadSource — cycling the call (close + reopen) picks up
-        // the new strategy. We don't hot-swap here because BargeDetector
-        // owns its source's lifecycle and a mid-call swap would race.
-      });
-    }
-    refresh();
-  }
+  const vadHost = document.getElementById('call-mode-vad-row');
+  const vadChoice = vadHost && choiceRow(vadHost, 'style', 'VAD source',
+    ['Auto', 'Client', 'Bridge'].map(label => ({ label, value: label.toLowerCase() })),
+    value => {
+      vadRouting.setVadStrategyOverrideSetting(value as 'auto' | 'client' | 'bridge');
+      vadChoice?.paint(value);
+    });
+  vadChoice?.paint(vadRouting.getVadStrategyOverrideSetting());
 
   // Mirror static composer aria-label → title for hover devices. iOS
   // touch path keeps title-less buttons (no long-press tooltip popup).
@@ -5696,7 +5633,11 @@ async function boot() {
       menu.removeAttribute('hidden');
       menu.setAttribute('aria-hidden', 'false');
       btn.setAttribute('aria-expanded', 'true');
+      menu.querySelector<HTMLButtonElement>('button.menu-row:not([hidden]):not([role=radio]):not([hidden] *)')?.focus();
     } else {
+      styleChoice?.close();
+      bargeChoice?.close();
+      vadChoice?.close();
       menu.setAttribute('hidden', '');
       menu.setAttribute('aria-hidden', 'true');
       btn.setAttribute('aria-expanded', 'false');
@@ -5714,7 +5655,7 @@ async function boot() {
       const open = btn.getAttribute('aria-expanded') === 'true';
       setMenuOpen(menu, btn, !open);
     };
-    menu.querySelectorAll<HTMLButtonElement>('button.mic-toggle-row').forEach(b => {
+    menu.querySelectorAll<HTMLButtonElement>('button[data-toggle]').forEach(b => {
       b.onclick = (e) => {
         e.stopPropagation();
         const key = b.dataset.toggle as CallToggleKey | undefined;
@@ -5737,12 +5678,6 @@ async function boot() {
     }, true);
   }
   wireMenu(btnCallMode, callModeMenu, callModeWrap);
-  callModeMenu?.querySelectorAll<HTMLButtonElement>('[data-call-style]').forEach((b) => {
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      pickCallStyle(b.dataset.callStyle as callStyle.CallStyle);
-    });
-  });
   callModeMenu?.querySelector<HTMLButtonElement>('[data-call-camera]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     flipCallCamera();

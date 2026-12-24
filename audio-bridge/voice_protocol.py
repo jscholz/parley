@@ -44,6 +44,11 @@ class VoiceEvent(TypedDict, total=False):
     stalled_s: float
     held_id: str
     held_seq: int
+    take_id: str
+    sample_rate: int
+    resume_from: int
+    two_pass: bool
+    error: str
     seq: int
     expires_ms: int
     utterance_id: str | None
@@ -54,7 +59,7 @@ class VoiceEvent(TypedDict, total=False):
     at_sample: int
     played_ms: int
     queued_ms: int
-    id: int
+    id: int | str | None
     part: int
     parts: int
     data: str
@@ -72,6 +77,10 @@ def _fields(kind: str, transport: Transport):
         "offer": (dict(mode=str, sdp=str), dict(**admission, meeting=str, chat_id=str, capture_id=str,
                                                liveCallSave=str, conv_name="nullable", voice=str, keyterms=list)),
         "answer": (dict(sdp=str, peer_id=str), dict(mode=str)),
+        "ack": (dict(seq=int), {}),
+        "finish": ({}, dict(two_pass=bool)),
+        "transcript": (dict(role=str, text=str, is_final=bool), {}),
+        "dictation-final": (dict(id="nullable"), dict(text=str, error=str)),
         "ready": ({}, dict(speak_control=bool)),
         "error": ({}, dict(code=str)),
         "live-state": (dict(state=str), dict(detail=str)),
@@ -203,7 +212,9 @@ def decode(wire: object, transport: Transport,
             raise ValueError("invalid")
         if not wire.get("conv_name") and wire.get("session_id"):
             wire = dict(wire, conv_name=wire["session_id"])
-    if kind == "start" and (wire.get("mode") != "live" or wire.get("liveCallSave") != "off"):
+    if kind == "start" and "sample_rate" in wire and policy != "bridge":
+        fields = (dict(chat_id=str, take_id=str, sample_rate=int, keyterms=list), dict(resume_from=int))
+    elif kind == "start" and (wire.get("mode") != "live" or wire.get("liveCallSave") != "off"):
         raise ValueError("invalid")
     result = {"type": kind}
     required, optional = fields
@@ -355,3 +366,23 @@ def answer(peer_id: str, sdp: str, mode: str, description_type: str = "answer") 
 
 def frame(fid: int, part: int, parts: int, data: str) -> VoiceEvent:
     return {"type": "live-frame", "id": fid, "part": part, "parts": parts, "data": data}
+
+
+def dictation_start(chat: str, take: str, terms: list[str], resume: int = 1) -> VoiceEvent:
+    return dict(type="start", chat_id=chat, take_id=take, keyterms=terms, sample_rate=16000, resume_from=resume)
+
+
+def ack(seq: int) -> VoiceEvent:
+    return dict(type="ack", seq=seq)
+
+
+def finish(two_pass: bool = True) -> VoiceEvent:
+    return dict(type="finish", two_pass=two_pass)
+
+
+def stream_words(text: str, final: bool, role: str = "user") -> VoiceEvent:
+    return dict(type="transcript", text=text, is_final=final, role=role)
+
+
+def dictation_result(request_id, **fields):
+    return dict(type="dictation-final", id=request_id, **fields)

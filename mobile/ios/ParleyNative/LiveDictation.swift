@@ -1,265 +1,175 @@
-import AVFoundation
-import SwiftUI
-import WebRTC
+import Foundation
+import Observation
 
-/// Live dictation (2026-12-17, as Claude's app does it): the microphone streams to the audio bridge in its
-/// transcription-only `stream` mode — the same one the web composer's live dictation uses — and the words appear in
-/// the composer as they are spoken, where the caret is, while the text box stays editable. Nothing is sent to the
-/// agent; the composer decides what to do with the words.
-///
-/// `onWords(text, final)`: the phrase in progress (replaced on each update) and, when the bridge finishes a phrase,
-/// the final wording. `levels` drives the waveform (the outgoing track's audio level, polled from WebRTC stats).
+/// One take, possibly many sockets. The tap never calls into this object.
 @MainActor @Observable
-final class LiveDictation {
-    enum State: Equatable { case idle, connecting, listening, finishing }
-
-    private(set) var state: State = .idle
-    private(set) var error: String?
-    private(set) var levels: [Double] = Array(repeating: 0, count: Dictation.waveformBars)
-    private(set) var since = Date()
-    var isActive: Bool { state != .idle }
-
-    /// Called with each update: the in-progress phrase (final == false) or a finished one (final == true).
+final class DictationLink {
+    let buffer = DictationBuffer()
+    private let take = UUID().uuidString
+    private var socket: URLSessionWebSocketTask?
+    private var runner: Task<Void, Never>?
+    private var monitor: Task<Void, Never>?
+    private var downSince: Date? = Date()
+    private var progress = Date()
+    private var connectedOnce = false
+    private var finishing = false
+    private var completed = false
+    private var result: String?
+    private(set) var offline = false
+    var onRestart: (() -> Void)?
     var onWords: ((String, Bool) -> Void)?
 
-    private var api: ParleyAPI?
-    private var peer: RTCPeerConnection?
-    private var channel: RTCDataChannel?
-    private var mic: RTCAudioTrack?
-    /// Waiting for the bridge's one-pass transcript (two-pass dictation).
-    private var finishWaiter: (id: String, resume: (String?) -> Void)?
-    private var relay: LiveRelay?
-    private var peerID: String?
-    private var queued: [RTCIceCandidate] = []
-    private var generation = 0
-    private var poller: Task<Void, Never>?
-    /// The phrase in progress, committed as final when dictation is stopped before the bridge finishes it.
-    private var pending = ""
-    /// The bridge can repeat a phrase's final; a repeat is dropped.
-    private var lastFinal = ""
-
-    func start(chat: String?, api: ParleyAPI, keyterms: [String]) async {
-        guard state == .idle else { return }
-        error = nil
-        guard !NativeRecorder.shared.isRunning else { error = "A meeting is being recorded."; return }
-        guard await AVAudioApplication.requestRecordPermission() else {
-            error = "Microphone access is off. Turn it on in Settings › Parley."
-            return
-        }
-        guard state == .idle, !Task.isCancelled else { return }
-        if let reason = AudioOwner.shared.request(.dictation, by: self) { error = reason; return }
-        self.api = api
-        pending = ""
-        lastFinal = ""
-        since = Date()
-        levels = Array(repeating: 0, count: Dictation.waveformBars)
-        state = .connecting
-        generation += 1
-        let run = generation
-
-        guard let factory = AudioOwner.shared.rtc(for: self) else { return fail("Dictation audio is unavailable.") }
-        let rtc = RTCConfiguration()
-        rtc.sdpSemantics = .unifiedPlan
-        rtc.iceServers = []
-        let relay = LiveRelay(owner: self, generation: run)
-        guard let peer = factory.peerConnection(with: rtc, constraints: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil), delegate: relay) else {
-            return fail("Couldn't start dictation.")
-        }
-        self.relay = relay
-        self.peer = peer
-        let source = factory.audioSource(with: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: [
-            "googEchoCancellation": "false", "googNoiseSuppression": "false", "googAutoGainControl": "false", "googHighpassFilter": "false",
-        ]))
-        let track = factory.audioTrack(with: source, trackId: "dictation")
-        peer.add(track, streamIds: ["dictation"])
-        mic = track
-        let channelConfig = RTCDataChannelConfiguration()
-        channelConfig.isOrdered = true
-        channel = peer.dataChannel(forLabel: "events", configuration: channelConfig)
-        channel?.delegate = relay
-
-        do {
-            let offer = try await peer.offer(for: RTCMediaConstraints(mandatoryConstraints: ["OfferToReceiveAudio": "false"], optionalConstraints: nil))
-            try await peer.setLocalDescription(offer)
-            var body: [String: Any] = ["sdp": offer.sdp, "type": "offer", "mode": "stream", "keyterms": keyterms]
-            if let chat { body["chat_id"] = chat }
-            let (answer, status) = await api.rtc("offer", body)
-            guard run == generation else { return }
-            guard status == 200, let sdp = answer["sdp"] as? String, let id = answer["peer_id"] as? String else {
-                return fail(status == 0 ? "The server can't be reached." : "The audio bridge refused dictation (HTTP \(status)).")
-            }
-            try await peer.setRemoteDescription(RTCSessionDescription(type: .answer, sdp: sdp))
-            guard run == generation else { return }
-            peerID = id
-            for candidate in queued { send(candidate) }
-            queued = []
-            startPolling(run)
-        } catch {
-            guard run == generation else { return }
-            fail(error.localizedDescription)
-        }
-    }
-
-    /// Stop listening. The phrase still in progress is kept as said (it becomes final).
-    func stop() {
-        guard state != .idle else { return }
-        let last = pending.trimmingCharacters(in: .whitespacesAndNewlines)
-        pending = ""
-        if !last.isEmpty { onWords?(last, true) }
-        close()
-    }
-
-    /// Two-pass dictation (2026-12-17): stop listening, then ask the bridge for the whole dictation transcribed in one
-    /// pass (as memo mode and meetings do: punctuation from the whole thought, not from pauses). Returns that text,
-    /// or nil when it could not be had (the live text then stays). The phrase in progress is kept meanwhile.
-    func finish() async -> String? {
-        guard state != .idle else { return nil }
-        let last = pending.trimmingCharacters(in: .whitespacesAndNewlines)
-        pending = ""
-        if !last.isEmpty { onWords?(last, true) }
-        mic?.isEnabled = false
-        guard let channel, channel.readyState == .open else { close(); return nil }
-        state = .finishing
-        let id = UUID().uuidString
-        let run = generation
-        let text: String? = await withCheckedContinuation { done in
-            var resumed = false
-            let resume: (String?) -> Void = { value in
-                guard !resumed else { return }
-                resumed = true
-                done.resume(returning: value)
-            }
-            finishWaiter = (id, resume)
-            let body = (try? JSONSerialization.data(withJSONObject: ["type": "dictation-finish", "id": id])) ?? Data()
-            channel.sendData(RTCDataBuffer(data: body, isBinary: false))
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(12))
-                guard let self, self.finishWaiter?.id == id else { return }
-                self.finishWaiter = nil
-                resume(nil)
-            }
-        }
-        guard run == generation else { return nil }
-        close()
-        return text
-    }
-
-    /// Stop and drop the phrase in progress (finished phrases stay in the text).
-    func cancel() {
-        guard state != .idle else { return }
-        pending = ""
-        onWords?("", false)
-        close()
-    }
-
-    private func close() {
-        let old = peerID
-        generation += 1
-        poller?.cancel()
-        poller = nil
-        channel?.delegate = nil
-        channel?.close()
-        channel = nil
-        peer?.close()
-        peer = nil
-        AudioOwner.shared.release(self)
-        relay = nil
-        mic = nil
-        peerID = nil
-        queued = []
-        state = .idle
-        if let waiter = finishWaiter { finishWaiter = nil; waiter.resume(nil) }
-        if let old, let api { Task { await api.rtc("close", ["peer_id": old]) } }
-    }
-
-    private func fail(_ message: String) {
-        close()
-        error = message
-    }
-
-    private func send(_ candidate: RTCIceCandidate) {
-        guard let peerID, let api else { return queued.append(candidate) }
-        var body: [String: Any] = ["candidate": candidate.sdp, "sdpMLineIndex": Int(candidate.sdpMLineIndex)]
-        if let mid = candidate.sdpMid { body["sdpMid"] = mid }
-        Task { await api.rtc("ice", ["peer_id": peerID, "candidate": body]) }
-    }
-
-    /// The waveform: the outgoing track's audio level ten times a second.
-    private func startPolling(_ run: Int) {
-        poller?.cancel()
-        poller = Task { [weak self] in
+    func start(api: ParleyAPI, chat: String, terms: [String], twoPass: Bool) {
+        monitor = Task {
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard let self, run == self.generation, let peer = self.peer else { return }
-                let level: Double = await withCheckedContinuation { done in
-                    peer.statistics { report in
-                        let value = report.statistics.values.first { $0.type == "media-source" }?.values["audioLevel"] as? NSNumber
-                        done.resume(returning: value?.doubleValue ?? 0)
+                if buffer.needsClip {
+                    useClip()
+                    return
+                }
+                if let downSince {
+                    offline = Date().timeIntervalSince(downSince) >= 3
+                    if Date().timeIntervalSince(progress) >= 12 {
+                        socket?.cancel(with: .goingAway, reason: nil)
+                    }
+                } else if !finishing && Date().timeIntervalSince(progress) >= 3 {
+                    offline = true
+                    socket?.cancel(with: .goingAway, reason: nil)
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        runner = Task {
+            var retry = MeetingRetry()
+            var probe = false
+            while !Task.isCancelled && !completed {
+                do {
+                    let ws = try await open(api)
+                    try Task.checkCancellation()
+                    progress = Date()
+                    socket = ws
+                    ws.resume()
+                    // After a failed resume, offer the whole take. A surviving bridge
+                    // still replies with its high-water mark, skipping all duplicates.
+                    let from = probe ? 1 : buffer.resumeFrom
+                    try await send(.dictation(chat: chat, take: take, terms: terms, resume: from), ws)
+                    let hello = try await receive(ws)
+                    guard hello.kind == .ack, let seq = hello.sequence,
+                          seq >= from - 1, seq <= buffer.last else { throw VoiceProtocol.Failure.invalid }
+                    if buffer.needsRestart(hello: seq, connectedBefore: connectedOnce) {
+                        guard buffer.restart() else { useClip(); return }
+                        onRestart?()
+                    }
+                    probe = false
+                    buffer.acknowledge(seq)
+                    connectedOnce = true
+                    downSince = nil
+                    offline = false
+                    progress = Date()
+                    retry = MeetingRetry()
+                    try await stream(ws, twoPass: twoPass)
+                } catch {
+                    socket?.cancel(with: .goingAway, reason: nil)
+                    socket = nil
+                    if completed || Task.isCancelled { return }
+                    probe = connectedOnce && downSince != nil
+                    if downSince == nil { downSince = Date() }
+                    let delay = retry.delayMilliseconds(for: .socket) ?? 4000
+                    try? await Task.sleep(for: .milliseconds(delay))
+                }
+            }
+        }
+    }
+
+    private func open(_ api: ParleyAPI) async throws -> URLSessionWebSocketTask {
+        guard let endpoint = api.absolute("/api/rtc/dictation") else { throw URLError(.badURL) }
+        var access = URLRequest(url: endpoint, timeoutInterval: 8)
+        access.httpMethod = "POST"
+        let (_, response) = try await api.session.data(for: access)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        let request = try DictationAdmission.upgrade(endpoint: endpoint, response: http)
+        return api.session.webSocketTask(with: request)
+    }
+
+    private func send(_ event: VoiceProtocol, _ ws: URLSessionWebSocketTask) async throws {
+        let data = try event.encode(transport: .socket)
+        try await ws.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
+    private func receive(_ ws: URLSessionWebSocketTask) async throws -> VoiceProtocol {
+        guard case .string(let json) = try await ws.receive(),
+              let event = try VoiceProtocol.decode(Data(json.utf8), transport: .socket) else { throw VoiceProtocol.Failure.invalid }
+        if event.kind == .error {
+            if event.code == "take_limit" { useClip() }
+            throw VoiceProtocol.Failure.invalid
+        }
+        return event
+    }
+
+    private func useClip() {
+        offline = true
+        cancel()
+    }
+
+    private func stream(_ ws: URLSessionWebSocketTask, twoPass: Bool) async throws {
+        let sender = Task {
+            var next = buffer.resumeFrom
+            do {
+                while !Task.isCancelled {
+                    if buffer.needsClip { useClip(); return }
+                    if let data = buffer.frame(next) {
+                        try await ws.send(.data(data))
+                        next += 1
+                    } else if finishing {
+                        try await send(.finish(twoPass: twoPass), ws)
+                        return
+                    } else {
+                        try await Task.sleep(for: .milliseconds(15))
                     }
                 }
-                guard run == self.generation else { return }
-                self.levels.removeFirst()
-                self.levels.append(min(1, sqrt(level) * 1.4))
+            } catch {
+                ws.cancel(with: .goingAway, reason: nil)
+            }
+        }
+        defer { sender.cancel() }
+        while !Task.isCancelled {
+            let event = try await receive(ws)
+            try Task.checkCancellation()
+            switch event.kind {
+            case .ack:
+                guard let seq = event.sequence, seq <= buffer.last else { throw VoiceProtocol.Failure.invalid }
+                buffer.acknowledge(seq)
+                progress = Date()
+            case .streamWords:
+                if let text = event.text, !text.isEmpty { onWords?(text, event.isFinal == true) }
+            case .dictationFinal:
+                guard finishing, buffer.resumeFrom == buffer.last + 1 else { throw VoiceProtocol.Failure.invalid }
+                result = event.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+                completed = true
+                return
+            default: break
             }
         }
     }
 
-    // MARK: From the connection
-
-    fileprivate func candidate(_ c: RTCIceCandidate, _ run: Int) { if run == generation { send(c) } }
-
-    fileprivate func ice(_ s: RTCIceConnectionState, _ run: Int) {
-        guard run == generation else { return }
-        if s == .connected || s == .completed { if state == .connecting { state = .listening } }
-        if s == .failed { fail("Dictation lost its connection.") }
-    }
-
-    fileprivate func received(_ data: Data, _ run: Int) {
-        guard run == generation, state != .idle else { return }
-        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["type"] as? String == "dictation-final" {
-            guard let waiter = finishWaiter, object["id"] as? String == waiter.id else { return }
-            finishWaiter = nil
-            waiter.resume(object["error"] == nil ? (object["text"] as? String ?? "") : nil)
-            return
+    func finish() async -> String? {
+        defer { cancel() }
+        guard connectedOnce, !buffer.needsClip else { return nil }
+        finishing = true
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: DictationFinish.timeout)
+        while !completed && !Task.isCancelled && clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
         }
-        guard state != .finishing else { return }
-        if case .userTranscript(let text, let final) = CallEvent.parse(data) {
-            if final {
-                pending = ""
-                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !t.isEmpty, t != lastFinal else { return }
-                lastFinal = t
-                onWords?(t, true)
-            } else {
-                pending = text
-                onWords?(text, false)
-            }
-        }
+        return result
     }
-}
 
-/// WebRTC delegate callbacks, hopped to the main actor and tagged with the connection they belong to.
-private final class LiveRelay: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate {
-    weak var owner: LiveDictation?
-    let generation: Int
-    init(owner: LiveDictation, generation: Int) { self.owner = owner; self.generation = generation }
-
-    func peerConnection(_ p: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
-        Task { @MainActor [owner, generation] in owner?.candidate(candidate, generation) }
+    func cancel() {
+        completed = true
+        onWords = nil
+        onRestart = nil
+        runner?.cancel()
+        monitor?.cancel()
+        socket?.cancel(with: .normalClosure, reason: nil)
+        socket = nil
     }
-    func peerConnection(_ p: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
-        Task { @MainActor [owner, generation] in owner?.ice(newState, generation) }
-    }
-    func dataChannel(_ d: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
-        let data = buffer.data
-        Task { @MainActor [owner, generation] in owner?.received(data, generation) }
-    }
-    func dataChannelDidChangeState(_ d: RTCDataChannel) {}
-    func peerConnection(_ p: RTCPeerConnection, didChange stateChanged: RTCSignalingState) {}
-    func peerConnection(_ p: RTCPeerConnection, didAdd stream: RTCMediaStream) {}
-    func peerConnection(_ p: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
-    func peerConnectionShouldNegotiate(_ p: RTCPeerConnection) {}
-    func peerConnection(_ p: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
-    func peerConnection(_ p: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
-    func peerConnection(_ p: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
 }

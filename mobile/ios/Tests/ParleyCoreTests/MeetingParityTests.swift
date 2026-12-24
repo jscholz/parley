@@ -2,6 +2,18 @@ import XCTest
 @testable import ParleyCore
 
 final class MeetingParityTests: XCTestCase {
+    func testExplicitSpeakingChoiceAlwaysWritesEvenIfCachedSelectionMatches() {
+        XCTAssertEqual(MeetingVoicePolicy.speakModeToWrite(for: "addressed"), "addressed")
+        XCTAssertEqual(MeetingVoicePolicy.speakModeToWrite(for: "free"), "free")
+        XCTAssertNil(MeetingVoicePolicy.speakModeToWrite(for: "none"))
+    }
+
+    func testInviteUsesFreshServerModeUnlessSupersededByNewChoice() {
+        XCTAssertEqual(MeetingVoicePolicy.inviteMode(server: "free", current: "addressed", changed: false), "free")
+        XCTAssertEqual(MeetingVoicePolicy.inviteMode(server: "free", current: "addressed", changed: true), "addressed")
+        XCTAssertEqual(MeetingVoicePolicy.inviteMode(server: nil, current: "free", changed: false), "free")
+    }
+
     func testMeetingVoiceRequiresRealtimeEvenWithLiveTranscription() throws {
         func available(_ json: String) throws -> Bool {
             let caps = try JSONDecoder().decode(CallCapabilities.self, from: Data(json.utf8))

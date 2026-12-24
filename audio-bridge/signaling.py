@@ -838,6 +838,8 @@ def register_routes(
 
     closing = ClosingTasks()
     app.router.add_post("/v1/rtc/offer", partial(handle_offer, closing=closing))
+    import dictation_socket
+    dictation_socket.register(app, _VOICE_CONFIG)
     app.router.add_get("/v1/rtc/meeting", partial(handle_meeting, closing=closing))
     app.router.add_post("/v1/rtc/ice", handle_ice)
     app.router.add_post("/v1/rtc/close", handle_close)

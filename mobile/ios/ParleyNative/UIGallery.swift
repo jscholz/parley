@@ -25,17 +25,9 @@ struct UIGallery: View {
                 }
                 .padding(.bottom, Theme.Space.sm)
             case "callmenu":
-                CallButton(call: .gallery(listening: false), start: {})
-                    .options(advanced: true)
-                    .frame(maxWidth: 320)
-                    .background(Theme.Colors.surface, in: RoundedRectangle(cornerRadius: 18))
+                GalleryMenu(meeting: false)
             case "meetingstart":
-                MeetingStartSheet(disabled: false, start: {}) {
-                    MeetingStartFields(video: .constant(false), available: true,
-                                       invite: .constant(true), speakMode: .constant("addressed"))
-                }
-                .background(Theme.Colors.surface, in: RoundedRectangle(cornerRadius: 18))
-                .allowsHitTesting(false)
+                GalleryMenu(meeting: true)
             case "deletechat":
                 VStack(alignment: .leading, spacing: Theme.Space.xl) {
                     ForEach([0, 1, 3], id: \.self) { count in
@@ -45,7 +37,7 @@ struct UIGallery: View {
             default: Text("Unknown gallery: \(name)")
             }
         }
-        .allowsHitTesting(false)
+        .allowsHitTesting(name == "callmenu" || name == "meetingstart")
     }
 
     private func composer(listening: Bool) -> some View {
@@ -85,6 +77,34 @@ struct UIGallery: View {
                     }
                 }
             }.frame(maxWidth: .infinity)
+        }
+    }
+}
+
+private struct GalleryMenu: View {
+    let meeting: Bool
+    @State private var camera = false
+    @State private var invite = true
+    @State private var speakMode = "addressed"
+    @State private var selection = CallStyle.realtime
+    @State private var privacy = false
+    @State private var replies = true
+    @State private var sensitivity = 50
+
+    var body: some View {
+        Menu {
+            if meeting {
+                MeetingStartFields(video: $camera, available: true, invite: $invite, speakMode: $speakMode)
+                Divider()
+                Button("Start", systemImage: "record.circle") {}
+            } else {
+                CallMenuFields(advanced: true, styles: CallStyle.allCases, selection: $selection,
+                               camera: $camera, privacy: $privacy, replies: $replies,
+                               sensitivity: $sensitivity, transcription: true)
+            }
+        } label: {
+            Label(meeting ? "Meeting options" : "Call options", systemImage: "chevron.down")
+                .padding().background(Theme.Colors.surface, in: Capsule())
         }
     }
 }

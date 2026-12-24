@@ -60,7 +60,8 @@ export default async function run({ page }) {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.click('#btn-new-chat-header');
   await page.click('#meeting-options');
-  await page.click('#meeting-join');
+  await page.click('#meeting-agent > button');
+  await page.click('#meeting-agent [data-value=addressed]');
   await page.keyboard.press('Escape');
   await page.click('#empty-chat-record');
   await pollUntil(page, () => window.tile.matches('[data-meeting=true][data-content=audio]:not(.minimized)')

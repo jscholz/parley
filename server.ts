@@ -26,6 +26,7 @@ import YAML from 'yaml';
 import { readEnv } from './proxy/env.mjs';
 import { isLiveDataHome, dataHome } from './proxy/dataHome.mjs';
 import { readJsonBody } from './proxy/parley/liveRows.ts';
+import { admitDictation, upgradeDictation } from './proxy/parley/dictationVoice.ts';
 import { admitOffer, invite, upgradeMeeting } from './proxy/parley/meetingVoice.ts';
 import * as playbackAudit from './proxy/parley/playbackAudit.ts';
 import * as uploads from './proxy/parley/uploads.ts';
@@ -1220,6 +1221,7 @@ const requestHandler: http.RequestListener = async (req, res) => {
     return;
   }
   // WebRTC voice signaling proxy → /v1/rtc/* on the gateway upstream.
+  if (req.method === 'POST' && req.url === '/api/rtc/dictation' && originAllowed(req)) return admitDictation(req, res);
   if (req.url && req.url.startsWith('/api/rtc')) return handleRtcProxy(req, res);
   // Parley agent-contract endpoints. Match before the static
   // fallback. The DELETE pattern's chat_id capture group is permissive
@@ -1816,6 +1818,7 @@ const upgradeHandler = (req: http.IncomingMessage, socket: any, head: Buffer) =>
   }
   const url = new URL(req.url, `http://${req.headers.host}`);
 
+  if (url.pathname === '/api/rtc/dictation') return upgradeDictation(req, socket, head, AUDIO_BRIDGE_UPSTREAM);
   if (url.pathname === '/api/rtc/meeting') {
     return upgradeMeeting(req, socket, head, AUDIO_BRIDGE_UPSTREAM, resolveMeetingName);
   }

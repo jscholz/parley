@@ -1600,6 +1600,7 @@
   #settings .row-below { grid-column: 1 / -1; margin-top: var(--space-3); }
   /* Multi-line editors (chip lists): the control drops under the label
    * at full width instead of being squeezed into the control column. */
+  #settings .row-wide[hidden] { display: none; }
   #settings .row-wide { grid-template-columns: minmax(0, 1fr); }
   #settings .row-wide > .row-control {
     justify-content: flex-start; flex-wrap: wrap; margin-top: var(--space-3);
@@ -1646,15 +1647,14 @@
   /* Range-slider thumb sized for finger hit-test on iOS. Native thumb is
    * ~16px which is too small to grab without precise tap; users end up
    * tapping the bar (jump-to-value) instead of grabbing+dragging. Bigger
-   * thumb here and on the call-mode barge slider. CSS in two vendor blocks
+   * thumb in Settings. CSS in two vendor blocks
    * because Safari and Firefox don't share a selector.
    *
    * Pairs with the pointer-capture wiring in src/sliderTouch.ts which
    * lets a drag started anywhere on the track follow the finger (native
    * <input type=range> on iOS only does this if touchstart lands ON the
    * thumb itself). */
-  #settings input[type=range]::-webkit-slider-thumb,
-  .mic-mode-menu .mic-barge-row input[type="range"]::-webkit-slider-thumb {
+  #settings input[type=range]::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
     width: 24px; height: 24px;
@@ -1664,13 +1664,11 @@
     box-shadow: 0 1px 3px var(--p-shadow);
     cursor: grab;
   }
-  #settings input[type=range]::-webkit-slider-thumb:active,
-  .mic-mode-menu .mic-barge-row input[type="range"]::-webkit-slider-thumb:active {
+  #settings input[type=range]::-webkit-slider-thumb:active {
     cursor: grabbing;
     transform: scale(1.1);
   }
-  #settings input[type=range]::-moz-range-thumb,
-  .mic-mode-menu .mic-barge-row input[type="range"]::-moz-range-thumb {
+  #settings input[type=range]::-moz-range-thumb {
     width: 24px; height: 24px;
     border-radius: 50%;
     background: var(--primary);
@@ -4747,12 +4745,7 @@
      than no button at all). */
   .composer .composer-edit-btn[hidden] { display: none; }
 
-  /* Call-menu anchors LEFT (button is on the left side of composer), so
-     the dropdown opens flush with the button instead of overflowing
-     into the textarea. Same visual style as .mic-mode-menu otherwise. */
-  /* The one options menu (spec C3) sits on the right with the call
-     button, so it opens anchored right. */
-  .call-mode-menu { right: 0; left: auto; max-height: 65dvh; overflow-y: auto; }
+  /* Call options open above the right-hand chevron. */
   /* Its opener: a small muted chevron beside the call button — muted, not
      accent, so the call circle stays the one coloured control. */
   .composer .composer-chevron {
@@ -4767,175 +4760,51 @@
   .composer .composer-chevron svg { width: 16px; height: 16px; }
   .composer .composer-chevron[aria-expanded="true"] { color: var(--fg); }
   @media (pointer: coarse) { .composer .composer-chevron { width: 44px; height: 44px; } }   /* 44 px touch target (spec H2) */
-  .mic-mode-menu .mic-toggle-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
-  .mic-mode-menu .mic-toggle-sub { font-size: 12px; color: var(--muted); }
-  .mic-mode-menu .mic-toggle-sub:empty { display: none; }
+  .mic-mode-menu, .menu-options {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 6px; box-sizing: border-box; box-shadow: 0 10px 30px rgba(0,0,0,.25);
+  }
   .mic-mode-menu {
-    position: absolute;
-    bottom: calc(100% + 6px);
-    right: 0;
-    z-index: 60;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 6px;
-    /* 280px gives the barge-sensitivity row enough room: "Barge
-       sensitivity" label (~110px) + slider (max 140px) + "50%" value
-       (36px) + gaps don't fit in 240px and the value gets shoved
-       flush to the rounded corner. 280 keeps a corner gutter and
-       still fits the VAD-source row's Auto/Client/Bridge segmented
-       buttons without wrap. */
-    min-width: 280px;
-    box-shadow: 0 6px 16px rgba(0,0,0,0.32);
-    display: flex; flex-direction: column; gap: 2px;
+    position: absolute; bottom: calc(100% + 12px); right: 0; z-index: 60;
+    width: min(316px, 85vw); max-height: 65dvh; overflow-y: auto;
   }
-  .mic-mode-menu[hidden] { display: none; }
-  /* iOS-style toggle row — label on the left, sliding pill on the right.
-     Each row is a <button role="menuitemcheckbox"> so keyboard / screen
-     readers see it as a toggle. The pill is a span that we draw with
-     CSS; aria-checked drives the on/off styling. */
-  .mic-mode-menu .mic-toggle-row {
-    background: transparent; border: none; color: var(--fg);
-    cursor: pointer; font: inherit;
-    padding: 8px 10px; border-radius: 6px;
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 12px;
-    text-align: left;
-    -webkit-user-select: none; user-select: none;
+  .menu-options { margin: 8px 0 0; max-height: 32dvh; overflow-y: auto; }
+  .mic-mode-menu [hidden], .menu-row[hidden], .menu-options[hidden] { display: none !important; }
+  button.menu-row {
+    display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px;
+    padding: 0 10px; background: transparent; color: var(--fg); border: 0; border-radius: 8px;
+    font: 400 15px/1.35 var(--font, system-ui); cursor: pointer; text-align: left;
   }
-  .mic-mode-menu .mic-toggle-row:hover { background: var(--surface-2); }
-  .mic-mode-menu .mic-toggle-label {
-    font-size: 13px; flex: 1;
+  button.menu-row:hover, button.menu-row[aria-expanded=true] { background: var(--surface-2); }
+  button.menu-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  button.menu-row:disabled { opacity: .5; cursor: default; }
+  .menu-row svg {
+    width: 20px; height: 20px; flex: none; stroke: var(--muted); fill: none;
+    stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
   }
-  .mic-mode-menu .mic-toggle-switch {
-    /* The pill. Same dimensions / colors as the Settings checkboxes
-       (44x24 with a 18px white thumb) so the visual language matches.
-       Drawn entirely on the span — no native checkbox underneath since
-       this row IS the button (role=menuitemcheckbox). */
-    position: relative;
-    width: 38px; height: 22px; flex-shrink: 0;
-    border-radius: 11px;
-    background: var(--border);
-    border: 1px solid var(--border-strong);
-    transition: background 0.18s ease, border-color 0.18s ease;
+  .menu-row .menu-arrow { width: 14px; height: 14px; }
+  .menu-row .menu-check { width: 18px; height: 18px; stroke: var(--primary); stroke-width: 2.2; }
+  .menu-row[aria-checked=false] .menu-check { visibility: hidden; }
+  .menu-label { flex: 1; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .menu-value { color: var(--muted); font-size: 14px; white-space: nowrap; }
+  .menu-label small { display: block; color: var(--muted); font-size: 12px; }
+  .menu-options .menu-row { padding: 6px 10px; gap: 4px; }
+  .menu-switch {
+    width: 40px; height: 24px; border-radius: 12px; flex: none;
+    background: color-mix(in srgb, var(--fg) 22%, var(--surface));
   }
-  .mic-mode-menu .mic-toggle-thumb {
-    position: absolute;
-    top: 1px; left: 1px;
-    width: 18px; height: 18px;
-    border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-    transition: transform 0.18s cubic-bezier(.4,2,.6,1);
+  .menu-switch::after {
+    content: ""; display: block; margin: 2px; width: 20px; height: 20px;
+    border-radius: 50%; background: #f4f3ee;
   }
-  .mic-mode-menu .mic-toggle-row[aria-checked="true"] .mic-toggle-switch {
-    background: var(--primary);
-    border-color: var(--primary);
-  }
-  /* Compact slider row inside the call-mode menu — barge sensitivity.
-     Slider value 0 = OFF (folds the prior toggle); 5–100 = ON.
-     Matches the row-height of the toggle rows so the menu stays
-     compact. The slider itself is sized to fit (~110px) leaving room
-     for the label + percent value. */
-  .mic-mode-menu .mic-barge-row {
-    display: flex; align-items: center; gap: 8px;
-    padding: 8px 10px; border-radius: 6px;
-    -webkit-user-select: none; user-select: none;
-  }
-  .mic-mode-menu .mic-barge-label {
-    font-size: 13px;
-    flex: 0 0 auto;
-  }
-  .mic-mode-menu .mic-barge-row input[type="range"] {
-    flex: 1 1 auto;
-    min-width: 90px; max-width: 140px;
-    margin: 0;
-    accent-color: var(--primary);
-    cursor: pointer;
-  }
-  .mic-mode-menu .mic-barge-val {
-    font-size: 12px; color: var(--muted);
-    min-width: 36px; text-align: right;
-    flex: 0 0 auto;
-  }
-  .mic-mode-menu .mic-barge-row[hidden] { display: none; }
-
-  /* VAD source override — segmented Auto/Client/Bridge buttons. Lets
-     the user pin the VAD strategy at runtime without redeploying;
-     useful for A/B comparing in unusual conditions (max volume, bike). */
-  .mic-mode-menu .mic-vad-row {
-    display: flex; align-items: center; gap: 8px;
-    padding: 8px 10px; border-radius: 6px;
-    -webkit-user-select: none; user-select: none;
-  }
-  /* `display: flex` above wins over the UA's [hidden] { display: none },
-     so the JS-driven `vadRow.hidden = true` was a no-op for non-dev
-     users (the dev-only VAD row was visible to everyone). Restore
-     expected `hidden` semantics with a same-specificity override. */
-  .mic-mode-menu .mic-vad-row[hidden] {
-    display: none;
-  }
-  .mic-mode-menu .mic-vad-label {
-    font-size: 13px;
-    flex: 0 0 auto;
-  }
-  .mic-mode-menu .mic-vad-options {
-    display: flex; gap: 3px; flex: 1; padding: 3px;
-    background: var(--surface-subtle-2); border-radius: 10px;
-  }
-  .mic-mode-menu .mic-vad-option {
-    flex: 1; font: inherit; font-size: 12px; padding: 0 4px;
-    min-height: 36px; border-radius: 8px; border: none;
-    background: transparent; color: var(--fg); cursor: pointer;
-  }
-  .mic-mode-menu .mic-vad-option:focus-visible {
-    outline: 2px solid var(--primary);
-    outline-offset: 1px;
-  }
-  .mic-mode-menu .mic-toggle-row[aria-checked="true"] .mic-toggle-thumb {
-    transform: translateX(16px);
-  }
-  .mic-mode-menu .mic-toggle-row:focus-visible {
-    outline: 2px solid var(--primary);
-    outline-offset: 1px;
-  }
-  /* Shared call and meeting popovers. */
-  .mic-mode-menu.call-mode-menu {
-    width: min(316px, 85vw); min-width: 0; padding: 10px; gap: 6px;
-    border-radius: 14px; font-size: 14px; box-sizing: border-box;
-  }
-  .call-mode-menu .mic-toggle-row { min-height: 44px; }
-  .call-mode-menu .mic-toggle-label { font-size: 14px; }
-  .call-mode-menu .mic-toggle-row[aria-checked="false"] .mic-toggle-switch {
-    background: color-mix(in srgb, var(--fg) 20%, var(--surface));
-  }
-  .call-mode-menu .mic-menu-icon { color: var(--muted); }
-  .call-mode-menu .mic-barge-row { min-height: 44px; }
-  .call-mode-menu .call-description { text-align: center; line-height: 1.4; }
-  .call-mode-menu .call-style-group {
-    display: flex; gap: 3px; background: var(--surface-subtle-2);
-    padding: 3px; border-radius: 10px; border: 0; margin: 0;
-  }
-  .mic-mode-menu.call-mode-menu .call-style-row, #meeting-speak-options label {
-    display: flex; align-items: center; justify-content: center; flex: 1;
-    padding: 0; min-height: 36px; border-radius: 8px; font-size: 13px;
-    position: relative; cursor: pointer; color: var(--fg);
-  }
-  .call-mode-menu .call-style-row:disabled { opacity: .5; }
-  .mic-mode-menu .mic-vad-option[aria-checked="true"],
-  .call-mode-menu .call-style-row[aria-checked="true"], #meeting-speak-options label:has(:checked) {
-    background: var(--surface); box-shadow: 0 1px 4px #0002; font-weight: 600;
-  }
-  .call-mode-menu .mic-menu-icon svg { width: 18px; height: 18px; }
-  .call-mode-menu .call-menu-sep { height: 1px; margin: 4px 8px; background: var(--border); }
-  .call-mode-menu [hidden] { display: none !important; }
+  [aria-checked=true] > .menu-switch { background: var(--primary); }
+  [aria-checked=true] > .menu-switch::after { transform: translateX(16px); }
   /* The caret sits right of the call button (box round 1): it goes with
      it while the primary slot is Send, and when the menu has nothing to
      show (no style choice, no camera, Advanced off). */
   .composer .composer-primary.shows-send:not(:has(.hang-up)) + .call-mode-wrap,
   .composer .call-mode-wrap[data-empty="1"] { display: none; }
   .composer .call-mode-wrap { margin-left: -2px; }
-  @media (pointer: coarse) { .call-mode-menu .mic-toggle-row { min-height: 44px; } }
 
   /* Send: the one filled control, as in the native app — a 30px disc with
      an up arrow, grey (secondary text at 60%, glyph in the page colour)
@@ -6513,16 +6382,11 @@ body.doc-fullscreen-open { overflow: hidden; }
 }
 #meeting-options:hover, #meeting-options[aria-expanded="true"] { background: var(--primary-soft); }
 .meeting-start #meeting-menu { max-height: 40dvh; left: 50%; right: auto; transform: translateX(-50%); }
-#meeting-speak-options { padding: 0; margin: 0; border: 0; min-width: 0; text-align: left; }
 .plus-wrap #meeting-menu { bottom: calc(100% + 14px); left: 0; right: auto; max-height: 65dvh; }
-#meeting-speak-options legend { padding: 0 0 6px; font-size: 13px; color: var(--fg); }
-#meeting-speak-options input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
-#meeting-speak-options label:has(:focus-visible) { outline: 2px solid var(--primary); }
 #meeting-confirm {
   background: var(--primary); color: var(--bg); border: none; border-radius: 8px;
-  font: inherit; font-weight: 600; min-height: 40px; margin-top: 4px; cursor: pointer;
+  font: inherit; font-weight: 600; width: 100%; min-height: 44px; margin-top: 4px; cursor: pointer;
 }
-#meeting-menu .mic-menu-icon svg { width: 18px; height: 18px; color: inherit; }
 
 
 .empty-chat-record {
@@ -6816,13 +6680,6 @@ body.doc-fullscreen-open { overflow: hidden; }
    the cartoon-emoji pass was replaced 2026-07-08). 18px inside the
    44px targets — 15px glyphs looked lost in the bigger boxes (B1). */
 .capture-pill-btn svg { width: 18px; height: 18px; display: block; }
-/* Mic-menu action rows: leading icon + label (the toggle rows have a
-   trailing switch instead; both share .mic-toggle-row chrome). */
-.mic-mode-menu .mic-menu-icon { display: flex; flex: none; }
-/* Neutral, slightly dimmed — the glyph identifies the feature; RED is
-   reserved for a live mic (capture pill). A red icon in a resting menu
-   both screams and lies. */
-.mic-mode-menu .mic-menu-icon svg { width: 15px; height: 15px; color: var(--muted); }
 /* Capture-doc glyph on the Docs shelf (list rows + reader title) —
    same ring+dot record mark as the menu item; neutral for finished
    captures, red only while the capture is LIVE. */
@@ -8293,14 +8150,12 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 @container (max-width: 630px) {
   .capture-pill-state { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
-#meeting-speak { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; min-height: 40px; }
 .capture-pill:has(#meeting-controls:not([hidden])) { flex-wrap: wrap; border-radius: 26px; }
 @container (max-width: 510px) {
   #meeting-camera, #meeting-invite { display: none; }
 }
 @container (max-width: 685px) {
   #meeting-controls:not([hidden]) { order: 10; flex-basis: 100% !important; justify-content: center; }
-  #meeting-speak { min-width: 0; max-width: 45%; }
 }
 #meeting-voice.speaking .voice-waveform { stroke: var(--primary); }
 @media (prefers-reduced-motion: no-preference) {
