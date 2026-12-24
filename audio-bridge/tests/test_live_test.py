@@ -56,7 +56,7 @@ def test_health_url_and_public_server_never_carry_a_secret():
 async def test_a_working_server_is_reachable_with_session_and_an_audio_reaction():
     server = FakeRealtimeServer(auto=True)
     async with serve(_with_health(server, {"ready": True, "busy": False, "conversations": 0, "max_conversations": 2})) as base:
-        cfg = LiveConfig(url=base + "/v1/realtime", api_key=SECRET, voice="redacted")
+        cfg = LiveConfig(url=base + "/v1/realtime", api_key=SECRET, voice="jon")
         r = await live_test.run_test(cfg, signal=live_test.test_signal(0.5), pace=0)
     assert r["state"] == "reachable", r
     assert r["checks"]["reachable"] and r["checks"]["session"]
@@ -64,7 +64,7 @@ async def test_a_working_server_is_reachable_with_session_and_an_audio_reaction(
     assert isinstance(r["checks"]["audio"]["ms"], int)
     assert r["health"] == {"ready": True, "busy": False, "conversations": 0, "max_conversations": 2}
     # The session the test sets up carries the voice, as a call would.
-    assert server.sent("session.update")[0]["session"]["audio"]["output"]["voice"] == "redacted"
+    assert server.sent("session.update")[0]["session"]["audio"]["output"]["voice"] == "jon"
     assert SECRET not in json.dumps(r)
 
 
@@ -121,8 +121,8 @@ def test_typed_values_win_over_what_the_bridge_was_started_with():
         _os.environ.update(env)
         saved = live_test.config_from_request({})
         assert (saved.url, saved.voice) == ("wss://saved/v1/realtime", "marin")
-        typed = live_test.config_from_request({"values": {"PARLEY_LIVE_URL": " wss://typed/v1/realtime ", "PARLEY_LIVE_VOICE": "redacted"}})
-        assert (typed.url, typed.voice, typed.api_key) == ("wss://typed/v1/realtime", "redacted", None)
+        typed = live_test.config_from_request({"values": {"PARLEY_LIVE_URL": " wss://typed/v1/realtime ", "PARLEY_LIVE_VOICE": "jon"}})
+        assert (typed.url, typed.voice, typed.api_key) == ("wss://typed/v1/realtime", "jon", None)
     finally:
         _os.environ.clear()
         _os.environ.update(old)
@@ -157,5 +157,5 @@ def test_sage_preset_in_the_catalogue():
     sage = presets["sage"]
     assert sage["placeholders"]["PARLEY_LIVE_URL"] == "wss://your-gpu-host:10443/v1/realtime"
     assert sage["values"]["PARLEY_LIVE_URL"] == "" and sage["requires"] == []
-    assert [c["id"] for c in sage["choices"]["PARLEY_LIVE_VOICE"]] == ["", "redacted", "thalia"]
+    assert [c["id"] for c in sage["choices"]["PARLEY_LIVE_VOICE"]] == ["", "jon", "thalia"]
     assert "openai" in presets

@@ -45,7 +45,7 @@ REALTIME_INFO = ProviderInfo(
          "values": {"PARLEY_LIVE_URL": OPENAI_REALTIME_URL, "PARLEY_LIVE_MODEL": OPENAI_REALTIME_MODEL},
          "requires": ["PARLEY_LIVE_API_KEY"],
          "help_url": "https://developers.openai.com/api/docs/guides/realtime-websockets"},
-        # Sage (github.com/jredacted/sage-realtime): a full-duplex model the
+        # Sage (github.com/jscholz/sage-realtime): a full-duplex model the
         # user runs on their own GPU. Its address is theirs, so the preset
         # only shows the shape of one; no key, no model; its voices.
         {"id": "sage", "label": "Sage",
@@ -54,11 +54,11 @@ REALTIME_INFO = ProviderInfo(
                           "PARLEY_LIVE_MODEL": "not needed"},
          "choices": {"PARLEY_LIVE_VOICE": [
              {"id": "", "label": "Server default"},
-             {"id": "redacted", "label": "redacted"},
+             {"id": "jon", "label": "Jon"},
              {"id": "thalia", "label": "Thalia"},
          ]},
          "requires": [],
-         "help_url": "https://github.com/jredacted/sage-realtime"},
+         "help_url": "https://github.com/jscholz/sage-realtime"},
     ),
 )
 

@@ -95,7 +95,7 @@ Turn-based + live off, duplex → Realtime); one that never picked follows
 `src/audio/realtime/callStyle.ts` holds the rules.
 
 Setting it up from the app: Settings › Voice services › Live voice. The
-**Sage** preset fills in the shape of a Sage address (no key; voices redacted,
+**Sage** preset fills in the shape of a Sage address (no key; voices Jon,
 Thalia or the server's default). **Test connection** asks the audio bridge
 — the machine that must reach the server during a call — to try it
 (`POST /v1/live/test`, `audio-bridge/live_test.py`): the server's
@@ -622,7 +622,7 @@ proxy side: `proxy/parley/captureLive.ts`, `proxy/parley/liveRows.ts`.
 
 A server may say what it can do beyond this protocol in `session.created`
 / `session.updated`, under `session.sage` (Sage,
-github.com/jredacted/sage-realtime, does):
+github.com/jscholz/sage-realtime, does):
 
 ```json
 { "type": "session.created",
@@ -895,7 +895,7 @@ request to land in.
 
 ## Sage microphone echo
 
-Follow Sage’s [Integrating a client: audio](https://github.com/jredacted/sage-realtime/blob/main/docs/protocol/README.md#integrating-a-client-audio).
+Follow Sage’s [Integrating a client: audio](https://github.com/jscholz/sage-realtime/blob/main/docs/protocol/README.md#integrating-a-client-audio).
 With `echo_cancel`, the iPhone meeting socket declares `raw`. Browser calls
 and meetings declare `cancelled` when the WebRTC track confirms echo
 cancellation and `raw` otherwise. The bridge checks the selected mode before

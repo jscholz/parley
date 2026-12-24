@@ -750,7 +750,7 @@ def test_format_gateway_id_round_trip(plugin):
     cases = [
         ("parley", "709fdd42-7d8c-4105-a1ce-977f3b56e77e"),
         ("whatsapp", "199999999999999@lid"),
-        ("whatsapp", "0000000000@s.whatsapp.net"),
+        ("whatsapp", "15551234567@s.whatsapp.net"),
         ("telegram", "1000000001"),
     ]
     for source, chat_id in cases:

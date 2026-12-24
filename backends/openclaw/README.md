@@ -43,7 +43,7 @@ parley repo's `backends/` directory the protocol contract surface
 
 ## State (openclaw-specific)
 
-Cross-reference: the [top-level parley README](https://github.com/jredacted/parley#api--state-surface)
+Cross-reference: the [top-level parley README](https://github.com/jscholz/parley#api--state-surface)
 has the cross-tier state map. This section is the openclaw plugin's
 piece of it.
 

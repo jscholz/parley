@@ -13,7 +13,7 @@ set -u
 step() { echo; echo "#### [$(date +%T)] $*"; }
 cd ~
 step "A. README manual path: git clone"
-git clone -q https://github.com/jredacted/parley.git parley-manual && cd parley-manual && git log -1 --oneline || { echo "CLONE FAILED"; exit 1; }
+git clone -q https://github.com/jscholz/parley.git parley-manual && cd parley-manual && git log -1 --oneline || { echo "CLONE FAILED"; exit 1; }
 step "A. cp .env.example .env && npm install"
 cp .env.example .env && npm install --no-audit --no-fund 2>&1 | tail -5; echo "npm install exit: ${PIPESTATUS[0]}"
 step "A. npm run build"
@@ -33,7 +33,7 @@ pkill -f "node .*server" 2>/dev/null; pkill -f "parley" 2>/dev/null; sleep 2
 step "A. npm test (unit)"
 cd ~/parley-manual && timeout 900 npm test 2>&1 | grep -E "^# (pass|fail)|^not ok" | head -20
 step "B. install.sh path"
-cd ~ && PARLEY_INSTALL_DIR=$HOME/parley-installsh timeout 900 bash -c 'curl -fsSL https://raw.githubusercontent.com/jredacted/parley/master/install.sh | PARLEY_NO_BROWSER=1 BROWSER=none bash' > ~/installsh.log 2>&1 &
+cd ~ && PARLEY_INSTALL_DIR=$HOME/parley-installsh timeout 900 bash -c 'curl -fsSL https://raw.githubusercontent.com/jscholz/parley/master/install.sh | PARLEY_NO_BROWSER=1 BROWSER=none bash' > ~/installsh.log 2>&1 &
 pid=$!
 for i in $(seq 1 600); do sleep 1; if ! kill -0 $pid 2>/dev/null; then break; fi; if grep -q "localhost:3001\|QR\|listening" ~/installsh.log 2>/dev/null; then sleep 8; break; fi; done
 echo "install.sh running: $(kill -0 $pid 2>/dev/null && echo yes || echo no)"

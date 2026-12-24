@@ -6,7 +6,7 @@ Capacitor shell on 2026-12-14; the last commit with that shell is tagged `cap-fi
 ## Build and run
 
 Open `ParleyNative.xcodeproj` in Xcode, pick the iPhone, Run. On first launch enter the Parley server address.
-Bundle id `com.jredacted.parley.native`, team redacted; push uses the development APNs environment.
+Bundle id `com.jscholz.parley.native`, team 7BWJRMNR96; push uses the development APNs environment.
 
 Swift packages: MarkdownUI, WebRTC (stasel/WebRTC). Xcode fetches them on first build.
 

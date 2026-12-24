@@ -68,7 +68,7 @@ class FakeBridge {
             presets: [{ id: 'openai', label: 'OpenAI', values: { PARLEY_LIVE_URL: 'wss://api.openai.com/v1/realtime', PARLEY_LIVE_MODEL: 'gpt-realtime' }, requires: ['PARLEY_LIVE_API_KEY'], help_url: 'https://example.test/realtime' },
               { id: 'sage', label: 'Sage', values: { PARLEY_LIVE_URL: '', PARLEY_LIVE_MODEL: '', PARLEY_LIVE_VOICE: '' }, requires: [],
                 placeholders: { PARLEY_LIVE_URL: 'wss://your-gpu-host:10443/v1/realtime', NOT_A_FIELD: 'x' },
-                choices: { PARLEY_LIVE_VOICE: [{ id: '', label: 'Server default' }, { id: 'redacted', label: 'redacted' }, { id: 'thalia', label: 'Thalia' }] } }] },
+                choices: { PARLEY_LIVE_VOICE: [{ id: '', label: 'Server default' }, { id: 'jon', label: 'Jon' }, { id: 'thalia', label: 'Thalia' }] } }] },
           { id: 'gemini-live', label: 'Gemini Live', description: 'It speaks a different protocol.', kind: 'endpoint', fields: [], capabilities: [], available: false, configured: false, note: 'via a Realtime-compatible gateway' },
         ] },
     ] } as RawCatalogue;
@@ -142,7 +142,7 @@ test('setup — an agent with /v1/setup: status merges its chat slot with the sp
       // Sage: placeholders and choices in the browser's field names; unknown fields dropped.
       { id: 'sage', label: 'Sage', values: { url: '', model: '', voice: '' }, requires: [],
         placeholders: { url: 'wss://your-gpu-host:10443/v1/realtime' },
-        choices: { voice: [{ id: '', label: 'Server default' }, { id: 'redacted', label: 'redacted' }, { id: 'thalia', label: 'Thalia' }] } },
+        choices: { voice: [{ id: '', label: 'Server default' }, { id: 'jon', label: 'Jon' }, { id: 'thalia', label: 'Thalia' }] } },
     ]);
     assert.equal(rt.testable, true, 'a live voice server gets a Test connection button');
     assert.equal(optOf(stt, 'deepgram').testable, undefined);
@@ -452,16 +452,16 @@ test('setup — live voice Test connection: run by the bridge with the typed val
       health: { ready: true, busy: false, conversations: 1, max_conversations: 2, secret: 'nope' }, extra: 'dropped' };
     const w = wire(rig.fakeAgent.url, { liveTest: async (v) => { asked.push(v); return answer; } });
     const url = `${rig.proxyUrl}/api/parley/setup/speech/test`;
-    let r = await post(url, { slot: 'live', option_id: 'realtime', values: { url: 'wss://gpu.example:10443/v1/realtime', voice: 'redacted', api_key: '' } });
+    let r = await post(url, { slot: 'live', option_id: 'realtime', values: { url: 'wss://gpu.example:10443/v1/realtime', voice: 'jon', api_key: '' } });
     assert.equal(r.status, 200);
     const doc: any = await r.json();
-    assert.deepEqual(asked[0], { PARLEY_LIVE_URL: 'wss://gpu.example:10443/v1/realtime', PARLEY_LIVE_VOICE: 'redacted' });
+    assert.deepEqual(asked[0], { PARLEY_LIVE_URL: 'wss://gpu.example:10443/v1/realtime', PARLEY_LIVE_VOICE: 'jon' });
     assert.deepEqual(doc, { ok: true, state: 'reachable', detail: 'Connected; the server heard the test audio.', server: 'wss://gpu.example:10443/v1/realtime',
       checks: { reachable: true, session: true, audio: { ok: true, ms: 1412, event: 'input_audio_buffer.speech_started' } },
       health: { ready: true, busy: false, conversations: 1, max_conversations: 2 } });
     assert.equal(fs.existsSync(w.envFile) ? fs.readFileSync(w.envFile, 'utf8') : '', '', 'a test saves nothing');
     // Nothing typed: the saved server is tested (the bridge uses its own config).
-    await post(url, { slot: 'live', option_id: 'realtime', values: { voice: 'redacted' } });
+    await post(url, { slot: 'live', option_id: 'realtime', values: { voice: 'jon' } });
     assert.deepEqual(asked[1], {});
     // Busy is a state, not an error.
     answer = { state: 'busy', detail: 'busy', checks: { reachable: true }, health: { ready: true, busy: true, conversations: 2, max_conversations: 2 } };

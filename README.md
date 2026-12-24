@@ -39,10 +39,10 @@ For development or machines without Docker, use Node 22+ and run
 
 ```bash
 # curl|bash — clones into ./parley and boots the same stack:
-curl -fsSL https://raw.githubusercontent.com/jredacted/parley/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/jscholz/parley/master/install.sh | bash
 
 # manual:
-git clone https://github.com/jredacted/parley.git
+git clone https://github.com/jscholz/parley.git
 cd parley && cp .env.example .env && npm install && npm start
 ```
 
@@ -135,7 +135,7 @@ The [backends directory](backends/) includes these implementations.
 - [OpenClaw](backends/openclaw/) supports the drawer, streaming, events, push, pins and unread state.
 - [Claude Code](backends/claude-code/) runs through an in-process adapter in source installs.
 
-The [Pi adapter](https://github.com/jredacted/parley/tree/pi-adapter/backends/pi)
+The [Pi adapter](https://github.com/jscholz/parley/tree/pi-adapter/backends/pi)
 is available on the separate `pi-adapter` branch.
 
 ## Configure

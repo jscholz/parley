@@ -5,7 +5,7 @@
 #
 # One-time setup (after the package exists on npm):
 #   npmjs.com → parleyvoo → Settings → Trusted Publisher →
-#   GitHub Actions, repository jredacted/parley, workflow release.yml.
+#   GitHub Actions, repository jscholz/parley, workflow release.yml.
 #
 # Releasing:
 #   npm version minor        # bumps package.json + creates the v* tag

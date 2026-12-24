@@ -11,7 +11,7 @@ curl -fsSL https://hermes-agent.nousresearch.com/install.sh -o /tmp/hermes-insta
 export PATH="$HOME/.hermes/bin:$HOME/.local/bin:$PATH"
 hermes --version 2>&1 | head -1; git -C $HOME/.hermes/hermes-agent log -1 --format="upstream %h %ad" --date=short 2>/dev/null
 step "clone public parley + README steps 2–5 (corrected)"
-cd $HOME && git clone -q --depth 1 https://github.com/jredacted/parley.git parley && git -C parley log -1 --oneline
+cd $HOME && git clone -q --depth 1 https://github.com/jscholz/parley.git parley && git -C parley log -1 --oneline
 mkdir -p $HOME/.hermes/plugins && ln -s $HOME/parley/backends/hermes/plugin $HOME/.hermes/plugins/parley
 hermes plugins enable parley 2>&1 | grep -vE "^\s*$" | tail -5
 TOKEN=$(openssl rand -hex 32); printf 'PARLEY_PLATFORM_TOKEN=%s\nPARLEY_PLATFORM_ALLOW_ALL_USERS=true\n' "$TOKEN" >> $HOME/.hermes/.env

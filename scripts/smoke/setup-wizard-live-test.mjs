@@ -2,7 +2,7 @@
 //
 //   1  Sage preset: the URL field shows the shape of an address (a
 //      placeholder, not a value), the model is cleared, no key is asked
-//      for, the voice is a picker (Server default / redacted / Thalia); OpenAI
+//      for, the voice is a picker (Server default / Jon / Thalia); OpenAI
 //      after it turns the voice back into a text box; a key typed for
 //      OpenAI is emptied when Sage is picked, so neither Test connection
 //      nor Save sends it to the GPU server (review duplex #3)
@@ -60,7 +60,7 @@ export default async function run({ page, log, mock }) {
   assert(f.key === '', `1: switching to Sage must empty the OpenAI key: ${JSON.stringify(f)}`);
   assert(f.url === '' && f.urlPlaceholder === 'wss://your-gpu-host:10443/v1/realtime' && f.model === '' && f.pressed.join() === 'sage',
     `1: Sage shows the address shape, clears OpenAI's values: ${JSON.stringify(f)}`);
-  assert(f.voiceTag === 'SELECT' && JSON.stringify(f.voiceOptions) === '[":Server default","redacted:redacted","thalia:Thalia"]', `1: Sage voices are a picker: ${JSON.stringify(f)}`);
+  assert(f.voiceTag === 'SELECT' && JSON.stringify(f.voiceOptions) === '[":Server default","jon:Jon","thalia:Thalia"]', `1: Sage voices are a picker: ${JSON.stringify(f)}`);
   await page.selectOption(`${CARD} select[name="voice"]`, 'thalia');
   await page.click(`${CARD} .setup-preset[data-preset="openai"]`);
   f = await page.evaluate(form);
@@ -70,7 +70,7 @@ export default async function run({ page, log, mock }) {
 
   // ── 2 ────────────────────────────────────────────────────────────────
   await page.fill(`${CARD} input[name="url"]`, 'wss://gpu.example:10443/v1/realtime');
-  await page.selectOption(`${CARD} select[name="voice"]`, 'redacted');
+  await page.selectOption(`${CARD} select[name="voice"]`, 'jon');
   const envBefore = mock.getSpeechEnvNames().join();
   await page.click(`${CARD} [data-role="test-connection"]`);
   await until(page, () => document.querySelector('[data-setup-wizard] .setup-live-test')?.dataset.state === 'reachable', undefined, '2: no Reachable result');
@@ -104,7 +104,7 @@ export default async function run({ page, log, mock }) {
   await onStep(page, 'speech', 'options');
   await cardState(page, 'live', 'realtime', 'pending');
   await until(page, () => !!document.querySelector('[data-setup-wizard] [data-role="restart-note"]'), undefined, '3: no restart note');
-  assert(mock.getSpeechEnv('PARLEY_LIVE_URL') === 'wss://gpu.example:10443/v1/realtime' && mock.getSpeechEnv('PARLEY_LIVE_VOICE') === 'redacted' && !mock.getSpeechEnv('PARLEY_LIVE_API_KEY'),
+  assert(mock.getSpeechEnv('PARLEY_LIVE_URL') === 'wss://gpu.example:10443/v1/realtime' && mock.getSpeechEnv('PARLEY_LIVE_VOICE') === 'jon' && !mock.getSpeechEnv('PARLEY_LIVE_API_KEY'),
     `3: saved as typed, no key: ${mock.getSpeechEnvNames()}`);
   log('3 saved: the card reads Saved and the step says the audio service must restart');
 }

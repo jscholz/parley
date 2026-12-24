@@ -805,8 +805,8 @@ export async function installMockBackend(page) {
             // audio-bridge/live_voice.py REALTIME_INFO's Sage preset, as the bridge declares it.
             { id: 'sage', label: 'Sage', values: { PARLEY_LIVE_URL: '', PARLEY_LIVE_MODEL: '', PARLEY_LIVE_VOICE: '' },
               placeholders: { PARLEY_LIVE_URL: 'wss://your-gpu-host:10443/v1/realtime', PARLEY_LIVE_API_KEY: 'not needed', PARLEY_LIVE_MODEL: 'not needed' },
-              choices: { PARLEY_LIVE_VOICE: [{ id: '', label: 'Server default' }, { id: 'redacted', label: 'redacted' }, { id: 'thalia', label: 'Thalia' }] },
-              requires: [], help_url: 'https://github.com/jredacted/sage-realtime' }] },
+              choices: { PARLEY_LIVE_VOICE: [{ id: '', label: 'Server default' }, { id: 'jon', label: 'Jon' }, { id: 'thalia', label: 'Thalia' }] },
+              requires: [], help_url: 'https://github.com/jscholz/sage-realtime' }] },
           { id: 'gemini-live', label: 'Gemini Live', description: "Google's live speech model. It speaks a different protocol.", kind: 'endpoint',
             fields: [], capabilities: [], available: false, configured: false, note: 'via a Realtime-compatible gateway' },
         ] },

@@ -28,7 +28,7 @@ export const BACKEND = 'mocked';
 
 const SAMPLES = [
   '199999999999999@lid',                  // whatsapp group LID
-  '0000000000@s.whatsapp.net',         // whatsapp direct
+  '15551234567@s.whatsapp.net',         // whatsapp direct
   '1234567890',                           // telegram numeric
   'C01234ABCDE',                          // slack channel
   '550e8400-e29b-41d4-a716-446655440000', // parley UUID

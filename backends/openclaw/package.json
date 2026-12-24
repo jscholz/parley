@@ -1,5 +1,5 @@
 {
-  "name": "@jredacted/parley-openclaw-plugin",
+  "name": "@jscholz/parley-openclaw-plugin",
   "version": "0.0.1",
   "private": true,
   "description": "OpenClaw plugin that exposes the parley /v1/* HTTP+SSE contract.",

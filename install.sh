@@ -2,7 +2,7 @@
 # Parley — one-command install for Mac / Linux.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/jredacted/parley/master/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/jscholz/parley/master/install.sh | bash
 #
 #   ...or, if you've already cloned the repo, just run it in place:
 #       cd parley && ./install.sh
@@ -31,7 +31,7 @@ set -euo pipefail
 
 # PARLEY_INSTALL_DIR overrides the default.
 INSTALL_DIR="${PARLEY_INSTALL_DIR:-$(pwd)/parley}"
-REPO_URL="https://github.com/jredacted/parley.git"
+REPO_URL="https://github.com/jscholz/parley.git"
 USE_EXISTING_CHECKOUT=0
 
 # If invoked from inside an existing parley checkout (./install.sh

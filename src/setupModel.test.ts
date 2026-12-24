@@ -227,7 +227,7 @@ test('duplex #3: switching presets empties the key (and a voice only the old ser
   ];
   const openai: SetupPreset = { id: 'openai', label: 'OpenAI', values: { PARLEY_LIVE_URL: 'wss://api.openai.com/v1/realtime', PARLEY_LIVE_MODEL: 'gpt-realtime-2.1' }, requires: ['PARLEY_LIVE_API_KEY'] };
   const sage: SetupPreset = { id: 'sage', label: 'Sage', values: { PARLEY_LIVE_URL: '', PARLEY_LIVE_MODEL: '', PARLEY_LIVE_VOICE: '' },
-    choices: { PARLEY_LIVE_VOICE: [{ id: '', label: 'Server default' }, { id: 'redacted', label: 'redacted' }] } };
+    choices: { PARLEY_LIVE_VOICE: [{ id: '', label: 'Server default' }, { id: 'jon', label: 'Jon' }] } };
   const all = [openai, sage];
   // OpenAI chosen, key typed, then Sage: the key must not travel to the GPU box.
   let v = valuesForPreset(fields, null, openai, { PARLEY_LIVE_URL: '', PARLEY_LIVE_API_KEY: '', PARLEY_LIVE_MODEL: '', PARLEY_LIVE_VOICE: '' }, all);
@@ -238,7 +238,7 @@ test('duplex #3: switching presets empties the key (and a voice only the old ser
   // Same preset pressed again: what was typed stays.
   assert.equal(valuesForPreset(fields, openai, openai, v, all).PARLEY_LIVE_API_KEY, 'sk-typed');
   // A Sage voice does not follow to OpenAI.
-  const back = valuesForPreset(fields, sage, openai, { ...toSage, PARLEY_LIVE_VOICE: 'redacted' }, all);
+  const back = valuesForPreset(fields, sage, openai, { ...toSage, PARLEY_LIVE_VOICE: 'jon' }, all);
   assert.equal(back.PARLEY_LIVE_VOICE, '');
   // No preset pressed yet, but the form holds OpenAI's address (typed or saved): leaving it clears the key too.
   const typedOpenAi = { PARLEY_LIVE_URL: 'wss://api.openai.com/v1/realtime', PARLEY_LIVE_API_KEY: 'sk-typed', PARLEY_LIVE_MODEL: 'gpt-realtime-2.1', PARLEY_LIVE_VOICE: '' };

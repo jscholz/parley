@@ -129,7 +129,7 @@ FRAME_MIME = "image/jpeg"
 #                     "idle_warning"],
 #    "max_session_seconds": 14400, "idle_seconds": 600}
 #
-# Sage (github.com/jredacted/sage-realtime) does; OpenAI's server does not,
+# Sage (github.com/jscholz/sage-realtime) does; OpenAI's server does not,
 # and a server that does not advertise a capability is spoken to exactly
 # as before. What each one means, from the bridge's side:
 #

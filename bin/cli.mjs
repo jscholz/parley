@@ -8,7 +8,7 @@
  * the package lives, with zero repo knowledge required of the user:
  *
  *   npx parleyvoo                  # from the npm registry
- *   npx github:jredacted/parley    # straight from GitHub (prepare builds)
+ *   npx github:jscholz/parley    # straight from GitHub (prepare builds)
  *
  * What it does, in order:
  *   1. Friendly Node >= 22 check (strip-types + loadEnvFile need it).
