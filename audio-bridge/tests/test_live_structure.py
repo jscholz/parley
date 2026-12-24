@@ -363,3 +363,12 @@ def test_client_codec_boundary():
             ):
                 errors.append(f"{path.name}:{node.lineno} type read")
     assert not errors, errors
+
+
+def test_client_echo_claim_can_be_distrusted():
+    # 2026-12-24: an iPhone on speaker declared its echo cancelled, the voice
+    # server trusted it, and the agent kept interrupting itself on its own voice.
+    for value, trusted in (("", True), ("1", True), ("0", False), ("off", False)):
+        cfg = LiveConfig.from_env({"PARLEY_LIVE_TRUST_CLIENT_ECHO": value})
+        ctx = StartContext.admit(cfg, "p", {"echoCancelled": True})
+        assert ctx.echo_cancelled is trusted

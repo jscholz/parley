@@ -34,6 +34,9 @@ class LiveConfig:
     token: Optional[str] = field(default=None, repr=False)
     lead_s: float = 1.5
     dump_dir: Optional[str] = None
+    # False: do not take a client's word that its echo is already cancelled;
+    # the voice server cancels echo itself for every call and meeting.
+    trust_client_echo: bool = True
 
     @classmethod
     def from_env(cls, environ: Optional[Mapping[str, str]] = None, *, save=None, meeting=None) -> "LiveConfig":
@@ -64,6 +67,7 @@ class LiveConfig:
             token=env.get("PARLEY_PLATFORM_TOKEN"),
             lead_s=lead_s,
             dump_dir=env.get("PARLEY_LIVE_DUMP_DIR"),
+            trust_client_echo=(get("PARLEY_LIVE_TRUST_CLIENT_ECHO") or "1").lower() not in ("0", "false", "no", "off"),
             url=get("PARLEY_LIVE_URL") or "",
             api_key=get("PARLEY_LIVE_API_KEY"),
             model=get("PARLEY_LIVE_MODEL"),
@@ -155,5 +159,5 @@ class StartContext:
         offset = payload.get("recorder_ms")
         return cls(config, peer_id, chat_id, proxy_url, capture, url,
                    offset if isinstance(offset, int) and 0 <= offset < 2**53 else 0,
-                   payload.get("echoCancelled") is True, Identity(config.meeting or "").updated(payload),
+                   payload.get("echoCancelled") is True and config.trust_client_echo, Identity(config.meeting or "").updated(payload),
                    stt_spec, muted)
