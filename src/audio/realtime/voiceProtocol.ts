@@ -104,6 +104,11 @@ export const voiceType = {
   camera: 'live-camera', listening: 'listening', quality: 'link-quality',
 } as const satisfies Record<string, Kind>;
 
+/** The dictation socket's bridge messages (dictationLink.ts compares against these). */
+export const dictationType = {
+  ack: 'ack', words: 'transcript', final: 'dictation-final', error: 'error',
+} as const satisfies Record<string, Kind>;
+
 // The app listener also receives non-live events on other call modes.
 export type VoiceDataEvent = Extract<VoiceEvent, {
   type: (typeof voiceType)[keyof typeof voiceType] | 'live-reply-dropped' | 'stt-up' | 'stt-down';
@@ -134,7 +139,19 @@ export const voiceMessage = {
     ({ type: 'live-frame', id, part, parts, data } satisfies VoiceEvent),
   playback: (reply_id: string, played_ms: number, at_sample: number, queued_ms: number) =>
     ({ type: 'live-playback', reply_id, played_ms, at_sample, queued_ms } satisfies VoiceEvent),
+  // Live dictation socket (/api/rtc/dictation → audio-bridge/dictation_socket.py),
+  // the same messages as the iPhone's VoiceProtocol.dictation / .finish.
+  dictationStart: (chat_id: string, take_id: string, keyterms: string[], resume_from: number) =>
+    ({ type: 'start', chat_id, take_id, keyterms, sample_rate: 16000, resume_from } satisfies VoiceEvent),
+  dictationFinish: (two_pass: boolean) => ({ type: 'finish', two_pass } satisfies VoiceEvent),
 };
+
+/** One dictation-socket message from the bridge, or null for an unknown type
+ *  (ignored, as the phone does). Throws on a malformed one. */
+export function receiveDictation(data: unknown): VoiceEvent | null {
+  if (typeof data !== 'string') throw Error('invalid');
+  return decodeVoice(JSON.parse(data), 'socket', 'receiving');
+}
 
 type Profile = Fields<typeof profile>;
 type Local = RTCSessionDescriptionInit | null;

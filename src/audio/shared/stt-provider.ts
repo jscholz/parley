@@ -1,10 +1,12 @@
 /**
  * @fileoverview STT (speech-to-text) provider abstraction.
  *
- * Vendor-neutral interface for streaming transcription. Today the only
- * implementation is `WebRTCSTTProvider` (in
- * `src/pipelines/webrtc/connection.ts`) which routes mic frames through
- * the audio-bridge to a server-managed STT service. Tests can ship a
+ * Vendor-neutral interface for streaming transcription. Implementations:
+ * `LocalFirstSTTProvider` (src/audio/realtime/localFirstDictation.ts — the
+ * web's live dictation since 2026-12-24: the mic records into a local buffer
+ * that a socket drains to the audio-bridge), `BrowserSTTProvider` (Web
+ * Speech) and `WebRTCSTTProvider` (src/audio/realtime/realtime.ts, the
+ * earlier WebRTC-track dictation; no production caller now). Tests can ship a
  * `MockSTTProvider` that fires synthetic transcript events directly,
  * without WebRTC or any real STT backend.
  *

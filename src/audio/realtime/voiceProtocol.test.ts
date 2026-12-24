@@ -16,3 +16,16 @@ for (const c of JSON.parse(readFileSync(fixtures, 'utf8'))) {
     if (event) assert.deepEqual(encodeVoice(event, c.transport), c.decoded);
   });
 }
+
+// The web dictation link builds its messages with these; they must be the
+// shared fixtures' shapes (the iPhone and the bridge decode the same JSON).
+import { voiceMessage, receiveDictation } from './voiceProtocol.ts';
+test('voice protocol: dictation constructors match the shared fixtures', () => {
+  const cases = JSON.parse(readFileSync(fixtures, 'utf8'));
+  const byName = (n: string) => cases.find((c: any) => c.name === n);
+  assert.deepEqual(encodeVoice(voiceMessage.dictationStart('c', 't', [], 2), 'socket'), byName('dictation start').decoded);
+  assert.deepEqual(encodeVoice(voiceMessage.dictationFinish(true), 'socket'), byName('dictation finish').decoded);
+  assert.deepEqual(receiveDictation(JSON.stringify(byName('dictation final error').wire)), byName('dictation final error').decoded);
+  assert.equal(receiveDictation(JSON.stringify({ type: 'future' })), null);
+  assert.throws(() => receiveDictation(new ArrayBuffer(4)));
+});
