@@ -332,7 +332,7 @@ async def test_meeting_socket(monkeypatch, options):
     import signaling
     server = server_for(ROOT / "traces/granted_call.realtime.jsonl")
     monkeypatch.setenv("PARLEY_STT_CLEANED", "1")
-    server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "playback_ack", "cleaned_audio"])
+    server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "playback_ack", "cleaned_audio", "echo_warmup"])
     expected = {"echo": "cancelled"} if options.get("echoCancelled") else {"echo": "raw", "cleaned_audio": True}
     server.trace[1]["session"]["sage"]["input"] = expected
     proxy = FakeProxy()

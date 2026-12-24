@@ -37,7 +37,7 @@ import { waitForReady } from './lib.mjs';
 
 export const NAME = 'doc-html-images-render';
 export const DESCRIPTION =
-  'images in an HTML doc load in the Docs panel (sandbox allows same-origin subresources)';
+  'HTML images load in the sandbox and the expanded frame fits and scrolls across resizes and tab changes';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -61,14 +61,19 @@ export default async function run({ page, log, mock }) {
   mock.pushEnvelope({
     type: 'doc_show',
     chat_id: CHAT_ID,
-    title: 'Slide mockup',
+    title: 'Field guide',
     content:
-      `<html><body style="margin:0;background:#111">` +
-      `<img id="tile" src="${IMG_URL}" width="120">` +
-      `<div class="bg" style="height:60px;background:url(${IMG_URL}) center/cover"></div>` +
-      `</body></html>`,
+      `<!doctype html><html><body>
+        <h1>Coastal habitats</h1>
+        <p>From the high tide line to the sheltered pools, each part of the shore supports a different community. See the <a href="#end">field notes</a> below.</p>
+        <h2>Survey stations</h2>
+        <table><tr>${Array.from({ length: 12 }, (_, i) => `<th>Station ${i + 1}</th>`).join('')}</tr></table>
+        <img id="tile" src="${IMG_URL}" width="1200">
+        ${'<p>Record the water level and the extent of seaweed cover at each station before moving along the shore.</p>'.repeat(40)}
+        <p id="end">End of field notes</p>
+      </body></html>`,
     format: 'html',
-    path: '/home/user/decks/slide-mockup.html',
+    path: '/w/field-guide.html',
   });
 
   // The frame mounts once the Docs panel opens.
@@ -130,4 +135,39 @@ export default async function run({ page, log, mock }) {
     throw new Error(`image did not decode (naturalWidth=${dims.w} naturalHeight=${dims.h})`);
   }
   log(`image loaded inside the doc frame (${dims.w}x${dims.h})`);
+  // The iframe owns scrolling. Neither the column nor the borrowed panel
+  // body should need to move to show the last line.
+  async function checkFrame() {
+    await page.waitForFunction(() => {
+      const frame = document.querySelector('.doc-fullscreen .doc-drawer-frame');
+      const end = frame?.contentDocument?.getElementById('end');
+      const scroller = frame?.contentDocument?.scrollingElement;
+      if (!end || !scroller || Math.abs(frame.getBoundingClientRect().bottom - innerHeight) > 8) return false;
+      const column = frame.closest('.doc-fullscreen-column');
+      if (column.scrollHeight > column.clientHeight + 1 || scroller.scrollHeight <= scroller.clientHeight) return false;
+      scroller.scrollTop = scroller.scrollHeight;
+      const rect = end.getBoundingClientRect();
+      return rect.top >= 0 && rect.bottom <= frame.clientHeight + 1;
+    }, null, { timeout: 5_000, polling: 50 });
+  }
+
+  await page.setViewportSize({ width: 2000, height: 1300 });
+  await page.click('.doc-drawer-expand');
+  await checkFrame();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await checkFrame();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await checkFrame();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.click('.doc-fullscreen .doc-drawer-expand');
+  await page.click('#doc-drawer-panel .doc-drawer-expand');
+  await checkFrame();
+
+  mock.pushEnvelope({
+    type: 'doc_show', chat_id: CHAT_ID, title: 'Survey notes',
+    content: 'Survey complete.', format: 'text', path: '/w/survey.txt',
+  });
+  await page.locator('.doc-fullscreen .doc-drawer-plain').waitFor({ timeout: 5_000 });
+  await page.locator('.doc-fullscreen-tab', { hasText: 'Field guide' }).click();
+  await checkFrame();
 }

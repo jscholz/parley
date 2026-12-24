@@ -12,6 +12,7 @@ import sys
 import time
 
 import aiohttp
+import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -64,11 +65,33 @@ async def _until(predicate, timeout=15.0):
         await asyncio.sleep(0.02)
 
 
+async def _early_reply(server, heard, scenario):
+    await _until(lambda: len(heard) >= 96000)
+    await server.say("Early reply", tone(24000, 3, freq=660, amp=3000))
+    await _until(lambda: rms(heard[-9600:]) > 1000)
+    if scenario == "cut":
+        await server.send("input_audio_buffer.speech_started", item_id="item_u", audio_start_ms=1)
+        await _until(lambda: len(heard) >= 3200 * 96)
+        assert 100 < rms(heard[2000*96:2800*96]) < 200
+        assert rms(heard[-9600:]) < 20
+    else:
+        await _until(lambda: len(heard) >= 3600 * 96)
+        # Outside the tone bin only the mixed portion has broadband energy.
+        def residual(ms):
+            block = heard[ms*96:(ms+400)*96]
+            assert 1300 < rms(block) < 2400
+            spectrum = np.fft.rfft(np.frombuffer(block, "<i2") * np.hanning(len(block)//2))
+            spectrum[260:269] = 0
+            return np.std(np.fft.irfft(spectrum))
+        assert residual(1800) > 3 * residual(3100)
+
+
 @pytest.mark.asyncio
-async def test_live_call_over_a_real_webrtc_peer(monkeypatch):
+@pytest.mark.parametrize("scenario", ["delayed", "mix", "cut"])
+async def test_live_call_over_a_real_webrtc_peer(monkeypatch, scenario):
     for name in ("_VOICE_CONFIG", "_API_SERVER_REF", "_PROXY_URL", "_BACKEND"):
         monkeypatch.setattr(signaling, name, getattr(signaling, name))
-    server = FakeRealtimeServer(sage=True)
+    server = FakeRealtimeServer(sage=True, created_delay=1 if scenario == "delayed" else 0)
     server.SAGE_CAPABILITIES = ["echo_cancel", "playback_ack"]
 
     def bridge_routes(app):
@@ -80,7 +103,7 @@ async def test_live_call_over_a_real_webrtc_peer(monkeypatch):
         monkeypatch.delenv("PARLEY_LIVE_API_KEY", raising=False)
         monkeypatch.delenv("PARLEY_LIVE_MODEL", raising=False)
 
-        pc = aiortc.RTCPeerConnection()
+        pc = aiortc.RTCPeerConnection(aiortc.RTCConfiguration(iceServers=[]))
         events, heard = [], bytearray()
         channel = pc.createDataChannel("events")
         channel.on("message", lambda raw: events.append(json.loads(raw)))
@@ -112,6 +135,11 @@ async def test_live_call_over_a_real_webrtc_peer(monkeypatch):
                 peer_id = answer["peer_id"]
                 await pc.setRemoteDescription(aiortc.RTCSessionDescription(sdp=answer["sdp"], type=answer["type"]))
 
+                if scenario == "delayed":
+                    await _until(lambda: len(heard) >= 48000)
+                    assert not server.sent("session.update")
+                    assert rms(heard[19200:48000]) > 100
+
                 # The data channel reports the session and gives the "your turn" cue.
                 await _until(lambda: any(e.get("type") == "listening" for e in events))
                 assert [e["state"] for e in events if e["type"] == "live-state"][-1] == "ready"
@@ -119,6 +147,23 @@ async def test_live_call_over_a_real_webrtc_peer(monkeypatch):
                 assert "Authorization" not in server.connections[0]["headers"]
 
                 assert server.sent("session.update")[0]["session"]["sage"]["input"]["echo"] == "cancelled"
+
+                if scenario == "delayed":
+                    await _until(lambda: len(heard) >= 3200 * 96)
+                    samples = np.frombuffer(bytes(heard), "<i2").astype(float) / 32768
+                    power = np.cumsum(samples**2)
+                    levels = np.sqrt((power[2048:] - power[:-2048]) / 2048)
+                    # aiortc converts mono to stereo with -3 dB per channel.
+                    dbfs = 20 * np.log10(np.median(levels) * np.sqrt(2))
+                    assert dbfs == pytest.approx(-45, abs=1)
+                    assert levels.max() < .006
+                    assert np.min(levels[9600:134400]) > .003
+                    assert levels[-1] < .001
+                    assert not any(e["type"] in ("live-reply", "live-playout", "live-transcript") for e in events)
+                    assert not server.sent("sage.playback")
+                else:
+                    await _early_reply(server, heard, scenario)
+                    return
 
                 # Mic → server: the tone arrives as 24 kHz PCM.
                 await _until(lambda: len(server.audio) >= 24000 * 2 * 2)

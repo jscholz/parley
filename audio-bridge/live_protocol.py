@@ -142,6 +142,7 @@ FRAME_MIME = "image/jpeg"
 #                  = earlier turns.  S: sage.context_trimmed {dropped_items,
 #                  kept_items, kept_tokens} when it kept fewer.
 #   speak_control  meeting session.update sets sage.speak and sage.names.
+CAP_ECHO_WARMUP = "echo_warmup"
 CAP_CLEANED_AUDIO = "cleaned_audio"
 CAP_SPEAK_CONTROL = "speak_control"
 CAP_CONTEXT_SEED = "context_seed"
@@ -246,6 +247,7 @@ def session_update(
     sage: Optional[Dict[str, Any]] = None,
     echo: Optional[str] = None,
     cleaned_audio: bool = False,
+    echo_warmup_ms: Optional[int] = None,
 ) -> Dict[str, Any]:
     """The one configuration message, sent right after the socket opens.
 
@@ -266,6 +268,8 @@ def session_update(
     settings = dict(sage or {})
     if echo:
         settings["input"] = {"echo": echo}
+        if echo == "cancelled" and echo_warmup_ms is not None:
+            settings["input"]["echo_warmup_ms"] = echo_warmup_ms
         if echo == "raw" and cleaned_audio:
             settings["input"]["cleaned_audio"] = True
     return {

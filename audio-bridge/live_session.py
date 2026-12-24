@@ -11,6 +11,7 @@ from typing import Any, Deque, Dict, Optional, Set, Tuple
 
 import voice_protocol as vp
 import live_protocol as proto
+from conditioning import conditioning_pcm
 from agent_turn import AgentReply
 from live_assist import AssistPort, BridgeLink, hosted_request, profile, wrap_request
 from live_text import MAX_SPOKEN_RESULT_CHARS, MEETING_PREAMBLE, meeting_public, plain_text, spoken
@@ -182,6 +183,18 @@ class VoiceSession:
         # under one value and sends them only if it is unchanged.
         self._camera_gen = 0
         self.frames_cleared_server = 0
+
+        # Arm before signaling completes. Only track pulls advance the
+        # overlay, independent of provider connection and reconnection.
+        self._conditioning = b""
+        if context.client_echo_cancelled and not config.meeting and config.condition_ms:
+            self._conditioning = conditioning_pcm(config.condition_ms, config.condition_dbfs, proto.SAMPLE_RATE)
+            self.replay_conditioning()
+
+    def replay_conditioning(self) -> None:
+        """For a client audio path restart within this call."""
+        if self._conditioning:
+            self.io.condition(self._conditioning)
 
     # ── outbound helpers ──────────────────────────────────────────────
 
@@ -715,6 +728,8 @@ class VoiceSession:
                 tools=[TOOL] if self.sinks.handover_allowed else [], voice=self.config.voice,
                 transcription_model=None if self.client else self.config.transcribe_model,
                 sage=settings or meeting, echo=mode, cleaned_audio=self._cleaned_audio,
+                echo_warmup_ms=1000 if (mode == "cancelled" and self._conditioning
+                                        and self._caps.has(proto.CAP_ECHO_WARMUP)) else None,
             )
             await ws.send(json.dumps(update))
             if not self.sage2 and not meeting and not mode:

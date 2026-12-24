@@ -903,6 +903,33 @@ sending audio. With `playback_ack`, it reports playout against the server
 item ID and the 24 kHz microphone clock. Sage handles echo cancellation and
 Assist filters self-speech from raw microphone transcripts.
 
+### Conditioning the call echo canceller
+
+In iPhone speakerphone tests over WebRTC, the first 2–3 seconds of
+far-end audio leaked back at full level. The server treated the echo as
+an interruption and cut the reply, starving the canceller of the audio
+it needed. Short pieces counted toward convergence. Once converged, the
+canceller stayed effective across pauses, further replies and camera
+startup. Tone sweeps failed. Three seconds of speech-shaped noise at
+−45 dBFS before speech eliminated leakage from the first speech frame.
+
+For live WebRTC calls declaring `echoCancelled: true`, the first outgoing
+track frame starts deterministic broadband noise with 150 ms fades. This
+works even when `PARLEY_LIVE_TRUST_CLIENT_ECHO=0` forces raw input at the
+server. Set `PARLEY_LIVE_CONDITION_MS` (default 3000, 0 disables) and
+`PARLEY_LIVE_CONDITION_DBFS` (default −45 RMS, clamped to −60…−30) on
+the bridge. The default controls short-term RMS to stay below the web and
+iOS presence threshold of 0.006. Louder overrides can light the speaking
+indicator through audio level alone.
+
+The track adds the noise under any early reply after recording and
+playback accounting. It generates no reply events. Cutting the reply
+leaves the noise running. Neither provider startup nor reconnection
+controls the overlay. For conditioned calls using `input.echo: cancelled`,
+the bridge requests `session.sage.input.echo_warmup_ms: 1000` only if the
+server advertises `echo_warmup`. Meetings, probe sessions and raw bench
+offers skip conditioning.
+
 ### Private simulated phone bench
 
 From this checkout, run `scripts/audio-bench.sh` for the five raw meeting

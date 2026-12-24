@@ -37,6 +37,8 @@ class LiveConfig:
     # False: do not take a client's word that its echo is already cancelled;
     # the voice server cancels echo itself for every call and meeting.
     trust_client_echo: bool = True
+    condition_ms: int = 3000
+    condition_dbfs: float = -45
 
     @classmethod
     def from_env(cls, environ: Optional[Mapping[str, str]] = None, *, save=None, meeting=None) -> "LiveConfig":
@@ -55,9 +57,19 @@ class LiveConfig:
             lead_s = float(get("PARLEY_STT_LEAD_S") or 1.5)
         except ValueError:
             lead_s = 1.5
+        try:
+            condition_ms = min(10000, max(0, int(get("PARLEY_LIVE_CONDITION_MS") or 3000)))
+        except ValueError:
+            condition_ms = 3000
+        try:
+            condition_dbfs = float(get("PARLEY_LIVE_CONDITION_DBFS") or -45)
+        except ValueError:
+            condition_dbfs = -45
         platform = env.get("PARLEY_PLATFORM_URL", "").rstrip("/")
         audit = (get("PARLEY_LIVE_AUDIT") or "separate").lower()
         return cls(
+            condition_ms=condition_ms,
+            condition_dbfs=max(-60, min(-30, condition_dbfs)),
             assists=env.get("PARLEY_LIVE_ASSISTS", ""),
             cleaned=env.get("PARLEY_STT_CLEANED") == "1",
             owner=get("PARLEY_OWNER_LABEL") or "",
@@ -147,6 +159,7 @@ class StartContext:
     identity: Identity = Identity()
     stt_spec: Optional[ProviderSpec] = None
     muted: bool = False
+    client_echo_cancelled: bool = False
 
     @classmethod
     def admit(cls, config, peer_id, payload, *, chat_id=None, proxy_url=None, stt_spec=None, muted=False):
@@ -157,7 +170,8 @@ class StartContext:
         if config.meeting and proxy_url and capture:
             url = f"{proxy_url.rstrip('/')}/api/parley/captures/{capture}/transcript"
         offset = payload.get("recorder_ms")
+        declared = payload.get("echoCancelled") is True
         return cls(config, peer_id, chat_id, proxy_url, capture, url,
                    offset if isinstance(offset, int) and 0 <= offset < 2**53 else 0,
-                   payload.get("echoCancelled") is True and config.trust_client_echo, Identity(config.meeting or "").updated(payload),
-                   stt_spec, muted)
+                   declared and config.trust_client_echo, Identity(config.meeting or "").updated(payload),
+                   stt_spec, muted, client_echo_cancelled=declared)

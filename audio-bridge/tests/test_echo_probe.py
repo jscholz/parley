@@ -70,7 +70,7 @@ async def test_probe_peer(tmp_path, monkeypatch):
             path = base + "/v1/rtc/probe/" + run + "/"
             assert (await http.post(path+"reference", data=data)).status == 200
             await pc.setLocalDescription(await pc.createOffer())
-            offer = dict(type="offer", mode="probe", sdp=pc.localDescription.sdp, run_id=run, variant="A")
+            offer = dict(type="offer", mode="probe", echoCancelled=True, sdp=pc.localDescription.sdp, run_id=run, variant="A")
             answer = await (await http.post(base+"/v1/rtc/offer", json=offer)).json()
             await pc.setRemoteDescription(rtc.RTCSessionDescription(sdp=answer["sdp"], type="answer"))
             import asyncio

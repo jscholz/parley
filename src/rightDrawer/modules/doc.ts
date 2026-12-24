@@ -652,6 +652,29 @@ export function createDocModule(opts: {
       // Local paths still cannot resolve — the doc tool rewrites them
       // to /api/parley/media/<id> URLs before the content ships.
       frame.setAttribute('sandbox', 'allow-same-origin');
+      // Moving the body between panel and overlay reloads srcdoc. Apply
+      // reader defaults only to the expanded page, below authored styles.
+      frame.addEventListener('load', () => {
+        const page = frame.contentDocument;
+        if (!page?.head || !frame.closest('.doc-fullscreen')) return;
+        const style = page.createElement('style');
+        style.textContent = `
+          @layer reader {
+            :where(html) {
+              font-size: ${getComputedStyle(opts.body).fontSize};
+              line-height: 1.5;
+              overflow-wrap: anywhere;
+            }
+            :where(body, article, main, section) > :where(h1,h2,h3,h4,h5,h6,p,ul,ol,blockquote):not(:has(img,table)) {
+              max-width: 38rem; max-width: 76rch;
+              margin-inline: auto;
+            }
+            :where(img) { max-width: 100%; height: auto; }
+            :where(body, article, main, section) > :where(img,table) { margin-inline: auto; }
+            :where(body, article, main, section) > :where(img) { display: block; }
+          }`;
+        page.head.prepend(style);
+      });
       frame.srcdoc = doc.content;
       opts.body.appendChild(frame);
     } else if (doc.format === 'markdown') {

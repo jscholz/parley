@@ -418,6 +418,7 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
         # Optional tap: called with every 20 ms frame as it goes on the
         # wire (silence included). Live voice records the call from here,
         # so what is recorded is what the user heard (live_recording.py).
+        self._conditioning = memoryview(b"")
         self.on_live_frame: Optional[Callable[[str, bytes], None]] = None
         self.on_frame: Optional[Callable[[bytes], None]] = None
 
@@ -469,6 +470,10 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
                 pcm_bytes = pcm_bytes[:self.frame_bytes]
         await self._frame_queue.put(pcm_bytes)
 
+    def condition(self, pcm: bytes) -> None:
+        """Restart a track-clocked overlay independent of the reply queue."""
+        self._conditioning = memoryview(pcm)[:len(pcm) & ~1]  # whole 16-bit samples only
+
     async def recv(self):  # noqa: D401 — aiortc API
         """Return the next AudioFrame, paced at 20 ms wall-clock.
 
@@ -513,6 +518,14 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
 
         # Build an av.AudioFrame.  layout=mono, format=s16, samples=320.
         arr = np.frombuffer(pcm, dtype=np.int16).reshape(1, -1)
+        # Mix after both taps. A halt drains replies only, and a short
+        # final overlay frame leaves the rest of the reply untouched.
+        if self._conditioning:
+            noise = np.frombuffer(self._conditioning[:len(pcm)], dtype="<i2")
+            self._conditioning = self._conditioning[len(pcm):]
+            mixed = arr.astype(np.int32)
+            mixed[0, :noise.size] += noise
+            arr = mixed.clip(-32768, 32767).astype(np.int16)
         frame = AudioFrame.from_ndarray(arr, format="s16", layout="mono")
         frame.sample_rate = self._sample_rate
         frame.pts = self._pts

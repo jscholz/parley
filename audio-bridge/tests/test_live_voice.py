@@ -650,3 +650,31 @@ async def test_drain_closing(caplog):
     assert "slow-write" in caplog.text and not task.done()
     await closing.drain(1)
     assert task.done() and not task.cancelled()
+
+
+@pytest.mark.parametrize("declared,trusted,ms,cap", [
+    (True, True, 40, True), (True, True, 40, False),
+    (True, False, 40, True), (False, True, 40, True), (True, True, 0, True),
+])
+async def test_conditioning_admission_and_reconnect(declared, trusted, ms, cap):
+    server = FakeRealtimeServer(sage=True)
+    server.SAGE_CAPABILITIES = ["echo_cancel"] + (["echo_warmup"] if cap else [])
+    async with live_call(server, start={"echoCancelled": declared}, trust_client_echo=trusted,
+                         condition_ms=ms) as call:
+        expected = {"echo": "cancelled" if declared and trusted else "raw"}
+        if cap and ms and trusted and declared:
+            expected["echo_warmup_ms"] = 1000
+        assert server.sent("session.update")[0]["session"]["sage"]["input"] == expected
+
+        async def next_frame():
+            return (await call.track.recv()).to_ndarray().tobytes()
+
+        first = await next_frame()
+        assert any(first) == bool(declared and ms)
+        await next_frame()
+        assert not any(await next_frame())
+        await server.drop()
+        await until(lambda: call.states().count("ready") == 2)
+        assert not any(await next_frame())
+        call.session.replay_conditioning()
+        assert await next_frame() == first
