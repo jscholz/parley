@@ -135,7 +135,7 @@ final class MeetingAgent {
         let pendingWrite = modeWrite
         let previous = speakMode
         speakMode = mode
-        control(["type": "agent-profile", "meetingAgentSpeak": mode])
+        control(.speak(mode))
         // VERIFY-COMPILE: Check MainActor isolation of serialized speaking preference writes.
         modeWrite = Task { @MainActor in
             await pendingWrite?.value
@@ -144,7 +144,7 @@ final class MeetingAgent {
             catch {
                 guard revision == modeRevision, speakMode == mode else { return }
                 speakMode = previous
-                if connected { control(["type": "agent-profile", "meetingAgentSpeak": previous]) }
+                if connected { control(.speak(previous)) }
             }
         }
     }
@@ -152,7 +152,7 @@ final class MeetingAgent {
     func toggleMute() {
         muted.toggle()
         relay?.mute(muted || !audible, token: token)
-        if connected { control(["type": "meeting-mute", "muted": muted || !audible]) }
+        if connected { control(.mute(muted || !audible)) }
     }
 
     private func report(_ positions: [MeetingPlayout.Position], token id: UUID) {
@@ -163,8 +163,7 @@ final class MeetingAgent {
             // VERIFY-COMPILE: Measure source-to-speaker latency against loopback on device.
             let end = p.end + (relay?.player.outputPresentationLatency ?? 0)
             let sample = sentSamples + Int(((end - micEnd) * 24000).rounded())
-            control(["type": "live-playback", "reply_id": p.id, "played_ms": p.played / 24,
-                     "at_sample": max(0, sample), "queued_ms": p.queued / 24])
+            control(.playback(p.id, played: p.played / 24, sample: max(0, sample), queued: p.queued / 24))
         }
     }
 
@@ -251,18 +250,12 @@ final class MeetingAgent {
         ws.maximumMessageSize = 65536
         ws.resume()
         speakMode = prefs["meetingAgentSpeak"] as? String ?? "addressed"
-        var start = LiveAgentProfile.fields(prefs)
-        // The meeting recorder owns persistence. The voice socket must not create a second capture.
-        start.merge(["type": "start", "mode": "live", "meeting": agentName(prefs["agentName"] as? String), "capture_id": capture,
-                     "chat_id": chat, "liveCallSave": "off", "muted": muted || !audible]) { _, new in new }
-        // VERIFY-COMPILE: use the same wall clock as frames, including on rejoin.
-        if let origin = MeetingRecorder.shared.startedAt {
-            start["recorder_ms"] = MeetingClock.milliseconds(since: origin, at: Date())
-        }
         guard let link = relay else { return fail(id) }
-        start["echoCancelled"] = link.captureMode == .voiceProcessed
-        start["continuous_pcm"] = true
-        control(start)
+        // The recorder owns persistence and supplies the same wall clock on rejoin.
+        let offset = MeetingRecorder.shared.startedAt.map { MeetingClock.milliseconds(since: $0, at: Date()) }
+        control(.start(profile: LiveAgentProfile.fields(prefs), meeting: agentName(prefs["agentName"] as? String),
+                       capture: capture, chat: chat, muted: muted || !audible, offset: offset,
+                       echoCancelled: link.captureMode == .voiceProcessed))
         watchdog = Task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
@@ -296,15 +289,19 @@ final class MeetingAgent {
                         guard ready else { await self?.fail(id, .invalidReply); return }
                         link.receive(packet, token: id)
                     case .string(let json):
-                        guard let event = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
-                              let type = event["type"] as? String else {
+                        let event: VoiceProtocol
+                        do {
+                            guard let decoded = try VoiceProtocol.decode(Data(json.utf8), transport: .socket, policy: .receiving) else { continue }
+                            event = decoded
+                        } catch VoiceProtocol.Failure.invalid {
                             await self?.fail(id, .invalidReply)
                             return
                         }
-                        if type == "ready" { ready = event["speak_control"] as? Bool == true }
+                        if event.kind == .ready { ready = event.speakControl }
                         link.event(event, token: id)
-                        if !["live-reply", "live-reply-end", "live-interrupted"].contains(type) {
-                            await self?.receive(event, type: type, id: id)
+                        // VERIFY-COMPILE: Check the decoded event crossing to MainActor in the app target.
+                        if ![VoiceProtocol.Kind.reply, .end, .interrupted].contains(event.kind) {
+                            await self?.receive(event, id: id)
                         }
                     @unknown default: await self?.fail(id); return
                     }
@@ -315,37 +312,37 @@ final class MeetingAgent {
 
     private var lastPong = Date.distantPast
 
-    private func receive(_ event: [String: Any], type: String, id: UUID) {
+    private func receive(_ event: VoiceProtocol, id: UUID) {
         guard token == id, let relay else { return }
-        switch type {
-        case "ready":
-            guard event["speak_control"] as? Bool == true else { return fail(id, .speakControl) }
+        switch event.kind {
+        case .ready:
+            guard event.speakControl else { return fail(id, .speakControl) }
             lastPong = Date()
             reconnecting = false
             connected = true
-            control(["type": "meeting-mute", "muted": muted || !audible])
+            control(.mute(muted || !audible))
             profileObserver = LiveAgentProfile.observe { [weak self] fields in
-                if let mode = fields["meetingAgentSpeak"] as? String { self?.speakMode = mode }
+                if let mode = fields.speakMode { self?.speakMode = mode }
                 self?.control(fields)
             }
             NativeRecorder.shared.withRelay(relay) { $0.listen(id) }
-        case "live-delegation":
-            if let state = event["state"] as? String, let step = LiveCallState.Delegation(rawValue: state) {
+        case .delegation:
+            if let state = event.state, let step = LiveCallState.Delegation(rawValue: state) {
                 working = step == .started
             }
-        case "live-state":
-            if let state = event["state"] as? String {
+        case .state:
+            if let state = event.state {
                 if state == "ready" { sentSamples = 0; reconnecting = false }
                 if state == "reconnecting" { reconnecting = true; working = false }
                 if state == "ended" || state == "failed" { fail(id, .server) }
             }
-        case "error": fail(id, .serverError(code: event["code"] as? String))
+        case .error: fail(id, .serverError(code: event.code))
         default: break
         }
     }
 
-    private func control(_ object: [String: Any]) {
-        guard let socket, let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+    private func control(_ object: VoiceProtocol) {
+        guard let socket, let data = try? object.encode(transport: .socket) else { return }
         let id = token
         socket.send(.string(String(decoding: data, as: UTF8.self))) { error in
             if error != nil { Task { @MainActor in self.fail(id) } }
@@ -383,7 +380,8 @@ final class MeetingAgent {
         imagePending = true
         cameraOn = true
         let id = token
-        socket.send(.string("{\"type\":\"camera-frame\",\"jpeg\":\"\(jpeg.base64EncodedString())\"}")) { error in
+        guard let data = try? VoiceProtocol.photo(jpeg).encode(transport: .socket) else { imagePending = false; return }
+        socket.send(.string(String(decoding: data, as: UTF8.self))) { error in
             Task { @MainActor in
                 guard self.token == id else { return }
                 self.imagePending = false
@@ -393,7 +391,7 @@ final class MeetingAgent {
     }
 
     func cameraOff() {
-        if cameraOn { control(["type": "camera-off"]); cameraOn = false }
+        if cameraOn { control(.photoOff); cameraOn = false }
     }
 
 }

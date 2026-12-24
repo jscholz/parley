@@ -93,9 +93,11 @@ enum CallTransport {
         // The call's audio session is voice-chat (CallSession.configureAudio): iOS cancels the speaker's echo
         // before the mic reaches us. The bridge must be told, or it asks the voice server to cancel an already
         // cancelled mic against a delayed reference, and the agent interrupts itself.
+        if mode == "live" {
+            return VoiceProtocol.offer(sdp: sdp, chat: chatID, keyterms: keyterms, save: save).object
+        }
         var body: [String: Any] = ["type": "offer", "mode": mode, "sdp": sdp, "chat_id": chatID,
                                    "conv_name": NSNull(), "keyterms": keyterms, "echoCancelled": true]
-        if mode == "live" { body["liveCallSave"] = save.rawValue }
         if mode == "talk", !voice.isEmpty { body["voice"] = voice }
         return body
     }
@@ -295,7 +297,7 @@ struct LiveCallState {
     private var noteUntil: Date?
     private var recordingDeadline: Date?
     private(set) var idleDeadline: Date?
-    static let keepalive = Data(#"{"type":"live-keepalive"}"#.utf8)
+    static let keepalive = VoiceProtocol.keepalive
 
     mutating func clearIdleWarning() { idleDeadline = nil }
 
@@ -337,13 +339,16 @@ struct LiveCallState {
 
     /// Returns a reason to end the call for a terminal bridge state.
     mutating func receive(_ data: Data, now: Date = Date()) -> String? {
-        guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let type = event["type"] as? String else { return nil }
-        let state = event["state"] as? String ?? ""
-        let detail = (event["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        switch type {
-        case "live-state", "listening":
-            guard let next = Link(rawValue: type == "listening" ? "ready" : state) else { return nil }
+        guard let event = try? VoiceProtocol.decode(data, transport: .dc, policy: .receiving) else { return nil }
+        return receive(event, now: now)
+    }
+
+    mutating func receive(_ event: VoiceProtocol, now: Date = Date()) -> String? {
+        let state = event.state ?? ""
+        let detail = event.detail.flatMap { $0.isEmpty ? nil : $0 }
+        switch event.kind {
+        case .state, .listening:
+            guard let next = Link(rawValue: event.kind == .listening ? "ready" : state) else { return nil }
             if next == .error { showNote(detail ?? "Live voice error", now: now); return nil }
             link = next
             if next == .ready, recordingDeadline == nil { recordingDeadline = now.addingTimeInterval(15) }
@@ -356,42 +361,37 @@ struct LiveCallState {
                 }
             }
             if next == .reconnecting { asking = false; note = nil; interrupt(); clearIdleWarning() }
-        case "live-idle-warning":
-            let left = (event["seconds_left"] as? Double) ?? 60
+        case .warning:
+            let left = event.secondsLeft ?? 60
             idleDeadline = now.addingTimeInterval(left > 0 && left.isFinite ? left : 60)
-        case "live-idle-cleared": clearIdleWarning()
-        case "live-delegation":
+        case .cleared: clearIdleWarning()
+        case .delegation:
             guard let step = Delegation(rawValue: state) else { return nil }
             asking = step == .started
             if step == .failed { showNote(detail ?? "The agent did not answer.", now: now) }
-        case "live-transcript":
+        case .transcript:
             guard save != .off else { return nil }
-            var meta: LiveMetadata?
-            if let object = event["live_ask"] as? [String: Any],
-               let bytes = try? JSONSerialization.data(withJSONObject: object) {
-                meta = try? JSONDecoder().decode(LiveMetadata.self, from: bytes)
-            }
-            guard let role = Speaker(rawValue: event["role"] as? String ?? ""),
-                  let text = event["text"] as? String, let final = event["is_final"] as? Bool else { return nil }
-            guard let id = event["item_id"] as? String, !id.isEmpty, !text.isEmpty else { return nil }
+            guard let role = Speaker(rawValue: event.role ?? ""),
+                  let text = event.text, let final = event.isFinal else { return nil }
+            guard let id = event.itemID, !id.isEmpty, !text.isEmpty else { return nil }
             let index = lines.firstIndex { $0.item == id && $0.role == role.rawValue } ?? lines.count
             if index == lines.count {
                 guard !storedItems.contains(role.rawValue + ":" + id) else { return nil }
                 lines.append(CallSpeech(id: Int.max - 1000 - index, item: id, role: role.rawValue, received: now))
             }
-            lines[index].liveMetadata = meta
-            if event["interrupted"] as? Bool == true { lines[index].interrupted = true }
+            lines[index].liveMetadata = event.metadata
+            if event.interrupted { lines[index].interrupted = true }
             guard !lines[index].final, !lines[index].interrupted else { return nil }
             lines[index].text = text
             lines[index].final = final
             lines[index].advance(now, audible: audible)
-        case "live-interrupted": interrupt()
-        case "live-recording":
-            captureID = (event["capture_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        case .interrupted: interrupt()
+        case .recording:
+            captureID = event.captureID.flatMap { $0.isEmpty ? nil : $0 }
             recording = state == "on" || (state != "off" && captureID != nil) ? .on : .off
             recordingDetail = detail
-        case "link-quality": poorLink = state == "degraded"
-        case "live-camera" where state == "dropped":
+        case .quality: poorLink = state == "degraded"
+        case .camera where state == "dropped":
             showNote("The agent skipped some camera snapshots.", now: now)
         default: break
         }
@@ -455,12 +455,11 @@ enum LiveAgentProfile {
     }
 
     // VERIFY-COMPILE: Check MainActor notification delivery under strict concurrency.
-    @MainActor static func observe(_ send: @escaping @MainActor ([String: Any]) -> Void) -> Task<Void, Never> {
+    @MainActor static func observe(_ send: @escaping @MainActor (VoiceProtocol) -> Void) -> Task<Void, Never> {
         Task {
             for await event in NotificationCenter.default.notifications(named: changed) {
-                guard !Task.isCancelled, var fields = event.object as? [String: Any] else { return }
-                fields["type"] = "agent-profile"
-                send(fields)
+                guard !Task.isCancelled, let fields = event.object as? [String: Any] else { return }
+                send(.profile(fields))
             }
         }
     }

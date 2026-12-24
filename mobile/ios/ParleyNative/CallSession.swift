@@ -59,7 +59,7 @@ final class CallSession {
         if listening {
             call.phase = .listening
             call.transport = .duplex
-            _ = call.live.receive(Data(#"{"type":"listening"}"#.utf8))
+            _ = call.live.receive(.listening)
             call.micLevels = (0..<Dictation.waveformBars).map { 0.5 + 0.18 * sin(Double($0) * 1.7) }
         }
         return call
@@ -480,7 +480,7 @@ final class CallSession {
                 if let id = answer["peer_id"] as? String { await api.rtc("close", ["peer_id": id]) }
                 return
             }
-            guard status == 200, let sdp = answer["sdp"] as? String, let id = answer["peer_id"] as? String else {
+            guard status == 200, let (sdp, id) = VoiceProtocol.answer(answer) else {
                 let reason = ((answer["error"] as? [String: Any])?["message"] as? String) ?? (answer["error"] as? String)
                 if transport == .duplex { return fail(LiveCallState.offerError(status, detail: reason)) }
                 return connectionLost(reason ?? (status == 0 ? "The server can't be reached." : "The audio bridge refused the call (HTTP \(status))."))
@@ -600,7 +600,7 @@ final class CallSession {
         }
         profileObserver?.cancel()
         profileObserver = LiveAgentProfile.observe { [weak self] fields in
-            guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return }
+            guard let data = try? fields.encode(transport: .dc) else { return }
             self?.channel?.sendData(RTCDataBuffer(data: data, isBinary: false))
         }
         let key = "parley.liveRecordingNoticeSeen"
@@ -630,7 +630,8 @@ final class CallSession {
     fileprivate func received(_ data: Data, generation run: Int) {
         guard run == generation, phase != .idle else { return }
         if transport == .duplex {
-            if let reason = live.receive(data) { return fail(reason) }
+            guard let event = try? VoiceProtocol.decode(data, transport: .dc, policy: .receiving) else { return }
+            if let reason = live.receive(event) { return fail(reason) }
             poorLink = live.poorLink
             switch live.link {
             case .connecting: phase = .connecting

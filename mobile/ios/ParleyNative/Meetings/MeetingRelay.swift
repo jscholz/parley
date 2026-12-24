@@ -39,17 +39,17 @@ final class MeetingRelay {
         }
     }
 
-    func event(_ event: [String: Any], token: UUID) {
+    func event(_ event: VoiceProtocol, token: UUID) {
         output.sync {
             guard socketID == token else { return }
-            if event["state"] as? String == "reconnecting" { fifo.cut() }
-            guard let id = event["reply_id"] as? UInt32 else { return }
-            switch event["type"] as? String {
-            case "live-reply":
-                fifo.begin(id, ack: event["playback_ack"] as? Bool == true)
+            if event.isReconnecting { fifo.cut() }
+            guard let id = event.replyID else { return }
+            switch event.kind {
+            case .reply:
+                fifo.begin(id, ack: event.playbackAck)
                 if suppressed { fifo.cut(id) }
-            case "live-reply-end": fifo.finish(id)
-            case "live-interrupted": fifo.cut(id)
+            case .end: fifo.finish(id)
+            case .interrupted: fifo.cut(id)
             default: break
             }
         }

@@ -28,7 +28,7 @@ enum CameraPause {
 
 enum CameraFrames {
     static let backlogLimit = 256 * 1024
-    static let off = Data(#"{"type":"live-camera-off"}"#.utf8)
+    static let off = VoiceProtocol.cameraOff
     static let pieceLength = 16_000
 
     static func pieces(_ jpeg: Data, id: Int) -> [Data] {
@@ -37,9 +37,8 @@ enum CameraFrames {
         return (0..<count).map { part in
             let start = part * pieceLength
             let end = min(start + pieceLength, bytes.count)
-            // Base64 is JSON-safe ASCII. Keep slashes unescaped so pieces stay bounded.
             let fragment = String(decoding: bytes[start..<end], as: UTF8.self)
-            return Data(#"{"type":"live-frame","id":\#(id),"part":\#(part),"parts":\#(count),"data":"\#(fragment)"}"#.utf8)
+            return VoiceProtocol.piece(id: id, part: part, count: count, base64: fragment)
         }
     }
 
