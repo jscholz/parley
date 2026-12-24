@@ -120,7 +120,7 @@ struct VoiceProtocol: Sendable {
         case .offer:
             return (["mode": .string, "sdp": .string], admission.merging([
                 "meeting": .string, "chat_id": .string, "capture_id": .string, "liveCallSave": .string,
-                "conv_name": .nullable, "voice": .string, "keyterms": .strings]) { _, new in new })
+                "run_id": .string, "variant": .string, "conv_name": .nullable, "voice": .string, "keyterms": .strings]) { _, new in new })
         case .answer: return (["sdp": .string, "peer_id": .string], ["mode": .string])
         case .start:
             return (["mode": .string, "meeting": .string, "capture_id": .string, "chat_id": .string,
@@ -230,6 +230,10 @@ struct VoiceProtocol: Sendable {
 
     static func finish(twoPass: Bool) -> VoiceProtocol {
         VoiceProtocol(kind: .finish, fields: ["two_pass": twoPass])
+    }
+
+    static func probe(sdp: String, run: String, variant: EchoVariant) -> VoiceProtocol {
+        VoiceProtocol(kind: .offer, fields: ["mode": "probe", "sdp": sdp, "run_id": run, "variant": variant.rawValue])
     }
 
     static func offer(sdp: String, chat: String, keyterms: [String], save: LiveCallSave) -> VoiceProtocol {

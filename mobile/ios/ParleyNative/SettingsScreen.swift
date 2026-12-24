@@ -230,6 +230,7 @@ struct SettingsScreen: View {
                     if offers("jobs") { NavigationLink { TasksScreen(api: api) } label: { SettingsLabel("Tasks", icon: "clock.arrow.2.circlepath") } }
                     if offers("usage") { NavigationLink { UsageScreen(api: api) } label: { SettingsLabel("Usage", icon: "chart.bar") } }
                     if offers("skills") { NavigationLink { SkillsScreen(api: api) } label: { SettingsLabel("Skills", icon: "bolt") } }
+                    NavigationLink { EchoTestScreen(api: api) } label: { SettingsLabel("Echo test", icon: "waveform") }
                     NavigationLink { MemoryFilesScreen(api: api) } label: { SettingsLabel("Memory files", icon: "doc.text") }
                 }
             }

@@ -16,11 +16,11 @@ final class AudioOwner {
         return RTCPeerConnectionFactory()
     }()
 
-    func rtc(for client: AnyObject) -> RTCPeerConnectionFactory? {
-        guard holder === client, current == .call else { return nil }
+    func rtc(for client: AnyObject, mode: AVAudioSession.Mode = .voiceChat) -> RTCPeerConnectionFactory? {
+        guard holder === client, current == .call || current == .diagnostic else { return nil }
         let config = RTCAudioSessionConfiguration.webRTC()
         config.category = AVAudioSession.Category.playAndRecord.rawValue
-        config.mode = AVAudioSession.Mode.voiceChat.rawValue
+        config.mode = mode.rawValue
         config.categoryOptions = AudioSessionController.options(for: .playAndRecord).subtracting(.mixWithOthers)
         RTCAudioSessionConfiguration.setWebRTC(config)
         return Self.factory

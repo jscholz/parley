@@ -1,4 +1,6 @@
 [
+  {"name":"probe offer","direction":"client","transport":"signaling","wire":{"type":"offer","mode":"probe","sdp":"v=0","run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","variant":"A"},"decoded":{"type":"offer","mode":"probe","sdp":"v=0","run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","variant":"A"},"synthetic":true},
+  {"name":"probe answer","direction":"bridge","transport":"signaling","wire":{"type":"answer","mode":"probe","sdp":"v=0","peer_id":"p"},"decoded":{"type":"answer","mode":"probe","sdp":"v=0","peer_id":"p"},"synthetic":true},
   {"name":"dictation start","direction":"client","transport":"socket","wire":{"type":"start","chat_id":"c","take_id":"t","keyterms":[],"sample_rate":16000,"resume_from":2},"decoded":{"type":"start","chat_id":"c","take_id":"t","keyterms":[],"sample_rate":16000,"resume_from":2},"synthetic":true},
   {"name":"dictation ack","direction":"bridge","transport":"socket","wire":{"type":"ack","seq":1},"decoded":{"type":"ack","seq":1},"synthetic":true},
   {"name":"dictation finish","direction":"client","transport":"socket","wire":{"type":"finish","two_pass":true},"decoded":{"type":"finish","two_pass":true},"synthetic":true},

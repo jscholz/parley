@@ -8,7 +8,7 @@ directly: the parley proxy forwards ``/api/rtc/*`` here.
 Routes:
 
     POST /v1/rtc/offer
-        Body: { "sdp": "<offer SDP>", "type": "offer", "mode": "stream"|"talk"|"live",
+        Body: { "sdp": "<offer SDP>", "type": "offer", "mode": "stream"|"talk"|"live"|"probe",
                 "chat_id": "<parley chat id>",        # optional; routes turns
                                                       # via /api/parley/messages
                 "conv_name": "<conversation name>",   # optional; legacy route
@@ -16,7 +16,7 @@ Routes:
                 "keyterms": ["..."],                  # optional STT vocabulary
                 "voice": "<tts voice id>" }           # optional TTS voice
         Returns: { "peer_id": "...", "sdp": "<answer SDP>", "type": "answer",
-                   "mode": "stream"|"talk"|"live" }
+                   "mode": "stream"|"talk"|"live"|"probe" }
         mode "live" (live_voice.py) needs PARLEY_LIVE_URL (else 501
         live_not_configured); without a chat_id it cannot delegate.
 
@@ -133,6 +133,9 @@ async def handle_offer(request: "web.Request", *, closing=None) -> "web.Response
     sdp = payload["sdp"]
     sdp_type = vp.kind(payload)
     mode = payload["mode"]
+    if mode == "probe":
+        import echo_probe
+        return await echo_probe.offer(payload)
     live_config = None
     if mode == "live":
         # Live voice: a speech-to-speech model holds the call (live_voice.py).
@@ -836,6 +839,8 @@ def register_routes(
     from functools import partial
     from live_sinks import ClosingTasks
 
+    import echo_probe
+    app.router.add_post("/v1/rtc/probe/{run}/{variant}", echo_probe.upload)
     closing = ClosingTasks()
     app.router.add_post("/v1/rtc/offer", partial(handle_offer, closing=closing))
     import dictation_socket

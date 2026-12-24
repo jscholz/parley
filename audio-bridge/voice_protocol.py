@@ -13,6 +13,8 @@ class VoiceEvent(TypedDict, total=False):
     state: str
     detail: str
     code: str
+    run_id: str
+    variant: str
     mode: str
     meeting: str
     capture_id: str
@@ -74,7 +76,7 @@ def _fields(kind: str, transport: Transport):
     return {
         "start": (dict(mode=str, meeting=str, capture_id=str, chat_id=str, liveCallSave=str, muted=bool),
                   dict(**admission, continuous_pcm=bool)),
-        "offer": (dict(mode=str, sdp=str), dict(**admission, meeting=str, chat_id=str, capture_id=str,
+        "offer": (dict(mode=str, sdp=str), dict(**admission, run_id=str, variant=str, meeting=str, chat_id=str, capture_id=str,
                                                liveCallSave=str, conv_name="nullable", voice=str, keyterms=list)),
         "answer": (dict(sdp=str, peer_id=str), dict(mode=str)),
         "ack": (dict(seq=int), {}),
@@ -134,7 +136,7 @@ def _offer(wire: dict) -> dict:
         raise ValueError("Meeting transcription uses recorder uploads")
     if not wire.get("sdp") or (wire.get("type") or "offer") != "offer":
         raise ValueError("missing or non-offer sdp")
-    if mode not in {"stream", "talk", "live"}:
+    if mode not in {"stream", "talk", "live", "probe"}:
         raise ValueError(f"invalid mode {mode!r}; expected 'stream', 'talk' or 'live'")
     meeting = wire.get("meeting")
     if mode == "live" and meeting is not None and (not isinstance(meeting, str) or not meeting.strip()):

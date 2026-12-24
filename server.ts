@@ -1085,6 +1085,9 @@ async function handleRtcProxy(req, res) {
   const upstreamPath = `/v1/rtc${suffix}`;
   const upstream = new URL(upstreamPath, AUDIO_BRIDGE_UPSTREAM);
 
+  if (upstream.pathname.startsWith('/v1/rtc/probe/') && (req.method !== 'POST' || !originAllowed(req))) {
+    return res.writeHead(403).end();
+  }
   const headers = {};
   for (const h of ['content-type', 'content-length', 'accept']) {
     if (req.headers[h]) headers[h] = req.headers[h];
