@@ -35,7 +35,7 @@ const rows = (page) => page.evaluate(() => {
     twoPassOff: off('.row[data-speech-needs="two-pass"]'), diarizeOff: off('.row[data-speech-needs="diarize"]'),
     voiceOff: off('#row-tts-voice-server'), voices: [...voice.options].map((o) => o.value), voice: voice.value,
     liveVoiceOff: !!document.querySelector('#call-mode-menu [data-call-style="realtime"]')?.hidden, liveDictationOff: off('#set-live-transcription'),
-    hint: !document.getElementById('speech-depends-hint').hidden, pointer: !document.getElementById('speech-setup-row').hidden,
+    hint: !document.getElementById('speech-depends-hint').hidden, pointer: !document.getElementById('speech-setup-hint').hidden,
     sttEngine: document.querySelector('#set-streaming-engine option[value="server"]').textContent,
     ttsEngine: document.querySelector('#set-tts-engine option[value="server"]').textContent,
     chips: [...document.querySelectorAll('#keyterms-chips > *')].map((c) => c.textContent.replace(/[×✕]/g, '').trim()).filter(Boolean),
@@ -87,12 +87,14 @@ export default async function run({ page, log, mock }) {
   assert(!r.keytermsOff && r.keytermsShown && !r.twoPassOff && !r.diarizeOff && !r.voiceOff && !r.liveDictationOff, `A: every Deepgram row is there: ${JSON.stringify(r)}`);
   assert(r.liveVoiceOff, 'A: Realtime is not offered without a live server');
   assert(!r.hint && !r.pointer, 'A: no explanation line and no pointer row when nothing is hidden in Settings');
-  assert(await page.evaluate(() => getComputedStyle(document.getElementById('speech-setup-row')).display === 'none'), 'A: the pointer row is really not on screen');
+  assert(await page.evaluate(() => getComputedStyle(document.getElementById('speech-setup-hint')).display === 'none'), 'A: the pointer row is really not on screen');
   assert(r.voices.length === 9 && r.voices[0] === 'aura-2-thalia-en' && r.ttsEngine === 'Server (Deepgram Aura)', `A: the picker lists the Aura voices: ${r.voices.length} ${r.ttsEngine}`);
   // The user's own values under Deepgram: a key term and a voice.
-  await page.fill('#set-stt-keyterms', 'Atlas');
+  await page.click('#vocabulary-open');
+  await page.fill('#set-stt-keyterms', 'Sample-1');
   await page.press('#set-stt-keyterms', 'Enter');
-  await until(page, () => [...document.querySelectorAll('#keyterms-chips > *')].some((c) => /Atlas/.test(c.textContent)), 'A: the key term chip never appeared');
+  await until(page, () => [...document.querySelectorAll('#keyterms-chips > *')].some((c) => /Sample-1/.test(c.textContent)), 'A: the key term chip never appeared');
+  await page.click('#settings-back');
   await pickVoice(page, 'aura-2-luna-en');
   await pollUntil(page, async () => (await import('/build/settings.mjs')).get().voice === 'aura-2-luna-en', undefined, { timeout: 8_000, label: 'A: voice not stored' });
   log('A Deepgram: all rows, Aura voices ✓');
@@ -106,7 +108,7 @@ export default async function run({ page, log, mock }) {
   r = await rows(page);
   assert(r.keytermsOff && r.diarizeOff && !r.twoPassOff && !r.liveDictationOff, `B: key terms and speaker labels go, the rest stays: ${JSON.stringify(r)}`);
   assert(r.hint && !r.pointer && r.sttEngine === 'Server (OpenAI)', `B: one line says why; the engine names the service: ${JSON.stringify([r.hint, r.sttEngine])}`);
-  assert(r.chips.includes('Atlas'), 'B: the key term is kept while its row is hidden');
+  assert(r.chips.includes('Sample-1'), 'B: the key term is kept while its row is hidden');
   let send = await wouldSend(page);
   assert(send.keyterms === false && send.diarize === false, `B: nothing unsupported is sent: ${JSON.stringify(send)}`);
   assert((await stored(page)).diarize !== false, 'B: the stored speaker-labels default is untouched');
@@ -143,7 +145,7 @@ export default async function run({ page, log, mock }) {
   await useSaved(page, 'tts', 'deepgram_aura');
   await until(page, () => document.getElementById('set-voice').dataset.voiceProvider === 'deepgram_aura' && !document.querySelector('.row[data-speech-needs="keyterms"]').classList.contains('speech-off'), 'C: rows did not come back with Deepgram');
   r = await rows(page);
-  assert(r.voice === 'aura-2-luna-en' && r.chips.includes('Atlas') && !r.diarizeOff && !r.hint, `C: the vocabulary and the voice are back: ${JSON.stringify([r.voice, r.chips, r.diarizeOff, r.hint])}`);
+  assert(r.voice === 'aura-2-luna-en' && r.chips.includes('Sample-1') && !r.diarizeOff && !r.hint, `C: the vocabulary and the voice are back: ${JSON.stringify([r.voice, r.chips, r.diarizeOff, r.hint])}`);
   send = await wouldSend(page);
   assert(send.keyterms && send.callVoice === 'aura-2-luna-en', `C: and are sent again: ${JSON.stringify(send)}`);
   // …and the other provider's choice is still there when it returns.
@@ -165,7 +167,7 @@ export default async function run({ page, log, mock }) {
   mock.setSetup({ needs_setup: false, speech: { connected: false } });
   await waitForReady(page);
   await section(page, 'voice-input');
-  await until(page, () => !document.getElementById('speech-setup-row').hidden, 'E: the pointer row never showed');
+  await until(page, () => !document.getElementById('speech-setup-hint').hidden, 'E: the pointer row never showed');
   const none = await page.evaluate(() => {
     const vis = (el) => getComputedStyle(el).display !== 'none';
     return {
@@ -174,11 +176,12 @@ export default async function run({ page, log, mock }) {
       phrases: vis(document.querySelector('.settings-group[data-section="voice-phrases"]')),
       hint: vis(document.getElementById('speech-depends-hint')),
       more: [...document.querySelectorAll('.settings-group[data-section="voice-input"] .settings-advanced-hint')].some(vis),
-      text: document.getElementById('speech-setup-row').innerText.replace(/\s+/g, ' '),
+      text: document.getElementById('speech-setup-row').textContent.replace(/\s+/g, ' '),
     };
   });
-  assert(none.input.join() === 'speech-setup-row' && !none.output && !none.phrases && !none.hint && !none.more, `E: one row, not a page of dead controls: ${JSON.stringify(none)}`);
+  assert(none.input.join() === 'speech-to-text-open' && !none.output && !none.phrases && !none.hint && !none.more, `E: one row, not a page of dead controls: ${JSON.stringify(none)}`);
   assert(/no voice service is set up yet/i.test(none.text) && /Set up/.test(none.text), `E: the row says what to do: ${none.text}`);
+  await page.click('#speech-to-text-open');
   await page.click('#speech-setup-open');
   await wizardOpen(page);
   await onStep(page, 'speech', 'options');

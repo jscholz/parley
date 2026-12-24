@@ -12,7 +12,7 @@ struct PresenceOverlay: View {
             if recorder.agent.invited || recorder.agent.failure != nil {
                 AgentPresence(state: recorder.agent.presence, camera: recorder.camera,
                               recording: recorder.phase == .recording, cameraEnabled: recorder.phase == .recording,
-                              toggleCamera: recorder.toggleCamera, lock: { recorder.locked = true })
+                              toggleCamera: recorder.toggleCamera)
             } else if recorder.camera.active {
                 CallSelfView(camera: recorder.camera)
             }
@@ -20,7 +20,7 @@ struct PresenceOverlay: View {
             AgentPresence(state: call.presence, camera: call.camera,
                           recording: call.realtimeActive && call.phase != .connecting && call.live.recordingAudio,
                           cameraEnabled: call.camera.send != nil, toggleCamera: call.camera.toggle,
-                          lock: { call.locked = true }, offRecord: call.live.save == .off)
+                          offRecord: call.live.save == .off)
         }
     }
 }
@@ -31,7 +31,6 @@ struct AgentPresence: View {
     let recording: Bool
     let cameraEnabled: Bool
     let toggleCamera: () -> Void
-    let lock: () -> Void
     var offRecord = false
 
     @AppStorage("parley.selfViewCorner") private var corner = SelfViewArea.Corner.topRight
@@ -181,7 +180,6 @@ struct AgentPresence: View {
                 if camera.active && camera.canSwitch && !camera.paused {
                     control("camera.rotate.fill", "Switch camera") { camera.start(front: !camera.front) }
                 }
-                control("lock.fill", "Pocket lock", lock).disabled(state == .failed && !camera.meeting)
             }
         }
         .padding(.bottom, 3)

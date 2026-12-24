@@ -18,6 +18,7 @@
  * needs a reload.
  */
 import * as caps from './speechCapabilities.ts';
+import { speechSummary } from './settings/voiceSummary.ts';
 import type { SpeechFeature } from './speechCapabilities.ts';
 
 interface Deps {
@@ -73,7 +74,11 @@ export function apply(): void {
   for (const section of VOICE_GROUPS) {
     document.querySelector<HTMLElement>(`.settings-group[data-section="${section}"]`)?.classList.toggle('speech-none', none);
   }
-  const pointer = document.getElementById('speech-setup-row');
+  const summary = document.getElementById('speech-to-text-value');
+  if (summary) summary.textContent = speechSummary(s.streamingEngine, e ? e.stt?.label ?? null : undefined);
+  const setup = document.getElementById('speech-setup-open');
+  if (setup) setup.textContent = e?.stt ? 'Change' : 'Set up';
+  const pointer = document.getElementById('speech-setup-hint');
   if (pointer) pointer.hidden = !none;
   const hint = document.getElementById('speech-depends-hint');
   if (hint) hint.hidden = none || hiddenInSettings === 0;

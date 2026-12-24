@@ -887,7 +887,6 @@ struct ComposerVoiceButtons: View {
 }
 
 struct ComposerRow<Options: View, Buttons: View, DictationContent: View>: View {
-    let call: CallSession
     @Binding var files: [OutgoingAttachment]
     @Binding var text: String
     @Binding var focused: Bool
@@ -897,7 +896,9 @@ struct ComposerRow<Options: View, Buttons: View, DictationContent: View>: View {
     let placeholder: String
     let dictating: Bool
     let expanded: Bool
+    @State private var showingMeetingOptions = false
     var meetingAPI: ParleyAPI? = nil
+    var onRecordMeeting: () -> Void = {}
     @ViewBuilder let menu: () -> Options
     @ViewBuilder let trailingButtons: () -> Buttons
     @ViewBuilder let dictationRow: () -> DictationContent
@@ -905,11 +906,32 @@ struct ComposerRow<Options: View, Buttons: View, DictationContent: View>: View {
     private var attachMenu: some View {
         Menu {
             menu()
+            if meetingAPI != nil && !MeetingRecorder.shared.isBusy && !CallSession.inProgress {
+                Divider()
+                // Two touches to record with the current settings; the options are one row further.
+                Button("Record a meeting", systemImage: "record.circle") {
+                    focused = false
+                    onRecordMeeting()
+                }
+                .disabled(dictating)
+                Button("Meeting options", systemImage: "slider.horizontal.3") { showingMeetingOptions = true }
+            }
         } label: {
             BareIcon(symbol: "plus")
         }
         .accessibilityLabel("Attach")
         .refreshMeetingMenu(api: meetingAPI)
+        .menuPopover(isPresented: $showingMeetingOptions) {
+            if let api = meetingAPI {
+                MeetingStartOptions(api: api)
+                MeetingStartAction {
+                    showingMeetingOptions = false
+                    focused = false
+                    onRecordMeeting()
+                }
+                .disabled(MeetingRecorder.shared.isBusy || CallSession.inProgress || dictating)
+            }
+        }
     }
 
     var body: some View {
@@ -941,9 +963,6 @@ struct ComposerRow<Options: View, Buttons: View, DictationContent: View>: View {
                     Spacer(minLength: 0)
                     trailingButtons()
                 }
-            }
-            if call.realtimeActive {
-                RealtimeStatus(call: call)
             }
             dictationRow()
         }
@@ -1016,13 +1035,16 @@ private struct ComposerBar: View {
                     Button("Dismiss") { audio.call.dismissError() }
                 }.padding(.horizontal, Theme.Space.md)
             }
-            if audio.call.isActive && !audio.call.realtimeActive && audio.call.chatID == chatID {
+            if audio.call.realtimeActive {
+                RealtimeNotices(call: audio.call)
+            } else if audio.call.isActive && audio.call.chatID == chatID {
                 CallBar(call: audio.call).floatingGlass(cornerRadius: Theme.Radius.composer)
             }
             if !audio.call.isActive || audio.call.chatID != chatID || audio.call.transport == .duplex {
-                ComposerRow(call: audio.call, files: $files, text: $draft.text, focused: $focused,
+                ComposerRow(files: $files, text: $draft.text, focused: $focused,
                             quoteInsertion: $quoteInsertion, caret: caret, wraps: $wraps, placeholder: placeholder,
-                            dictating: dictating, expanded: expanded, meetingAPI: api, menu: { attachmentOptions },
+                            dictating: dictating, expanded: expanded, meetingAPI: api,
+                            onRecordMeeting: onRecordMeeting, menu: { attachmentOptions },
                             trailingButtons: { trailingButtons }) {
                     if dictating {
                         DictationRow(levels: audio.dictation.levels,
@@ -1153,26 +1175,12 @@ private extension ComposerBar {
         }
     }
 
-    /// The + menu: photos, camera, files, and a meeting.
+    /// Attachment actions above the meeting entry in the + menu.
     @ViewBuilder var attachmentOptions: some View {
         Button("Camera", systemImage: "camera") { showCamera = true }
             .disabled(audio.call.camera.busy || MeetingRecorder.shared.isRecording)
         Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
         Button("Files", systemImage: "folder") { showFiles = true }
-        if !MeetingRecorder.shared.isBusy && !audio.call.isActive {
-            Divider()
-            Menu {
-                MeetingStartOptions(api: api)
-                Divider()
-                Button("Start", systemImage: "record.circle") {
-                    focused = false
-                    onRecordMeeting()
-                }
-                .disabled(MeetingRecorder.shared.isBusy || audio.call.isActive || dictating)
-            } label: {
-                Label("Record a meeting", systemImage: "record.circle")
-            }
-        }
     }
 
     /// Clear (or restore), the mic, and send — or, with nothing to send, a hands-free call.

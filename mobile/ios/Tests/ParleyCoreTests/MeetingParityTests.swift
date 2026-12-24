@@ -2,6 +2,13 @@ import XCTest
 @testable import ParleyCore
 
 final class MeetingParityTests: XCTestCase {
+    func testAgentChoiceReflectsInvitationAndDefaultsToAddressed() {
+        XCTAssertEqual(MeetingVoicePolicy.agentChoice(invited: false, speakMode: "free"), "none")
+        XCTAssertEqual(MeetingVoicePolicy.agentChoice(invited: true, speakMode: "free"), "free")
+        XCTAssertEqual(MeetingVoicePolicy.agentChoice(invited: true, speakMode: "addressed"), "addressed")
+        XCTAssertEqual(MeetingVoicePolicy.agentChoice(invited: true, speakMode: ""), "addressed")
+    }
+
     func testExplicitSpeakingChoiceAlwaysWritesEvenIfCachedSelectionMatches() {
         XCTAssertEqual(MeetingVoicePolicy.speakModeToWrite(for: "addressed"), "addressed")
         XCTAssertEqual(MeetingVoicePolicy.speakModeToWrite(for: "free"), "free")

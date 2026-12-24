@@ -139,7 +139,7 @@ private struct RecordingTime: View {
     }
 }
 
-// Refresh at touch-down, before the native menu takes its snapshot.
+// Refresh at touch-down, as the user opens the options.
 // Keep the initial preload for keyboard and accessibility activation.
 extension View {
     func refreshMeetingMenu(api: ParleyAPI? = nil) -> some View {
@@ -152,6 +152,7 @@ extension View {
 struct MeetingStart: View {
     let api: ParleyAPI
     let start: () -> Void
+    @State private var showingOptions = false
     @AppStorage("parley.videoMeeting") private var video = false
 
     var body: some View {
@@ -162,12 +163,11 @@ struct MeetingStart: View {
                     .padding(.horizontal, Theme.Space.md).frame(minHeight: 52)
             }
             Divider().frame(height: 24)
-            Menu {
-                MeetingStartOptions(api: api)
-            } label: {
+            Button { showingOptions = true } label: {
                 Image(systemName: "chevron.down").frame(width: 48, height: 52).contentShape(Rectangle())
             }
             .accessibilityLabel("Meeting options")
+            .menuPopover(isPresented: $showingOptions) { MeetingStartOptions(api: api) }
             .refreshMeetingMenu(api: api)
             .task { await MeetingRecorder.shared.agent.loadSpeakMode(api: api) }
         }
@@ -175,6 +175,20 @@ struct MeetingStart: View {
         .font(Theme.Fonts.body.weight(.semibold)).foregroundStyle(Theme.Colors.accent)
         .background(Theme.Colors.accentSoft, in: Capsule())
         .overlay(Capsule().strokeBorder(Theme.Colors.accent, lineWidth: 1.5).allowsHitTesting(false))
+    }
+}
+
+struct MeetingStartAction: View {
+    let start: () -> Void
+
+    var body: some View {
+        Divider()
+        Button(action: start) {
+            Label("Start", systemImage: "record.circle")
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 10)
+                .contentShape(Rectangle())
+        }
     }
 }
 
@@ -199,23 +213,24 @@ struct MeetingStartFields: View {
     @Binding var speakMode: String
     @AppStorage("agentName") private var configuredAgent = ""
 
+    var initiallyExpanded = false
+
     var body: some View {
-        Toggle(isOn: $video) { Label("Camera", systemImage: "video") }
-            .menuActionDismissBehavior(.disabled)
+        MenuSwitchRow(title: "Camera", symbol: "video", isOn: $video)
         if available {
-            let name = agentName(configuredAgent)
-            Section {
-                Picker(name, selection: Binding(get: { invite ? speakMode : "none" }, set: { value in
-                    if let mode = MeetingVoicePolicy.speakModeToWrite(for: value) { speakMode = mode }
-                    invite = value != "none"
-                })) {
-                    Text("No " + agentRoleLabel().lowercased()).tag("none")
-                    Text(name + " when addressed").tag("addressed")
-                    Text(name + " speaks freely").tag("free")
-                }
-                .pickerStyle(.inline)
-                .menuActionDismissBehavior(.disabled)
-            }
+            MenuChoiceRow(title: agentName(configuredAgent), symbol: "person.badge.plus",
+                          selection: Binding(get: {
+                              MeetingVoicePolicy.agentChoice(invited: invite, speakMode: speakMode)
+                          }, set: { value in
+                              if let mode = MeetingVoicePolicy.speakModeToWrite(for: value) { speakMode = mode }
+                              invite = value != "none"
+                          }), options: [
+                MenuOption(value: "none", title: "Not included", detail: "Record only."),
+                MenuOption(value: "addressed", title: "Speaks when addressed", short: "When addressed",
+                           detail: "Answers when someone says its name."),
+                MenuOption(value: "free", title: "Speaks freely", short: "Freely",
+                           detail: "Joins the conversation on its own.")
+            ], initiallyExpanded: initiallyExpanded)
         }
     }
 }
@@ -307,15 +322,25 @@ struct RecordingPill: View {
 }
 
 struct PocketLock: View {
-    let unlock: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private func unlock() {
+        MeetingRecorder.shared.locked = false
+        dismiss()
+    }
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-            Label("Swipe up to unlock", systemImage: "lock.fill").foregroundStyle(.white)
+            Color.black
+            Label("Swipe up or double-tap to unlock", systemImage: "lock.fill").foregroundStyle(.white)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .ignoresSafeArea()
         .interactiveDismissDisabled()
-        .gesture(DragGesture().onEnded { if $0.translation.height < -90 { unlock() } })
+        .gesture(DragGesture().onEnded { if $0.translation.height < -50 { unlock() } })
+        .onTapGesture(count: 2) { unlock() }
+        .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Unlock") { unlock() }
     }
 }
@@ -443,6 +468,7 @@ struct MeetingsLibrary: View {
 }
 
 private struct MeetingVoiceControls: View {
+    @State private var showingOptions = false
     @AppStorage("agentName") private var configuredAgent = ""
     let recorder: MeetingRecorder
     private var agent: MeetingAgent { recorder.agent }
@@ -457,7 +483,12 @@ private struct MeetingVoiceControls: View {
         } else if agent.invited && !agent.audible {
             Text("\(name) · Listening only on this output").font(Theme.Fonts.caption)
         }
-        Menu {
+        Button { showingOptions = true } label: {
+            Label("Meeting options", systemImage: agent.speaking ? "waveform" : "ellipsis.circle")
+                .foregroundStyle(agent.speaking ? Theme.Colors.accent : Theme.Colors.text)
+                .frame(minHeight: 44)
+        }
+        .menuPopover(isPresented: $showingOptions) {
             MeetingStartFields(video: Binding(get: { recorder.camera.busy }, set: { _ in recorder.toggleCamera() }),
                                available: agent.available || agent.invited,
                                invite: Binding(get: { agent.invited }, set: { included in
@@ -467,17 +498,13 @@ private struct MeetingVoiceControls: View {
                                }),
                                speakMode: Binding(get: { agent.speakMode }, set: { agent.setSpeakMode($0) }))
             if agent.invited && agent.connected && agent.audible {
-                Toggle(isOn: Binding(get: { agent.muted }, set: { _ in agent.toggleMute() })) {
-                    Label("Mute " + name, systemImage: "speaker.slash")
-                }
+                MenuSwitchRow(title: "Mute " + name, symbol: "speaker.slash",
+                              isOn: Binding(get: { agent.muted }, set: { _ in agent.toggleMute() }))
             }
-            Toggle(isOn: Binding(get: { recorder.locked }, set: { recorder.locked = $0 })) {
-                Label("Pocket lock", systemImage: "lock")
-            }
-        } label: {
-            Label("Meeting options", systemImage: agent.speaking ? "waveform" : "ellipsis.circle")
-                .foregroundStyle(agent.speaking ? Theme.Colors.accent : Theme.Colors.text)
-                .frame(minHeight: 44)
+            MenuSwitchRow(title: "Pocket lock", symbol: "lock", isOn: Binding(get: { recorder.locked }, set: {
+                showingOptions = false
+                recorder.locked = $0
+            }))
         }
         .refreshMeetingMenu()
         .task { await agent.loadSpeakMode() }

@@ -372,3 +372,13 @@ def test_client_echo_claim_can_be_distrusted():
         cfg = LiveConfig.from_env({"PARLEY_LIVE_TRUST_CLIENT_ECHO": value})
         ctx = StartContext.admit(cfg, "p", {"echoCancelled": True})
         assert ctx.echo_cancelled is trusted
+
+
+def test_decision_callback_ignores_other_notified_events():
+    # 2026-12-24: in shadow mode every comparison reached this callback and raised KeyError('decision').
+    import live_assist
+    link = live_assist.BridgeLink.__new__(live_assist.BridgeLink)
+    link.requests = {}
+    link.decision({"type": "assist.audit_shadow", "utterance_id": "u1", "separate": "tool", "merged": "leave"})
+    link.decision({"type": "assist.decision", "utterance_id": "u2", "decision": "delegate", "reason": "supervisor", "query": "q"})
+    assert link.requests == {"u2": "q"}

@@ -36,7 +36,7 @@ const measure = (page) => page.evaluate(() => {
     if (row.offsetParent === null || row.classList.contains('row-note')) continue;
     const text = row.querySelector(':scope > .row-text');
     const control = row.querySelector(':scope > .row-control');
-    const label = text?.querySelector('label');
+    const label = row.matches("button.settings-link") ? text : text?.querySelector('label');
     const r = row.getBoundingClientRect();
     const t = text?.getBoundingClientRect();
     const c = control?.getBoundingClientRect();

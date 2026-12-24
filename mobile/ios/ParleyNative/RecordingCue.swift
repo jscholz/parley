@@ -2,33 +2,59 @@ import AVFoundation
 
 @MainActor
 final class RecordingCue {
-    private let rising = try? AVAudioPlayer(data: DictationCueData.wav(start: true))
-    private let lower = try? AVAudioPlayer(data: DictationCueData.wav(start: false))
+    private let listening = RecordingCue.player(.listening)
+    private let send = RecordingCue.player(.send)
+
+    private static func player(_ name: Chime) -> AVAudioPlayer? {
+        let rate = 44100
+        let samples = Chime.samples(name, rate)
+        let byteCount = samples.count * 2
+        var data = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        append(UInt32(36 + byteCount))
+        data.append(contentsOf: "WAVEfmt ".utf8)
+        append(UInt32(16))
+        append(UInt16(1)) // PCM
+        append(UInt16(1)) // mono
+        append(UInt32(rate))
+        append(UInt32(rate * 2))
+        append(UInt16(2))
+        append(UInt16(16))
+        data.append(contentsOf: "data".utf8)
+        append(UInt32(byteCount))
+        for sample in samples { append(sample) }
+        let player = try? AVAudioPlayer(data: data)
+        player?.volume = 0.85 // audioFeedbackVolume default in src/settings.ts
+        return player
+    }
 
     func prepare() {
-        rising?.prepareToPlay()
-        lower?.prepareToPlay()
+        listening?.prepareToPlay()
+        send?.prepareToPlay()
     }
 
     func play() {
         Haptics.tap(.medium)
-        rising?.play()
+        listening?.play()
     }
 
     func stopStart() {
-        rising?.stop()
-        rising?.currentTime = 0
+        listening?.stop()
+        listening?.currentTime = 0
     }
 
     func finish() async {
-        if lower?.play() == true {
+        if send?.play() == true {
             try? await Task.sleep(for: .milliseconds(115))
         }
         stop()
     }
 
     func stop() {
-        for player in [rising, lower] {
+        for player in [listening, send] {
             player?.stop()
             player?.currentTime = 0
         }

@@ -369,6 +369,7 @@ async function populateMicPicker() {
       select.appendChild(opt);
     }
     select.value = settings.get().micDevice;
+    if (select.selectedIndex < 0) select.value = '';
   } catch (e) {
     log('enumerateDevices error:', e.message);
   }

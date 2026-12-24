@@ -52,7 +52,7 @@ const probe = (page) => page.evaluate(() => {
     groupVoiceOutput: vis(document.querySelector('.settings-group[data-section="voice-output"]')),
     groupVoicePhrases: vis(document.querySelector('.settings-group[data-section="voice-phrases"]')),
     push: rowVisible('set-push'), quiet: rowVisible('set-quiet-hours-enabled'), markRead: rowVisible('set-mark-all-read'), testPush: rowVisible('set-push-test'), chime: rowVisible('set-audio-feedback'),
-    theme: rowVisible('set-theme'), mic: rowVisible('set-mic'), keyterms: rowVisible('set-stt-keyterms'), sendword: rowVisible('set-listen-stt'),
+    theme: rowVisible('set-theme'), mic: rowVisible('set-mic'), keyterms: rowVisible('vocabulary-open'), sendword: rowVisible('set-listen-stt'),
     sendWord: rowVisible('set-commit-phrase'), forkRow: rowVisible('fork_phrase'),
     addIntegration: vis(document.querySelector('[data-role="int-add"]')), integrationsHost: vis(document.getElementById('integrations-host')),
     hotkeyRow: rowVisible('set-hotkey-call'), wakeRow: rowVisible('set-wake'),

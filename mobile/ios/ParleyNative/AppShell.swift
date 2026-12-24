@@ -152,7 +152,7 @@ struct AppShell: View {
         .sheet(isPresented: $showRecording) {
             RecordingSheet(recorder: MeetingRecorder.shared)
                 .overlay { PresenceOverlay(call: audio.call) }
-                .modifier(PocketLockCover(call: audio.call))
+                .modifier(PocketLockCover())
         }
         .sheet(isPresented: $showAttention) {
             AttentionSheet(center: attention, api: api, chatTitle: chatTitle) { chatID in
@@ -263,7 +263,7 @@ struct AppShell: View {
                 path = [.saved(chats.chats[n])]
             }
         }
-        .modifier(PocketLockCover(call: audio.call, enabled: presenceInNavigation))
+        .modifier(PocketLockCover(enabled: presenceInNavigation))
         .onReceive(NotificationCenter.default.publisher(for: .meetingDeleted)) { event in
             if let id = event.object as? String { docs.discardMeeting(id) }
         }
@@ -913,7 +913,7 @@ struct MoreSheet: View {
         }
         .tint(Theme.Colors.accent)
         .overlay { PresenceOverlay(call: call).padding(.top, 44) }
-        .modifier(PocketLockCover(call: call))
+        .modifier(PocketLockCover())
         .presentationDetents([.large])
         .onAppear { if let startAt { path = [startAt] } }
         .onChange(of: path) { old, new in
@@ -926,19 +926,18 @@ struct MoreSheet: View {
 }
 
 private struct PocketLockCover: ViewModifier {
-    let call: CallSession
     var enabled = true
 
-    private func unlock() {
-        MeetingRecorder.shared.locked = false
-        call.locked = false
-    }
-
     func body(content: Content) -> some View {
-        let presented = Binding(get: { enabled && (MeetingRecorder.shared.locked || call.locked) },
-                                set: { if !$0 { unlock() } })
-        return content.fullScreenCover(isPresented: presented) {
-            PocketLock(unlock: unlock)
+        let recorder = MeetingRecorder.shared
+        // Read observable state during body evaluation so stopping a meeting dismisses the cover too.
+        let presented = enabled && MeetingPocketLock.isPresented(
+            requested: recorder.locked, isRecording: recorder.isRecording, captureID: recorder.captureID
+        )
+        return content.fullScreenCover(isPresented: Binding(get: { presented }, set: {
+            if !$0 { recorder.locked = false }
+        })) {
+            PocketLock()
         }
     }
 }

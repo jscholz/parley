@@ -5,6 +5,7 @@
 import { bindAgentProfile } from './config.ts';
 import { icon } from './ui/icons.ts';
 import { applySearch } from './settings/search.ts';
+import { vocabularySummary } from './settings/voiceSummary.ts';
 import * as backend from './backend.ts';
 import * as agentSettings from './agentSettings.ts';
 import * as tasksSettings from './tasksSettings.ts';
@@ -1063,6 +1064,8 @@ export function hydrate(handlers: {
     // serverBackedStore's mutationEpoch).
     let editEpoch = 0;
     const renderChips = () => {
+      const count = document.getElementById('vocabulary-value');
+      if (count) count.textContent = vocabularySummary(terms.length);
       keytermsChips.innerHTML = '';
       for (const t of terms) {
         const chip = document.createElement('span');
@@ -1602,12 +1605,26 @@ export function hydrate(handlers: {
     btn.appendChild(chev);
   }
   let drilled: string | null = null;
-  const setDrilled = (target: string | null) => {
+  const links = Array.from(panel?.querySelectorAll<HTMLButtonElement>('button.settings-link') ?? []);
+  const pane = panel?.querySelector<HTMLElement>('.settings-content');
+  let detailLink: HTMLButtonElement | undefined;
+  let returnScroll = 0;
+  const setDrilled = (target: string | null, link?: HTMLButtonElement) => {
+    detailLink = link;
+    for (const button of links) {
+      const detail = document.getElementById(button.getAttribute('aria-controls')!);
+      if (detail) detail.hidden = button !== link;
+    }
+    panel?.classList.toggle('settings-detail-open', !!link);
     drilled = isPhone() ? target : null;
     panel?.classList.toggle('settings-drilled', !!drilled);
     const label = drilled ? (navBtns.find((b) => b.dataset.target === drilled)?.querySelector('span:not(.settings-nav-chev)')?.textContent || '') : '';
-    if (titleEl) titleEl.textContent = drilled ? label : 'Settings';
-    if (backBtn) backBtn.hidden = !drilled;
+    if (titleEl) titleEl.textContent = link?.querySelector('.row-text')?.textContent || label || 'Settings';
+    if (backBtn) {
+      backBtn.hidden = !drilled && !link;
+      backBtn.title = link ? 'Back to Voice' : 'Back to Settings';
+      backBtn.setAttribute('aria-label', backBtn.title);
+    }
     // A heading that only repeats the screen's title goes; the sub-headings
     // of a section with several groups (Voice input / output / phrases,
     // System checks under Integrations) stay.
@@ -1617,12 +1634,22 @@ export function hydrate(handlers: {
     }
     if (sheet) sheet.scrollTop = 0;
   };
-  backBtn?.addEventListener('click', (e) => {
-    e.preventDefault();
+  const goBack = () => {
+    for (const guard of closeGuards) if (!guard()) return;
+    if (detailLink) {
+      const link = detailLink;
+      setDrilled('voice');
+      const scroll = isPhone() ? sheet : pane;
+      if (scroll) scroll.scrollTop = returnScroll;
+      link.focus({ preventScroll: true });
+      link.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     const was = drilled;
     setDrilled(null);
     navBtns.find((b) => b.dataset.target === was)?.focus({ preventScroll: true });
-  });
+  };
+  backBtn?.addEventListener('click', goBack);
   window.matchMedia?.('(max-width: 699px)').addEventListener?.('change', () => setDrilled(null));
   // ── Advanced mode (show advanced controls on demand).
   // Three sources of "advanced": whole sections / nav buttons marked
@@ -1716,7 +1743,10 @@ export function hydrate(handlers: {
     searchInput.value = '';
     runSearch();
   };
-  searchInput?.addEventListener('input', runSearch);
+  searchInput?.addEventListener('input', () => {
+    if (detailLink) setDrilled(null);
+    runSearch();
+  });
   // Integrations / system-check rows are rebuilt on every load (open, Test,
   // a finished flow): keep an active query applied to the fresh rows.
   window.addEventListener('health-checks-loaded', runSearch);
@@ -1731,11 +1761,15 @@ export function hydrate(handlers: {
   // Cron became Tasks (2026-12-14); `/cron` and old deep links still land there.
   const SECTION_ALIASES: Record<string, string> = { health: 'integrations', cron: 'tasks' };
   const showSection = (rawTarget: string, opts: { drill?: boolean } = {}) => {
-    const target = SECTION_ALIASES[rawTarget] || rawTarget;
+    const control = document.getElementById(rawTarget);
+    const detail = control?.closest('.settings-detail');
+    const link = links.find(b => b.getAttribute('aria-controls') === detail?.id || b === control);
+    const target = link ? 'voice' : SECTION_ALIASES[rawTarget] || rawTarget;
+    const scroll = (isPhone() ? sheet : pane)?.scrollTop ?? 0;
     // A deep link into an advanced section (/cron, Settings › Storage from a
     // digest) is intent: turn Advanced mode on rather than show nothing.
     const targetBtn = navBtns.find((b) => b.dataset.target === target);
-    if (advancedOnlyTarget(target, targetBtn) && !readAdvanced()) {
+    if ((advancedOnlyTarget(target, targetBtn) || (link && control?.closest('[data-advanced]'))) && !readAdvanced()) {
       try { localStorage.setItem(ADV_KEY, '1'); } catch { /* private mode */ }
       applyAdvanced();
     }
@@ -1749,11 +1783,16 @@ export function hydrate(handlers: {
       group.hidden = navTargetOf(group) !== target;
     }
     // Desktop: the content pane scrolls on its own; a new section starts at its top.
-    if (!isPhone()) { const pane = panel?.querySelector<HTMLElement>('.settings-content'); if (pane) pane.scrollTop = 0; }
+    if (pane) pane.scrollTop = 0;
     // Phone: "go to section" opens its nested screen (a nav tap, /cron →
     // Settings › Tasks). The Advanced-mode fallback below does not drill.
-    if (opts.drill !== false) setDrilled(target);
+    if (opts.drill !== false || detailLink) setDrilled(target, link);
+    if (link) {
+      returnScroll = scroll;
+      backBtn?.focus({ preventScroll: true });
+    }
   };
+  for (const link of links) link.onclick = () => showSection(link.id);
   for (const btn of navBtns) {
     btn.onclick = () => {
       const t = btn.dataset.target;
@@ -1782,7 +1821,9 @@ export function hydrate(handlers: {
     });
   }
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && panel && panel.classList.contains('on')) closePanel();
+    if (e.key !== 'Escape' || !panel?.classList.contains('on')) return;
+    if (detailLink || drilled) goBack();
+    else closePanel();
   });
 
   // Swipe-down to dismiss on mobile — bottom-sheet shape only. Viewport

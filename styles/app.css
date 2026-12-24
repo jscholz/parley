@@ -1595,6 +1595,30 @@
     display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3);
     min-width: 0; max-width: 100%;
   }
+
+  #settings button.settings-link {
+    width: 100%; background: transparent; border-width: 1px 0 0;
+    color: var(--fg); text-align: left; font: inherit; font-size: var(--content-size);
+    font-weight: 500; cursor: pointer;
+  }
+  #settings button.settings-link .row-control { color: var(--muted); font-weight: 400; gap: var(--space-2); }
+  #settings button.settings-link .menu-value { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 699px) {
+    #settings button.settings-link, #settings [data-section="voice-input"] .group-label { scroll-margin-top: 86px; }
+  }
+  #settings button.settings-link:hover { background: var(--surface-subtle-2); }
+  #settings.settings-detail-open .settings-group:not(:has(.settings-detail)),
+  #settings.settings-detail-open .settings-group > :not(.settings-detail),
+  #settings .speech-none .settings-detail [data-advanced] { display: none !important; }
+  @media (min-width: 700px) {
+    #settings.settings-detail-open .settings-back {
+      display: grid; place-items: center; position: absolute; left: 8px; top: 50%;
+      transform: translateY(-50%); width: 44px; height: 44px; border: none;
+      background: transparent; color: var(--fg); cursor: pointer;
+    }
+    #settings.settings-detail-open .settings-title { padding-left: 36px; }
+  }
+
   #settings .row-dash { color: var(--muted); }
   /* The row's block below both columns (a log, a report). */
   #settings .row-below { grid-column: 1 / -1; margin-top: var(--space-3); }
@@ -6007,7 +6031,7 @@
    the Voice section is the one pointer row. */
 .speech-off { display: none !important; }
 #settings #speech-setup-row[hidden] { display: none; }
-#settings .settings-group.speech-none > .row:not(#speech-setup-row) { display: none !important; }
+#settings .settings-group.speech-none > .row:not(#speech-to-text-open) { display: none !important; }
 /* …and no "N more in Advanced mode" under it: those rows are not on offer. */
 #settings .settings-group.speech-none > .settings-advanced-hint { display: none !important; }
 #settings .settings-group.speech-none:not([data-section="voice-input"]) { display: none !important; }

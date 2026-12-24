@@ -11,6 +11,11 @@ enum MeetingCaptureMode: String {
 enum MeetingVoicePolicy {
     static let joinKey = "parley.meetingJoin"
 
+    static func agentChoice(invited: Bool, speakMode: String) -> String {
+        guard invited else { return "none" }
+        return speakMode == "free" ? "free" : "addressed"
+    }
+
     // An explicit pick is authoritative even if the local cache already
     // shows it. Excluding the agent preserves the server's preference.
     static func speakModeToWrite(for choice: String) -> String? {

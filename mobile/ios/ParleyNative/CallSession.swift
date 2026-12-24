@@ -53,14 +53,14 @@ final class CallSession {
     // Never assign selection or camera.wanted here. Both persist user preferences.
     fileprivate var isGallery = false
 
-    static func gallery(listening: Bool) -> CallSession {
+    static func gallery(listening: Bool, muted: Bool = false) -> CallSession {
         let call = CallSession()
         call.isGallery = true
         if listening {
             call.phase = .listening
             call.transport = .duplex
             _ = call.live.receive(.listening)
-            call.micLevels = (0..<Dictation.waveformBars).map { 0.5 + 0.18 * sin(Double($0) * 1.7) }
+            call.muted = muted
         }
         return call
     }
@@ -180,8 +180,6 @@ final class CallSession {
     private var api: ParleyAPI?
     private var voice = ""
     private var keyterms: [String] = []
-    private(set) var micLevels: [Double] = []
-    var locked = false
     var realtimeActive: Bool { isActive && transport == .duplex }
     private(set) var failedRealtime = false
     var presence: AgentPresenceState {
@@ -190,8 +188,8 @@ final class CallSession {
         return live.presence(muted: muted, recovering: recovering)
     }
 
-    // WebRTC owns the input audio unit. Read its local source and remote
-    // receiver levels without opening another recorder or changing routes.
+    // WebRTC owns the input audio unit. Read the remote
+    // receiver level without opening another recorder or changing routes.
     private func sampleLevels() {
         let run = generation
         // VERIFY-COMPILE: check statistics(completionHandler:) on the pinned WebRTC framework.
@@ -200,12 +198,9 @@ final class CallSession {
                 report.statistics.values.filter { $0.type == type }
                     .compactMap { ($0.values["audioLevel"] as? NSNumber)?.doubleValue }.max() ?? 0
             }
-            let input = level("media-source")
             let audible = level("inbound-rtp") > 0.006
             Task { @MainActor [weak self] in
                 guard let self, self.generation == run else { return }
-                self.micLevels.append(self.muted ? 0 : min(1, input * 8))
-                if self.micLevels.count > Dictation.waveformBars { self.micLevels.removeFirst() }
                 self.live.audible = audible
             }
         }
@@ -297,8 +292,6 @@ final class CallSession {
         // category change here would race that teardown and reactivate the session.
         AudioOwner.shared.release(self)
         if audioConfigured { AudioSessionController.shared.noteCapture(active: false); audioConfigured = false }
-        micLevels = []
-        locked = false
         // Keep the heard prefix only for lines confirmed by the server.
         live.endSpeech()
         showNotice = false
@@ -337,7 +330,6 @@ final class CallSession {
             return
         }
         muted.toggle()
-        if muted { micLevels = [] }
         mic?.isEnabled = !muted
     }
 
@@ -921,16 +913,12 @@ struct CallBar: View {
     }
 }
 
-struct RealtimeStatus: View {
+struct RealtimeNotices: View {
     let call: CallSession
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(call.live.save == .off ? "Off the record" : call.presence.label).font(Theme.Fonts.small.weight(.semibold))
-                if call.poorLink { Image(systemName: "wifi.exclamationmark").accessibilityLabel("Weak connection") }
-                Waveform(levels: call.micLevels).frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
-            }
+            if call.poorLink { Label("Weak connection", systemImage: "wifi.exclamationmark") }
             if let warning = call.privacyWarning {
                 Text(warning).foregroundStyle(Theme.Colors.danger)
             }
@@ -961,14 +949,19 @@ struct CallMuteButton: View {
 
     var body: some View {
         Button { call.toggleMute() } label: {
-            Image(systemName: call.muted ? "mic.slash.fill" : "mic")
-                .foregroundStyle(call.muted ? Theme.Colors.danger : Theme.Colors.text)
-                .frame(width: 40, height: 44)
+            Image(systemName: call.muted ? "mic.slash.circle.fill" : "mic.circle.fill")
+                .font(.system(size: 30))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(call.muted ? Theme.Colors.onDanger : Theme.Colors.onAccent,
+                                 call.muted ? Theme.Colors.danger : Theme.Colors.accent)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }.accessibilityLabel(call.muted ? "Unmute" : "Mute")
     }
 }
 
 struct CallButton: View {
+    @State private var showingOptions = false
     let call: CallSession
     let start: () -> Void
 
@@ -985,10 +978,11 @@ struct CallButton: View {
         HStack(spacing: 0) {
             if call.realtimeActive {
                 Button { call.hangUp() } label: {
-                    Image(systemName: "phone.down.fill").font(.system(size: 15))
-                        .foregroundStyle(Theme.Colors.onDanger)
-                        .frame(width: 30, height: 30).background(Theme.Colors.danger, in: Circle())
+                    Image(systemName: "phone.down.circle.fill").font(.system(size: 30))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Theme.Colors.onDanger, Theme.Colors.danger)
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("End the call")
             } else {
@@ -1011,7 +1005,12 @@ struct CallButton: View {
         .accessibilityLabel(video ? "Start a Realtime video call" : "Start a call, " + call.selection.label)
         if CallMenuVisibility(advanced: advanced, realtime: call.styles.contains(.realtime),
                               selection: call.selection, offRecord: call.privacy.offRecord).caret {
-            Menu {
+            Button { showingOptions = true } label: {
+                Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
+                    .frame(width: 30, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Call options, " + call.selection.label)
+            .menuPopover(isPresented: $showingOptions) {
                 CallMenuFields(advanced: advanced, styles: call.styles,
                                selection: Binding(get: { call.selection }, set: { call.selection = $0 }),
                                camera: Binding(get: { video }, set: { call.camera.wanted = $0 }),
@@ -1019,11 +1018,7 @@ struct CallButton: View {
                                replies: Binding(get: { call.serverVoice }, set: { call.serverVoice = $0 }),
                                sensitivity: Binding(get: { call.sensitivity }, set: { call.sensitivity = $0 }),
                                transcription: call.liveTranscription)
-            } label: {
-                Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
-                    .frame(width: 30, height: 44).contentShape(Rectangle())
             }
-            .accessibilityLabel("Call options, " + call.selection.label)
         }
     }
 }
@@ -1037,31 +1032,32 @@ struct CallMenuFields: View {
     @Binding var replies: Bool
     @Binding var sensitivity: Int
     let transcription: Bool
+    var initiallyExpanded = false
 
     var body: some View {
         if selection == .realtime {
-            Toggle(isOn: $camera) { Label("Camera", systemImage: "video") }
+            MenuSwitchRow(title: "Camera", symbol: "video", isOn: $camera)
         }
         if CallMenuVisibility(advanced: advanced, realtime: styles.contains(.realtime),
                               selection: selection, offRecord: privacy).privacy {
-            Toggle(isOn: $privacy) { Label("Off the record", systemImage: "eye.slash") }
+            MenuSwitchRow(title: "Off the record", symbol: "eye.slash", isOn: $privacy)
         }
         if advanced {
             if styles.count > 1 {
-                Section { CallStylePicker(selection: $selection).disabled(privacy) }
+                MenuChoiceRow(title: "Call style", symbol: "waveform", selection: $selection, options: [
+                    MenuOption(value: CallStyle.realtime, title: CallStyle.realtime.label,
+                               detail: "Talk naturally and interrupt at any time."),
+                    MenuOption(value: CallStyle.turnBased, title: CallStyle.turnBased.label,
+                               detail: "You speak, then the agent replies.")
+                ], initiallyExpanded: initiallyExpanded)
+                .disabled(privacy)
             }
             if selection == .turnBased {
-                Toggle(isOn: $replies) { Label("Speak replies", systemImage: "speaker.wave.2") }
-                Menu {
-                    Picker("Barge sensitivity", selection: $sensitivity) {
-                        ForEach(0...20, id: \.self) { step in
-                            Text(step == 0 ? "Off" : "\(step * 5)%").tag(step * 5)
-                        }
-                    }.pickerStyle(.inline)
-                } label: {
-                    Label("Barge sensitivity", systemImage: "slider.horizontal.3")
-                    Text(sensitivity == 0 ? "Off" : "\(sensitivity)%")
-                }
+                MenuSwitchRow(title: "Speak replies", symbol: "speaker.wave.2", isOn: $replies)
+                MenuChoiceRow(title: "Barge sensitivity", symbol: "slider.horizontal.3", selection: $sensitivity,
+                              options: (0...20).map { step in
+                    MenuOption(value: step * 5, title: step == 0 ? "Off" : "\(step * 5)%")
+                })
                 .disabled(!transcription || !replies)
             }
         }

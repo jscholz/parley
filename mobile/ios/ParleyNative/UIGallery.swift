@@ -21,13 +21,13 @@ struct UIGallery: View {
                 VStack(spacing: Theme.Space.lg) {
                     presence(.listening, collapsed: false)
                     composer(listening: true)
+                    composer(listening: true, muted: true)
                     composer(listening: false)
                 }
                 .padding(.bottom, Theme.Space.sm)
-            case "callmenu":
-                GalleryMenu(meeting: false)
-            case "meetingstart":
-                GalleryMenu(meeting: true)
+            case "callmenu", "callmenu-expanded", "callmenu-advanced",
+                 "meetingstart", "meetingstart-expanded", "meetingstart-camera":
+                GalleryMenu(name: name)
             case "deletechat":
                 VStack(alignment: .leading, spacing: Theme.Space.xl) {
                     ForEach([0, 1, 3], id: \.self) { count in
@@ -37,12 +37,12 @@ struct UIGallery: View {
             default: Text("Unknown gallery: \(name)")
             }
         }
-        .allowsHitTesting(name == "callmenu" || name == "meetingstart")
+        .allowsHitTesting(name.hasPrefix("callmenu") || name.hasPrefix("meetingstart"))
     }
 
-    private func composer(listening: Bool) -> some View {
-        let call = CallSession.gallery(listening: listening)
-        return ComposerRow(call: call, files: .constant([]), text: .constant(""), focused: .constant(false),
+    private func composer(listening: Bool, muted: Bool = false) -> some View {
+        let call = CallSession.gallery(listening: listening, muted: muted)
+        return ComposerRow(files: .constant([]), text: .constant(""), focused: .constant(false),
                            quoteInsertion: .constant(nil), caret: nil, wraps: .constant(false),
                            placeholder: "Message Parley", dictating: false, expanded: false,
                            menu: { Button("Files") {} }, trailingButtons: {
@@ -53,7 +53,7 @@ struct UIGallery: View {
 
     private func presence(_ state: AgentPresenceState, collapsed: Bool, recording: Bool = false) -> some View {
         AgentPresence(state: state, camera: LiveCamera(), recording: recording, cameraEnabled: true,
-                      toggleCamera: {}, lock: {}, galleryCollapsed: collapsed)
+                      toggleCamera: {}, galleryCollapsed: collapsed)
     }
 
     private var presenceGrid: some View {
@@ -82,29 +82,38 @@ struct UIGallery: View {
 }
 
 private struct GalleryMenu: View {
-    let meeting: Bool
-    @State private var camera = false
-    @State private var invite = true
+    let name: String
+    @State private var camera: Bool
+    @State private var invite: Bool
     @State private var speakMode = "addressed"
-    @State private var selection = CallStyle.realtime
+    @State private var selection: CallStyle
     @State private var privacy = false
     @State private var replies = true
     @State private var sensitivity = 50
 
+    init(name: String) {
+        self.name = name
+        _camera = State(initialValue: name == "meetingstart-camera")
+        _invite = State(initialValue: name != "meetingstart-camera")
+        _selection = State(initialValue: name == "callmenu-advanced" ? .turnBased : .realtime)
+    }
+
     var body: some View {
-        Menu {
-            if meeting {
-                MeetingStartFields(video: $camera, available: true, invite: $invite, speakMode: $speakMode)
-                Divider()
-                Button("Start", systemImage: "record.circle") {}
-            } else {
-                CallMenuFields(advanced: true, styles: CallStyle.allCases, selection: $selection,
-                               camera: $camera, privacy: $privacy, replies: $replies,
-                               sensitivity: $sensitivity, transcription: true)
+        ScrollView {
+            MenuPanel {
+                if name.hasPrefix("meetingstart") {
+                    MeetingStartFields(video: $camera, available: true, invite: $invite, speakMode: $speakMode,
+                                       initiallyExpanded: name == "meetingstart-expanded")
+                    MeetingStartAction {}
+                } else {
+                    CallMenuFields(advanced: name != "callmenu", styles: CallStyle.allCases, selection: $selection,
+                                   camera: $camera, privacy: $privacy, replies: $replies,
+                                   sensitivity: $sensitivity, transcription: true,
+                                   initiallyExpanded: name == "callmenu-expanded")
+                }
             }
-        } label: {
-            Label(meeting ? "Meeting options" : "Call options", systemImage: "chevron.down")
-                .padding().background(Theme.Colors.surface, in: Capsule())
+            .frame(maxWidth: 340)
+            .padding()
         }
     }
 }

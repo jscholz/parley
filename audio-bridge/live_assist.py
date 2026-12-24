@@ -169,6 +169,10 @@ class BridgeLink:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     def decision(self, event):
+        # The client library reports every notified event here, not only
+        # decisions (a shadow comparison has no "decision" field).
+        if event.get("type") != "assist.decision":
+            return
         uid = event["utterance_id"]
         logging.info("[assist] %s (%s) utterance=%s", event["decision"], event["reason"], uid)
         if event["decision"] == "delegate":

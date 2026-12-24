@@ -22,7 +22,7 @@ export function matches(text: string, query: string): boolean {
 
 function rowText(row: HTMLElement): string {
   const t = row.querySelector<HTMLElement>('.row-text');
-  return (t ?? row).textContent || '';
+  return [(t ?? row).textContent, row.dataset.search].join(' ');
 }
 
 const SUBHEAD = '.agent-setting-group-heading, .settings-subhead';
@@ -51,7 +51,12 @@ export function applySearch(panel: HTMLElement, query: string, advancedOn: boole
     for (const row of rows) {
       const reachable = advancedOn || !row.closest('[data-advanced]');
       // A sub-list row (push categories) also answers to its heading row's words.
-      const hit = reachable && (whole || matches(rowText(row), q));
+      // Nested controls surface their navigation row in the results.
+      if (row.closest('.settings-detail')) continue;
+      const detail = row.matches('.settings-link') && document.getElementById(row.getAttribute('aria-controls')!);
+      const childHit = detail && Array.from(detail.querySelectorAll<HTMLElement>(ROWS)).some(child =>
+        (advancedOn || !child.closest('[data-advanced]')) && matches(rowText(child), q));
+      const hit = reachable && (whole || childHit || matches(rowText(row), q));
       row.classList.toggle('search-miss', !hit);
       if (hit) hits += 1;
     }

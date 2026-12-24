@@ -665,16 +665,6 @@
       </select></div>
     </div>
     <div class="group-label">Voice input</div>
-    <!-- Shown ALONE when no speech provider is set up on the server
-         (src/speechSettingsUi.ts): one way forward instead of a page of
-         controls that could do nothing. -->
-    <div class="row" id="speech-setup-row" hidden>
-      <div class="row-text">
-        <label>Voice services</label>
-        <span class="hint">no voice service is set up yet: dictation, calls and spoken replies need one</span>
-      </div>
-      <div class="row-control"><button type="button" id="speech-setup-open" class="settings-btn">Set up</button></div>
-    </div>
     <div class="row">
       <div class="row-text">
         <label for="set-mic">Microphone</label>
@@ -683,16 +673,14 @@
         <option value="">Same as system</option>
       </select></div>
     </div>
-    <div class="row" data-advanced>
-      <div class="row-text">
-        <label for="set-streaming-engine">STT engine</label>
-        <span class="hint">what turns your speech into text</span>
-      </div>
-      <div class="row-control"><select id="set-streaming-engine">
-        <option value="server">Server (Deepgram)</option>
-        <option value="local">Local (browser)</option>
-      </select></div>
-    </div>
+    <button type="button" class="row settings-link" id="speech-to-text-open" aria-controls="speech-to-text">
+      <span class="row-text">Speech-to-text</span>
+      <span class="row-control"><span class="menu-value" id="speech-to-text-value">Server</span><span data-glyph="chevronRight" data-glyph-size="16" aria-hidden="true"></span></span>
+    </button>
+    <button type="button" class="row settings-link" id="vocabulary-open" aria-controls="vocabulary" data-search="STT keyterms" data-speech-needs="keyterms">
+      <span class="row-text">Vocabulary</span>
+      <span class="row-control"><span class="menu-value" id="vocabulary-value">None</span><span data-glyph="chevronRight" data-glyph-size="16" aria-hidden="true"></span></span>
+    </button>
     <div class="row" data-advanced data-speech-needs="two-pass">
       <div class="row-text">
         <label for="set-dictation-two-pass">Two-pass live dictation</label>
@@ -700,29 +688,49 @@
       </div>
       <div class="row-control"><input type="checkbox" id="set-dictation-two-pass" checked></div>
     </div>
-    <div class="row row-wide" data-speech-needs="keyterms">
-      <div class="row-text">
-        <label for="set-stt-keyterms">STT keyterms</label>
-        <span class="hint">names and jargon the transcriber should get right. Enter or comma adds a term; × removes one. Takes effect the next time the mic starts.</span>
-      </div>
-      <div class="row-control">
-        <div class="keyterms-chips" id="keyterms-chips" aria-label="current keyterms"></div>
-        <input type="text" id="set-stt-keyterms" placeholder="add a term + Enter" autocomplete="off" spellcheck="false">
-      </div>
-    </div>
-    <div class="row" data-advanced>
-      <div class="row-text">
-        <label for="set-listen-stt">Sendword detector</label>
-        <span class="hint">watches the live mic for the send word to commit early; transcription itself follows the STT engine, and the silence fallback works either way</span>
-      </div>
-      <div class="row-control"><select id="set-listen-stt" class="text-input">
-        <option value="local">On — Web Speech (this device)</option>
-        <option value="silence-only">Off — silence only</option>
-      </select></div>
-    </div>
     <!-- Shown when the current voice service hid one of the rows above or
          in Voice output / Meetings (src/speechSettingsUi.ts). -->
     <p class="hint speech-depends-hint" id="speech-depends-hint" hidden>Some options depend on your voice service. <button type="button" id="speech-depends-open" class="link-btn">Change it in Voice services.</button></p>
+    <div class="settings-detail" id="speech-to-text" hidden>
+      <div class="row" id="speech-setup-row">
+        <div class="row-text">
+          <label>Voice services</label>
+          <span class="hint" id="speech-setup-hint" hidden>no voice service is set up yet: dictation, calls and spoken replies need one</span>
+        </div>
+        <div class="row-control"><button type="button" id="speech-setup-open" class="settings-btn">Set up</button></div>
+      </div>
+      <div class="row" data-advanced>
+        <div class="row-text">
+          <label for="set-streaming-engine">STT engine</label>
+          <span class="hint">what turns your speech into text</span>
+        </div>
+        <div class="row-control"><select id="set-streaming-engine">
+          <option value="server">Server (Deepgram)</option>
+          <option value="local">Local (browser)</option>
+        </select></div>
+      </div>
+      <div class="row" data-advanced>
+        <div class="row-text">
+          <label for="set-listen-stt">Sendword detector</label>
+          <span class="hint">watches the live mic for the send word to commit early; transcription itself follows the STT engine, and the silence fallback works either way</span>
+        </div>
+        <div class="row-control"><select id="set-listen-stt" class="text-input">
+          <option value="local">On — Web Speech (this device)</option>
+          <option value="silence-only">Off — silence only</option>
+        </select></div>
+      </div>
+    </div>
+    <div class="settings-detail" id="vocabulary" hidden>
+      <div class="row row-wide">
+        <div class="row-text">
+          <span class="hint" id="vocabulary-hint">names and jargon the transcriber should get right. Enter or comma adds a term; × removes one. Takes effect the next time the mic starts.</span>
+        </div>
+        <div class="row-control">
+          <input type="text" id="set-stt-keyterms" aria-label="Add a name or term" aria-describedby="vocabulary-hint" placeholder="Add a name or term" autocomplete="off" spellcheck="false">
+          <div class="keyterms-chips" id="keyterms-chips" aria-label="current keyterms"></div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Calls (box round 1): the call style, per device, and — Advanced —
