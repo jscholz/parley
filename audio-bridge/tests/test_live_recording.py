@@ -381,7 +381,8 @@ async def test_ask_agent_carries_the_digest_and_the_lines_are_recorded():
         await server.call_function("ask_agent", {"request": "What is on the calendar tomorrow?"})
         await asyncio.wait_for(proxy.posted.wait(), 3)
         text = proxy.posts[0]["text"]
-        assert text.startswith("[Live call, the last things said")
+        # The agent is first told its reply will be spoken, then given the digest.
+        assert text.startswith("[Your reply will be SPOKEN aloud") and "\n[Live call, the last things said" in text
         assert "“Atlas” refers to you, the agent" in text
         assert "User: Can you check my calendar for tomorrow?\nVoice: Sure, one moment." in text
         assert text.endswith("[Request from the live call]\nWhat is on the calendar tomorrow?")

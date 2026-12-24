@@ -14,7 +14,7 @@ import live_protocol as proto
 from conditioning import conditioning_pcm
 from agent_turn import AgentReply
 from live_assist import AssistPort, BridgeLink, hosted_request, profile, wrap_request
-from live_text import MAX_SPOKEN_RESULT_CHARS, MEETING_PREAMBLE, meeting_public, plain_text, spoken
+from live_text import MAX_SPOKEN_RESULT_CHARS, MEETING_PREAMBLE, SPOKEN_BRIEF, meeting_public, plain_text, spoken
 from live_context import Identity, StartContext
 from live_io import VoiceIO, FRAME_MS, FRAME_BYTES
 from live_sinks import Sinks, SpokenLine
@@ -1351,7 +1351,9 @@ class VoiceSession:
         try:
             # In meetings the speaker may be someone other than the owner.
             label = None if self.config.meeting else self.identity.label
-            prompt = with_digest(request, list(self._lines), agent_label=None if wrapped else label)
+            # The brief about answering for speech goes to the agent only, not into the
+            # request text the client shows.
+            prompt = SPOKEN_BRIEF + with_digest(request, list(self._lines), agent_label=None if wrapped else label)
             if self.config.meeting:
                 if url := self.context.meeting_url:
                     stored = await meeting_context(url, self.context.chat_id)
