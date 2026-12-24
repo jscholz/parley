@@ -398,3 +398,9 @@ def test_unit_diagnostics_flag_late_seconds_and_unprompted_replies(caplog):
     assert "reply item_1 began: prompted=False" in text
     assert "unit 2 late" in text
     assert "reply item_2 began: prompted=True" in text
+
+
+def test_voice_server_trace_is_requested_only_for_kept_audio_calls():
+    cfg = LiveConfig(url="ws://voice.example/v1/realtime", model="m")
+    assert "record=1" not in cfg.ws_url()
+    assert "record=1" in cfg.ws_url(record=True) and "model=m" in cfg.ws_url(record=True)

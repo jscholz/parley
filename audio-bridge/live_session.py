@@ -392,7 +392,7 @@ class VoiceSession:
                 quick_delay = None
                 try:
                     ws = await asyncio.wait_for(
-                        ws_connect(self.config.ws_url(), self.config.headers(), max_size=2**24),
+                        ws_connect(self.config.ws_url(record=self.sinks.keep_audio), self.config.headers(), max_size=2**24),
                         min(CONNECT_TIMEOUT_S, remaining),
                     )
                 except asyncio.CancelledError:

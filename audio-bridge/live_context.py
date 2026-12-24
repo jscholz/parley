@@ -100,10 +100,14 @@ class LiveConfig:
     def configured(self) -> bool:
         return bool(self.url)
 
-    def ws_url(self) -> str:
+    def ws_url(self, record: bool = False) -> str:
         """The connection URL: http(s) is read as ws(s), and the model is
-        added as ``?model=`` unless the URL already names one."""
+        added as ``?model=`` unless the URL already names one. ``record``
+        asks the voice server to keep its own trace of the session (only for
+        calls whose audio the owner chose to keep for troubleshooting)."""
         url = self.url
+        if record:
+            url += ("&" if "?" in url else "?") + "record=1"
         if url.startswith("http://"):
             url = "ws://" + url[len("http://"):]
         elif url.startswith("https://"):
