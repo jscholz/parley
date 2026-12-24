@@ -546,6 +546,7 @@ async def _pump_audio(track, pcm_q: "asyncio.Queue[Optional[bytes]]", peer) -> N
         format=TARGET_FORMAT, layout=TARGET_LAYOUT, rate=TARGET_SAMPLE_RATE,
     )
     frames_seen = 0
+    pcm = b""  # the last resampled frame (empty until one arrives)
     bytes_pushed = 0
     started = time.time()
     last_frame_at: Optional[float] = None
@@ -628,9 +629,15 @@ async def _pump_audio(track, pcm_q: "asyncio.Queue[Optional[bytes]]", peer) -> N
                         last_drop_log_at = now_mono
             if frames_seen in (1, 50, 250):
                 elapsed = time.time() - started
+                # The level of this frame says at a glance whether the client
+                # is sending sound or digital silence (a muted or dead microphone).
+                try:
+                    level = max(abs(v) for v in memoryview(bytes(pcm)).cast("h"))
+                except (TypeError, ValueError):
+                    level = -1
                 logger.info(
-                    "[stt-bridge] peer %s frames=%d bytes=%d elapsed=%.1fs",
-                    peer_id, frames_seen, bytes_pushed, elapsed,
+                    "[stt-bridge] peer %s frames=%d bytes=%d elapsed=%.1fs peak=%d",
+                    peer_id, frames_seen, bytes_pushed, elapsed, level,
                 )
     except asyncio.CancelledError:
         raise

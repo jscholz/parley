@@ -326,6 +326,22 @@ struct AppShell: View {
     static func mintChatID() -> String { "parley:" + UUID().uuidString.lowercased() }
 }
 
+struct ChatHeaderButtons: View {
+    let onPins: () -> Void
+    let onNew: () -> Void
+    var newChatDisabled = false
+
+    var body: some View {
+        HStack {
+            Button("Documents, pins and activity", systemImage: "tray.full", action: onPins)
+                .padding(.trailing, Theme.Space.md)
+            Button("New chat", systemImage: "square.and.pencil", action: onNew)
+                .disabled(newChatDisabled)
+        }
+        .labelStyle(.iconOnly).font(.title3).tint(Theme.Colors.text)
+    }
+}
+
 /// The chat list, newest activity first.
 struct ChatListPage: View {
     let chats: [ChatSummary]
@@ -393,13 +409,7 @@ struct ChatListPage: View {
                     CallMuteButton(call: call)
                     CallButton(call: call, start: {})
                 }
-                if true {
-                    Button("Documents, pins and activity", systemImage: "tray.full", action: onPins)
-                        .labelStyle(.iconOnly).font(.title3).tint(Theme.Colors.text)
-                        .padding(.trailing, Theme.Space.md)
-                }
-                Button("New chat", systemImage: "square.and.pencil", action: onNew)
-                    .labelStyle(.iconOnly).font(.title3).tint(Theme.Colors.text)
+                ChatHeaderButtons(onPins: onPins, onNew: onNew)
             }
             .padding(.horizontal, Theme.Space.lg)
             .padding(.top, Theme.Space.sm)

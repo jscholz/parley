@@ -162,6 +162,7 @@ class VoiceSession:
         self.frames_forgotten = 0
         self._dropped_reported = 0
         self._connections = 0
+        self._replacement = False
         # What the server said it can do beyond the protocol (session.sage);
         # per connection, empty for any server that says nothing.
         self._caps = proto.ServerExtensions()
@@ -332,7 +333,18 @@ class VoiceSession:
 
     # ── connection lifecycle ──────────────────────────────────────────
 
+    def resume_meeting(self, previous: VoiceSession) -> None:
+        """Carry forward only conversation history. Its lines already have writers."""
+        # A slow upstream close can outlast the handover wait. Flush any
+        # pending final now, through the outgoing session's own sinks.
+        previous._flush_meeting_transcripts()
+        self._seed_lines.extend(previous._seed_lines)
+        self._lines.extend(previous._lines)
+        self._replacement = True
+
     async def run(self) -> None:
+        quick = collections.deque([0.1, 0.2, 0.4] if self._replacement else [])
+        quick_until = time.monotonic() + 1.0
         failures = 0
         deadline = None
         busy = False
@@ -345,6 +357,7 @@ class VoiceSession:
                                 else "the live voice server is not reachable")
                     return
                 busy = False
+                quick_delay = None
                 try:
                     ws = await asyncio.wait_for(
                         ws_connect(self.config.ws_url(), self.config.headers(), max_size=2**24),
@@ -356,8 +369,11 @@ class VoiceSession:
                     if e.kind == "auth":
                         self._state("failed", f"the live voice server refused the connection (HTTP {e.status})")
                         return
-                    failures += 1
                     busy = e.status in BUSY_STATUSES
+                    if e.status == 503 and quick and time.monotonic() < quick_until:
+                        quick_delay = quick.popleft()
+                    else:
+                        failures += 1
                     logger.warning("[live] peer %s connect refused: HTTP %s%s", self.context.peer_id, e.status,
                                    " (busy)" if busy else "")
                     if busy and failures >= MAX_CONNECT_FAILURES:
@@ -370,6 +386,7 @@ class VoiceSession:
                         self.context.peer_id, self.config.host(), type(e).__name__,
                     )
                 else:
+                    quick.clear()
                     connected_at = time.monotonic()
                     await self._serve(ws)
                     if self.io.closed:
@@ -393,7 +410,7 @@ class VoiceSession:
                 if failures >= MAX_CONNECT_FAILURES:
                     self._state("failed", "the live voice server is not reachable")
                     return
-                delay = min(RECONNECT_MAX_S, RECONNECT_BASE_S * (2 ** max(0, failures - 1)))
+                delay = quick_delay or min(RECONNECT_MAX_S, RECONNECT_BASE_S * (2 ** max(0, failures - 1)))
                 remaining = deadline - time.monotonic()
                 if delay >= remaining:
                     await asyncio.sleep(max(0, remaining))

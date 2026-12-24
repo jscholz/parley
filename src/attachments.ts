@@ -7,6 +7,7 @@
  * interacts via the exported helpers — no direct DOM pokes.
  */
 
+import * as drafts from './composerDrafts.ts';
 import { icon } from './ui/icons.ts';
 import { log } from './util/log.ts';
 import { apiUrl } from './apiBase.ts';
@@ -206,7 +207,10 @@ function rejectAttachment(msg: string) {
  *  composer send-button enabled state. */
 let onChange = () => {};
 
-export function init(opts: { onChange?: () => void } = {}) {
+let ensureChat: (() => void) | undefined;
+
+export function init(opts: { onChange?: () => void; ensureChat?: () => void } = {}) {
+  ensureChat = opts.ensureChat;
   onChange = opts.onChange || (() => {});
 }
 
@@ -234,7 +238,7 @@ export function toSendPayload() {
       return { ...base, uploadId };
     }
     // server strips the `data:...;base64,` prefix off `content`
-    return { ...base, content: a.dataUrl };
+    return { ...base, content: a.dataUrl ?? await readAsDataUrl(a.file) };
   }));
 }
 
@@ -256,6 +260,28 @@ function revokePreview(att) {
   }
 }
 
+function changed() {
+  void drafts.saveAttachments(drafts.boundTo(), pending);
+  renderChips();
+  onChange();
+}
+
+export function restore(items: drafts.DraftAttachment[]) {
+  clear();
+  for (const item of items) {
+    const att = { ...item, previewUrl: URL.createObjectURL(item.file), dataUrl: undefined };
+    pending.push(att);
+    if (item.size <= UPLOAD_THRESHOLD) {
+      // Keep the inline echo/retry path after a switch, too.
+      void readAsDataUrl(item.file).then(url => { att.dataUrl = url; }).catch(() => {});
+    }
+  }
+  if (items.length) {
+    renderChips();
+    onChange();
+  }
+}
+
 export function clear() {
   pending.forEach(revokePreview);
   pending.length = 0;
@@ -263,8 +289,23 @@ export function clear() {
   onChange();
 }
 
-export async function add(file) {
+export async function addAll(files: File[]) {
+  if (!drafts.boundTo() && files.length) ensureChat?.();
+  const owner = drafts.boundTo();
+  const token = drafts.attachmentReadToken(owner);
+  for (const file of files) {
+    if (drafts.attachmentReadToken(owner) !== token) break;
+    await add(file, owner);
+  }
+}
+
+export async function add(file, owner?: string | null) {
+  if (owner === undefined) {
+    if (!drafts.boundTo()) ensureChat?.();
+    owner = drafts.boundTo();
+  }
   if (!file) return;
+  const token = drafts.attachmentReadToken(owner);
   // Accept images + videos + PDFs. The gateway currently bundles
   // images and videos as `{ type: 'image', ... }`; PDFs are rasterized
   // server-side by the backend plugin (per-page PNGs), so by
@@ -325,17 +366,20 @@ export async function add(file) {
     // the inline send path + a stable preview.
     const isLarge = file.size > UPLOAD_THRESHOLD;
     const dataUrl = isLarge ? undefined : await readAsDataUrl(file);
-    const previewUrl = dataUrl || URL.createObjectURL(file);
-    pending.push({
+    if (drafts.attachmentReadToken(owner) !== token) return;
+    const item = {
+      id: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
       file,
-      dataUrl,
-      previewUrl,
       mimeType: textMime || audioMime || file.type || (isOther ? 'application/octet-stream' : ''),
       fileName: file.name || `${kindLabel}-${Date.now()}.${ext}`,
       size: file.size,
-    });
-    renderChips();
-    onChange();
+    };
+    if (owner !== drafts.boundTo()) {
+      if (owner) void drafts.saveAttachments(owner, [...drafts.loadAttachments(owner), item]);
+      return;
+    }
+    pending.push({ ...item, dataUrl, previewUrl: dataUrl || URL.createObjectURL(file) });
+    changed();
   } catch (e) {
     log('attachment read failed:', e.message);
   }
@@ -414,8 +458,7 @@ function renderChips() {
     btn.onclick = () => {
       const [removed] = pending.splice(i, 1);
       revokePreview(removed);
-      renderChips();
-      onChange();
+      changed();
     };
     chip.appendChild(btn);
     container.appendChild(chip);
@@ -446,8 +489,7 @@ export function updateModelGate() {
   pending.filter(a => !keep(a)).forEach(revokePreview);
   pending.length = 0;
   pending.push(...kept);
-  renderChips();
-  onChange();
+  changed();
   chat.addSystemLine(
     `${dropped > 1 ? 'Attachments' : 'Attachment'} cleared — current model can't use ${dropped > 1 ? 'them' : 'it'}`,
   );

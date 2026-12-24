@@ -105,3 +105,37 @@ it('openMicrophone asks for the default device by id and falls back when it has 
     assert.deepEqual(asked, [{ exact: 'speakerphone' }, null]);
   } finally { Object.assign(navigator, { mediaDevices: saved }); }
 });
+
+it('a raw microphone that delivers nothing is reopened processed, once per device', async () => {
+  const asked: any[] = [];
+  const savedDevices = (navigator as any).mediaDevices;
+  const savedCtx = (globalThis as any).AudioContext;
+  let silent = true;
+  (globalThis as any).AudioContext = class {
+    state = 'running';
+    createAnalyser() { return { fftSize: 0, getFloatTimeDomainData: (buf: Float32Array) => buf.fill(silent ? 0 : 0.01) }; }
+    createMediaStreamSource() { return { connect() {} }; }
+    async close() {}
+  };
+  Object.assign(navigator, { mediaDevices: {
+    async enumerateDevices() { return []; },
+    async getUserMedia(options: any) {
+      asked.push(options.audio.echoCancellation);
+      return { getTracks: () => [{ stop() {} }], getAudioTracks: () => [{}] };
+    },
+  } });
+  try {
+    await capture.openMicrophone({ echoCancellation: false }, 'dead-raw-device');
+    assert.deepEqual(asked, [false, true]);
+    // Remembered: the next acquisition goes straight to the processed path.
+    await capture.openMicrophone({ echoCancellation: false }, 'dead-raw-device');
+    assert.deepEqual(asked, [false, true, true]);
+    // A device with a noise floor keeps its raw stream.
+    silent = false;
+    await capture.openMicrophone({ echoCancellation: false }, 'live-raw-device');
+    assert.deepEqual(asked, [false, true, true, false]);
+  } finally {
+    Object.assign(navigator, { mediaDevices: savedDevices });
+    (globalThis as any).AudioContext = savedCtx;
+  }
+});

@@ -164,12 +164,8 @@ struct ChatScreen: View {
                 Text(title).font(Theme.Fonts.small.weight(.semibold)).lineLimit(1)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button("New chat", systemImage: "square.and.pencil", action: onNewChat)
-                    .tint(Theme.Colors.text)
-                    .disabled(isNew && store.items.isEmpty)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Documents, pins and activity", systemImage: "tray.full", action: onShowPins).tint(Theme.Colors.text)
+                ChatHeaderButtons(onPins: onShowPins, onNew: onNewChat,
+                                  newChatDisabled: isNew && store.items.isEmpty)
             }
         }
         .sheet(isPresented: Binding(get: { toolSteps != nil }, set: { if !$0 { toolSteps = nil } })) {

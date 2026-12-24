@@ -310,7 +310,7 @@ function syncComposerEditButtons(): void {
   const input = document.getElementById('composer-input') as HTMLTextAreaElement | null;
   const clearBtn = document.getElementById('composer-clear') as HTMLButtonElement | null;
   const restoreBtn = document.getElementById('composer-restore') as HTMLButtonElement | null;
-  if (clearBtn) clearBtn.hidden = !(input?.value ?? '');
+  if (clearBtn) clearBtn.hidden = !input?.value && !attachments.hasPending();
   if (restoreBtn) restoreBtn.hidden = !composerDrafts.hasClearedText(composerDrafts.boundTo());
   // The pair overlays the composer's top-right corner, and a <textarea>
   // cannot reflow around a child — so the field reserves right-hand room
@@ -490,19 +490,22 @@ function sendOrQueueMessage(
   messageId: string,
   text: string,
   sendOpts: Record<string, any>,
+  onSettled?: (accepted: boolean) => void,
 ): void {
   if (chatId && !sendOpts.chatId) sendOpts.chatId = chatId;
   Promise.resolve()
     .then(() => backend.sendMessage(text, sendOpts))
-    .then(() => { if (chatId) transcriptStore.markPendingSendAccepted(chatId, messageId); })
+    .then(() => { onSettled?.(true); if (chatId) transcriptStore.markPendingSendAccepted(chatId, messageId); })
     .catch((e: unknown) => {
       const msg = (e as Error)?.message || String(e);
       if (!isConnectivitySendError(e)) {
+        onSettled?.(false);
         failSendBubble(chatId, messageId, msg);
         return;
       }
       diag(`send queued (offline): chat=${chatId} msg=${messageId} — ${msg}`);
       queuedSends.push({ chatId, messageId, text, sendOpts, flushes: 0 });
+      onSettled?.(true);
       scheduleQueuedSendRetry();
       // Passive signal only — the interaction already committed (bubble
       // is on screen `.pending`, composer cleared). Never gates anything.
@@ -973,7 +976,7 @@ async function boot() {
     // placeholderIds) so it is one click away, and the ordinary cleanups
     // still apply: sending spends the draft, emptying the box removes it,
     // and an explicit delete clears it.
-    const draft = composerDrafts.getDraft(leavingId);
+    const draft = composerDrafts.draftSnippet(leavingId);
     if (!shouldDropAbandonedChat({ serverKnowsRow, draftText: draft })) {
       diag(`navigate-away: keeping ${leavingId} — holds an unsent draft (${draft.trim().length} chars)`);
       return;
@@ -1304,6 +1307,12 @@ async function boot() {
   // hydrate already dispatched the boot event before this listener
   // attached, so kick once directly to cover pins restored from cache.
   window.addEventListener('parley:pins-changed', () => { void prewarmPinnedWindows(); });
+  // A microphone that delivers pure silence (asleep, muted at the device):
+  // tell the user rather than recording nothing.
+  window.addEventListener('parley:mic-silent', (e) => {
+    const label = (e as CustomEvent).detail?.label || 'The microphone';
+    toast(`${label} isn't delivering any sound. Check it is awake and selected in your system's sound settings.`, 'err', 8000);
+  });
   // Cold CAP boot: localStorage is empty, so the boot kick below sees
   // listAllPins()==[] and warms nothing; pins then arrive FROM THE SERVER.
   // On a fresh install the server snapshot lands via either the boot
@@ -1582,7 +1591,21 @@ async function boot() {
   if (chatRestored) log('chat: restored from snapshot');
 
   // Attachments + draft — composer wiring that isn't tied to a specific button
-  attachments.init({ onChange: updateSendButtonState });
+  attachments.init({
+    onChange: updateSendButtonState,
+    ensureChat: () => {
+      // A fresh install normally mints on first send. A file needs its
+      // address earlier, and the first bind must preserve unbound typing.
+      const input = document.getElementById('composer-input') as HTMLTextAreaElement;
+      const text = input.value;
+      const id = resolveOrMintSendChatId();
+      if (id && !composerDrafts.boundTo()) composerDrafts.switchTo(id);
+      if (text && !input.value) {
+        input.value = text;
+        input.dispatchEvent(new Event('input'));
+      }
+    },
+  });
 
   // Global hotkeys. Alt+M toggles the WebRTC stream call; Alt+T toggles
   // talk mode. Esc closes an open settings or info panel.
@@ -2856,6 +2879,7 @@ async function boot() {
 
   composerDrafts.init({
     textarea: composerInput,
+    onTray: attachments.restore,
     onRestored: () => { autoResize(); updateSendButtonState(); },
     onComposerState: () => syncComposerEditButtons(),
   });
@@ -3143,7 +3167,7 @@ async function boot() {
     }
     if (mediaFiles.length === 0) return;
     e.preventDefault();  // suppress paste-as-text of binary gunk
-    for (const f of mediaFiles) await attachments.add(f);
+    await attachments.addAll(mediaFiles);
   });
 
   // Copy button on rendered code blocks (miniMarkdown emits .code-copy-btn).
@@ -3161,6 +3185,14 @@ async function boot() {
       setTimeout(() => btn.classList.remove('copied'), 1200);
     }).catch(() => {});
   });
+
+  // During an optimistic switch the clicked destination may already be
+  // focused while the tray still belongs to the outgoing view.
+  function trayMatchesDestination(id: string | null): boolean {
+    if (!attachments.hasPending() || composerDrafts.boundTo() === id) return true;
+    toast('Chat is still opening. Check the attachments before sending.', 'err');
+    return false;
+  }
 
   function sendTypedMessage() {
     // Sending while dictating live: with two-pass on, finish the dictation
@@ -3236,6 +3268,7 @@ async function boot() {
       // devices.
       const userMessageId = `umsg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
       const sendChatId = resolveOrMintSendChatId();
+      if (!trayMatchesDestination(sendChatId)) return;
       if (sendChatId) {
         transcriptStore.addPendingSend(sendChatId, {
           messageId: userMessageId,
@@ -3286,12 +3319,16 @@ async function boot() {
         // toasts a re-attach notice for large (blob:) ones. Once the
         // payload is built, the POST itself is offline-queued like a
         // plain send.
+        const settle = composerDrafts.beginAttachmentSend(sendChatId);
         attachments.toSendPayload()
           .then((att) => {
             sendOpts.attachments = att;
-            sendOrQueueMessage(sendChatId, userMessageId, text, sendOpts);
+            sendOrQueueMessage(sendChatId, userMessageId, text, sendOpts, settle);
           })
-          .catch((e) => failSendBubble(sendChatId, userMessageId, (e as Error)?.message || String(e)));
+          .catch((e) => {
+            settle(false);
+            failSendBubble(sendChatId, userMessageId, (e as Error)?.message || String(e));
+          });
       } else {
         sendOrQueueMessage(sendChatId, userMessageId, text, sendOpts);
       }
@@ -3307,7 +3344,7 @@ async function boot() {
       composerInput.value = '';
       // The ADDRESSED chat's draft is spent (send committed — a failure
       // comes back through Retry, which restores the text).
-      composerDrafts.clearDraft(sendChatId);
+      composerDrafts.clearText(sendChatId);
       // A typed message in this chat also answers any pending clarify
       // via gateway's text-intercept — drop the pop-up so it
       // doesn't outlive the question it was asking.
@@ -3388,7 +3425,7 @@ async function boot() {
           const blob = await (await fetch(a.dataUrl)).blob();
           await attachments.add(new File([blob], a.fileName || 'attachment', {
             type: a.mimeType || blob.type,
-          }));
+          }), chatId);
         } catch { lost += 1; }
       } else {
         lost += 1;
@@ -3420,6 +3457,7 @@ async function boot() {
       // (server-side validation produces an error envelope, not a
       // !ok response, so no .failed flip needed).
       const sendChatId = resolveOrMintSendChatId();
+      if (!trayMatchesDestination(sendChatId)) return;
       if (sendChatId) {
         transcriptStore.addPendingSend(sendChatId, {
           messageId: userMessageId,
@@ -3440,9 +3478,11 @@ async function boot() {
         // Async payload build (large attachments stream to upload first).
         // Snapshot taken synchronously in toSendPayload, so the clear()
         // below is safe.
+        const settle = composerDrafts.beginAttachmentSend(sendChatId);
         attachments.toSendPayload()
           .then((att) => { opts.attachments = att; return backend.sendMessage(cmdText, opts); })
-          .catch(slashFail);
+          .then(() => settle(true))
+          .catch(e => { settle(false); slashFail(e); });
       } else {
         try { backend.sendMessage(cmdText, opts); }
         catch (e: any) {
@@ -3454,7 +3494,7 @@ async function boot() {
       attachments.clear();
       playFeedback('send');
       composerInput.value = '';
-      composerDrafts.clearDraft(sendChatId);
+      composerDrafts.clearText(sendChatId);
       autoResize();
       updateSendButtonState();
     },
@@ -3540,7 +3580,7 @@ async function boot() {
       cameraInput.click();
     };
     cameraInput.onchange = async () => {
-      for (const f of Array.from(cameraInput.files || [])) await attachments.add(f);
+      await attachments.addAll(Array.from(cameraInput.files || []));
     };
   }
   if (btnAttach && attachInput) {
@@ -3551,7 +3591,7 @@ async function boot() {
       attachInput.click();
     };
     attachInput.onchange = async () => {
-      for (const f of Array.from(attachInput.files || [])) await attachments.add(f);
+      await attachments.addAll(Array.from(attachInput.files || []));
     };
   }
 
@@ -3628,7 +3668,7 @@ async function boot() {
         return;
       }
       const files = Array.from(dragEvent.dataTransfer?.files || []);
-      for (const f of files) await attachments.add(f);
+      await attachments.addAll(files);
     });
   }
 
@@ -3787,7 +3827,6 @@ async function boot() {
       // setViewed → view-commit seam below.
       composerDrafts.stashAndClear();
       composerInput.dispatchEvent(new Event('input'));
-      attachments.clear();
       historyLoaded = false;
       // newSession mints the chat_id SYNCHRONOUSLY (lastActiveChatId is
       // set before its first await — mintChatId is pure), so

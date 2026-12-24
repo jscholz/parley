@@ -22,10 +22,6 @@
 //   - clearDraft(chatId): successful send — clears the ADDRESSED
 //     chat's draft, not the visible box's.
 //
-// v1 scope (recorded in the session-hardening doc): text only
-// (attachments stay with the visible composer), per-device (no sync),
-// no badges (drafts are inventory, not attention — one-number rule).
-//
 // Mid-dictation switches (REVISED 2026-09-06): interim text saved so far
 // still stays with the chat it was bound to at switch time. What changed
 // is the second half of this note, which used to read "STT output
@@ -44,7 +40,196 @@ const STORE = 'drafts';
 // Second store, same DB (v2): the per-chat UNDO buffer for "clear the
 // composer". See clearWithUndo() for the lifetime rules.
 const CLEARED_STORE = 'cleared';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
+// Files stay device-local. The ordered index is the attachment half of a
+// draft (including textless drafts in chats with no server row yet).
+const FILES = 'attachments';
+const INDEX = 'attachmentDrafts';
+const TOTAL_BYTES = 200_000_000;
+const MAX_FILE_BYTES = 25_000_000;
+const MAX_FILES = 10;
+export interface DraftAttachment {
+  id: string;
+  file: File;
+  fileName: string;
+  mimeType: string;
+  size: number;
+}
+interface FileIndex { chatId: string; ids: string[]; bytes: number; savedAt: number }
+const trays = new Map<string, DraftAttachment[]>();
+// A second draft can be started while a previous send is uploading.
+const uploading = new Map<string, DraftAttachment[]>();
+// Ignore late FileReader completions after discard or chat deletion.
+const readTokens = new Map<string, object>();
+export function attachmentReadToken(chatId: string): object {
+  if (!readTokens.has(chatId)) readTokens.set(chatId, {});
+  return readTokens.get(chatId);
+}
+
+let touched: Set<string> | null = new Set();
+let onTray: ((items: DraftAttachment[]) => void) | undefined;
+
+export function loadAttachments(chatId: string): DraftAttachment[] {
+  return trays.get(chatId)?.slice() ?? [];
+}
+
+export function draftSnippet(chatId: string): string {
+  const text = getDraft(chatId);
+  if (text.trim()) return text;
+  const count = trays.get(chatId)?.length;
+  return count ? (count === 1 ? '1 attachment' : `${count} attachments`) : '';
+}
+
+export function boundedAttachments(items: DraftAttachment[]): DraftAttachment[] {
+  const kept: DraftAttachment[] = [];
+  let remaining = TOTAL_BYTES;
+  for (const item of items) {
+    if (kept.length === MAX_FILES) break;
+    if (item.file.size > MAX_FILE_BYTES || item.file.size > remaining) continue;
+    kept.push(item);
+    remaining -= item.file.size;
+  }
+  return kept;
+}
+
+export function oldestToEvict(rows: FileIndex[]): FileIndex[] {
+  let total = rows.reduce((sum, row) => sum + row.bytes, 0);
+  const evicted: FileIndex[] = [];
+  for (const row of [...rows].sort((a, b) => a.savedAt - b.savedAt)) {
+    if (total <= TOTAL_BYTES) break;
+    total -= row.bytes;
+    evicted.push(row);
+  }
+  return evicted;
+}
+
+function restoreFiles(rows: FileIndex[], index: IDBObjectStore, files: IDBObjectStore): void {
+  // Startup sweep. Server lists are partial and omit unstarted chats.
+  const owners = new Map(rows.map(r => [r.chatId, r.ids]));
+  const scan = files.getAll();
+  scan.onsuccess = () => {
+    const grouped = new Map<string, Map<string, DraftAttachment>>();
+    for (const { chatId: owner, ...item } of scan.result) {
+      if (!owners.get(owner)?.includes(item.id)) {
+        files.delete([owner, item.id]);
+        continue;
+      }
+      if (!grouped.has(owner)) grouped.set(owner, new Map());
+      grouped.get(owner).set(item.id, item);
+    }
+    for (const row of rows) {
+      const restored = row.ids.map(id => grouped.get(row.chatId)?.get(id)).filter(Boolean);
+      if (!restored.length) index.delete(row.chatId);
+      else if (!touched.has(row.chatId)) trays.set(row.chatId, restored);
+    }
+  };
+}
+
+// One transaction serializes the budget check and replacement across tabs.
+// Never persist object URLs or base64 previews. File retains the encoded
+// dimensions, type, name and lastModified after structured cloning.
+async function updateFiles(chatId?: string, items: DraftAttachment[] = [], sent?: Map<string, number>): Promise<void> {
+  try {
+    const db = await dbOpen();
+    const tx = db.transaction([INDEX, FILES], 'readwrite');
+    db.close();
+    const index = tx.objectStore(INDEX);
+    const files = tx.objectStore(FILES);
+    const read = index.getAll();
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      read.onsuccess = () => {
+        try {
+          applyFileChange(read.result, index, files, chatId, items, sent);
+        } catch {
+          // Synchronous clone/storage failures must roll back the index too.
+          tx.abort();
+        }
+      };
+    });
+  } catch {
+    diag('[drafts] attachment storage unavailable');
+  }
+}
+
+function applyFileChange(
+  rows: FileIndex[], index: IDBObjectStore, files: IDBObjectStore,
+  chatId: string | undefined, items: DraftAttachment[], sent?: Map<string, number>,
+): void {
+  if (!chatId) {
+    restoreFiles(rows, index, files);
+    return;
+  }
+  const remove = (row: FileIndex) => {
+    index.delete(row.chatId);
+    for (const id of row.ids) files.delete([row.chatId, id]);
+  };
+  const old = rows.find(r => r.chatId === chatId);
+  // A late acceptance must not erase a newer draft, even from another tab.
+  if (sent) {
+    if (!old) return;
+    const ids = old.ids.filter(id => !sent.has(id));
+    if (!ids.length) remove(old);
+    else if (ids.length !== old.ids.length) {
+      const spent = old.ids.filter(id => sent.has(id));
+      for (const id of spent) files.delete([chatId, id]);
+      const bytes = old.bytes - spent.reduce((n, id) => n + sent.get(id), 0);
+      index.put({ ...old, ids, bytes });
+    }
+    return;
+  }
+  if (old) {
+    for (const id of old.ids) {
+      if (!items.some(a => a.id === id)) files.delete([chatId, id]);
+    }
+    if (!items.length) index.delete(chatId);
+  }
+  if (!items.length) return;
+  const next = { chatId, ids: items.map(a => a.id), savedAt: Date.now(),
+    bytes: items.reduce((sum, a) => sum + a.file.size, 0) };
+  index.put(next);
+  for (const item of items) {
+    if (!old?.ids.includes(item.id)) files.put({ chatId, ...item });
+  }
+  for (const row of oldestToEvict([...rows.filter(r => r !== old), next])) remove(row);
+}
+
+export function saveAttachments(chatId: string, items: DraftAttachment[]): Promise<void> {
+  if (!chatId) return Promise.resolve();
+  touched?.add(chatId);
+  const snapshot = items.map(({ id, file, fileName, mimeType, size }) => ({ id, file, fileName, mimeType, size }));
+  if (snapshot.length) trays.set(chatId, snapshot);
+  else trays.delete(chatId);
+  notifyChanged();
+  return updateFiles(chatId, boundedAttachments([...(uploading.get(chatId) ?? []), ...snapshot]));
+}
+
+export function clearAttachments(chatId: string): Promise<void> {
+  readTokens.delete(chatId);
+  uploading.delete(chatId);
+  const done = saveAttachments(chatId, []);
+  if (chatId === boundChatId) onTray?.([]);
+  return done;
+}
+
+// Detach the optimistic send from the visible editor immediately. Only
+// spend its durable copy after acceptance/queueing, and never spend a
+// replacement draft composed while the request was outstanding.
+export function beginAttachmentSend(chatId: string): (accepted: boolean) => void {
+  readTokens.delete(chatId);
+  const items = trays.get(chatId) ?? [];
+  const sent = new Map(items.map(a => [a.id, a.file.size]));
+  uploading.set(chatId, [...(uploading.get(chatId) ?? []), ...items]);
+  trays.delete(chatId);
+  return accepted => {
+    const rest = uploading.get(chatId)?.filter(a => !sent.has(a.id));
+    if (rest?.length) uploading.set(chatId, rest);
+    else uploading.delete(chatId);
+    if (accepted && sent.size) void updateFiles(chatId, [], sent);
+  };
+}
+
 const PERSIST_DEBOUNCE_MS = 300;
 
 interface DraftRecord {
@@ -91,8 +276,8 @@ function dbOpen(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
-      // Both creates are guarded, so v1→v2 adds only what's missing and
-      // a fresh install gets both in one pass.
+      if (!db.objectStoreNames.contains(FILES)) db.createObjectStore(FILES, { keyPath: ['chatId', 'id'] });
+      if (!db.objectStoreNames.contains(INDEX)) db.createObjectStore(INDEX, { keyPath: 'chatId' });
       if (!db.objectStoreNames.contains(STORE)) {
         db.createObjectStore(STORE, { keyPath: 'chatId' });
       }
@@ -116,6 +301,10 @@ export function hydrateDrafts(): Promise<void> {
 async function doHydrate(): Promise<void> {
   if (hydrated) return;
   hydrated = true;
+  await updateFiles();
+  if (boundChatId && !touched.has(boundChatId) && trays.has(boundChatId)) onTray?.(loadAttachments(boundChatId));
+  touched = null;
+  notifyChanged();
   try {
     const db = await dbOpen();
     const req = db.transaction(STORE, 'readonly').objectStore(STORE).getAll();
@@ -172,6 +361,7 @@ async function doHydrate(): Promise<void> {
  *  the text is BOUND to — captured here, at event time. */
 export function init(opts: {
   textarea: HTMLTextAreaElement;
+  onTray?: typeof onTray;
   onRestored?: () => void;
   /** Fired SYNCHRONOUSLY whenever the composer's content or its undo
    *  buffer changes — drives the clear/restore button gating in main.ts.
@@ -181,6 +371,7 @@ export function init(opts: {
    *  requirement wearing the same name. */
   onComposerState?: () => void;
 }): void {
+  onTray = opts.onTray;
   textareaRef = opts.textarea;
   onRestoredCb = opts.onRestored ?? null;
   onComposerStateCb = opts.onComposerState ?? null;
@@ -212,7 +403,7 @@ export function draftChatIds(): string[] {
   for (const [chatId, text] of cache) {
     if (chatId && typeof text === 'string' && text.trim()) out.push(chatId);
   }
-  return out;
+  return [...new Set([...out, ...trays.keys()])];
 }
 
 export function boundTo(): string | null {
@@ -294,6 +485,7 @@ export function switchTo(chatId: string | null): void {
     flushDraft(boundChatId);
   }
   boundChatId = chatId;
+  onTray?.(loadAttachments(chatId));
   const incoming = chatId ? cache.get(chatId) ?? '' : '';
   if (textareaRef.value !== incoming) {
     textareaRef.value = incoming;
@@ -319,6 +511,7 @@ export function stashAndClear(): void {
     flushDraft(boundChatId);
   }
   boundChatId = null;
+  onTray?.([]);
   textareaRef.value = '';
   notifyComposerState();
 }
@@ -464,7 +657,10 @@ let unboundCleared: string | null = null;
 export function clearWithUndo(): boolean {
   if (!textareaRef) return false;
   const text = textareaRef.value;
-  if (!text) return false;
+  const hasFiles = trays.has(boundChatId);
+  if (hasFiles) void clearAttachments(boundChatId);
+  else readTokens.delete(boundChatId);
+  if (!text) return hasFiles;
   writeTextarea(textareaRef, '');
   if (boundChatId) {
     saveDraft(boundChatId, '');
@@ -537,6 +733,13 @@ async function persistCleared(chatId: string): Promise<void> {
 /** Successful send: the ADDRESSED chat's draft is spent. Uses the
  *  send's explicit chatId (invariant #3), not the visible box. */
 export function clearDraft(chatId: string | null): void {
+  if (!chatId) return;
+  void clearAttachments(chatId);
+  clearText(chatId);
+}
+
+/** Optimistic sends spend text immediately. Files wait for beginAttachmentSend's callback. */
+export function clearText(chatId: string | null): void {
   if (!chatId) return;
   const had = cache.has(chatId);
   cache.delete(chatId);

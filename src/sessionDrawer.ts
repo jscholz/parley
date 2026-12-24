@@ -492,7 +492,7 @@ const unreadLensKeep = new Set<string>();
  *  keystroke, with the one-row composer's caret in the bottom of the
  *  window, left Chromium presenting no frame for up to seconds after a
  *  chat opened (2026-12-16, long-chat-stays-responsive). */
-function hasDraftFor(id: string): boolean { return id !== composerDrafts.boundTo() && !!composerDrafts.getDraft(id).trim(); }
+function hasDraftFor(id: string): boolean { return id !== composerDrafts.boundTo() && !!composerDrafts.draftSnippet(id).trim(); }
 
 // Switch focus state (optimistic highlight, committed view, generation)
 // is owned by switchController — see that module's header. Reads come
@@ -1515,7 +1515,7 @@ function renderListFingerprint(sessions: any[], placeholderIds: string[], pinned
     // Draft snippet state: appearance/disappearance/edit of a row's
     // "Draft:" line must defeat the diff-bypass (bound chat contributes
     // '' — its row hides the snippet).
-    + `|${composerDrafts.boundTo() !== s.id ? composerDrafts.getDraft(s.id).slice(0, 60) : ''}`,
+    + `|${composerDrafts.boundTo() !== s.id ? composerDrafts.draftSnippet(s.id).slice(0, 60) : ''}`,
   ).join('\n');
   // Fold the pinned set + order in: a pin/unpin/reorder doesn't change
   // any row's fields or the incoming recency order, so without this the
@@ -1665,7 +1665,7 @@ function renderPlaceholderRow(id: string, activeId: string): HTMLLIElement {
   li.appendChild(body);
   // Draft preview, same treatment real rows get, so the row holding your
   // unsent text is identifiable at a glance.
-  const draftText = composerDrafts.boundTo() !== id ? composerDrafts.getDraft(id) : '';
+  const draftText = composerDrafts.boundTo() !== id ? composerDrafts.draftSnippet(id) : '';
   if (draftText.trim()) {
     const dr = document.createElement('span');
     // Same class real rows use, so it picks up the existing accent+italic
@@ -1778,7 +1778,7 @@ function renderRow(s: any, activeId: string, pinned = false): HTMLLIElement {
   // holding an unsent draft shows "Draft: <text>" in place of the work
   // summary so it's findable from the list. Hidden for the BOUND chat —
   // its draft is sitting in the composer, the row would just echo it.
-  const draftText = composerDrafts.boundTo() !== s.id ? composerDrafts.getDraft(s.id) : '';
+  const draftText = composerDrafts.boundTo() !== s.id ? composerDrafts.draftSnippet(s.id) : '';
   const parts = [age, ...(draftText ? [] : [work])].filter(Boolean).map(escapeHtml);
   // Source names a non-Parley chat (Telegram, Slack, …) at the end.
   if (sourceLabel && !draftText) parts.push(`<span class="sess-source">${escapeHtml(sourceLabel)}</span>`);

@@ -18,11 +18,14 @@ logger = logging.getLogger("live_voice")
 class ClosingTasks:
     """Detached peer cleanup and writes belonging to one bridge app."""
 
-    def __init__(self):
+    def __init__(self, parent=None):
+        self.parent = parent
         self.pending: set[asyncio.Future] = set()
 
     def background(self, coro):
         task = asyncio.ensure_future(coro)
+        if self.parent is not None:
+            self.parent.background(task)
         self.pending.add(task)
         task.add_done_callback(self.pending.discard)
 

@@ -104,13 +104,6 @@ private final class EchoTest: ObservableObject {
             defer {
                 UIApplication.shared.isIdleTimerDisabled = idle
                 stop()
-                do {
-                    try session.setActive(false, options: .notifyOthersOnDeactivation)
-                    try session.setCategory(.playback, mode: .default, options: AudioSessionController.options(for: .playback))
-                } catch {
-                    status += " · Session restore failed: " + error.localizedDescription
-                }
-                AudioSessionController.shared.noteCapture(active: false)
                 AudioOwner.shared.release(self)
                 running = false
                 task = nil
@@ -131,10 +124,28 @@ private final class EchoTest: ObservableObject {
         let id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
         let settings = await api.audioSettings()
         try Task.checkCancellation()
-        let mp3 = try await api.speech(for: EchoSignal.paragraph, voice: settings?.voice ?? "aura-2-thalia-en")
-        let signal = try ProbePCM.decode(mp3)
-        _ = try await api.probe(id, "reference", data: signal)
+        var step = "Generating test speech"
+        let signal: Data
+        do {
+            let mp3 = try await api.speech(for: EchoSignal.paragraph, voice: settings?.voice ?? "aura-2-thalia-en")
+            step = "Decoding test speech"
+            signal = try ProbePCM.decode(mp3)
+            try Task.checkCancellation()
+            step = "Uploading the reference audio"
+            _ = try await api.probe(id, "reference", data: signal)
+        } catch ParleyAPI.APIError.badStatus(let code) {
+            throw ProbeError("\(step) failed (HTTP \(code)).")
+        } catch {
+            throw ProbeError("\(step) failed — \(error.localizedDescription)")
+        }
+        try Task.checkCancellation()
         AudioSessionController.shared.noteCapture(active: true)
+        var usedLocalAudio = false
+        defer {
+            // WebRTC deactivates itself. Only local capture needs a queued playback reset.
+            AudioSessionController.shared.noteCapture(active: false)
+            if usedLocalAudio { AudioSessionController.shared.endCapture() }
+        }
         var failures = [String]()
         for variant in [EchoVariant.A, .B, .D, .C, .E] {
             try Task.checkCancellation()
@@ -145,6 +156,7 @@ private final class EchoTest: ObservableObject {
                 if rtc {
                     device = try await call(api, id, variant)
                 } else {
+                    usedLocalAudio = true
                     let (data, info) = try await record(EchoSignal.local(signal), variant)
                     try Task.checkCancellation()
                     let result = try await api.probe(id, variant.rawValue, data: data)

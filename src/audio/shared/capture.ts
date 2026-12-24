@@ -77,14 +77,75 @@ async function defaultMicId(): Promise<string> {
 /** Open a microphone: the saved choice if there is one, otherwise the
  *  device the system default points at; if that exact device cannot be
  *  opened, the browser's own default. */
-export async function openMicrophone(constraints: MediaTrackConstraints, preferred: string): Promise<MediaStream> {
+export async function openMicrophone(constraints: MediaTrackConstraints, preferred: string, checkRaw = true): Promise<MediaStream> {
   const wanted = preferred || await defaultMicId();
+  const asked = checkRaw && rawIsDead.has(wanted) && constraints.echoCancellation === false
+    ? { ...constraints, echoCancellation: true } : constraints;
+  let stream: MediaStream;
   try {
-    return await navigator.mediaDevices.getUserMedia({ audio: withPreferredMic(constraints, wanted) });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: withPreferredMic(asked, wanted) });
   } catch (e: any) {
     if (!wanted || !isMissingDeviceError(e)) throw e;
     log(`capture: ${preferred ? 'saved' : 'default'} mic ${wanted.slice(0, 8)}… unavailable (${e?.name}); falling back to the browser default`);
     return navigator.mediaDevices.getUserMedia({ audio: constraints });
+  }
+  // Seen 2026-12-24: Chrome on a Mac delivered pure silence from a Bluetooth
+  // speakerphone when asked for unprocessed audio (echo cancelling off), yet
+  // the same device worked through its processed path. A raw microphone that
+  // delivers exactly nothing is reopened processed; the verdict is remembered
+  // per device for this page, so the check costs one short look per device.
+  if (checkRaw && asked.echoCancellation === false && !rawChecked.has(wanted)) {
+    rawChecked.add(wanted);
+    if (await deliversNothing(stream)) {
+      rawIsDead.add(wanted);
+      log(`capture: mic ${(wanted || 'default').slice(0, 8)}… is silent unprocessed; reopening through the browser's processed path`);
+      stream.getTracks().forEach(track => track.stop());
+      const processed = await navigator.mediaDevices.getUserMedia({ audio: withPreferredMic({ ...constraints, echoCancellation: true }, wanted) });
+      // Still nothing: the device itself is not capturing (a Bluetooth
+      // speakerphone asleep, a hardware mute). Say so instead of
+      // transcribing silence.
+      void deliversNothing(processed).then(dead => {
+        if (!dead) return;
+        const label = processed.getAudioTracks()[0]?.label || 'The microphone';
+        log(`capture: ${label} delivers no sound on either path`);
+        try { globalThis.dispatchEvent?.(new CustomEvent('parley:mic-silent', { detail: { label } })); } catch { /* no window */ }
+      });
+      return processed;
+    }
+  }
+  return stream;
+}
+
+const rawChecked = new Set<string>();
+const rawIsDead = new Set<string>();
+
+/** True when the stream carries exact digital silence for `ms`: a live
+ *  microphone always has a noise floor, so all-zero samples mean nothing is
+ *  arriving. False whenever that cannot be told (no audio context, context
+ *  not running, phones, where a second audio object disturbs the session). */
+export async function deliversNothing(stream: MediaStream, ms = 400): Promise<boolean> {
+  const Ctx = (globalThis as any).AudioContext || (globalThis as any).webkitAudioContext;
+  if (!Ctx || !stream.getAudioTracks().length || /iPhone|iPad|iPod/.test(globalThis.navigator?.userAgent || '')) return false;
+  let ctx: any;
+  try {
+    ctx = new Ctx();
+    if (ctx.state !== 'running') await ctx.resume().catch(() => {});
+    if (ctx.state !== 'running') return false;
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    const until = performance.now() + ms;
+    while (performance.now() < until) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      analyser.getFloatTimeDomainData(samples);
+      if (samples.some(v => v !== 0)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try { await ctx?.close(); } catch { /* already closed */ }
   }
 }
 
@@ -143,7 +204,10 @@ export async function acquire(owner: string, constraints: MediaTrackConstraints,
     // (it used to be applied nowhere — the picker was decorative, and
     // capture always ran on the OS default input).
     const preferred = settings.get().micDevice;
-    const stream = await openMicrophone(constraints, preferred);
+    // The meeting recorder keeps its own acquisition exactly as it was: no
+    // extra look at the stream and no reopening (its start is time-bounded
+    // and it must never swap streams).
+    const stream = await openMicrophone(constraints, preferred, owner !== 'meeting');
     if (signal?.aborted) {
       stream.getTracks().forEach(track => track.stop());
       throw signal.reason;

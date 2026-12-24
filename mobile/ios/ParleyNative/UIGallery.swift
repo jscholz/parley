@@ -16,6 +16,16 @@ struct UIGallery: View {
         ZStack {
             Theme.Colors.bg.ignoresSafeArea()
             switch name {
+            case "header":
+                NavigationStack {
+                    Theme.Colors.bg
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                ChatHeaderButtons(onPins: {}, onNew: {})
+                            }
+                        }
+                }
             case "presence": presenceGrid
             case "call":
                 VStack(spacing: Theme.Space.lg) {
