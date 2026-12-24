@@ -82,7 +82,7 @@ function setup() {
     cancelReplyTts: noop, evaluateWakeLock: noop, log: noop, diag: noop, status: { setStatus: noop },
   };
   const boot = new Function(...Object.keys(env), `
-    let memoActive = false, listenActive = false, dictateActive = false, batchDictateOrigin;
+    let memoActive = false, listenActive = false, dictateActive = false, batchDictateOrigin, liveAnchor = null;
     webrtcDictate.setStateListener(active => dictateActive = active);
     ${stripTypeScriptTypes(bodies)}
     return { memo: startMemo, batch: startDictate, listen: startListen, localListen: startListen, browser: startDictate, dictation: startDictate,

@@ -602,6 +602,24 @@ function replacePassage(text: string): boolean {
   return true;
 }
 
+/** Local-first fallback (2026-12-24): when the socket could not finish a
+ *  take, its complete recording goes to the batch route, and the partial
+ *  live words leave the composer so the batch transcript lands in their
+ *  place instead of beside them. Same rule as two-pass: only while they are
+ *  one untouched passage in the origin's composer. Returns where they began,
+ *  or null (nothing removed). Valid after stop(). */
+export function clearPassage(): number | null {
+  if (!composerInput || !passIntact || passStart === null) return null;
+  if (dictationBinding.routeDictation({ focusedId: dictationBinding.captureOrigin(), originChatId }) === 'draft') return null;
+  if (passEnd > composerInput.value.length || passEnd <= passStart) return null;
+  const start = passStart;
+  writeRange(start, passEnd, '');
+  passStart = null;
+  passEnd = 0;
+  lastFinalEnd = null;
+  return start;
+}
+
 // ── STT transcript routing ─────────────────────────────────────────────
 
 function transcriptHandler(ev: TranscriptEvent): void {

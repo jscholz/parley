@@ -1,6 +1,6 @@
 // Live dictation in the web composer, the iPhone app's way (2026-12-17):
 //   - the composer's bottom row becomes the dictation row (✕ · waveform ·
-//     timer · ■ · ↑; "Connecting…" first) while the text box stays where it
+//     timer · ■ · ↑; "Starting…" until the mic delivers) while the text box stays where it
 //     is and stays editable;
 //   - a final dictated mid-sentence is FITTED where it lands (regression case:
 //     "Can you add a section| about where we landed" + "At the bottom." →
@@ -8,18 +8,19 @@
 //   - the join rule drops a pause's full stop between two dictated finals
 //     ("I want to." + "Go home." → "I want to go home.");
 //   - two-pass (dictationTwoPass on): ■ / ↑ turn the mic off, send
-//     `dictation-finish {id}` on the data channel, say "Finishing…", and swap
+//     `finish` on the dictation socket, say "Finishing…", and swap
 //     the bridge's `dictation-final {id, text}` in for the words dictated
 //     live — unless the user typed meanwhile (then the live text stays);
 //   - two-pass off: ↑ sends at once, no dictation-finish;
 //   - ✕ drops the phrase in progress.
 //
-// Mocked at the data-channel level (FakePC pattern from
-// dictate-reconnect-amber-on-mic): transcripts arrive as the bridge's
-// envelopes, and the fake channel answers dictation-finish like
-// audio-bridge/dictation_final.py does. Everything else is the real path:
-// __micDispatch('tap') → startDictate → WebRTCSTTProvider → dictate.ts.
+// Mocked at the dictation socket (lib-dictation-socket.mjs; until 2026-12-24
+// a WebRTC data-channel fake): transcripts arrive as the bridge's envelopes,
+// and the mock answers finish with the page's __DF_REPLY__ as the bridge's
+// one-pass transcript. Everything else is the real path: __micDispatch('tap')
+// → startDictate → the local-first provider (capture, buffer, link) → dictate.ts.
 
+import { installDictationBridgeCompat, waitSocketStarted } from './lib-dictation-socket.mjs';
 import { waitForReady, resetServerSettings, assert, pollUntil, shot } from './lib.mjs';
 
 export const NAME = 'dictate-live-row';
@@ -31,72 +32,9 @@ const HIS_BEFORE = 'Can you add a section';
 const HIS_AFTER = ' about where we landed';
 
 export default async function run({ page, log }) {
-  await page.addInitScript(() => {
-    window.__TEST_FAKE_PCS__ = [];
-    window.__DC_SENT__ = [];
-    // How the fake bridge answers dictation-finish: { text, delayMs } or null (never).
-    window.__DF_REPLY__ = null;
-    class FakePC extends EventTarget {
-      constructor() {
-        super();
-        this.localDescription = null;
-        this.connectionState = 'new';
-        this.iceConnectionState = 'new';
-        this.dc = null;
-        window.__TEST_FAKE_PCS__.push(this);
-      }
-      addTrack() {}
-      addTransceiver() { return { direction: 'sendrecv', sender: { replaceTrack: async () => {} } }; }
-      createDataChannel(label) {
-        const dc = new EventTarget();
-        dc.readyState = 'open';
-        dc.label = label;
-        dc.send = (data) => {
-          let msg = null;
-          try { msg = JSON.parse(data); } catch { /* not JSON */ }
-          window.__DC_SENT__.push(msg);
-          if (msg?.type === 'dictation-finish' && window.__DF_REPLY__) {
-            const { text, delayMs = 300 } = window.__DF_REPLY__;
-            setTimeout(() => dc.dispatchEvent(new MessageEvent('message', {
-              data: JSON.stringify({ type: 'dictation-final', id: msg.id, text }),
-            })), delayMs);
-          }
-        };
-        dc.close = () => { dc.readyState = 'closed'; };
-        queueMicrotask(() => { try { dc.dispatchEvent(new Event('open')); } catch {} });
-        this.dc = dc;
-        return dc;
-      }
-      async createOffer() { return { sdp: 'v=0\r\n(fake offer)\r\n', type: 'offer' }; }
-      async setLocalDescription(d) { this.localDescription = d; }
-      async setRemoteDescription() {}
-      async addIceCandidate() {}
-      async getStats() { return new Map(); }
-      close() { this.connectionState = 'closed'; }
-      _setConnectionState(s) {
-        this.connectionState = s;
-        this.dispatchEvent(new Event('connectionstatechange'));
-      }
-    }
-    window.RTCPeerConnection = FakePC;
-    /** The bridge speaking on the newest peer's data channel. */
-    window.__bridge = (env) => {
-      const pcs = window.__TEST_FAKE_PCS__;
-      pcs[pcs.length - 1]?.dc?.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(env) }));
-    };
-  });
-
-  let offers = 0;
-  await page.route('**/api/rtc/offer', async (route) => {
-    if (route.request().method() !== 'POST') return route.fallback();
-    offers++;
-    // The first dictation answers slowly, so its row is seen saying Connecting….
-    if (offers === 1) await new Promise((r) => setTimeout(r, 800));
-    await route.fulfill({ status: 200, contentType: 'application/json',
-      body: JSON.stringify({ peer_id: `fake-peer-${offers}`, sdp: 'v=0\r\n(fake answer)\r\n', type: 'answer' }) });
-  });
-  await page.route('**/api/rtc/ice', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }));
-  await page.route('**/api/rtc/close', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }));
+  // The live-dictation socket, mocked (lib-dictation-socket.mjs): the same
+  // window.__bridge / window.__DF_REPLY__ surface the data-channel fake had.
+  const bridge = await installDictationBridgeCompat(page);
 
   await waitForReady(page);
   await resetServerSettings(page, { streamingEngine: 'server', tts: false, dictateRealtime: true });
@@ -126,24 +64,23 @@ export default async function run({ page, log }) {
         .map((el) => el.className.split(' ').find((c) => c.startsWith('memo-') && c !== 'memo-btn') || el.tagName),
     };
   });
-  const finishSent = () => page.evaluate(() => window.__DC_SENT__.filter((m) => m?.type === 'dictation-finish').length);
+  const finishSent = async () => bridge.finishes.length;
   const sentBubble = (t) => page.evaluate((x) => Array.from(document.querySelectorAll('#transcript .line.s0'))
     .some((el) => el.dataset?.text === x || el.textContent.includes(x)), t);
 
   /** Tap the mic with the caret where it is, wait for the row, connect the peer. */
   async function startLive(label) {
-    const before = await page.evaluate(() => window.__TEST_FAKE_PCS__.length);
+    const before = bridge.started();
     await page.evaluate(() => {
       const ta = document.getElementById('composer-input');
       window.__micDispatch('tap', ta.selectionStart);
     });
-    await pollUntil(page, (n) => window.__TEST_FAKE_PCS__.length > n, before, { timeout: 5_000, label: `${label}: no peer opened` });
-    await page.evaluate(() => { const p = window.__TEST_FAKE_PCS__; p[p.length - 1]._setConnectionState('connected'); });
+    await waitSocketStarted(page, bridge, before, label);
     await pollUntil(page, async () => {
       const d = await import('/build/audio/realtime/dictate.mjs');
       const bar = document.querySelector('.memo-bar.dictation-bar[data-mode="live"]');
       return d.isActive() && bar && bar.querySelector('.memo-status')?.hidden;
-    }, undefined, { timeout: 6_000, label: `${label}: the live row never left "Connecting…"` });
+    }, undefined, { timeout: 6_000, label: `${label}: the live row never left "Starting…"` });
   }
   const waitRowGone = (label) => pollUntil(page, async () => {
     const d = await import('/build/audio/realtime/dictate.mjs');
@@ -154,21 +91,26 @@ export default async function run({ page, log }) {
   // ── 1. The row, an editable text box, a mid-sentence example, two-pass replace ──
   await setTwoPass(true);
   await setComposer(HIS_BEFORE + HIS_AFTER, HIS_BEFORE.length);
-  const pcsBefore = await page.evaluate(() => window.__TEST_FAKE_PCS__.length);
-  // Not awaited in the page: the dispatch resolves only once connected.
+  // Local-first (2026-12-24): the row records without the network. The
+  // bridge's admission is held unanswered until the row is recording.
+  bridge.admit = 'hang';
+  const socketsBefore = bridge.started();
+  // Not awaited in the page: the dispatch resolves only once recording.
   await page.evaluate((c) => { void window.__micDispatch('tap', c); }, HIS_BEFORE.length);
-  // The row is up at once, saying Connecting… while the peer is signalled.
+  // The row is up at once: "Starting…" while the microphone opens, then the waveform.
   const early = await pollUntil(page, () => {
     const bar = document.querySelector('.memo-bar.dictation-bar[data-mode="live"]');
     const st = bar?.querySelector('.memo-status');
     return bar ? { status: st && !st.hidden ? st.textContent.trim() : null} : null;
   }, undefined, { timeout: 4_000, label: '1: the live dictation row never appeared' });
-  assert(early.status === 'Connecting…', `1: the row must say "Connecting…" until the stream is up, got ${JSON.stringify(early.status)}`);
-  log('1 ✓ row up at once, saying Connecting…');
-  await pollUntil(page, (n) => window.__TEST_FAKE_PCS__.length > n, pcsBefore, { timeout: 5_000, label: '1: no peer opened' });
-  await page.evaluate(() => { const p = window.__TEST_FAKE_PCS__; p[p.length - 1]._setConnectionState('connected'); });
+  assert(early.status === 'Starting…' || early.status === null, `1: the row must say "Starting…" until the microphone delivers, got ${JSON.stringify(early.status)}`);
   await pollUntil(page, () => document.querySelector('.memo-bar.dictation-bar[data-mode="live"] .memo-status')?.hidden === true,
-    undefined, { timeout: 6_000, label: '1: the row never swapped Connecting… for the waveform' });
+    undefined, { timeout: 6_000, label: '1: the row never swapped Starting… for the waveform' });
+  assert(bridge.admitted === 0, '1: the row must record before the network answers');
+  log('1 ✓ row up at once, recording (waveform) with the network still unanswered');
+  bridge.admit = 'ok';
+  bridge.releaseHeld();
+  await waitSocketStarted(page, bridge, socketsBefore, '1');
   const r1 = await rowState();
   assert(JSON.stringify(r1.order) === JSON.stringify(['memo-trash', 'memo-wave', 'memo-timer', 'memo-stop', 'memo-send']),
     `1: the live row must read ✕ · waveform · timer · ■ · ↑, got ${JSON.stringify(r1.order)}`);
@@ -203,11 +145,13 @@ export default async function run({ page, log }) {
   await click('.memo-bar .memo-stop');
   await pollUntil(page, () => {
     const st = document.querySelector('.memo-bar.dictation-bar .memo-status');
-    return st && !st.hidden && /Finishing/.test(st.textContent);
-  }, undefined, { timeout: 2_000, label: '1: ■ with two-pass must show "Finishing…" while it waits' });
+    return st && !st.hidden && /Finishing|Catching up/.test(st.textContent);
+  }, undefined, { timeout: 2_000, label: '1: ■ with two-pass must show "Finishing…" (or "Catching up…") while it waits' });
   await shot(page, 'dictation-row-finishing');
-  assert(await finishSent() === 1, '1: ■ with two-pass must send exactly one dictation-finish');
+  // The socket sends finish once the buffer has drained: poll for it (host side).
+  for (const t0 = Date.now(); await finishSent() < 1 && Date.now() - t0 < 8_000;) await page.waitForTimeout(25);
   await waitRowGone('1');
+  assert(await finishSent() === 1, '1: ■ with two-pass must send exactly one finish');
   const replaced = HIS_BEFORE + ' at the very bottom' + HIS_AFTER;
   assert(await value() === replaced, `1: two-pass must swap the one-pass words in, fitted: want "${replaced}", got "${await value()}"`);
   log('1 ✓ two-pass replaced the live words with the one-pass transcript, fitted');
@@ -223,6 +167,9 @@ export default async function run({ page, log }) {
   await pollUntil(page, () => document.getElementById('composer-input').value.trim() === 'I want to go home.', undefined,
     { timeout: 4_000, label: `2: join rule — "I want to." + "Go home." must read "I want to go home."` });
   log('2 ✓ join rule: the pause full stop after "to" dropped, next phrase lowercase');
+  // Two-pass off sends at once only on a link in step (else it finishes first).
+  await pollUntil(page, async () => !(await import('/build/audio/realtime/localFirstDictation.mjs')).defaultLocalFirstProvider.needsFinish(),
+    undefined, { timeout: 6_000, label: '2: the link never caught up' });
   const sentBefore = await finishSent();
   await click('.memo-bar .memo-send');
   await pollUntil(page, (t) => Array.from(document.querySelectorAll('#transcript .line.s0'))
@@ -239,6 +186,8 @@ export default async function run({ page, log }) {
   await startLive('3');
   await user('Hello there.', true);
   await user('', true);
+  await pollUntil(page, () => document.getElementById('composer-input').value.includes('Hello there.'), undefined,
+    { timeout: 4_000, label: '3: the live words never arrived' });
   await page.focus('#composer-input');
   await page.keyboard.press('End');
   await page.keyboard.type('Typed.');
@@ -270,7 +219,8 @@ export default async function run({ page, log }) {
   await startLive('5');
   await user('Keep this.', true);
   await user('drop this part', false);
-  assert((await value()).includes('drop this part'), '5: the interim must be showing before ✕');
+  await pollUntil(page, () => document.getElementById('composer-input').value.includes('drop this part'), undefined,
+    { timeout: 4_000, label: '5: the interim must be showing before ✕' });
   // The phrase in progress is drawn muted (composerQuotes.ts); the finished one is not.
   await pollUntil(page, () => {
     const m = document.querySelector('.composer-quote-view:not(.composer-quote-bars) .cq-muted');

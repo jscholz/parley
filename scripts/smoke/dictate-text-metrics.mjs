@@ -12,8 +12,9 @@
 // one (one-row .compact composer after, two-row while dictating).
 // The finalised state is POLLED for, never sampled once.
 //
-// Mocked at the data-channel level exactly like dictate-live-row.
+// Mocked at the dictation socket exactly like dictate-live-row (the data-channel fake until 2026-12-24).
 
+import { installDictationBridgeCompat, waitSocketStarted } from './lib-dictation-socket.mjs';
 import { waitForReady, resetServerSettings, assert, pollUntil, shot } from './lib.mjs';
 
 export const NAME = 'dictate-text-metrics';
@@ -26,72 +27,9 @@ const HUGE = Array(8).fill(LONG).join(' ');
 const SHORT = 'Add a section about where we landed.';
 
 export default async function run({ page, log }) {
-  await page.addInitScript(() => {
-    window.__TEST_FAKE_PCS__ = [];
-    window.__DC_SENT__ = [];
-    // How the fake bridge answers dictation-finish: { text, delayMs } or null (never).
-    window.__DF_REPLY__ = null;
-    class FakePC extends EventTarget {
-      constructor() {
-        super();
-        this.localDescription = null;
-        this.connectionState = 'new';
-        this.iceConnectionState = 'new';
-        this.dc = null;
-        window.__TEST_FAKE_PCS__.push(this);
-      }
-      addTrack() {}
-      addTransceiver() { return { direction: 'sendrecv', sender: { replaceTrack: async () => {} } }; }
-      createDataChannel(label) {
-        const dc = new EventTarget();
-        dc.readyState = 'open';
-        dc.label = label;
-        dc.send = (data) => {
-          let msg = null;
-          try { msg = JSON.parse(data); } catch { /* not JSON */ }
-          window.__DC_SENT__.push(msg);
-          if (msg?.type === 'dictation-finish' && window.__DF_REPLY__) {
-            const { text, delayMs = 300 } = window.__DF_REPLY__;
-            setTimeout(() => dc.dispatchEvent(new MessageEvent('message', {
-              data: JSON.stringify({ type: 'dictation-final', id: msg.id, text }),
-            })), delayMs);
-          }
-        };
-        dc.close = () => { dc.readyState = 'closed'; };
-        queueMicrotask(() => { try { dc.dispatchEvent(new Event('open')); } catch {} });
-        this.dc = dc;
-        return dc;
-      }
-      async createOffer() { return { sdp: 'v=0\r\n(fake offer)\r\n', type: 'offer' }; }
-      async setLocalDescription(d) { this.localDescription = d; }
-      async setRemoteDescription() {}
-      async addIceCandidate() {}
-      async getStats() { return new Map(); }
-      close() { this.connectionState = 'closed'; }
-      _setConnectionState(s) {
-        this.connectionState = s;
-        this.dispatchEvent(new Event('connectionstatechange'));
-      }
-    }
-    window.RTCPeerConnection = FakePC;
-    /** The bridge speaking on the newest peer's data channel. */
-    window.__bridge = (env) => {
-      const pcs = window.__TEST_FAKE_PCS__;
-      pcs[pcs.length - 1]?.dc?.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(env) }));
-    };
-  });
-
-  let offers = 0;
-  await page.route('**/api/rtc/offer', async (route) => {
-    if (route.request().method() !== 'POST') return route.fallback();
-    offers++;
-    // The first dictation answers slowly, so its row is seen saying Connecting….
-    if (offers === 1) await new Promise((r) => setTimeout(r, 800));
-    await route.fulfill({ status: 200, contentType: 'application/json',
-      body: JSON.stringify({ peer_id: `fake-peer-${offers}`, sdp: 'v=0\r\n(fake answer)\r\n', type: 'answer' }) });
-  });
-  await page.route('**/api/rtc/ice', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }));
-  await page.route('**/api/rtc/close', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }));
+  // The live-dictation socket, mocked (lib-dictation-socket.mjs): the same
+  // window.__bridge / window.__DF_REPLY__ surface the data-channel fake had.
+  const bridge = await installDictationBridgeCompat(page);
   await waitForReady(page);
   await resetServerSettings(page, { streamingEngine: 'server', tts: false, dictateRealtime: true });
   await page.evaluate(async () => {
@@ -155,14 +93,13 @@ export default async function run({ page, log }) {
       const ta = document.getElementById('composer-input');
       ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); ta.focus();
     });
-    const before = await page.evaluate(() => window.__TEST_FAKE_PCS__.length);
+    const before = bridge.started();
     await page.evaluate(() => { void window.__micDispatch('tap', 0); });
-    await pollUntil(page, (n) => window.__TEST_FAKE_PCS__.length > n, before, { timeout: 5_000, label: `${label}: no peer opened` });
-    await page.evaluate(() => { const p = window.__TEST_FAKE_PCS__; p[p.length - 1]._setConnectionState('connected'); });
+    await waitSocketStarted(page, bridge, before, label);
     await pollUntil(page, () => {
       const bar = document.querySelector('.memo-bar.dictation-bar[data-mode="live"]');
       return bar && bar.querySelector('.memo-status')?.hidden;
-    }, undefined, { timeout: 6_000, label: `${label}: the live row never left "Connecting…"` });
+    }, undefined, { timeout: 6_000, label: `${label}: the live row never left "Starting…"` });
   }
 
   for (const vp of [{ name: 'desktop', width: 1280, height: 800 }, { name: 'phone', width: 390, height: 844 }]) {

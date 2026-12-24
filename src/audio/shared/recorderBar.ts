@@ -31,6 +31,10 @@ export type RecorderBar = {
    *  (null = back to the waveform). While a status shows, ■ and ↑ are
    *  disabled: the row is busy. */
   setStatus(text: string | null): void;
+  /** Dictation row only: a quiet note beside the waveform that does NOT
+   *  stop the row (recording goes on) — e.g. "Offline — still recording".
+   *  `warn` draws it (and the row's accent) in the reconnecting amber. */
+  setNote(text: string | null, tone?: 'quiet' | 'warn'): void;
 };
 
 export type RecorderBarOpts = {
@@ -121,6 +125,7 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
   // Dictation row parts (only built for that layout).
   let statusEl: HTMLSpanElement | null = null;
   let statusText: HTMLSpanElement | null = null;
+  let noteEl: HTMLSpanElement | null = null;
   let btnStop: HTMLButtonElement | null = null;
   let btnSend: HTMLButtonElement | null = null;
   if (dict) {
@@ -140,6 +145,10 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
     statusText = document.createElement('span');
     statusText.className = 'memo-status-text';
     statusEl.append(spinner, statusText);
+    noteEl = document.createElement('span');
+    noteEl.className = 'memo-note';
+    noteEl.setAttribute('role', 'status');
+    noteEl.hidden = true;
     btnStop = document.createElement('button');
     btnStop.type = 'button';
     btnStop.className = 'memo-btn memo-stop';
@@ -155,7 +164,7 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
     btnSend.setAttribute('aria-label', 'Stop and send');
     btnSend.innerHTML = ICON_SEND;
     btnSend.onclick = () => { if (!btnSend!.disabled) dict.onSend(); };
-    barEl.append(btnTrash, canvasEl, timerEl, statusEl, btnStop, btnSend);
+    barEl.append(btnTrash, canvasEl, noteEl, timerEl, statusEl, btnStop, btnSend);
   } else {
     if (!opts.noCancel) barEl.appendChild(btnTrash);
     barEl.appendChild(dot);
@@ -253,11 +262,20 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
     statusEl.hidden = !show;
     canvasEl.hidden = show;
     timerEl.hidden = show;
+    if (noteEl) noteEl.hidden = show || !noteEl.textContent;
     barEl.classList.toggle('has-status', show);
     if (btnStop) btnStop.disabled = show;
     if (btnSend) btnSend.disabled = show;
   }
   if (dict?.status) setStatus(dict.status);
+
+  function setNote(text: string | null, tone: 'quiet' | 'warn' = 'quiet'): void {
+    if (!noteEl) return;
+    noteEl.textContent = text || '';
+    noteEl.hidden = !text || statusShown;
+    noteEl.dataset.tone = tone;
+    barEl.classList.toggle('link-trouble', !!text && tone === 'warn');
+  }
 
   // Start rAF + timer immediately so the bar animates the moment the
   // analyser connects; before that draws an empty waveform.
@@ -278,5 +296,6 @@ export function mount(opts: RecorderBarOpts): RecorderBar {
       try { barEl.remove(); } catch { /* noop */ }
     },
     setStatus,
+    setNote,
   };
 }

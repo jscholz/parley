@@ -243,7 +243,7 @@ export const defaultBrowserSTTProvider = new BrowserSTTProvider();
 //
 // Centralised so mode entry points (main.ts startDictate, hotkey
 // handler, etc.) can resolve the active STT provider without each
-// re-importing settings + both providers. Returns the WebRTC default
+// re-importing settings + both providers. Returns the local-first server provider
 // when streamingEngine is 'server' (or unset), the browser default
 // when 'local'.
 //
@@ -253,12 +253,15 @@ export const defaultBrowserSTTProvider = new BrowserSTTProvider();
 // browser leg and is a natural home for the policy.
 
 import * as settings from '../../settings.ts';
-import { defaultWebRTCSTTProvider } from '../realtime/realtime.ts';
+import { defaultLocalFirstProvider } from '../realtime/localFirstDictation.ts';
 
 /** Resolve the STT provider per the user's `streamingEngine` setting.
- *  Pass the result into `dictate.start({ provider: pickStreamingProvider() })`. */
+ *  Pass the result into `dictate.start({ provider: pickStreamingProvider() })`.
+ *  The server engine is local-first (2026-12-24): the microphone records
+ *  into a local buffer that a socket drains to the bridge — no longer a
+ *  WebRTC audio track, whose lost packets were lost words. */
 export function pickStreamingProvider(): STTProvider {
   return settings.get().streamingEngine === 'local'
     ? defaultBrowserSTTProvider
-    : defaultWebRTCSTTProvider;
+    : defaultLocalFirstProvider;
 }

@@ -5,15 +5,17 @@
 // call: btn-mic for mic-initiated dictation, btn-call for calls.
 //
 // Fix under test: controls.ts routes the `reconnecting` class via
-// opts.isMicOwnedCall() (main.ts passes `() => dictateActive`).
+// opts.isMicOwnedCall() (main.ts passes `() => dictateActive`) for calls;
+// local-first dictation (2026-12-24) sets it on #btn-mic from its link state
+// (main.ts liveRowConnected).
 //
 // Test plan (mocked, FakePC pattern from webrtc-reconnect-after-failure):
 //   1. Stub RTCPeerConnection + /api/rtc/* so we can drive
 //      connectionState transitions.
 //   2. Dictate-owned: settings dictateRealtime=true + streamingEngine=
-//      server, __micDispatch('tap') opens the peer → drive connected →
-//      drive failed → assert .reconnecting lands on #btn-mic and NOT on
-//      #btn-call → recover → class clears.
+//      server, __micDispatch('tap') opens the dictation socket (local-first
+//      since 2026-12-24; mocked) → the network drops → assert .reconnecting
+//      lands on #btn-mic and NOT on #btn-call → recover → class clears.
 //   3. Call-owned (inverse pin): controls.openCall('stream') → drive
 //      failed → assert .reconnecting on #btn-call and NOT on #btn-mic.
 //
@@ -22,6 +24,7 @@
 // test. All observation is via the buttons' classLists.
 
 import { waitForReady, resetServerSettings, assert, pollUntil } from './lib.mjs';
+import { installDictationBridge, waitSocketStarted } from './lib-dictation-socket.mjs';
 
 export const NAME = 'dictate-reconnect-amber-on-mic';
 export const DESCRIPTION = 'soft-recovery amber pulse lands on the mic button for dictation-owned calls, on the call button for calls';
@@ -29,7 +32,9 @@ export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
 export default async function run({ page, log }) {
-  // ── Stub WebRTC BEFORE the page boots ────────────────────────────────
+  // The live-dictation socket (part 1), mocked.
+  const bridge = await installDictationBridge(page, { autoWords: false });
+  // ── Stub WebRTC BEFORE the page boots (part 2: calls) ────────────────
   await page.addInitScript(() => {
     (window).__TEST_FAKE_PCS__ = [];
     class FakePC extends EventTarget {
@@ -110,24 +115,27 @@ export default async function run({ page, log }) {
   ).then(() => true, () => false);
 
   // ─────────────────────────────────────────────────────────────────────
-  // PART 1 — dictation-owned call: amber goes on the MIC button
+  // PART 1 — dictation: amber goes on the MIC button
+  // Since 2026-12-24 live dictation is local-first: no peer, a socket to the
+  // bridge (mocked). The network drops mid-dictation → the mic button pulses
+  // amber (and the row says "still recording"); the link comes back → clears.
   // ─────────────────────────────────────────────────────────────────────
   await page.evaluate(() => window.__micDispatch('tap'));
-  assert(await waitForPcCount(1), 'dictate tap should open a WebRTC peer');
-  await setLastPcState('connected');
-  await page.waitForTimeout(200);
-  log(`dictation peer connected (pcs=${await pcCount()}, offers=${offerCount})`);
+  await waitSocketStarted(page, bridge, 0, 'dictate tap should open the dictation socket');
+  log(`dictation socket open (sockets=${bridge.sockets.length})`);
 
-  await setLastPcState('failed');
+  bridge.admit = 'refuse';
+  bridge.dropAll();
   assert(await waitForBtnClass('btn-mic', 'reconnecting'),
-    'dictation-owned recovery: #btn-mic never got .reconnecting — the amber pulse is not following the owning button');
+    'dictation recovery: #btn-mic never got .reconnecting — the amber pulse is not following the owning button');
   assert(!(await btnHas('btn-call', 'reconnecting')),
-    'dictation-owned recovery: #btn-call got .reconnecting — the call button must stay untouched during dictation (the field nit)');
+    'dictation recovery: #btn-call got .reconnecting — the call button must stay untouched during dictation (the field nit)');
   log('dictate drop: amber on mic, call button untouched ✓');
 
   // Recover — class must clear off the mic.
-  assert(await waitForPcCount(2), 'reconnecting should re-open a fresh PC');
-  await setLastPcState('connected');
+  const before = bridge.started();
+  bridge.admit = 'ok';
+  await waitSocketStarted(page, bridge, before, 'reconnecting should open a fresh socket');
   const cleared = await page.waitForFunction(
     () => !document.getElementById('btn-mic')?.classList.contains('reconnecting'),
     undefined, { timeout: 5000, polling: 50 },
@@ -135,26 +143,18 @@ export default async function run({ page, log }) {
   assert(cleared, 'after recovery #btn-mic must drop .reconnecting');
   log('recovery clears the mic amber ✓');
 
-  // Tear down dictation. NOT via __micDispatch('tap') — startMicMode
-  // routes a tap straight to startDictate, which no-ops while active
-  // (the stop branch lives in the pointerdown handler, not the
-  // dispatcher). Stop the dictate module directly, then wait for the
-  // peer to actually close and the mic to drop its active state so
-  // part 2's openCall can't early-return on the still-open peer.
+  // Tear down dictation (the dictate module directly; a tap would only
+  // re-enter startDictate), then wait for the mic to drop its active state.
   await page.evaluate(async () => {
     const dict = await import('/build/audio/realtime/dictate.mjs');
     await dict.stop();
   });
-  // pollUntil (NOT waitForFunction): the predicate needs an in-page
-  // `await import(...)`, and an async waitForFunction predicate returns
-  // a truthy Promise — it "passes" immediately and vacuously. pollUntil
-  // evaluates (and awaits) the predicate per tick via page.evaluate.
   const toreDown = await pollUntil(page, async () => {
     const controls = await import('/build/audio/realtime/controls.mjs');
     return !controls.isOpen()
       && !document.getElementById('btn-mic')?.classList.contains('active');
   }, undefined, { timeout: 5000, polling: 100 }).then(() => true, () => false);
-  assert(toreDown, 'dictation teardown: peer should close and mic should deactivate');
+  assert(toreDown, 'dictation teardown: the mic should deactivate');
 
   // ─────────────────────────────────────────────────────────────────────
   // PART 2 — call-owned: amber goes on the CALL button (inverse pin)

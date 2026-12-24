@@ -126,6 +126,7 @@ import * as webrtcConnection from './audio/realtime/realtime.ts';
 import * as webrtcDictation from './audio/realtime/dictation.ts';
 import * as webrtcDictate from './audio/realtime/dictate.ts';
 import * as browserDictate from './audio/streaming/browserDictate.ts';
+import { defaultLocalFirstProvider as localDictation } from './audio/realtime/localFirstDictation.ts';
 import * as webrtcSuppress from './audio/realtime/suppress.ts';
 import * as callStyle from './audio/realtime/callStyle.ts';
 import { initCallSettings } from './settings/callSettings.ts';
@@ -3198,7 +3199,7 @@ async function boot() {
     // Sending while dictating live: with two-pass on, finish the dictation
     // first (the one-pass words replace the live ones), then send — the
     // row's ↑. finishLive calls back here once the dictation has stopped.
-    if (dictateActive && settings.get().dictationTwoPass !== false) {
+    if (dictateActive && (settings.get().dictationTwoPass !== false || localDictation.needsFinish())) {
       void finishLive(true);
       return;
     }
@@ -3983,6 +3984,10 @@ async function boot() {
 
   webrtcDictate.setStateListener((opening, error) => {
     dictateActive = opening;
+    // A local-first take ended by anything but finishLive (✕, a mode switch,
+    // a release-all): its recording and anchor go now. finishLive settles
+    // its own take (it still needs the recording after the stop).
+    if (!opening && !liveSettling) endLocalTake();
     // The dictation row: connected → the waveform; stopped → gone. ✕ while
     // it was still connecting: end the session the moment it opens.
     if (opening && liveConnectCancelled) {
@@ -3990,6 +3995,11 @@ async function boot() {
       void webrtcDictate.stop();
     } else if (opening) liveRowConnected();
     else dismissLiveRow();
+    // ✕ during the start gave it up: that is not an error to report.
+    if (!opening && error && liveConnectCancelled) {
+      liveConnectCancelled = false;
+      error = undefined;
+    }
     if (btnMic) {
       btnMic.classList.toggle('active', opening);
       // Clear the "actually listening" pulse on stop. It's added by the
@@ -4145,19 +4155,7 @@ async function boot() {
       if (!audioBlob) return;
       // "Transcribing…" stays in the row until the words are in (or this
       // attempt gives up — the durable outbox keeps retrying as always).
-      const row = showDictationStatusRow('Transcribing…', dictateOrigin);
-      let settled = false;
-      const done = (landed: boolean) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(cap);
-        const wanted = send && !row.cancelled;
-        row.dismiss();
-        if (wanted && landed && dictationBinding.captureOrigin() === dictateOrigin) sendTypedMessage();
-      };
-      const cap = setTimeout(() => done(false), BATCH_ROW_MAX_WAIT_MS);
-      row.onCancel = () => done(false);
-      await memoOutbox.transcribeToComposer(audioBlob, durationMs, dictateAnchorId, dictateOrigin, done);
+      await transcribeDictationClip(audioBlob, durationMs, dictateAnchorId, dictateOrigin, send);
     };
     composerSend.onclick = async () => {
       if (composerSend.disabled) return;
@@ -4248,8 +4246,13 @@ async function boot() {
     primeFeedback();
     audioSession.prepareForCapture();
     // The dictation row takes the composer's bottom row at once, saying
-    // "Connecting…" until the stream is hot; the text box stays editable.
+    // "Starting…" until the microphone delivers; the text box stays editable.
     showLiveRow();
+    // Where a local-first take's words land if they arrive by the batch
+    // route (no live words reached the box): the caret at the gesture,
+    // slid across edits until then — as batch dictation does.
+    composer.releaseAnchor(liveAnchor);
+    liveAnchor = composer.createAnchor(initialCursor);
     try {
       // Engine selector — server (default) routes the WebRTC bridge;
       // local uses the in-browser SpeechRecognition path. Both are
@@ -4272,6 +4275,8 @@ async function boot() {
     } catch (e: any) {
       diag('dictate start failed', e?.message);
       dismissLiveRow();
+      // ✕ while the microphone was still opening: given up, not failed.
+      if (e?.name === 'AbortError') return;
       status.setStatus(`Dictate failed: ${e?.message ?? e}`, 'err');
     }
   }
@@ -4280,6 +4285,14 @@ async function boot() {
    *  switch, mode changes). The row's ■ / ↑ go through finishLive. */
   async function stopDictate(): Promise<void> {
     if (!dictateActive) return;
+    if (localDictation.active) {
+      // A second Esc while finishing: stop waiting for the socket; the
+      // complete recording goes to the batch route (finishLive goes on).
+      if (webrtcDictate.isFinishing()) { localDictation.abandonFinish(); return; }
+      // Audio the live text does not cover yet (link behind, down, or never
+      // up): finish instead of dropping it.
+      if (localDictation.needsFinish()) { await finishLive(false); return; }
+    }
     await webrtcDictate.stop();
   }
 
@@ -4301,8 +4314,80 @@ async function boot() {
   let liveSendCancelled = false;
   /** A send asked for while two-pass was already finishing (Enter after ■). */
   let liveSendAfterFinish = false;
-  /** ✕ pressed while the live row still said "Connecting…". */
+  /** ✕ pressed while the live row still said "Starting…". */
   let liveConnectCancelled = false;
+  /** Local-first take (2026-12-24): the composer anchor its batch-route words
+   *  land at, finishLive settling it, ✕ dropping it while it finished. */
+  let liveAnchor: number | null = null;
+  let liveSettling = false;
+  let liveTakeDropped = false;
+
+  /** Forget the local-first take's recording and anchor. */
+  function endLocalTake(): void {
+    composer.releaseAnchor(liveAnchor);
+    liveAnchor = null;
+    localDictation.discard();
+  }
+
+  /** Transcribe a finished dictation's recording through the batch route
+   *  (memoOutbox: durable, retried, lands after a reload as a memo does),
+   *  with the status row saying "Transcribing…"; ↑ sends once it lands. */
+  async function transcribeDictationClip(audioBlob: Blob, durationMs: number | undefined,
+    anchorId: number | null, origin: string | null, send: boolean): Promise<void> {
+    const row = showDictationStatusRow('Transcribing…', origin);
+    let settled = false;
+    const done = (landed: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(cap);
+      const wanted = send && !row.cancelled;
+      row.dismiss();
+      if (wanted && landed && dictationBinding.captureOrigin() === origin) sendTypedMessage();
+    };
+    const cap = setTimeout(() => done(false), BATCH_ROW_MAX_WAIT_MS);
+    row.onCancel = () => done(false);
+    await memoOutbox.transcribeToComposer(audioBlob, durationMs, anchorId, origin, done);
+  }
+
+  /** After a local-first take finished (dictate.finish ran and stopped):
+   *  the bridge's transcript of the complete take is in, or the complete
+   *  recording goes to the batch route. Never both, never neither. */
+  async function settleLocalTake(wantSend: boolean, origin: string | null): Promise<void> {
+    const outcome = localDictation.outcome();
+    const dropped = liveTakeDropped;
+    liveTakeDropped = false;
+    let anchor = liveAnchor;
+    liveAnchor = null;
+    const sameOrigin = !origin || dictationBinding.captureOrigin() === origin;
+    if (outcome?.text != null) {
+      // dictate.finish swapped it in for the live passage. With no live words
+      // there was no passage: it lands at the take's anchor (or the origin's draft).
+      if (!outcome.hadWords && outcome.text) dictationBinding.deliver(outcome.text, { originChatId: origin, anchorId: anchor });
+      else composer.releaseAnchor(anchor);
+      localDictation.discard();
+      if (wantSend && sameOrigin) sendTypedMessage();
+      return;
+    }
+    const recording = dropped ? null : localDictation.recording();
+    localDictation.discard();
+    if (!recording) { composer.releaseAnchor(anchor); return; }
+    if (outcome?.hadWords) {
+      // The partial live words make way for the complete transcript — unless
+      // he edited them (his edits win, as with two-pass), or they are in
+      // another chat's draft: then they stay and nothing is re-sent.
+      composer.releaseAnchor(anchor);
+      const at = webrtcDictate.clearPassage();
+      if (at === null) {
+        log(`[dictate] the socket could not finish (${outcome.miss}); the live words were edited or moved — keeping them`);
+        if (wantSend && sameOrigin) sendTypedMessage();
+        return;
+      }
+      anchor = composer.createAnchor(at);
+    }
+    log(`[dictate] the socket could not finish (${outcome?.miss ?? 'no outcome'}) — `
+      + `the complete recording (${Math.round(recording.durationMs / 100) / 10} s) goes to the batch route`);
+    await transcribeDictationClip(recording.blob, recording.durationMs, anchor, origin, wantSend);
+  }
 
   function showLiveRow(): void {
     dismissDictationStatusRow();
@@ -4316,7 +4401,7 @@ async function boot() {
       onCancel: () => { void cancelLive(); },
       dictation: {
         mode: 'live',
-        status: 'Connecting…',
+        status: 'Starting…',
         onStop: () => { void finishLive(false); },
         onSend: () => { void finishLive(true); },
       },
@@ -4325,18 +4410,34 @@ async function boot() {
     liveRow = { bar, restore: mount.restore, analyserTimer: null };
   }
 
-  /** The stream is hot: drop "Connecting…" and drive the waveform from the
-   *  WebRTC mic once it lands (it is acquired in parallel with the peer). */
+  /** Recording: drop "Starting…" and drive the waveform from the LOCAL
+   *  microphone (it moves with no connection at all). A local-first take's
+   *  link state shows quietly beside it; the recording never waits on it. */
   function liveRowConnected(): void {
     if (!liveRow) showLiveRow();
     const row = liveRow;
     if (!row) return;
     row.bar.setStatus(null);
+    if (localDictation.active) {
+      const show = (state: string) => {
+        if (liveRow !== row) return;
+        const offline = state === 'offline';
+        row.bar.setNote(offline ? 'Offline — still recording' : state === 'catching-up' ? 'Catching up…' : null, offline ? 'warn' : 'quiet');
+        // The amber pulse of a reconnecting dictation follows the mic button.
+        btnMic?.classList.toggle('reconnecting', offline);
+      };
+      localDictation.onLinkState(show);
+      show(localDictation.linkState());
+      localDictation.onLimit(() => {
+        toast('Dictation reached its length limit — stopped');
+        void finishLive(false);
+      });
+    }
     let tries = 0;
     const attach = () => {
       row.analyserTimer = null;
       if (liveRow !== row) return;
-      const stream = webrtcConnection.getMicStream();
+      const stream = localDictation.micStream() ?? webrtcConnection.getMicStream();
       const analyser = stream ? getMicAnalyser(stream, 256) : null;
       if (analyser) { row.bar.attachAnalyser(analyser); return; }
       if (++tries < 25) row.analyserTimer = setTimeout(attach, 200);
@@ -4348,6 +4449,9 @@ async function boot() {
     const row = liveRow;
     if (!row) return;
     liveRow = null;
+    localDictation.onLinkState(null);
+    localDictation.onLimit(null);
+    btnMic?.classList.remove('reconnecting');
     if (row.analyserTimer) clearTimeout(row.analyserTimer);
     row.bar.destroy();
     row.restore();
@@ -4362,19 +4466,31 @@ async function boot() {
     if (!dictateActive) return;
     if (webrtcDictate.isFinishing()) { if (send) liveSendAfterFinish = true; return; }
     const origin = webrtcDictate.originId();
-    if (settings.get().dictationTwoPass === false) {
+    const local = localDictation.active;
+    // Two-pass off: stop and send at once — unless a local-first take holds
+    // audio the live words do not cover yet; that is finished first (the
+    // bridge's own finals of the complete take, or the batch route).
+    if (settings.get().dictationTwoPass === false && !(local && localDictation.needsFinish())) {
       void webrtcDictate.stop();
       if (send) sendTypedMessage();
       return;
     }
     liveSendCancelled = false;
     liveSendAfterFinish = false;
-    liveRow?.bar.setStatus('Finishing…');
-    await webrtcDictate.finish({ timeoutMs: TWO_PASS_TIMEOUT_MS });
+    liveTakeDropped = false;
+    liveSettling = local;
+    liveRow?.bar.setNote(null);
+    liveRow?.bar.setStatus(local && localDictation.backlogMs() > 1000 ? 'Catching up…' : 'Finishing…');
+    try {
+      await webrtcDictate.finish({ timeoutMs: TWO_PASS_TIMEOUT_MS });
+    } finally {
+      liveSettling = false;
+    }
     // A chat switch meanwhile ended the dictation there: never send the
     // composer of the chat now on screen.
     const wantSend = (send || liveSendAfterFinish) && !liveSendCancelled;
     liveSendAfterFinish = false;
+    if (local) { await settleLocalTake(wantSend, origin); return; }
     if (wantSend && (!origin || dictationBinding.captureOrigin() === origin)) sendTypedMessage();
   }
 
@@ -4382,13 +4498,18 @@ async function boot() {
    *  While two-pass is finishing: give up on it, keep the live words. */
   async function cancelLive(): Promise<void> {
     if (!dictateActive) {
-      // Still connecting: take the row down now; the session ends as it opens.
+      // Still starting: take the row down now; the session ends as it opens.
+      // A microphone prompt can hold that open-ended: give the start up.
       liveConnectCancelled = true;
       dismissLiveRow();
+      localDictation.abortStart();
       return;
     }
     if (webrtcDictate.isFinishing()) {
       liveSendCancelled = true;
+      // A local-first take: ✕ drops it (no batch transcript follows).
+      liveTakeDropped = true;
+      if (localDictation.active || liveSettling) localDictation.abandonFinish();
       await webrtcDictate.stop();
       return;
     }
@@ -5757,7 +5878,7 @@ async function boot() {
   // sendTypedMessage rather than racing it.
   // With two-pass on, sendTypedMessage itself finishes the dictation first.
   composerSend.addEventListener('click', () => {
-    if (dictateActive && settings.get().dictationTwoPass === false) void stopDictate();
+    if (dictateActive && settings.get().dictationTwoPass === false && !localDictation.needsFinish()) void stopDictate();
   }, true);
 
   // Esc finishes dictation (memo has its own Esc handler). It does NOT
