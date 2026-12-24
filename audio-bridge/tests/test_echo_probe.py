@@ -187,3 +187,63 @@ def test_estimated_alignment_noise_excludes_late_speech():
     echo = np.pad(ref, (24000, 0))
     row = probe.analyse(ref, echo, 16000, 4000, "alignment estimated")
     assert row["noise"] == -120
+
+
+@pytest.mark.parametrize("key,starts,total", [
+    ("F", [0, 7, 14], 17), ("G", [0, 29], 33), ("I", [0], 9),
+    ("J", [0, 2.1, 4.2, 6.3, 8.4, 10.5], 16.5),
+    ("H", [4], 13), ("H2", [3], 12)])
+def test_sequences(key, starts, total):
+    rate = probe.RATE
+    data, spans = probe.sequence(pcm(signal()), key)
+    x = np.frombuffer(data, "<i2") / 32768
+    assert len(x) == (total + 2)*rate
+    assert [a/rate for a, _ in spans] == starts
+    if starts[0]:
+        prefix = x[rate:starts[0]*rate]
+        assert 10*np.log10(np.mean(prefix**2)) == pytest.approx(-45 if key == "H" else -25, abs=.01)
+    cursor = starts[0]*rate
+    for a, b in spans:
+        assert not x[rate+cursor:rate+a].any()
+        assert x[rate+a:rate+b].any()
+        cursor = b
+
+
+@pytest.mark.asyncio
+async def test_passages(tmp_path):
+    ref = pcm(signal())
+    data, spans = probe.sequence(ref, "F")
+    x = np.frombuffer(data, "<i2") / 32768
+    mic = x.copy()
+    mic[20000:28000] = 0  # brief dip followed by renewed leak
+    mic[32000:16000+spans[2][0]] *= .001  # 60 dB below reference
+    y = np.r_[np.zeros(4800), pilot(True), mic, np.zeros(19200)]
+    row = (await probe.save(tmp_path, "F", ref, pcm(y)))["F"]
+    assert row["lag_source"] == "F"
+    assert row["delay_ms"] == pytest.approx(300, abs=5)
+    assert len(row["profile_dbfs"]) == 68
+    assert row["profile_dbfs"][12] == -120
+    first, second, last = row["passages"]
+    assert first["converge_s"] == 1
+    assert first["leak_dbfs"] == pytest.approx(-16.48, abs=.1)
+    assert second["converge_s"] == 0 and second["leak_dbfs"] is None
+    assert last["converge_s"] is None
+    assert last["leak_dbfs"] == pytest.approx(-13.47, abs=.1)
+
+
+@pytest.mark.asyncio
+async def test_failure_before_measurement(tmp_path, monkeypatch):
+    from aiohttp import web
+    monkeypatch.setattr(probe, "ROOT", tmp_path)
+
+    def routes(app):
+        app.router.add_post("/{run}/{variant}", probe.upload)
+
+    async with serve(routes) as base, aiohttp.ClientSession() as http:
+        path = base + "/" + "a"*32 + "/"
+        await http.post(path+"reference", data=pcm(signal()))
+        failure = dict(variant="D", ok=False, step="engine", error="OSStatus -1")
+        assert (await http.post(path+"results", json=failure)).status == 200
+        assert (await http.post(path+"results", json=dict(variant="X", ok=False))).status == 400
+        await http.post(path+"C", data=pcm(np.pad(signal(), (0, 24000))))
+        assert (await (await http.post(path+"results")).json())["D"]["device"] == failure

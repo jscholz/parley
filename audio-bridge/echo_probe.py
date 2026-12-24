@@ -24,6 +24,55 @@ CAL = 27200
 ESTIMATE = RATE // 4
 
 
+RTC = ("A", "F", "J", "H", "H2", "G", "I", "B")
+LOCAL = ("D", "C", "E")
+sending = {}
+
+
+def conditioning(key, speech):
+    if key == "H":
+        # Filter white noise with the long-term speech spectrum.
+        blocks = speech.astype(float).reshape(-1, 800)
+        power = np.mean(abs(np.fft.rfft(blocks * np.hanning(800)))**2, axis=0)
+        white = np.random.default_rng(42).normal(size=3 * RATE)
+        shape = np.interp(np.fft.rfftfreq(len(white)), np.fft.rfftfreq(800), power)
+        samples = np.fft.irfft(np.fft.rfft(white) * np.sqrt(shape))
+        level = -45
+    else:
+        # Two smoothly windowed rising test sweeps.
+        t = np.arange(RATE) / RATE
+        samples = np.concatenate([np.sin(2*np.pi*(hz*t + 70*t*t)) * np.sin(np.pi*t)**2
+                                  for hz in (440, 580)])
+        level = -25
+    rms = np.sqrt(np.mean(samples**2))
+    return np.rint(samples * (32768 * 10**(level/20) / max(rms, 1e-12))).astype("<i2")
+
+
+def sequence(ref, key):
+    """Padded PCM and speech spans relative to the first unpadded sample."""
+    speech = np.frombuffer(ref, "<i2")[RATE:-RATE]
+    if key in ("A", "B", *LOCAL):
+        return ref, [(0, len(speech))]
+    lengths, gap = {
+        "F": ([3]*3, 4), "G": ([4]*2, 25), "J": ([.6]*5 + [6], 1.5)
+    }.get(key, ([9], 0))
+    speech = np.resize(speech, 9 * RATE)
+    parts = [np.zeros(RATE, dtype="<i2")]
+    if key in ("H", "H2"):
+        parts.extend([conditioning(key, speech), parts[0]])
+    spans = []
+    cursor = 0
+    for index, duration in enumerate(lengths):
+        if index:
+            parts.append(np.zeros(int(gap * RATE), dtype="<i2"))
+        start = sum(map(len, parts)) - RATE
+        count = round(duration * RATE)
+        spans.append((start, start + count))
+        parts.append(speech[cursor:cursor+count])
+        cursor += count
+    return np.concatenate(parts + [parts[0]]).astype("<i2").tobytes(), spans
+
+
 def calibration():
     tone = (.1 * 32767 * np.sin(np.arange(3200) * np.pi / 8)).astype("<i2")
     return bytes(8000 * 2) + tone.tobytes() + bytes(RATE * 2)
@@ -45,7 +94,7 @@ def onset(y, rtc):
     return None
 
 
-def analyse(reference, mic, sample_rate, lag, source):
+def analyse(reference, mic, sample_rate, lag, source, spans=None):
     """Mono floats in full-scale units or signed int16. Reference has 1 s pads."""
     def samples(values):
         a = np.asarray(values)
@@ -90,7 +139,24 @@ def analyse(reference, mic, sample_rate, lag, source):
         level = db(b)
         return dict(level=level, above_noise=level - noise, coherence=coherence(a, b))
 
-    return dict(lag_source=source, delay_ms=1000 * lag / rate, noise=noise, overall=segment(slice(None)),
+    hop = rate // 4
+    profile = [db(speech[i:i+hop]) for i in range(0, len(speech), hop)]
+    passages = []
+    for left, right in spans or [(0, len(original))]:
+        # Restart bins at each onset (J is not on a quarter-second grid).
+        threshold = max(noise + 10, db(original[left:right]) - 40)
+        cutoff = left
+        for i in range(left, right, hop):
+            stop = min(right, i + hop)
+            if db(speech[i:stop]) > threshold:
+                cutoff = stop
+        passages.append(dict(start_s=left/rate, duration_s=(right-left)/rate,
+                             threshold_dbfs=threshold,
+                             converge_s=(cutoff-left)/rate if cutoff < right else None,
+                             leak_dbfs=db(speech[left:cutoff]) if cutoff > left else None))
+
+    return dict(profile_dbfs=profile, profile_step_ms=250, passages=passages,
+                lag_source=source, delay_ms=1000 * lag / rate, noise=noise, overall=segment(slice(None)),
                 first=segment(slice(rate // 2)), steady=segment(slice(rate // 2, None)))
 
 
@@ -118,9 +184,9 @@ def store(folder, rows):
     tmp.replace(folder / "results.json")
 
 
-def measure(folder, ref, variants):
+def measure(folder, ref, variants, spans):
     x = np.frombuffer(ref, "<i2")
-    rtc = variants == "AB"
+    rtc = variants[0] in RTC
     signals, delays = {}, {}
     for key in variants:
         path = folder / (key + ".wav")
@@ -135,15 +201,16 @@ def measure(folder, ref, variants):
         source = next((k for k in (key, *variants) if delays.get(k) is not None), None)
         if not rtc and source is None:
             continue
-        rows[key] = analyse(x, y, RATE, delays.get(source, ESTIMATE), source or "alignment estimated")
+        rows[key] = analyse(x, y, RATE, delays.get(source, ESTIMATE), source or "alignment estimated", spans)
     return rows
 
 
 async def save(folder, variant, ref, data):
     write_wav(folder / (variant + ".wav"), data)
-    variants = "AB" if variant in "AB" else "DCE"
+    variants = ("A", "B") if variant in ("A", "B") else LOCAL if variant in LOCAL else (variant,)
+    ref, spans = sequence(ref, variant)
     # Recompute an earlier estimated row when its sibling supplies a lag.
-    measured = await asyncio.to_thread(measure, folder, ref, variants)
+    measured = await asyncio.to_thread(measure, folder, ref, variants, spans)
     rows = table(folder)
     for key in variants:
         old = rows.pop(key, {})
@@ -151,13 +218,17 @@ async def save(folder, variant, ref, data):
             rows[key] = measured[key]
             if "device" in old:
                 rows[key]["device"] = old["device"]
-    for row in rows.values():
+        elif "device" in old:
+            rows[key] = {"device": old["device"]}
+    for variant_id, row in rows.items():
+        if variant_id not in ("A", "B", "I", *LOCAL) or "overall" not in row:
+            continue
         for key in ("overall", "first", "steady"):
             row[key].pop("erle", None)
-            if "D" in rows:
+            if "overall" in rows.get("D", {}):
                 row[key]["erle"] = rows["D"][key]["level"] - row[key]["level"]
     store(folder, rows)
-    if variant == "D" and variant not in rows:
+    if variant == "D" and variant not in measured:
         raise web.HTTPUnprocessableEntity(reason="No reliable baseline pilot")
     return rows
 
@@ -170,7 +241,9 @@ async def upload(request):
     if variant == "results":
         if not (folder / "results.json").is_file():
             raise web.HTTPNotFound()
-        if request.content_length:
+        if request.can_read_body:
+            if request.content_length is None:
+                raise web.HTTPLengthRequired()
             if request.content_length > 4096:
                 raise web.HTTPBadRequest()
             try:
@@ -179,11 +252,17 @@ async def upload(request):
                 raise web.HTTPBadRequest() from error
             rows = table(folder)
             if (not isinstance(device, dict) or not isinstance(device.get("variant"), str)
-                    or device["variant"] not in rows):
+                    or device["variant"] not in RTC + LOCAL
+                    or ("ok" in device and not isinstance(device["ok"], bool))
+                    or (device["variant"] not in rows and device.get("ok") is not False)):
                 raise web.HTTPBadRequest()
-            rows[device["variant"]]["device"] = device
+            rows.setdefault(device["variant"], {})["device"] = device
             store(folder, rows)
-        return web.json_response(table(folder))
+        headers = {}
+        if run in sending:
+            elapsed = asyncio.get_running_loop().time() - sending[run]
+            headers["X-Probe-Speech-Ms"] = str(round(1000 * elapsed - 2700))
+        return web.json_response(table(folder), headers=headers)
     # The bridge also accepts large meetings. Bound this route before buffering.
     data = bytearray()
     async for chunk in request.content.iter_chunked(65536):
@@ -219,13 +298,15 @@ async def offer(payload):
     from tts_bridge import PCMTrack
 
     run, variant = payload.get("run_id", ""), payload.get("variant")
-    if not RUN.fullmatch(run) or variant not in ("A", "B"):
+    if not isinstance(run, str) or not RUN.fullmatch(run) or variant not in RTC:
         raise web.HTTPBadRequest()
     folder = ROOT / run
     ref = reference(folder)
     pc = create_peer_connection()
     peer = PeerSession(peer_id=make_peer_id(), mode="probe", pc=pc)
-    output = PCMTrack(max_frames=1200)
+    playback, _ = sequence(ref, variant)
+    signal = calibration() + playback
+    output = PCMTrack(max_frames=len(signal) // PCMTrack.frame_bytes + 1)
     try:
         await pc.setRemoteDescription(RTCSessionDescription(sdp=payload["sdp"], type="offer"))
         tracks = [r.track for r in pc.getReceivers() if r.track and r.track.kind == "audio"]
@@ -247,10 +328,15 @@ async def offer(payload):
         data = bytearray()
         # Start the padded signal only once the uplink is flowing.
         frame = await tracks[0].recv()
-        signal = calibration() + ref
         # Anchor zero to the paced sender, not the offer or enqueue time.
         sent = asyncio.Event()
-        output.on_frame = lambda _: sent.set()
+        def started(_):
+            if variant == "I":
+                sending[run] = asyncio.get_running_loop().time()
+            sent.set()
+            output.on_frame = None
+
+        output.on_frame = started
         for i in range(0, len(signal), output.frame_bytes):
             output.feed(signal[i:i + output.frame_bytes])
         while True:
@@ -265,10 +351,12 @@ async def offer(payload):
 
     async def lifecycle():
         try:
-            await asyncio.wait_for(record(), timeout=40)
+            await asyncio.wait_for(record(), timeout=60)
         except Exception:
             logging.getLogger(__name__).warning("Probe ended early", exc_info=True)
         finally:
+            if variant == "I":
+                sending.pop(run, None)
             await REGISTRY.evict(peer.peer_id)
 
     task = asyncio.create_task(lifecycle())

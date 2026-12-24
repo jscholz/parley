@@ -1,11 +1,19 @@
 import Foundation
 
 enum EchoVariant: String, CaseIterable {
-    case A, B, C, D, E
+    case A, F, J, H, H2, G, I, B, D, C, E
+
+    var rtc: Bool { self != .D && self != .C && self != .E }
 
     var title: String {
         switch self {
         case .A: return "Call path today"
+        case .F: return "Three replies"
+        case .J: return "Short cut replies"
+        case .H: return "Pre-conditioned, quiet"
+        case .H2: return "Pre-conditioned, chime"
+        case .G: return "After a long pause"
+        case .I: return "Camera start"
         case .B: return "Call with video chat mode"
         case .C: return "Engine with voice processing"
         case .D: return "Processing bypassed"
@@ -15,7 +23,7 @@ enum EchoVariant: String, CaseIterable {
 
     func comparison(_ row: EchoResult) -> String {
         if self == .D { return "Unprocessed baseline" }
-        guard let erle = row.overall.erle else { return "Waiting for baseline" }
+        guard let erle = row.overall?.erle else { return "Waiting for baseline" }
         let db = Int(erle.rounded())
         if db == 0 { return "Same level as unprocessed" }
         return "\(abs(db)) dB \(db > 0 ? "below" : "above") unprocessed"
@@ -28,6 +36,12 @@ struct EchoDevice: Codable, Equatable {
     let sampleRate: Double
     let channels: Int
     let activeMic, preferredMic, ducking: String?
+    var ok, skipped: Bool?
+    var step, error, tapFormat, playbackFormat: String?
+    var inputChannels, outputChannels: Int?
+    var sessionRate: Double?
+    var inputAvailable: Bool?
+    var timings: [String: Double]?
 }
 
 struct EchoResult: Decodable {
@@ -37,9 +51,18 @@ struct EchoResult: Decodable {
         let coherence: Double
         let erle: Double?
     }
-    let overall, first, steady: Segment
-    let noise, delay_ms: Double
-    let lag_source: String
+    struct Passage: Decodable {
+        let converge_s: Double?
+
+        var label: String {
+            guard let seconds = converge_s else { return "did not converge" }
+            return String(format: seconds.truncatingRemainder(dividingBy: 0.5) == 0 ? "%.1f s" : "%.2f s", seconds)
+        }
+    }
+    let overall, first, steady: Segment?
+    let noise, delay_ms: Double?
+    let lag_source: String?
+    var passages: [Passage]?
     let device: EchoDevice?
 }
 
@@ -93,14 +116,23 @@ enum EchoSignal {
               let last = samples.lastIndex(where: { $0.magnitude > 100 }),
               last - start >= 3 * rate else { return nil }
         let silence = Data(count: rate * 2)
-        let count = min(last - start + 1, 10 * rate)
-        let trimmed = speech.dropFirst(start * 2).prefix(count * 2)
+        let phrase = speech.dropFirst(start * 2).prefix((last - start + 1) * 2)
+        var trimmed = Data()
+        while trimmed.count < 18 * rate {
+            trimmed.append(phrase.prefix(18 * rate - trimmed.count))
+        }
         return silence + trimmed + silence
     }
 }
 
 extension ParleyAPI {
     func probe(_ run: String, _ part: String, data: Data = Data()) async throws -> [String: EchoResult] {
+        let (rows, _) = try await probeResponse(run, part, data: data)
+        return rows
+    }
+
+    // The proxy permits only POST, including an empty POST to read results.
+    func probeResponse(_ run: String, _ part: String, data: Data = Data()) async throws -> ([String: EchoResult], Double?) {
         guard let url = absolute("/api/rtc/probe/\(run)/\(part)") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -109,6 +141,7 @@ extension ParleyAPI {
         let (body, response) = try await session.upload(for: request, from: data)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw APIError.badStatus(status) }
-        return try JSONDecoder().decode([String: EchoResult].self, from: body)
+        let elapsed = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Probe-Speech-Ms")
+        return (try JSONDecoder().decode([String: EchoResult].self, from: body), elapsed.flatMap { Double($0) })
     }
 }
