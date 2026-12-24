@@ -415,7 +415,7 @@ async def test_meeting_socket(monkeypatch, options):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("custom", [False, True])
-async def test_relay_and_agent_check_share_utterance(monkeypatch, custom):
+async def test_relay_decides_and_a_completed_call_reply_stands(monkeypatch, custom):
     from aiohttp import web
 
     requests = []
@@ -449,18 +449,12 @@ async def test_relay_and_agent_check_share_utterance(monkeypatch, custom):
             assert body["timeout"] > 0
             assert body["response_format"]["type"] == "json_schema"
             await s.on_provider_event(dict(server.trace[16], text="Your calendar has a meeting at noon."))
-            await until(lambda: proxy.posts)
-            ask = proxy.posts[0]["live_ask"]
-            assert ask["kind"] == "check" and ask["reply_id"] == "item_2"
-            assert ask["utterance_id"] == "utt_1"
-            await proxy.agent_replies("PRIVATE: Jane\nActually, you have a meeting at three.")
-            await until(lambda: proxy.live_rows and server.sent("sage.inject"))
-            update = proxy.live_rows[0]["completion"]
-            assert update["user_message_id"] == ask["user_message_id"]
-            assert update["verdict"]["kind"] == "corrected"
-            inject = server.sent("sage.inject")[0]
-            assert inject["correction_of"] == "item_2"
-            assert "Jane" not in inject["content"] and "three" in inject["content"]
+            # Calls answer once: the model's completed reply stands. No
+            # after-the-fact check goes to the agent and nothing is injected
+            # as a correction (sage_assist one-answer rule, 2026-12-24).
+            await asyncio.sleep(0.5)
+            assert not proxy.posts
+            assert not server.sent("sage.inject")
 
 
 @pytest.mark.asyncio
