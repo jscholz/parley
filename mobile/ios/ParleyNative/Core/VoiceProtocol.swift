@@ -15,6 +15,7 @@ struct VoiceProtocol: Sendable {
         case held = "live-reply-held", dropped = "live-reply-dropped"
         case reply = "live-reply", end = "live-reply-end", interrupted = "live-interrupted"
         case playout = "live-playout", playback = "live-playback"
+        case audioRoute = "live-audio-route"
         case mute = "meeting-mute", profile = "agent-profile", keepalive = "live-keepalive"
         case piece = "live-frame", cameraOff = "live-camera-off"
         case photo = "camera-frame", photoOff = "camera-off"
@@ -152,6 +153,7 @@ struct VoiceProtocol: Sendable {
         case .playback:
             return (["reply_id": transport == .socket ? .group : .string, "played_ms": .integer,
                      "at_sample": .integer], ["queued_ms": .integer])
+        case .audioRoute: return (["output": .string], [:])
         case .mute: return (["muted": .bool], [:])
         case .profile: return ([:], profile)
         case .piece: return (["id": .integer, "part": .integer, "parts": .integer, "data": .string], [:])
@@ -206,6 +208,9 @@ struct VoiceProtocol: Sendable {
             // In particular, a bad optional field must not hide a terminal state.
             if policy == .strict && !rule.accepts(value) { throw Failure.invalid }
             fields[key] = value
+        }
+        if kind == .audioRoute, let output = fields["output"] as? String {
+            fields["output"] = (CallAudioOutput(rawValue: output) ?? .other).rawValue
         }
         return VoiceProtocol(kind: kind, fields: fields)
     }
@@ -266,6 +271,10 @@ struct VoiceProtocol: Sendable {
                       "continuous_pcm": true]) { _, new in new }
         fields["recorder_ms"] = offset
         return VoiceProtocol(kind: .start, fields: fields)
+    }
+
+    static func audioRoute(_ output: CallAudioOutput) -> VoiceProtocol {
+        VoiceProtocol(kind: .audioRoute, fields: ["output": output.rawValue])
     }
 
     static func photo(_ jpeg: Data) -> VoiceProtocol {

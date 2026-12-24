@@ -24,6 +24,7 @@ const shapes = {
   'live-reply-end': { reply_id: 'uint32' }, 'live-interrupted': { reply_id: 'uint32?' },
   'live-playout': { reply_id: 'string', sent_ms: 'int', at_sample: 'int?' },
   'live-playback': { reply_id: 'id', played_ms: 'int', at_sample: 'int', queued_ms: 'int?' },
+  'live-audio-route': { output: 'route' },
   barge: {}, 'meeting-mute': { muted: 'bool' }, 'agent-profile': profile, 'live-keepalive': {},
   'live-frame': { id: 'int', part: 'int', parts: 'int', data: 'string' },
   'live-camera-off': {}, 'camera-frame': { jpeg: 'string' }, 'camera-off': {},
@@ -33,7 +34,8 @@ const socketShapes = { ...shapes,
   transcript: { role: 'string', text: 'string', is_final: 'bool' },
   'dictation-final': { id: 'nullable', text: 'string?', error: 'string?' },
 } as const;
-type Values = { string: string; nullable: string | null; strings: string[]; bool: boolean; number: number;
+type Values = { route: 'speaker' | 'receiver' | 'headphones' | 'bluetooth' | 'other';
+  string: string; nullable: string | null; strings: string[]; bool: boolean; number: number;
   int: number; uint32: number; id: string | number; object: object };
 type Fields<S> = { [K in keyof S as S[K] extends keyof Values ? K : never]: Values[S[K] & keyof Values] }
   & { [K in keyof S as S[K] extends keyof Values ? never : K]?: S[K] extends `${infer T extends keyof Values}?` ? Values[T] : never };
@@ -43,6 +45,7 @@ export type VoiceEvent = ({ type: 'start' } & Fields<typeof dictationStart>) | {
 function valid(rule: string, value: unknown, transport: Transport): boolean {
   switch (rule) {
     case 'nullable': return value === null || typeof value === 'string';
+    case 'route':
     case 'string': return typeof value === 'string';
     case 'strings': return Array.isArray(value) && value.every(s => typeof s === 'string');
     case 'bool': return typeof value === 'boolean';
@@ -78,6 +81,9 @@ export function decodeVoice(wire: unknown, transport: Transport, policy: 'strict
       throw Error('invalid');
     }
     result[key] = value;
+  }
+  if (type === 'live-audio-route' && !['speaker', 'receiver', 'headphones', 'bluetooth'].includes(result.output as string)) {
+    result.output = 'other';
   }
   // Older DC peers omit the sample clock. Playback falls back to sender stats.
   if (type === 'live-playout' && policy === 'strict' && result.at_sample === undefined) throw Error('invalid');

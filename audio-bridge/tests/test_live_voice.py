@@ -676,5 +676,24 @@ async def test_conditioning_admission_and_reconnect(declared, trusted, ms, cap):
         await server.drop()
         await until(lambda: call.states().count("ready") == 2)
         assert not any(await next_frame())
-        call.session.replay_conditioning()
+        call.session.on_audio_route("speaker")
+        assert not any(await next_frame())
+        call.session._call_started -= 6
+        for output in ("speaker", "receiver", "headphones"):
+            call.session.on_audio_route(output)
+            assert not any(await next_frame())
+        call.session.on_audio_route("speaker")
+        assert call.session._output_route == ("speaker" if declared and ms else None)
         assert await next_frame() == first
+        await next_frame()
+        call.session.on_audio_route("speaker")
+        assert not any(await next_frame())
+
+
+async def test_late_initial_speaker_report():
+    async with live_call(FakeRealtimeServer(sage=True), start={"echoCancelled": True}, condition_ms=20) as call:
+        first = (await call.track.recv()).to_ndarray().tobytes()
+        assert any(first)
+        call.session._call_started -= 6
+        call.session.on_audio_route("speaker")
+        assert (await call.track.recv()).to_ndarray().tobytes() == first

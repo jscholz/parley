@@ -20,7 +20,8 @@ struct PresenceOverlay: View {
             AgentPresence(state: call.presence, camera: call.camera,
                           recording: call.realtimeActive && call.phase != .connecting && call.live.recordingAudio,
                           cameraEnabled: call.camera.send != nil, toggleCamera: call.camera.toggle,
-                          offRecord: call.live.save == .off)
+                          offRecord: call.live.save == .off,
+                          micLevel: call.micLevel, agentLevel: call.agentLevel)
         }
     }
 }
@@ -32,6 +33,8 @@ struct AgentPresence: View {
     let cameraEnabled: Bool
     let toggleCamera: () -> Void
     var offRecord = false
+    var micLevel: Double? = nil
+    var agentLevel: Double? = nil
 
     @AppStorage("parley.selfViewCorner") private var corner = SelfViewArea.Corner.topRight
     @AppStorage("parley.presenceCollapsed") private var collapsed = true
@@ -76,11 +79,17 @@ struct AgentPresence: View {
                         Theme.Colors.surface
                         if let video = camera.preview {
                             CameraPreview(video: video, mirrored: camera.front).allowsHitTesting(false)
+                        } else if compact, (state == .listening && micLevel != nil) || (state == .speaking && agentLevel != nil) {
+                            // Keep the filled waveform glyph, drawing its five
+                            // strokes separately so each can change height.
+                            Image(systemName: "circle.fill").resizable().scaledToFit()
+                                .foregroundStyle(tint)
+                                .overlay { waveform(compact: true).scaleEffect(area.size.width / 56) }
                         } else if compact {
                             Image(systemName: "waveform.circle.fill").resizable().scaledToFit()
                                 .symbolRenderingMode(.palette).foregroundStyle(Theme.Colors.surface, tint)
                         } else {
-                            waveform.padding(.bottom, 44)
+                            waveform(compact: false).padding(.bottom, 44)
                         }
                     }
                     .frame(width: area.size.width, height: area.size.height)
@@ -140,7 +149,7 @@ struct AgentPresence: View {
             .accessibilityHidden(true)
     }
 
-    private var waveform: some View {
+    private func waveform(compact: Bool) -> some View {
         #if DEBUG
         let still = galleryCollapsed != nil || reduceMotion || state == .muted || state == .failed
         #else
@@ -149,15 +158,15 @@ struct AgentPresence: View {
         // VERIFY-COMPILE: Check the paused animation schedule with Reduce Motion on device.
         return TimelineView(.animation(minimumInterval: 1.0 / 20, paused: still)) { tick in
             let time = still ? 0.0 : tick.date.timeIntervalSinceReferenceDate
-            let amplitude = state == .speaking ? 52.0 : (state == .listening ? 30.0 : 16.0)
-            HStack(spacing: 5) {
-                ForEach(0..<11, id: \.self) { index in
-                    let phase = time * (state == .speaking ? 9 : 4) + Double(index) * 0.8
-                    let envelope = 1 - abs(Double(index) - 5) / 7
-                    let height = 7 + amplitude * envelope * (0.6 + 0.4 * sin(phase))
-                    Capsule().fill(tint).frame(width: 5, height: CGFloat(height))
+            let heights = PresenceWaveform.heights(state: state, micLevel: micLevel, agentLevel: agentLevel,
+                                                    reducedMotion: reduceMotion, count: compact ? 5 : 11, time: time)
+            HStack(spacing: compact ? 3 : 5) {
+                ForEach(heights.indices, id: \.self) { index in
+                    Capsule().fill(compact ? Theme.Colors.surface : tint)
+                        .frame(width: compact ? 3 : 5, height: CGFloat(heights[index]) * (compact ? 0.55 : 1))
                 }
             }
+            .fixedSize()
         }
     }
 

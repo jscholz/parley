@@ -382,3 +382,19 @@ def test_decision_callback_ignores_other_notified_events():
     link.decision({"type": "assist.audit_shadow", "utterance_id": "u1", "separate": "tool", "merged": "leave"})
     link.decision({"type": "assist.decision", "utterance_id": "u2", "decision": "delegate", "reason": "supervisor", "query": "q"})
     assert link.requests == {"u2": "q"}
+
+
+def test_unit_diagnostics_flag_late_seconds_and_unprompted_replies(caplog):
+    import logging
+    from live_session import VoiceSession
+    session = VoiceSession.__new__(VoiceSession)
+    session.context = SimpleNamespace(peer_id="p")
+    session._owed, session._noted_reply = False, None
+    with caplog.at_level(logging.INFO, logger="live_voice"):
+        session._note_unit(dict(seq=1, compute=0.4, waited=0.1, action="speak", reply_id="item_1", evidence={}))
+        session._note_unit(dict(seq=2, compute=0.8, waited=0.3, action="listen", user_speaking=True))
+        session._note_unit(dict(seq=3, compute=0.2, action="speak", reply_id="item_2", evidence={}))
+    text = caplog.text
+    assert "reply item_1 began: prompted=False" in text
+    assert "unit 2 late" in text
+    assert "reply item_2 began: prompted=True" in text

@@ -25,6 +25,7 @@ class VoiceEvent(TypedDict, total=False):
     keyterms: list[str]
     voice: str
     liveCallSave: str
+    output: str
     muted: bool
     recorder_ms: int
     echoCancelled: bool
@@ -106,6 +107,7 @@ def _fields(kind: str, transport: Transport):
                           dict(queued_ms=int)),
         "meeting-mute": (dict(muted=bool), {}),
         "agent-profile": ({}, profile),
+        "live-audio-route": (dict(output=str), {}),
         "live-keepalive": ({}, {}),
         "barge": ({}, {}),
         "live-frame": (dict(id=int, part=int, parts=int, data=str), {}),
@@ -192,7 +194,7 @@ def decode(wire: object, transport: Transport,
         if transport == "dc":
             if kind == "live-frame":
                 return _piece(wire)
-            if kind not in ("agent-profile", "meeting-mute", "live-keepalive", "live-camera-off", "barge"):
+            if kind not in ("agent-profile", "meeting-mute", "live-keepalive", "live-camera-off", "live-audio-route", "barge"):
                 # Only the discriminator is shared with turn-based commands.
                 return {"type": kind}
         if transport == "socket":
@@ -241,6 +243,8 @@ def decode(wire: object, transport: Transport,
                 continue
             raise ValueError("invalid")
         result[key] = int(value) if rule in (int, "uint32") else value
+    if kind == "live-audio-route" and result["output"] not in ("speaker", "receiver", "headphones", "bluetooth"):
+        result["output"] = "other"
     return cast(VoiceEvent, result)
 
 

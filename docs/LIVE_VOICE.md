@@ -819,6 +819,7 @@ handshakes have the same readers as `agent-profile`.
 | Client → bridge | Both | `agent-profile` | `agentLabel?`, `agentAliases?` (strings), `agentAbout?`, `meetingAgentSpeak?` | Identity updates label, alternate names, description and speak mode. Missing fields retain previous values. Speak mode is addressed (default) or free. A mode change alone is a valid patch. |
 | Client → bridge | Both | `meeting-mute` | `muted` (boolean) | VoiceSession suppresses and cuts output while listening continues. |
 | Client → bridge | DC | `barge` | — | Interrupts live playback. Shared with talk mode. |
+| Client → bridge | DC | `live-audio-route` | `output` | iPhone reports `speaker`, `receiver`, `headphones`, `bluetooth` or `other`. Unknown strings decode as `other`. |
 | Client → bridge | DC | `live-keepalive` | — | VoiceSession clears idle warning and requests continued listening. |
 | Client → bridge | DC | `live-frame` | `id`, `part`, `parts`, `data` | Frame assembler groups by ID, orders zero-based pieces, checks count and decodes base64 JPEG (§9). |
 | Client → bridge | DC | `live-camera-off` | — | VoiceSession clears camera backlog. |
@@ -929,6 +930,13 @@ controls the overlay. For conditioned calls using `input.echo: cancelled`,
 the bridge requests `session.sage.input.echo_warmup_ms: 1000` only if the
 server advertises `echo_warmup`. Meetings, probe sessions and raw bench
 offers skip conditioning.
+
+The iPhone reports the initial output on the events channel and each
+change of output class after 300 ms of stability. A switch to the built-in
+speaker changes the acoustic path, so the bridge restarts the overlay.
+A first report of speaker only triggers it if the call is over five
+seconds old. Repeated reports have no effect. The Sage protocol currently
+defines no mid-call command to restart the server's echo warm-up.
 
 ### Private simulated phone bench
 

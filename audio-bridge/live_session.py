@@ -114,6 +114,8 @@ class VoiceSession:
         self._final_lines = set()
         self._meeting_transcripts = {}
         self.reply_utterances = {}
+        self._owed = False
+        self._noted_reply = None
         self._reply_first_sample = {}
         self.link: BridgeLink | None = None
         self.meeting_muted = self.context.muted
@@ -186,10 +188,27 @@ class VoiceSession:
 
         # Arm before signaling completes. Only track pulls advance the
         # overlay, independent of provider connection and reconnection.
+        self._call_started = time.monotonic()
+        self._output_route: str | None = None
         self._conditioning = b""
         if context.client_echo_cancelled and not config.meeting and config.condition_ms:
             self._conditioning = conditioning_pcm(config.condition_ms, config.condition_dbfs, proto.SAMPLE_RATE)
             self.replay_conditioning()
+
+    def on_audio_route(self, output: str) -> None:
+        previous = self._output_route
+        if not self._conditioning or output == previous:
+            return
+        self._output_route = output
+        replay = output == "speaker" and (previous is not None or time.monotonic() - self._call_started > 5)
+        logger.info("[live] peer %s output=%s -> %s conditioning=%s",
+                    self.context.peer_id, previous or "unknown", output, replay)
+        if replay:
+            self.replay_conditioning()
+            if (self.context.echo_cancelled and self._caps.has("echo_cancel")
+                    and self._caps.has(proto.CAP_ECHO_WARMUP)):
+                # TODO: No-op until Sage specifies a mid-call echo warm-up command.
+                pass
 
     def replay_conditioning(self) -> None:
         """For a client audio path restart within this call."""
@@ -802,6 +821,26 @@ class VoiceSession:
         if held:
             logger.info("[live] peer %s mic open (%d held chunk(s) sent)", self.context.peer_id, held)
 
+    def _note_unit(self, event: Dict[str, Any]) -> None:
+        """Diagnostics from the per-second units: a second the server could
+        not produce in real time (slow or hitchy audio starts here), and what
+        the listener had heard when each reply began (a reply that starts
+        with nothing heard and nothing admitted was unprompted)."""
+        spent = (event.get("compute") or 0) + (event.get("waited") or 0)
+        if isinstance(spent, (int, float)) and spent > 0.9:
+            logger.warning("[live] peer %s unit %s late: compute=%.2fs waited=%.2fs", self.context.peer_id,
+                           event.get("seq"), event.get("compute") or 0, event.get("waited") or 0)
+        if event.get("user_speaking") or event.get("admitted"):
+            self._owed = True
+        reply = event.get("reply_id")
+        if reply and event.get("action") == "speak" and reply != self._noted_reply:
+            self._noted_reply = reply
+            evidence = event.get("evidence") or {}
+            logger.info("[live] peer %s reply %s began: prompted=%s forced=%s rms=%s speech=%s", self.context.peer_id,
+                        reply, self._owed, event.get("forced"), evidence.get("raw_rms"),
+                        evidence.get("speech_probability"))
+            self._owed = False
+
     def _on_extensions(self, event: Dict[str, Any]) -> None:
         ext = proto.server_extensions(event)
         if ext is None:
@@ -826,6 +865,7 @@ class VoiceSession:
                         if cmd["type"] == "sage." + key:
                             self.effective[key] = cmd["on"]
             elif kind == proto.S_SAGE_UNIT:
+                self._note_unit(event)
                 for entry in event.get("admitted") or []:
                     self.admissions[entry["id"]] = (entry["kind"], event["input_seq"])
                 if event.get("reply_id"):

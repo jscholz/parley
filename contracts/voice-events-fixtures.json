@@ -1,4 +1,10 @@
 [
+  {"name":"route speaker","direction":"client","transport":"dc","wire":{"type":"live-audio-route","output":"speaker"},"decoded":{"type":"live-audio-route","output":"speaker"},"synthetic":true},
+  {"name":"route receiver","direction":"client","transport":"dc","wire":{"type":"live-audio-route","output":"receiver"},"decoded":{"type":"live-audio-route","output":"receiver"},"synthetic":true},
+  {"name":"route headphones","direction":"client","transport":"dc","wire":{"type":"live-audio-route","output":"headphones"},"decoded":{"type":"live-audio-route","output":"headphones"},"synthetic":true},
+  {"name":"route bluetooth","direction":"client","transport":"dc","wire":{"type":"live-audio-route","output":"bluetooth"},"decoded":{"type":"live-audio-route","output":"bluetooth"},"synthetic":true},
+  {"name":"route other","direction":"client","transport":"dc","wire":{"type":"live-audio-route","output":"other"},"decoded":{"type":"live-audio-route","output":"other"},"synthetic":true},
+  {"name":"route future-port","direction":"client","transport":"dc","wire":{"type":"live-audio-route","output":"future-port"},"decoded":{"type":"live-audio-route","output":"other"},"synthetic":true},
   {"name":"probe offer","direction":"client","transport":"signaling","wire":{"type":"offer","mode":"probe","sdp":"v=0","run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","variant":"A"},"decoded":{"type":"offer","mode":"probe","sdp":"v=0","run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","variant":"A"},"synthetic":true},
   {"name":"probe answer","direction":"bridge","transport":"signaling","wire":{"type":"answer","mode":"probe","sdp":"v=0","peer_id":"p"},"decoded":{"type":"answer","mode":"probe","sdp":"v=0","peer_id":"p"},"synthetic":true},
   {"name":"dictation start","direction":"client","transport":"socket","wire":{"type":"start","chat_id":"c","take_id":"t","keyterms":[],"sample_rate":16000,"resume_from":2},"decoded":{"type":"start","chat_id":"c","take_id":"t","keyterms":[],"sample_rate":16000,"resume_from":2},"synthetic":true},

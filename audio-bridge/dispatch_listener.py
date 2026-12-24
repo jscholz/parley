@@ -208,6 +208,9 @@ def _handle_inbound(peer, raw) -> None:
         import asyncio
         if live is not None:
             asyncio.create_task(live.set_meeting_mute(event["muted"]))
+    elif msg_type == "live-audio-route":
+        if live is not None:
+            live.on_audio_route(event["output"])
     elif msg_type == "live-keepalive":
         # "Keep going" on a live call's idle warning (VoiceSession.on_keepalive).
         if live is not None:

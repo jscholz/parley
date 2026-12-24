@@ -188,9 +188,12 @@ final class CallSession {
         return live.presence(muted: muted, recovering: recovering)
     }
 
-    // WebRTC owns the input audio unit. Read the remote
-    // receiver level without opening another recorder or changing routes.
-    private func sampleLevels() {
+    // Presence uses the existing WebRTC report for both directions. Sample
+    // independently of the 250 ms turn timer so short syllables register.
+    private(set) var micLevel = 0.0
+    private(set) var agentLevel = 0.0
+
+    private func sampleLevels(since previous: Date) {
         let run = generation
         // VERIFY-COMPILE: check statistics(completionHandler:) on the pinned WebRTC framework.
         peer?.statistics { [weak self] report in
@@ -198,15 +201,29 @@ final class CallSession {
                 report.statistics.values.filter { $0.type == type }
                     .compactMap { ($0.values["audioLevel"] as? NSNumber)?.doubleValue }.max() ?? 0
             }
-            let audible = level("inbound-rtp") > 0.006
+            let remote = level("inbound-rtp")
+            let local = max(level("media-source"), level("outbound-rtp"))
             Task { @MainActor [weak self] in
                 guard let self, self.generation == run else { return }
-                self.live.audible = audible
+                let now = Date()
+                let elapsed = max(0, now.timeIntervalSince(previous))
+                self.micLevel = self.muted ? 0 : PresenceWaveform.smooth(self.micLevel, sample: local, elapsed: elapsed)
+                self.agentLevel = PresenceWaveform.smooth(self.agentLevel, sample: remote, elapsed: elapsed)
+                let audible = remote > 0.006
+                if self.live.audible != audible { self.live.audible = audible }
+
+                // Only one report in flight. Teardown invalidates the generation.
+                try? await Task.sleep(for: .milliseconds(50))
+                guard self.generation == run else { return }
+                self.sampleLevels(since: now)
             }
         }
     }
 
     private var peer: RTCPeerConnection?
+    private var routeObserver: NSObjectProtocol?
+    private var routeTask: Task<Void, Never>?
+    private var audioRoute = CallAudioRoute()
     private var channel: RTCDataChannel?
     private var mic: RTCAudioTrack?
     private var relay: Relay?
@@ -330,6 +347,7 @@ final class CallSession {
             return
         }
         muted.toggle()
+        if muted { micLevel = 0 }
         mic?.isEnabled = !muted
     }
 
@@ -435,6 +453,7 @@ final class CallSession {
         }
         self.relay = relay
         self.peer = peer
+        if transport == .duplex { sampleLevels(since: Date()) }
         peerID = nil
         queuedCandidates = []
 
@@ -502,11 +521,18 @@ final class CallSession {
         camera.send = nil
         profileObserver?.cancel()
         profileObserver = nil
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        routeObserver = nil
+        routeTask?.cancel()
+        routeTask = nil
+        audioRoute = CallAudioRoute()
         channel?.delegate = nil
         channel?.close()
         channel = nil
         peer?.close()
         peer = nil
+        micLevel = 0
+        agentLevel = 0
         relay = nil
         mic = nil
         peerID = nil
@@ -583,6 +609,21 @@ final class CallSession {
         }
     }
 
+    private func observeOutput(generation run: Int) {
+        guard generation == run, let port = AVAudioSession.sharedInstance().currentRoute.outputs.first else { return }
+        let output = CallAudioOutput(port: port.portType)
+        guard audioRoute.observe(output, now: DispatchTime.now().uptimeNanoseconds) else { return }
+        routeTask?.cancel()
+        routeTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: CallAudioRoute.debounceNS) } catch { return }
+            guard let self, self.generation == run,
+                  let route = self.audioRoute.due(now: DispatchTime.now().uptimeNanoseconds),
+                  let data = try? VoiceProtocol.audioRoute(route).encode(transport: .dc) else { return }
+            let sent = self.channel?.sendData(RTCDataBuffer(data: data, isBinary: false)) == true
+            self.audioRoute.finish(sent: sent)
+        }
+    }
+
     fileprivate func channelOpened(generation run: Int) {
         guard run == generation else { return }
         channelDeadline = nil
@@ -592,6 +633,14 @@ final class CallSession {
             return
         }
         profileObserver?.cancel()
+        if routeObserver == nil {
+            routeObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.observeOutput(generation: run) }
+            }
+            observeOutput(generation: run)
+        }
         profileObserver = LiveAgentProfile.observe { [weak self] fields in
             guard let data = try? fields.encode(transport: .dc) else { return }
             self?.channel?.sendData(RTCDataBuffer(data: data, isBinary: false))
@@ -723,7 +772,6 @@ final class CallSession {
                     continue
                 }
                 if self.transport == .duplex {
-                    self.sampleLevels()
                     self.live.tick(now)
                 }
                 if self.ttsPlaying, now.timeIntervalSince(self.ttsSince) > 0.5,

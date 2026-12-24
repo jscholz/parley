@@ -61,25 +61,28 @@ struct UIGallery: View {
         .padding(.horizontal, Theme.Space.md)
     }
 
-    private func presence(_ state: AgentPresenceState, collapsed: Bool, recording: Bool = false) -> some View {
+    private func presence(_ state: AgentPresenceState, collapsed: Bool, recording: Bool = false, micLevel: Double = 0) -> some View {
         AgentPresence(state: state, camera: LiveCamera(), recording: recording, cameraEnabled: true,
-                      toggleCamera: {}, galleryCollapsed: collapsed)
+                      toggleCamera: {}, micLevel: micLevel, agentLevel: 0.85, galleryCollapsed: collapsed)
     }
 
     private var presenceGrid: some View {
-        let states: [AgentPresenceState] = [.connecting, .listening, .speaking, .working, .muted, .reconnecting, .failed]
+        let states: [(AgentPresenceState, Double)] = [
+            (.connecting, 0), (.listening, 0), (.listening, 0.9), (.speaking, 0),
+            (.working, 0), (.muted, 0), (.reconnecting, 0), (.failed, 0)
+        ]
         return GeometryReader { geometry in
             // Give SelfViewArea its native sizes plus 12pt margins before scaling the pair to fit.
             let height = geometry.size.height / CGFloat(states.count)
             let scale = min(1, height / 164, max(0, geometry.size.width - 126) / 284)
             VStack(spacing: 0) {
                 ForEach(states.indices, id: \.self) { index in
-                    let state = states[index]
+                    let (state, level) = states[index]
                     HStack(spacing: 0) {
-                        Text(state.label).font(.caption).frame(width: 110, alignment: .leading)
+                        Text(level > 0 ? "Listening, user speaking" : state.label).font(.caption).frame(width: 110, alignment: .leading)
                         HStack(spacing: 0) {
-                            presence(state, collapsed: true).frame(width: 80, height: 80)
-                            presence(state, collapsed: false, recording: state == .listening)
+                            presence(state, collapsed: true, micLevel: level).frame(width: 80, height: 80)
+                            presence(state, collapsed: false, recording: state == .listening, micLevel: level)
                                 .frame(width: 204, height: 164)
                         }
                         .scaleEffect(scale)

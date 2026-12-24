@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from fake_realtime import FakeRealtimeServer  # noqa: E402
 from fakes import dominant_hz, rms, serve, tone  # noqa: E402
 
+import voice_protocol as vp  # noqa: E402
 import signaling  # noqa: E402
 from config import VoiceConfig  # noqa: E402
 
@@ -65,10 +66,14 @@ async def _until(predicate, timeout=15.0):
         await asyncio.sleep(0.02)
 
 
-async def _early_reply(server, heard, scenario):
+async def _early_reply(server, heard, scenario, channel=None):
     await _until(lambda: len(heard) >= 96000)
     await server.say("Early reply", tone(24000, 3, freq=660, amp=3000))
     await _until(lambda: rms(heard[-9600:]) > 1000)
+    if scenario == "route-mix":
+        # First measure the clean reply, then switch while it is playing.
+        await _until(lambda: len(heard) >= 2000 * 96)
+        channel.send(json.dumps(vp.encode(dict(type="live-audio-route", output="speaker"), "dc")))
     if scenario == "cut":
         await server.send("input_audio_buffer.speech_started", item_id="item_u", audio_start_ms=1)
         await _until(lambda: len(heard) >= 3200 * 96)
@@ -83,11 +88,14 @@ async def _early_reply(server, heard, scenario):
             spectrum = np.fft.rfft(np.frombuffer(block, "<i2") * np.hanning(len(block)//2))
             spectrum[260:269] = 0
             return np.std(np.fft.irfft(spectrum))
-        assert residual(1800) > 3 * residual(3100)
+        if scenario == "route-mix":
+            assert residual(3100) > 3 * residual(1400)
+        else:
+            assert residual(1800) > 3 * residual(3100)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scenario", ["delayed", "mix", "cut"])
+@pytest.mark.parametrize("scenario", ["delayed", "mix", "cut", "route", "route-mix"])
 async def test_live_call_over_a_real_webrtc_peer(monkeypatch, scenario):
     for name in ("_VOICE_CONFIG", "_API_SERVER_REF", "_PROXY_URL", "_BACKEND"):
         monkeypatch.setattr(signaling, name, getattr(signaling, name))
@@ -147,6 +155,24 @@ async def test_live_call_over_a_real_webrtc_peer(monkeypatch, scenario):
                 assert "Authorization" not in server.connections[0]["headers"]
 
                 assert server.sent("session.update")[0]["session"]["sage"]["input"]["echo"] == "cancelled"
+
+                if scenario in ("route", "route-mix"):
+                    await _until(lambda: len(heard) >= 3200 * 96)
+                    assert rms(heard[-9600:]) < 20
+                    heard.clear()
+                    channel.send(json.dumps(vp.encode(dict(type="live-audio-route", output="headphones"), "dc")))
+                    if scenario == "route-mix":
+                        await _early_reply(server, heard, scenario, channel)
+                        return
+                    channel.send(json.dumps(vp.encode(dict(type="live-audio-route", output="speaker"), "dc")))
+                    # Allow for queued silence in the jitter buffer and the 150 ms fades.
+                    await _until(lambda: len(heard) >= 3500 * 96)
+                    blocks = [rms(heard[i:i+9600]) for i in range(0, 3500 * 96, 9600)]
+                    assert 27 <= sum(level > 80 for level in blocks) <= 31
+                    assert max(blocks) < 200 and blocks[-1] < 20
+                    assert not any(e["type"] in ("live-reply", "live-playout", "live-transcript") for e in events)
+                    assert not server.sent("sage.playback")
+                    return
 
                 if scenario == "delayed":
                     await _until(lambda: len(heard) >= 3200 * 96)
