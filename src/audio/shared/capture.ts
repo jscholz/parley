@@ -54,6 +54,40 @@ export function isMissingDeviceError(e: any): boolean {
   return e?.name === 'OverconstrainedError' || e?.name === 'NotFoundError';
 }
 
+/** The concrete input behind the browser's "default" entry, or '' when it
+ *  cannot be told (no permission yet, or a browser with no such entry).
+ *  Chrome's "default" pseudo-device can deliver nothing while the very
+ *  device it names works when asked for by id (seen 2026-12-24: a Bluetooth
+ *  speakerphone as the system input with the laptop lid closed). The
+ *  default entry shares its groupId with the real device, so "Default"
+ *  opens that device by id and still follows the system setting on the
+ *  next acquisition. */
+export function concreteDefaultMic(devices: Pick<MediaDeviceInfo, 'kind' | 'deviceId' | 'groupId'>[]): string {
+  const inputs = devices.filter(d => d.kind === 'audioinput');
+  const chosen = inputs.find(d => d.deviceId === 'default');
+  if (!chosen?.groupId) return '';
+  const real = inputs.filter(d => d.groupId === chosen.groupId && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+  return real.length === 1 ? real[0].deviceId : '';
+}
+
+async function defaultMicId(): Promise<string> {
+  try { return concreteDefaultMic(await navigator.mediaDevices.enumerateDevices()); } catch { return ''; }
+}
+
+/** Open a microphone: the saved choice if there is one, otherwise the
+ *  device the system default points at; if that exact device cannot be
+ *  opened, the browser's own default. */
+export async function openMicrophone(constraints: MediaTrackConstraints, preferred: string): Promise<MediaStream> {
+  const wanted = preferred || await defaultMicId();
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: withPreferredMic(constraints, wanted) });
+  } catch (e: any) {
+    if (!wanted || !isMissingDeviceError(e)) throw e;
+    log(`capture: ${preferred ? 'saved' : 'default'} mic ${wanted.slice(0, 8)}… unavailable (${e?.name}); falling back to the browser default`);
+    return navigator.mediaDevices.getUserMedia({ audio: constraints });
+  }
+}
+
 let activeStream: MediaStream | null = null;
 let activeOwner: string | null = null;
 // Synchronous reservation slot so concurrent acquire() calls can't all
@@ -109,16 +143,7 @@ export async function acquire(owner: string, constraints: MediaTrackConstraints,
     // (it used to be applied nowhere — the picker was decorative, and
     // capture always ran on the OS default input).
     const preferred = settings.get().micDevice;
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: withPreferredMic(constraints, preferred),
-      });
-    } catch (e: any) {
-      if (signal?.aborted || !preferred || !isMissingDeviceError(e)) throw e;
-      log(`capture: saved mic ${preferred.slice(0, 8)}… unavailable (${e?.name}); falling back to default input`);
-      stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
-    }
+    const stream = await openMicrophone(constraints, preferred);
     if (signal?.aborted) {
       stream.getTracks().forEach(track => track.stop());
       throw signal.reason;
@@ -195,9 +220,9 @@ export async function borrowTrack(source: 'meeting' | 'meeting-server') {
   const parent = activeStream;
   const original = parent?.getAudioTracks()[0];
   if (activeOwner !== 'meeting' || !original) throw Error('Meeting microphone unavailable.');
-  const separate = source === 'meeting-server' ? await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false },
-  }) : null;
+  const separate = source === 'meeting-server'
+    ? await openMicrophone({ echoCancellation: true, noiseSuppression: false, autoGainControl: false }, settings.get().micDevice)
+    : null;
   const track = separate ? separate.getAudioTracks()[0] : original.clone();
   function release() {
     if (separate) separate.getTracks().forEach(t => t.stop());

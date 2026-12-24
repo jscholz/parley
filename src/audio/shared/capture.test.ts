@@ -75,3 +75,33 @@ it('only the recorder releases the original track, including when the agent uses
   }
   assert.deepEqual(stopped, ['clone', 'server', 'recorder']);
 });
+
+// 2026-12-24: Chrome's "default" entry delivered nothing for a Bluetooth
+// speakerphone with the laptop lid closed, while the same device opened by
+// id worked. "Default" therefore opens the device the default entry names.
+it('Default opens the real device behind the browser default entry', () => {
+  const dev = (deviceId: string, groupId: string, kind = 'audioinput') => ({ deviceId, groupId, kind }) as any;
+  assert.equal(capture.concreteDefaultMic([dev('default', 'g2'), dev('built-in', 'g1'), dev('speakerphone', 'g2'), dev('default', 'g9', 'audiooutput')]), 'speakerphone');
+  assert.equal(capture.concreteDefaultMic([dev('default', 'g2'), dev('communications', 'g2'), dev('speakerphone', 'g2')]), 'speakerphone');
+  // No default entry (Safari, iOS), no permission yet (blank group), or an ambiguous group: leave it to the browser.
+  assert.equal(capture.concreteDefaultMic([dev('built-in', 'g1')]), '');
+  assert.equal(capture.concreteDefaultMic([dev('default', ''), dev('', '')]), '');
+  assert.equal(capture.concreteDefaultMic([dev('default', 'g2'), dev('a', 'g2'), dev('b', 'g2')]), '');
+});
+
+it('openMicrophone asks for the default device by id and falls back when it has gone', async () => {
+  const asked: any[] = [];
+  const saved = (navigator as any).mediaDevices;
+  Object.assign(navigator, { mediaDevices: {
+    async enumerateDevices() { return [{ kind: 'audioinput', deviceId: 'default', groupId: 'g2' }, { kind: 'audioinput', deviceId: 'speakerphone', groupId: 'g2' }]; },
+    async getUserMedia(options: any) {
+      asked.push(options.audio.deviceId ?? null);
+      if (asked.length === 1) throw Object.assign(new Error('gone'), { name: 'NotFoundError' });
+      return { getTracks: () => [], getAudioTracks: () => [] };
+    },
+  } });
+  try {
+    await capture.openMicrophone({ echoCancellation: false }, '');
+    assert.deepEqual(asked, [{ exact: 'speakerphone' }, null]);
+  } finally { Object.assign(navigator, { mediaDevices: saved }); }
+});

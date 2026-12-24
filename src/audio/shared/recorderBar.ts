@@ -61,7 +61,8 @@ export type RecorderBarOpts = {
  *  request): thin capsules at a fixed pitch, as many as fit the width, the
  *  newest on the right; a quiet bar is a short grey stub, a voiced one rises
  *  in the accent colour. The history holds enough samples for a wide bar. */
-const WAVE_HISTORY = 160;
+// Enough history to fill the widest composer (bars are 6 px apart).
+const WAVE_HISTORY = 1024;
 const BAR_WIDTH = 3;
 const BAR_PITCH = 6;
 /** Loudness that fills the height: speech with AGC off sits around 0.05-0.15
