@@ -360,7 +360,7 @@ async function populateMicPicker() {
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
     const inputs = devices.filter(d => d.kind === 'audioinput');
-    select.innerHTML = '<option value="">Default</option>';
+    select.innerHTML = '<option value="">Same as system</option>';
     for (const d of inputs) {
       const opt = document.createElement('option');
       opt.value = d.deviceId;
