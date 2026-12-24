@@ -99,3 +99,13 @@ test('HTTP(S) localhost gets no native shell CSRF or CORS exemption', () => {
     assert.equal(csrfCheck(req), null);
   }
 });
+
+test('the echo test may upload raw audio; its JSON routes still require JSON', () => {
+  const post = (url: string, type: string) => csrfCheck({
+    method: 'POST', url, headers: { 'content-type': type, 'content-length': '4' },
+  } as unknown as IncomingMessage);
+  assert.equal(post('/api/rtc/probe/abc123/reference', 'application/octet-stream'), null);
+  assert.equal(post('/api/rtc/probe/abc123/D', 'application/octet-stream'), null);
+  assert.equal(post('/api/rtc/probe/abc123/results', 'application/octet-stream')?.status, 415);
+  assert.equal(post('/api/rtc/offer', 'application/octet-stream')?.status, 415);
+});

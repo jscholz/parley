@@ -46,6 +46,8 @@ const RAW_BODY_ROUTES: RegExp[] = [
   /^\/transcribe(?:\?|$)/,
   /^\/api\/parley\/captures\/[^/?]+\/segments\/[^/?]+(?:\?|$)/,
   /^\/api\/parley\/captures\/[^/?]+\/frames(?:\?|$)/,
+  // The echo test uploads raw PCM (its reference and the three local recordings).
+  /^\/api\/rtc\/probe\/[^/?]+\/(?:reference|[CDE])(?:\?|$)/,
 ];
 
 /** Body types a browser may send cross-origin without asking first (no preflight). */
