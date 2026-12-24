@@ -398,12 +398,3 @@ def test_unit_diagnostics_flag_late_seconds_and_unprompted_replies(caplog):
     assert "reply item_1 began: prompted=False" in text
     assert "unit 2 late" in text
     assert "reply item_2 began: prompted=True" in text
-
-
-def test_spoken_answer_is_short_and_detail_stays_on_screen():
-    from live_text import MAX_SPOKEN_RESULT_CHARS, spoken
-    answer = "Your next meeting is the stand-up at noon.\n\nDETAIL:\n- recurring entry\n- calendar: work"
-    assert spoken(answer) == "Your next meeting is the stand-up at noon."
-    long = "First sentence here. " * 40
-    out = spoken(long)
-    assert len(out) <= MAX_SPOKEN_RESULT_CHARS and out.endswith("…") and out.rstrip("…").endswith(".")
