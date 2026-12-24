@@ -112,11 +112,14 @@ export function applyIdentity(): void {
   }
 }
 
-export function init(opts: { onHotkeys?: () => void; hotkeysShortcut?: string } = {}): void {
+export function init(opts: { onHotkeys?: () => void; hotkeysShortcut?: string; settingsShortcut?: string } = {}): void {
   opener = document.getElementById('sb-account');
   menu = document.getElementById('sb-menu');
   if (!opener || !menu) return;
   applyIdentity();
+
+  const settingsKbd = document.getElementById('sb-settings-kbd');
+  if (settingsKbd) settingsKbd.textContent = opts.settingsShortcut || '';
 
   const hk = document.getElementById('sb-hotkeys');
   if (hk) {

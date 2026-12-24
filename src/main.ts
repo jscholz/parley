@@ -1070,6 +1070,7 @@ async function boot() {
   sidebarMenu.init({
     onHotkeys: () => hotkeysHelp.open(),
     hotkeysShortcut: formatHotkey('Cmd+/'),
+    settingsShortcut: formatHotkey('Shift+Cmd+,'),
   });
   // (The composer's keyboard-shortcuts hint is gone — spec C1. The
   // footer menu item and Ctrl+/ / ⌘/ remain.)
@@ -5980,6 +5981,13 @@ async function boot() {
     // toggles (PTT memo always sends; tap dictation never auto-sends).
     // The setting key + hotkey are dropped silently; old user-bound
     // values stay in localStorage but are no longer wired anywhere.
+    // Settings: ⇧⌘, (as in Claude's apps; plain ⌘, belongs to the browser).
+    // Matched by physical key: with Shift held the typed character is "<".
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'Comma') {
+      claim();
+      document.getElementById('sb-settings')?.click();
+      return;
+    }
     if (matches('Cmd+Shift+O')) {
       claim();
       // Hotkey route to the sidebar "New chat" button. Hardcoded

@@ -94,6 +94,7 @@ function buildCatalog(): Category[] {
         { keys: ['Cmd+K', 'Ctrl+K'], label: 'Search chats and messages (also / outside a text field)' },
         { keys: ['Cmd+Shift+S', 'Ctrl+Shift+S'], label: 'Toggle sessions sidebar' },
         { keys: ['Cmd+Shift+O', 'Ctrl+Shift+O'], label: 'New chat' },
+        { keys: ['Shift+Cmd+,', 'Ctrl+Shift+,'], label: 'Open Settings' },
         // The shelf, in its one order (spec 2026-12-16, E1).
         { keys: [hkArtifacts], label: 'Toggle Documents' },
         { keys: [hkPins], label: 'Toggle Saved' },
