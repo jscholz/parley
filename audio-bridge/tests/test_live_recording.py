@@ -447,14 +447,17 @@ async def test_frames_while_disconnected_are_dropped_for_the_model():
     assert session.frames_dropped == 1 and session.frames_forwarded == 0
 
 
-@pytest.mark.parametrize("save", ["off", "text"])
-def test_ephemeral_camera_frames_never_become_agent_attachments(save):
+@pytest.mark.parametrize("save,attached", [("off", 0), ("text", 1)])
+def test_camera_frames_ride_a_handover_unless_the_call_is_off_the_record(save, attached):
+    # Off the record hands nothing to the agent. A text-only call keeps no
+    # recording, but a question handed to the agent carries what the camera
+    # saw (2026-12-24: "what is this device?" reached the agent without it).
     context = StartContext.admit(LiveConfig(save=save), _Peer().peer_id, {}, chat_id="chat-1")
     sinks = sinks_for(context, SinkDeps(lambda *_: None, lambda *_: None))
     session = LiveSession(context, RtcIO(_Peer(), None, lambda *_: True), sinks)
     for piece in live_frames.split_frame(1, JPEG):
         session.on_frame_message(piece)
-    assert session.request_attachments() == []
+    assert len(session.request_attachments()) == attached
 
 
 def test_frame_item_shape_lives_in_the_protocol_module():

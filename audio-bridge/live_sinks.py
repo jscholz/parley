@@ -208,8 +208,16 @@ class Sinks:
             self.recorder.feed_model(pcm)
 
     def frame(self, jpeg: bytes, t_ms: int) -> bool:
-        # A frame dropped by the recorder must not become an attachment.
-        return self.keep_frames and (self.recorder is None or self.recorder.add_frame(jpeg, t_ms))
+        """Store the frame if this call keeps media; say whether it may ride
+        a request to the agent. Showing the camera and asking the agent about
+        it is the point of a hand-over, so that does not depend on keeping a
+        recording: any call that may hand over may attach what the camera
+        saw (an off-the-record call hands nothing over). A frame the
+        recorder had to drop is not offered either."""
+        recorded = True
+        if self.keep_frames and self.recorder is not None:
+            recorded = self.recorder.add_frame(jpeg, t_ms)
+        return self.handover_allowed and recorded
 
     def clock_ms(self):
         return self.recorder.t_ms() if self.recorder else int(time.monotonic() * 1000)

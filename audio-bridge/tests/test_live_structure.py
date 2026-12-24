@@ -93,6 +93,12 @@ def test_outputs(tmp_path, save, meeting, capture, media, diagnostics, handover)
         assert sinks.keep_frames == (media or bool(meeting))
         assert sinks.dump.active == diagnostics
         assert bool(list(tmp_path.iterdir())) == diagnostics
+        # 2026-12-24: on a text-only call the agent was asked what the camera
+        # showed and never got the picture. A frame may ride a hand-over on
+        # every call that can hand over, whether or not media is kept.
+        if sinks.recorder:
+            sinks.recorder.add_frame = lambda jpeg, t_ms: True
+        assert sinks.frame(b"jpeg", 0) == handover
     finally:
         sinks.dump.close()
 
