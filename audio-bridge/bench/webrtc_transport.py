@@ -373,14 +373,8 @@ class WebRTCTransport(MeetingTransport):
     def annotate_saved(self, result, case):
         """What the saved call wrote (through the stub) and its hand-overs."""
         received = rows(self.stub.requests)
-        answer = (case.get("agent") or {}).get("answer", "")
-        summary = handover.summarize(self.trace, result, received, answer)
-        failures = []
-        for h in summary["handovers"]:
-            if h["outcome"] != "spoken once":
-                failures.append(f"hand-over {h['call_id']} {h['outcome']}")
-            if not h["answer_reached_chat_once"]:
-                failures.append(f"hand-over {h['call_id']}: full answer in {h['completions_with_full_answer']} chat rows")
+        summary = handover.summarize(self.trace, result, received, "", agent=case.get("agent") or {})
+        failures = handover.failures(summary)
         if self.save == "text" and self.mode == "call" and not self.stub.captures:
             failures.append("saved call made no capture")
         if self.stub.captures and not getattr(self, "stub_drained", False):

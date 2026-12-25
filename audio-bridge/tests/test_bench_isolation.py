@@ -190,23 +190,24 @@ def test_spoken_once_after_a_promise():
 
 
 def test_doubled_when_the_model_also_answered():
-    s = handover.summarize(trace(done("item_9", 2.0, "Rome"), done("item_15", 5.0, ANSWER, call_id="c1")),
-                           result(dict(item_9=0.5, item_15=2.0)), CHAT, ANSWER, classify)
-    assert s["handovers"][0]["outcome"] == "doubled"
+    s = handover.summarize(trace(done("item_15", 5.0, ANSWER, call_id="c1"), done("item_16", 7.5, "Rome")),
+                           result(dict(item_15=2.0, item_16=0.5)), CHAT, ANSWER, classify)
+    assert s["handovers"][0]["outcome"] == "voice repeated the answer"
     s = handover.summarize(trace(done("item_15", 5.0, ANSWER, call_id="c1"), done("item_16", 7.0, ANSWER, call_id="c1")),
                            result(dict(item_15=2.0, item_16=2.0)), CHAT + CHAT, ANSWER, classify)
     h = s["handovers"][0]
-    assert h["outcome"] == "doubled" and not h["answer_reached_chat_once"]
+    assert h["outcome"] == "spoken more than once" and not h["answer_reached_chat_once"]
+    assert handover.failures(s) == ["hand-over c1 spoken more than once", "hand-over c1: full answer in 2 chat rows"]
 
 
-def test_cut_expired_missing_pending():
+def test_cut_lost_pending():
     cut = handover.summarize(trace(done("item_15", 5.0, ANSWER[:5], reason="interrupted", call_id="c1")),
                              result(dict(item_15=0.4)), CHAT, ANSWER, classify)
     assert cut["handovers"][0]["outcome"] == "cut"
-    expired = handover.summarize(trace(dict(type="sage.command", t=6.0, id="h1", status="expired", utterance_id="utt_6")),
+    lost = handover.summarize(trace(dict(type="sage.command", t=6.0, id="h1", status="expired", utterance_id="utt_6")),
                                  result({}, None), CHAT, ANSWER, classify)
-    assert expired["handovers"][0]["outcome"] == "expired"
-    assert handover.summarize(trace(), result({}, None), [], ANSWER, classify)["handovers"][0]["outcome"] == "missing"
+    assert lost["handovers"][0]["outcome"] == "lost"
+    assert handover.summarize(trace(), result({}, None), [], ANSWER, classify)["handovers"][0]["outcome"] == "lost"
     pending = trace()[:2]
     assert handover.summarize(pending, result({}, None), [], ANSWER, classify)["handovers"][0]["outcome"] == "pending"
 
@@ -227,8 +228,61 @@ def test_doubled_by_a_reply_to_an_unsaid_turn():
               echo, done("item_19", 6.0, ANSWER, call_id="c1"))
     s = handover.summarize(t, result(dict(item_16=1.5, item_19=2.0)), CHAT, ANSWER, classify)
     h = s["handovers"][0]
-    assert h["outcome"] == "doubled" and h["unsaid_turn_replies"][0]["dropped"] == "self_speech"
+    assert h["outcome"] == "voice repeated the answer" and h["unsaid_turn_replies"][0]["dropped"] == "self_speech"
     assert h["result_says_answer"]
     # The same reply, unplayed, doubles nothing.
     s = handover.summarize(t, result(dict(item_16=0, item_19=2.0)), CHAT, ANSWER, classify)
     assert s["handovers"][0]["outcome"] == "spoken once"
+
+
+def agreed(cid="c1", t=6.0):
+    return dict(type="decision", t=t, utterance_id="utt_6", decision="confirmed", reason="backend_agrees", call_id=cid)
+
+
+def test_withheld_after_a_model_reply_is_not_doubled_nor_expired():
+    # The voice answered; the backend agreed, Sage withheld the result and cancelled the command.
+    t = trace(done("item_9", 2.0, "Rome"), agreed(),
+              dict(type="sage.command", t=6.1, id="h1", status="cancelled", call_id="c1"))
+    s = handover.summarize(t, result(dict(item_9=0.5)), CHAT, ANSWER, classify)
+    h = s["handovers"][0]
+    assert h["outcome"] == "withheld (voice agreed)" and h["withheld"][0]["reason"] == "backend_agrees"
+    assert handover.failures(s) == [] and s["outcomes"] == {"withheld (voice agreed)": 1}
+    # No completion row at all is fine for a withheld result, two are not.
+    assert handover.failures(handover.summarize(t, result(dict(item_9=0.5)), [], ANSWER, classify)) == []
+    assert handover.failures(handover.summarize(t, result(dict(item_9=0.5)), CHAT + CHAT, ANSWER, classify)) == [
+        "hand-over c1: full answer in 2 chat rows"]
+
+
+def test_confirmation_for_another_call_does_not_withhold_this_one():
+    s = handover.summarize(trace(agreed("c2")), result({}, None), CHAT, ANSWER, classify)
+    assert s["handovers"][0]["outcome"] == "lost"
+
+
+def test_a_model_reply_before_a_spoken_result_is_not_a_double():
+    # A clarifying/early model reply, then the result spoken once.
+    s = handover.summarize(trace(done("item_9", 2.0, "Rome"), done("item_15", 8.0, ANSWER, call_id="c1")),
+                           result(dict(item_9=0.5, item_15=2.0)), CHAT, ANSWER, classify)
+    assert s["handovers"][0]["outcome"] == "spoken once" and handover.failures(s) == []
+
+
+def test_spoken_result_needs_exactly_one_chat_row():
+    t = trace(done("item_15", 5.0, ANSWER, call_id="c1"))
+    assert handover.failures(handover.summarize(t, result(dict(item_15=2.0)), [], ANSWER, classify)) == [
+        "hand-over c1: full answer in 0 chat rows"]
+
+
+def test_pending_cut_and_lost_are_failures():
+    cut = handover.summarize(trace(done("item_15", 5.0, ANSWER[:5], reason="interrupted", call_id="c1")),
+                             result(dict(item_15=0.4)), CHAT, ANSWER, classify)
+    assert handover.failures(cut)[0] == "hand-over c1 cut"
+    assert handover.failures(handover.summarize(trace()[:2], result({}, None), CHAT, ANSWER, classify))[0] == "hand-over c1 pending"
+    assert handover.failures(handover.summarize(trace(), result({}, None), CHAT, ANSWER, classify))[0] == "hand-over c1 lost"
+
+
+def test_scripted_answer_is_chosen_per_request():
+    agent = dict(answer="x", answers=[dict(match="Italy", answer=ANSWER)])
+    assert handover.answer_for(agent, "What is the capital of Italy?") == ANSWER
+    assert handover.answer_for(agent, "other") == "x"
+    s = handover.summarize(trace(done("item_15", 5.0, ANSWER, call_id="c1")), result(dict(item_15=2.0)), CHAT, "", classify,
+                           agent=agent)
+    assert s["handovers"][0]["completions_with_full_answer"] == 1 and handover.failures(s) == []

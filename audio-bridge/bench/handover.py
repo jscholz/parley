@@ -1,38 +1,68 @@
 """Hand-overs on a bench call, from the transport's trace. Pure.
 
-For each request the call handed to the backend: what was asked, when the
-answer came back, which replies spoke it (Sage marks a result reply with
-``source.call_id``), how long from answer to speech, and the outcome under
-the call's "one answer" rule: a question is answered by the model's own
-completed reply or by one spoken hand-over result, never both.
+Design: every hand-over goes to the backend, and the voice model may already
+have answered in its own words. When the backend's answer comes back it is
+either SPOKEN (admitted: Sage marks the result reply with ``source.call_id``)
+or WITHHELD because the voice already said the same thing (Sage records a
+``decision`` of ``confirmed`` / ``backend_agrees`` carrying the call_id and
+abandons the call). For personal-data requests the voice does not answer
+itself and the backend answer is simply spoken once.
 
-    spoken once  one result reply played to the end, and no completed
-                 model answer to the same utterance was played
-    doubled      the result was played more than once, or a model reply
-                 the library classifies as an answer was also played: to
-                 the same utterance, or (while the hand-over was pending)
-                 to an utterance nobody said (never submitted: echo or a
-                 line the bridge dropped)
-    cut          the result started playing but never completed
-    expired      no result played and Sage expired/cancelled/rejected the
-                 hand-over command
-    missing      answered, nothing played, no command evidence
-    pending      the backend never answered within the scenario
+For each hand-over: what was asked, when the answer came back, which replies
+spoke it, how long from answer to speech, and the outcome:
+
+    spoken once               one result reply played to the end, and the
+                              model did not also give an answer after the
+                              result started playing                    ok
+    withheld (voice agreed)   no result played and Sage recorded
+                              backend_agrees for the call: the voice's own
+                              earlier answer stands                     ok
+    spoken more than once     more than one result reply was played     FAIL
+    voice repeated the answer a result was played AND a model reply the
+                              library classifies as an answer played after
+                              the result began: to the same utterance, or
+                              to an utterance nobody said (never submitted:
+                              echo or a line the bridge dropped)        FAIL
+    cut                       the result started playing but never
+                              completed                                 FAIL
+    lost                      answered, nothing played, no agreement    FAIL
+                              (whatever Sage did with the command)
+    pending                   the backend never answered in the scenario FAIL
+
+A model answer played BEFORE the result is never a double: that is the voice
+answering in its own words, which the design allows. Limit: the evidence is
+reply text classified by ``classify_reply``, so a model answer after the
+result that is a clarification the classifier calls "answer" is reported as a
+repeat; the bench cannot tell a contradictory answer from a duplicate one.
+Reply times are completion times, so "after the result began" is
+``t - played_seconds`` of the first result reply.
 
 It also counts what reached the chat through the stub proxy: completion
-rows carrying the full answer (expected exactly once per hand-over) and
-capture lines that contain it.
+rows carrying the full answer and capture lines that contain it. A spoken
+result must have exactly one such completion row; a withheld one at most one
+(the backend answer is still recorded in the chat, but need not be spoken).
 """
 from collections import Counter
 
-FAILED_COMMAND = ("expired", "cancelled", "rejected")
+OK_OUTCOMES = ("spoken once", "withheld (voice agreed)")
+
+
+def answer_for(agent, query):
+    """The scripted backend answer for a request: the first ``agent.answers``
+    entry whose ``match`` occurs in the query, else ``agent.answer`` (the
+    rule the sage_bench runner applies)."""
+    agent = agent or {}
+    for a in agent.get("answers", ()):
+        if a["match"].lower() in (query or "").lower():
+            return a["answer"]
+    return agent.get("answer", "")
 
 
 def _norm(text):
     return " ".join((text or "").split()).strip().lower()
 
 
-def summarize(trace, result, rows, answer, classify=None):
+def summarize(trace, result, rows, answer, classify=None, agent=None):
     if classify is None:
         from sage_assist.supervisor import classify_reply as classify
     completeness = result.get("reply_completeness", {})
@@ -56,11 +86,11 @@ def summarize(trace, result, rows, answer, classify=None):
         return dict(reply_id=rid, t=round(d["t"], 3), reason=d.get("reason"), text=d.get("text"),
                     played_s=played(rid), generated_s=round(completeness.get(rid, {}).get("generated_seconds") or 0, 3))
 
-    full = _norm(answer)
     handovers = []
     calls = [e for e in trace if e.get("type") == "call"]
     for call in calls:
         cid = call["call_id"]
+        full = _norm(answer_for(agent, call.get("query")) if agent is not None else answer)
         results = [reply(d) for d in dones if (d.get("source") or {}).get("call_id") == cid]
         uid = call.get("utterance_id") or next((d.get("utterance_id") for d in dones
                                                 if (d.get("source") or {}).get("call_id") == cid), None)
@@ -81,28 +111,35 @@ def summarize(trace, result, rows, answer, classify=None):
                 r.update(utterance_id=u, kind=classify(r["text"] or "", ""), dropped=dropped.get(u))
                 unsaid.append(r)
         spoken = [r for r in results if r["played_s"] > 0]
+        began = min((r["t"] - r["played_s"] for r in spoken), default=None)
         complete = [r for r in spoken if r["reason"] == "completed"]
-        model_answer = [r for r in model + unsaid if r["reason"] == "completed" and r["played_s"] > 0
+        model_answer = [r for r in model + unsaid
+                        if began is not None and r["t"] > began and r["reason"] == "completed" and r["played_s"] > 0
                         and r["kind"] in ("answer", "fabrication-risk") and (r["text"] or "").strip()]
         mine = [c for c in commands if c.get("call_id") == cid or (uid and c.get("utterance_id") == uid)]
-        if len(spoken) > 1 or (spoken and model_answer):
-            outcome = "doubled"
+        withheld = [d for d in decisions if d.get("decision") == "confirmed" and d.get("reason") == "backend_agrees"
+                    and d.get("call_id") == cid]
+        if len(spoken) > 1:
+            outcome = "spoken more than once"
+        elif spoken and model_answer:
+            outcome = "voice repeated the answer"
         elif len(complete) == 1:
             outcome = "spoken once"
         elif spoken:
             outcome = "cut"
+        elif withheld:
+            outcome = "withheld (voice agreed)"
         elif cid not in answered:
             outcome = "pending"
-        elif any(c.get("status") in FAILED_COMMAND for c in mine) or any(f.get("utterance_id") == uid for f in failed):
-            outcome = "expired"
         else:
-            outcome = "missing"
+            outcome = "lost"
         completions = [r for r in rows if r["kind"] == "completion" and r.get("call_id") == cid]
         handovers.append(dict(
             call_id=cid, utterance_id=uid, utterance=said.get(uid), asked=call.get("query"),
             asked_t=round(call["t"], 3), answered_t=round(answered[cid], 3) if cid in answered else None,
             answer_to_speech_s=None if to_spoken.get(cid) is None else round(to_spoken[cid], 3),
-            outcome=outcome, results=results, model_replies=model, unsaid_turn_replies=unsaid,
+            outcome=outcome, withheld=[dict(t=round(d["t"], 3), reason=d.get("reason")) for d in withheld],
+            results=results, model_replies=model, unsaid_turn_replies=unsaid,
             result_says_answer=any(full and full in _norm(r["text"]) for r in spoken),
             commands_sent=[c for c in sent if c.get("utterance_id") == uid], commands=mine,
             decisions=[dict(t=round(d["t"], 3), decision=d.get("decision"), reason=d.get("reason"),
@@ -110,7 +147,7 @@ def summarize(trace, result, rows, answer, classify=None):
             messages=sum(r["kind"] == "message" and r.get("call_id") == cid for r in rows),
             completions=len(completions),
             completions_with_full_answer=sum(_norm(r.get("text")) == full for r in completions),
-            capture_lines_with_answer=sum(r["kind"] == "capture_line" and full and full in _norm(r.get("text"))
+            capture_lines_with_answer=sum(r["kind"] == "capture_line" and bool(full) and full in _norm(r.get("text"))
                                           for r in rows),
         ))
     asked_uids = {h["utterance_id"] for h in handovers}
@@ -127,7 +164,22 @@ def summarize(trace, result, rows, answer, classify=None):
                                  commands=[c for c in commands if c.get("utterance_id") == uid]))
     for h in handovers:
         h["answer_reached_chat_once"] = h["completions_with_full_answer"] == 1
+        n = h["completions_with_full_answer"]
+        h["chat_ok"] = n == 1 or (n == 0 and h["outcome"] == "withheld (voice agreed)")
+        h["failed"] = h["outcome"] not in OK_OUTCOMES
     return dict(count=len(handovers), outcomes=dict(Counter(h["outcome"] for h in handovers)),
                 handovers=handovers, decided_not_asked=uncalled, commands=commands, commands_sent=sent,
                 handover_failed=[dict(t=round(f["t"], 3), utterance_id=f.get("utterance_id"),
                                       status=f.get("status"), reason=f.get("reason")) for f in failed])
+
+
+def failures(summary):
+    """The bench failures for a summary: a hand-over outcome outside OK_OUTCOMES, or the full
+    answer not in the chat the right number of times (exactly once after a spoken result, one row or none after a withheld one, whose answer the voice already said)."""
+    out = []
+    for h in summary["handovers"]:
+        if h["failed"]:
+            out.append(f"hand-over {h['call_id']} {h['outcome']}")
+        if not h["chat_ok"]:
+            out.append(f"hand-over {h['call_id']}: full answer in {h['completions_with_full_answer']} chat rows")
+    return out
