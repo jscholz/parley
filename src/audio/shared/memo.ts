@@ -91,7 +91,7 @@ export async function start(opts) {
 
   if (resumePromise) { try { await resumePromise; } catch {} }
   log('memo: audioCtx state=', audioCtx.state);
-  // Build the analyser via the platform shim — same path fakeLock uses,
+  // Build the analyser via the platform shim —
   // single source of truth for "wire an analyser to a mic stream."
   // MediaRecorder consumes the MediaStream directly below; the analyser
   // is purely for the visual waveform.

@@ -365,8 +365,7 @@
   }
   /* Click-suppression while the settings sheet is open (and its short
    * tail after close): on the phone the sheet's ✕ sat over a header-row
-   * button and the tap-up synthesized a click on it (the old pocket-lock
-   * accident). Same guard, now on the one header row. */
+   * button and the tap-up synthesized a click on it. Same guard, now on the one header row. */
   body.settings-modal-open .header,
   body.settings-just-closed .header { pointer-events: none; }
   .header .header-btn {
@@ -1352,116 +1351,6 @@
     padding: 9px 8px; flex: 0 0 auto;
   }
   .toast-dismiss:hover { color: var(--fg); }
-
-  /* ── Fake lock overlay ── */
-  .fake-lock {
-    position: fixed; inset: 0; z-index: 9999;
-    background: #000; color: #fff;
-    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
-    padding: 60px 20px 40px; box-sizing: border-box;
-    transition: filter 0.6s ease;
-    user-select: none; -webkit-user-select: none;
-    touch-action: none;
-  }
-  .fake-lock.hidden { display: none; }
-  .fake-lock.dim { filter: brightness(0.08); }
-  .fake-lock-status {
-    display: flex; flex-direction: column; align-items: center; gap: 12px;
-    font-family: var(--font-sans, inherit); font-variant-numeric: tabular-nums;
-  }
-  .fake-lock-time {
-    font-size: 64px; font-weight: 300; letter-spacing: -0.02em;
-    color: #fff;
-  }
-  .fake-lock-state {
-    font-size: 13px; letter-spacing: 0.18em; text-transform: uppercase;
-    color: rgba(255,255,255,0.6);
-  }
-  .fake-lock-meter {
-    flex: 1; width: 100%; display: flex; align-items: center; justify-content: center;
-    padding: 30px 0;
-  }
-  .fake-lock-meter canvas { width: 80%; max-width: 340px; height: 80px; display: block; }
-  .fake-lock-track {
-    position: relative; width: 100%; max-width: 400px;
-    height: 72px; border-radius: 36px;
-    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12);
-    display: flex; align-items: center; padding: 6px;
-    box-sizing: border-box; overflow: hidden;
-  }
-  .fake-lock-thumb {
-    width: 60px; height: 60px; border-radius: 30px;
-    background: var(--primary); color: var(--primary-fg);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 26px; font-weight: 700;
-    box-shadow: 0 2px 10px rgba(0,0,0,0.4);
-    transition: transform 0.3s cubic-bezier(.4,2,.6,1);
-    touch-action: none;
-  }
-  .fake-lock-thumb.dragging { transition: none; }
-  .fake-lock-hint {
-    position: absolute; left: 60px; right: 20px;
-    font-family: var(--font-sans, inherit); font-size: 13px; letter-spacing: 0;
-    color: rgba(255,255,255,0.45);
-    text-align: center; pointer-events: none;
-  }
-
-  /* Minimal playback controls on the lock screen. Hidden until TTS is
-     active, then fades in between the mic meter and the swipe track.
-     Margin sized so enlarged swipe track below has room — controls
-     shift up by ~16px compared to the pre-v1.02 layout. */
-  .fake-lock-player {
-    width: 100%; max-width: 360px;
-    margin: 0 auto 10px;
-    opacity: 0;
-    transition: opacity 0.3s ease;
-    pointer-events: none;
-  }
-  .fake-lock-player.active { opacity: 1; pointer-events: auto; }
-  .fake-lock-player-bar {
-    position: relative; height: 24px;
-    cursor: pointer;
-    margin: 0 6px 8px;
-    background: rgba(255,255,255,0.02);
-    touch-action: manipulation;
-    -webkit-tap-highlight-color: rgba(0,0,0,0);
-  }
-  .fake-lock-player-loaded,
-  .fake-lock-player-played {
-    position: absolute; left: 0; top: 11px;
-    height: 2px; width: 0;
-    border-radius: 2px;
-    transition: width 0.12s linear;
-    pointer-events: none;
-  }
-  .fake-lock-player-loaded { background: rgba(255,255,255,0.2); }
-  .fake-lock-player-played { background: var(--primary); opacity: 0.9; }
-  .fake-lock-player-controls {
-    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
-  }
-  .fake-lock-player-center {
-    display: flex; align-items: center; justify-content: center;
-    gap: 28px;
-  }
-  .fake-lock-player-side { display: flex; align-items: center; }
-  .fake-lock-player-side-end { justify-content: flex-end; }
-  .fake-lock-player-aux { opacity: 0.7; }
-  .fake-lock-player-aux svg { width: 18px; height: 18px; }
-  .fake-lock-player-btn {
-    background: none; border: none; padding: 8px; cursor: pointer;
-    color: rgba(255,255,255,0.7);
-    display: flex; align-items: center; justify-content: center;
-    border-radius: 50%;
-    transition: color 0.15s ease, background 0.15s ease;
-  }
-  .fake-lock-player-btn:hover,
-  .fake-lock-player-btn:active { color: #fff; background: rgba(255,255,255,0.08); }
-  .fake-lock-player-btn svg { width: 24px; height: 24px; }
-  .fake-lock-player-main svg { width: 32px; height: 32px; }
-  /* Play/pause glyph swap — same pattern as .play-btn in agent bubbles. */
-  .fake-lock-player .glyph-pause { display: none; }
-  .fake-lock-player.playing .glyph-play { display: none; }
-  .fake-lock-player.playing .glyph-pause { display: block; }
 
   /* ── Settings panel ──────────────────────────────────────────────────
    * A dialog in two panes (2026-12-14): a title bar, a nav column (search,
@@ -4951,16 +4840,6 @@
     -webkit-user-select: none; user-select: none;
     -webkit-touch-callout: none; touch-action: manipulation;
   }
-  /* Pocket-lock mode: disable text selection across the whole document
-   * while the lock overlay is up, so finger-on-glass during a bike ride
-   * can't accidentally select transcript text and trigger iOS's
-   * "Undo Typing" / loupe affordances. The overlay itself already had
-   * user-select:none — this extends to anything visible behind it. */
-  body.fake-lock-engaged,
-  body.fake-lock-engaged * {
-    -webkit-user-select: none; user-select: none;
-    -webkit-touch-callout: none;
-  }
   /* Same pattern, scoped to PTT press: the mic-button hit area is 22x22
    * so a finger landing a few px outside hits the textarea or composer
    * area where iOS's long-press selection-loupe fires and creates a
@@ -6359,8 +6238,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 .capture-pill-btn svg { width: 20px; height: 20px; }
 
 /* ── Live-call pill (spec A3, 2026-12-16; the iPhone CallBar) ──────────
-   Shown while a hands-free call is open: what is live, the pocket lock,
-   End. Same shape as the recording pill, in the accent instead of red. */
+   Shown while a turn-based call is open: what is live and End. Same shape as the recording pill, in the accent instead of red. */
 .call-pill {
   display: flex; align-items: center; gap: 6px;
   margin: 0 auto 6px; padding: 4px 6px 4px 14px;
@@ -6548,13 +6426,12 @@ body.doc-fullscreen-open { overflow: hidden; }
 
      pauseMeetingCapture()  early-returns unless phase === 'recording'
      resumeMeetingCapture() early-returns unless phase === 'paused'
-     markMoment()           early-returns unless state.active
      stopMeetingCapture()   early-returns unless state.active
 
-   'finishing' has active === false, so flag, pause AND stop are all
+   'finishing' has active === false, so pause AND stop are both
    no-ops there — tapping Stop during an upload already did nothing,
    which is the more serious half of this report. 'interrupted' keeps
-   flag and stop (both live; marks still land) and loses only pause.
+   stop (live) and loses only pause.
    'starting' keeps stop (it cancels a pending start via
    standDownPendingStart) and loses the two that can't fire.
 
@@ -6593,20 +6470,13 @@ body.doc-fullscreen-open { overflow: hidden; }
   line-height: 1.35;
 }
 .capture-pill.failed #capture-pill-timer { display: none; }
-.capture-pill.failed #capture-pill-flag,
 .capture-pill.failed #capture-pill-pause,
 .capture-pill.failed #capture-pill-stop { display: none; }
 
-.capture-pill.finishing #capture-pill-flag,
 .capture-pill.finishing #capture-pill-pause,
 .capture-pill.finishing #capture-pill-stop,
 .capture-pill.interrupted #capture-pill-pause,
-.capture-pill.starting #capture-pill-flag,
-.capture-pill.starting #capture-pill-pause,
-/* The pocket lock (spec A3) only works while audio is live. */
-.capture-pill.starting #capture-pill-lock,
-.capture-pill.finishing #capture-pill-lock,
-.capture-pill.failed #capture-pill-lock { display: none; }
+.capture-pill.starting #capture-pill-pause { display: none; }
 
 @media (max-width: 699px) {
   /* Phone width: chip + timer + the four ≥44px B1 controls already
@@ -6638,8 +6508,7 @@ body.doc-fullscreen-open { overflow: hidden; }
   .capture-pill.paused .capture-pill-timer,
   .capture-pill.interrupted .capture-pill-timer,
   .capture-pill.finishing .capture-pill-timer { flex: 1; text-align: left; }
-  /* The pocket lock joined the row (2026-12-16) — a fifth 44px target.
-     Buy its room from the spacing, not from a hit target: the gaps and
+  /* Buy room from the spacing, not from a hit target: the gaps and
      the leading inset tighten on a phone (the targets keep their own
      padding, so the controls still read as separate). */
   .capture-pill { gap: 0; padding-left: 10px; }
@@ -6665,7 +6534,6 @@ body.doc-fullscreen-open { overflow: hidden; }
   padding: 0; border-radius: 10px; flex: none;
 }
 .capture-pill-btn:hover { background: var(--surface-subtle-2); }
-.capture-pill-btn.flashed { background: color-mix(in srgb, var(--danger) 40%, transparent); }
 /* Stop is the ~95% action — a LABELLED text button (never again a
    15px ■ one mis-read away from a destructive ✕), tinted the pill's
    recording red. */
@@ -7518,15 +7386,12 @@ a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cu
 .capture-pill.syncing #capture-pill-timer,
 .capture-pill.processing #capture-pill-timer,
 .capture-pill.ready #capture-pill-timer,
-.capture-pill.syncing #capture-pill-flag,
 .capture-pill.syncing #capture-pill-pause,
 .capture-pill.syncing #capture-pill-stop,
 .capture-pill.syncing #capture-pill-more,
-.capture-pill.processing #capture-pill-flag,
 .capture-pill.processing #capture-pill-pause,
 .capture-pill.processing #capture-pill-stop,
 .capture-pill.processing #capture-pill-more,
-.capture-pill.ready #capture-pill-flag,
 .capture-pill.ready #capture-pill-pause,
 .capture-pill.ready #capture-pill-stop,
 .capture-pill.ready #capture-pill-more { display: none; }

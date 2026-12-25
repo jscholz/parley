@@ -2,7 +2,7 @@
 // POST /api/parley/captures/{id}/segments/{seq} (capture plan §3.2),
 // and, since meeting mode went offline-first (2026-10-05), everything
 // else the server has to be told about a capture that was started with
-// no network: the create itself, activation, marks, the deferred stop.
+// no network: the create itself, activation, a renamed title, the deferred stop.
 //
 // Contract with the server (proxy/parley/capture.ts):
 //   * exactly-once by construction: the IDB copy is deleted only on a
@@ -207,20 +207,19 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
   }
 
   // Run metadata after audio so a rejected edit cannot block recording.
+  // Ledger rows written before the mark button was removed may still
+  // carry a `marks` array; nothing reads it any more, so it is ignored.
   async function sendEdits(entry: CaptureLedgerEntry) {
     const url = apiUrl(`/api/parley/captures/${encodeURIComponent(entry.id)}`);
-    const title = entry.titleDirty;
-    const time = entry.marks[0];
     try {
-      const res = await call(title ? url : url + '/marks', {
-        method: title ? 'PATCH' : 'POST', headers: JSON_HEADERS,
-        body: JSON.stringify(title ? { title: entry.title } : { t_ms: time }),
+      const res = await call(url, {
+        method: 'PATCH', headers: JSON_HEADERS,
+        body: JSON.stringify({ title: entry.title }),
       });
-      const result = commandResult(res, entry.id, title ? 'title' : 'mark');
+      const result = commandResult(res, entry.id, 'title');
       if (result !== 'ok') return result;
       await updateLedger(entry.id, e => {
-        if (!title) e.marks = e.marks.filter(t => t !== time);
-        else if (e.title === entry.title) e.titleDirty = false;
+        if (e.title === entry.title) e.titleDirty = false;
       });
     } catch { return 'retry' as const; }
     return 'ready';
@@ -275,7 +274,7 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
   // Also retry commands when there are no segments to trigger a drain.
   async function commandsOwed(): Promise<CaptureLedgerEntry[]> {
     return (await listLedger()).filter(e =>
-      runnable(e) && (!e.registered || !e.activated || e.titleDirty || e.marks.length));
+      runnable(e) && (!e.registered || !e.activated || e.titleDirty));
   }
 
   // ── deferred stops ──────────────────────────────────────────────
@@ -284,7 +283,7 @@ export function createUploader(opts: UploaderOpts = {}): Uploader {
   async function stopsOwed(queue: PendingSegment[]): Promise<CaptureLedgerEntry[]> {
     const withAudio = new Set(queue.map((s) => s.captureId));
     return (await listLedger()).filter((e) =>
-      runnable(e) && e.stopRequested && e.registered && e.activated && !e.titleDirty && !e.marks.length
+      runnable(e) && e.stopRequested && e.registered && e.activated && !e.titleDirty
       && !withAudio.has(e.id) && (opts.externalPending?.(e.id) ?? 0) === 0);
   }
 

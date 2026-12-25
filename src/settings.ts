@@ -1517,13 +1517,12 @@ export function hydrate(handlers: {
     // A phone opens on the root list (a deep link drills right after).
     resetDrillFn?.();
     panel.classList.add('on');
-    // Suppress accidental clicks on the toolbar buttons (mic / speak /
-    // lock) while settings is open. The settings backdrop already
-    // intercepts taps on the toolbar position because it's a fullscreen
-    // overlay, BUT the X button at the top of the bottom-sheet is
-    // vertically aligned with the toolbar's lock button on a typical
-    // phone — finger motion after the X tap-up was landing on lock and
-    // triggering pocket-lock unexpectedly. Disabling pointer-events on
+    // Suppress accidental clicks on the header buttons while settings is
+    // open. The settings backdrop already intercepts taps there because
+    // it's a fullscreen overlay, BUT the X button at the top of the
+    // bottom-sheet is vertically aligned with a header button on a
+    // typical phone — finger motion after the X tap-up was landing on it.
+    // Disabling pointer-events on
     // .toolbar while .settings.on is active makes the toolbar unable to
     // receive the synthetic-click that iOS fires post-touchend.
     document.body.classList.add('settings-modal-open');

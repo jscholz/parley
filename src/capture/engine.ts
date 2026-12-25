@@ -3,7 +3,7 @@
 // A capture has two halves that used to be one 1000-line module:
 //
 //   * the ORCHESTRATOR (recorder.ts): capture identity + ledger, the
-//     server conversation (register / activate / marks / stop), the UI
+//     server conversation (register / activate / stop), the UI
 //     state the pill renders, health pings. Platform-neutral.
 //   * the ENGINE (this contract): owns the microphone, cuts the audio into
 //     self-contained ~5 s segments, keeps every sealed segment DURABLE on

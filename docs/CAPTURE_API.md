@@ -24,7 +24,7 @@ POST /captures/{id}/activate      → status: recording (fires the start message
 POST /captures/{id}/segments/{n}  (repeat; sha-verified, idempotent;
                                    a first segment on a pending capture
                                    implies activation — legacy-client compat)
-POST /captures/{id}/marks         (optional, while recording)
+POST /captures/{id}/marks         (retired: accepted and ignored, see below)
 PATCH /captures/{id}              (rename / re-link / diarize toggle)
 POST /captures/{id}/stop          → transcribing → complete
 POST /captures/{id}/abort-start   startup failed → pending becomes failed IN PLACE
@@ -143,9 +143,13 @@ diarize pass → ingest turn into `linked_chat`).
 `{title?, linked_chat?, diarize?}` — annotate-later. `diarize` freezes
 once the capture finishes (use retro-diarize below instead).
 
-### `POST /api/parley/captures/{id}/marks`
-`{t_ms: <capture-relative ms>}` — a user-flagged moment; rendered as
-`[MARK m:ss]` in the transcript and treated as important by ingest.
+### `POST /api/parley/captures/{id}/marks` (retired)
+The "mark this moment" button was removed on 2026-12-25. The route stays
+as a no-op that answers `200 {ok: true, ignored: true}` so an iPhone app
+built before the removal can still drain marks it queued and go on to
+`/stop` (it treats a 4xx as terminal). Nothing is stored. Recordings made
+before the removal keep their `marks[]`, and their transcripts still show
+them as `[MARK m:ss]` lines.
 
 ### `GET /api/parley/captures` / `GET /api/parley/captures/{id}`
 List summaries / full manifest.
@@ -233,7 +237,8 @@ positive `speaker`. The first pass uses the uploaded start offset exactly.
 With diarization enabled the proxy replaces settled ranges of about
 30 seconds, leaving at least ten seconds behind the latest unit start.
 It skips long legacy files. Replacement and append are idempotent.
-The proxy renders the live document solely from these rows and marks.
+The proxy renders the live document solely from these rows (and, for recordings
+made before 2026-12-25, their marks).
 Clients receive coalesced `doc_show` updates. After stop, use the
 transcript document for the canonical full-recording result.
 
@@ -311,7 +316,8 @@ audio TTL; the transcript and lines stay.
 ```
 <capturesDir>/<capture_id>/
   manifest.json          source of truth (id, title, linked_chat, diarize,
-                         status, marks[], segments[] w/ per-segment sha)
+                         status, segments[] w/ per-segment sha;
+                         legacy marks[] on older recordings)
   seg/<seq>.<ext>        raw audio segments (never deleted by the pipeline)
   seg/<seq>.txt          batch text cache for restart recovery
   transcript.md          THE transcript (stitched; replaced in place by
@@ -352,7 +358,7 @@ The bundled client splits capture into two halves with one seam,
 `src/capture/engine.ts`:
 
 * **Orchestrator** (`src/capture/recorder.ts`): capture identity and the
-  durable ledger, the server conversation (register / activate / marks /
+  durable ledger, the server conversation (register / activate /
   stop via the shared uploader), the pill's UI state, health pings, and the
   one verdict the server may hand down — that the capture was finalized or
   discarded elsewhere, so a recorder describing it must stand down. A stall

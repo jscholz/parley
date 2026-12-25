@@ -4,11 +4,11 @@
  * (gesture-bound AudioContext creation, route-stale rebuild on
  * devicechange, suspended-context resume, MediaStream exclusivity edge
  * cases) so they're handled in one file. Every audio-using module
- * (feedback, memo, fakeLock, webrtc capture) imports from here instead
+ * (feedback, memo, webrtc capture) imports from here instead
  * of reaching for `new AudioContext`, `getUserMedia`,
  * `createMediaStreamSource` directly.
  *
- * Why this module exists: cross-device audio bugs (iOS pocketlock
+ * Why this module exists: cross-device audio bugs (iOS meter
  * waveform, missing chime on iOS, suspended-context regressions) kept
  * surfacing because each feature that touched audio handled iOS quirks
  * itself, and they drifted out of sync. A single platform layer means
@@ -53,8 +53,8 @@ import { playFeedback as playFeedbackImpl } from './feedback.ts';
  *
  *  No-op on desktop browsers — they don't enforce gesture binding.
  *  Was previously named `unlock(player)` (iOS-jargon "audio unlock");
- *  the renamed `primeAudio` avoids semantic collision with the
- *  pocket-lock / fake-lock UI overlay.
+ *  the renamed `primeAudio` avoids a semantic collision with
+ *  lock-screen vocabulary.
  */
 export function primeAudio(player: HTMLAudioElement): void {
   unlockImpl(player);
@@ -112,9 +112,7 @@ export const releaseMicStream = captureImpl.release;
  *  but the analyser sees zero frames; caller can fall back to a
  *  static "listening" indicator).
  *
- *  Delegates to a minimal implementation; factored to fold in fakeLock's
- *  existing wiring (resume-suspended-ctx, meterCtx fallback) going
- *  forward.
+ *  Delegates to a minimal implementation.
  */
 export function getMicAnalyser(stream: MediaStream, fftSize: number = 256): AnalyserNode | null {
   if (!stream || stream.getAudioTracks().length === 0) return null;

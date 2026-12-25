@@ -14,7 +14,7 @@
 //     external triggers: Shortcuts, hardware buttons)
 
 import {
-  startMeetingCapture, stopMeetingCapture, markMoment,
+  startMeetingCapture, stopMeetingCapture,
   pauseMeetingCapture, resumeMeetingCapture,
   getCaptureState, resumePendingUploads, type CaptureUiState,
 } from './recorder.ts';
@@ -51,7 +51,7 @@ function uploadingWord(sync: CaptureSyncState): string {
 
 /** RECORDED time, not wall time: pause/interruption spans are
  *  subtracted, so the timer freezes while paused (field nit
- *  2026-07-09). Segment t0s and marks stay wall-relative — transcript
+ *  2026-07-09). Segment t0s stay wall-relative — transcript
  *  offsets reflect real gaps; this is display-only. */
 function fmtElapsed(st: CaptureUiState): string {
   const end = st.stalledSince ?? Date.now();
@@ -326,13 +326,6 @@ export function initCapturePill(opts: PillOptions = {}): void {
     } else {
       pauseMeetingCapture();
     }
-  });
-  document.getElementById('capture-pill-flag')?.addEventListener('click', () => {
-    markMoment();
-    // Micro-feedback: flash the flag button.
-    const btn = document.getElementById('capture-pill-flag');
-    btn?.classList.add('flashed');
-    window.setTimeout(() => btn?.classList.remove('flashed'), 400);
   });
   const status = document.querySelector<HTMLElement>('#meeting-controls .meeting-status');
   window.addEventListener(MEETING_STATUS, event => {

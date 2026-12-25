@@ -104,7 +104,9 @@ export default async function run({ page, mock }) {
   await page.click('#capture-pill-timer');
   await page.click('.capture-sheet [aria-expanded=false]');
   await page.click('.capture-sheet [data-value=free]');
-  await page.waitForSelector('.capture-sheet [role=switch]:has-text("Pocket lock")');
+  await page.waitForSelector('.capture-sheet [role=switch]:has-text("Camera")');
+  // Pocket lock was removed (2026-12-25): no row for it in the sheet.
+  assert.equal(await page.locator('.capture-sheet :text("Pocket lock")').count(), 0);
   await page.waitForFunction(() => window.meetingControl.meetingAgentSpeak === 'free');
   await page.click('.capture-sheet-close');
   assert.deepEqual(offer.agentAliases, []);

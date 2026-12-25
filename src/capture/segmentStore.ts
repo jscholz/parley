@@ -7,7 +7,7 @@
 //
 // Since 2026-10-05 the same database also holds the CAPTURE LEDGER: one
 // row per capture the client has started, recording what the server
-// still has to be told (create / activate / marks / stop). Meeting mode
+// still has to be told (create / activate / stop). Meeting mode
 // became offline-first that day — the recorder mints the capture id
 // itself and starts the mic with no network at all; the uploader
 // registers the capture upstream when it can, drains the audio, then
@@ -56,8 +56,6 @@ export interface CaptureLedgerEntry {
   activated: boolean;
   /** The user stopped; `POST /stop` is owed once every segment is acked. */
   stopRequested: boolean;
-  /** Marks (capture-relative ms) not yet delivered. */
-  marks: number[];
   /** Title changed locally after registration; PATCH owed. */
   titleDirty?: boolean;
   /** Registration was refused for good.
@@ -183,8 +181,8 @@ export function memoryBackend(): SegmentBackend {
     async getAll() { return Array.from(map.values()); },
     async remove(key) { map.delete(key); },
     async clear() { map.clear(); ledger.clear(); },
-    async putCapture(entry) { ledger.set(entry.id, { ...entry, marks: [...entry.marks] }); },
-    async getCaptures() { return Array.from(ledger.values()).map((e) => ({ ...e, marks: [...e.marks] })); },
+    async putCapture(entry) { ledger.set(entry.id, { ...entry }); },
+    async getCaptures() { return Array.from(ledger.values()).map((e) => ({ ...e })); },
     async removeCapture(id) { ledger.delete(id); },
   };
 }

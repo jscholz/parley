@@ -33,7 +33,7 @@ function pillState(page) {
       chipText: chip?.textContent || '',
       title: document.getElementById('capture-pill-title')?.textContent || '',
       timer: document.getElementById('capture-pill-timer')?.textContent || '',
-      buttons: ['capture-pill-flag', 'capture-pill-pause', 'capture-pill-more', 'capture-pill-stop']
+      buttons: ['capture-pill-pause', 'capture-pill-more', 'capture-pill-stop']
         .filter((id) => !!document.getElementById(id)).length,
     };
   });
@@ -59,7 +59,7 @@ export default async function run({ page, log, mock }) {
   assert(recording.chipHidden, 'plain recording must show NO state chip (dot + timer say it)');
   assert(/^Meeting \d{4}-\d{2}-\d{2}$/.test(recording.title),
     `recording title must be the meeting's name, got "${recording.title}"`);
-  assert(recording.buttons === 4, `B1 control row must be intact (got ${recording.buttons}/4 buttons)`);
+  assert(recording.buttons === 3, `B1 control row must be intact (got ${recording.buttons}/3 buttons)`);
 
   await page.click('#capture-pill-pause');
   await page.waitForFunction(
@@ -72,7 +72,7 @@ export default async function run({ page, log, mock }) {
   assert(!/paused/i.test(paused.title),
     `the state word must NOT ride the truncatable title, got "${paused.title}"`);
   assert(paused.timer.length > 0, 'elapsed time stays visible while paused');
-  assert(paused.buttons === 4, 'pause must not eat any control-row button');
+  assert(paused.buttons === 3, 'pause must not eat any control-row button');
   log(`paused: chip="${paused.chipText}", title="${paused.title}", timer="${paused.timer}"`);
 
   await page.click('#capture-pill-pause');   // resume
@@ -94,7 +94,7 @@ export default async function run({ page, log, mock }) {
     active: phase !== 'finishing' && phase !== 'starting',
     captureId: 'cap_synth', title: 'A very long meeting title that would truncate any suffix',
     chatId: null, startedAt: Date.now() - 65_000, phase,
-    uploaderPending: 0, sealedSegments: 1, marks: 0,
+    uploaderPending: 0, sealedSegments: 1,
     stalledTotalMs: 0, stalledSince: Date.now(), ...extra,
   });
 

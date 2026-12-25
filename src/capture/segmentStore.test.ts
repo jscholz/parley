@@ -74,7 +74,7 @@ test('a silently evicted connection (no close event) is reopened once and the wr
 test('a close event drops the cached handle; the next call opens fresh without ever seeing the error', async () => {
   const { factory, connections } = fakeFactory();
   const b = idbBackend(() => factory);
-  await b.putCapture({ id: 'c1', title: 't', linkedChat: null, mintedSession: true, diarize: true, createdAt: 1, registered: false, activated: false, stopRequested: false, marks: [] });
+  await b.putCapture({ id: 'c1', title: 't', linkedChat: null, mintedSession: true, diarize: true, createdAt: 1, registered: false, activated: false, stopRequested: false });
   connections[0].closed = true;
   connections[0].onclose?.();
   assert.equal((await b.getCaptures()).length, 1);

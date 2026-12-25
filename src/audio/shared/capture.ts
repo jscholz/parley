@@ -8,7 +8,7 @@
  *   - MediaStream ownership + track teardown
  *   - Screen Wake Lock, keyed on the owner tag, so any active capture
  *     (memo OR streaming) keeps the screen awake regardless of the user's
- *     "Pocket Lock / Stay Awake" setting. Layered on top of the
+ *     "Screen wake lock" setting. Layered on top of the
  *     setting-scoped hold via wakeLock.ts's ref-counted holders set.
  *   - Mutual exclusion: throws if called while active, so callers must
  *     release the prior mode before starting a new one — this forces
@@ -219,7 +219,7 @@ export async function acquire(owner: string, constraints: MediaTrackConstraints,
     if (!signal?.aborted) pendingOwner = null;
   }
   // Any active capture holds a wake-lock keyed on the owner tag. The user's
-  // "Pocket Lock / Stay Awake" setting lives in a separate 'setting' key,
+  // "Screen wake lock" setting lives in a separate 'setting' key,
   // so capture-scoped holds layer on top without interfering: the OS
   // sentinel stays live whenever *any* holder is registered. Fire-and-
   // forget — the sentinel request itself is async but callers don't need

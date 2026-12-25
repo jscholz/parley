@@ -80,7 +80,7 @@ interface CallSession {
   /** Live mic stream. Null while getUserMedia is still in flight — mic
    *  acquisition runs in parallel with signaling/ICE (#197), so the
    *  session can briefly exist (even reach 'connected') before the mic
-   *  lands. Consumers (controls barge loop, fakeLock meter) handle null. */
+   *  lands. Consumers (controls barge loop) handle null. */
   micStream: MediaStream | null;
   link: RtcVoiceLink;
   cancelOpening: () => void;

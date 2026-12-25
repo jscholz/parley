@@ -107,8 +107,7 @@ function build(): HTMLElement {
   sw.hidden = true;
   const camera = btn('live-cam-btn', 'Turn camera on', 'videoCall');
   camera.onclick = () => toggleCamera();
-  const lock = btn('pocket-lock-btn', 'Pocket lock', 'pocketLock');
-  controls.append(camera, sw, lock);
+  controls.append(camera, sw);
   sw.addEventListener('click', async e => {
     e.stopPropagation();
     if (picker.matches(':popover-open')) return picker.hidePopover();

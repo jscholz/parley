@@ -97,8 +97,8 @@
      The old brand/"Agent Portal"/version/"Connected" row and the toolbar
      band under it are gone: the version lives in About, connection state
      shows only when it is LOST (#status below, a banner), the meeting
-     record button moved to the composer's + menu (⌘⇧M still toggles it),
-     and the pocket lock rides the live call / recording pill. Glyphs are
+     record button moved to the composer's + menu (⌘⇧M still toggles it).
+     Glyphs are
      filled from src/ui/icons.ts at boot (data-glyph placeholders). -->
 <div class="header">
   <!-- Phone: the left drawer has no rail, so its toggle lives here. The
@@ -259,10 +259,6 @@
     <h3>Controls</h3>
     <ul class="info-icon-list">
       <li>
-        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-        <span><strong>Lock (pocket lock)</strong> — on the call or recording pill: covers the screen while streaming stays live; swipe the slider left-to-right to unlock. Handy for bike / pocket use.</span>
-      </li>
-      <li>
         <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
         <span><strong>Info</strong> — this panel.</span>
       </li>
@@ -301,7 +297,7 @@
     <p><strong>Commit word</strong> (Settings): saying the configured word — default "over" — auto-sends the transcript while streaming. Blank = disabled.</p>
 
     <h3>Install as a PWA</h3>
-    <p>Installing gives Parley its own home-screen icon, runs fullscreen without browser chrome, and on iOS enables the Pocket Lock background-audio path.</p>
+    <p>Installing gives Parley its own home-screen icon, and runs fullscreen without browser chrome.</p>
     <ul>
       <li><strong>iPhone / iPad (Safari):</strong> tap the Share button → Add to Home Screen. Other iOS browsers can't install PWAs — Apple only permits this via Safari.</li>
       <li><strong>Android (Chrome / Edge / Firefox):</strong> three-dot menu → Install app, or Add to Home Screen.</li>
@@ -311,56 +307,12 @@
 
     <h3>Caveats</h3>
     <ul class="info-caveat-list">
-      <li><strong>Phone lock (power button):</strong> iOS suspends mic capture while truly locked. Pocket Lock is the workaround for bike/pocket use.</li>
+      <li><strong>Phone lock (power button):</strong> iOS suspends mic capture in the browser while truly locked.</li>
       <li><strong>iOS premium voices (Evan, Alison…):</strong> downloadable via Settings → Accessibility → Spoken Content, but they're reserved for native apps / VoiceOver — Web Speech on iOS only exposes the built-in voice bank (e.g. Samantha).</li>
       <li><strong>Desktop Chrome + local TTS:</strong> Chromium has a bug where SpeechSynthesis fires silently (no audio, no error) when other audio streams are active. We've tried several workarounds without success — use Server TTS or Safari on this combination.</li>
     </ul>
 
     <p class="info-credit">Parley contributors, 2026</p>
-  </div>
-</div>
-
-<!-- Pocket lock overlay: shown when btn-lock is tapped. Swipe left-to-right
-     to unlock. Keeps tab foreground so mic/TTS/barge-in all stay live. -->
-<div id="fake-lock" class="fake-lock hidden" aria-hidden="true">
-  <div class="fake-lock-status">
-    <span class="fake-lock-time" id="fake-lock-time">--:--</span>
-    <span class="fake-lock-state" id="fake-lock-state">Idle</span>
-  </div>
-  <div class="fake-lock-meter">
-    <canvas id="fake-lock-canvas"></canvas>
-  </div>
-  <!-- Minimal playback controls: scrub bar on top, prev/pause/next below.
-       Hidden until there's an active TTS reply — see fakeLock.mjs. -->
-  <div class="fake-lock-player" id="fake-lock-player" aria-hidden="true">
-    <div class="fake-lock-player-bar">
-      <div class="fake-lock-player-loaded"></div>
-      <div class="fake-lock-player-played"></div>
-    </div>
-    <div class="fake-lock-player-controls">
-      <div class="fake-lock-player-side"></div>
-      <div class="fake-lock-player-center">
-        <button id="fake-lock-prev" class="fake-lock-player-btn" title="Previous reply">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg>
-        </button>
-        <button id="fake-lock-play" class="fake-lock-player-btn fake-lock-player-main" title="Play / pause">
-          <svg class="glyph-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l14-8z"/></svg>
-          <svg class="glyph-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
-        </button>
-        <button id="fake-lock-next" class="fake-lock-player-btn" title="Next reply / barge in">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 5l10.5 7L4 19zM16 5h2v14h-2z"/></svg>
-        </button>
-      </div>
-      <div class="fake-lock-player-side fake-lock-player-side-end">
-        <button id="fake-lock-replay" class="fake-lock-player-btn fake-lock-player-aux" title="Replay current">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-        </button>
-      </div>
-    </div>
-  </div>
-  <div class="fake-lock-track">
-    <div class="fake-lock-thumb" id="fake-lock-thumb">›</div>
-    <span class="fake-lock-hint">swipe to unlock</span>
   </div>
 </div>
 
@@ -1093,18 +1045,9 @@
         <button id="meeting-camera" class="capture-pill-btn" type="button"></button>
       </div>
       <!-- Destructive actions stay in the overflow sheet behind confirmation. -->
-      <button id="capture-pill-flag" class="capture-pill-btn" title="Mark this moment" aria-label="Mark this moment">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
-      </button>
       <button id="capture-pill-pause" class="capture-pill-btn" title="Pause recording" aria-label="Pause recording">
         <svg data-icon="pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>
         <svg data-icon="resume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" hidden><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
-      </button>
-      <!-- Pocket lock (moved off the header, spec A3 2026-12-16): lives on
-           the live pill because it only does anything while recording or
-           in a call. main.ts wires every .pocket-lock-btn. -->
-      <button id="capture-pill-lock" class="capture-pill-btn pocket-lock-btn" type="button" title="Pocket lock (swipe to unlock)" aria-label="Pocket lock">
-        <span data-glyph="pocketLock" data-glyph-size="20"></span>
       </button>
       <button id="capture-pill-more" class="capture-pill-btn" title="Recording options (discard lives here)" aria-label="Recording options" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
@@ -1115,9 +1058,6 @@
     <div id="call-pill" class="call-pill" role="status" hidden>
       <span class="call-pill-dot" aria-hidden="true"></span>
       <span class="call-pill-title" id="call-pill-title">Live call</span>
-      <button id="call-pill-lock" class="call-pill-btn pocket-lock-btn" type="button" title="Pocket lock (swipe to unlock)" aria-label="Pocket lock">
-        <span data-glyph="pocketLock" data-glyph-size="20"></span>
-      </button>
       <button id="call-pill-end" class="call-pill-btn call-pill-end" type="button" title="End the call" aria-label="End the call">End</button>
     </div>
     <div class="composer compact">

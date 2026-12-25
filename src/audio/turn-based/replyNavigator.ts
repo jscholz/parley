@@ -26,8 +26,8 @@
  * a Control Center skip — used to reach `playNext`/`playPrev` and make
  * an idle, backgrounded Parley speak a chat reply out loud with nobody
  * having chosen to hear it. `skipAllowed()` gates every entry point
- * (Media Session handlers, the `fakeLock` prev/next callbacks, and the
- * `window.__audioSessionTest.fireAction` test bridge — all of them
+ * (Media Session handlers and the
+ * `window.__audioSessionTest.fireAction` test bridge — both of them
  * funnel through `playNext`/`playPrev`) on Parley actually being in an
  * audio-active state, mirroring the precedent `remoteControl.ts`'s
  * `dispatch()` already set for `togglePlayPause` ("tapping it from a
@@ -38,7 +38,6 @@ import { log } from '../../util/log.ts';
 import * as tts from './tts.ts';
 import { notePlaybackStart } from '../../playbackAudit.ts';
 import * as webrtcControls from '../realtime/controls.ts';
-import * as fakeLock from '../../ios/fakeLock.ts';
 
 let currentBubble: HTMLElement | null = null;
 let subscribed = false;
@@ -53,7 +52,7 @@ let subscribed = false;
  *  (AirPods double-press, a keyboard media key) into "it spoke by itself"
  *  — the fourth such report (2026-10-11, the reply was the newest, never
  *  played, started with no tap). 15 s is "I just listened, keep going";
- *  hands-free beyond that is the call or the pocket-lock, both explicit. */
+ *  hands-free beyond that is a call, which is explicit. */
 export let RECENT_TTS_GRACE_MS = 15 * 1000;
 export function __setRecentTtsGraceForTests(ms: number): void { RECENT_TTS_GRACE_MS = ms; }
 /** Test seam: pretend a reply ended at `at` (drives the grace window). */
@@ -152,7 +151,6 @@ ensureSubscribed();
 export type SkipAllowedDeps = {
   isCallOpen?: () => boolean;
   getTtsState?: () => tts.TtsState;
-  isPocketLockOpen?: () => boolean;
   now?: () => number;
 };
 
@@ -162,9 +160,7 @@ export type SkipAllowedDeps = {
  *
  *    1. a realtime/call session is open (`webrtcControls.isOpen()`);
  *    2. reply TTS is playing or paused (`tts.getState()`);
- *    3. the pocket-lock overlay is open (`fakeLock.isActive()`) — the
- *       explicit hands-free case: phone pocketed, listening to replies;
- *    4. reply TTS finished less than RECENT_TTS_GRACE_MS ago — lets a
+ *    3. reply TTS finished less than RECENT_TTS_GRACE_MS ago — lets a
  *       user who just listened keep skipping right after playback ends.
  *
  *  Returns the reason either way so callers can log a single line
@@ -173,7 +169,6 @@ export type SkipAllowedDeps = {
 export function skipAllowed(deps: SkipAllowedDeps = {}): { allowed: boolean; reason: string } {
   const isCallOpen = deps.isCallOpen ?? webrtcControls.isOpen;
   const getTtsState = deps.getTtsState ?? tts.getState;
-  const isPocketLockOpen = deps.isPocketLockOpen ?? fakeLock.isActive;
   const now = deps.now ?? Date.now;
 
   if (isCallOpen()) return { allowed: true, reason: 'call-open' };
@@ -182,8 +177,6 @@ export function skipAllowed(deps: SkipAllowedDeps = {}): { allowed: boolean; rea
   if (ttsState === 'playing' || ttsState === 'paused') {
     return { allowed: true, reason: `tts-${ttsState}` };
   }
-
-  if (isPocketLockOpen()) return { allowed: true, reason: 'pocket-lock-open' };
 
   if (lastTtsEndAt !== null) {
     const sinceEndMs = now() - lastTtsEndAt;
@@ -195,13 +188,13 @@ export function skipAllowed(deps: SkipAllowedDeps = {}): { allowed: boolean; rea
   const graceMs = lastTtsEndAt === null ? 'n/a' : `${now() - lastTtsEndAt}ms`;
   return {
     allowed: false,
-    reason: `idle — callOpen=false ttsState=${ttsState} pocketLock=false sinceLastTts=${graceMs}`,
+    reason: `idle — callOpen=false ttsState=${ttsState} sinceLastTts=${graceMs}`,
   };
 }
 
 /** Once the grace window has lapsed, drop the stale pointer so it can't
  *  silently resurrect and let a much-later skip (allowed for some other
- *  reason — a fresh call opens, pocket-lock reopens) speak a reply the
+ *  reason — a fresh call opens) speak a reply the
  *  user never asked to resume from. No-op while still within grace or
  *  before any playback has ever ended. */
 function invalidateStalePointerIfLapsed(): void {

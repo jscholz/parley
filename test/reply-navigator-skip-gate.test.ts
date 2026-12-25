@@ -13,7 +13,7 @@
  *
  * `skipAllowed()` (src/audio/turn-based/replyNavigator.ts) is the fix:
  * skip only acts while Parley is in an audio-active state (call open /
- * TTS playing-or-paused / pocket-lock overlay open / within a short
+ * TTS playing-or-paused / within a short
  * grace window after a reply finished). These tests pin:
  *   - the predicate's truth table (one test per OR-branch),
  *   - the grace-window boundary (just inside vs just outside),
@@ -24,9 +24,8 @@
  *     unrelated reason.
  *
  * Real replyNavigator.ts logic runs unmocked. Only its three external
- * dependencies are replaced: `tts.ts` (network TTS + <audio> element),
- * `controls.ts` (WebRTC call state), and `fakeLock.ts` (DOM overlay) —
- * none of which are meaningfully constructible in a DOM-less Node unit
+ * dependencies are replaced: `tts.ts` (network TTS + <audio> element)
+ * and `controls.ts` (WebRTC call state) — neither of which are meaningfully constructible in a DOM-less Node unit
  * test. `document`/`CSS` get a minimal hand-rolled stub (same pattern
  * `test/dictate-late-final.test.ts` already uses for dictate.ts).
  *
@@ -109,7 +108,6 @@ function simulateReplyEnded(replyId: string): void {
 }
 
 let callOpen = false;
-let pocketLockOpen = false;
 
 mock.module(new URL('../src/audio/turn-based/tts.ts', import.meta.url).href, {
   namedExports: {
@@ -123,9 +121,6 @@ mock.module(new URL('../src/audio/turn-based/tts.ts', import.meta.url).href, {
 mock.module(new URL('../src/audio/realtime/controls.ts', import.meta.url).href, {
   namedExports: { isOpen: () => callOpen },
 });
-mock.module(new URL('../src/ios/fakeLock.ts', import.meta.url).href, {
-  namedExports: { isActive: () => pocketLockOpen },
-});
 
 const nav = await import('../src/audio/turn-based/replyNavigator.ts');
 
@@ -137,7 +132,6 @@ function resetWorld(): void {
   ];
   ttsState = 'idle';
   callOpen = false;
-  pocketLockOpen = false;
   playCalls.length = 0;
   nav.reset(); // clears currentBubble + the grace timestamp
 }
@@ -147,11 +141,10 @@ function resetWorld(): void {
 describe('replyNavigator.skipAllowed — OR-condition truth table', () => {
   beforeEach(resetWorld);
 
-  test('fully idle (no call, tts idle, pocket-lock closed, no grace) → disallowed', () => {
+  test('fully idle (no call, tts idle, no grace) → disallowed', () => {
     const g = nav.skipAllowed({
       isCallOpen: () => false,
       getTtsState: () => 'idle' as any,
-      isPocketLockOpen: () => false,
     });
     assert.equal(g.allowed, false);
     assert.match(g.reason, /ttsState=idle/);
@@ -161,7 +154,6 @@ describe('replyNavigator.skipAllowed — OR-condition truth table', () => {
     const g = nav.skipAllowed({
       isCallOpen: () => true,
       getTtsState: () => 'idle' as any,
-      isPocketLockOpen: () => false,
     });
     assert.equal(g.allowed, true);
     assert.equal(g.reason, 'call-open');
@@ -171,7 +163,6 @@ describe('replyNavigator.skipAllowed — OR-condition truth table', () => {
     const g = nav.skipAllowed({
       isCallOpen: () => false,
       getTtsState: () => 'playing' as any,
-      isPocketLockOpen: () => false,
     });
     assert.equal(g.allowed, true);
     assert.equal(g.reason, 'tts-playing');
@@ -181,7 +172,6 @@ describe('replyNavigator.skipAllowed — OR-condition truth table', () => {
     const g = nav.skipAllowed({
       isCallOpen: () => false,
       getTtsState: () => 'paused' as any,
-      isPocketLockOpen: () => false,
     });
     assert.equal(g.allowed, true);
     assert.equal(g.reason, 'tts-paused');
@@ -192,21 +182,11 @@ describe('replyNavigator.skipAllowed — OR-condition truth table', () => {
       const g = nav.skipAllowed({
         isCallOpen: () => false,
         getTtsState: () => s as any,
-        isPocketLockOpen: () => false,
-      });
+        });
       assert.equal(g.allowed, false, `state=${s} should not be honored`);
     }
   });
 
-  test('pocket-lock overlay is open → allowed (the hands-free case)', () => {
-    const g = nav.skipAllowed({
-      isCallOpen: () => false,
-      getTtsState: () => 'idle' as any,
-      isPocketLockOpen: () => true,
-    });
-    assert.equal(g.allowed, true);
-    assert.equal(g.reason, 'pocket-lock-open');
-  });
 });
 
 // ── 2. The grace window — boundary just inside / just outside ────────
@@ -256,7 +236,7 @@ describe('replyNavigator.playNext / playPrev — gating', () => {
   beforeEach(resetWorld);
 
   test('playPrev is a no-op (no tts call) when disallowed', async () => {
-    // Baseline idle state: no call, tts idle, pocket-lock closed.
+    // Baseline idle state: no call, tts idle.
     await nav.playPrev();
     assert.equal(playCalls.length, 0);
   });
@@ -328,11 +308,10 @@ describe('replyNavigator — currentBubble after grace lapses / reset', () => {
     simulateReplyEnded('m-r3');
     // Still within grace (no time advanced) — predicate must read the
     // real internal grace state here, so don't override isCallOpen etc.
-    // beyond what we're testing: leave tts/call/pocket-lock all "off".
+    // beyond what we're testing: leave tts/call both "off".
     const withinGrace = nav.skipAllowed({
       isCallOpen: () => false,
       getTtsState: () => 'idle' as any,
-      isPocketLockOpen: () => false,
     });
     assert.equal(withinGrace.allowed, true, 'sanity: grace should still be armed pre-reset');
 
@@ -341,7 +320,6 @@ describe('replyNavigator — currentBubble after grace lapses / reset', () => {
     const afterReset = nav.skipAllowed({
       isCallOpen: () => false,
       getTtsState: () => 'idle' as any,
-      isPocketLockOpen: () => false,
     });
     assert.equal(afterReset.allowed, false, 'reset() must clear the grace timestamp, not just the pointer');
   });

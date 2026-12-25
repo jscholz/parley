@@ -1355,6 +1355,8 @@ const requestHandler: http.RequestListener = async (req, res) => {
     if (capPurgeAll) {
       return parley.handleCapturePurge(req, res, capPurgeAll[1]);
     }
+    // Retired route, kept as a no-op for apps built before the mark
+    // button was removed (see handleCaptureMark).
     const capMark = req.method === 'POST'
       && req.url.match(/^\/api\/parley\/captures\/([^/]+)\/marks$/);
     if (capMark) {

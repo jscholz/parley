@@ -4,7 +4,7 @@
  * Ref-counted, keyed API so multiple subsystems can hold the lock
  * independently without stepping on each other:
  *
- *   - 'setting'  — user's "Pocket Lock / Stay Awake" toggle (app-lifecycle)
+ *   - 'setting'  — user's "Screen wake lock" setting (app-lifecycle)
  *   - 'memo'     — voice memo capture (held while recording)
  *   - 'streaming' — live-mic streaming (held while the mic is open)
  *

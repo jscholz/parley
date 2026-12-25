@@ -11,7 +11,6 @@
  *   - Stuck `pointer-events: none` on a fullscreen overlay
  *   - `.settings-just-closed` 350ms timeout that didn't fire
  *   - `.settings-modal-open` left on after dismiss
- *   - Pocket-lock overlay engaged
  *   - `.voice-active` / `body.ptt-pressing` on without state to match
  *   - Cap dictation skip-focus path leaving textarea unfocused +
  *     iOS WebView keyboard not honoring tap-to-focus
@@ -53,8 +52,6 @@ const BODY_FLAGS = [
   'voice-active',
   'ptt-pressing',
   'sidebar-resizing',
-  'pocket-locked',
-  'pocket-locked-tutorial',
 ] as const;
 
 function describeTarget(t: EventTarget | null): string {

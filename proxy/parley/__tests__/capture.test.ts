@@ -1,7 +1,8 @@
 /**
  * Capture store contract tests (plan §Phase 1 gate: manifest
  * lifecycle, sha mismatch → 409, idempotent re-upload, PATCH
- * rename/link, atomic index, stale-recording auto-heal, marks).
+ * rename/link, atomic index, stale-recording auto-heal, the retired
+ * marks route).
  *
  * Module-level tests against a tmp dir — no HTTP rig; the handlers
  * are thin wrappers over these functions. Strip-only TS: no enums /
@@ -16,7 +17,7 @@ import * as crypto from 'node:crypto';
 
 import {
   initCapture, createCapture, activateCapture, putSegment, stopCapture,
-  patchCapture, addMark, getCapture, listCaptures, discardCapture,
+  patchCapture, getCapture, listCaptures, discardCapture,
   purgeCapture, CaptureError, sweepCaptures, __setStallNotifierForTest, recordHealth,
 } from '../capture.ts';
 
@@ -159,17 +160,53 @@ test('patch: rename, re-link, diarize toggle; diarize frozen after finish', asyn
   assert.equal(p3.title, 'Renamed later');
 });
 
-test('marks append while recording only', async () => {
+// The "mark this moment" button was removed (2026-12-25). An iPhone app
+// built before that still drains marks it queued, and reads any 4xx as
+// terminal ("Meeting sync paused"), which would strand the meeting's
+// /stop. So the retired route must answer 200 in every state, store
+// nothing, and leave old recordings' marks alone.
+test('retired POST /marks: an old client is answered 200, nothing is stored', async () => {
+  const { handleCaptureMark } = await import('../capture.ts');
+  const { Readable } = await import('node:stream');
+  const mkReq = (body: string) => {
+    const r: any = Readable.from([Buffer.from(body)]);
+    r.headers = { 'content-type': 'application/json', 'x-parley-client': 'native-recorder' };
+    return r;
+  };
+  const mkRes = () => {
+    let status = 0; let payload = '';
+    return {
+      writeHead(code: number) { status = code; return this; },
+      end(b?: string) { payload = b || ''; },
+      get status() { return status; },
+      get body() { return payload ? JSON.parse(payload) : null; },
+    } as any;
+  };
+  const post = async (id: string, body = '{"t_ms":61500}') => {
+    const res = mkRes();
+    await handleCaptureMark(mkReq(body), res, id);
+    return res;
+  };
   const m = await createCapture({});
-  // Pending (not yet activated) refuses marks too — nothing is
-  // "recording" until a device proved a recorder.
-  await assert.rejects(() => addMark(m.id, 100), (e: CaptureError) => e.status === 409);
-  await activateCapture(m.id);
-  await addMark(m.id, 61_500);
-  await addMark(m.id, 125_000);
-  assert.deepEqual((await getCapture(m.id)).marks, [{ t_ms: 61_500 }, { t_ms: 125_000 }]);
-  await stopCapture(m.id);
-  await assert.rejects(() => addMark(m.id, 200_000), (e: CaptureError) => e.status === 409);
+  assert.equal(m.marks, undefined, 'new captures carry no marks field');
+  for (const step of ['pending', 'recording', 'stopped']) {
+    if (step === 'recording') await activateCapture(m.id);
+    if (step === 'stopped') await stopCapture(m.id);
+    const res = await post(m.id);
+    assert.equal(res.status, 200, `${step}: an old client's mark must not be refused`);
+    assert.deepEqual(res.body, { ok: true, ignored: true });
+    assert.equal((await getCapture(m.id)).marks, undefined, `${step}: nothing is stored`);
+  }
+  assert.equal((await post(m.id, 'not json')).status, 200, 'even a malformed body is tolerated');
+
+  // A recording made before the removal keeps its marks untouched.
+  const old = await createCapture({});
+  const mp = path.join(dir, old.id, 'manifest.json');
+  const raw = JSON.parse(await fs.readFile(mp, 'utf8'));
+  raw.marks = [{ t_ms: 5000 }];
+  await fs.writeFile(mp, JSON.stringify(raw));
+  await post(old.id, '{"t_ms":9000}');
+  assert.deepEqual((await getCapture(old.id)).marks, [{ t_ms: 5000 }]);
 });
 
 test('id validation rejects traversal shapes', async () => {
@@ -533,7 +570,7 @@ test('stall: an arriving segment clears the flag so a later stall warns again', 
 });
 
 test('stall: a chatty-but-silent client cannot mask the stall by touching the manifest', async () => {
-  // THE TRAP. lastActivityMs() reads the manifest MTIME, which marks,
+  // THE TRAP. lastActivityMs() reads the manifest MTIME, which
   // patches and health pings all move. Keying the stall detector on that
   // would let a client that is talking to the server while producing no
   // sound look perfectly healthy — which is the exact failure being
@@ -543,17 +580,17 @@ test('stall: a chatty-but-silent client cannot mask the stall by touching the ma
   await activateCapture(c.id);
   await backdateAudio(dir, c.id, 3 * 60 * 1000);
 
-  // Non-audio traffic: rename + a mark. Both rewrite the manifest, so
-  // its mtime is now fresh while no audio has EVER arrived.
+  // Non-audio traffic: two renames. Both rewrite the
+  // manifest, so its mtime is now fresh while no audio has EVER arrived.
   await patchCapture(c.id, { title: 'Chatty but silent (renamed)' });
-  await addMark(c.id, 1000);
+  await patchCapture(c.id, { title: 'Chatty but silent (renamed twice)' });
   await backdateAudio(dir, c.id, 3 * 60 * 1000);   // keep audio clock old
 
   await sweepCaptures();
 
   const m = await readManifestRaw(dir, c.id);
   assert.ok(m.stalled_since,
-    'manifest activity is NOT audio — a renamed, marked, silent capture must still stall');
+    'manifest activity is NOT audio — a renamed, silent capture must still stall');
   assert.equal(m.segments.length, 0);
 });
 
@@ -967,15 +1004,13 @@ test('recordJournal: the native recorder\'s lines are kept verbatim and the turn
   assert.match(String(rows[0].reason), /INTERRUPTED/);
 });
 
-test('lost mark and segment acknowledgements replay once, even after stop', async () => {
+test('a lost segment acknowledgement replays once, even after stop', async () => {
   const { id } = await createCapture({});
   await activateCapture(id);
   const send = () => putSegment(id, 0, Buffer.from('same'), { mime: 'audio/mp4', t0Ms: 0 });
   await send();
-  await addMark(id, 47);
   await stopCapture(id);
   assert.equal((await send()).duplicate, true);
-  assert.deepEqual((await addMark(id, 47)).marks, [{ t_ms: 47 }]);
   const { purgeCaptureAudio } = await import('../capture.ts');
   await purgeCaptureAudio(id);
   await assert.rejects(send, { status: 409, code: 'frozen' });

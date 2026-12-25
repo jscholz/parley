@@ -136,7 +136,7 @@ import { putLedger, getLedger, listLedger } from './segmentStore.ts';
 function ledgerRow(id: string, extra: Partial<Parameters<typeof putLedger>[0]> = {}) {
   return putLedger({
     id, title: 'Board sync', linkedChat: 'parley:abc', mintedSession: true, diarize: true,
-    createdAt: Date.now(), registered: false, activated: false, stopRequested: false, marks: [],
+    createdAt: Date.now(), registered: false, activated: false, stopRequested: false,
     ...extra,
   });
 }
@@ -267,17 +267,20 @@ test('create refused for good (400): audio is PARKED (kept), ledger records the 
   assert.ok(calls.some((c) => c.path.endsWith('cap_18_cccccc/segments/0')));         // the other one drained
 });
 
-test('queued marks and a dirty title are delivered right after registration', async () => {
-  await ledgerRow('cap_19_dddddd', { marks: [1000, 2000], registered: true, activated: true, titleDirty: true });
+// The "mark this moment" button is gone (2026-12-25). A ledger row written
+// before that may still carry `marks: [...]`: it must be ignored — no POST
+// /marks — and must not hold back the title or the stop.
+const legacyMarks = (marks: number[]) => ({ marks } as Partial<Parameters<typeof putLedger>[0]>);
+
+test('a dirty title is delivered right after registration; legacy queued marks are never sent', async () => {
+  await ledgerRow('cap_19_dddddd', { ...legacyMarks([1000, 2000]), registered: true, activated: true, titleDirty: true });
   await putSegment({ captureId: 'cap_19_dddddd', seq: 0, t0Ms: 0, mime: 'audio/mp4', blob: blobOf('a') });
   const { fn, calls } = stubApi(() => 200);
   const up = createUploader({ fetchFn: fn, baseDelayMs: 1 });
   await up.drained();
-  const marks = calls.filter((c) => c.path.endsWith('/marks')).map((c) => c.body.t_ms);
-  assert.deepEqual(marks, [1000, 2000]);
+  assert.equal(calls.filter((c) => c.path.endsWith('/marks')).length, 0);
   assert.ok(calls.some((c) => c.method === 'PATCH' && c.body.title === 'Board sync'));
   const row = await getLedger('cap_19_dddddd');
-  assert.deepEqual(row?.marks, []);
   assert.equal(row?.titleDirty, false);
   assert.equal((await listLedger()).length, 1);   // not stopped → row stays
 });
@@ -359,9 +362,9 @@ for (const code of [undefined, 'sequence_conflict', 'future_code']) {
   });
 }
 
-test('throttled commands retain title and mark, auth failures keep audio and stop retries once', async () => {
+test('throttled commands retain the title, auth failures keep audio and stop retries once', async () => {
   const id = 'cap_22_aaaaaa';
-  await ledgerRow(id, { stopRequested: true, titleDirty: true, marks: [45] });
+  await ledgerRow(id, { stopRequested: true, titleDirty: true, ...legacyMarks([45]) });
   await putSegment({ captureId: id, seq: 0, t0Ms: 0, mime: 'audio/mp4', blob: blobOf('audio') });
   let stopped = 0;
   const seen = new Set<string>();
@@ -372,36 +375,37 @@ test('throttled commands retain title and mark, auth failures keep audio and sto
   });
   await createUploader({ fetchFn: fn, baseDelayMs: 1, onStopped: () => stopped++ }).drained();
   assert.equal(stopped, 1);
-  assert.equal(calls.length, 12);
-  assert.deepEqual(calls.slice(-6).map(c => c.body?.title ?? c.body?.t_ms ?? c.path.split('/').pop()),
-    ['Board sync', 'Board sync', 45, 45, 'stop', 'stop']);
+  assert.equal(calls.length, 10);
+  assert.deepEqual(calls.slice(-4).map(c => c.body?.title ?? c.body?.t_ms ?? c.path.split('/').pop()),
+    ['Board sync', 'Board sync', 'stop', 'stop']);
   assert.equal(await getLedger(id), null);
 });
 
-test('refused mark survives restart and a failed stop never fires onStopped', async () => {
+test('legacy queued marks do not block the stop, and a failed stop never fires onStopped', async () => {
   const id = 'cap_23_aaaaaa';
-  await ledgerRow(id, { registered: true, activated: true, stopRequested: true, marks: [123] });
+  await ledgerRow(id, { registered: true, activated: true, stopRequested: true, ...legacyMarks([123]) });
   let stopped = 0;
   for (const status of [400, 409, 200]) {
-    const { fn } = stubApi(({ path }) => path.endsWith('/marks') && status !== 400 ? 200 : status);
+    const { fn, calls } = stubApi(() => status);
     await createUploader({ fetchFn: fn, onStopped: () => stopped++ }).drained();
     assert.equal(stopped, status === 200 ? 1 : 0);
-    if (status !== 200) assert.deepEqual((await getLedger(id))?.marks, status === 400 ? [123] : []);
+    assert.equal(calls.filter((c) => c.path.endsWith('/marks')).length, 0);
+    assert.equal(!!(await getLedger(id)), status !== 200, 'the row stays until the stop is acknowledged');
   }
 });
 
 test('expiry only removes explicitly discarded audio and preserves unresolved commands', async () => {
   const { clearExpired } = await import('./segmentStore.ts');
   for (const id of ['keep', 'discard']) {
-    await ledgerRow(id, { createdAt: 1, discardedAt: id === 'discard' ? 2 : undefined, marks: [33] });
+    await ledgerRow(id, { createdAt: 1, discardedAt: id === 'discard' ? 2 : undefined, titleDirty: true });
     await putSegment({ captureId: id, seq: 0, t0Ms: 0, mime: 'audio/mp4', blob: blobOf('audio') });
   }
   assert.equal(await clearExpired(1), 1);
   assert.deepEqual((await listPending()).map(s => s.captureId), ['keep']);
-  assert.deepEqual((await getLedger('keep'))?.marks, [33]);
+  assert.equal((await getLedger('keep'))?.titleDirty, true);
 });
 
-test('a late PATCH acknowledgement cannot clear a newer title or a concurrent mark and stop', async () => {
+test('a late PATCH acknowledgement cannot clear a newer title or a concurrent stop', async () => {
   const { updateLedger } = await import('./segmentStore.ts');
   const id = 'cap_24_aaaaaa';
   await ledgerRow(id, { registered: true, activated: true, titleDirty: true });
@@ -412,12 +416,11 @@ test('a late PATCH acknowledgement cannot clear a newer title or a concurrent ma
     if (sent.length === 1) {
       await Promise.all([
         updateLedger(id, { title: 'Final', titleDirty: true }),
-        updateLedger(id, e => { e.marks.push(10); }),
         updateLedger(id, { stopRequested: true }),
       ]);
     }
     return Response.json({ ok: true });
   } });
   await up.drained();
-  assert.deepEqual(sent, ['Board sync', 'Final', 10, 'stop']);
+  assert.deepEqual(sent, ['Board sync', 'Final', 'stop']);
 });

@@ -2,7 +2,7 @@
 // (plan §3.2; split from the engine 2026-11-16, see engine.ts).
 //
 // Owns: the capture's identity and durable ledger, the server
-// conversation (register / activate / marks / stop, via the shared
+// conversation (register / activate / stop, via the shared
 // uploader), the UI state the pill renders, health pings, and the one
 // verdict the server IS allowed to hand down — that a capture has been
 // finalized/discarded elsewhere, so a recorder describing it must stand
@@ -52,7 +52,6 @@ export interface CaptureUiState {
   failedReason?: string;
   uploaderPending: number;
   sealedSegments: number;
-  marks: number;
   /** Wall-clock ms spent paused/interrupted so far (completed spans). */
   stalledTotalMs: number;
   /** Chunk feedback (Regression, capture/chunkProgress.ts): when the
@@ -73,7 +72,7 @@ export interface CaptureUiState {
   offline: boolean;
   /** Start of the CURRENT paused/interrupted span (null while
    *  recording). The pill timer shows RECORDED time — it freezes
-   *  during pause — while segment t0/marks stay
+   *  during pause — while segment t0s stay
    *  wall-relative so transcript offsets line up with real gaps. */
   stalledSince: number | null;
   /** Which engine is recording ('web' | 'native'); null when idle. */
@@ -105,7 +104,7 @@ function lifecycleHeaders(json = false): Record<string, string> {
 
 const IDLE_STATE: CaptureUiState = {
   active: false, captureId: null, title: '', chatId: null,
-  startedAt: 0, phase: 'idle', uploaderPending: 0, sealedSegments: 0, marks: 0,
+  startedAt: 0, phase: 'idle', uploaderPending: 0, sealedSegments: 0,
   stalledTotalMs: 0, stalledSince: null, segmentStartedAt: 0, segmentMs: SEGMENT_MS, uploadedSegments: 0, landedSegments: 0, registered: false, offline: false,
   engine: null,
 };
@@ -267,8 +266,6 @@ export function resumePendingUploads(): void {
       ensureEngine().kick();   // the native engine resumes its own background uploads
     });
 }
-
-function nowMs(): number { return Date.now() - state.startedAt; }
 
 /** Same shape the server mints (`cap_<epoch ms>_<6 hex>`, CAPTURE_ID_RE in
  *  proxy/parley/capture.ts) so an offline-minted id is adopted verbatim. */
@@ -496,7 +493,7 @@ export async function startMeetingCapture(
       diarize: settings.get().captureDiarize !== false && speechCaps.supports(speechCaps.get(), 'diarize'),
       autoIngest: settings.get().captureAutoIngest,
       createdAt: Date.now(), registered: false, activated: false,
-      stopRequested: false, marks: [],
+      stopRequested: false,
     });
   } catch (e) {
     failToIdle();
@@ -675,17 +672,6 @@ export async function resumeMeetingCapture(): Promise<void> {
   if (!state.active || state.phase !== 'paused') return;
   await engine?.resume();
   log('[capture] resumed');
-}
-
-/** Flag button — timestamped [MARK] the ingest skill treats as a
- *  user-flagged moment (§3.6). Fire-and-forget. */
-export function markMoment(): void {
-  if (!state.active || !state.captureId) return;
-  state.marks += 1;
-  emit();
-  const tMs = nowMs();
-  const captureId = state.captureId;
-  void updateLedger(captureId, e => { e.marks.push(tMs); }).then(() => ensureUploader().kick());
 }
 
 /** Persist the latest title before the uploader sends it. */

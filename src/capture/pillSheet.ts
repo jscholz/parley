@@ -52,13 +52,7 @@ export function openPillSheet(): void {
   const cameraRow = menuRow(document.createElement('button'), 'camera', 'Camera');
   const host = document.createElement('div');
   const mute = menuRow(document.createElement('button'), 'voice', 'Mute ' + getAgentLabel());
-  const lock = menuRow(document.createElement('button'), 'lock', 'Pocket lock');
-  lock.setAttribute('aria-checked', 'false');
-  lock.onclick = () => {
-    dismiss();
-    document.getElementById('capture-pill-lock')?.click();
-  };
-  options.append(cameraRow, host, mute, lock);
+  options.append(cameraRow, host, mute);
   cameraRow.onclick = () => camera?.click();
   mute.onclick = () => voice?.click();
   const included = () => invite?.getAttribute('aria-pressed') === 'true';

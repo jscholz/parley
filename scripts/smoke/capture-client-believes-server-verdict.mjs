@@ -51,7 +51,6 @@ const pill = (page) => page.evaluate(() => {
     title: document.getElementById('capture-pill-title')?.textContent || '',
     stopVisible: vis('capture-pill-stop'),
     pauseVisible: vis('capture-pill-pause'),
-    flagVisible: vis('capture-pill-flag'),
   };
 });
 
@@ -105,8 +104,8 @@ export default async function run({ page, log, mock }) {
   assert(afterEnvelope.title.length > 10 && !/^Meeting /.test(afterEnvelope.title),
     `failed pill must show a REASON, not the meeting name — got "${afterEnvelope.title}"`);
   // Nothing that implies a live recording may remain offered.
-  assert(!afterEnvelope.stopVisible && !afterEnvelope.pauseVisible && !afterEnvelope.flagVisible,
-    'a failed recording must not still offer stop/pause/mark');
+  assert(!afterEnvelope.stopVisible && !afterEnvelope.pauseVisible,
+    'a failed recording must not still offer stop/pause');
   log('server verdict via envelope → local recording stands down, honestly ✓');
 
   // ── Path 2: resume, with the verdict missed entirely ──

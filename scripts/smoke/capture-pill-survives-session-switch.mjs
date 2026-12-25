@@ -9,7 +9,7 @@
 //      visible with default "Meeting <date>" title, timer ticking.
 //   2. Switch to another session + send a text turn → pill still
 //      visible, recorder still active.
-//   3. Flag button → mark lands on the mock manifest.
+//   3. No mark button on the pill (removed 2026-12-25); no POST /marks.
 //   4. Stop → pill leaves, mock capture is status=complete with ≥1
 //      sealed segment uploaded (fake mic produces real chunks).
 
@@ -25,7 +25,7 @@ async function waitForServerCaptures(mock, n, ms = 4000) {
 }
 
 export const NAME = 'capture-pill-survives-session-switch';
-export const DESCRIPTION = 'Meeting capture is app-global: pill + recorder survive session switches; marks + stop land server-side';
+export const DESCRIPTION = 'Meeting capture is app-global: pill + recorder survive session switches; stop lands server-side, no marks are sent';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -96,17 +96,11 @@ export default async function run({ page, log, mock }) {
   }
   log('pill + recorder survive the session switch');
 
-  // 3. Flag a moment.
-  await page.click('#capture-pill-flag');
-  // A mark queued before registration rides the uploader's next pass;
-  // give it that pass.
-  const tm = Date.now();
-  while (Date.now() - tm < 4000 && (mock.getCaptures()[0]?.marks?.length ?? 0) < 1) {
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  const marks = mock.getCaptures()[0]?.marks?.length ?? 0;
-  if (marks !== 1) throw new Error(`expected 1 mark on the manifest, got ${marks}`);
-  log('flag button lands a mark server-side');
+  // 3. The mark button is gone (2026-12-25): the pill offers none, and
+  // nothing ever POSTs the retired marks route.
+  const flagButtons = await page.evaluate(() => document.querySelectorAll('#capture-pill-flag, #capture-pill [aria-label="Mark this moment"]').length);
+  if (flagButtons !== 0) throw new Error(`the removed mark button is back on the pill (${flagButtons})`);
+  log('no mark button on the pill');
 
   // 4. Let the recorder run long enough to have chunk data, then stop.
   await new Promise((r) => setTimeout(r, 2500));
@@ -119,6 +113,7 @@ export default async function run({ page, log, mock }) {
   if (cap.status !== 'complete') throw new Error(`capture should be complete, got ${cap.status}`);
   if (!cap.segments.length) throw new Error('no segments were uploaded — fake mic should produce chunks');
   log(`stop: capture complete with ${cap.segments.length} uploaded segment(s)`);
+  if (mock.markPosts() !== 0) throw new Error(`the web client POSTed the retired marks route ${mock.markPosts()} time(s)`);
 
   // 5. APP-LEVEL start (capture control plane; was the header button): mints a new session and lands
   //    the user IN it instantly — optimistic shell, status line,

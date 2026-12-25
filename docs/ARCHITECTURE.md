@@ -219,7 +219,7 @@ src/
 ├── wakeLock.ts          ref-counted Screen Wake Lock
 ├── queue.ts             IndexedDB outbox (audio blobs + text messages)
 ├── voiceMemos.ts        memo persistence (IndexedDB) + waveform extraction
-├── ios/                 pocket-lock overlay + iOS audio gesture-unlock
+├── ios/                 iOS audio gesture-unlock
 ├── audio/               voice I/O — see src/audio/README.md
 │   ├── shared/             mode-agnostic primitives
 │   ├── turn-based/         HTTP /transcribe + /tts mode (handsfree, fidelity)
@@ -264,6 +264,6 @@ Gates: `long-chat-stays-responsive` (the bound and typing latency),
 
 ## Caveats
 
-- **iOS PWA background audio**: installed PWAs get some lockscreen / headset-tap latitude via Media Session; they do **not** get microphone access while backgrounded. Pocket-lock is the workaround — keeps the tab foreground so mic/TTS/barge-in keep working under a fake lockscreen.
+- **iOS PWA background audio**: installed PWAs get some lockscreen / headset-tap latitude via Media Session; they do **not** get microphone access while backgrounded.
 - **Chrome desktop local TTS**: SpeechSynthesis has long-standing bugs around cancel+speak (crbug/521818) and 15s idle auto-pause. Works on iOS / macOS Safari; on Chrome use the server Deepgram Aura path.
 - **iOS premium voices**: Web Speech only exposes the built-in voice bank. Premium voices are reserved for native apps via AVSpeechSynthesizer.

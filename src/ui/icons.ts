@@ -200,10 +200,6 @@ export const accept = (o?: GlyphOptions) =>
 export const chevronDown = (o?: GlyphOptions) =>
   svg('<polyline points="6.5 9.5 12 15 17.5 9.5"/>', o);
 
-/** lock — pocket lock. */
-export const pocketLock = (o?: GlyphOptions) =>
-  svg('<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/>', o);
-
 /** camera — take a photo. */
 export const camera = (o?: GlyphOptions) =>
   svg('<path d="M20.5 18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2H8l1.7-2.5h4.6L16 7h2.5a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="3.5"/>', o);
@@ -277,7 +273,7 @@ export const GLYPHS = {
   drawerToggle, newChat, shelf, more, copy, pin, bookmark, bookmarkFilled, speak, markUnread, fork, rewind,
   openInChat, fullScreen, share, download, close, recordMeeting, document: document_,
   meetingDoc, webPage, activity, attach, dictate, inviteAgent, stop, liveCall, videoCall, cameraSwitch, cameraOff, minimize, send, accept,
-  chevronDown, pocketLock, camera, photosAndFiles, endCall,
+  chevronDown, camera, photosAndFiles, endCall,
   search, chevronRight, chevronUp, back, fullScreenExit, rename, trash, link,
   back15, forward15, mediaPlay, mediaPause, pauseSpeak, done,
 } as const;

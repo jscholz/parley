@@ -16,7 +16,7 @@
 // head-unit connect, Control Center skip) reaching an IDLE Parley made
 // it speak a chat reply nobody asked to hear — reported "roughly every
 // day for weeks." skipAllowed() gates skip on an audio-active state
-// (call open / TTS playing-paused / pocket-lock open / recent-grace);
+// (call open / TTS playing-paused / recent-grace);
 // assertion 0 below pins the previously-buggy idle case now doing
 // nothing, and the run establishes playback (assertion 0.5) before
 // exercising the pre-existing navigation assertions.
@@ -131,8 +131,8 @@ export default async function run({ page, log, fail, url, mock }) {
   }
 
   // ── 0. cold-idle nexttrack is inert (the field bug being fixed) ──
-  // Nothing has ever played in this chat yet: no call, no TTS, no
-  // pocket-lock. This is exactly the state a BT headset double-tap /
+  // Nothing has ever played in this chat yet: no call, no TTS.
+  // This is exactly the state a BT headset double-tap /
   // car head-unit connect / Control Center skip fires from in the
   // field. Pre-fix, this would have started speaking m-r3. Settle on
   // a bounded wait rather than a positive waitForFunction condition —

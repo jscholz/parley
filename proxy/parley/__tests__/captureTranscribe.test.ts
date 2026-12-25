@@ -14,7 +14,7 @@ import * as os from 'node:os';
 
 import {
   initCapture, createCapture, activateCapture, putSegment, stopCapture,
-  addMark, patchCapture, getCapture, setCaptureHooks, listCaptures, sweepCaptures,
+  patchCapture, getCapture, setCaptureHooks, listCaptures, sweepCaptures,
 } from '../capture.ts';
 import {
   initCaptureTranscription, recoverPendingTranscriptions, rebuildTranscript, appendMeetingReplies,
@@ -30,6 +30,17 @@ beforeEach(async () => {
 afterEach(() => {
   setCaptureHooks(null);
 });
+
+/** A recording made before the "mark this moment" button was removed
+ *  (2026-12-25): its manifest carries marks. Nothing writes them any
+ *  more, so the fixture writes the manifest directly — before the
+ *  pipeline touches it. The transcript must still place them. */
+async function legacyMarks(id: string, marks: number[]): Promise<void> {
+  const mp = path.join(dir, id, 'manifest.json');
+  const raw = JSON.parse(await fs.readFile(mp, 'utf8'));
+  raw.marks = marks.map(t_ms => ({ t_ms }));
+  await fs.writeFile(mp, JSON.stringify(raw));
+}
 
 function fakeBridge(textFor: (seq: number) => string | { status: number }, opts?: { delayMsFor?: (seq: number) => number }) {
   const calls: number[] = [];
@@ -108,11 +119,12 @@ for (const activation of ['explicit', 'first-segment'] as const) {
   });
 }
 
-test('segments → ordered transcript with marks; stop claims, drains, completes, ingests', async () => {
+test('segments → ordered transcript with legacy marks; stop claims, drains, completes, ingests', async () => {
   const { fn } = fakeBridge((seq) => `words of segment ${seq}.`);
   const sent = wire(fn);
 
   const m = await createCapture({ title: 'Standup', linkedChat: 'parley:mtg', diarize: false });
+  await legacyMarks(m.id, [50_000]);
   // NO start-message at create (2026-08-18 postmortem): a pending
   // capture is not a recording — announcing here is the exact false
   // success that hid a 21-minute dead mic.
@@ -123,7 +135,6 @@ test('segments → ordered transcript with marks; stop claims, drains, completes
 
   await seg(m.id, 0, 0);
   await seg(m.id, 1, 45_000);
-  await addMark(m.id, 50_000);
   await seg(m.id, 2, 90_000);
 
   await waitFor(async () => {
@@ -283,9 +294,9 @@ test('diarize=true: stitched audio → speaker-turn transcript REPLACES transcri
     },
   });
   const m = await createCapture({ title: 'Diarized', linkedChat: 'parley:d', diarize: true });
+  await legacyMarks(m.id, [5_000]);
   await seg(m.id, 0, 0);
   await seg(m.id, 1, 45_000);
-  await addMark(m.id, 5_000);
   await stopCapture(m.id);
   await waitFor(async () => (await getCapture(m.id)).status === 'complete');
 

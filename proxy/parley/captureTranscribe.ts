@@ -298,7 +298,7 @@ async function renderTranscript(id: string): Promise<string> {
   const captions = (await cleanMic(rows.filter(l => l.peer === 'recorder'), agents, l => l)).concat(agents);
   const live = m.status === 'recording' || m.status === 'transcribing';
   const lines: string[] = [`# ${m.title}`, '', '', ''];
-  const marks = [...m.marks].sort((a, b) => a.t_ms - b.t_ms);
+  const marks = [...(m.marks ?? [])].sort((a, b) => a.t_ms - b.t_ms);
   let markIdx = 0;
   const entries = captions.map(l => ({
     time: l.t_ms,
@@ -582,7 +582,7 @@ function renderDiarized(
   // hole every stamp is earlier than the meeting clock by the hole's length.
   const note = coverageNote(m);
   if (note) lines.push(note + ' Times below are positions in the audio that exists, not meeting clock time.', '');
-  const marks = [...m.marks].sort((a, b) => a.t_ms - b.t_ms);
+  const marks = [...(m.marks ?? [])].sort((a, b) => a.t_ms - b.t_ms);
   let markIdx = 0;
   // Group consecutive same-speaker utterances into one turn.
   let curSpeaker = -1;

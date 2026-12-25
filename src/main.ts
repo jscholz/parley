@@ -65,7 +65,6 @@ import * as sidebarMenu from './sidebarMenu.ts';
 import { initPinDrawer, openAllDocs } from './pins/drawer.ts';
 import { initCapturePill, hotkeyToggleMeetingCapture } from './capture/pill.ts';
 import { initMeetingsIndex } from './capture/meetingsIndex.ts';
-import { getCaptureState } from './capture/recorder.ts';
 import { initTranscriptHighlight } from './transcriptHighlight.ts';
 import { installUnreadDividerRetire } from './markUnreadFrom.ts';
 import { installImageViewer } from './imageViewer.ts';
@@ -96,7 +95,6 @@ import * as replyNavigator from './audio/turn-based/replyNavigator.ts';
 import * as replyPlayer from './audio/turn-based/replyPlayer.ts';
 import * as audioSession from './audio/shared/session.ts';
 import * as capture from './audio/shared/capture.ts';
-import * as fakeLock from './ios/fakeLock.ts';
 import { setMicPeakListener } from './audio/shared/micMeter.ts';
 import { attachCard } from './cards/attach.ts';
 import { registerCard } from './cards/registry.ts';
@@ -759,54 +757,6 @@ async function boot() {
   if (!audioSession.supportsBackgroundAudio()) {
     log('NOTE: not running as installed PWA or native shell — background audio will be limited');
   }
-
-  // Pocket lock — full-screen overlay with swipe-to-unlock. Keeps tab
-  // foreground so mic/TTS/barge-in keep working (no iOS suspension).
-  // Prev/next callbacks share the same transcript-walking logic as the
-  // Media Session handlers below.
-  fakeLock.init({
-    statusFn: () => ({
-      listening: webrtcControls.isOpen() && webrtcControls.currentMode() === 'stream',
-      speaking: webrtcControls.isOpen() && (webrtcControls.currentMode() === 'talk' || webrtcControls.currentMode() === 'live'),
-      modelLabel: (() => {
-        const e = settings.getCurrentModelEntry?.();
-        if (!e) return '';
-        return (e.name || e.id).replace(/^openrouter\//, '').split('/').slice(-1)[0];
-      })(),
-    }),
-    // Pocket-lock prev/next: no-ops with the per-turn replay machinery
-    // gutted. Wired to () => {} so fakeLock.ts's button handlers don't
-    // crash on undefined callbacks; CSS hides the buttons in the
-    // post-replay world but the call sites still fire.
-    onPrev: () => {},
-    onNext: () => {},
-  });
-  // The presence window creates its lock button lazily.
-  const onPocketLock = () => {
-    // Pocket-lock only makes sense when audio is actually live —
-    // otherwise the user is staring at a locked screen with nothing
-    // happening, and the unlock-swipe affordance is just confusing.
-    // Gate on voiceActive() (memo || dictate || webrtc || listen) OR a
-    // live meeting capture (regression: pocketing the phone
-    // mid-meeting is exactly what capture is FOR).
-    if (!voiceActive() && !getCaptureState().active) {
-      try { status.setStatus('Start a call or recording first', 'err'); } catch {}
-      return;
-    }
-    // iOS pocketlock waveform fix (2026-05-01): force the audio prime
-    // INSIDE the lock-button click gesture so the shared AudioContext
-    // is created + resumed while the gesture is still live. fakeLock's
-    // mic-meter wiring (attachMicAnalyserWhenReady → getMicAnalyser)
-    // needs getSharedAudioCtx() to be non-null — without primeAudio
-    // here, the shared context stays null on iOS until some other
-    // gesture (memo/send) touches audio. Idempotent: primeAudio no-ops
-    // if already primed + route is fresh.
-    try { primeAudio(player); } catch { /* defensive */ }
-    fakeLock.show();
-  };
-  document.addEventListener('click', e => {
-    if ((e.target as Element).closest?.('.pocket-lock-btn')) onPocketLock();
-  });
 
   const defaultDrawerWidthPx = () => Math.max(320, Math.min(Math.round(window.innerWidth * 0.24), 420));
   // Drag ceiling = a user-tunable % of the window (settings → Display → Panel
@@ -5092,8 +5042,8 @@ async function boot() {
       // timer before it has a chance to fire (the loupe was leaking
       // text-selection from the textarea/composer area when the finger
       // landed a few px outside btn-mic's 22x22 hit zone). The
-      // body.ptt-pressing class drives a global selection-disable rule
-      // mirroring body.fake-lock-engaged, so even if iOS resolves the
+      // body.ptt-pressing class drives a global selection-disable rule,
+      // so even if iOS resolves the
       // gesture target to a sibling, no text gets selected. Cleared in
       // the pointerup/pointercancel handlers below.
       try { e.preventDefault(); } catch {}

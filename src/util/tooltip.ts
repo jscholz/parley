@@ -8,8 +8,7 @@
 //     bubble pointed at a stale location.
 //   - Native tooltip fires on iOS tap (the synthesized mouseover after
 //     a touch) and renders on top of the very element the user just
-//     tapped — most visibly on the pocket-lock button where the
-//     tooltip ends up floating over the lockscreen overlay.
+//     tapped, where it ends up floating over whatever the tap opened.
 //   - Native tooltip can't be styled.
 //
 // Behavior:
@@ -156,9 +155,9 @@ export function initAppTooltip(): void {
   window.addEventListener('resize', hideTip);
 
   // Hide tip on any pointerdown / touchstart — iOS synthesizes mouseover
-  // from a tap, so a tap on (e.g.) the pocket-lock button schedules the
+  // from a tap, so a tap on a button schedules the
   // tooltip; by the time it fires 300ms later, the button's action has
-  // launched (lockscreen overlay) and the tooltip ends up rendered on
+  // launched (an overlay, a sheet) and the tooltip ends up rendered on
   // top of it. Pointer / touch events fire BEFORE the synthesized mouse
   // events on tap, so killing the tooltip here lands ahead of any
   // schedule. Pinned by scripts/smoke/tooltip-hide-on-pointerdown.mjs.

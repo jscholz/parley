@@ -127,7 +127,7 @@ export interface CaptureManifest {
   activated_at?: number;
   /** Arrival clock for AUDIO specifically, set on every accepted
    *  segment. Distinct from the manifest mtime that lastActivityMs()
-   *  reads: marks, patches and (from 2026-08-27) health pings also move
+   *  reads: patches and (from 2026-08-27) health pings also move
    *  that, and a stall detector keyed on it would be fooled by a client
    *  that is chattering happily while producing no sound — which is
    *  exactly the incident this was added for. */
@@ -143,9 +143,11 @@ export interface CaptureManifest {
   pre_discard_status?: 'pending' | 'recording' | 'transcribing' | 'complete' | 'failed';
   started_at: number;          // epoch ms, server clock
   ended_at: number | null;
-  /** User-flagged moments (pill flag button / POST marks). The
-   *  stitcher renders them as [MARK +MM:SS] lines in position. */
-  marks: { t_ms: number }[];
+  /** LEGACY, read-only: moments flagged with the "mark this moment"
+   *  button, removed 2026-12-25. Recordings made before that keep them
+   *  and the stitcher still renders them as [MARK M:SS] lines in
+   *  position; nothing writes this any more (absent on new captures). */
+  marks?: { t_ms: number }[];
   /** Reserved for speaker naming (deferred; plan §deferred). */
   speakers: Record<string, string>;
   segments: SegmentMeta[];
@@ -491,7 +493,7 @@ const STALL_WARN_MS = 2 * 60 * 1000;
 
 /** The AUDIO arrival clock — segments only. Deliberately NOT
  *  lastActivityMs(), which reads the manifest mtime and therefore also
- *  moves on marks, patches and health pings; keying the stall detector
+ *  moves on patches and health pings; keying the stall detector
  *  on that would let a chatty-but-silent client look healthy, which is
  *  precisely the failure being detected. Falls back to activation (a
  *  capture that never produced its FIRST segment is the incident case
@@ -502,7 +504,7 @@ function lastAudioMs(m: CaptureManifest): number {
 
 async function lastActivityMs(m: CaptureManifest): Promise<number> {
   // ARRIVAL clock, not meeting-relative time: manifest mtime moves on
-  // every accepted segment/mark/patch. The previous started_at+t0
+  // every accepted segment/patch. The previous started_at+t0
   // arithmetic made a paused meeting or an offline upload backlog look
   // "stale" after 10 wall-clock minutes (audit 2026-07-09 #11).
   try {
@@ -875,7 +877,6 @@ async function createCaptureLocked(opts: CreateCaptureOpts): Promise<CaptureMani
     status: 'pending',
     started_at: Date.now(),
     ended_at: null,
-    marks: [],
     speakers: {},
     segments: [],
     ...(kind === 'live-call' ? { live: { reconnects: [], counters: {} } } : {}),
@@ -1046,20 +1047,6 @@ async function putSegmentLocked(
   }
   try { hooksFor(m)?.onSegmentStored?.(m, seg); } catch { /* hook errors never break storage */ }
   return { manifest: m, duplicate: false };
-}
-
-export function addMark(id: string, tMs: number): Promise<CaptureManifest> {
-  return withCaptureLock(id, () => addMarkLocked(id, tMs));
-}
-
-async function addMarkLocked(id: string, tMs: number): Promise<CaptureManifest> {
-  const m = await readManifest(id);
-  const t_ms = Math.max(0, Math.floor(tMs || 0));
-  if (m.marks.some(mark => mark.t_ms === t_ms)) return m;
-  if (m.status !== 'recording') throw new CaptureError(409, `capture ${id} is not recording`);
-  m.marks.push({ t_ms });
-  await saveManifest(m);
-  return m;
 }
 
 // ── Camera frames + the recorder's notes ───────────────────
@@ -2441,14 +2428,19 @@ export async function handleCaptureLiveNotes(
   } catch (err) { sendError(res, err); }
 }
 
-/** POST /api/parley/captures/{id}/marks — {t_ms} */
+/** POST /api/parley/captures/{id}/marks — RETIRED (2026-12-25, the
+ *  "mark this moment" button is gone). Kept as an accepting no-op for
+ *  clients built before the removal: an iPhone app that has not been
+ *  rebuilt still drains queued marks from its ledger before it sends
+ *  /stop, and treats any 4xx as terminal ("Meeting sync paused"), which
+ *  would strand that meeting's stop. A 200 lets it advance; the mark
+ *  is dropped, the manifest is not touched. */
 export async function handleCaptureMark(
-  req: IncomingMessage, res: ServerResponse, id: string,
+  req: IncomingMessage, res: ServerResponse, _id: string,
 ): Promise<void> {
   try {
-    const body = await readJson(req);
-    const manifest = await addMark(id, Number(body.t_ms));
-    sendJson(res, 200, { ok: true, marks: manifest.marks });
+    await readJson(req).catch(() => null);
+    sendJson(res, 200, { ok: true, ignored: true });
   } catch (err) { sendError(res, err); }
 }
 

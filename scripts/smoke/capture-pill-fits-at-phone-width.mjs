@@ -51,7 +51,7 @@ async function measure(page, phase, elapsedMs) {
         startedAt: Date.now() - ms,
         phase: ph,
         uploaderPending: ph === 'finishing' ? 2 : 0,
-        sealedSegments: 3, marks: 1,
+        sealedSegments: 3,
         stalledTotalMs: 0, stalledSince: null,
         failedReason: 'The server stopped receiving audio and ended this recording.',
       },
@@ -117,11 +117,11 @@ export default async function run({ page, log }) {
   // the geometry — otherwise a future "fix" could satisfy the overflow
   // assertions by hiding a LIVE control (e.g. Stop while recording).
   const live = await measure(page, 'recording', 4_935_000);
-  for (const id of ['capture-pill-flag', 'capture-pill-pause', 'capture-pill-more', 'capture-pill-stop']) {
+  for (const id of ['capture-pill-pause', 'capture-pill-more', 'capture-pill-stop']) {
     assert(live.visibleIds.includes(id), `recording must keep ${id} — it is a live control`);
   }
   const up = await measure(page, 'finishing', 4_935_000);
-  for (const id of ['capture-pill-flag', 'capture-pill-pause', 'capture-pill-stop']) {
+  for (const id of ['capture-pill-pause', 'capture-pill-stop']) {
     assert(!up.visibleIds.includes(id),
       `${id} is a no-op while uploading (its handler early-returns on !active) — it should not render`);
   }
@@ -130,8 +130,7 @@ export default async function run({ page, log }) {
   const intr = await measure(page, 'interrupted', 4_935_000);
   assert(!intr.visibleIds.includes('capture-pill-pause'),
     'pause is a no-op while interrupted (pauseMeetingCapture requires phase === recording)');
-  assert(intr.visibleIds.includes('capture-pill-stop')
-    && intr.visibleIds.includes('capture-pill-flag'),
-    'interrupted keeps stop AND flag — both still act (state.active is true)');
+  assert(intr.visibleIds.includes('capture-pill-stop'),
+    'interrupted keeps stop — it still acts (state.active is true)');
   log('per-phase controls match what can actually act ✓');
 }

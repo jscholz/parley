@@ -968,6 +968,7 @@ export async function installMockBackend(page) {
   // DELETE is guarded exactly like the real server. Every lifecycle
   // call is logged so smokes can assert "DELETE was never called".
   const captures = new Map();
+  let markPosts = 0;
   let captureListFiltersKinds = true;
   const captureLifecycle = [];   // { action, id, body? } in arrival order
   let captureOutage = false;
@@ -1113,7 +1114,6 @@ export async function installMockBackend(page) {
       status: 'pending',
       started_at: Date.now(),
       ended_at: null,
-      marks: [],
       speakers: {},
       segments: [],
     };
@@ -1350,14 +1350,13 @@ export async function installMockBackend(page) {
     captures.delete(cap.id);
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, deleted: cap.id }) });
   });
+  // Retired route (the mark button is gone): the server accepts and
+  // ignores it for old clients. Counted so a smoke can prove the web
+  // client never sends one.
   await page.route(/.*\/api\/parley\/captures\/[^/]+\/marks$/, async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
-    const m = new URL(route.request().url()).pathname.match(/\/captures\/([^/]+)\/marks$/);
-    const cap = captures.get(m ? m[1] : '');
-    let body;
-    try { body = JSON.parse(route.request().postData() || '{}'); } catch { body = {}; }
-    if (cap) cap.marks.push({ t_ms: Number(body.t_ms) || 0 });
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, marks: cap?.marks || [] }) });
+    markPosts += 1;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, ignored: true }) });
   });
 
   // POST /api/parley/messages — fire-and-forget, returns 202.
@@ -2472,6 +2471,8 @@ export async function installMockBackend(page) {
     /** No network at all for the capture API (requests abort). */
     setCaptureOffline(on) { captureOffline = !!on; },
     getCaptures() { return Array.from(captures.values()); },
+    /** POSTs to the retired /captures/{id}/marks route. */
+    markPosts() { return markPosts; },
     /** Docs shelf sync: the mock's shelf record; `setDocShelf` plays the
      *  OTHER device (replaces the record, bumps the version, broadcasts
      *  doc_shelf_changed). `seedDoc` puts content in the doc cache so a
@@ -2531,7 +2532,8 @@ export async function installMockBackend(page) {
         status: opts.status || 'complete',
         started_at: opts.startedAt || Date.now() - 60_000,
         ended_at: opts.endedAt ?? Date.now() - 30_000,
-        marks: [],
+        // Legacy: recordings made before the mark button was removed.
+        ...(Array.isArray(opts.marks) ? { marks: opts.marks } : {}),
         speakers: {},
         segments: opts.segments || [{ seq: 0, bytes: 1024 }],
         // Served by the mocked GET /captures/{id}/transcript (stale-doc
