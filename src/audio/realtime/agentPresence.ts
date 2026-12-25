@@ -150,7 +150,10 @@ function build(): HTMLElement {
   idle.setAttribute('role', 'alert');
   idle.innerHTML = '<span class="live-idle-text"></span><button type="button" class="live-idle-keep">Keep going</button>';
   el.addEventListener('click', e => {
-    if ((e.target as Element).closest('.self-view-controls, .live-idle')) return;
+    // composedPath, not target.closest: a control may repaint its own glyph
+    // while handling the click (the camera button does when the camera
+    // stops), detaching the target before the click bubbles here.
+    if (e.composedPath().some(n => n instanceof Element && n.matches('.self-view-controls, .live-idle'))) return;
     if (!dragMoved || e.detail === 0) {
       minimized = !minimized;
       try { localStorage.setItem(SIZE_KEY, minimized ? '0' : '1'); } catch { /* session only */ }

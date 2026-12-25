@@ -5486,14 +5486,18 @@ async function boot() {
     if (!btn) return;
     // In a call the mic shows no stop glyph: it does not end the call.
     const inCall = liveCall || callInProgress();
+    // Realtime call: the mic is the call's MUTE button (.call-mute) — an
+    // outlined mic, or a tinted slashed mic when muted. Never the red
+    // record fill: the hang-up beside it is the only red control.
     if (liveCall) {
       const muted = webrtcConnection.isLiveMuted();
-      btn.classList.toggle('active', !muted);
-      btn.classList.toggle('listening', !muted && webrtcControls.isOpen());
-      btn.setAttribute('aria-pressed', String(muted));
-      setTooltip(btn, muted ? 'Unmute microphone' : 'Mute microphone');
-    } else if (btn.hasAttribute('aria-pressed')) {
       btn.classList.remove('active', 'listening');
+      btn.classList.add('call-mute');
+      btn.setAttribute('aria-pressed', String(muted));
+      const label = muted ? 'Unmute microphone' : 'Mute microphone';
+      if (btn.getAttribute('aria-label') !== label) setTooltip(btn, label);
+    } else if (btn.hasAttribute('aria-pressed')) {
+      btn.classList.remove('active', 'listening', 'call-mute');
       btn.removeAttribute('aria-pressed');
       applyMicModeUi();
     }

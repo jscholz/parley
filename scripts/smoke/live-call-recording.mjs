@@ -259,11 +259,19 @@ export default async function run({ page, log, mock }) {
   let p = await panel();
   assert(p.rec === 'Starting recording…' && !p.notice && p.cam === 'false' && !p.preview, `R4 before the bridge says: ${JSON.stringify(p)}`);
   await dcRecv(page, { type: 'live-state', state: 'ready' });
-  await pollUntil(page, () => parseFloat(document.querySelector('#btn-mic.active.listening')?.style.getPropertyValue('--mic-peak')) > 0);
+  // The composer mic is the call's mute button: outlined, with the voice
+  // level kept, never the red record fill (the hang-up is the red one).
+  await pollUntil(page, () => parseFloat(document.querySelector('#btn-mic.call-mute:not(.active)')?.style.getPropertyValue('--mic-peak')) > 0);
   await page.click('#btn-mic');
   await pollUntil(page, async () => !(await import('/build/audio/realtime/realtime.mjs')).getMicStream().getAudioTracks()[0].enabled);
+  await pollUntil(page, () => {
+    const b = document.getElementById('btn-mic');
+    return b?.getAttribute('aria-pressed') === 'true' && b.getAttribute('aria-label') === 'Unmute microphone'
+      && getComputedStyle(b.querySelector('[data-icon="mic-off"]')).display !== 'none';
+  }, null, { label: 'R4: muting does not show on the mic' });
   await page.click('#btn-mic');
   await pollUntil(page, async () => (await import('/build/audio/realtime/realtime.mjs')).getMicStream().getAudioTracks()[0].enabled);
+  await pollUntil(page, () => document.getElementById('btn-mic')?.getAttribute('aria-pressed') === 'false', null, { label: 'R4: unmuting does not show on the mic' });
   const speech = (role, text, is_final) => dcRecv(page, {
     type: 'live-transcript', item_id: 'item_' + role, role, text, is_final,
   });

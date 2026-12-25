@@ -1,5 +1,5 @@
 import { waitForReady, resetServerSettings, pollUntil } from './lib.mjs';
-import { installFakePeer, dcRecv } from './lib-callround.mjs';
+import { installFakePeer, dcRecv, assertMuteToggle } from './lib-callround.mjs';
 
 export const NAME = 'agent-presence';
 export const DESCRIPTION = 'One resizable audio/video window for a Realtime call and an invited meeting agent';
@@ -47,6 +47,17 @@ export default async function run({ page }) {
   await pollUntil(page, () => window.tile.isConnected && window.tile.dataset.content === 'camera'
     && window.tile.querySelector('video').videoWidth > 0);
   await pollUntil(page, () => window.tile.dataset.sending === 'on');
+  // Turning the camera off repaints its own button mid-click: the tile
+  // must stay expanded (it used to collapse — the click's target was gone
+  // before it bubbled to the tile).
+  await page.click('.live-cam-btn');
+  await pollUntil(page, () => window.tile.dataset.content === 'audio');
+  await page.waitForTimeout(200);
+  await expanded(true);
+  await page.click('.live-cam-btn');
+  await pollUntil(page, () => window.tile.dataset.content === 'camera' && window.tile.dataset.sending === 'on');
+  // The composer mic is the call's mute button.
+  await assertMuteToggle(page, { label: 'presence call' });
   await page.setViewportSize({ width: 360, height: 640 });
   await page.fill('#composer-input', 'Typed in a call');
   await pollUntil(page, () => document.querySelector('#composer-send').offsetWidth && document.querySelector('#btn-call').offsetWidth);

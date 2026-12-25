@@ -253,4 +253,42 @@ export async function hangUp(page) {
   });
 }
 
+/** The composer mic in a Realtime call is the call's MUTE button: what it
+ *  says and how it looks (label, aria-pressed, which glyph shows, its
+ *  background) next to the hang-up button's background. */
+export function muteButtonState(page) {
+  return page.evaluate(() => {
+    const b = document.getElementById('btn-mic');
+    const shown = (icon) => { const el = b?.querySelector(`[data-icon="${icon}"]`); return !!el && getComputedStyle(el).display !== 'none'; };
+    const hang = document.querySelector('#btn-call.hang-up');
+    return {
+      label: b?.getAttribute('aria-label'), pressed: b?.getAttribute('aria-pressed'),
+      callMute: !!b?.classList.contains('call-mute'), redFill: !!b?.classList.contains('active'),
+      bg: b ? getComputedStyle(b).backgroundColor : '', mic: shown('mic'), slashed: shown('mic-off'),
+      hangBg: hang ? getComputedStyle(hang, '::before').backgroundColor : '',
+    };
+  });
+}
+
+/** One tap on the composer mic mutes, a second unmutes; each state is
+ *  told apart by label, aria-pressed, glyph and background — never by the
+ *  status word alone — and neither looks like the red hang-up. */
+export async function assertMuteToggle(page, { label = 'mute' } = {}) {
+  const unmuted = (s) => s.callMute && !s.redFill && s.pressed === 'false' && s.label === 'Mute microphone' && s.mic && !s.slashed;
+  const muted = (s) => s.callMute && !s.redFill && s.pressed === 'true' && s.label === 'Unmute microphone' && !s.mic && s.slashed;
+  const until = async (pred, what) => {
+    const t0 = Date.now(); let s;
+    while (Date.now() - t0 < 8000) { s = await muteButtonState(page); if (pred(s)) return s; await page.waitForTimeout(50); }
+    assert(false, `${label}: ${what}: ${JSON.stringify(s)}`);
+  };
+  const a = await until(unmuted, 'the mic is not an unmuted mute button');
+  await page.click('#btn-mic');
+  const b = await until(muted, 'one tap did not show a muted mute button');
+  assert(b.bg !== a.bg, `${label}: muted and unmuted look the same (${a.bg})`);
+  assert(b.bg !== b.hangBg && a.bg !== a.hangBg, `${label}: the mute button looks like the hang-up (${b.bg} / ${b.hangBg})`);
+  await page.click('#btn-mic');
+  await until(unmuted, 'a second tap did not unmute');
+  return { unmuted: a, muted: b };
+}
+
 export { assert };

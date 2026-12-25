@@ -4538,13 +4538,29 @@
     max-width: min(140px, 28vw); overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; font-size: 12px; margin-right: 6px; color: var(--fg);
   }
-  .composer #btn-mic[aria-pressed="true"]::after {
-    content: ''; position: absolute; width: 24px; height: 2px; transform: rotate(45deg); background: var(--danger);
+  /* Realtime call: the mic is the call's MUTE button (main.ts syncMicIcon
+     adds .call-mute and aria-pressed). Hang-up beside it is the only red
+     control, so mute is never the red record fill: unmuted = an outlined
+     mic in the normal icon colour (its size follows the voice level);
+     muted = the warning tint with a slashed mic. No transition: the state
+     change lands in the same frame as the tap. */
+  .composer #btn-mic [data-icon="mic-off"] { display: none; }
+  .composer #btn-mic.call-mute {
+    border-radius: 50%; transition: none;
+    color: var(--fg); background: transparent;
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--fg) 55%, transparent);
   }
+  .composer #btn-mic.call-mute[aria-pressed="true"] {
+    color: var(--on-approval); background: var(--approval); box-shadow: none;
+  }
+  .composer #btn-mic.call-mute[aria-pressed="true"] [data-icon="mic"] { display: none; }
+  .composer #btn-mic.call-mute[aria-pressed="true"] [data-icon="mic-off"] { display: inline-block; }
+  .composer #btn-mic.call-mute:not([aria-pressed="true"]) svg { transform: scale(calc(1 + var(--mic-peak, 0) * .2)); }
   .composer #btn-mic.active.listening svg { transform: scale(calc(1 + var(--mic-peak, 0) * .25)); }
   @media (prefers-reduced-motion: reduce) {
     .composer #btn-mic.active.listening { animation: none; }
     .composer #btn-mic.active.listening svg { transform: none; }
+    .composer #btn-mic.call-mute svg { transform: none; }
   }
   /* Soft-recovery reconnecting state: a dropped call is attempting to
      reconnect. Pulsing amber — distinct from idle (grey), the dim/

@@ -159,6 +159,10 @@ export const inviteAgent = (o?: GlyphOptions) =>
 export const dictate = (o?: GlyphOptions) =>
   svg('<rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21"/>', o);
 
+/** mic.slash — a call's microphone is muted. */
+export const micOff = (o?: GlyphOptions) =>
+  svg('<rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21"/><line x1="4" y1="3.5" x2="20" y2="19.5"/>', o);
+
 /** stop.fill-ish — stop the live voice path (outline square). */
 export const stop = (o?: GlyphOptions) =>
   svg('<rect x="6.5" y="6.5" width="11" height="11" rx="2"/>', o);
@@ -272,7 +276,7 @@ export const done = (o?: GlyphOptions) => svg('<polyline points="19.5 6.5 9.5 16
 export const GLYPHS = {
   drawerToggle, newChat, shelf, more, copy, pin, bookmark, bookmarkFilled, speak, markUnread, fork, rewind,
   openInChat, fullScreen, share, download, close, recordMeeting, document: document_,
-  meetingDoc, webPage, activity, attach, dictate, inviteAgent, stop, liveCall, videoCall, cameraSwitch, cameraOff, minimize, send, accept,
+  meetingDoc, webPage, activity, attach, dictate, inviteAgent, micOff, stop, liveCall, videoCall, cameraSwitch, cameraOff, minimize, send, accept,
   chevronDown, camera, photosAndFiles, endCall,
   search, chevronRight, chevronUp, back, fullScreenExit, rename, trash, link,
   back15, forward15, mediaPlay, mediaPause, pauseSpeak, done,
