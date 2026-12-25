@@ -20,6 +20,7 @@ from scipy.io import wavfile
 import agent_turn
 import meeting_socket as bridge
 from agent_turn import AgentReply
+from bench.cancelled import CANCELLED, prepare, webrtc_options
 from bench.playout import Playout
 from config import voice_config_from_env
 from live_assist import BridgeLink
@@ -37,6 +38,7 @@ SAGE = "ws://127.0.0.1:18080/v1/realtime"
 
 class MeetingTransport:
     agent_module = agent_turn
+    echo = "raw"
 
     def __init__(self, url):
         if url != SAGE:
@@ -123,8 +125,8 @@ class MeetingTransport:
             self.stack.enter_context(patch.object(obj, key, value))
 
     async def connect(self, settings):
-        if settings["input"]["echo"] != "raw":
-            raise ValueError("meeting_socket requires raw echo")
+        if settings["input"]["echo"] != self.echo:
+            raise ValueError(f"This route requires {self.echo} echo")
         self.start = time.monotonic()
         self.stack.enter_context(patch.object(runner, "BLOCK", FRAME))
         self.stack.enter_context(patch.dict(os.environ, PARLEY_LIVE_URL=SAGE, PARLEY_LIVE_ASSISTS="client"))
@@ -272,13 +274,7 @@ def meeting_socket(url):
 async def main(name, route="socket"):
     from dotenv import dotenv_values
     root = Path("/tmp/parley-bench")
-    case = load(name)
-    case["settings"]["input"]["echo"] = "raw"
-    # Results are admitted at the model's 1 s step boundaries: 1.2 s typical, ~2.3 s worst.
-    if "handover_spoken_within_s" in case.get("expect", {}):
-        case["expect"]["handover_spoken_within_s"] = 2.5
-    if ir := os.getenv("BENCH_IR"):
-        case["acoustics"].update(mode="measured", path=ir, delay=0, gain=1)
+    case = prepare(load(name), route, os.getenv("BENCH_IR"))
     logging.disable(logging.CRITICAL)
     env = dotenv_values(os.path.join(os.path.dirname(__file__), "../../.env"))
     for key in ("PARLEY_PLATFORM_URL", "PARLEY_PLATFORM_TOKEN", "DEEPGRAM_API_KEY"):
@@ -290,7 +286,8 @@ async def main(name, route="socket"):
         transport = meeting_socket(SAGE)
     else:
         from bench.webrtc_transport import WebRTCTransport
-        transport = WebRTCTransport(SAGE, route.removeprefix("webrtc-"))
+        mode, cancelled = webrtc_options(route)
+        transport = WebRTCTransport(SAGE, mode, echo_cancelled=cancelled)
 
     result = await runner.run(case, transport, tts=PiperCommand(cache=root/"tts"))
     if route != "socket":
@@ -309,6 +306,9 @@ async def main(name, route="socket"):
         transport.trace.append(dict(type="stt_input", t=time.monotonic()-transport.start, **asdict(stats)))
     result.update(events=transport.trace, drops=transport.fifo.drops, underruns=transport.fifo.underruns,
                   failures=failures(result, case.get("expect", {})))
+    if route == CANCELLED:
+        result["cancelled"] = transport.summarize_cancelled(result, restarts=int("restart_at" in case))
+        result["failures"] += result["cancelled"]["failures"]
     (folder/"result.json").write_text(json.dumps(result, indent=2))
     durations = ", ".join(f"{r['played_seconds']:.2f}/{r['generated_seconds']:.2f}"
                           for r in result["reply_completeness"].values())
@@ -317,6 +317,11 @@ async def main(name, route="socket"):
     print(name, "FAIL" if result["failures"] else "PASS", result["false_interrupts"],
           f"{result['barge_ins_caught']}/{result['barge_ins_attempted']}", durations or "-",
           spoken or "-", latency or "-", sep=" | ", flush=True)
+    if route == CANCELLED:
+        c = result["cancelled"]
+        print(name, f"echo={c['echo']}", "warm-up units {warmup_true}/{warmup_false}/{warmup_absent}".format(**c["units"]),
+              f"dropped={c['warmup_dropped']}", f"leaked={len(c['leaked_lines'])}", f"resets={len(c['resets'])}",
+              sep=" | ", file=sys.stderr, flush=True)
     for error in result["failures"]:
         print(name, error, file=sys.stderr)
     return int(bool(result["failures"]))

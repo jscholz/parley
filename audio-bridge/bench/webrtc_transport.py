@@ -11,9 +11,12 @@ import aiortc
 import av
 import numpy as np
 
+import live_protocol
+import live_stt
 import live_voice
 import agent_turn
 import signaling
+from bench.cancelled import AudioRoute, DropLog, summarize
 from bench.parley_transport import FRAME, RATE, MeetingTransport, runner, voice_config_from_env
 from bench.webrtc_dump import WebRTCDump
 from bench.playout import BrowserProgress, Speaker
@@ -43,11 +46,19 @@ class Microphone(aiortc.AudioStreamTrack):
 class WebRTCTransport(MeetingTransport):
     agent_module = agent_turn
 
-    def __init__(self, url, mode):
+    def __init__(self, url, mode, echo_cancelled=False):
         super().__init__(url)
-        if mode not in ("meeting", "call"):
+        if mode not in ("meeting", "call") or (echo_cancelled and mode != "call"):
             raise ValueError(mode)
         self.mode = mode
+        # A phone that cancels its own echo: echoCancelled in the offer, its
+        # live-audio-route reports, and the record of what the bridge did.
+        self.echo_cancelled = echo_cancelled
+        self.echo = "cancelled" if echo_cancelled else "raw"
+        self.route = "webrtc-" + mode + ("-cancelled" if echo_cancelled else "")
+        self.audio_route = AudioRoute() if echo_cancelled else None
+        self.negotiated = []
+        self.dropped = []
         self.speaker = Speaker(float(os.getenv("BENCH_PLAYOUT_MS", 80)))
         self.ready = asyncio.Event()
         root = os.getenv("PARLEY_LIVE_DUMP_DIR")
@@ -105,12 +116,24 @@ class WebRTCTransport(MeetingTransport):
 
         async def forwarded(session, event):
             ok = await send(session, event)
-            if ok and event["type"] == "sage.playback":
+            if ok and (event["type"] == "sage.playback" or (self.echo_cancelled and event["type"] == "sage.input.reset")):
                 self.trace.append(dict(event, t=time.monotonic()-self.start))
             return ok
 
         self.stack.enter_context(patch.object(live_voice.LiveSession, "sent_frame", mark))
         self.stack.enter_context(patch.object(live_voice.LiveSession, "send_provider", forwarded))
+        if self.echo_cancelled:
+            update = live_protocol.session_update
+
+            def negotiated(*args, **kwargs):
+                self.negotiated.append(kwargs.get("echo"))
+                return update(*args, **kwargs)
+
+            def dropped(text):
+                self.dropped.append(dict(t=round(time.monotonic()-self.start, 3), text=text))
+
+            self.stack.enter_context(patch.object(live_protocol, "session_update", negotiated))
+            self.stack.enter_context(patch.object(live_stt, "logging", DropLog(dropped)))
 
     async def handshake(self, base, path, settings):
         self.base = base + path
@@ -129,7 +152,7 @@ class WebRTCTransport(MeetingTransport):
         await self.pc.setLocalDescription(await self.pc.createOffer())
         names = settings.get("names") or ["assistant"]
         offer = dict(type="offer", mode="live", sdp=self.pc.localDescription.sdp,
-                     chat_id="bench", liveCallSave="off", echoCancelled=False,
+                     chat_id="bench", liveCallSave="off", echoCancelled=self.echo_cancelled,
                      agentLabel=names[0], agentAliases=names[1:])
         if self.mode == "meeting":
             offer.update(meeting=names[0], capture_id="cap_1_abcdef", recorder_ms=0,
@@ -147,6 +170,9 @@ class WebRTCTransport(MeetingTransport):
         self.speaker.frames.clear()
         if not self.session.wants_playback:
             raise RuntimeError("Missing bridge frame markers")
+        if self.audio_route:
+            # The phone reports its output once the channel is up: this only records it.
+            self.send_route(self.audio_route.first())
 
     async def receive(self, remote):
         while True:
@@ -189,6 +215,23 @@ class WebRTCTransport(MeetingTransport):
             self.trace.append(dict(report, type="playback_report", t=now-self.start))
         if retry:
             self.timer = asyncio.get_running_loop().call_later(retry, self.progress, True)
+
+    def send_route(self, report):
+        if self.channel.readyState == "open":
+            self.channel.send(json.dumps(report))
+            self.trace.append(dict(report, t=round(time.monotonic()-self.start, 4)))
+
+    async def send_control(self, event):
+        if self.audio_route and event["type"] == "sage.input.reset":
+            # restart_at: the runner has restarted the simulated canceller. On a
+            # phone that is an output change; the phone reports it (debounced)
+            # and the BRIDGE sends sage.input.reset. The runner's own reset is
+            # not forwarded, so the server gets exactly one.
+            self.trace.append(dict(type="canceller_restart", t=round(time.monotonic()-self.start, 4)))
+            delay, report = self.audio_route.change()
+            asyncio.get_running_loop().call_later(delay, self.send_route, report)
+            return
+        await super().send_control(event)
 
     async def send_playback(self, *args):
         pass  # Browser reports are driven by markers, independent of actual playout.
@@ -239,7 +282,7 @@ class WebRTCTransport(MeetingTransport):
                 self.dump.save(self.peer_id, self.session.sinks.diagnostic_start)
 
     def annotate(self, result):
-        result.update(device_ms=self.speaker.delay*1000, route="webrtc-"+self.mode)
+        result.update(device_ms=self.speaker.delay*1000, route=self.route)
         for rid in self.generated.keys() | self.completed.keys() | self.done.keys():
             result["reply_completeness"].setdefault(rid, dict(played_seconds=0))
         for rid, reply in result["reply_completeness"].items():
@@ -248,3 +291,10 @@ class WebRTCTransport(MeetingTransport):
             reply.update(cause=done.get("cause"), evidence=done.get("evidence"), reason=done.get("reason"),
                          delays_ms=delays, median_ms=float(np.median(delays)) if delays else None,
                          p95_ms=float(np.percentile(delays, 95)) if delays else None)
+
+    def summarize_cancelled(self, result, *, restarts):
+        stats = list(self.session.sinks.stt_stats())
+        echo = self.negotiated[-1] if self.negotiated else None
+        return summarize(self.trace, result["lines"], result["cuts"], echo=echo,
+                         warmup_dropped=sum(s.warmup_dropped for s in stats), dropped=self.dropped,
+                         restarts=restarts)

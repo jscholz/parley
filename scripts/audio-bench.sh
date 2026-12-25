@@ -7,8 +7,8 @@ route=socket
 if [[ ${1:-} == --route ]]; then
     route=${2:-}
     case "$route" in
-        socket|webrtc-call|webrtc-meeting) shift 2 ;;
-        *) echo "Expected socket, webrtc-call or webrtc-meeting" >&2; exit 2 ;;
+        socket|webrtc-call|webrtc-meeting|webrtc-call-cancelled) shift 2 ;;
+        *) echo "Expected socket, webrtc-call, webrtc-meeting or webrtc-call-cancelled" >&2; exit 2 ;;
     esac
 fi
 # Override these defaults for a separate Sage checkout or benchmark assets.
@@ -25,6 +25,9 @@ export BENCH_IR="${BENCH_IR-$HOME/bench/iphone-echo-path.npy}"
 if (($# == 0)); then
     case "$route" in
         webrtc-call) set -- echo_only double_talk_barge call_always ;;
+        # A phone that cancels its own echo (input.echo cancelled, server warm-up).
+        webrtc-call-cancelled) set -- audio-bridge/bench/scenarios/converging_decorrelated.json converging late_barge \
+            audio-bridge/bench/scenarios/converging_restart.json audio-bridge/bench/scenarios/call_always_decorrelated.json ;;
         webrtc-meeting) set -- echo_only double_talk_barge meeting_handover followup_attention ;;
         socket) set -- echo_only double_talk_barge meeting_handover followup_attention call_always ;;
     esac
