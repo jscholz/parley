@@ -139,7 +139,33 @@ test('local-first: a second start while one is opening joins it (one microphone,
   assert.equal(sockets.closed, 1);
 });
 
-test('local-first: the take clock is the buffer — exact with the link down; finish hands back the final\'s word times', async () => {
+/** A socket to a bridge that answers the hello, acknowledges frames, says
+ *  what `script` gives it, and answers finish with `final`. */
+function scriptedSocket(script: object[], final: object) {
+  return () => {
+    let started = false;
+    const inbox: string[] = [];
+    const waiters: Array<(s: string) => void> = [];
+    const push = (m: object) => { const s = JSON.stringify(m); const w = waiters.shift(); if (w) w(s); else inbox.push(s); };
+    let seq = 0;
+    return Promise.resolve<LinkSocket>({
+      send(data) {
+        if (typeof data !== 'string') {
+          seq = new DataView(data).getUint32(0, false);
+          if (seq % 10 === 0) push({ type: 'ack', seq });
+          return;
+        }
+        const msg = JSON.parse(data);
+        if (!started) { started = true; push({ type: 'ack', seq: 0 }); for (const m of script) push(m); return; }
+        if (msg.type === 'finish') { push({ type: 'ack', seq }); push(final); }
+      },
+      receive: () => { const m = inbox.shift(); return m !== undefined ? Promise.resolve(m) : new Promise<string>((r) => waiters.push(r)); },
+      close() {}, bufferedAmount: 0,
+    });
+  };
+}
+
+test('local-first: the take clock is the audio recorded — exact with the link down', async () => {
   const mic = mic0();
   const counter = { opened: 0, closed: 0 };
   const provider = new LocalFirstSTTProvider({
@@ -149,26 +175,31 @@ test('local-first: the take clock is the buffer — exact with the link down; fi
   await provider.start({ chatId: 'c' });
   await sleep(60);
   // Never connected, nothing acknowledged: the stamp is still the audio recorded.
-  const recorded = (provider as any).buffer.last as number;
-  assert.ok(recorded > 0 && provider.linkState() !== 'live');
-  assert.equal(provider.takeTime(), recorded * 0.02);
+  const t = provider.takeTime();
+  const recorded = provider.recording()!.durationMs / 1000;
+  assert.ok(t > 0 && provider.linkState() !== 'live');
+  assert.ok(recorded >= t && recorded - t < 0.1, `${t} vs ${recorded}`);
   await provider.stop();
 });
 
-test('local-first: live words pass through with their times; untimed ones without', async () => {
+test('local-first: word times pass through from the socket (live words and the complete-take final)', async () => {
   const mic = mic0();
   const provider = new LocalFirstSTTProvider({
-    context: () => null, capture: fakeCapture(mic) as any, open: () => new Promise<LinkSocket>(() => {}), terms: () => [],
+    context: () => null, capture: fakeCapture(mic) as any, terms: () => [],
+    open: scriptedSocket([
+      { type: 'transcript', role: 'user', text: 'hi', is_final: true, words: [['hi', 0.1, 0.3]] },
+      { type: 'transcript', role: 'user', text: 'there', is_final: false },
+    ], { type: 'dictation-final', id: 't', text: 'Hi there.', words: [['Hi', 0.1, 0.3], ['there.', 0.4, 0.8]] }),
   });
   const events: unknown[] = [];
   provider.onTranscript((ev) => events.push(ev));
   await provider.start({ chatId: 'c' });
-  const link = (provider as any).link;
-  link.onWords('hi', true, [['hi', 0.1, 0.3]]);
-  link.onWords('there', false);
+  for (let i = 0; i < 100 && events.length < 2; i++) await sleep(10);
   assert.deepEqual(events, [
     { type: 'transcript', text: 'hi', is_final: true, role: 'user', words: [['hi', 0.1, 0.3]] },
     { type: 'transcript', text: 'there', is_final: false, role: 'user' },
   ]);
+  assert.deepEqual(await provider.finish(2000), { text: 'Hi there.', words: [['Hi', 0.1, 0.3], ['there.', 0.4, 0.8]] });
+  assert.deepEqual(provider.outcome()?.words, [['Hi', 0.1, 0.3], ['there.', 0.4, 0.8]]);
   await provider.stop();
 });

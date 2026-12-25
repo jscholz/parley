@@ -4319,7 +4319,7 @@ async function boot() {
    *      the take → the live words stay, and only audio they do not cover
    *      (from their coverage mark, with a short overlap) is transcribed and
    *      added after them. */
-  async function settleLocalTake(wantSend: boolean, origin: string | null): Promise<void> {
+  async function settleLocalTake(wantSend: boolean, origin: string | null, finished: 'replaced' | 'kept' = 'kept'): Promise<void> {
     const outcome = localDictation.outcome();
     const dropped = liveTakeDropped;
     const stopWaiting = liveStopWaiting;
@@ -4332,8 +4332,17 @@ async function boot() {
     const finish = () => { if (wantSend && onScreen) sendTypedMessage(); };
     if (dropped) { composer.releaseAnchor(anchor); localDictation.discard(); return; }
     if (outcome?.text != null) {
-      if (outcome.hadWords) composer.releaseAnchor(anchor);
-      if (!outcome.hadWords) {
+      // Off screen with word times: the complete take placed by its stamps in
+      // the origin's draft (the dictation's segments describe that text) —
+      // whatever the live words were, nothing spoken is lost.
+      const placed = finished !== 'replaced' && !onScreen && origin && outcome.words
+        ? webrtcDictate.placeFinalInText(composerDrafts.getDraft(origin), { text: outcome.text, words: outcome.words }) : null;
+      if (outcome.hadWords || finished === 'replaced' || placed !== null) composer.releaseAnchor(anchor);
+      if (finished === 'replaced') {
+        // dictate.finish placed it in the composer, by its stamps.
+      } else if (placed !== null && origin) {
+        composerDrafts.replaceDraft(origin, placed);
+      } else if (!outcome.hadWords) {
         // No live words: no passage. It lands at the take's anchor (or the origin's draft).
         if (outcome.text) dictationBinding.deliver(outcome.text, { originChatId: origin, anchorId: anchor });
         else composer.releaseAnchor(anchor);
@@ -4504,8 +4513,9 @@ async function boot() {
     liveSettling = local;
     liveRow?.bar.setNote(null);
     liveRow?.bar.setStatus(local && localDictation.backlogMs() > 1000 ? 'Catching up…' : 'Finishing…');
+    let finished: 'replaced' | 'kept' = 'kept';
     try {
-      await webrtcDictate.finish({ timeoutMs: TWO_PASS_TIMEOUT_MS });
+      finished = await webrtcDictate.finish({ timeoutMs: TWO_PASS_TIMEOUT_MS });
     } finally {
       liveSettling = false;
     }
@@ -4513,7 +4523,7 @@ async function boot() {
     // composer of the chat now on screen.
     const wantSend = (send || liveSendAfterFinish) && !liveSendCancelled;
     liveSendAfterFinish = false;
-    if (local) { await settleLocalTake(wantSend, origin); return; }
+    if (local) { await settleLocalTake(wantSend, origin, finished); return; }
     if (wantSend && (!origin || dictationBinding.captureOrigin() === origin)) sendTypedMessage();
   }
 

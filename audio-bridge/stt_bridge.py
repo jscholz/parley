@@ -1334,7 +1334,10 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
             # recent one is the fullest view of the utterance we ever get
             # if the final never arrives. Keep only that one.
             extra["tx_last_interim_text"] = tx.text
-            extra["tx_last_interim_words"] = tx.words
+            # On the take's clock NOW: a provider reconnect before the
+            # recovery moves the offset on (it is the new stream's).
+            extra["tx_last_interim_words"] = (
+                vp.take_words(tx.words, extra.get("stt_take_offset_s", 0.0)) if tx.words else None)
 
     # Live dictation over the socket, for a take that asked: each word with
     # its time on the take's clock (see _run_stt). Nothing else carries them.
@@ -1353,7 +1356,9 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
                 await peer.on_transcript(recovered_text, True)
             except Exception as e:  # pragma: no cover
                 logger.warning("[stt-bridge] peer %s on_transcript hook raised: %s", peer.peer_id, e)
-        send_data_channel(peer, vp.stream_words(recovered_text, True, words=timed(recovered_words)))
+        send_data_channel(peer, vp.stream_words(
+            recovered_text, True,
+            words=(recovered_words or None) if getattr(peer, "timed_words", False) else None))
 
     if peer.on_transcript is not None:
         try:

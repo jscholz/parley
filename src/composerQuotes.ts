@@ -68,6 +68,9 @@ export function flashCorrections(ranges: ReadonlyArray<{ start: number; end: num
   scheduleRender?.();
 }
 
+/** The ranges flashing now (null: none). Exported for tests. */
+export function currentFlash(): ReadonlyArray<readonly [number, number]> | null { return flash; }
+
 function clearFlash(): void {
   if (flashTimer) { clearTimeout(flashTimer); flashTimer = null; }
   if (!flash) return;

@@ -282,14 +282,11 @@ describe('live dictation by word times — each word where the caret was when it
     assert.equal(ta.value, 'Hey Alpha: I want to go');
   });
 
-  it('review 8: two-pass replaces each segment\'s words in place, even when the move came after its last live words', async () => {
+  it('review 8: two-pass replaces each segment\'s words in place (both had live words)', async () => {
     await begin('Start. End.', 6);
     p.say([w('One.', 0.2)], true);
     assert.equal(ta.value, 'Start. One. End.');
     p.clock = 1.0; ta.click(ta.value.length);
-    // "Two." was spoken (1.2) but ■ came before it arrived live.
-    p.finishReply = { text: 'One. Two.', words: [w('One.', 0.2), w('Two.', 1.2)] };
-    // It still lands at the moved caret.
     p.say([w('Two.', 1.2)], true);
     p.finishReply = { text: 'Won. Too.', words: [w('Won.', 0.2), w('Too.', 1.2)] };
     assert.equal(await dictate.finish(), 'replaced');
@@ -374,5 +371,210 @@ describe('live dictation by word times — each word where the caret was when it
     assert.equal(ta.value, 'too kept. dropped');
     await dictate.cancel();
     assert.equal(ta.value.trim(), 'kept.');
+  });
+});
+
+// ── The second review (2026-12-25): each finding reproduced first ─────────
+
+describe('word placement — second review', () => {
+  let ta: FakeTextarea;
+  let p: TimedProvider;
+  const begin = async (value: string, caret = value.length) => {
+    ta.value = value;
+    ta.selectionStart = ta.selectionEnd = caret;
+    await dictate.start({ initialCursor: caret, provider: p });
+  };
+  beforeEach(() => {
+    ta = new FakeTextarea();
+    activeElementRef = ta;
+    dictate.init(ta as unknown as HTMLTextAreaElement);
+    p = new TimedProvider();
+  });
+  afterEach(async () => {
+    await dictate.stop();
+    activeElementRef = null;
+  });
+
+  it('R1: move, speak, ■ at once — the final places the words of a segment that had none live yet', async () => {
+    await begin('Start. End.', 6);
+    p.say([w('One.', 0.2)], true);
+    p.clock = 1.0; ta.click(ta.value.length);
+    // "Two." (1.2) never arrived live: ■ came first.
+    p.finishReply = { text: 'One. Two.', words: [w('One.', 0.2), w('Two.', 1.2)] };
+    assert.equal(await dictate.finish(), 'replaced');
+    assert.equal(ta.value, 'Start. One. End. Two.');
+  });
+
+  it('R1: no live words at all, two carets — the final lands at both', async () => {
+    await begin('alpha  omega', 6);
+    p.clock = 1.0; ta.click(0);
+    p.finishReply = { text: 'Red. Blue.', words: [w('Red.', 0.2), w('Blue.', 1.2)] };
+    assert.equal(await dictate.finish(), 'replaced');
+    assert.equal(ta.value, 'Blue alpha red omega');
+  });
+
+  it('R1: an edited segment keeps its text, and words it never showed are added after it; an empty segment gets its own', async () => {
+    await begin('Z', 0);
+    p.say([w('one', 0.1)], true);
+    p.clock = 1.0; ta.edit(0, 3, 'ONE');            // edits seg0 and moves (seg1 after "ONE")
+    p.clock = 2.0; ta.click(ta.value.length);
+    p.finishReply = { text: 'one two three', words: [w('one', 0.1), w('two', 0.6), w('three', 2.2)] };
+    assert.equal(await dictate.finish(), 'replaced');
+    assert.equal(ta.value, 'ONE two Z three');
+  });
+
+  it('R1: a segment a revision emptied gets the final\'s words back', async () => {
+    await begin('X. ', 3);
+    p.say([w('Red', 0.1)]);
+    p.clock = 1.0; ta.click(0);
+    p.say([w('Blue', 1.5)]);                        // the revision moved every word to the second segment
+    assert.equal(ta.value, 'Blue X. ');
+    p.finishReply = { text: 'Red. Blue.', words: [w('Red.', 0.1), w('Blue', 1.5)] };
+    assert.equal(await dictate.finish(), 'replaced');
+    assert.equal(ta.value, 'Blue X. Red.');
+  });
+
+  it('R2: typing over a selection (well after making it) — a late word does not delete what was typed', async () => {
+    await begin('hello world', 0);
+    p.clock = 1.0; ta.click(6, 11);                 // selects "world"
+    p.clock = 1.5; ta.type('there');                // types over it
+    p.say([w('actually', 1.2)], true);
+    assert.ok(ta.value.includes('there'), ta.value);
+    assert.ok(ta.value.includes('actually'), ta.value);
+  });
+
+  it('R2: collapsing a selection (well after making it) — the selection is no longer replaced', async () => {
+    await begin('alpha  omega', 6);
+    p.clock = 1.0; ta.click(1, 4);
+    p.clock = 1.4; ta.click(1);
+    p.say([w('blue', 1.2)], true);
+    assert.equal(ta.value, 'a blue lpha  omega');
+  });
+
+  it('R3: two-pass correction flashes point at the corrected words after every write', async () => {
+    const quotes = await import('../src/composerQuotes.ts');
+    await begin('Start. End.', 6);
+    p.say([w('One.', 0.2)], true);
+    p.clock = 1.0; ta.click(0);
+    p.say([w('Two.', 1.2)], true);
+    assert.equal(ta.value, 'Two. Start. One. End.');
+    p.finishReply = { text: 'Won. Twenty-two.', words: [w('Won.', 0.2), w('Twenty-two.', 1.2)] };
+    assert.equal(await dictate.finish(), 'replaced');
+    const v = ta.value;
+    const flashed = (quotes.currentFlash() ?? []).map(([a, b]) => v.slice(a, b));
+    assert.deepEqual(flashed.map((x) => x.replace(/[^A-Za-z-]/g, '')), ['Twenty-two', 'Won'], `${v} ${JSON.stringify(quotes.currentFlash())}`);
+    const r = quotes.currentFlash()!;
+    assert.ok(r.every((x, i) => i === 0 || r[i - 1][1] <= x[0]), 'in order, not overlapping');
+  });
+
+  it('R4: a tap that MOVES the caret (focus, then selectionchange) still takes it — no programmatic selection', async () => {
+    await begin('', 0);
+    p.say([w('hello', 0.1), w('world', 0.4)], true);
+    const before = ta.programmaticSelections;
+    activeElementRef = null;                        // the composer was not focused (iPhone)
+    ta.focus();
+    ta.dispatchEvent({ type: 'focus' });
+    p.clock = 1.0; ta.click(5);
+    p.say([w('big', 1.2)]);
+    p.say([w('big', 1.2), w('wide', 1.5)], true);
+    assert.equal(ta.programmaticSelections, before, 'no setSelectionRange right after the tap');
+    assert.ok(ta.value.startsWith('hello big wide'), ta.value);
+  });
+
+  it('R6: typing a word for longer than 0.3 s is one move — no spoken word lands inside it', async () => {
+    await begin('', 0);
+    let t = 1.0;
+    for (const ch of 'important') { p.clock = t; ta.type(ch); t += 0.12; }
+    p.say([w('check', 1.1), w('this', 1.5)], true);
+    assert.ok(/\bimportant\b/.test(ta.value), ta.value);
+  });
+
+  it('R8: an untimed final after a timed interim stays where the interim was', async () => {
+    await begin('alpha  omega', 6);
+    p.say([w('red', 0.1, 0.4)]);
+    p.clock = 1.0; ta.click(0);
+    p.clock = 1.2; p.untimed('Red.', true);
+    assert.equal(ta.value, 'alpha red omega');
+  });
+
+  it('R9: a user\'s selection starting where an earlier segment inserts does not grow over the new words', async () => {
+    await begin('alpha omega', 5);
+    p.clock = 0.5; ta.click(5, 11);                 // selects " omega"
+    p.say([w('red', 0.1)], true);
+    assert.equal(ta.value.slice(ta.selectionStart, ta.selectionEnd), ' omega');
+  });
+
+  it('R10: after a move into a phrase, a new word refined earlier than the last shown word\'s end still arrives', async () => {
+    await begin('alpha  omega', 6);
+    p.say([w('red', 0.10, 0.45), w('fox', 0.45, 0.85)]);
+    p.clock = 1.0; ta.click(9);
+    p.say([w('red', 0.10, 0.45), w('fox', 0.45, 0.78), w('jumps', 0.78, 1.10)], true);
+    assert.ok(ta.value.includes('jumps'), ta.value);
+    assert.equal(ta.value.split('fox').length, 2, 'fox once');
+  });
+
+  it('R11: an unobserved edit before ■ is caught up first', async () => {
+    await begin('', 0);
+    p.say([w('Hello', 0.1), w('world', 0.4)], true);
+    ta.value = 'PREFIX ' + ta.value;                // no input event
+    p.finishReply = { text: 'Hello world.', words: [w('Hello', 0.1), w('world.', 0.4)] };
+    assert.equal(await dictate.finish(), 'replaced');
+    assert.equal(ta.value, 'PREFIX hello world.');
+  });
+
+  it('R11: an unobserved edit does not leave the join rule pointing at old offsets', async () => {
+    await begin('', 0);
+    p.say([w('I', 0), w('want', 0.1), w('to.', 0.2)], true);
+    ta.value = 'Ok. ' + ta.value;                   // no input event
+    ta.selectionStart = ta.selectionEnd = ta.value.length;
+    p.say([w('go', 0.5)], true);
+    assert.ok(!/Ok\b(?!\.)/.test(ta.value) && ta.value.startsWith('Ok. '), `the typed full stop stays: ${ta.value}`);
+  });
+
+  it('R12: two-pass removing a segment\'s words leaves no stray space', async () => {
+    await begin('omega', 0);
+    p.say([w('red', 0.1)], true);
+    assert.equal(ta.value, 'red omega');
+    p.clock = 1.0; ta.click(ta.value.length);
+    p.say([w('blue', 1.2)], true);
+    p.finishReply = { text: 'Blue.', words: [w('blue', 1.2)] };
+    assert.equal(await dictate.finish(), 'replaced');
+    assert.equal(ta.value, 'omega blue');
+  });
+
+  it('R13: an untimed phrase stays put when a move lands in the same clock frame', async () => {
+    await begin('a', 1);
+    p.untimed('a1', true);
+    p.clock = 1.0; ta.click(0);
+    p.untimed('hello');
+    ta.click(ta.value.length);                      // same 20 ms frame (clock unchanged)
+    p.untimed('hello world');
+    assert.equal(ta.value, 'hello world a a1');
+  });
+
+  it('R14: typing a space just before a segment\'s leading space is not an edit inside it', async () => {
+    await begin('alpha', 5);
+    p.say([w('red', 0.1)]);
+    assert.equal(ta.value, 'alpha red');
+    p.clock = 1.0; ta.click(5);
+    ta.type(' ');
+    // Still its own: the revision rewrites it (a settled one would keep "red").
+    p.say([w('rad', 0.1), w('fox', 0.4)], true);
+    assert.equal(ta.value, 'alpha rad fox');
+  });
+
+  it('R5: a chat switch with several carets — the complete take is placed by its stamps in the origin\'s draft', async () => {
+    await begin('Start. End.', 6);
+    p.say([w('One.', 0.2)], true);
+    p.clock = 1.0; ta.click(ta.value.length);
+    p.say([w('Two.', 1.2)], true);
+    const draft = ta.value;                          // saved as the origin's draft at the switch
+    assert.equal(draft, 'Start. One. End. Two.');
+    await dictate.stop();
+    ta.value = '';                                   // the other chat's composer
+    const placed = dictate.placeFinalInText(draft, { text: 'One. Two. Three.', words: [w('One.', 0.2), w('Two.', 1.2), w('Three.', 2.0)] });
+    assert.equal(placed, 'Start. One. End. Two. Three.');
+    assert.equal(ta.value, '', 'the composer on screen is untouched');
+    assert.equal(dictate.placeFinalInText(draft, { text: 'x' }), null, 'no word times: nothing to place by');
   });
 });

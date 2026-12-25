@@ -574,31 +574,77 @@ async def test_untimed_provider_sends_no_words_field(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_words_count_against_the_event_budget(monkeypatch):
-    """Retained finals are counted with their words: the budget that ends a
-    take early (overflow → the client's complete recording) sees the real
-    size, so words can never blow it silently."""
-    monkeypatch.setattr(stt_bridge, "peer_stt", lambda *_: Speech())
-    config = SimpleNamespace(stt=SimpleNamespace(provider="deepgram"))
-    timed = dictation_socket.Take(vp.dictation_start("c", "a", [], words=True), config)
-    plain = dictation_socket.Take(vp.dictation_start("c", "b", []), config)
-    try:
-        words = [["word", 1.0, 1.25]] * 20
-        event = vp.stream_words(" ".join(["word"] * 20), True, words=words)
-        assert timed.event_sink(event)
-        assert timed.event_bytes == len(__import__("json").dumps(vp.encode(event, "socket")))
-        monkeypatch.setattr(dictation_socket, "MAX_EVENT_BYTES", timed.event_bytes * 3 - 1)
-        assert timed.event_sink(event) and not timed.event_sink(event)
-        assert timed.overflow
-        # The same text without words fits three times over.
-        plain_event = vp.stream_words(event["text"], True)
-        assert all(plain.event_sink(plain_event) for _ in range(3))
-    finally:
-        timed.stop()
-        plain.stop()
+@pytest.mark.parametrize("words", [False, True])
+async def test_words_count_against_the_event_budget(monkeypatch, words):
+    """Retained finals count with their words: a budget that five plain finals
+    fit is overflowed by the same finals with words — the take ends with
+    take_limit (the client then uses its complete recording), never silently."""
+    class Wordy(Speech):
+        async def stream(self, source):
+            async for pcm in source:
+                yield Transcript("word " * 10, True, words=[("word", .1 * k, .1 * k + .05) for k in range(10)])
+
+    plain = len(__import__("json").dumps(vp.encode(vp.stream_words("word " * 10, True), "socket")))
+    monkeypatch.setattr(dictation_socket, "MAX_EVENT_BYTES", plain * 6)
+    async with client(monkeypatch, Wordy()) as http:
+        ws = await http.ws_connect(PATH)
+        await ws.send_json(vp.dictation_start("c", "t", [], words=words))
+        assert await ws.receive_json() == vp.ack(0)
+        for i in range(1, 6):
+            await ws.send_bytes(frame(i))
+            await asyncio.sleep(.02)
+        messages = []
+        while True:
+            m = await ws.receive(timeout=2)
+            if m.type != web.WSMsgType.TEXT:
+                break
+            messages.append(m.json())
+            if vp.kind(messages[-1]) == "error" or len(messages) >= 5:
+                break
+        assert (vp.error("take_limit") in messages) is words
 
 
 def test_take_words_filters_one_word_at_a_time():
     assert vp.take_words([("a", 0, .1), ("", .1, .2), ("b", .3, .2), ("c", float("nan"), 1), ("d", .4, .5)], 1) == [
         ["a", 1.0, 1.1], ["d", 1.4, 1.5]]
     assert vp.take_words(None, 0) == []
+
+
+class Mixed(Speech):
+    """Odd frames get word times, even ones none (a provider that sometimes omits them)."""
+
+    async def stream(self, source):
+        async for pcm in source:
+            i = pcm[0]
+            yield Transcript(str(i), True, words=[(str(i), (i - 1) * .02, i * .02)] if i % 2 else None)
+
+
+@pytest.mark.asyncio
+async def test_a_joined_final_with_untimed_phrases_carries_no_words(monkeypatch):
+    """Two-pass off: the joined live finals keep every phrase's text; when some
+    came without times, the words would not cover the text, so none are sent
+    (the client then keeps the live words rather than dropping a phrase)."""
+    async with client(monkeypatch, Mixed()) as http:
+        ws = await http.ws_connect(PATH)
+        await ws.send_json(vp.dictation_start("c", "t", [], words=True))
+        assert await ws.receive_json() == vp.ack(0)
+        for i in range(1, 3):
+            await ws.send_bytes(frame(i))
+        await transcripts(ws, 2)
+        await ws.send_json(vp.finish(False))
+        assert await ws.receive_json(timeout=2) == vp.ack(2)
+        assert await ws.receive_json(timeout=2) == vp.dictation_result("t", text="1 2")
+
+
+@pytest.mark.asyncio
+async def test_no_live_words_with_times_means_no_words_field(monkeypatch):
+    async with client(monkeypatch, Speech()) as http:
+        ws = await http.ws_connect(PATH)
+        await ws.send_json(vp.dictation_start("c", "t", [], words=True))
+        assert await ws.receive_json() == vp.ack(0)
+        for i in range(1, 3):             # untimed interim "1", final "2"
+            await ws.send_bytes(frame(i))
+        await transcripts(ws, 2)
+        await ws.send_json(vp.finish(False))
+        assert await ws.receive_json(timeout=2) == vp.ack(2)
+        assert "words" not in await ws.receive_json(timeout=2)

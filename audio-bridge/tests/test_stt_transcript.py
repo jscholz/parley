@@ -148,3 +148,18 @@ async def test_a_recovered_final_carries_its_interim_word_times():
         {"type": "transcript", "text": "lost words", "is_final": True, "role": "user", "words": timed},
         {"type": "transcript", "text": "", "is_final": True, "role": "user"},
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_final_keeps_its_times_across_a_provider_reconnect():
+    """The interim's words are put on the take clock when they arrive: a
+    provider reconnect before the recovery (a new stream, a new offset) must
+    not shift them again (second review, finding 7)."""
+    peer = _FakePeer()
+    peer.timed_words = True
+    peer.extra = {"stt_take_offset_s": 0.0}
+    await _handle_transcript(peer, Transcript(text="hello", is_final=False, words=[("hello", 5.0, 5.4)]))
+    peer.extra["stt_take_offset_s"] = 10.0          # stream 2 opened after 500 frames
+    await _handle_transcript(peer, Transcript(text="", is_final=True))
+    assert peer.data_channel.sent[1] == {"type": "transcript", "text": "hello", "is_final": True,
+                                         "role": "user", "words": [["hello", 5.0, 5.4]]}

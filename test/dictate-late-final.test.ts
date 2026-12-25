@@ -355,7 +355,7 @@ describe('dictate — late final after user-driven reset', () => {
     assert.equal(countOccurrences(textarea.value, 'Hello world'), 1);
   });
 
-  it('re-anchors when the buffer shifts under a live anchor without a fired event (the dupe bug)', () => {
+  it('catches up an edit made without a fired event before the next splice (the dupe bug)', () => {
     // Repro the reported "duplicate of the chunk between old and new
     // cursor" bug. On iOS WKWebView a user edit / caret move can be
     // coalesced or arrive as a composition/autocorrect mutation that

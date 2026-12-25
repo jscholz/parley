@@ -39,6 +39,9 @@ class Take:
         self.timed_words = start.get("words") is True
         self.final_words = []
         self.interim_words = []
+        # Every phrase so far came with word times (a joined final's words
+        # then cover all of its text; otherwise it goes without).
+        self.all_timed = True
         # degraded: the live stream missed audio at some point (sticky — the
         # joined live finals are then incomplete). stt_down: the provider is
         # down right now (cleared by stt-up) — only then is waiting for queue
@@ -69,6 +72,8 @@ class Take:
         if vp.kind(event) == "transcript":
             self.interim = event["text"].strip()
             self.interim_words = event.get("words") or []
+            if self.interim and event["is_final"] and not self.interim_words:
+                self.all_timed = False
             if event["is_final"]:
                 if self.interim:
                     self.finals.append(self.interim)
@@ -127,8 +132,9 @@ class Take:
             if self.degraded or not self.audio.empty():
                 return vp.dictation_result(self.peer_id, error="incomplete stream")
             text = " ".join(self.finals + [self.interim]).strip()
-            if self.timed_words:
-                return vp.dictation_result(self.peer_id, text=text, words=self.final_words + self.interim_words)
+            words = self.final_words + self.interim_words
+            if self.timed_words and self.all_timed and (not self.interim or self.interim_words) and words:
+                return vp.dictation_result(self.peer_id, text=text, words=words)
             return vp.dictation_result(self.peer_id, text=text)
         finally:
             job.cancel()

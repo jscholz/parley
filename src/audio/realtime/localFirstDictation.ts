@@ -45,6 +45,8 @@ export type LocalFirstOptions = {
 export type TakeOutcome = {
   /** The bridge's transcript of the complete take, or null. */
   text: string | null;
+  /** Its word times on the take's clock, when the bridge sent them. */
+  words: readonly TimedWord[] | null;
   /** Why there is no text (null when there is). */
   miss: FinishMiss | null;
   /** Live words reached the composer during the take. */
@@ -229,7 +231,7 @@ export class LocalFirstSTTProvider implements STTProvider {
     // A newer take may have started meanwhile (it cannot while the host
     // settles, but never let this one write over it).
     if (this.link !== link) return timed;
-    this.result = { text, miss, hadWords: this.hadWords, backlogAtStopMs: backlog * FRAME_MS, coveredSeq: this.coveredSeq };
+    this.result = { text, words: text === null ? null : link.resultWords, miss, hadWords: this.hadWords, backlogAtStopMs: backlog * FRAME_MS, coveredSeq: this.coveredSeq };
     log(`[dictate-local] finish: ${text !== null ? `bridge transcript (${text.length} chars, complete take)` : `no transcript (${miss})`}`
       + ` · take ${Math.round(link.buffer.durationMs / 100) / 10} s · backlog at stop ${backlog * FRAME_MS} ms · sockets ${link.connects}`);
     return timed;

@@ -182,5 +182,47 @@ export default async function run({ page, log }) {
   await waitDictationOver(page, 'f');
   log('f ✓ moved while the link was down: placement exact once the words arrived');
 
+  // ── g/h/i: move, speak, and stop at once — ■, Enter, ⌘/Ctrl+Enter — before
+  // the new words arrive live: the complete-take final places them by their
+  // stamps; nothing spoken is lost, and a send carries every word. ──
+  for (const [label, act] of [
+    ['g (■)', () => page.evaluate(() => document.querySelector('.memo-bar .memo-stop')?.click())],
+    ['h (Enter)', () => page.keyboard.press('Enter')],
+    ['i (Ctrl+Enter)', () => page.keyboard.press('Control+Enter')],
+  ]) {
+    await begin(label, 'alpha  omega', 6);
+    await waitClock(0.8);
+    say([['red', 0.1, 0.4]], true);
+    await expect(label, 'alpha red omega');
+    const mv = await move(key('Home'));
+    bridge.finalText = () => 'Red. Blue.';
+    bridge.finalWords = () => [['Red.', 0.1, 0.4], ['Blue.', mv.after + 0.05, mv.after + 0.3]];
+    const lines = await page.evaluate(() => document.querySelectorAll('#transcript .line.s0').length);
+    await act();
+    await waitDictationOver(page, label);
+    if (label.startsWith('i')) {
+      await pollUntil(page, (n) => {
+        const ls = document.querySelectorAll('#transcript .line.s0');
+        const t = ls.length > n ? ls[ls.length - 1].textContent : '';
+        return /Blue/.test(t) && /\bred\b/i.test(t) && /alpha/.test(t);
+      }, lines, { timeout: 5_000, label: `${label}: the sent message must carry every word` });
+    } else {
+      await expect(label, 'Blue alpha red omega');
+    }
+    log(`${label} ✓ moved, spoke, stopped at once: the word that never arrived live is at the new caret`);
+  }
+
+  // ── j: ✕ — the words in flight go; settled ones stay at their carets ──
+  await begin('j', 'alpha  omega', 6);
+  await waitClock(0.8);
+  say([['red', 0.1, 0.4]], true);
+  const mj = await move(key('Home'));
+  say([['blue', mj.after + 0.05, mj.after + 0.3]]);
+  await expect('j', 'blue alpha red omega');
+  await page.evaluate(() => document.querySelector('.memo-bar .memo-trash')?.click());
+  await waitDictationOver(page, 'j');
+  assert((await composerValue(page)).replace(/\s+/g, ' ').trim() === 'alpha red omega', `j: ✕ keeps the settled words, got "${await composerValue(page)}"`);
+  log('j ✓ ✕ dropped only the phrase in flight');
+
   await resetServerSettings(page, { dictateRealtime: true });
 }

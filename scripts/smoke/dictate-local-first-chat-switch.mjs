@@ -95,5 +95,42 @@ export default async function run({ page, log }) {
     `B: the origin's draft holds every word once: "${draftB}"`);
   assert(await page.evaluate(() => (document.getElementById('composer-input')?.value ?? '') === ''), 'B: nothing lands in B');
   log(`B ✓ switched while behind: the complete-take transcript replaced the live words in the origin's draft (${words.length} words)`);
+
+  // ── C: words at TWO carets, link behind at the switch → the complete take
+  // (with word times) is placed by its stamps in the origin's draft: the
+  // words the live text did not cover are not lost (2026-12-25 review). ──
+  bridge.finalText = null;
+  await page.evaluate(async (a) => { (await import('/build/composerDrafts.mjs')).replaceDraft(a, ''); }, CHAT_A);
+  await clickRow(page, CHAT_A);
+  await settleAt(page, 'LF-A-SEED');
+  await setLiveDictation(page, { twoPass: true });
+  await page.evaluate(() => {
+    const ta = document.getElementById('composer-input');
+    ta.value = 'Start. End.';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await tapLiveDictation(page, 6);
+  await waitRecording(page, 'C');
+  await pollUntil(page, liveWordCount, undefined, { timeout: 8_000, label: 'C: no live words' });
+  await page.evaluate(() => { const ta = document.getElementById('composer-input'); ta.focus(); });
+  await page.keyboard.press('End');
+  const before = await page.evaluate(() => ((document.getElementById('composer-input')?.value ?? '').match(/\bw\d+\b/gi) || []).length);
+  await pollUntil(page, (n) => ((document.getElementById('composer-input')?.value ?? '').match(/\bw\d+\b/gi) || []).length > n,
+    before, { timeout: 8_000, label: 'C: no live words after the move' });
+  bridge.silent = true;
+  await page.waitForTimeout(1_200);
+  await clickRow(page, CHAT_B);
+  bridge.silent = false;
+  await settleAt(page, 'LF-B-SEED');
+  await waitDictationOver(page, 'C');
+  const finC = bridge.finishes.at(-1);
+  const n = Math.ceil(finC.seq / FRAMES_PER_WORD);
+  await pollUntil(page, async ([a, k]) => ((await (await import('/build/composerDrafts.mjs')).getDraft(a)).match(/\bw\d+\b/gi) || []).length >= k,
+    [CHAT_A, n], { timeout: 15_000, label: 'C: the words spoken while behind never reached the origin\'s draft' });
+  const draftC = await draftFor(page, CHAT_A);
+  const got = wordsIn(draftC);
+  assert(got.length === n && [...got].sort((x, y) => x - y).every((k, i) => k === i + 1), `C: every word once: "${draftC}"`);
+  assert(/^Start\. w1\b/i.test(draftC) && /End\. w\d+/.test(draftC), `C: words at both carets: "${draftC}"`);
+  log(`C ✓ two carets, switched while behind: all ${n} words in the origin's draft, each at its caret`);
   await resetServerSettings(page, { dictateRealtime: true });
 }

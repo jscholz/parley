@@ -32,6 +32,8 @@
  *
  *   anchor   where the caret was at the stamp; the segment's text starts here
  *   live     end of its settled text (finals; text a user edit settled)
+ *            — a settle drops later revisions of the words it showed: any
+ *            word starting before the middle of the last of them
  *   end      end of its text; [live, end) is exactly `liveWritten`
  *   wordsEnd end of its last final's words (the join rule), or null
  *   selEnd   a selection the user made there: its first words replace it
@@ -66,23 +68,27 @@
  *
  *   • Caret move (selectionchange, or typing — the caret moved): stamped as a
  *     new segment at the caret. If the newest segment never got a word and
- *     was made less than MERGE_S ago (untimed: at any age), it moves there
- *     instead: a held arrow key or a typed word is one move, not one per
- *     keystroke, and the words spoken during it go after it. The caret then
- *     follows the new segment's words again, as it would follow typing.
+ *     its last move was less than MERGE_S ago (providers with no take
+ *     clock: at any age), it moves there instead: a held arrow key or a typed
+ *     word is one move, however long, and the words spoken during it go
+ *     after it. A selection waiting for words is dropped by any later move or
+ *     by typing over it. The caret then follows the new segment's words, as
+ *     it would follow typing — unless the move is part of a tap that focused
+ *     the composer (below).
  *   • Edit (input): diffed against what we last saw (util/textAnchor.diffEdit)
  *     and applied to every segment like a write. An edit INSIDE a segment's
  *     text settles that segment (its in-flight words are the user's now;
  *     their revisions are dropped) and keeps it out of two-pass; words it
  *     has not shown yet still arrive, after it. Any edit ends the join rule.
- *   • Focus (a tap) with the caret where it was: the caret is the user's — no
- *     programmatic caret moves until the next caret move (iOS WebKit holds
- *     the keyboard back while selection is set programmatically). Coming
- *     back to the WINDOW is not a tap (refocusIsWindowReturn).
+ *   • Focus (a tap): the caret is the user's — no programmatic caret moves
+ *     until a later caret move (iOS WebKit holds the keyboard back while
+ *     selection is set programmatically); the tap's own selectionchange
+ *     (within TAP_GESTURE_MS) does not hand it back. Coming back to the
+ *     WINDOW is not a tap (refocusIsWindowReturn).
  *   • A move or edit we were not told about (coalesced WebKit events, a
  *     transcript that beat its selectionchange) is caught up before every
- *     transcript (syncWithComposer); a segment whose in-flight text is no
- *     longer what we wrote is re-anchored at the caret (resyncIfStale).
+ *     transcript, two-pass swap and clear (syncWithComposer): the value is
+ *     diffed against what we last saw, so every write lands in its terms.
  *
  * ── Fitting, the join rule and two-pass (2026-12-17) ──────────────────
  *
@@ -92,10 +98,14 @@
  * UTTERANCE END (an empty final): the segment that took the last final gets
  * a trailing space unless whitespace already borders it.
  * TWO-PASS (finish()): the complete-take transcript replaces the live words.
- * With word times, per segment: each segment the user did not edit or move
- * into gets its own share of the final words, in place. Without times, only
- * a take that is still one untouched segment the user did not type around
- * (as before). The local-first host's batch route (no word times) swaps its
+ * With word times it is placed by the stamps into EVERY segment, also one
+ * whose words never arrived live (he moved, spoke and pressed ■ at once): a
+ * segment the user did not edit or move into gets its share in place (or
+ * loses its live words when it has none); one he did keeps its text and gets
+ * only the words it never showed, after it. After a chat switch the same
+ * placement runs on the origin's draft (placeFinalInText). Without times,
+ * only a take that is still one untouched segment the user did not type
+ * around (as before). The local-first host's batch route (no word times) swaps its
  * transcript in only for such a passage (passageRange); otherwise the live
  * words stay and only the audio they do not cover is transcribed, landing
  * after the newest segment (tailPosition). A bridge that lost the take and
@@ -114,7 +124,7 @@ import * as dictationBinding from '../../dictationBinding.ts';
 import { dictationVocabulary } from '../../composer.ts';
 import { flashCorrections, refreshMuted, setMutedSource } from '../../composerQuotes.ts';
 import { changedRanges } from '../../dictationDiff.ts';
-import { pauseStopAt, replaceDictated, spliceLive } from '../../dictationSplice.ts';
+import { pauseStopAt, spliceLive } from '../../dictationSplice.ts';
 import { phrase, placeWords, usableWords } from '../../dictationPlacement.ts';
 import { log, diag } from '../../util/log.ts';
 import { diffEdit } from '../../util/textAnchor.ts';
@@ -168,11 +178,19 @@ interface Segment {
   wrote: boolean;
   /** Whitespace at the end of its text (after its last word). */
   trailing: number;
+  /** Latest start of any word written here (what it has shown). */
+  heard: number;
+  /** Take time of the last caret move that made or moved it (MERGE_S). */
+  movedAt: number;
 }
 
 /** A move this soon after the newest (still wordless) segment's stamp moves
  *  that segment rather than making another (seconds of take time). */
 const MERGE_S = 0.3;
+/** A selectionchange this soon after a tap's focus is part of that tap. */
+const TAP_GESTURE_MS = 600;
+/** When the user last tapped (focused) the composer, Date.now(); 0: never. */
+let tappedAt = 0;
 
 let active = false;
 /** Following the user's edits and moves: from start() (the microphone may
@@ -188,6 +206,9 @@ let reading: Segment[] = [];
 let counter = 0;
 /** An untimed phrase in flight: the stamp its words take. */
 let hyp: { at: number } | null = null;
+/** A timed phrase in flight: its first word's start (an untimed event in it
+ *  is placed there, not by its arrival). */
+let timedPhraseAt: number | null = null;
 /** A transcript with word times arrived this take. */
 let timedTake = false;
 /** The user typed during this take (untimed two-pass keeps the live text). */
@@ -456,49 +477,110 @@ export async function finish(opts: { timeoutMs?: number } = {}): Promise<'replac
 }
 
 /** Swap the live words for the complete-take transcript. False when nothing
- *  changed (the composer holds another chat, nothing replaceable, an empty
+ *  changed (the composer holds another chat, nothing to place, an empty
  *  transcript). */
 function replacePassage(final: TimedText): boolean {
   if (!composerInput || !final.text.trim()) return false;
-  if (dictationBinding.routeDictation({ focusedId: dictationBinding.captureOrigin(), originChatId }) === 'draft') return false;
+  if (!onOrigin()) return false;
+  // An edit we were not told about first: the offsets below are in its terms.
+  syncWithComposer();
+  return placeFinal(final, true);
+}
+
+/** Place the complete-take transcript (see finish()). With word times, by
+ *  the stamps, into EVERY segment — one that never got its words live too
+ *  (he moved, spoke and pressed ■ before they arrived): an untouched segment
+ *  is rewritten with its share (emptied when it has none); one he edited or
+ *  moved into keeps its text and gets only the words it never showed, after
+ *  it. Without word times: only a take that is one untouched segment he did
+ *  not type around. */
+function placeFinal(final: TimedText, flash: boolean): boolean {
+  if (!composerInput) return false;
   const words = usableWords(final.words);
-  const targets: Array<{ s: Segment; text: string }> = [];
-  if (words) {
-    const parts = placeWords(words, segments.map((s) => s.at));
-    segments.forEach((s, i) => { if (s.wrote && replaceable(s)) targets.push({ s, text: phrase(parts[i]) }); });
-  } else if (segments.length === 1 && segments[0].wrote && replaceable(segments[0]) && !typed) {
-    targets.push({ s: segments[0], text: final.text });
-  }
-  if (!targets.length) return false;
-  let caret = composerInput.selectionStart ?? composerInput.value.length;
-  const before = composerInput.value;
-  const flashes: Array<{ start: number; end: number }> = [];
   let changed = false;
-  for (const { s, text } of targets) {
-    const value = composerInput.value;
-    const stop = s.end - s.trailing;
-    if (stop <= s.anchor) continue;
-    const r = replaceDictated(value, s.anchor, stop, text, vocabulary());
-    // No words of the final fell in this segment: its live words go.
-    const insert = r ? r.insert : '';
+  const flashes: Array<{ s: Segment; ranges: Array<{ start: number; end: number }> }> = [];
+  let caret = composerInput.selectionStart ?? composerInput.value.length;
+  const replace = (s: Segment, text: string) => {
+    const value = composerInput!.value;
     const start = s.anchor;
-    if (r) for (const c of changedRanges(value.slice(start, stop), insert)) flashes.push({ start: start + c.start, end: start + c.end });
+    const stop = Math.max(start, s.end - s.trailing);
+    // No words of the final here: its live words go, with their spaces.
+    const end = text ? stop : s.end;
+    if (!text && end === start) return;
+    const fit = text ? spliceLive(text, value.slice(0, start), value.slice(end), vocabulary()) : { insert: '', wordsEnd: 0 };
+    if (text && stop > start) flashes.push({ s, ranges: changedRanges(value.slice(start, stop), fit.insert) });
     // The caret: one before stays; one at or inside goes to the end of the
     // new words; one after moves with the text.
-    caret = caret <= start ? caret : caret <= stop ? start + (r ? r.wordsEnd - start : 0) : caret + insert.length - (stop - start);
-    writeRange(start, stop, insert, s);
-    s.end = s.end + insert.length - (stop - start);
+    caret = caret < start || (caret === start && stop > start) ? caret
+      : caret <= end ? start + fit.wordsEnd : caret + fit.insert.length - (end - start);
+    writeRange(start, end, fit.insert, s);
+    s.end = start + fit.insert.length + (s.end - end);
     s.live = s.end;
     s.liveWritten = '';
     s.wordsEnd = null;
+    if (fit.insert) s.wrote = true;
     noteTrailing(s);
     changed = true;
+  };
+  if (words) {
+    const parts = placeWords(words, segments.map((x) => x.at));
+    segments.forEach((s, i) => {
+      if (replaceable(s)) { replace(s, phrase(parts[i])); return; }
+      const unseen = parts[i].filter((w) => w[1] > s.heard);
+      if (!unseen.length) return;
+      const before = caret;
+      const len = composerInput!.value.length;
+      const end = s.end;
+      writeLive(s, phrase(unseen), true, -Infinity);
+      if (before >= end) caret = before + composerInput!.value.length - len;
+      changed = true;
+    });
+  } else if (segments.length === 1 && replaceable(segments[0]) && !typed && segments[0].wrote) {
+    replace(segments[0], final.text);
   }
   if (!changed) return false;
-  if (flashes.length && composerInput.value !== before) flashCorrections(flashes);
-  setCursor(Math.min(caret, composerInput.value.length));
+  if (flash && flashes.length) {
+    // Offsets now, after every write; in composer order.
+    const ranges = flashes.flatMap(({ s, ranges: rs }) => rs.map((c) => ({ start: s.anchor + c.start, end: s.anchor + c.end })))
+      .sort((a, b) => a.start - b.start);
+    flashCorrections(ranges);
+  }
+  const newest = segments[segments.length - 1];
+  setCursor(Math.min(follow && newest ? newest.end - newest.trailing : caret, composerInput.value.length));
   refreshMuted();
   return true;
+}
+
+/** A plain text standing in for the composer (placeFinalInText). */
+class TextBuffer {
+  value: string;
+  selectionStart = 0;
+  selectionEnd = 0;
+  constructor(value: string) { this.value = value; }
+  setRangeText(text: string, start: number, end: number) {
+    this.value = this.value.slice(0, start) + text + this.value.slice(end);
+  }
+  setSelectionRange(a: number, b: number) { this.selectionStart = a; this.selectionEnd = b; }
+  dispatchEvent() { return true; }
+}
+
+/** The complete-take transcript placed by its word times into `text` — the
+ *  origin's draft after a chat switch (the dictation's segments describe
+ *  it). Null without word times or when nothing changed. */
+export function placeFinalInText(text: string, final: TimedText): string | null {
+  if (!usableWords(final.words) || !final.text.trim()) return null;
+  const real = composerInput;
+  const realObserved = observedValue;
+  const realSel = lastSel;
+  const buffer = new TextBuffer(text);
+  composerInput = buffer as unknown as HTMLTextAreaElement;
+  try {
+    return placeFinal(final, false) ? buffer.value : null;
+  } finally {
+    composerInput = real;
+    observedValue = realObserved;
+    lastSel = realSel;
+  }
 }
 
 /** Segments holding words now. */
@@ -536,11 +618,11 @@ export function tailPosition(): number | null {
  *  elsewhere does not matter). Returns where the first of them began, or null
  *  (nothing removed). */
 export function clearPassage(): number | null {
-  if (!composerInput) return null;
+  if (!composerInput || !onOrigin()) return null;
+  syncWithComposer();
   const held = textSegments();
   if (!held.length || held.some((s) => !replaceable(s))) return null;
   if (passageRange() === null && !timedTake) return null;
-  if (dictationBinding.routeDictation({ focusedId: dictationBinding.captureOrigin(), originChatId }) === 'draft') return null;
   const first = held[0];
   for (const s of held) {
     writeRange(s.anchor, s.end, '', s);
@@ -600,6 +682,7 @@ function transcriptHandler(ev: TranscriptEvent): void {
       return;
     }
     apply(timed, ev.is_final);
+    timedPhraseAt = ev.is_final ? null : timed[0][1];
   } else {
     if (isLateEventFromAbandoned(trimmed)) { dlog('drop (abandoned phrase)'); return; }
     if (ev.is_final && trimmed === lastFinalText) { dlog('final drop (duplicate)'); return; }
@@ -608,11 +691,14 @@ function transcriptHandler(ev: TranscriptEvent): void {
     // A phrase the user settled (edited, moved into) that is still talking
     // past the abandon check is a new phrase.
     if (hyp && segmentAt(hyp.at).dropThrough >= hyp.at) hyp = null;
-    if (!hyp) hyp = { at: clockNow() };
+    // An untimed event in a phrase that began timed (one event's words were
+    // missing or malformed) keeps the phrase where it began.
+    if (!hyp) hyp = { at: timedPhraseAt ?? clockNow() };
     apply([[text, hyp.at, hyp.at]], ev.is_final);
     lastInterimText = ev.is_final ? '' : trimmed;
   }
   if (ev.is_final) {
+    timedPhraseAt = null;
     lastFinalText = trimmed;
     lastFinalAt = timed ? timed[0][1] : null;
     hyp = null;
@@ -630,15 +716,17 @@ function segmentAt(t: number): Segment {
  *  share of `words` (a final settles it). */
 function apply(words: readonly TimedWord[], final: boolean): void {
   const parts = placeWords(words, segments.map((s) => s.at));
-  // Iterate a copy: resyncIfStale may reorder `reading`, never `segments`.
-  segments.slice().forEach((s, i) => {
+  segments.forEach((s, i) => {
     const mine = parts[i].filter((w) => w[1] > s.dropThrough);
     const text = phrase(mine);
     if (!text && s.end === s.live) return;
-    resyncIfStale(s);
-    const through = mine.length
-      ? (timedTake && mine.some((w) => w[2] > w[1]) ? Math.max(...mine.map((w) => w[2])) - 0.0005 : Math.max(...mine.map((w) => w[1])))
-      : -Infinity;
+    // Through what its words in flight reach, for a settle: the middle of
+    // the last of them — a revision of it starts before (dropped), a word
+    // after it starts after (kept), even when the provider pulls that
+    // word's end back in (finding 10 of the second review).
+    const last = mine[mine.length - 1];
+    const through = last ? (last[1] + last[2]) / 2 : -Infinity;
+    if (last) s.heard = Math.max(s.heard, ...mine.map((w) => w[1]));
     writeLive(s, text, final, through);
   });
   refreshMuted();
@@ -718,25 +806,6 @@ function utteranceEnd(): void {
   dlog('utterance-end');
 }
 
-/** Defense in depth: before rewriting a segment's in-flight range, check it
- *  still holds what we wrote. syncWithComposer maps every edit we can see; a
- *  mismatch means one we could not (a multi-region change the single diff
- *  misread). Then the segment's text is the user's: it re-anchors at the
- *  caret, as the earlier single-anchor machine did. */
-function resyncIfStale(s: Segment): void {
-  if (!composerInput) return;
-  if (composerInput.value.slice(s.live, s.end) === s.liveWritten) return;
-  dlog('stale segment — re-anchored at the caret', { expected: s.liveWritten.slice(0, 40) });
-  const at = Math.min(composerInput.selectionStart ?? composerInput.value.length, composerInput.value.length);
-  s.anchor = s.live = s.end = at;
-  s.trailing = 0;
-  s.liveWritten = '';
-  s.wordsEnd = null;
-  s.touched = true;
-  placeInReading(s);
-  observedValue = composerInput.value;
-}
-
 /** If `text` starts with the previous final's text, strip that overlap
  *  (untimed only: a provider re-sending finalized words in an interim). */
 function stripCommittedPrefix(text: string): string {
@@ -768,6 +837,7 @@ function newSegment(at: number, anchor: number, selEnd: number | null): Segment 
   return {
     at, anchor, live: anchor, end: anchor, liveWritten: '', wordsEnd: null, selEnd,
     dropThrough: -Infinity, liveThrough: -Infinity, touched: false, wrote: false, trailing: 0,
+    heard: -Infinity, movedAt: at,
   };
 }
 
@@ -783,6 +853,9 @@ function resetTake(): void {
   lastFinalText = '';
   lastFinalAt = null;
   lastInterimText = '';
+  timedPhraseAt = null;
+  lastClock = -Infinity;
+  tappedAt = 0;
   refreshMuted();
 }
 
@@ -790,13 +863,19 @@ function timedClock(): boolean {
   return typeof activeProvider?.takeTime === 'function';
 }
 
-/** Now, on the take's clock (untimed providers: an event counter). */
+/** Now, on the take's clock (untimed providers: an event counter). Strictly
+ *  increasing: the buffer clock steps in 20 ms frames, and a stamp must never
+ *  tie with the one before it (a phrase stamped, then a move in the same
+ *  frame, would otherwise move the phrase). */
+let lastClock = -Infinity;
 function clockNow(): number {
+  let t = ++counter;
   if (timedClock()) {
-    const t = activeProvider!.takeTime!();
-    if (Number.isFinite(t)) return t;
+    const audio = activeProvider!.takeTime!();
+    if (Number.isFinite(audio)) t = audio;
   }
-  return ++counter;
+  lastClock = Math.max(t, lastClock + 1e-6);
+  return lastClock;
 }
 
 /** Put `s` in reading order at its anchor: after segments that start
@@ -835,12 +914,21 @@ function replaceable(s: Segment): boolean {
 function recordMove(start: number, end: number): void {
   const t = clockNow();
   const selEnd = end > start ? end : null;
-  for (const s of segments) if (s.anchor < start && start < s.end) settle(s, false);
-  follow = true;
+  for (const s of segments) {
+    if (s.anchor < start && start < s.end) settle(s, false);
+    // A selection made earlier is no longer his selection: nothing replaces it.
+    s.selEnd = null;
+  }
+  // The caret follows the new segment's words — unless this move is the tap
+  // that just focused the composer (iOS WebKit: see onComposerFocus).
+  follow = Date.now() - tappedAt > TAP_GESTURE_MS;
   const newest = segments[segments.length - 1];
-  if (newest && !newest.wrote && newest.end === newest.anchor && (!timedClock() || t - newest.at < MERGE_S)) {
+  // Measured from the PREVIOUS move: a word typed or an arrow key held for
+  // longer than MERGE_S is still one move.
+  if (newest && !newest.wrote && newest.end === newest.anchor && (!timedClock() || t - newest.movedAt < MERGE_S)) {
     newest.anchor = newest.live = newest.end = start;
     newest.selEnd = selEnd;
+    newest.movedAt = t;
     placeInReading(newest);
     dlog('move (merged)', { start, end });
     return;
@@ -875,10 +963,11 @@ function writeRange(start: number, end: number, text: string, owner: Segment): v
     // into a SELECTION of the new text; a phrase was left selected and the
     // next keystroke replaced it. Put the selection back ourselves: points
     // before stay, points after shift, points inside follow the new end. A
-    // caret exactly at an insertion point stays — unless it sits with the
-    // newest segment and that segment reads after the writer.
-    const tie = selStart === selEnd && !!newest && newest !== owner && newest.anchor === selStart
-      && newest.end === selStart && after(newest);
+    // caret (or a selection's start) exactly at an insertion point stays —
+    // unless it is the newest segment's (its caret, or the selection it was
+    // made with) and that segment reads after the writer.
+    const tie = !!newest && newest !== owner && newest.anchor === selStart && newest.end === selStart
+      && (selStart === selEnd || newest.selEnd === selEnd) && after(newest);
     const fix = (p: number) => (p < start ? p
       : p > end ? p + delta
       : start < p && p < end ? Math.min(p, newEnd)
@@ -939,9 +1028,10 @@ function focusComposer(): void {
 
 /** Catch up with an edit or move the events have not told us about yet. */
 function syncWithComposer(): void {
-  if (!composerInput || updating || !tracking) return;
+  if (!composerInput || updating || !segments.length || !onOrigin()) return;
+  // Also after stop(): the host may still swap or clear the words.
   if (composerInput.value !== observedValue) userEdited();
-  noteSelection();
+  if (tracking) noteSelection();
 }
 
 /** The user's selection, if it moved since we last saw it, is a caret move. */
@@ -958,9 +1048,20 @@ function noteSelection(): void {
 function userEdited(): void {
   if (!composerInput) return;
   const edit = diffEdit(observedValue, composerInput.value);
+  if (!edit) { observedValue = composerInput.value; return; }
+  // An insertion diffEdit cannot place (typing " " before " red" reads as
+  // after its space): where the caret now ends it, if that reads the same.
+  const caret = composerInput.selectionStart ?? -1;
+  if (edit.removedLen === 0 && caret === composerInput.selectionEnd) {
+    const at = caret - edit.insertedLen;
+    if (at >= 0 && at < edit.start && observedValue.slice(0, at) + composerInput.value.slice(at, caret) + observedValue.slice(at) === composerInput.value) {
+      edit.start = at;
+    }
+  }
   observedValue = composerInput.value;
-  if (!edit) return;
   typed = true;
+  // Never a typed full stop for the join rule.
+  for (const o of segments) o.wordsEnd = null;
   const s0 = edit.start;
   const e0 = s0 + edit.removedLen;
   const L = edit.insertedLen;
@@ -985,6 +1086,9 @@ function userEdited(): void {
       : s0 < p && p < e0 ? s0 + L
       : s0 === e0 ? (p === textStart ? p + L : p)
       : p === s0 ? p : p + delta);
+    // He typed or pasted over (or into) a selection waiting for words: it is
+    // no longer there to replace.
+    if (o.selEnd !== null && s0 <= o.selEnd && e0 >= o.anchor) o.selEnd = null;
     o.anchor = move(o.anchor);
     o.live = move(o.live);
     o.end = move(o.end);
@@ -1004,7 +1108,7 @@ function onUserInput(_ev: Event): void {
   // rule never touches a full stop near typed text.
   typed = true;
   for (const s of segments) s.wordsEnd = null;
-  userEdited();
+  if (composerInput.value !== observedValue) userEdited();
   // Typing moved the caret: words spoken from now on go after what was typed.
   noteSelection();
 }
@@ -1021,8 +1125,9 @@ function onComposerFocus(_ev: Event): void {
   // A tap: the caret is the user's. Stop setting the selection until they
   // move it, so iOS WebKit can present the keyboard (it holds it back while
   // the selection is set programmatically — a ~7 s stall, 2026-05).
-  if (follow) diag('[dictate] composer tapped — the caret is the user\'s until it moves');
+  if (follow) diag('[dictate] composer tapped — the caret is the user\'s until it moves again');
   follow = false;
+  tappedAt = Date.now();
 }
 
 function onUserSelectionChange(_ev?: Event): void {
