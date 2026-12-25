@@ -81,14 +81,14 @@ class WebRTCTransport(MeetingTransport):
             self.dump.instrument(self.stack)
         mix = runner.Microphone.mix
 
-        def render(room, played, near):
+        def render(room, played, near, **timing):
             if self.unmarked is not None:
                 played = self.unmarked / 32768
                 self.unmarked = None
             if self.dump:
                 self.dump.render(played, self.next_play)
                 self.next_play = None
-            return mix(room, played, near)
+            return mix(room, played, near, **timing)
 
         self.stack.enter_context(patch.object(runner.Microphone, "mix", render))
         original = live_voice.LiveSession.sent_frame
