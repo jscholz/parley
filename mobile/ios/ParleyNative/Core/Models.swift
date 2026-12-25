@@ -386,7 +386,7 @@ enum TranscriptItem: Identifiable, Hashable {
         var asks: [LiveMetadata.Turn: LiveAsk] = [:]
         for row in rows where row.role == "user" && row.origin == "live_ask" {
             guard let turn = row.liveMetadata?.turn else { continue }
-            asks[turn] = LiveAsk(row.content, attachments: row.attachments.count, metadata: row.liveMetadata)
+            asks[turn] = LiveAsk(row.content, attachments: row.attachments.count, files: row.attachments, metadata: row.liveMetadata)
         }
         if !asks.isEmpty {
             for row in rows where row.role == "assistant" && !row.spoken {
@@ -409,7 +409,7 @@ enum TranscriptItem: Identifiable, Hashable {
             if row.role == "user", row.origin == "live_ask" {
                 flush()
                 let ask = row.liveMetadata?.turn.flatMap { asks[$0] }
-                    ?? LiveAsk(row.content, attachments: row.attachments.count, metadata: row.liveMetadata)
+                    ?? LiveAsk(row.content, attachments: row.attachments.count, files: row.attachments, metadata: row.liveMetadata)
                 out.append(.liveAsk(id: row.id, ask: ask))
                 continue
             }

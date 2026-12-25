@@ -694,6 +694,31 @@ final class CallHistoryTests: XCTestCase {
         }
     }
 
+    func testHandoverSectionsDecodeNewAndOldRows() throws {
+        // New shape: the request as sent, the call lines, three stored frames, the answer time.
+        let new = #"{"id":9,"role":"user","origin":"live_ask","content":"opaque","attachments":[{"url":"/api/parley/uploads/u/1","mimeType":"image/jpeg"},{"url":"/api/parley/uploads/u/2","mimeType":"image/jpeg"},{"url":"/api/parley/uploads/u/3","mimeType":"image/jpeg"}],"live_ask":{"version":1,"live_call":"p","generation":1,"kind":"delegate","call_id":"c","user_message_id":"u","request":"Read the letter","sent_request":"[Atlas refers to you, the agent.]\nRead the letter","context":["User: the letter?","Voice: Let me look."],"pictures":3,"answer":"Tuesday.","spoken":"cut","answered_ms":6400,"some_future_field":{"x":1}}}"#
+        guard case .liveAsk(_, let ask) = TranscriptItem.fold([try decode(MessageRow.self, new)]).first else { return XCTFail() }
+        XCTAssertEqual(ask.metadata?.sent_request, "[Atlas refers to you, the agent.]\nRead the letter")
+        XCTAssertEqual(ask.frames.count, 3)
+        XCTAssertEqual(ask.sections, LiveAsk.Sections(
+            request: "[Atlas refers to you, the agent.]\nRead the letter",
+            context: ["User: the letter?", "Voice: Let me look."],
+            camera: "3 frames", outcome: "Answered in 6.4 s · cut off"))
+        XCTAssertEqual(ask.summary(), "Asked the agent: Read the letter · cut off")
+
+        // Old shape: no sent_request / answered_ms; a trailing blank context line.
+        let old = #"{"id":10,"role":"user","origin":"live_ask","content":"opaque","live_ask":{"version":1,"live_call":"p","generation":1,"kind":"delegate","call_id":"d","request":"Tomorrow?","context":["User: hi",""],"answer":"Free."}}"#
+        guard case .liveAsk(_, let older) = TranscriptItem.fold([try decode(MessageRow.self, old)]).first else { return XCTFail() }
+        XCTAssertNotNil(older.metadata)
+        XCTAssertEqual(older.sections, LiveAsk.Sections(request: "Tomorrow?", context: ["User: hi"], camera: "None", outcome: "Answered"))
+
+        // No metadata at all: parsed from the text.
+        let plain = LiveAsk("[Live call, the last things said (most recent last)]\nUser: hi\n\n[Request from the live call]\nBook it")
+        XCTAssertEqual(plain.sections, LiveAsk.Sections(request: "Book it", context: ["User: hi"], camera: "None", outcome: "No answer yet"))
+        XCTAssertEqual(LiveAsk.seconds(12_400), "12 s")
+        XCTAssertEqual(LiveAsk("x", attachments: 1).sections.camera, "1 frame")
+    }
+
     func testDelegationKeepsAnswerBubble() {
         let items = TranscriptItem.fold([
             callRow(1, "user", "[Request from the live call]\nWhat's on my calendar?", origin: "live_ask"),

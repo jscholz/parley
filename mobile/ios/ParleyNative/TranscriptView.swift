@@ -389,7 +389,7 @@ struct TranscriptItemView: View {
             .padding(.leading, 48)
             .padding(.vertical, Theme.Space.xs)
         case .liveAsk(_, let ask):
-            LiveAskView(ask: ask)
+            LiveAskView(ask: ask, api: actions.api) { url, name in actions.showImage(url, name) }
         case .parleyNote(_, let text, let label, _):
             ParleyNote(text: text, label: label)
         case .note(_, let text):
@@ -681,6 +681,8 @@ private struct VerdictMark: View {
 
 private struct LiveAskView: View {
     let ask: LiveAsk
+    let api: ParleyAPI
+    var open: (URL, String?) -> Void = { _, _ in }
     @State private var expanded = false
 
     var body: some View {
@@ -689,12 +691,22 @@ private struct LiveAskView: View {
                 withAnimation(.snappy) { expanded.toggle() }
             }
             if expanded {
+                // What the agent was given, then how it went (same sections as the web row).
+                let sections = ask.sections
                 VStack(alignment: .leading, spacing: Theme.Space.sm) {
-                    Text(ask.request).textSelection(.enabled)
-                    if ask.pictures > 0 {
-                        Label(ask.pictures == 1 ? "1 camera picture" : "\(ask.pictures) camera pictures", systemImage: "camera")
-                            .font(Theme.Fonts.caption).foregroundStyle(Theme.Colors.textSecondary)
+                    LiveAskSection(title: "Request") { Text(sections.request).textSelection(.enabled) }
+                    LiveAskSection(title: "Context from the call") {
+                        if sections.context.isEmpty {
+                            Text("None").foregroundStyle(Theme.Colors.textSecondary)
+                        } else {
+                            Text(sections.context.joined(separator: "\n")).textSelection(.enabled)
+                        }
                     }
+                    LiveAskSection(title: "Camera") {
+                        Text(sections.camera).foregroundStyle(sections.camera == "None" ? Theme.Colors.textSecondary : Theme.Colors.text)
+                        if !ask.frames.isEmpty { AttachmentGrid(files: ask.frames, api: api, open: open) }
+                    }
+                    LiveAskSection(title: "Outcome") { Text(sections.outcome) }
                     ForEach(Array(ask.tools.enumerated()), id: \.element.id) { index, step in
                         ToolStepDetail(index: index, step: step)
                     }
@@ -710,13 +722,24 @@ private struct LiveAskView: View {
                             }
                         }
                     }
-                    if !ask.context.isEmpty {
-                        ParleyNote(text: ask.context.joined(separator: "\n"), label: "Call context")
-                    }
                 }
                 .font(Theme.Fonts.small)
                 .padding(.leading, Theme.Space.lg)
             }
+        }
+    }
+}
+
+// VERIFY-COMPILE: one titled block of the expanded hand-over.
+private struct LiveAskSection<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(Theme.Fonts.caption.weight(.semibold)).foregroundStyle(Theme.Colors.textSecondary)
+                .textCase(.uppercase)
+            content()
         }
     }
 }

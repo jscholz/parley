@@ -34,6 +34,11 @@ struct LiveMetadata: Codable, Hashable {
     /// A delegation's answer on the call: yes, cut (cut off, not resumed) or no (never spoken). The bridge sets it once
     /// the call knows (docs/LIVE_VOICE.md §7); the full answer is the agent's written reply in the chat either way.
     var spoken: String?
+    /// What the agent was given (audio-bridge live_session.py sent_parts): the request exactly as sent, preamble lines
+    /// included; `context` holds the call lines as sent and `pictures` the camera frames. Absent on older rows.
+    var sent_request: String?
+    /// From the ask to the agent's answer, in milliseconds; arrives with the completion.
+    var answered_ms: Int?
 
     struct Turn: Hashable {
         let call: String
@@ -191,8 +196,11 @@ struct LiveAsk: Hashable {
 
     var metadata: LiveMetadata?
     let meeting: Bool
+    /// The camera frames sent, when the chat keeps them as the request's image attachments.
+    var frames: [RowAttachment] = []
 
-    init(_ text: String, attachments: Int = 0, metadata: LiveMetadata? = nil) {
+    init(_ text: String, attachments: Int = 0, files: [RowAttachment] = [], metadata: LiveMetadata? = nil) {
+        frames = files.filter(\.isImage)
         meeting = metadata?.meeting == true || text.contains("[Meeting with other people present.")
         if let m = metadata {
             self.metadata = m
@@ -266,6 +274,42 @@ struct LiveAsk: Hashable {
         text.replacingOccurrences(of: #"[“”"]"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: "’", with: "'")
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    /// The expanded row, in order (same words as the web row, src/transcript/liveCall.ts liveAskSections).
+    struct Sections: Equatable {
+        let request: String
+        /// The call lines the agent got; empty means none.
+        let context: [String]
+        let camera: String
+        let outcome: String
+    }
+
+    var sections: Sections {
+        let count = max(pictures, frames.count)
+        var parts: [String] = []
+        if let ms = metadata?.answered_ms {
+            parts.append("answered in " + Self.seconds(ms))
+        } else if let reply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("answered")
+        }
+        switch verdict {
+        case .confirmed: parts.append("confirmed")
+        case .corrected: parts.append("corrected")
+        case nil:
+            if let word = ["yes": "spoken", "cut": "cut off", "no": "not spoken"][metadata?.spoken ?? ""] { parts.append(word) }
+        }
+        let outcome = parts.joined(separator: " · ")
+        let sent = metadata?.sent_request ?? ""
+        return Sections(
+            request: sent.isEmpty ? request : sent,
+            context: context.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty },
+            camera: count == 0 ? "None" : count == 1 ? "1 frame" : "\(count) frames",
+            outcome: outcome.isEmpty ? "No answer yet" : outcome.prefix(1).uppercased() + outcome.dropFirst())
+    }
+
+    static func seconds(_ ms: Int) -> String {
+        ms < 10_000 ? String(format: "%.1f s", Double(max(0, ms)) / 1000) : "\(Int((Double(ms) / 1000).rounded())) s"
     }
 
     func summary() -> String {
