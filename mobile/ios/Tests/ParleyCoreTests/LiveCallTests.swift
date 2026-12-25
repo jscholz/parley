@@ -686,6 +686,14 @@ final class CallHistoryTests: XCTestCase {
         }
     }
 
+    func testUnspokenDelegationSaysSoOnItsRow() throws {
+        for (spoken, suffix) in [("no", " · not spoken"), ("cut", " · cut off"), ("yes", "")] {
+            let meta = try JSONDecoder().decode(LiveMetadata.self, from: Data(
+                #"{"version":1,"live_call":"p","generation":1,"kind":"delegate","call_id":"c","request":"Tomorrow?","spoken":"\#(spoken)"}"#.utf8))
+            XCTAssertEqual(LiveAsk("", metadata: meta).summary(), "Asked the agent: Tomorrow?" + suffix)
+        }
+    }
+
     func testDelegationKeepsAnswerBubble() {
         let items = TranscriptItem.fold([
             callRow(1, "user", "[Request from the live call]\nWhat's on my calendar?", origin: "live_ask"),

@@ -31,6 +31,9 @@ struct LiveMetadata: Codable, Hashable {
     var validated: Bool?
     var meeting: Bool?
     var verdict: Verdict?
+    /// A delegation's answer on the call: yes, cut (cut off, not resumed) or no (never spoken). The bridge sets it once
+    /// the call knows (docs/LIVE_VOICE.md §7); the full answer is the agent's written reply in the chat either way.
+    var spoken: String?
 
     struct Turn: Hashable {
         let call: String
@@ -266,7 +269,10 @@ struct LiveAsk: Hashable {
     }
 
     func summary() -> String {
-        return voicedAnswer == nil ? "Asked the agent: \(request)" : "\(agentRoleLabel()) checked: \(request)"
+        let text = voicedAnswer == nil ? "Asked the agent: \(request)" : "\(agentRoleLabel()) checked: \(request)"
+        // Same words as the web row (src/transcript/liveCall.ts UNSPOKEN_NOTE).
+        guard voicedAnswer == nil, let note = ["no": "not spoken", "cut": "cut off"][metadata?.spoken ?? ""] else { return text }
+        return text + " · " + note
     }
 }
 
