@@ -232,6 +232,22 @@ Hermes' secret store; Parley never echoes it back (fields are write-only).
   OS-browser sign-in and the poll picks it up; route name stays `/v1/health`.
   **Not in phase 2:** device-code OAuth (hermes' device login is CLI-bound), Remove/Disable,
   api-key/instructions flows for non-MCP kinds (Google/Slack guided flows) — phase 3.
+* **Hermes 1.0 (2026-12-25, branch `claude/integrations-107`)** — one flow abstraction over a
+  version seam: `parley_integration_backends.py` holds `LegacyHermes` (0.23: the mirrored
+  dashboard worker, `tools.mcp_dashboard_oauth`, `hermes_cli.mcp_catalog`) and `Hermes1`
+  (1.0: `tools.mcp.auth.flows.DashboardOAuthFlow` + hermes' own
+  `tools.connectors.mcp_oauth.run_worker`/`cancel_attempt`, `tools.connectors.mcp_ops`
+  `probe_and_commit_plain_install`/`remove_plain_server`/`reconcile_and_register_server`),
+  picked by which modules import. The Parley redirect still goes through the proxy origin:
+  a bound `DashboardOAuthFlow` makes hermes skip CIMD and its loopback listener and register
+  (DCR) with our URI. New on both lines: **Add → "Remote MCP server (by URL)"** (`mcp-by-url`,
+  `setup: url`; a 401 + `WWW-Authenticate: Bearer` answer saves it as `auth: oauth` and the
+  row offers Connect, otherwise hermes probes, saves and loads it), **Remove** on every MCP row
+  (config + saved sign-in + live connection), and a **live reload** after Connect/Add (backoff
+  cleared, reconcile, register) so a new server's tools work without a gateway restart. The
+  1.0 plugin catalog (third-party code with a capability-consent card) is NOT offered: Add on
+  1.0 lists the by-URL entry and Custom only. Real end-to-end check against both hermes lines
+  with a local fake OAuth+MCP server: `backends/hermes/plugin/tests/e2e/`.
 * Phases 3–4: not started.
 
 ## 3. Phases and effort

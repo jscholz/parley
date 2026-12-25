@@ -7,6 +7,7 @@ import types
 
 import pytest
 
+from .. import parley_integration_backends as backends
 from .. import parley_integration_flows as flows
 from .. import parley_integrations as integ
 from .. import parley_route_health as hr
@@ -31,14 +32,16 @@ def oauth_env(home, monkeypatch):
     except (ImportError, ValueError):
         spec = None
     src = next((Path(d) / "mcp_dashboard_oauth.py" for d in (spec.submodule_search_locations or []) if (Path(d) / "mcp_dashboard_oauth.py").is_file()), None) if spec else None
-    if src is None:
-        pytest.skip("hermes' tools.mcp_dashboard_oauth is not importable in this environment")
     tools_pkg = types.ModuleType("tools"); tools_pkg.__path__ = []  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "tools", tools_pkg)
-    dash_spec = importlib.util.spec_from_file_location("tools.mcp_dashboard_oauth", src)
-    dash = importlib.util.module_from_spec(dash_spec)
-    monkeypatch.setitem(sys.modules, "tools.mcp_dashboard_oauth", dash)
-    dash_spec.loader.exec_module(dash)
+    if src is not None:
+        dash_spec = importlib.util.spec_from_file_location("tools.mcp_dashboard_oauth", src)
+        dash = importlib.util.module_from_spec(dash_spec)
+        monkeypatch.setitem(sys.modules, "tools.mcp_dashboard_oauth", dash)
+        dash_spec.loader.exec_module(dash)
+    else:   # hermes 1.0 has no 0.23 module: same contract, stdlib stand-in
+        from . import fake_dashboard_oauth as dash
+        monkeypatch.setitem(sys.modules, "tools.mcp_dashboard_oauth", dash)
     from hermes_cli import mcp_config as _mc  # the stub from `home`
     state = {"probe_calls": [], "saved": None, "removed": [], "restored": []}
 
@@ -71,11 +74,18 @@ def oauth_env(home, monkeypatch):
     m_mgr.get_manager = lambda: _Mgr()
     m_loop = types.ModuleType("tools.mcp_tool_loop")
     m_loop.reconnect_mcp_server = lambda name: state.__setitem__("reconnected", name) or True
-    for name, mod in (("tools.mcp_oauth", m_oauth), ("tools.mcp_oauth_manager", m_mgr), ("tools.mcp_tool_loop", m_loop)):
+    m_disc = types.ModuleType("tools.mcp_tool_discovery")
+    m_disc._clear_connect_failure = lambda name: state.setdefault("backoff_cleared", []).append(name)
+    m_disc.reconcile_mcp_servers_with_config = lambda: state.setdefault("reconciled", []).append(1) or {"added": [], "removed": []}
+    for name, mod in (("tools.mcp_oauth", m_oauth), ("tools.mcp_oauth_manager", m_mgr), ("tools.mcp_tool_loop", m_loop),
+                      ("tools.mcp_tool_discovery", m_disc)):
         monkeypatch.setitem(sys.modules, name, mod)
+    tools_pkg.mcp_tool_discovery = m_disc  # `from tools import mcp_tool_discovery`
     monkeypatch.setenv("PARLEY_PROXY_ORIGIN", "http://127.0.0.1:3001")
     flows._flows.clear()
-    return state
+    backends.use(backends.LegacyHermes())
+    yield state
+    backends.use(None)
 
 
 def _run(c):
@@ -85,9 +95,12 @@ def _run(c):
 def test_actions_only_on_oauth_capable_mcp_items(home):
     items = {it["id"]: it for it in integ.list_items()}
     attio = items["int-mcp-attio"]["integration"]
-    assert attio["actions"] == [{"id": "connect", "label": "Reconnect", "flow": "oauth"}]
-    assert "actions" not in items["int-mcp-notion"]["integration"]          # stdio: env keys, not OAuth
-    assert "actions" not in items["int-mcp-linear"]["integration"]          # header auth
+    assert attio["actions"][0] == {"id": "connect", "label": "Reconnect", "flow": "oauth"}
+    ids = lambda key: [a["id"] for a in items[key]["integration"]["actions"]]
+    assert ids("int-mcp-attio") == ["connect", "remove"]
+    assert ids("int-mcp-notion") == ["remove"]          # stdio: env keys, not OAuth
+    assert ids("int-mcp-linear") == ["remove"]          # header auth
+    assert attio["actions"][1]["flow"] == "confirm" and attio["actions"][1]["danger"] is True
     assert "actions" not in items["int-platform-telegram"]["integration"]
     assert [a["id"] for a in items["int-custom-linkedin-harness"]["integration"]["actions"]] == ["remove"]
 
@@ -117,6 +130,7 @@ def test_oauth_flow_end_to_end(oauth_env):
     assert final["status"] == "done", final
     assert oauth_env["saved"][0] == "attio" and oauth_env["saved"][1]["auth"] == "oauth"
     assert oauth_env.get("reconnected") == "attio"
+    assert oauth_env.get("backoff_cleared") == ["attio"] and oauth_env.get("reconciled")   # a fresh add is loaded too
     # The item now carries the probe result.
     integ.invalidate_list_cache()
     it = {i["id"]: i for i in integ.list_items()}["int-mcp-attio"]
@@ -185,7 +199,9 @@ def catalog_env(home, monkeypatch):
     cfg.save_env_value = lambda k, v: state["env"].__setitem__(k, v)
     cfg.validate_env_var_name_for_write = lambda k: None
     flows._flows.clear()
-    return state
+    backends.use(backends.LegacyHermes())
+    yield state
+    backends.use(None)
 
 
 def test_catalog_lists_addable_entries(catalog_env):
@@ -231,7 +247,7 @@ class _Req:
 def test_routes(oauth_env, catalog_env):
     import json
     r = _run(hr.handle_catalog(_Adapter(), _Req()))
-    assert r.status == 200 and {c["provider"] for c in json.loads(r.text)["data"]} == {"linear", "asana", "context7"}
+    assert r.status == 200 and {c["provider"] for c in json.loads(r.text)["data"]} == {flows.ADD_BY_URL, "linear", "asana", "context7"}
     r = _run(hr.handle_item_action(_Adapter(), _Req({"check_id": "int-mcp-attio", "action": "connect"}, body={"origin": "https://h.example"})))
     assert r.status == 202
     view = json.loads(r.text)

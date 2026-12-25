@@ -906,10 +906,13 @@ POST /v1/health/flows/{flow_id}/cancel     → { ok, status }
 GET  /v1/health/oauth/callback/{server}?code&state&error&iss → { ok, status, message }
 ```
 
-`CatalogEntry`: `{provider, name, kind, description?, setup: oauth|api-key|none,
+`CatalogEntry`: `{provider, name, kind, description?, setup: oauth|api-key|url|none,
 fields: [{id, label, secret, required}], installed, needs_install, docs_url?}`.
 `fields` are collected by Parley and sent once in `add`; the agent writes
-them into its own secret store and never echoes them back.
+them into its own secret store and never echoes them back. `setup: url` is a
+generic entry the agent fills from its non-secret fields (the hermes plugin's
+`mcp-by-url`: `name` + `url` of any remote MCP server); Parley renders it like
+any other entry.
 
 `Flow`: `{flow_id, item_id, kind: oauth|install, status: starting|waiting|
 done|error|cancelled, authorization_url?, error?, message?}`. For an
@@ -924,10 +927,16 @@ device gets a redirect URI its browser can follow; the agent falls back to
 `PARLEY_PUBLIC_ORIGIN` / `PARLEY_PROXY_ORIGIN`. The callback is bound by
 the provider's `state`; no Parley session is needed to reach it.
 
-Reference: `backends/hermes/plugin/parley_integration_flows.py` — OAuth
-via hermes' dashboard bridge (`tools.mcp_dashboard_oauth`), catalog via
-`hermes_cli.mcp_catalog`. Device-code OAuth and api-key/instructions
-flows for non-MCP kinds are phase 3.
+Per-item `actions` with `flow: confirm` (e.g. `remove`) answer
+`{flow_id: null, kind: "confirm", status: "done", message}` directly.
+
+Reference: `backends/hermes/plugin/parley_integration_flows.py` (the flow
+document, routes' logic, actions) over `parley_integration_backends.py` (one
+adapter per hermes line: 0.23 — `tools.mcp_dashboard_oauth`,
+`hermes_cli.mcp_catalog`; 1.0 — `tools.mcp.auth.flows.DashboardOAuthFlow`
+with hermes' own worker `tools.connectors.mcp_oauth.run_worker`,
+`tools.connectors.mcp_ops`, no MCP catalog). Device-code OAuth and
+api-key/instructions flows for non-MCP kinds are phase 3.
 
 ### `POST /v1/health/{id}/run`
 

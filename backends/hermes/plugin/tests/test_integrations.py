@@ -117,7 +117,9 @@ def _by_id(items):
 def test_enumerates_every_kind_with_honest_connected_flags(home):
     items = _by_id(integ.list_items())
     # MCP
-    assert items["int-mcp-notion"]["integration"] == {"kind": "mcp", "provider": "notion", "connected": True}
+    notion = {k: v for k, v in items["int-mcp-notion"]["integration"].items() if k != "actions"}
+    assert notion == {"kind": "mcp", "provider": "notion", "connected": True}
+    assert [a["id"] for a in items["int-mcp-notion"]["integration"]["actions"]] == ["remove"]
     assert items["int-mcp-notion"]["worst"] == "UNKNOWN" and items["int-mcp-notion"]["can_run"] is True
     assert items["int-mcp-attio"]["integration"]["connected"] is True       # token file on disk
     lin = items["int-mcp-linear"]

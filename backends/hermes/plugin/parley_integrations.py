@@ -149,15 +149,26 @@ class ProbeCache:
         with self._lock:
             self._load()
             self._mem[item] = rec
-            if self._path:
-                try:
-                    self._path.parent.mkdir(parents=True, exist_ok=True)
-                    tmp = self._path.with_suffix(".tmp")
-                    tmp.write_text(json.dumps(self._mem, indent=1))
-                    os.replace(tmp, self._path)
-                except Exception:
-                    logger.debug("[parley] integrations cache not persisted", exc_info=True)
+            self._persist()
         return dict(rec)
+
+    def drop(self, item: str) -> None:
+        """Forget an item's last result (it was removed, or re-added fresh)."""
+        with self._lock:
+            self._load()
+            if self._mem.pop(item, None) is not None:
+                self._persist()
+
+    def _persist(self) -> None:
+        if not self._path:
+            return
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self._mem, indent=1))
+            os.replace(tmp, self._path)
+        except Exception:
+            logger.debug("[parley] integrations cache not persisted", exc_info=True)
 
 
 def _state_dir() -> Path:
@@ -243,7 +254,7 @@ def enumerate_mcp(config: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any
             lines.append("disabled in config")
         elif auth == "oauth":
             connected = _mcp_tokens_present(name)
-            lines.append("OAuth token on file" if connected else "no OAuth token — run `hermes mcp login " + name + "`")
+            lines.append("OAuth token on file" if connected else "no OAuth token — press Connect to sign in")
             worst = "UNKNOWN" if connected else "WARN"
         else:
             missing = [v for v in _env_refs(cfg) if not _env(v)]

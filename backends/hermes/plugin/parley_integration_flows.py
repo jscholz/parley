@@ -1,20 +1,29 @@
-"""Connect / add flows for Settings › Integrations (phase 2, 2026-10-26).
+"""Connect / add / remove flows for Settings › Integrations.
 
-Parley renders what it is told; everything that knows what an OAuth
-flow or a catalog entry is lives here, on top of hermes' own machinery:
+Parley renders what it is told; everything that knows what an OAuth flow,
+a catalog entry or an MCP server is lives here, on top of hermes' own
+machinery. Which hermes modules that machinery is depends on the hermes
+line; this file never names one — ``parley_integration_backends`` holds one
+adapter per line (0.23.x, 1.0.x) behind a small seam.
 
-- **OAuth (browser)** for `auth: oauth` MCP servers — the same bridge the
-  hermes dashboard uses (``tools.mcp_dashboard_oauth.DashboardOAuthFlow``):
-  the SDK does discovery, DCR, PKCE and the token exchange; we only move
-  the browser callback from a loopback listener to the Parley proxy
+- **OAuth (browser)** for remote MCP servers (``auth: oauth``, incl. dynamic
+  client registration): hermes' dashboard callback bridge
+  (``DashboardOAuthFlow``) — the SDK does discovery, DCR, PKCE and the token
+  exchange and keeps tokens in ``$HERMES_HOME/mcp-tokens``; we only move the
+  browser callback from a loopback listener to the Parley proxy
   (``<origin>/api/parley/integrations/oauth/callback/<server>`` → proxy →
-  ``GET /v1/health/oauth/callback/<server>`` here). Each Parley client
-  passes the origin it reached the proxy on, so every tenant and device
-  gets a redirect URI the browser can actually follow.
-- **Catalog** — hermes' curated MCP catalog (``hermes_cli.mcp_catalog``):
-  list entries as addable integrations; ``add`` installs one (secrets to
-  .env, config block to config.yaml) the way the dashboard's install
-  endpoint does, in a worker thread, as an ``install`` flow.
+  ``GET /v1/health/oauth/callback/<server>`` here). Each Parley client passes
+  the origin it reached the proxy on, so every tenant and device gets a
+  redirect URI the browser can actually follow — the browser may be on a
+  different machine from the agent. A finished sign-in is loaded into the
+  running gateway (no restart).
+- **Add** — the generic "remote MCP server by URL" entry (every hermes) plus
+  hermes' curated MCP catalog where the build still has one (0.23.x). Adding
+  by URL probes without a sign-in: a server that answers is saved and
+  loaded; one that asks for a sign-in is saved as ``auth: oauth`` and the
+  row offers Connect.
+- **Remove** — any configured MCP server: config entry, saved sign-in and
+  the live connection.
 
 A Flow is a small dict Parley polls::
 
@@ -23,12 +32,12 @@ A Flow is a small dict Parley polls::
      "authorization_url"?, "error"?, "message"?, "created_at", "updated_at"}
 
 Device-code OAuth (``hermes mcp login --flow device``) is CLI-bound in
-hermes today (prints the code) and is NOT wired here — phase 3.
+hermes and is NOT wired here.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
-import os
 import re
 import secrets
 import threading
@@ -36,6 +45,7 @@ import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+from . import parley_integration_backends as backends
 from . import parley_integrations as integ
 
 logger = logging.getLogger(__name__)
@@ -44,6 +54,11 @@ FLOW_TTL_S = 30 * 60
 MAX_LIVE_FLOWS = 8
 _ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.\-_\[\]:]+$")
 _PROVIDER_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# int-mcp-<name> must stay ≤ 32 chars (health-id charset), so names ≤ 24.
+_SERVER_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
+
+# The generic Add entry: any remote MCP server, by URL.
+ADD_BY_URL = "mcp-by-url"
 
 
 class FlowError(ValueError):
@@ -58,6 +73,10 @@ def _now() -> float:
     return time.time()
 
 
+def backend() -> backends.Backend:
+    return backends.current()
+
+
 class Flow:
     def __init__(self, kind: str, item_id: str, server: str = ""):
         self.flow_id = secrets.token_urlsafe(18)
@@ -70,7 +89,7 @@ class Flow:
         self.message: str = ""
         self.created_at = _now()
         self.updated_at = self.created_at
-        self.dashboard: Any = None          # DashboardOAuthFlow for oauth flows
+        self.dashboard: Any = None          # hermes' DashboardOAuthFlow for oauth flows
         self.worker_done = threading.Event()
 
     def view(self) -> Dict[str, Any]:
@@ -78,12 +97,13 @@ class Flow:
             snap = self.dashboard.snapshot()
             self.authorization_url = snap.get("authorization_url")
             ds = snap.get("status")
-            if getattr(self.dashboard, "cancelled", False):
+            if getattr(self.dashboard, "cancelled", False) and ds != "approved":
                 self.status = "cancelled"
             elif ds == "authorization_required":
                 self.status = "waiting"
             elif ds == "approved":
-                self.status = "done"
+                # Done once the live reload has run too (the item's tools are usable).
+                self.status = "done" if self.worker_done.is_set() else "waiting"
             elif ds == "error":
                 self.status = "error"
             else:
@@ -128,8 +148,8 @@ def _register(flow: Flow) -> None:
         live = [f for f in _flows.values() if not f.worker_done.is_set()]
         if len(live) >= MAX_LIVE_FLOWS:
             raise FlowError("too many integration flows in progress", 429)
-        if flow.server and any(f.server == flow.server and f.kind == flow.kind for f in live):
-            raise FlowError(f"a {flow.kind} flow for '{flow.server}' is already in progress", 409)
+        if flow.server and any(f.server == flow.server for f in live):
+            raise FlowError(f"a flow for '{flow.server}' is already in progress", 409)
         _flows[flow.flow_id] = flow
 
 
@@ -138,7 +158,7 @@ def cancel_flow(flow_id: str) -> Dict[str, Any]:
     if flow is None:
         return {"ok": True, "status": "expired"}
     if flow.dashboard is not None:
-        flow.dashboard.mark_error("Cancelled by user", cancelled=True)
+        backend().cancel_oauth(flow.dashboard)
     elif not flow.worker_done.is_set():
         flow.finish("cancelled", error="Cancelled by user")
     return {"ok": True, "status": flow.view()["status"]}
@@ -164,58 +184,48 @@ def redirect_uri(server: str, requested_origin: Optional[str]) -> str:
 
 # ── OAuth (browser) ──────────────────────────────────────────────────────
 
-def _mcp_server_cfg(name: str) -> Dict[str, Any]:
+def _mcp_servers() -> Dict[str, Any]:
     servers = integ._load_config().get("mcp_servers") or {}
-    cfg = servers.get(name) if isinstance(servers, dict) else None
+    return servers if isinstance(servers, dict) else {}
+
+
+def _mcp_server_cfg(name: str) -> Dict[str, Any]:
+    cfg = _mcp_servers().get(name)
     if not isinstance(cfg, dict):
         raise FlowError(f"MCP server '{name}' is not configured", 404)
     return dict(cfg)
 
 
+def _tools_report(tools: List[Any]) -> str:
+    names = [str((t.get("name") if isinstance(t, dict) else t[0]) or "") for t in tools]
+    report = f"connected · {len(names)} tool(s)\n" + "\n".join(f"OK   {n}" for n in names[:40])
+    if len(names) > 40:
+        report += f"\n… and {len(names) - 40} more"
+    return report
+
+
 def _run_oauth_worker(flow: Flow, cfg: Dict[str, Any]) -> None:
-    """Mirror of hermes' dashboard worker (hermes_cli.web_server_mcp
-    _run_dashboard_mcp_oauth) without profile/home overrides: we run inside
-    the gateway, in its home. Tokens are backed up and restored on failure."""
+    """Thread body: hermes' sign-in (via the backend), then load the server
+    into the running gateway, then record the outcome on the item."""
     dflow = flow.dashboard
     name = flow.server
+    b = backend()
     worst, report = "FAIL", ""
     try:
-        from hermes_cli.mcp_config import _oauth_tokens_present, _probe_single_server, _save_mcp_server  # type: ignore
-        from tools.mcp_dashboard_oauth import dashboard_oauth_flow  # type: ignore
-        from tools.mcp_oauth import HermesTokenStorage, force_interactive_oauth, login_connect_timeout  # type: ignore
-        from tools.mcp_oauth_manager import get_manager  # type: ignore
-        with force_interactive_oauth(), dashboard_oauth_flow(dflow):
-            manager = get_manager()
-            storage = HermesTokenStorage(name)
-            backup = storage.snapshot()
-            previous = None
-            try:
-                previous = manager.remove(name)
-                tools = _probe_single_server(name, cfg, connect_timeout=login_connect_timeout(cfg))
-                if not _oauth_tokens_present(name):
-                    raise RuntimeError("The server responded, but no OAuth token was obtained — "
-                                       "this provider may require a manually-registered OAuth client.")
-                _save_mcp_server(name, cfg)
-                dflow.tools = [{"name": t, "description": d} for t, d in tools]
-                dflow.mark_approved()
-                worst = "OK"
-                report = f"connected · {len(tools)} tool(s)\n" + "\n".join(f"OK   {t}" for t, _ in tools[:40])
-                try:
-                    from tools.mcp_tool_loop import reconnect_mcp_server  # type: ignore
-                    reconnect_mcp_server(name)
-                except Exception:
-                    logger.info("[parley] integrations: live reconnect of '%s' skipped", name, exc_info=True)
-            except Exception:
-                storage.restore(backup, only_if_absent=True)
-                manager.restore_entry(name, previous)
-                raise
+        b.run_oauth(dflow, name, cfg)
+        snap = dflow.snapshot()
+        if snap.get("status") == "approved":
+            tools = list(getattr(dflow, "tools", None) or [])
+            worst, report = "OK", _tools_report(tools)
+            discovery = str(getattr(dflow, "discovery_error", "") or "")
+            if discovery:   # signed in, but listing tools failed (hermes 1.0 commits the grant anyway)
+                worst, report = "WARN", f"signed in · tool discovery failed — {discovery}"
+            if not b.reload_live(name):
+                report += "\n(the running gateway did not report the server as loaded yet; it retries on its own)"
+        else:
+            report = f"FAIL connect — {snap.get('error') or 'sign-in did not finish'}"
     except Exception as exc:
-        msg = str(exc) or exc.__class__.__name__
-        try:
-            from tools.mcp_oauth import humanize_oauth_registration_error  # type: ignore
-            msg = humanize_oauth_registration_error(name, exc, server_url=cfg.get("url")) or msg
-        except Exception:
-            pass
+        msg = b.exception_message(exc)
         report = f"FAIL connect — {msg}"
         if dflow is not None:
             dflow.mark_error(msg)
@@ -225,14 +235,12 @@ def _run_oauth_worker(flow: Flow, cfg: Dict[str, Any]) -> None:
             integ.invalidate_list_cache()
         except Exception:
             logger.debug("[parley] integrations: probe cache update failed", exc_info=True)
-        if dflow is not None:
-            dflow.mark_worker_done()
-        flow.worker_done.set()
         flow.updated_at = _now()
+        flow.worker_done.set()
 
 
 async def start_oauth(item_id: str, requested_origin: Optional[str]) -> Dict[str, Any]:
-    """Begin a browser OAuth flow for an `auth: oauth` MCP server item.
+    """Begin a browser OAuth flow for a remote MCP server item.
     Returns the flow view with `authorization_url` (or an error status)."""
     name = item_id[len(integ.ID_PREFIX) + len("mcp-"):] if item_id.startswith(integ.ID_PREFIX + "mcp-") else ""
     if not name:
@@ -243,28 +251,22 @@ async def start_oauth(item_id: str, requested_origin: Optional[str]) -> Dict[str
     if cfg.get("headers") and cfg.get("auth") != "oauth":
         raise FlowError("this server uses header/API-key auth, not OAuth", 400)
     cfg["auth"] = "oauth"
-    try:
-        from tools.mcp_dashboard_oauth import DashboardOAuthFlow, exception_message  # type: ignore
-    except Exception as e:
-        raise FlowError(f"this hermes build has no dashboard OAuth bridge: {e}", 501)
+    b = backend()
     flow = Flow("oauth", item_id, server=name)
-    import dataclasses
-    kwargs: Dict[str, Any] = dict(
-        flow_id=flow.flow_id, server_name=name, hermes_home=str(integ.hermes_home()),
-        redirect_uri=(cfg.get("oauth") or {}).get("redirect_uri") or redirect_uri(name, requested_origin),
-        reconnect_live=True,
-    )
-    # hermes dropped the required `profile` field in 2026-11; older builds
-    # refuse to construct without it. Pass it only where it exists.
-    if "profile" in {f.name for f in dataclasses.fields(DashboardOAuthFlow)}:
-        kwargs["profile"] = None
-    flow.dashboard = DashboardOAuthFlow(**kwargs)
+    try:
+        flow.dashboard = b.new_oauth_flow(
+            flow_id=flow.flow_id, server=name, home=str(integ.hermes_home()),
+            redirect_uri=(cfg.get("oauth") or {}).get("redirect_uri") or redirect_uri(name, requested_origin))
+    except backends.Unsupported as e:
+        raise FlowError(str(e), 501)
+    except Exception as e:
+        raise FlowError(f"this hermes build has no usable OAuth bridge: {e}", 501)
     _register(flow)
     threading.Thread(target=_run_oauth_worker, args=(flow, cfg), daemon=True, name=f"parley-oauth-{name}").start()
     try:
         await flow.dashboard.wait_for_authorization_url(timeout=30)
     except Exception as exc:
-        flow.dashboard.mark_error(exception_message(exc))
+        flow.dashboard.mark_error(b.exception_message(exc))
     return flow.view()
 
 
@@ -291,17 +293,23 @@ def deliver_callback(server: str, *, code: Optional[str], state: Optional[str], 
     return {"ok": True, "status": "received", "message": "Signed in. You can close this tab and go back to Parley."}
 
 
-# ── catalog ──────────────────────────────────────────────────────────────
+# ── Add: by URL + catalog ────────────────────────────────────────────────
+
+def _by_url_entry() -> Dict[str, Any]:
+    return {
+        "provider": ADD_BY_URL, "name": "Remote MCP server (by URL)", "kind": "mcp",
+        "description": "Any MCP server reachable over HTTP(S). If it asks for a sign-in, press Connect on its row afterwards.",
+        "setup": "url", "installed": False, "needs_install": False, "docs_url": "", "transport": "http",
+        "fields": [
+            {"id": "name", "label": "Short name (a-z, 0-9, - or _)", "secret": False, "required": True},
+            {"id": "url", "label": "Server URL (https://…)", "secret": False, "required": True},
+        ],
+    }
+
 
 def catalog() -> List[Dict[str, Any]]:
-    try:
-        from hermes_cli import mcp_catalog  # type: ignore
-        entries = list(mcp_catalog.list_catalog())
-        installed = mcp_catalog.installed_servers()
-    except Exception as e:
-        logger.debug("[parley] mcp catalog unavailable: %s", e)
-        return []
-    out: List[Dict[str, Any]] = []
+    out: List[Dict[str, Any]] = [_by_url_entry()]
+    entries, installed = backend().catalog()
     for e in entries:
         auth = getattr(e, "auth", None)
         atype = str(getattr(auth, "type", "none") or "none")
@@ -320,8 +328,7 @@ def catalog() -> List[Dict[str, Any]]:
 
 def _run_install_worker(flow: Flow, entry: Any, env: Dict[str, str]) -> None:
     try:
-        from hermes_cli import mcp_catalog  # type: ignore
-        mcp_catalog.install_entry(entry, enable=True, preloaded_env=env or None)
+        backend().install_catalog(entry, env)
         flow.finish("done", message=f"'{entry.name}' installed. " + ("Press Connect to sign in." if str(getattr(entry.auth, 'type', '')) == "oauth" else "Press Test to check it."))
     except Exception as exc:
         logger.exception("[parley] catalog install failed: %s", entry.name)
@@ -330,20 +337,109 @@ def _run_install_worker(flow: Flow, entry: Any, env: Dict[str, str]) -> None:
         integ.invalidate_list_cache()
 
 
+def _check_url(url: str) -> str:
+    url = (url or "").strip()
+    p = urlparse(url)
+    if p.scheme not in ("https", "http") or not p.hostname:
+        raise FlowError("the URL must start with https:// (or http://)", 400)
+    if p.username is not None or p.password is not None:
+        raise FlowError("put credentials in a sign-in, not in the URL", 400)
+    if any(c.isspace() for c in url) or len(url) > 2000:
+        raise FlowError("that does not look like a URL", 400)
+    return url
+
+
+def asks_for_oauth(url: str, timeout: float = 10.0) -> bool:
+    """The MCP authorization spec's own signal: an unauthenticated request
+    answered 401 with ``WWW-Authenticate: Bearer`` (RFC 9728 discovery
+    starts there). Checked before hermes' plain probe, whose 1.0 client
+    folds a 401 into a transport error after retrying over SSE."""
+    import json as _json
+    import urllib.error
+    import urllib.request
+    body = _json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "parley-probe", "version": "1"}}}).encode()
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 — the user's own server URL
+            resp.read(0)
+            return False
+    except urllib.error.HTTPError as e:
+        return e.code in (401, 403) and str(e.headers.get("WWW-Authenticate") or "").lower().startswith("bearer")
+    except Exception:
+        return False
+
+
+def _save_needs_signin(flow: Flow, b: backends.Backend, name: str, url: str) -> None:
+    if not b.save_server(name, {"url": url, "auth": "oauth"}):
+        raise RuntimeError(f"'{name}' was rejected by hermes (suspicious configuration)")
+    integ.cache().drop(flow.item_id)
+    flow.finish("done", message=f"'{name}' added. It asks for a sign-in: press Connect on its row.")
+
+
+def _run_add_url_worker(flow: Flow, name: str, url: str) -> None:
+    """Probe without a sign-in. Answers → saved + loaded. Asks for a sign-in →
+    saved as `auth: oauth` (no tokens yet) and the row offers Connect."""
+    b = backend()
+    try:
+        if asks_for_oauth(url):
+            _save_needs_signin(flow, b, name, url)
+            return
+        try:
+            tools = b.add_plain(name, {"url": url})
+        except backends.Unsupported:
+            raise
+        except Exception as exc:
+            if b.failure_class(exc) != "auth_required":
+                raise
+            _save_needs_signin(flow, b, name, url)
+            return
+        integ.cache().put(flow.item_id, "OK", _tools_report(tools))
+        flow.finish("done", message=f"'{name}' added · {len(tools)} tool(s).")
+    except Exception as exc:
+        msg = b.exception_message(exc)
+        logger.info("[parley] add by URL failed: %s: %s", name, msg)
+        flow.finish("error", error=f"Could not add '{name}': {msg}")
+    finally:
+        integ.invalidate_list_cache()
+
+
+def start_add_url(name: str, url: str) -> Dict[str, Any]:
+    name = (name or "").strip().lower()
+    if not _SERVER_NAME_RE.match(name):
+        raise FlowError("name: 1–24 characters of a-z, 0-9, - or _ (starting with a letter or digit)", 400)
+    url = _check_url(url)
+    if name in _mcp_servers():
+        raise FlowError(f"an MCP server called '{name}' is already configured", 409)
+    flow = Flow("install", integ.item_id("mcp", name), server=name)
+    flow.status = "waiting"
+    flow.message = f"Checking {urlparse(url).hostname}…"
+    _register(flow)
+    threading.Thread(target=_run_add_url_worker, args=(flow, name, url), daemon=True, name=f"parley-add-{name}").start()
+    return flow.view()
+
+
 def start_add(provider: str, env: Dict[str, str]) -> Dict[str, Any]:
     if not _PROVIDER_RE.match(provider or ""):
         raise FlowError("invalid provider", 400)
+    env = {str(k): str(v) for k, v in (env or {}).items() if v is not None}
+    if provider == ADD_BY_URL:
+        undeclared = sorted(set(env) - {"name", "url"})
+        if undeclared:
+            raise FlowError(f"'{provider}' does not declare: {', '.join(undeclared)}", 400)
+        return start_add_url(env.get("name", ""), env.get("url", ""))
     try:
-        from hermes_cli import mcp_catalog  # type: ignore
+        entry = backend().catalog_entry(provider)
         from hermes_cli.config import save_env_value, validate_env_var_name_for_write  # type: ignore
+    except backends.Unsupported as e:
+        raise FlowError(str(e), 501)
     except Exception as e:
         raise FlowError(f"this hermes build has no MCP catalog: {e}", 501)
-    entry = mcp_catalog.get_entry(provider)
     if entry is None:
         raise FlowError(f"no catalog entry '{provider}'", 404)
     specs = list(getattr(entry.auth, "env", None) or [])
     declared = {s.name for s in specs}
-    env = {str(k): str(v) for k, v in (env or {}).items() if v is not None}
     undeclared = sorted(set(env) - declared)
     if undeclared:
         raise FlowError(f"'{provider}' does not declare: {', '.join(undeclared)}", 400)
@@ -368,22 +464,41 @@ def start_add(provider: str, env: Dict[str, str]) -> Dict[str, Any]:
 
 # ── per-item actions (what the pane renders as buttons) ──────────────────
 
+_REMOVE_MCP = {"id": "remove", "label": "Remove", "flow": "confirm", "danger": True,
+               "message": "Remove this MCP server from the agent? Its config entry and any saved sign-in are deleted; "
+                          "its tools disappear from the running agent."}
+
+
 def actions_for(item: Dict[str, Any]) -> List[Dict[str, Any]]:
     integ_meta = item.get("integration") or {}
     kind = integ_meta.get("kind")
     if kind == "mcp":
-        cfg = {}
+        cfg: Dict[str, Any] = {}
         try:
             cfg = _mcp_server_cfg(str(integ_meta.get("provider") or ""))
         except FlowError:
-            pass
+            return []
+        out: List[Dict[str, Any]] = []
         if cfg.get("url") and (cfg.get("auth") == "oauth" or (not cfg.get("headers") and cfg.get("auth") in (None, "", "oauth"))):
             connected = integ_meta.get("connected") is True
-            return [{"id": "connect", "label": "Reconnect" if connected else "Connect", "flow": "oauth"}]
+            out.append({"id": "connect", "label": "Reconnect" if connected else "Connect", "flow": "oauth"})
+        out.append(dict(_REMOVE_MCP))
+        return out
     if kind == "custom":
         return [{"id": "remove", "label": "Remove", "flow": "confirm", "danger": True,
                  "message": "Remove this integration from the registry? Its YAML file is deleted; nothing else changes."}]
     return []
+
+
+def _remove_mcp(name: str, item_id: str) -> None:
+    try:
+        backend().remove_server(name)
+    except KeyError:
+        raise FlowError("not configured any more", 404)
+    except backends.Unsupported as e:
+        raise FlowError(str(e), 501)
+    integ.cache().drop(item_id)
+    integ.invalidate_list_cache()
 
 
 async def run_action(item_id: str, action: str, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -402,9 +517,14 @@ async def run_action(item_id: str, action: str, body: Dict[str, Any]) -> Dict[st
         raise FlowError(f"'{action}' is not available for this integration", 400)
     if allowed[action]["flow"] == "oauth":
         return await start_oauth(item_id, body.get("origin") if isinstance(body, dict) else None)
-    if allowed[action]["flow"] == "confirm" and action == "remove" and item["integration"].get("kind") == "custom":
-        ok = integ.remove_custom(str(item["integration"].get("provider") or ""))
+    kind = item["integration"].get("kind")
+    provider = str(item["integration"].get("provider") or "")
+    if allowed[action]["flow"] == "confirm" and action == "remove" and kind == "custom":
+        ok = integ.remove_custom(provider)
         if not ok:
             raise FlowError("not in the registry any more", 404)
+        return {"flow_id": None, "kind": "confirm", "status": "done", "message": f"'{item['name']}' removed."}
+    if allowed[action]["flow"] == "confirm" and action == "remove" and kind == "mcp":
+        await asyncio.get_running_loop().run_in_executor(None, _remove_mcp, provider, item_id)
         return {"flow_id": None, "kind": "confirm", "status": "done", "message": f"'{item['name']}' removed."}
     raise FlowError("unsupported flow", 400)
