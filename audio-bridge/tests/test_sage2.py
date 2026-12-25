@@ -258,7 +258,8 @@ async def test_addressed_meeting_grants_separately_held_result(monkeypatch):
         await proxy.agent_replies("Paris. PRIVATE: hotel")
         await until(lambda: len(server.sent("conversation.item.create")) == 2)
         output = server.sent("conversation.item.create")[-1]["item"]
-        assert json.loads(output["output"]) == {"reply": "Paris. I've put the details on the owner's screen."}
+        # The private-screen note comes first, so shaping a long answer can never drop it.
+        assert json.loads(output["output"]) == {"reply": "I've put the details on the owner's screen. Paris."}
         await until(lambda: any("completion" in row for row in proxy.live_rows))
         s._on_transcript("assistant", dict(item_id="reply", transcript="Paris."), final=True)
         await s.on_provider_event(dict(type="sage.reply.done", reply_id="reply", reason="completed"))

@@ -10,7 +10,7 @@ from sage_assist import Assist, Completion, ExternalTranscripts, OpenAICompatibl
 
 from agent_turn import AgentReply
 from live_context import Identity, LiveConfig, StartContext
-from live_text import MEETING_PREAMBLE, meeting_public, plain_text
+from live_text import MEETING_PREAMBLE, meeting_public, plain_text, spoken
 from live_stt import SttPort, Transcriber
 
 
@@ -31,16 +31,22 @@ class AssistPort:
     # The server warms up the phone's echo canceller on this connection
     # (cancelled echo, not a meeting): drop speech-to-text lines it protected.
     echo_warmup: bool = False
-    # Assist said only the first part of a hand-over answer: (the row's meta, now
-    # carrying spoken_part/truncated, the full answer). The session decides whether
-    # the hand-over row still needs a write for it.
+    # What Assist said of a hand-over answer changed: (the row's meta, now carrying
+    # spoken_part / truncated / read_stopped, the full answer). The session decides
+    # whether the hand-over row needs a write for it.
     shaped: Callable[[dict, str], None] = lambda meta, answer: None
 
 
 # Said where Assist left part of an answer out; the whole answer is in the chat.
 TRUNCATED_NOTE = "The rest is in the chat."
-# Answers kept until Assist reports what it said of them (assist.result).
+# Answers kept until Assist reports the last of what it said of them (assist.result
+# with nothing left, or assist.read_stopped). A short answer cut once, or a reading
+# that never finished (the call ended mid-read), stays until pushed out.
 MAX_PENDING_RESULTS = 128
+# assist.read_stopped reasons for a reading the listener stopped after the last part
+# went to speech (it was said, or cut while being said). Any other reason (the server
+# cancelled, rejected or let expire that part's inject) means that part was never said.
+READ_ON_STOPS = frozenset({"interrupted", "muted", "quiet", "new_utterance"})
 
 
 def hosted_request(meta):
@@ -60,12 +66,15 @@ def profile(config: LiveConfig, identity: Identity):
                    abilities=identity.about, context="meeting" if config.meeting else "call")
 
 
-def public_result(text, *, user_name):
-    """What Assist may say of an answer: the public part, as plain words. Not cut here:
-    Assist speaks whole sentences within its word budget and reports what it left out."""
+def public_result(text, *, user_name, whole=True):
+    """What Assist may say: the public part, as plain words. The note that details went to the
+    owner's screen comes FIRST, so cutting a long answer can never drop it. An agent's answer
+    (``whole``) is not cut here: Assist speaks whole sentences within its budget and reports what
+    it left out. Anything else through this filter (a supervisor's "say", a check's correction)
+    is not shaped by Assist, so it is capped here."""
     if re.search(r"\bPRIVATE:", text, re.I):
-        text = meeting_public(text, fallback="") + f"\nI've put the details on {user_name}'s screen."
-    return plain_text(text.strip())
+        text = f"I've put the details on {user_name}'s screen.\n" + meeting_public(text, fallback="")
+    return plain_text(text.strip()) if whole else spoken(text.strip())
 
 
 def shaping_options(config: LiveConfig) -> dict:
@@ -75,6 +84,8 @@ def shaping_options(config: LiveConfig) -> dict:
         options["spoken_words"] = config.spoken_words
     if config.long_spoken_words is not None:
         options["long_spoken_words"] = config.long_spoken_words
+    if config.long_parts is not None:
+        options["long_parts"] = config.long_parts
     return options
 
 
@@ -112,7 +123,7 @@ class BridgeLink:
         self.assist = Assist(
             self, self.source, self if url and token else None, profile=p, names=names,
             check_options={"parley_check": True}, agent=self.ask if port.handover_allowed else None,
-            result_filter=public_result,
+            result_filter=self.public,
             request_wrapper=self.wrap, on_decision=self.decision, log=self.log,
             on_utterance=self.stt.event, on_event=self.sync_names,
             # In a meeting the supervisor judges whether a turn is meant for the agent; the wake name
@@ -236,6 +247,8 @@ class BridgeLink:
             self.port.transcript(event["utterance_id"], event["text"])
         elif kind == "assist.result":
             self.result(event)
+        elif kind == "assist.read_stopped":
+            self.read_stopped(event)
         elif kind == "assist.error":
             logging.warning("[assist] %s", event.get("error"))
             self.answers.pop(event.get("call_id"), None)
@@ -248,14 +261,41 @@ class BridgeLink:
                 verdict = "confirmed" if event["confirmed"] else "corrected" if event["correction"] else "unknown"
                 self.port.completion(meta, answer, verdict, event["correction"])
 
+    def public(self, text, *, user_name):
+        """Assist's result filter. An answer this link just handed Assist is shaped by Assist."""
+        whole = any(text == entry["answer"] for entry in self.answers.values())
+        return public_result(text, user_name=user_name, whole=whole)
+
     def result(self, event):
-        """Assist delivered an answer. When it said only the first part, the hand-over row
-        records what was said (``spoken_part``, ``truncated``); its ``answer`` stays whole."""
-        meta, answer = self.answers.pop(event.get("call_id"), (None, ""))
-        if meta is None or not event.get("truncated"):
+        """Assist sent (part of) an answer to speech. Once it did not send all of it at once,
+        the hand-over row records what went to speech so far (``spoken_part``, the parts
+        joined in order) and whether anything is still unsaid (``truncated``); its ``answer``
+        stays whole. A reading on (``part`` 2, 3, …) updates the same row."""
+        cid = event.get("call_id")
+        entry = self.answers.get(cid)
+        if entry is None:
             return
-        meta.update(spoken_part=event.get("spoken") or "", truncated=True)
-        self.port.shaped(meta, answer)
+        entry["parts"].append(event.get("spoken") or "")
+        remainder = bool(event.get("remainder"))
+        if remainder:
+            self.answers[cid] = self.answers.pop(cid)  # later parts may follow: keep it the newest
+        else:
+            del self.answers[cid]
+            if len(entry["parts"]) == 1:
+                return  # said whole: nothing to add to the row
+        entry["meta"].update(spoken_part=" ".join(entry["parts"]), truncated=remainder)
+        self.port.shaped(entry["meta"], entry["answer"])
+
+    def read_stopped(self, event):
+        """Assist stopped reading an answer on: the rest stays unsaid."""
+        entry = self.answers.pop(event.get("call_id"), None)
+        if entry is None:
+            return
+        reason = event.get("reason") or "stopped"
+        if reason not in READ_ON_STOPS and len(entry["parts"]) > 1:
+            entry["parts"].pop()  # that part's inject never played
+        entry["meta"].update(spoken_part=" ".join(entry["parts"]), truncated=True, read_stopped=reason)
+        self.port.shaped(entry["meta"], entry["answer"])
 
     def wrap(self, query, context):
         return wrap_request(self.port.context, query, context["profile"])
@@ -267,7 +307,7 @@ class BridgeLink:
             meta["request"] = self.requests.pop(request.utterance_id)
         answer = await self.dispatch(request.query, meta)
         # A withheld answer logs no assist.result: the oldest entries go first.
-        self.answers[request.call_id] = meta, answer
+        self.answers[request.call_id] = dict(meta=meta, answer=answer, parts=[])
         while len(self.answers) > MAX_PENDING_RESULTS:
             del self.answers[next(iter(self.answers))]
         return answer

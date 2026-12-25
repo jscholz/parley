@@ -33,6 +33,7 @@ class LiveConfig:
     # always keeps the whole answer). None leaves the library default; 0 turns shaping off.
     spoken_words: Optional[int] = None
     long_spoken_words: Optional[int] = None
+    long_parts: Optional[int] = None  # parts a long-form answer is read on in
     decider_url: str = ""
     decider_model: str = "hermes"
     token: Optional[str] = field(default=None, repr=False)
@@ -76,6 +77,7 @@ class LiveConfig:
             audit=audit if audit in ("merged", "shadow") else "separate",
             spoken_words=words("PARLEY_LIVE_SPOKEN_WORDS"),
             long_spoken_words=words("PARLEY_LIVE_LONG_SPOKEN_WORDS"),
+            long_parts=words("PARLEY_LIVE_LONG_PARTS"),
             decider_url=env.get("PARLEY_LIVE_DECIDER_URL") or (platform + "/v1/llm" if platform else ""),
             decider_model=env.get("PARLEY_LIVE_DECIDER_MODEL") or "hermes",
             token=env.get("PARLEY_PLATFORM_TOKEN"),

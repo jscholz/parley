@@ -156,6 +156,10 @@ class VoiceSession:
         # Settled at hang-up so the chat row says "not spoken" (§7).
         self._unsaid: Dict[str, Dict[str, Any]] = {}
         self._unsaid_by: Dict[tuple, str] = {}
+        # Tracked hand-overs whose one completion is written: user_message_id ->
+        # (answer, spoken mark), so a later part Assist reads on can rewrite the
+        # same row with the same mark.
+        self._settled: Dict[str, tuple] = {}
         # Reply items whose audio went to the client (a cut answer was heard
         # in part), and whether this call's server says which reply spoke
         # what (a structured reply.done source; older servers never do, and
@@ -261,14 +265,32 @@ class VoiceSession:
         ))
 
     def _assist_shaped(self, meta, answer) -> None:
-        """Assist said only the first part of a hand-over answer; ``meta`` now carries
-        ``spoken_part`` and ``truncated``. A tracked delegation still waiting for its one
-        completion gets them with it (same meta). An untracked hand-over (a meeting's) had
-        its row written when the answer came: write it again, whole answer and all."""
-        entry = self._unsaid.get(meta.get("user_message_id"))
-        if (entry is not None and entry["meta"] is meta) or self._tracks(meta):
-            return  # waiting: its completion carries the fields; settled: nothing was said
+        """What Assist said of a hand-over answer changed; ``meta`` carries ``spoken_part``,
+        ``truncated`` and maybe ``read_stopped``. A completion replaces the row's live_ask
+        (one row per hand-over), so:
+        - a tracked delegation still waiting for its one completion gets them with it;
+        - a tracked one already settled (a later part read on after the first was heard)
+          is written again with the answer and spoken mark it was settled with;
+        - an untracked hand-over (a meeting's) had its row written when the answer came:
+          written again, whole answer and all."""
+        uid = meta.get("user_message_id")
+        entry = self._unsaid.get(uid)
+        if entry is not None and entry["meta"] is meta:
+            return
+        if self._tracks(meta):
+            if uid in self._settled:
+                written, spoken = self._settled[uid]
+                self.sinks.completion(meta, written, spoken=spoken)
+            return
         self.sinks.completion(meta, answer)
+
+    def _settle(self, entry, spoken) -> None:
+        """The one completion of a tracked hand-over."""
+        meta = entry["meta"]
+        self._settled[meta["user_message_id"]] = (entry["answer"], spoken)
+        while len(self._settled) > 128:
+            del self._settled[next(iter(self._settled))]
+        self.sinks.completion(meta, entry["answer"], spoken=spoken)
 
     def _state(self, state: str, detail: str = "") -> None:
         payload = vp.state(state, detail)
@@ -1540,7 +1562,7 @@ class VoiceSession:
         entry["replies"].add(event["reply_id"])
         if event.get("reason") == "completed":
             self._forget_unsaid(uid)
-            self.sinks.completion(entry["meta"], entry["answer"], spoken="yes")
+            self._settle(entry, "yes")
         elif event["reply_id"] in self._voiced:
             entry["spoken"] = "cut"
 
@@ -1558,7 +1580,7 @@ class VoiceSession:
             voiced = entry["spoken"] == "cut" or any(r in self._voiced for r in entry["replies"])
             spoken = ("cut" if voiced else "no") if self._provenance else None
             if entry["answer"] or spoken:
-                self.sinks.completion(entry["meta"], entry["answer"], spoken=spoken)
+                self._settle(entry, spoken)
         self._unsaid.clear()
         self._unsaid_by.clear()
 

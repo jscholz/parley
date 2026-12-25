@@ -62,6 +62,14 @@ def _norm(text):
     return " ".join((text or "").split()).strip().lower()
 
 
+def _rows_of(completions):
+    """The last write of each hand-over row (one per user_message_id; a write without one stands alone)."""
+    last = {}
+    for n, r in enumerate(completions):
+        last[r.get("user_message_id") or n] = r
+    return list(last.values())
+
+
 def summarize(trace, result, rows, answer, classify=None, agent=None):
     if classify is None:
         from sage_assist.supervisor import classify_reply as classify
@@ -146,7 +154,8 @@ def summarize(trace, result, rows, answer, classify=None, agent=None):
                             query=d.get("query")) for d in decisions if d.get("utterance_id") == uid],
             messages=sum(r["kind"] == "message" and r.get("call_id") == cid for r in rows),
             completions=len(completions),
-            completions_with_full_answer=sum(_norm(r.get("text")) == full for r in completions),
+            # Writes for one hand-over replace that row's live_ask (a read-on part rewrites it): count rows.
+            completions_with_full_answer=sum(_norm(r.get("text")) == full for r in _rows_of(completions)),
             capture_lines_with_answer=sum(r["kind"] == "capture_line" and bool(full) and full in _norm(r.get("text"))
                                           for r in rows),
         ))
