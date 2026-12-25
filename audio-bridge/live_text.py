@@ -36,7 +36,12 @@ def plain_text(text: str) -> str:
 
 
 def spoken(text: str, limit: int = MAX_SPOKEN_RESULT_CHARS) -> str:
-    """Plain text, cut at a sentence end before ``limit`` characters."""
+    """Plain text, cut at a sentence end before ``limit`` characters.
+
+    Only for answers the bridge speaks WITHOUT Assist: tool results for a
+    server-hosted or legacy Realtime server and the inject that re-sends one
+    after a reconnect (live_session). With Assist, the whole answer goes to
+    the library, which shapes what is said (live_assist.public_result)."""
     out = plain_text(text)
     if len(out) <= limit:
         return out

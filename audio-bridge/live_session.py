@@ -257,8 +257,18 @@ class VoiceSession:
             seed=tuple(self._seed_lines), scope=self.scope, send=self._assist_send,
             transcript=self._assist_transcript, request_agent=self.request_agent,
             completion=self.sinks.completion, emit=self.io.send_event, record=self.sinks.record,
-            echo_warmup=self._echo_warmup,
+            echo_warmup=self._echo_warmup, shaped=self._assist_shaped,
         ))
+
+    def _assist_shaped(self, meta, answer) -> None:
+        """Assist said only the first part of a hand-over answer; ``meta`` now carries
+        ``spoken_part`` and ``truncated``. A tracked delegation still waiting for its one
+        completion gets them with it (same meta). An untracked hand-over (a meeting's) had
+        its row written when the answer came: write it again, whole answer and all."""
+        entry = self._unsaid.get(meta.get("user_message_id"))
+        if (entry is not None and entry["meta"] is meta) or self._tracks(meta):
+            return  # waiting: its completion carries the fields; settled: nothing was said
+        self.sinks.completion(meta, answer)
 
     def _state(self, state: str, detail: str = "") -> None:
         payload = vp.state(state, detail)
@@ -1343,6 +1353,7 @@ class VoiceSession:
                     # Known before it is sent: its reply may be handled while the send is awaited.
                     if (uid := call["sage"].get("user_message_id")) in self._unsaid:
                         self._unsaid_by[("inject", command)] = uid
+                    # No Assist on this path (a server-hosted hand-over): cut here.
                     await self.command(proto.C_SAGE_INJECT, event_id=command, query=call["sage"]["request"],
                                        content=spoken(reply.text), expires_ms=12000)
                 return
@@ -1554,7 +1565,9 @@ class VoiceSession:
 
 def spoken_tool_output(reply: AgentReply, *, meeting=False) -> Dict[str, Any]:
     """The tool result the speech model gets: the agent's reply as plain,
-    capped text. The chat keeps the agent's reply as it was written."""
+    capped text. The chat keeps the agent's reply as it was written. Only
+    for calls the bridge answers without Assist (a server-hosted or legacy
+    Realtime server, or the local refusal); Assist shapes its own."""
     out = reply.as_tool_output()
     if meeting:
         out = {key: meeting_public(value) for key, value in out.items()}

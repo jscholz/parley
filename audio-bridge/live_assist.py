@@ -10,7 +10,7 @@ from sage_assist import Assist, Completion, ExternalTranscripts, OpenAICompatibl
 
 from agent_turn import AgentReply
 from live_context import Identity, LiveConfig, StartContext
-from live_text import MEETING_PREAMBLE, meeting_public, spoken
+from live_text import MEETING_PREAMBLE, meeting_public, plain_text
 from live_stt import SttPort, Transcriber
 
 
@@ -31,6 +31,16 @@ class AssistPort:
     # The server warms up the phone's echo canceller on this connection
     # (cancelled echo, not a meeting): drop speech-to-text lines it protected.
     echo_warmup: bool = False
+    # Assist said only the first part of a hand-over answer: (the row's meta, now
+    # carrying spoken_part/truncated, the full answer). The session decides whether
+    # the hand-over row still needs a write for it.
+    shaped: Callable[[dict, str], None] = lambda meta, answer: None
+
+
+# Said where Assist left part of an answer out; the whole answer is in the chat.
+TRUNCATED_NOTE = "The rest is in the chat."
+# Answers kept until Assist reports what it said of them (assist.result).
+MAX_PENDING_RESULTS = 128
 
 
 def hosted_request(meta):
@@ -51,9 +61,21 @@ def profile(config: LiveConfig, identity: Identity):
 
 
 def public_result(text, *, user_name):
+    """What Assist may say of an answer: the public part, as plain words. Not cut here:
+    Assist speaks whole sentences within its word budget and reports what it left out."""
     if re.search(r"\bPRIVATE:", text, re.I):
         text = meeting_public(text, fallback="") + f"\nI've put the details on {user_name}'s screen."
-    return spoken(text.strip())
+    return plain_text(text.strip())
+
+
+def shaping_options(config: LiveConfig) -> dict:
+    """Assist's answer-shaping options: the note always, word budgets only when configured."""
+    options = dict(truncated_note=TRUNCATED_NOTE)
+    if config.spoken_words is not None:
+        options["spoken_words"] = config.spoken_words
+    if config.long_spoken_words is not None:
+        options["long_spoken_words"] = config.long_spoken_words
+    return options
 
 
 def wrap_request(context: StartContext, query, identity):
@@ -77,6 +99,7 @@ class BridgeLink:
         self.calls = {}
         self.checks = {}
         self.requests = {}
+        self.answers = {}
         cfg = port.context.config
         url, model, token = cfg.decider_url, cfg.decider_model, cfg.token
         self.relay = OpenAICompatibleDecider(url, model, token, {"reasoning_effort": "none"})
@@ -105,6 +128,9 @@ class BridgeLink:
             # as the caller's line (2026-12-25). Clients report what they played, so the filter
             # compares against played audio.
             self_speech_filter=True,
+            # Hand Assist the whole answer: it speaks whole sentences within its word budget, says
+            # the note when it left something out, and logs assist.result with what it said.
+            **shaping_options(cfg),
         )
         self.assist.observe_context(port.seed)
         self.reader = asyncio.create_task(self.assist.run())
@@ -208,8 +234,11 @@ class BridgeLink:
             return
         if kind == "assist.transcript":
             self.port.transcript(event["utterance_id"], event["text"])
+        elif kind == "assist.result":
+            self.result(event)
         elif kind == "assist.error":
             logging.warning("[assist] %s", event.get("error"))
+            self.answers.pop(event.get("call_id"), None)
         elif kind == "assist.check_started":
             self.checks[event["call_id"]] = event
         elif kind == "assist.check":
@@ -219,6 +248,15 @@ class BridgeLink:
                 verdict = "confirmed" if event["confirmed"] else "corrected" if event["correction"] else "unknown"
                 self.port.completion(meta, answer, verdict, event["correction"])
 
+    def result(self, event):
+        """Assist delivered an answer. When it said only the first part, the hand-over row
+        records what was said (``spoken_part``, ``truncated``); its ``answer`` stays whole."""
+        meta, answer = self.answers.pop(event.get("call_id"), (None, ""))
+        if meta is None or not event.get("truncated"):
+            return
+        meta.update(spoken_part=event.get("spoken") or "", truncated=True)
+        self.port.shaped(meta, answer)
+
     def wrap(self, query, context):
         return wrap_request(self.port.context, query, context["profile"])
 
@@ -227,7 +265,12 @@ class BridgeLink:
         meta.update(self.port.scope(), call_id=request.call_id, utterance_id=request.utterance_id)
         if meta.get("origin") == "handover" and request.utterance_id in self.requests:
             meta["request"] = self.requests.pop(request.utterance_id)
-        return await self.dispatch(request.query, meta)
+        answer = await self.dispatch(request.query, meta)
+        # A withheld answer logs no assist.result: the oldest entries go first.
+        self.answers[request.call_id] = meta, answer
+        while len(self.answers) > MAX_PENDING_RESULTS:
+            del self.answers[next(iter(self.answers))]
+        return answer
 
     async def dispatch(self, query, meta):
         reply = await self.port.request_agent(query, meta, wrapped=True)

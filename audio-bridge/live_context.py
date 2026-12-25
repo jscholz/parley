@@ -29,6 +29,10 @@ class LiveConfig:
     cleaned: bool = False
     owner: str = ""
     audit: str = "separate"
+    # How much of an agent's answer the voice says (sage_assist's word budgets; the chat
+    # always keeps the whole answer). None leaves the library default; 0 turns shaping off.
+    spoken_words: Optional[int] = None
+    long_spoken_words: Optional[int] = None
     decider_url: str = ""
     decider_model: str = "hermes"
     token: Optional[str] = field(default=None, repr=False)
@@ -57,11 +61,21 @@ class LiveConfig:
             lead_s = 1.5
         platform = env.get("PARLEY_PLATFORM_URL", "").rstrip("/")
         audit = (get("PARLEY_LIVE_AUDIT") or "separate").lower()
+
+        def words(name: str) -> Optional[int]:
+            try:
+                value = int(get(name) or "")
+            except ValueError:
+                return None
+            return value if value >= 0 else None
+
         return cls(
             assists=env.get("PARLEY_LIVE_ASSISTS", ""),
             cleaned=env.get("PARLEY_STT_CLEANED") == "1",
             owner=get("PARLEY_OWNER_LABEL") or "",
             audit=audit if audit in ("merged", "shadow") else "separate",
+            spoken_words=words("PARLEY_LIVE_SPOKEN_WORDS"),
+            long_spoken_words=words("PARLEY_LIVE_LONG_SPOKEN_WORDS"),
             decider_url=env.get("PARLEY_LIVE_DECIDER_URL") or (platform + "/v1/llm" if platform else ""),
             decider_model=env.get("PARLEY_LIVE_DECIDER_MODEL") or "hermes",
             token=env.get("PARLEY_PLATFORM_TOKEN"),
