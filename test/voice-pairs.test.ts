@@ -20,6 +20,20 @@ const rtc = await import('../src/audio/realtime/realtime.ts');
 const webrtcControls = await import('../src/audio/realtime/controls.ts');
 const webrtcDictate = await import('../src/audio/realtime/dictate.ts');
 const { BrowserSTTProvider } = await import('../src/audio/streaming/browserDictate.ts');
+const { LocalFirstSTTProvider } = await import('../src/audio/realtime/localFirstDictation.ts');
+// Live dictation as the web runs it since 2026-12-24: the local-first
+// provider through the REAL shared capture owner; only Web Audio and the
+// socket are faked (the socket never answers: recording must not care).
+const localFirst = new LocalFirstSTTProvider({
+  context: () => null,
+  open: () => new Promise(() => {}),
+  terms: () => [],
+  capture: (async (_ctx: unknown, onAudio: (s: Float32Array, r: number) => void, signal?: AbortSignal) => {
+    const stream = await capture.acquire('dictation', {}, signal);
+    onAudio(new Float32Array(1024), 48000);
+    return { stream, rate: 48000, engine: 'worklet', analyser: null, async flush() {}, close() { capture.release('dictation'); } };
+  }) as never,
+});
 const turnbased = await import('../src/audio/turn-based/turnbased.ts');
 const memo = await import('../src/audio/shared/memo.ts');
 
@@ -72,7 +86,7 @@ function setup() {
   const env = {
     webrtcControls, webrtcDictate, turnbased, memo, refuseDuringMeeting: () => !!capture['meetingBlocks']?.(),
     settings: { get: () => ({ dictateRealtime: request !== 'batch', streamingEngine: request === 'browser' ? 'local' : 'server' }) },
-    browserDictate: { pickStreamingProvider: () => request === 'browser' ? new Browser() : rtc.defaultWebRTCSTTProvider },
+    browserDictate: { pickStreamingProvider: () => request === 'browser' ? new Browser() : request === 'local' ? localFirst : rtc.defaultWebRTCSTTProvider },
     callStyle: { resolveCall: () => ({ mode: request }) },
     switchCtl: { viewedId: () => 'chat' }, dictationBinding: { captureOrigin: noop },
     composer: { createAnchor: noop, releaseAnchor: noop }, composerSend: {}, player: {}, btnMic: null,
@@ -82,10 +96,10 @@ function setup() {
     cancelReplyTts: noop, evaluateWakeLock: noop, log: noop, diag: noop, status: { setStatus: noop },
   };
   const boot = new Function(...Object.keys(env), `
-    let memoActive = false, listenActive = false, dictateActive = false, batchDictateOrigin, liveAnchor = null;
+    let memoActive = false, listenActive = false, dictateActive = false, batchDictateOrigin, liveAnchor = null, liveRow = null, liveSettling = false;
     webrtcDictate.setStateListener(active => dictateActive = active);
     ${stripTypeScriptTypes(bodies)}
-    return { memo: startMemo, batch: startDictate, listen: startListen, localListen: startListen, browser: startDictate, dictation: startDictate,
+    return { memo: startMemo, batch: startDictate, listen: startListen, localListen: startListen, browser: startDictate, dictation: startDictate, local: startDictate,
       live: startCallStream, talk: startCallStream, stream: startCallStream };
   `);
   return boot(...Object.values(env));
@@ -93,17 +107,18 @@ function setup() {
 
 // Rows are holders, columns are requests. '=' keeps the same stream, including
 // refused starts. '+' adds independent Web Speech. '>' starts a new capture.
-const modes = ['memo', 'listen', 'browser', 'dictation', 'live', 'talk', 'stream', 'batch', 'localListen'];
+const modes = ['memo', 'listen', 'browser', 'dictation', 'live', 'talk', 'stream', 'batch', 'localListen', 'local'];
 const matrix = [
-  '=========', // memo
-  '==+======', // Listen (sendword detection stays part of Listen)
-  '>>==>>>=>', // browser dictation
-  '>>==>>>=>', // WebRTC dictation
-  '>>+>===>>', // live
-  '>>+>===>>', // talk
-  '>>+>===>>', // stream
-  '=========', // batch dictation
-  '==+======', // Listen with local recognition and a shared sendword feed
+  '==========', // memo
+  '==+=======', // Listen (sendword detection stays part of Listen)
+  '>>==>>>=>=', // browser dictation
+  '>>==>>>=>=', // WebRTC dictation
+  '>>+>===>>>', // live (2026-12-25: live dictation ends the call, as WebRTC dictation did)
+  '>>+>===>>>', // talk
+  '>>+>===>>>', // stream
+  '==========', // batch dictation
+  '==+=======', // Listen with local recognition and a shared sendword feed
+  '>>==>>>=>=', // local-first live dictation (the web's since 2026-12-24)
 ];
 function primaryMode(mode: string) {
   return mode === 'batch' ? 'memo' : mode === 'localListen' ? 'listen' : mode;
@@ -115,7 +130,7 @@ function select(mode: string) {
 function state() {
   const owner = capture.currentOwner();
   const dictating = webrtcDictate.isActive() && !browserRunning;
-  const primary = owner !== 'webrtc' ? owner : dictating ? 'dictation' : rtc.currentMode();
+  const primary = owner === 'dictation' ? 'local' : owner !== 'webrtc' ? owner : dictating ? 'dictation' : rtc.currentMode();
   // Either Listen engine runs one recognizer, including sendword detection.
   assert.equal(recognizers.size, Number(owner === 'listen') + Number(browserRunning));
   return [primary, browserRunning ? 'browser' : null].filter(Boolean).join('+');

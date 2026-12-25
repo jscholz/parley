@@ -72,6 +72,7 @@ class FakeBridge {
   finalText: ((frames: number[]) => string) | null = null;
   finalError: string | null = null;
   ackTwice = false;
+  noFinal = false;
 
   open = async (_signal: AbortSignal): Promise<LinkSocket> => {
     await sleep(1);
@@ -109,7 +110,7 @@ class FakeBridge {
       take.finishing = true;
       ws.deliver({ type: 'ack', seq: take.seq });
       setTimeout(() => {
-        if (ws.closed) return;
+        if (ws.closed || this.noFinal) return;
         if (this.finalError) ws.deliver({ type: 'dictation-final', id: key, error: this.finalError });
         else ws.deliver({ type: 'dictation-final', id: key, text: this.finalText ? this.finalText(take.frames) : take.frames.map((n) => `f${n}`).join(' ') });
       }, 5);
@@ -124,6 +125,7 @@ class FakeBridge {
     if (seq > take.seq) {
       take.seq = seq;
       take.frames.push(seq);
+      this.history.set(key, take.frames);
       if (seq % this.wordsEvery === 0) ws.deliver({ type: 'transcript', role: 'user', text: `w${seq / this.wordsEvery}`, is_final: true });
     }
     if (seq % 10 === 0 && !this.silent) {
@@ -135,6 +137,9 @@ class FakeBridge {
   reject(ws: FakeSocket) {
     this.protocolErrors++;
     ws.deliver({ type: 'error', code: 'protocol' });
+    // As dictation_socket.py: a rejected socket is terminal — the take goes.
+    const key = this.owner.get(ws);
+    if (key) this.takes.delete(key);
     ws.close(1002);
   }
 
@@ -152,6 +157,10 @@ class FakeBridge {
   /** The bridge restarts: it forgets every take. */
   forget() { this.drop(); this.takes.clear(); }
   take(): Take { return [...this.takes.values()][0]; }
+  /** Every frame each take ever accepted, kept after the take is gone. */
+  history = new Map<string, number[]>();
+  /** Largest number of frames sent and not yet acknowledged, per take. */
+  maxInFlight = 0;
 }
 
 function setup(bridge: FakeBridge) {
@@ -166,6 +175,7 @@ function setup(bridge: FakeBridge) {
   const stopWriting = async () => { writing = false; await writer; };
   return { buffer, link, words, stopWriting };
 }
+const accepted = (bridge: FakeBridge) => [...bridge.history.values()].at(-1) ?? [];
 const contiguous = (frames: number[], last: number) =>
   frames.length === last && frames.every((s, i) => s === i + 1);
 
@@ -178,7 +188,7 @@ test('link: normal — drains in order, acks advance, finish returns the complet
   await stopWriting();
   const { text, miss } = await link.finish(2000, true);
   assert.equal(miss, null);
-  assert.ok(contiguous(bridge.take() ? bridge.take().frames : [], buffer.last) || text);
+  assert.ok(contiguous(accepted(bridge), buffer.last), 'the bridge accepted every frame once, in order');
   assert.equal(text, Array.from({ length: buffer.last }, (_, i) => `f${i + 1}`).join(' '));
   assert.equal(buffer.backlog, 0);
   assert.ok(words.length >= 8, 'live words arrived');
@@ -202,7 +212,7 @@ test('link: connects late — the backlog recorded meanwhile is delivered in ful
   await stopWriting();
   const { text, miss } = await link.finish(2000, true);
   assert.equal(miss, null);
-  assert.ok(contiguous(bridge.take() ? bridge.take().frames : [], buffer.last) || text!.split(' ').length === buffer.last);
+  assert.ok(contiguous(accepted(bridge), buffer.last), 'the bridge accepted every frame once, in order');
   assert.equal(text!.split(' ').length, buffer.last);
   assert.equal(bridge.protocolErrors, 0);
   assert.equal(bridge.starts[0].resume, 1);
@@ -310,24 +320,120 @@ test('link: an error final is no transcript', async () => {
   assert.equal(link.finalError, 'finish timeout');
 });
 
-test('link: a fresh bridge (take forgotten) replays the whole take; live words pause, the final covers all', async () => {
+test('link: a fresh bridge (take forgotten) replays the whole take; the host clears the live words and they start over', async () => {
   const bridge = new FakeBridge();
   const { buffer, link, words, stopWriting } = setup(bridge);
   let restarted = 0;
-  link.onRestart = () => { restarted++; };
+  link.onRestart = () => { restarted++; words.length = 0; return true; };
   link.start();
   await until(() => buffer.acknowledged >= 30, 3000, 'acks');
   bridge.forget();
   await until(() => restarted === 1, 3000, 'restart');
-  const wordsAtRestart = words.length;
-  await until(() => buffer.acknowledged >= 40, 3000, 'replayed');
+  await until(() => words.length >= 8, 3000, 'live words resumed from the replay');
   await stopWriting();
   const { text, miss } = await link.finish(2000, true);
   assert.equal(miss, null);
   assert.equal(text!.split(' ').length, buffer.last);
-  assert.equal(words.length, wordsAtRestart, 'no live words after the restart (they would repeat)');
-  assert.equal(link.restarted, true);
+  assert.deepEqual(words.slice(0, 3), ['w1', 'w2', 'w3'], 'the replay rebuilds the words from the start');
+  assert.equal(new Set(words).size, words.length, 'no word twice');
+  assert.equal(link.restarted, false);
+});
+
+test('link: a fresh bridge, live words the host cannot clear → paused; the final still covers all', async () => {
+  const bridge = new FakeBridge();
+  const { buffer, link, words, stopWriting } = setup(bridge);
+  link.onRestart = () => false;
+  link.start();
+  await until(() => buffer.acknowledged >= 30, 3000, 'acks');
+  bridge.forget();
+  await until(() => link.restarted, 3000, 'restart');
+  const at = words.length;
+  await until(() => buffer.acknowledged >= 40, 3000, 'replayed');
+  await stopWriting();
+  const { text } = await link.finish(2000, true);
+  assert.equal(text!.split(' ').length, buffer.last);
+  assert.equal(words.length, at);
   assert.equal(link.caughtUp, false);
+});
+
+test('link: a protocol error discards the take on the bridge (as dictation_socket.py); live words still resume', async () => {
+  const bridge = new FakeBridge();
+  const { buffer, link, words, stopWriting } = setup(bridge);
+  link.onRestart = () => { words.length = 0; return true; };
+  link.start();
+  await until(() => buffer.acknowledged >= 30, 3000, 'acks');
+  bridge.reject(bridge.sockets.at(-1)!);
+  await until(() => link.connects >= 2, 3000, 'reconnected');
+  await until(() => words.length >= 8, 3000, 'live words resumed');
+  await stopWriting();
+  const { text, miss } = await link.finish(2000, true);
+  assert.equal(miss, null);
+  assert.equal(text!.split(' ').length, buffer.last);
+});
+
+test('link: flow control — a long backlog drains at most maxInFlightFrames ahead of the acks', async () => {
+  const bridge = new FakeBridge();
+  bridge.refuse = true;
+  bridge.latencyMs = 10;
+  const buffer = new DictationBuffer();
+  for (let i = 1; i <= 600; i++) buffer.append(pcm(i));
+  const link = new DictationLink({ buffer, open: bridge.open, chat: 'c', timing: { ...timing, maxInFlightFrames: 50 } });
+  const sent: number[] = [];
+  const open = bridge.open;
+  link['open' as never] = (async (signal: AbortSignal) => {
+    const ws = await open(signal);
+    const send = ws.send.bind(ws);
+    ws.send = (d: string | ArrayBuffer) => {
+      if (typeof d !== 'string') {
+        const seq = new DataView(d).getUint32(0, false);
+        sent.push(seq);
+        bridge.maxInFlight = Math.max(bridge.maxInFlight, seq - buffer.acknowledged);
+      }
+      send(d);
+    };
+    return ws;
+  }) as never;
+  link.start();
+  bridge.refuse = false;
+  await until(() => buffer.acknowledged === 600, 5000, 'drained');
+  assert.ok(bridge.maxInFlight <= 50, `in flight ${bridge.maxInFlight}`);
+  const { text } = await link.finish(2000, true);
+  assert.equal(text!.split(' ').length, 600);
+});
+
+test('link: a socket that dies silently while finishing is noticed (stall), not waited out', async () => {
+  const bridge = new FakeBridge();
+  const { buffer, link, stopWriting } = setup(bridge);
+  link.start();
+  await until(() => buffer.acknowledged >= 20, 3000, 'acks');
+  await stopWriting();
+  // The path goes dead: nothing is answered, and no new socket can open.
+  bridge.silent = true;
+  bridge.refuse = true;
+  bridge.finalError = null;
+  const blackhole = bridge.sockets.at(-1)!;
+  blackhole.deliver = () => {};
+  const t0 = Date.now();
+  const { text, miss } = await link.finish(5000, true);
+  assert.equal(text, null);
+  assert.equal(miss, 'down');
+  assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms (timeout is 5000)`);
+});
+
+test('link: cancel wakes a waiting finish at once', async () => {
+  const bridge = new FakeBridge();
+  const { buffer, link, stopWriting } = setup(bridge);
+  link.start();
+  await until(() => buffer.acknowledged >= 10, 3000, 'acks');
+  await stopWriting();
+  bridge.noFinal = true;
+  const done = link.finish(5000, true);
+  await sleep(30);
+  const t0 = performance.now();
+  link.cancel();
+  const { miss } = await done;
+  assert.equal(miss, 'cancelled');
+  assert.ok(performance.now() - t0 < 5, `woke after ${performance.now() - t0} ms`);
 });
 
 test('link: take_limit from the bridge ends the link; finish reports it', async () => {

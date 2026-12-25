@@ -390,6 +390,22 @@ export function getDraft(chatId: string): string {
   return cache.get(chatId) ?? '';
 }
 
+/** Replace a chat's draft text outright (a dictation settling after he
+ *  switched away rewrites its words in the draft they were saved to).
+ *  The chat on screen goes through its textarea, like appendDraft. */
+export function replaceDraft(chatId: string, text: string): void {
+  if (chatId === boundChatId && textareaRef) {
+    textareaRef.value = text;
+    saveDraft(chatId, text);
+    flushDraft(chatId);
+    onRestoredCb?.();
+    notifyComposerState();
+    return;
+  }
+  saveDraft(chatId, text);
+  flushDraft(chatId);
+}
+
 /** The chat whose text currently occupies the composer (null before
  *  the first bind or after stashAndClear). Exposed for tests. */
 /** Chat ids holding a non-blank draft. The session drawer uses this to

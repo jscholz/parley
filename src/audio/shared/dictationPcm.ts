@@ -78,15 +78,18 @@ export function frameLevel(frame: Uint8Array): number {
   return n ? Math.sqrt(sum / n) : 0;
 }
 
-/** A WAV of PCM16 frames at 16 kHz, or at 8 kHz (pairs averaged) when the
- *  16 kHz file would exceed `maxBytes` — the batch route's upload ceiling. */
-export function framesToWav(frames: readonly Uint8Array[], maxBytes = Infinity): Blob {
-  const samples = frames.length * FRAME_SAMPLES;
+/** A WAV of PCM16 (little-endian, 16 kHz) segments at 16 kHz, or at 8 kHz
+ *  (pairs averaged) when the 16 kHz file would exceed `maxBytes` — the batch
+ *  route's upload ceiling. At 16 kHz the segments go into the Blob as they
+ *  are (no copy of the take in JS memory). */
+export function framesToWav(segments: readonly Uint8Array[], maxBytes = Infinity): Blob {
+  let samples = 0;
+  for (const s of segments) samples += s.byteLength >> 1;
   const half = 44 + samples * 2 > maxBytes;
   const rate = half ? DICTATION_RATE / 2 : DICTATION_RATE;
   const count = half ? samples >> 1 : samples;
-  const buf = new ArrayBuffer(44 + count * 2);
-  const v = new DataView(buf);
+  const head = new ArrayBuffer(44);
+  const v = new DataView(head);
   const str = (off: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
   str(0, 'RIFF');
   v.setUint32(4, 36 + count * 2, true);
@@ -101,18 +104,19 @@ export function framesToWav(frames: readonly Uint8Array[], maxBytes = Infinity):
   v.setUint16(34, 16, true);
   str(36, 'data');
   v.setUint32(40, count * 2, true);
-  let at = 44;
+  if (!half) return new Blob([head, ...segments as Uint8Array<ArrayBuffer>[]], { type: 'audio/wav' });
+  const body = new DataView(new ArrayBuffer(count * 2));
+  let at = 0;
   let carry: number | null = null;
-  for (const frame of frames) {
-    const fv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-    for (let i = 0; i < FRAME_SAMPLES; i++) {
-      const s = fv.getInt16(i * 2, true);
-      if (!half) { v.setInt16(at, s, true); at += 2; continue; }
+  for (const seg of segments) {
+    const fv = new DataView(seg.buffer, seg.byteOffset, seg.byteLength);
+    for (let i = 0; i + 1 < seg.byteLength; i += 2) {
+      const s = fv.getInt16(i, true);
       if (carry === null) { carry = s; continue; }
-      v.setInt16(at, Math.round((carry + s) / 2), true);
+      if (at < count * 2) body.setInt16(at, Math.round((carry + s) / 2), true);
       at += 2;
       carry = null;
     }
   }
-  return new Blob([buf], { type: 'audio/wav' });
+  return new Blob([head, body.buffer], { type: 'audio/wav' });
 }

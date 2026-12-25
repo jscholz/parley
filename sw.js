@@ -110,8 +110,6 @@ const APP_SHELL = [
   // Audio worklet — loaded out-of-band by the AudioContext, not via
   // import; pre-cache so the talk-mode pipeline boots offline.
   '/build/audio/shared/audio-processor.js',
-  // Live dictation's capture worklet: dictation records offline too.
-  '/build/audio/shared/dictation-pcm-worklet.js',
   // Silero VAD WASM assets are NOT in APP_SHELL — they're 14.7 MB
   // total (12.8 MB ORT WASM + 1.8 MB Silero model + 24 KB ESM loader +
   // 3 KB worklet). Pre-caching blocked SW install/activate by 15-20s

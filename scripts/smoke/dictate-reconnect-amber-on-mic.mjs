@@ -150,11 +150,15 @@ export default async function run({ page, log }) {
     await dict.stop();
   });
   const toreDown = await pollUntil(page, async () => {
-    const controls = await import('/build/audio/realtime/controls.mjs');
-    return !controls.isOpen()
-      && !document.getElementById('btn-mic')?.classList.contains('active');
+    const capture = await import('/build/audio/shared/capture.mjs');
+    return capture.currentOwner() === null
+      && !document.getElementById('btn-mic')?.classList.contains('active')
+      && !document.getElementById('btn-mic')?.classList.contains('reconnecting');
   }, undefined, { timeout: 5000, polling: 100 }).then(() => true, () => false);
-  assert(toreDown, 'dictation teardown: the mic should deactivate');
+  assert(toreDown, 'dictation teardown: the microphone must be free and the mic button idle');
+  for (const t0 = Date.now(); bridge.openSockets().length; await page.waitForTimeout(25)) {
+    assert(Date.now() - t0 < 5000, 'dictation teardown: the dictation socket must close');
+  }
 
   // ─────────────────────────────────────────────────────────────────────
   // PART 2 — call-owned: amber goes on the CALL button (inverse pin)

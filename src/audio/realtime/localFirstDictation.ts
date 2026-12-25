@@ -49,7 +49,17 @@ export type TakeOutcome = {
   miss: FinishMiss | null;
   /** Live words reached the composer during the take. */
   hadWords: boolean;
+  /** Audio the bridge had not acknowledged when the take stopped, in ms. */
+  backlogAtStopMs: number;
+  /** The live words cover the take up to about this frame: the bridge's
+   *  acknowledgement when the last live final arrived (0: none). */
+  coveredSeq: number;
 };
+
+/** The batch route re-transcribes from this much before the live words'
+ *  coverage mark: words still in the speech service's pipeline at that mark
+ *  are not lost (a word or two may repeat at the seam). */
+export const TAIL_OVERLAP_FRAMES = 100;
 
 async function defaultTerms(): Promise<string[]> {
   try {
@@ -70,11 +80,14 @@ export class LocalFirstSTTProvider implements STTProvider {
   private framer: PcmFramer | null = null;
   private buffer: DictationBuffer | null = null;
   private link: DictationLink | null = null;
+  private starting: Promise<void> | null = null;
   private started = false;
   private hadWords = false;
+  private coveredSeq = 0;
   private result: TakeOutcome | null = null;
   private stateListener: ((s: LinkState) => void) | null = null;
   private limitListener: (() => void) | null = null;
+  private restartListener: (() => boolean) | null = null;
   private lastAudioAt = 0;
 
   constructor(opts: LocalFirstOptions = {}) {
@@ -84,8 +97,17 @@ export class LocalFirstSTTProvider implements STTProvider {
   /** A take is running (start resolved, stop not yet called). */
   get active(): boolean { return this.started; }
 
-  async start(opts?: { sessionId?: string | null; chatId?: string | null }): Promise<void> {
-    if (this.started) return;
+  /** A second start() while one is opening joins it (never a second
+   *  microphone, link or context). */
+  start(opts?: { sessionId?: string | null; chatId?: string | null }): Promise<void> {
+    if (this.started) return Promise.resolve();
+    if (this.starting) return this.starting;
+    const p = this.open(opts).finally(() => { if (this.starting === p) this.starting = null; });
+    this.starting = p;
+    return p;
+  }
+
+  private async open(opts?: { sessionId?: string | null; chatId?: string | null }): Promise<void> {
     // Synchronous up to the first await: the AudioContext is created inside
     // the user's gesture.
     const ctx = (this.opts.context ?? prepareDictationContext)();
@@ -93,6 +115,7 @@ export class LocalFirstSTTProvider implements STTProvider {
     const buffer = this.buffer = new DictationBuffer();
     const framer = this.framer = new PcmFramer();
     this.hadWords = false;
+    this.coveredSeq = 0;
     this.result = null;
     this.lastAudioAt = 0;
     const link = this.link = new DictationLink({
@@ -102,8 +125,16 @@ export class LocalFirstSTTProvider implements STTProvider {
       terms: this.opts.terms ?? defaultTerms,
       timing: this.opts.timing,
     });
-    link.onWords = (text, final) => this.words(text, final);
-    link.onRestart = () => log('[dictate-local] a fresh bridge is replaying the take — live words paused; the final transcript covers all of it');
+    link.onWords = (text, final) => this.words(link, text, final);
+    link.onRestart = () => {
+      this.coveredSeq = 0;
+      // No live words yet: nothing to take out.
+      let cleared = !this.hadWords;
+      if (!cleared) { try { cleared = this.restartListener?.() === true; } catch { /* listener */ } }
+      if (cleared) this.hadWords = false;
+      log(`[dictate-local] the bridge lost the take; replaying it from the start — live words ${cleared ? 'start over' : 'paused until the final'}`);
+      return cleared;
+    };
     link.onState = (s) => { try { this.stateListener?.(s); } catch { /* listener */ } };
     // The network starts now, in parallel; nothing below waits for it.
     link.start();
@@ -124,34 +155,42 @@ export class LocalFirstSTTProvider implements STTProvider {
       }
       firstAudio();
     };
-    // A permission prompt can hold the microphone open-ended: a stop or
-    // abortStart() must not wait for it (capture.ts frees the slot at once).
+    // A permission prompt can hold the microphone open-ended: an abort must
+    // not wait for it (capture.ts frees the slot at once).
     const cancelled = new Promise<never>((_, reject) => abort.signal.addEventListener('abort',
       () => reject(new DOMException('Dictation start cancelled', 'AbortError')), { once: true }));
+    cancelled.catch(() => {});
     const opening = (this.opts.capture ?? openDictationCapture)(ctx, onAudio, abort.signal);
+    let cap: DictationCapture | null = null;
     try {
-      const cap = await Promise.race([opening, cancelled]);
-      if (this.abort !== abort) { cap.close(); throw new DOMException('Dictation start superseded', 'AbortError'); }
+      cap = await Promise.race([opening, cancelled]);
+      if (this.abort !== abort) throw new DOMException('Dictation start superseded', 'AbortError');
       this.capture = cap;
-    } catch (e) {
-      opening.then((c) => c.close(), () => {});
+      // The chime follows real audio: wait for the first block (bounded),
+      // and give up at once on an abort — owning the capture all along.
+      let late: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([audio, cancelled, new Promise<void>((r) => { late = setTimeout(r, FIRST_AUDIO_WAIT_MS); })]);
+      clearTimeout(late);
+      abort.signal.throwIfAborted();
+    } catch (e: any) {
+      if (cap) cap.close(); else opening.then((c) => c.close(), () => {});
       try { void ctx?.close(); } catch { /* closed */ }
+      if (this.capture === cap) this.capture = null;
       link.cancel();
-      if (this.link === link) this.link = null;
+      if (this.link === link) { this.link = null; this.buffer = null; }
       if (this.framer === framer) this.framer = null;
-      throw e;
+      throw abort.signal.aborted && e?.name !== 'AbortError' ? new DOMException('Dictation start cancelled', 'AbortError') : e;
     }
-    let late: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([audio, new Promise<void>((r) => { late = setTimeout(r, FIRST_AUDIO_WAIT_MS); })]);
-    clearTimeout(late);
-    if (abort.signal.aborted) throw Error('dictation cancelled while starting');
     if (!this.lastAudioAt) diag('[dictate-local] no audio yet after', FIRST_AUDIO_WAIT_MS, 'ms — recording anyway');
     this.started = true;
-    log(`[dictate-local] recording (${this.capture.engine}, ${this.capture.rate} Hz); link ${link.state()}`);
+    log(`[dictate-local] recording (${cap.engine}, ${cap.rate} Hz); link ${link.state()}`);
   }
 
-  private words(text: string, final: boolean): void {
-    if (text.trim()) this.hadWords = true;
+  private words(link: DictationLink, text: string, final: boolean): void {
+    if (text.trim()) {
+      this.hadWords = true;
+      if (final) this.coveredSeq = link.buffer.acknowledged;
+    }
     try { this.listener?.({ type: 'transcript', text, is_final: final, role: 'user' }); }
     catch (e: any) { diag('[dictate-local] listener threw:', e?.message); }
   }
@@ -166,34 +205,42 @@ export class LocalFirstSTTProvider implements STTProvider {
     if (tail && this.buffer && !this.buffer.full) this.buffer.append(tail);
   }
 
+  /** Stop. The take's audio is dropped unless finish() found the socket could
+   *  not deliver it (the host then takes the recording for the batch route). */
   async stop(): Promise<void> {
     this.abort?.abort();
     this.abort = null;
     this.closeCapture();
     this.link?.cancel();
     this.started = false;
+    if (!(this.result && this.result.text === null)) this.buffer = null;
   }
 
   async finish(timeoutMs: number): Promise<string | null> {
     const link = this.link;
     if (!link) return null;
+    // The samples still inside the worklet belong to the take.
+    try { await this.capture?.flush(); } catch { /* best effort */ }
     this.closeCapture();
     const twoPass = this.opts.twoPass ? this.opts.twoPass() : true;
     const backlog = link.buffer.backlog;
     const { text, miss } = await link.finish(timeoutMs, twoPass);
-    this.result = { text, miss, hadWords: this.hadWords };
+    // A newer take may have started meanwhile (it cannot while the host
+    // settles, but never let this one write over it).
+    if (this.link !== link) return text;
+    this.result = { text, miss, hadWords: this.hadWords, backlogAtStopMs: backlog * FRAME_MS, coveredSeq: this.coveredSeq };
     log(`[dictate-local] finish: ${text !== null ? `bridge transcript (${text.length} chars, complete take)` : `no transcript (${miss})`}`
       + ` · take ${Math.round(link.buffer.durationMs / 100) / 10} s · backlog at stop ${backlog * FRAME_MS} ms · sockets ${link.connects}`);
     return text;
   }
 
   /** ✕ while the microphone is still opening (a permission prompt): give up
-   *  the start; start() rejects with an AbortError. */
+   *  the start; start() rejects with an AbortError and releases everything. */
   abortStart(): void {
     if (!this.started) this.abort?.abort();
   }
 
-  /** Stop waiting in finish() (it resolves null, miss 'cancelled'). */
+  /** Stop waiting in finish() (it resolves null at once, miss 'cancelled'). */
   abandonFinish(): void {
     this.link?.cancel();
   }
@@ -208,21 +255,30 @@ export class LocalFirstSTTProvider implements STTProvider {
   onLinkState(cb: ((s: LinkState) => void) | null): void { this.stateListener = cb; }
   /** The take reached the length limit; the host should finish it. */
   onLimit(cb: (() => void) | null): void { this.limitListener = cb; }
+  /** A bridge lost the take and replays it: take the live words out and
+   *  return true (the replay rebuilds them), or false to pause live words. */
+  onRestart(cb: (() => boolean) | null): void { this.restartListener = cb; }
   linkState(): LinkState { return this.link?.state() ?? 'ended'; }
+  /** A take is opening (start not yet resolved). */
+  get opening(): boolean { return !!this.starting; }
   /** Stopping now would leave audio the live text does not cover. */
   needsFinish(): boolean { return this.started && !(this.link?.caughtUp ?? false); }
   /** Audio not yet acknowledged by the bridge, in ms. */
   backlogMs(): number { return (this.link?.buffer.backlog ?? 0) * FRAME_MS; }
   micStream(): MediaStream | null { return this.capture?.stream ?? null; }
+  /** The local level for the waveform, on the capture's own context. */
+  analyser(): AnalyserNode | null { return this.capture?.analyser ?? null; }
   outcome(): TakeOutcome | null { return this.result; }
-  /** The complete take as a WAV for the batch route; null if nothing was recorded. */
-  recording(): { blob: Blob; durationMs: number } | null {
+  /** The take from frame `from` (default: all of it) as a WAV for the batch
+   *  route; null if nothing was recorded there. */
+  recording(from = 1): { blob: Blob; durationMs: number } | null {
     const buffer = this.buffer;
-    if (!buffer || buffer.last === 0) return null;
-    return { blob: buffer.wav(BATCH_MAX_BYTES), durationMs: buffer.durationMs };
+    if (!buffer || buffer.last < from) return null;
+    return { blob: buffer.wav(BATCH_MAX_BYTES, from), durationMs: (buffer.last - from + 1) * FRAME_MS };
   }
   /** Drop the take's audio (after it was settled or discarded). */
   discard(): void {
+    if (this.starting) return;
     this.link?.cancel();
     this.buffer = null;
     this.link = null;

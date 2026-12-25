@@ -29,6 +29,10 @@ export default async function run({ page, log }) {
   await resetServerSettings(page, { streamingEngine: 'server', tts: false, dictateRealtime: true });
   await setLiveDictation(page, { twoPass: true });
 
+  // Nothing the recording needs may come from the server once the app is up:
+  // every request from the tap on is recorded (the worklet's code is inline).
+  const requests = [];
+  page.on('request', (r) => requests.push(r.url()));
   const tapAt = await tapLiveDictation(page);
   // The chime, from the page's own feedback log.
   const chime = await pollUntil(page, () => (window.__TEST_FEEDBACK_LOG__ || []).find((e) => e.type === 'listening')?.t,
@@ -49,6 +53,9 @@ export default async function run({ page, log }) {
   assert(bridge.admitted === 0 && bridge.sockets.length === 0,
     `e: the network must not have answered (admitted ${bridge.admitted}, sockets ${bridge.sockets.length})`);
   log(`e ✓ chime + waveform with ${bridge.admissions} admission(s) unanswered and no socket`);
+  const fetched = requests.filter((u) => /\.(m?js|wasm)$/.test(new URL(u).pathname));
+  assert(fetched.length === 0, `e: recording must load nothing from the server, it fetched ${JSON.stringify(fetched)}`);
+  log('e ✓ no asset fetched to start recording (worklet inline)');
 
   // A few seconds later the row says so quietly; recording goes on.
   await pollUntil(page, () => {

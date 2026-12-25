@@ -60,6 +60,11 @@ export const LINK_TIMING = {
   finishCapMs: 60_000,
   /** Keep at most this much queued in the socket (backpressure). */
   sendWindowBytes: 64 * 1024,
+  /** Flow control: at most this many frames (5 s) sent but not acknowledged.
+   *  The bridge queues ≤ 500 frames for its speech service and abandons the
+   *  live stream if that queue stays full; a backlog drained at wire speed
+   *  after a long gap could fill it. */
+  maxInFlightFrames: 250,
   pollMs: 15,
 };
 export type LinkTiming = typeof LINK_TIMING;
@@ -100,6 +105,10 @@ export class DictationLink {
   private muted = false;
   /** A frame has gone out on some socket (so a bridge may have spoken words). */
   private sentAny = false;
+  /** finish went out on the current socket and its ack has not come back. */
+  private awaitFinishAck = false;
+  private ended: Promise<void>;
+  private endNow!: () => void;
   private lastState: LinkState | null = null;
   /** The bridge's final transcript (null: none, or an error reply). */
   result: string | null = null;
@@ -108,8 +117,11 @@ export class DictationLink {
   connects = 0;
 
   onWords: ((text: string, final: boolean) => void) | null = null;
-  /** A fresh bridge is replaying the take: the live words so far are stale. */
-  onRestart: (() => void) | null = null;
+  /** A fresh bridge is replaying the take from its first frame, so its live
+   *  words start over. Return true when the live words so far were taken
+   *  out (they will be rebuilt by the replay, as the iPhone does); false
+   *  mutes live words for the rest of the take (the final covers it all). */
+  onRestart: (() => boolean) | null = null;
   onState: ((state: LinkState) => void) | null = null;
 
   constructor(opts: {
@@ -130,11 +142,12 @@ export class DictationLink {
     this.now = opts.now ?? (() => Date.now());
     this.downSince = this.now();
     this.progress = this.now();
+    this.ended = new Promise<void>((r) => { this.endNow = r; });
   }
 
   /** Ever completed a hello with the bridge. */
   get connected(): boolean { return this.connectedOnce; }
-  /** Live words were muted after a bridge restart. */
+  /** Live words were muted after a bridge restart (the host could not clear them). */
   get restarted(): boolean { return this.muted; }
   /** Connected now and in step: every written frame acknowledged but the
    *  last ack interval. Live words then cover the take as well as they can. */
@@ -167,14 +180,18 @@ export class DictationLink {
   private tick(): void {
     if (this.stopped || this.completed) return;
     const now = this.now();
+    // Owed: audio the bridge has not acknowledged, or the ack of a finish.
+    // Once that ack is in, the bridge is transcribing: silence is expected.
+    const owed = this.buffer.backlog > 0 || this.awaitFinishAck;
     if (this.downSince !== null) {
       if (now - this.progress >= 12_000) this.socket?.close(4000);
-    } else if (this.buffer.backlog === 0 && !this.finishing) {
+    } else if (!owed) {
       // Nothing owed (the microphone is still opening): not a stall.
-      this.progress = now;
-    } else if (!this.finishing && now - this.progress >= this.t.stallMs) {
-      // Connected, yet nothing acknowledged: a dead path. Drop it; the
-      // retry loop opens a new socket that resumes from the last ack.
+      if (!this.finishing) this.progress = now;
+    } else if (now - this.progress >= this.t.stallMs) {
+      // Connected, yet nothing acknowledged — also while finishing: a dead
+      // path. Drop it; the retry loop opens a new socket that resumes from
+      // the last ack (and sends finish again).
       this.markDown();
       this.socket?.close(4000);
     }
@@ -194,6 +211,7 @@ export class DictationLink {
         ws = await this.open(this.abort.signal);
         if (this.stopped || this.completed) { ws.close(1000); return; }
         this.socket = ws;
+        this.awaitFinishAck = false;
         this.progress = this.now();
         const from = probe ? 1 : this.buffer.resumeFrom;
         const terms = await this.terms();
@@ -202,12 +220,15 @@ export class DictationLink {
         const seq = hello?.type === dictationType.ack ? hello.seq : -1;
         if (seq < from - 1 || seq > this.buffer.last) throw new Invalid('hello');
         if (this.connectedOnce && seq === 0 && this.sentAny) {
-          // A fresh bridge: it never had this take. Replay all of it; the
-          // live words so far came from the old take and would repeat.
+          // The bridge has no audio of this take (a fresh bridge, or one that
+          // discarded the take after a protocol error): replay all of it.
+          // Its words start over from the first frame, so the live words so
+          // far must go (or, if they cannot, live words pause until the final).
           this.buffer.restart();
           if (!this.muted) {
-            this.muted = true;
-            try { this.onRestart?.(); } catch { /* listener */ }
+            let cleared = false;
+            try { cleared = this.onRestart?.() === true; } catch { /* listener */ }
+            if (!cleared) this.muted = true;
           }
         }
         probe = false;
@@ -238,6 +259,7 @@ export class DictationLink {
       if (event.code === 'take_limit') {
         this.takeLimit = true;
         this.stopped = true;
+        this.endNow();
       }
       throw new Invalid(event.code || 'error');
     }
@@ -252,12 +274,15 @@ export class DictationLink {
         while (alive && this.socket === ws) {
           const packet = this.buffer.packet(next);
           if (packet) {
-            if (ws.bufferedAmount > this.t.sendWindowBytes) { await sleep(this.t.pollMs); continue; }
+            if (ws.bufferedAmount > this.t.sendWindowBytes
+              || next - this.buffer.acknowledged > this.t.maxInFlightFrames) { await sleep(this.t.pollMs); continue; }
             ws.send(packet);
             this.sentAny = true;
             next++;
           } else if (this.finishing) {
             ws.send(JSON.stringify(encodeVoice(voiceMessage.dictationFinish(this.twoPass), 'socket')));
+            this.awaitFinishAck = true;
+            this.progress = this.now();
             return;
           } else {
             await sleep(this.t.pollMs);
@@ -276,7 +301,8 @@ export class DictationLink {
           if (event.seq > this.buffer.last) throw new Invalid('ack');
           const before = this.buffer.acknowledged;
           this.buffer.acknowledge(event.seq);
-          if (this.buffer.acknowledged > before || this.buffer.backlog === 0) this.progress = this.now();
+          if (this.buffer.acknowledged > before || this.buffer.backlog === 0 || this.awaitFinishAck) this.progress = this.now();
+          this.awaitFinishAck = false;
           this.emitState();
         } else if (event.type === dictationType.words) {
           if (event.role === 'user' && !this.muted) {
@@ -287,6 +313,7 @@ export class DictationLink {
           this.result = event.error == null && typeof event.text === 'string' ? event.text.trim() : null;
           this.finalError = event.error ?? null;
           this.completed = true;
+          this.endNow();
           this.emitState();
           return;
         }
@@ -322,7 +349,7 @@ export class DictationLink {
         if (this.downSince !== null && now - this.downSince >= this.t.finishDownMs) return { text: null, miss: 'down' };
         if (now - this.progress >= timeoutMs) return { text: null, miss: 'stalled' };
         if (now - t0 >= this.t.finishCapMs) return { text: null, miss: 'cap' };
-        await sleep(20);
+        await Promise.race([sleep(20), this.ended]);
       }
     } finally {
       this.cancel();
@@ -340,6 +367,7 @@ export class DictationLink {
     const ws = this.socket;
     this.socket = null;
     ws?.close(1000);
+    this.endNow();
     this.emitState();
     this.onState = null;
   }

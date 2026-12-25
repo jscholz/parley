@@ -110,3 +110,30 @@ test('framer: fractional rates frame the right amount of audio; flush pads the t
   assert.equal(same.length, 1);
   assert.equal(new DataView(same[0].buffer).getInt16(0, true), -16384);
 });
+
+test('buffer: frames across a storage chunk boundary; the tail from a frame as a WAV', async () => {
+  const b = new DictationBuffer();
+  for (let i = 1; i <= 3100; i++) b.append(frame(i));
+  for (const seq of [1, 1499, 1500, 1501, 3000, 3001, 3100]) {
+    assert.equal(new DataView(b.packet(seq)!).getInt16(4, true), seq);
+  }
+  const tail = b.wav(Infinity, 1499);
+  assert.equal(tail.size, 44 + (3100 - 1498) * FRAME_BYTES);
+  const v = new DataView(await tail.arrayBuffer());
+  assert.equal(v.getInt16(44, true), 1499);
+  assert.equal(v.getInt16(44 + 2 * FRAME_SAMPLES, true), 1500);
+  assert.equal(v.getInt16(tail.size - 2, true), 3100);
+});
+
+test('batch route: a live dictation WAV is read directly (no decodeAudioData), 8 kHz upsampled', async () => {
+  const { pcm16WavToMono16k } = await import('./chunkedTranscribe.ts');
+  const b = new DictationBuffer();
+  for (let i = 0; i < 50; i++) b.append(frame(16384));
+  const w16 = pcm16WavToMono16k(await b.wav().arrayBuffer())!;
+  assert.equal(w16.length, 50 * FRAME_SAMPLES);
+  assert.equal(w16[0], 0.5);
+  const w8 = pcm16WavToMono16k(await b.wav(1000).arrayBuffer())!;
+  assert.equal(w8.length, 50 * FRAME_SAMPLES);
+  assert.equal(w8[10], 0.5);
+  assert.equal(pcm16WavToMono16k(new ArrayBuffer(10)), null);
+});

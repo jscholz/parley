@@ -51,6 +51,11 @@ export function needsChunking(durationMs?: number, blobSize?: number): boolean {
  *  the full-rate buffer never materializes. Browser-only (no unit test). */
 export async function decodeToMono16k(blob: Blob): Promise<Float32Array> {
   const buf = await blob.arrayBuffer();
+  // A live dictation's recording is already PCM16 mono WAV (16 kHz, or 8 kHz
+  // past the upload ceiling): read it directly. decodeAudioData would hold
+  // the decoded take AND a copy — over 100 MB for a 15-minute take.
+  const direct = pcm16WavToMono16k(buf);
+  if (direct) return direct;
   const Ctx: typeof OfflineAudioContext =
     (globalThis as any).OfflineAudioContext || (globalThis as any).webkitOfflineAudioContext;
   const ctx = new Ctx(1, 1, TARGET_RATE);
@@ -65,6 +70,30 @@ export async function decodeToMono16k(blob: Blob): Promise<Float32Array> {
   }
   const scale = 1 / decoded.numberOfChannels;
   for (let i = 0; i < n; i++) out[i] *= scale;
+  return out;
+}
+
+/** A canonical 44-byte-header PCM16 mono WAV at 16 or 8 kHz as 16 kHz
+ *  float samples (8 kHz doubled by linear interpolation); null for anything
+ *  else (the caller decodes it the general way). */
+export function pcm16WavToMono16k(buf: ArrayBuffer): Float32Array | null {
+  if (buf.byteLength < 44) return null;
+  const v = new DataView(buf);
+  const tag = (off: number) => String.fromCharCode(v.getUint8(off), v.getUint8(off + 1), v.getUint8(off + 2), v.getUint8(off + 3));
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE' || tag(12) !== 'fmt ' || tag(36) !== 'data') return null;
+  if (v.getUint16(20, true) !== 1 || v.getUint16(22, true) !== 1 || v.getUint16(34, true) !== 16) return null;
+  const rate = v.getUint32(24, true);
+  if (rate !== TARGET_RATE && rate !== TARGET_RATE / 2) return null;
+  const n = Math.min(v.getUint32(40, true), buf.byteLength - 44) >> 1;
+  const up = rate === TARGET_RATE ? 1 : 2;
+  const out = new Float32Array(n * up);
+  for (let i = 0; i < n; i++) {
+    const s = v.getInt16(44 + i * 2, true) / 32768;
+    if (up === 1) { out[i] = s; continue; }
+    const next = i + 1 < n ? v.getInt16(44 + (i + 1) * 2, true) / 32768 : s;
+    out[2 * i] = s;
+    out[2 * i + 1] = (s + next) / 2;
+  }
   return out;
 }
 

@@ -88,5 +88,57 @@ export default async function run({ page, log }) {
   assert(!/\bw\d+\b/i.test(c3), `c3: the partial live words must give way to the complete transcript, got "${c3}"`);
   assert(posts.length === uploads + 1, 'c3: exactly one batch upload');
   log(`c3 ✓ link lost mid-take: partial live words replaced by the batch transcript ("${c3}")`);
+
+  // ── He edits the text, then the link goes: nothing said offline is lost ──
+  // (2026-12-25) His edit means the live words stay as he left them; the
+  // audio they do not cover goes to the batch route and lands after them.
+  reply = 'Said while offline.';
+  bridge.admit = 'ok';
+  await setLiveDictation(page, { twoPass: true });
+  const tap4 = await tapLiveDictation(page, 0);
+  await waitRecording(page, 'c4');
+  await pollUntil(page, () => ((document.getElementById('composer-input')?.value ?? '').match(/\bw\d+\b/gi) || []).length >= 8,
+    undefined, { timeout: 8_000, label: 'c4: no live words' });
+  await page.focus('#composer-input');
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Typed.');
+  bridge.admit = 'refuse';
+  bridge.dropAll();
+  const offlineAt = Date.now();
+  await page.waitForTimeout(2_500);
+  const recordedMs4 = Date.now() - tap4;
+  const uploads4 = posts.length;
+  await page.evaluate(() => document.querySelector('.memo-bar .memo-stop')?.click());
+  await pollUntil(page, () => (document.getElementById('composer-input')?.value ?? '').includes('Said while offline'),
+    undefined, { timeout: 15_000, label: 'c4: the speech after the edit never arrived (dropped)' });
+  const c4 = (await composerValue(page)).trim();
+  assert(/\bw1\b/i.test(c4) && c4.includes('Typed.'), `c4: the live words and his edit stay, got "${c4}"`);
+  assert(c4.indexOf('Typed.') < c4.indexOf('Said while offline'), `c4: the offline speech lands after the live words, got "${c4}"`);
+  assert(posts.length === uploads4 + 1, 'c4: one batch upload');
+  const tailSec = (posts.at(-1).bytes - 44) / 32000;
+  assert(tailSec >= (recordedMs4 - (offlineAt - tap4)) / 1000 - 0.5 && tailSec < recordedMs4 / 1000 - 0.5,
+    `c4: the upload is the audio the live words do not cover (+ overlap), ${tailSec.toFixed(1)} s`);
+  log(`c4 ✓ edited, then offline: live words + edit kept, ${tailSec.toFixed(1)} s uncovered audio transcribed after them`);
+
+  // ── The browser says it is offline at the tap: still live-first ──
+  // (2026-12-25) Not the legacy memo recorder: the live row records locally,
+  // and the take goes to the batch route at stop, landing when online.
+  reply = 'Recorded while the browser was offline.';
+  bridge.admit = 'refuse';
+  await setLiveDictation(page, { twoPass: true });
+  await page.context().setOffline(true);
+  await tapLiveDictation(page, 0);
+  await waitRecording(page, 'c5');
+  assert(!(await page.evaluate(() => !!document.querySelector('.memo-bar.dictation-bar[data-mode="batch"]'))), 'c5: offline must not divert to the memo recorder');
+  await pollUntil(page, () => /still recording/i.test(document.querySelector('.dictation-bar .memo-note')?.textContent ?? ''),
+    undefined, { timeout: 8_000, label: 'c5: offline row note missing' });
+  await page.evaluate(() => document.querySelector('.memo-bar .memo-stop')?.click());
+  await waitDictationOver(page, 'c5');
+  await page.context().setOffline(false);
+  await pollUntil(page, async () => {
+    await (await import('/build/memoOutbox.mjs')).flushOutbox();
+    return (document.getElementById('composer-input')?.value ?? '').includes('Recorded while the browser was offline');
+  }, undefined, { timeout: 20_000, label: 'c5: the offline take never landed once online' });
+  log('c5 ✓ offline at the tap: live row recorded locally; the take landed through the outbox once online');
   await resetServerSettings(page, { dictateRealtime: true });
 }

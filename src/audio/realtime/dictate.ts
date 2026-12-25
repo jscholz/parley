@@ -602,22 +602,37 @@ function replacePassage(text: string): boolean {
   return true;
 }
 
-/** Local-first fallback (2026-12-24): when the socket could not finish a
+/** Local-first dictation (2026-12-24). When the socket could not finish a
  *  take, its complete recording goes to the batch route, and the partial
  *  live words leave the composer so the batch transcript lands in their
- *  place instead of beside them. Same rule as two-pass: only while they are
- *  one untouched passage in the origin's composer. Returns where they began,
- *  or null (nothing removed). Valid after stop(). */
+ *  place instead of beside them; when a bridge lost the take and replays it,
+ *  the live words leave so the replay rebuilds them (the iPhone's
+ *  restartLive). Same rule as two-pass: only while they are one untouched
+ *  passage in the origin's composer. Returns where they began, or null
+ *  (nothing removed). While dictating, the next words anchor there. */
 export function clearPassage(): number | null {
   if (!composerInput || !passIntact || passStart === null) return null;
   if (dictationBinding.routeDictation({ focusedId: dictationBinding.captureOrigin(), originChatId }) === 'draft') return null;
-  if (passEnd > composerInput.value.length || passEnd <= passStart) return null;
+  if (passEnd > composerInput.value.length || passEnd < passStart) return null;
   const start = passStart;
-  writeRange(start, passEnd, '');
+  if (passEnd > start) writeRange(start, passEnd, '');
+  if (active) {
+    resetUtterance('restart');
+    initialCursor = start;
+    if (!caretDetached) setCursor(start);
+  }
   passStart = null;
   passEnd = 0;
   lastFinalEnd = null;
   return start;
+}
+
+/** This dictation's words as [start, end) in the origin's text, while they
+ *  are one untouched passage — whichever chat is on screen now (a chat
+ *  switch saved that text as the origin's draft). Null otherwise. */
+export function passageRange(): { start: number; end: number } | null {
+  if (!passIntact || passStart === null || passEnd < passStart) return null;
+  return { start: passStart, end: passEnd };
 }
 
 // ── STT transcript routing ─────────────────────────────────────────────

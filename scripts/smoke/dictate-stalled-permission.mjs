@@ -31,12 +31,14 @@ export default async function run({ page }) {
       { timeout: 5_000, label: `round ${i + 1}: the start never reached the microphone prompt` });
     assert(await page.evaluate(() => document.querySelector('#call-pill').hidden &&
       !document.querySelector('#btn-call.active, #btn-mic:disabled')), 'dictation showed call UI');
-    await page.click('.dictation-bar .memo-cancel');
+    // Round 1: ✕. Round 2: Esc (the same give-up while still starting).
+    if (i === 0) await page.click('.dictation-bar .memo-cancel');
+    else await page.keyboard.press('Escape');
     await pollUntil(page, async () => {
       const capture = await import('/build/audio/shared/capture.mjs');
       return !capture.currentOwner() && !capture.meetingBlocks(true)
         && !document.querySelector('.dictation-bar, #btn-mic.active, #btn-call.active, #btn-mic:disabled, #call-pill:not([hidden])');
-    }, undefined, { timeout: 5_000, label: `round ${i + 1}: ✕ did not give the start up` });
+    }, undefined, { timeout: 5_000, label: `round ${i + 1}: ${i ? 'Esc' : '✕'} did not give the start up` });
     const status = await page.evaluate(() => document.getElementById('status-text')?.textContent ?? '');
     assert(!/Dictate (failed|error)/.test(status), `round ${i + 1}: a cancelled start is not an error, got "${status}"`);
   }

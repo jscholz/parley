@@ -126,7 +126,8 @@ import * as webrtcConnection from './audio/realtime/realtime.ts';
 import * as webrtcDictation from './audio/realtime/dictation.ts';
 import * as webrtcDictate from './audio/realtime/dictate.ts';
 import * as browserDictate from './audio/streaming/browserDictate.ts';
-import { defaultLocalFirstProvider as localDictation } from './audio/realtime/localFirstDictation.ts';
+import { defaultLocalFirstProvider as localDictation, TAIL_OVERLAP_FRAMES } from './audio/realtime/localFirstDictation.ts';
+import { replaceDictated } from './dictationSplice.ts';
 import * as webrtcSuppress from './audio/realtime/suppress.ts';
 import * as callStyle from './audio/realtime/callStyle.ts';
 import { initCallSettings } from './settings/callSettings.ts';
@@ -3991,8 +3992,10 @@ async function boot() {
     // The dictation row: connected → the waveform; stopped → gone. ✕ while
     // it was still connecting: end the session the moment it opens.
     if (opening && liveConnectCancelled) {
+      // ✕ while it was starting: end it now — no chime, no active mic.
       liveConnectCancelled = false;
       void webrtcDictate.stop();
+      return;
     } else if (opening) liveRowConnected();
     else dismissLiveRow();
     // ✕ during the start gave it up: that is not an error to report.
@@ -4007,6 +4010,8 @@ async function boot() {
       // proactively remove on stop so the close transition reads
       // cleanly instead of waiting for a final paint.
       if (!opening) btnMic.classList.remove('listening');
+      // Local-first: recording from the first sample IS listening.
+      else if (localDictation.active) btnMic.classList.add('listening');
     }
     if (error) {
       status.setStatus(`Dictate error: ${error}`, 'err');
@@ -4220,7 +4225,9 @@ async function boot() {
    *  ensureAnchor for the full anchor-source priority chain. */
   async function startDictate(initialCursor: number | null = null): Promise<void> {
     if (refuseDuringMeeting()) return;
-    if (dictateActive) return;
+    // One take at a time: not while one is starting (its row is up) or a
+    // finished one is still settling.
+    if (dictateActive || liveRow || liveSettling) return;
     if (memoActive) return;
     // Realtime dictation OFF: record the whole utterance and batch one
     // /transcribe on stop, dropping the clean transcript into the
@@ -4236,12 +4243,12 @@ async function boot() {
     // since most browsers cache enough to keep recognising. Skip the
     // memo fallback for the local engine — fall through to the speech
     // start, which throws cleanly if Web Speech is genuinely unavailable.
-    const useLocalEngine = settings.get().streamingEngine === 'local';
-    if (!navigator.onLine && !useLocalEngine) {
-      status.setStatus('Offline — using memo mode', null);
-      await startMemo(false, /* dictateToComposer */ true, initialCursor);
-      return;
-    }
+    // Offline is no reason to leave live dictation (2026-12-25): the server
+    // engine records locally whatever the network does, and a take the
+    // socket never reaches goes to the batch route at stop.
+    // A call holds the microphone: end it first, as the other mic modes do
+    // (browser speech recognition runs beside a call and needs no capture).
+    if (settings.get().streamingEngine !== 'local' && webrtcControls.isOpen()) await webrtcControls.closeIfOpen('start-dictate');
     primeAudio(player);
     primeFeedback();
     audioSession.prepareForCapture();
@@ -4286,9 +4293,9 @@ async function boot() {
   async function stopDictate(): Promise<void> {
     if (!dictateActive) return;
     if (localDictation.active) {
-      // A second Esc while finishing: stop waiting for the socket; the
-      // complete recording goes to the batch route (finishLive goes on).
-      if (webrtcDictate.isFinishing()) { localDictation.abandonFinish(); return; }
+      // A second Esc while finishing: stop waiting for the socket. The live
+      // words stay; audio they do not cover goes to the batch route.
+      if (webrtcDictate.isFinishing()) { liveStopWaiting = true; localDictation.abandonFinish(); return; }
       // Audio the live text does not cover yet (link behind, down, or never
       // up): finish instead of dropping it.
       if (localDictation.needsFinish()) { await finishLive(false); return; }
@@ -4321,6 +4328,9 @@ async function boot() {
   let liveAnchor: number | null = null;
   let liveSettling = false;
   let liveTakeDropped = false;
+  /** A second Esc while finishing: keep the live words, batch only what
+   *  they do not cover. */
+  let liveStopWaiting = false;
 
   /** Forget the local-first take's recording and anchor. */
   function endLocalTake(): void {
@@ -4350,43 +4360,96 @@ async function boot() {
   }
 
   /** After a local-first take finished (dictate.finish ran and stopped):
-   *  the bridge's transcript of the complete take is in, or the complete
-   *  recording goes to the batch route. Never both, never neither. */
+   *  the bridge's transcript of the complete take is in, or the recording
+   *  goes to the batch route. Nothing spoken is dropped (2026-12-25):
+   *    - the words' passage is untouched → the complete transcript (socket's
+   *      or batch) takes its place, in the composer or, after a chat switch,
+   *      in the origin's draft;
+   *    - he edited it, or he stopped waiting with live words that covered
+   *      the take → the live words stay, and only audio they do not cover
+   *      (from their coverage mark, with a short overlap) is transcribed and
+   *      added after them. */
   async function settleLocalTake(wantSend: boolean, origin: string | null): Promise<void> {
     const outcome = localDictation.outcome();
     const dropped = liveTakeDropped;
+    const stopWaiting = liveStopWaiting;
     liveTakeDropped = false;
+    liveStopWaiting = false;
     let anchor = liveAnchor;
     liveAnchor = null;
-    const sameOrigin = !origin || dictationBinding.captureOrigin() === origin;
+    const onScreen = !origin || dictationBinding.captureOrigin() === origin;
+    const range = webrtcDictate.passageRange();
+    const finish = () => { if (wantSend && onScreen) sendTypedMessage(); };
+    if (dropped) { composer.releaseAnchor(anchor); localDictation.discard(); return; }
     if (outcome?.text != null) {
-      // dictate.finish swapped it in for the live passage. With no live words
-      // there was no passage: it lands at the take's anchor (or the origin's draft).
-      if (!outcome.hadWords && outcome.text) dictationBinding.deliver(outcome.text, { originChatId: origin, anchorId: anchor });
-      else composer.releaseAnchor(anchor);
+      if (outcome.hadWords) composer.releaseAnchor(anchor);
+      if (!outcome.hadWords) {
+        // No live words: no passage. It lands at the take's anchor (or the origin's draft).
+        if (outcome.text) dictationBinding.deliver(outcome.text, { originChatId: origin, anchorId: anchor });
+        else composer.releaseAnchor(anchor);
+      } else if (!onScreen && origin && range) {
+        // dictate.finish could not swap it in: the passage is in the origin's draft now.
+        replaceInDraft(origin, range, outcome.text);
+      }
       localDictation.discard();
-      if (wantSend && sameOrigin) sendTypedMessage();
+      finish();
       return;
     }
-    const recording = dropped ? null : localDictation.recording();
-    localDictation.discard();
-    if (!recording) { composer.releaseAnchor(anchor); return; }
+    // The socket could not deliver: the batch route.
+    let from = 1;
     if (outcome?.hadWords) {
-      // The partial live words make way for the complete transcript — unless
-      // he edited them (his edits win, as with two-pass), or they are in
-      // another chat's draft: then they stay and nothing is re-sent.
-      composer.releaseAnchor(anchor);
-      const at = webrtcDictate.clearPassage();
-      if (at === null) {
-        log(`[dictate] the socket could not finish (${outcome.miss}); the live words were edited or moved — keeping them`);
-        if (wantSend && sameOrigin) sendTypedMessage();
+      const keepLive = stopWaiting && outcome.backlogAtStopMs <= 300 ? 'all' : !range || stopWaiting ? 'tail' : 'replace';
+      if (keepLive === 'all') {
+        log('[dictate] stopped waiting; the live words covered the take — keeping them');
+        composer.releaseAnchor(anchor);
+        localDictation.discard();
+        finish();
         return;
       }
-      anchor = composer.createAnchor(at);
+      if (keepLive === 'tail') {
+        // The live words stay; transcribe what they do not cover, and add it after them.
+        from = Math.max(1, outcome.coveredSeq - TAIL_OVERLAP_FRAMES + 1);
+        composer.releaseAnchor(anchor);
+        anchor = onScreen ? composer.createAnchor(range ? range.end : composerInput.value.length) : null;
+      } else {
+        composer.releaseAnchor(anchor);
+        const at = onScreen ? webrtcDictate.clearPassage() : (origin ? replaceInDraft(origin, range!, '') : null);
+        anchor = onScreen && at !== null ? composer.createAnchor(at) : null;
+      }
     }
+    const recording = localDictation.recording(from);
+    localDictation.discard();
+    if (!recording) { composer.releaseAnchor(anchor); finish(); return; }
     log(`[dictate] the socket could not finish (${outcome?.miss ?? 'no outcome'}) — `
-      + `the complete recording (${Math.round(recording.durationMs / 100) / 10} s) goes to the batch route`);
+      + `${from > 1 ? `the audio after the live words (from ${((from - 1) / 50).toFixed(1)} s)` : 'the complete recording'}`
+      + ` (${Math.round(recording.durationMs / 100) / 10} s) goes to the batch route`);
+    if (!onScreen) {
+      // He moved to another chat: the words go to the origin's draft when
+      // they arrive (durable, as a memo), and this chat's row stays his.
+      toast('Transcribing your dictation — it will land in the draft of the chat you started it in');
+      void memoOutbox.transcribeToComposer(recording.blob, recording.durationMs, null, origin);
+      return;
+    }
     await transcribeDictationClip(recording.blob, recording.durationMs, anchor, origin, wantSend);
+  }
+
+  /** Swap [range) of an off-screen chat's draft (the dictation's passage,
+   *  saved there by the chat switch) for `text`, fitted as two-pass fits it.
+   *  Returns where the passage began, or null when the draft no longer
+   *  holds it where it was. */
+  function replaceInDraft(chatId: string, range: { start: number; end: number }, text: string): number | null {
+    const draft = composerDrafts.getDraft(chatId);
+    if (range.end > draft.length) return null;
+    let next: string;
+    if (text) {
+      const r = replaceDictated(draft, range.start, range.end, text, composer.dictationVocabulary());
+      if (!r) return null;
+      next = draft.slice(0, range.start) + r.insert + draft.slice(range.end);
+    } else {
+      next = draft.slice(0, range.start) + draft.slice(range.end);
+    }
+    composerDrafts.replaceDraft(chatId, next);
+    return range.start;
   }
 
   function showLiveRow(): void {
@@ -4432,13 +4495,19 @@ async function boot() {
         toast('Dictation reached its length limit — stopped');
         void finishLive(false);
       });
+      // A bridge lost the take and replays it from the start: its words
+      // rebuild the passage (as on the iPhone), so the old ones go.
+      localDictation.onRestart(() => webrtcDictate.clearPassage() !== null);
     }
     let tries = 0;
     const attach = () => {
       row.analyserTimer = null;
       if (liveRow !== row) return;
-      const stream = localDictation.micStream() ?? webrtcConnection.getMicStream();
-      const analyser = stream ? getMicAnalyser(stream, 256) : null;
+      // Local-first: the analyser on the capture's own context (nothing left
+      // behind on the shared one).
+      const own = localDictation.analyser();
+      const stream = own ? null : webrtcConnection.getMicStream();
+      const analyser = own ?? (stream ? getMicAnalyser(stream, 256) : null);
       if (analyser) { row.bar.attachAnalyser(analyser); return; }
       if (++tries < 25) row.analyserTimer = setTimeout(attach, 200);
     };
@@ -4451,6 +4520,7 @@ async function boot() {
     liveRow = null;
     localDictation.onLinkState(null);
     localDictation.onLimit(null);
+    localDictation.onRestart(null);
     btnMic?.classList.remove('reconnecting');
     if (row.analyserTimer) clearTimeout(row.analyserTimer);
     row.bar.destroy();
@@ -4478,6 +4548,7 @@ async function boot() {
     liveSendCancelled = false;
     liveSendAfterFinish = false;
     liveTakeDropped = false;
+    liveStopWaiting = false;
     liveSettling = local;
     liveRow?.bar.setNote(null);
     liveRow?.bar.setStatus(local && localDictation.backlogMs() > 1000 ? 'Catching up…' : 'Finishing…');
@@ -4780,7 +4851,11 @@ async function boot() {
   const voiceActive = voiceCtl.voiceActive;
   const stopVoice = voiceCtl.stopVoice;
   const startMicMode = voiceCtl.startMicMode;
-  releaseCaptureIfActive = voiceCtl.releaseCaptureIfActive;
+  releaseCaptureIfActive = () => {
+    // A live dictation still starting holds the capture slot too.
+    if (liveRow && !dictateActive) void cancelLive();
+    voiceCtl.releaseCaptureIfActive();
+  };
 
   // Test hook (mirrors window.__listen): lets smokes drive the mic
   // dispatch without synthesizing the pointer gesture. Used by
@@ -5889,12 +5964,17 @@ async function boot() {
     if (e.key !== 'Escape') return;
     if (dictateActive) {
       // Esc = the row's ■ (keep the words); a second Esc while two-pass
-      // is finishing stops at once with the live words.
+      // is finishing stops at once with the live words (local-first: and
+      // any audio they do not cover still goes to the batch route).
       e.preventDefault();
       if (webrtcDictate.isFinishing()) void stopDictate();
       else void finishLive(false);
       return;
     }
+    // Still "Starting…": Esc gives the start up, as ✕ does.
+    if (liveRow) { e.preventDefault(); void cancelLive(); return; }
+    // "Transcribing…": stop waiting (the words still land), as its ✕ does.
+    if (statusRow) { e.preventDefault(); dismissDictationStatusRow(); return; }
   });
 
   // ── Global hotkeys (user-configurable in settings) ──────────────────

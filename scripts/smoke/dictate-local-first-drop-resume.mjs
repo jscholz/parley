@@ -62,5 +62,31 @@ export default async function run({ page, log }) {
   assert(bridge.protocolErrors.length === 0, `b: protocol errors: ${bridge.protocolErrors}`);
   const take = bridge.sockets.map((s) => s.take).find(Boolean);
   log(`b ✓ final: all ${words.length} words of ${fin.seq} frames; ${take?.dupes ?? 0} unacknowledged frames re-sent and ignored by the bridge`);
+
+  // ── The bridge loses the take (it restarted, or a protocol error ended
+  // the take there): the take is replayed and its live words start over —
+  // never frozen until the final, never doubled (2026-12-25). ──
+  await setLiveDictation(page, { twoPass: true });
+  await tapLiveDictation(page);
+  await waitRecording(page, 'b2');
+  await pollUntil(page, () => ((document.getElementById('composer-input')?.value ?? '').match(/\bw\d+\b/gi) || []).length >= 4,
+    undefined, { timeout: 8_000, label: 'b2: no live words before the restart' });
+  const startsBefore2 = bridge.starts.length;
+  bridge.restart();
+  for (const t0 = Date.now(); bridge.starts.length === startsBefore2; await page.waitForTimeout(25)) {
+    assert(Date.now() - t0 < 6_000, 'b2: no socket after the bridge restart');
+  }
+  // The replay rebuilds the words from w1, and they keep coming past the restart point.
+  await pollUntil(page, () => ((document.getElementById('composer-input')?.value ?? '').match(/\bw\d+\b/gi) || []).length >= 10,
+    undefined, { timeout: 10_000, label: 'b2: live words froze after the bridge lost the take' });
+  const live2 = wordsIn(await composerValue(page));
+  assert(completeRun(live2), `b2: after the replay the live words run w1..wN once each, got ${JSON.stringify(live2)}`);
+  log(`b2 ✓ bridge lost the take: replayed, live words rebuilt (${live2.length} words, no repeat)`);
+  await page.evaluate(() => document.querySelector('.memo-bar .memo-stop')?.click());
+  await waitDictationOver(page, 'b2');
+  const words2 = wordsIn(await composerValue(page));
+  const fin2 = bridge.finishes.at(-1);
+  assert(completeRun(words2) && words2.length === Math.ceil(fin2.seq / FRAMES_PER_WORD), `b2: final complete once, got ${JSON.stringify(words2)}`);
+  log(`b2 ✓ final: all ${words2.length} words`);
   await resetServerSettings(page, { dictateRealtime: true });
 }

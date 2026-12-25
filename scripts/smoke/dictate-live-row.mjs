@@ -95,6 +95,15 @@ export default async function run({ page, log }) {
   // bridge's admission is held unanswered until the row is recording.
   bridge.admit = 'hang';
   const socketsBefore = bridge.started();
+  // The microphone takes 700 ms to open this once, so "Starting…" is seen.
+  await page.evaluate(() => {
+    const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      navigator.mediaDevices.getUserMedia = gum;
+      await new Promise((r) => setTimeout(r, 700));
+      return gum(c);
+    };
+  });
   // Not awaited in the page: the dispatch resolves only once recording.
   await page.evaluate((c) => { void window.__micDispatch('tap', c); }, HIS_BEFORE.length);
   // The row is up at once: "Starting…" while the microphone opens, then the waveform.
@@ -103,7 +112,7 @@ export default async function run({ page, log }) {
     const st = bar?.querySelector('.memo-status');
     return bar ? { status: st && !st.hidden ? st.textContent.trim() : null} : null;
   }, undefined, { timeout: 4_000, label: '1: the live dictation row never appeared' });
-  assert(early.status === 'Starting…' || early.status === null, `1: the row must say "Starting…" until the microphone delivers, got ${JSON.stringify(early.status)}`);
+  assert(early.status === 'Starting…', `1: the row must say "Starting…" until the microphone delivers, got ${JSON.stringify(early.status)}`);
   await pollUntil(page, () => document.querySelector('.memo-bar.dictation-bar[data-mode="live"] .memo-status')?.hidden === true,
     undefined, { timeout: 6_000, label: '1: the row never swapped Starting… for the waveform' });
   assert(bridge.admitted === 0, '1: the row must record before the network answers');
@@ -167,9 +176,11 @@ export default async function run({ page, log }) {
   await pollUntil(page, () => document.getElementById('composer-input').value.trim() === 'I want to go home.', undefined,
     { timeout: 4_000, label: `2: join rule — "I want to." + "Go home." must read "I want to go home."` });
   log('2 ✓ join rule: the pause full stop after "to" dropped, next phrase lowercase');
-  // Two-pass off sends at once only on a link in step (else it finishes first).
-  await pollUntil(page, async () => !(await import('/build/audio/realtime/localFirstDictation.mjs')).defaultLocalFirstProvider.needsFinish(),
-    undefined, { timeout: 6_000, label: '2: the link never caught up' });
+  // Two-pass off sends at once only on a link in step (else it finishes first):
+  // wait until the bridge sees frames at the pace of speech (host side).
+  for (const t0 = Date.now(); !bridge.inStep(); await page.waitForTimeout(25)) {
+    if (Date.now() - t0 > 6_000) throw new Error('2: the link never got in step');
+  }
   const sentBefore = await finishSent();
   await click('.memo-bar .memo-send');
   await pollUntil(page, (t) => Array.from(document.querySelectorAll('#transcript .line.s0'))
@@ -233,6 +244,8 @@ export default async function run({ page, log }) {
   await waitRowGone('5');
   assert((await value()).trim() === 'Keep this.', `5: ✕ must drop the phrase in progress only, got "${await value()}"`);
   assert(await finishSent() === sent5, '5: ✕ must not ask for a one-pass transcript');
+  await pollUntil(page, async () => (await import('/build/audio/shared/capture.mjs')).currentOwner() === null, undefined,
+    { timeout: 3_000, label: '5: ✕ must free the microphone' });
   await pollUntil(page, () => !document.querySelector('.composer-quote-view .cq-muted'), undefined,
     { timeout: 3_000, label: '5: nothing may stay muted after the dictation ends' });
   log('5 ✓ ✕ dropped the unfinished phrase, kept the finished one');

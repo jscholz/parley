@@ -22,6 +22,8 @@ export default async function run({ page, log }) {
 
   await tapLiveDictation(page);
   await waitRecording(page, 'd');
+  await pollUntil(page, () => document.getElementById('btn-mic')?.classList.contains('listening'), undefined,
+    { timeout: 3_000, label: 'd: the mic button must show it is listening while recording' });
   // An interim shows (drawn muted) before its final.
   await pollUntil(page, () => {
     const m = document.querySelector('.composer-quote-view:not(.composer-quote-bars) .cq-muted');
@@ -51,9 +53,11 @@ export default async function run({ page, log }) {
   await waitRecording(page, 'd2');
   await pollUntil(page, () => ((document.getElementById('composer-input')?.value ?? '').match(/\bw\d+\b/gi) || []).length >= 3,
     undefined, { timeout: 8_000, label: 'd2: no live words' });
-  // Two-pass off sends at once only on a link in step (else it finishes first).
-  await pollUntil(page, async () => !(await import('/build/audio/realtime/localFirstDictation.mjs')).defaultLocalFirstProvider.needsFinish(),
-    undefined, { timeout: 6_000, label: 'd2: the link never caught up' });
+  // Two-pass off sends at once only on a link in step (else it finishes first):
+  // wait until the bridge sees frames at the pace of speech (host side).
+  for (const t0 = Date.now(); !bridge.inStep(); await page.waitForTimeout(25)) {
+    if (Date.now() - t0 > 6_000) throw new Error('d2: the link never got in step');
+  }
   const sentText = (await composerValue(page)).trim();
   await page.evaluate(() => document.querySelector('.memo-bar .memo-send')?.click());
   await pollUntil(page, () => document.querySelectorAll('#transcript .line.s0').length > 0
@@ -62,5 +66,60 @@ export default async function run({ page, log }) {
   await waitDictationOver(page, 'd2');
   assert(bridge.finishes.length === finishes, 'd2: two-pass off on a link in step must not wait for a finish');
   log(`d2 ✓ two-pass off: ↑ sent the live words at once ("${sentText.slice(0, 40)}")`);
+
+  // ── ✕ while "Finishing…", then a new take at once: the cancelled take's
+  // late finish must not stop or discard the new one (2026-12-25). ──
+  await setLiveDictation(page, { twoPass: true });
+  bridge.finalDelayMs = 3_000;
+  await tapLiveDictation(page);
+  await waitRecording(page, 'd3');
+  await pollUntil(page, () => ((document.getElementById('composer-input')?.value ?? '').match(/\bw\d+\b/gi) || []).length >= 2,
+    undefined, { timeout: 8_000, label: 'd3: no live words' });
+  await page.evaluate(() => document.querySelector('.memo-bar .memo-stop')?.click());
+  await pollUntil(page, () => /Finishing|Catching up/.test(document.querySelector('.dictation-bar .memo-status')?.textContent ?? ''),
+    undefined, { timeout: 3_000, label: 'd3: never Finishing' });
+  await page.evaluate(() => document.querySelector('.memo-bar .memo-trash')?.click());
+  await waitDictationOver(page, 'd3');
+  bridge.finalDelayMs = 150;
+  await tapLiveDictation(page);
+  await waitRecording(page, 'd3b');
+  await page.waitForTimeout(3_500);   // past when take 1's bridge would have answered
+  const still = await page.evaluate(async () => ({
+    active: (await import('/build/audio/realtime/dictate.mjs')).isActive(),
+    owner: (await import('/build/audio/shared/capture.mjs')).currentOwner(),
+  }));
+  assert(still.active && still.owner === 'dictation', `d3: the new take must still be recording, got ${JSON.stringify(still)}`);
+  await page.evaluate(() => document.querySelector('.memo-bar .memo-stop')?.click());
+  await waitDictationOver(page, 'd3b');
+  assert(await page.evaluate(async () => (await import('/build/audio/shared/capture.mjs')).currentOwner()) === null, 'd3: microphone freed');
+  log('d3 ✓ ✕ while finishing, then a new take: the new take is untouched; the microphone is freed after each');
+
+  // ── Esc, then Esc again while finishing, on a link in step: stop at once
+  // with the live words (they cover the take) — no batch upload (2026-12-25). ──
+  let uploads = 0;
+  await page.route(/\/transcribe(\?|$)/, (route) => { uploads++; return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true,"transcript":"x"}' }); });
+  await setLiveDictation(page, { twoPass: true });
+  bridge.finalDelayMs = 8_000;
+  await tapLiveDictation(page);
+  await waitRecording(page, 'd4');
+  await pollUntil(page, () => ((document.getElementById('composer-input')?.value ?? '').match(/\bw\d+\b/gi) || []).length >= 3,
+    undefined, { timeout: 8_000, label: 'd4: no live words' });
+  for (const t0 = Date.now(); !bridge.inStep(); await page.waitForTimeout(25)) {
+    if (Date.now() - t0 > 6_000) throw new Error('d4: the link never got in step');
+  }
+  const liveD4 = (await composerValue(page)).trim();
+  await page.keyboard.press('Escape');
+  await pollUntil(page, () => /Finishing|Catching up/.test(document.querySelector('.dictation-bar .memo-status')?.textContent ?? ''),
+    undefined, { timeout: 3_000, label: 'd4: Esc must finish' });
+  const t4 = Date.now();
+  await page.keyboard.press('Escape');
+  await waitDictationOver(page, 'd4', 3_000);
+  assert(Date.now() - t4 < 2_000, `d4: the second Esc must stop at once (took ${Date.now() - t4} ms)`);
+  await page.waitForTimeout(500);
+  const afterD4 = (await composerValue(page)).trim();
+  assert(wordsIn(afterD4).length >= wordsIn(liveD4).length && completeRun(wordsIn(afterD4)), `d4: the live words stay, got "${afterD4}"`);
+  assert(uploads === 0 && !(await page.evaluate(() => !!document.querySelector('.memo-bar'))), 'd4: no batch upload, no Transcribing row');
+  bridge.finalDelayMs = 150;
+  log('d4 ✓ second Esc while finishing: stopped at once, live words kept, nothing uploaded');
   await resetServerSettings(page, { dictateRealtime: true });
 }

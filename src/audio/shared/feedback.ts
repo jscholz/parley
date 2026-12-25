@@ -509,6 +509,12 @@ export function playFeedback(name: ChimeName): void {
       return;
     }
     el.volume = userVolume;
+    // A gesture's muted unlock play (primeFeedback) may still be running on
+    // this element: end it now, or it mutes this chime and pauses it when
+    // its timer fires (a local-first dictation chimes ~30 ms after the tap).
+    const unlock = primeTimers.get(el);
+    if (unlock !== undefined) { clearTimeout(unlock); primeTimers.delete(el); }
+    el.muted = false;
     try { el.currentTime = 0; } catch { /* ignore — element may still be loading */ }
     const p = el.play();
     if (p && typeof p.catch === 'function') {
@@ -554,6 +560,9 @@ export function warmFeedback(): void {
  * yet cached are kicked to render and retried on the next gesture.
  * Idempotent once the full set is unlocked.
  */
+/** Pending end-of-unlock timers per element (see playFeedback). */
+const primeTimers = new Map<HTMLAudioElement, ReturnType<typeof setTimeout>>();
+
 export function primeFeedback(): void {
   if (primed) return;
   try {
@@ -571,9 +580,10 @@ export function primeFeedback(): void {
       try { el.currentTime = 0; } catch { /* may still be loading */ }
       const p = el.play();
       if (p && typeof p.catch === 'function') p.catch(() => { /* unlock only */ });
-      setTimeout(() => {
+      primeTimers.set(el, setTimeout(() => {
+        primeTimers.delete(el);
         try { el.pause(); el.currentTime = 0; el.muted = false; } catch { /* ignore */ }
-      }, 60);
+      }, 60));
     } catch {
       allReady = false;
     }
@@ -587,6 +597,8 @@ export function __setPlayerForTests(name: ChimeName, el: HTMLAudioElement): void
   players.set(name, el);
 }
 export function __resetFeedbackForTests(): void {
+  for (const t of primeTimers.values()) clearTimeout(t);
+  primeTimers.clear();
   players.clear();
   renderPromises.clear();
   primed = false;

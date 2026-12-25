@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 
 import {
   primeFeedback,
+  playFeedback,
   ALL_CHIMES,
   __setPlayerForTests,
   __resetFeedbackForTests,
@@ -87,5 +88,28 @@ describe('primeFeedback', () => {
     for (const f of rest) {
       assert.equal(f.calls.play, 1, 'newly-cached chimes unlock on the next gesture');
     }
+  });
+});
+
+// 2026-12-25: local-first dictation chimes ~30 ms after the tap — inside the
+// prime's 60 ms muted unlock. The chime must play audibly and not be paused
+// by the unlock's timer.
+describe('primeFeedback then an immediate chime', () => {
+  beforeEach(() => __resetFeedbackForTests());
+  it('the chime is unmuted and the unlock timer does not pause it', async () => {
+    const log: string[] = [];
+    for (const name of ALL_CHIMES) {
+      const el = {
+        muted: false, currentTime: 0, volume: 1,
+        play() { log.push(`${name}:play:${this.muted ? 'muted' : 'audible'}`); return Promise.resolve(); },
+        pause() { log.push(`${name}:pause`); },
+      };
+      __setPlayerForTests(name, el as unknown as HTMLAudioElement);
+    }
+    primeFeedback();
+    log.length = 0;
+    playFeedback('listening');
+    await new Promise((r) => setTimeout(r, 120));
+    assert.deepEqual(log.filter((l) => l.startsWith('listening:')), ['listening:play:audible']);
   });
 });

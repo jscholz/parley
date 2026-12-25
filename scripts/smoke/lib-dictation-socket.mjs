@@ -12,7 +12,10 @@
 //     (duplicates ignored); ack every 10;
 //   - the newest socket for a take wins (the old one is closed);
 //   - finish → ack(high-water) then dictation-final for the whole take;
-//   - close 1000 discards the take, anything else keeps it.
+//   - close 1000 discards the take, anything else keeps it; a protocol
+//     error is terminal and discards the take too (so the client's next
+//     socket meets a bridge with no audio of it: hello ack 0 → replay);
+//   - restart(): the bridge process restarts (every take forgotten).
 //
 // Live words (`autoWords`): one final word "w<k>" per 25 frames received
 // (0.5 s of audio), and the final transcript is every word of the complete
@@ -63,10 +66,22 @@ export async function installDictationBridge(page, opts = {}) {
       for (const s of this.openSockets()) { s.closed = true; s.ws.close({ code: 1011, reason: 'drop' }).catch(() => {}); }
     },
     releaseHeld() { for (const r of this.heldAdmissions.splice(0)) r(); },
+    /** The bridge restarts: every socket drops, every take is forgotten. */
+    restart() { this.dropAll(); this.takes.clear(); },
+    /** Host-observable: frames arrive now, at the pace of speech (≤ 35 in the
+     *  last 500 ms) — the link is in step, not draining a backlog. */
+    inStep() {
+      const now = Date.now();
+      this.arrivals = this.arrivals.filter((t) => now - t < 500);
+      return now - this.lastFrameAt < 150 && this.arrivals.length > 0 && this.arrivals.length <= 35;
+    },
+    lastFrameAt: 0,
+    arrivals: [],
   };
 
   function reject(s, code = 'protocol') {
     bridge.protocolErrors.push(code);
+    if (s.take) bridge.takes.delete(s.take.id);
     try { s.ws.send(JSON.stringify({ type: 'error', code })); } catch { /* closed */ }
     s.closed = true;
     s.ws.close({ code: 1002 }).catch(() => {});
@@ -155,6 +170,9 @@ export async function installDictationBridge(page, opts = {}) {
       const seq = buf.readUInt32BE(0);
       if (seq < 1 || seq > take.seq + 1) return reject(s);
       take.frames++;
+      bridge.lastFrameAt = Date.now();
+      bridge.arrivals.push(bridge.lastFrameAt);
+      if (bridge.arrivals.length > 200) bridge.arrivals.splice(0, 100);
       if (seq <= take.seq) { take.dupes++; }
       else {
         take.seq = seq;
