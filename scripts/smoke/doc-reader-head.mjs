@@ -86,8 +86,12 @@ export default async function run({ page, log, mock }) {
   assert(s1.sticky === 'sticky' && s1.bg !== 'rgba(0, 0, 0, 0)', `H1: head must be sticky and opaque (${s1.sticky}, ${s1.bg})`);
 
   // ── H2 — ✕ reachable deep in the document ───────────────────────────
-  await page.evaluate(() => { const b = document.getElementById('doc-drawer-body'); b.scrollTop = 1500; });
-  await pollUntil(page, () => document.getElementById('doc-drawer-body').scrollTop > 1000, null, { timeout: 2_000, label: 'H2: body did not scroll' });
+  // Write the offset on every tick, not once: a single write can be lost
+  // when the body is not scrollable yet (sheet still laying out under
+  // load) or is reverted by the reader's position restore (doc.ts
+  // restoreScroll re-applies the saved offset for ~600 ms after a
+  // render). Failed once this way in a loaded phone run (2026-12-25).
+  await pollUntil(page, () => { const b = document.getElementById('doc-drawer-body'); if (b.scrollTop <= 1000) b.scrollTop = 1500; return b.scrollTop > 1000; }, null, { timeout: 2_000, label: 'H2: body did not scroll' });
   const s2 = await page.evaluate(() => {
     const b = document.getElementById('doc-drawer-body');
     const h = b.querySelector('.doc-drawer-header');
