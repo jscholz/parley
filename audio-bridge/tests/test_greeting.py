@@ -227,6 +227,6 @@ async def test_the_greeting_is_a_spoken_line_and_the_first_request_is_handled_as
             handover, = server.sent("sage.handover")
             assert handover["utterance_id"] == "utt_1"
             assert "calendar" in handover["query"]
-            assert len(requests) == 1
+            assert not requests  # a personal request is handed over without asking the decider
             users = [e["text"] for e in call.of("live-transcript") if e["is_final"] and e["role"] == "user"]
             assert users == ["What's on my calendar tomorrow?"]
