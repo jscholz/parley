@@ -2720,11 +2720,13 @@ class ParleyAdapter(BasePlatformAdapter):
         """Who put this message (``metadata.origin``), for the replies to it:
         hermes sends a command's reply with ``reply_to`` = the id of the event
         it answers, which the lifecycle maps back to this user_message_id."""
-        if not origin or not user_message_id:
+        if not user_message_id:
             return
         origins = self.__dict__.setdefault("_input_origins", OrderedDict())
-        origins[user_message_id] = origin
-        while len(origins) > 200:
+        if user_message_id in origins:
+            return  # the first message under an id keeps its origin; a later one cannot retag it
+        origins[user_message_id] = origin or ""
+        while len(origins) > 500:
             origins.popitem(last=False)
 
     def reply_origin(self, reply_to: Optional[str]) -> Optional[str]:

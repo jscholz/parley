@@ -321,6 +321,29 @@ async def _handle_streaming(
     return resp
 
 
+async def _handle_hidden(adapter, request, chat_id: str, text: str, user_message_id: str, origin: str,
+                         response_id: str, created_at: int, stream: bool):
+    """A message that is not conversation (``hidden_input``): hand it to the
+    agent and end this response at once, quietly. No queue, no in-flight row,
+    no reserved reply id, no linker window — those belong to whatever turn is
+    running in the chat."""
+    adapter.remember_input(user_message_id, origin)
+    asyncio.create_task(adapter._dispatch_message(chat_id=chat_id, text=text, user_message_id=user_message_id))
+    incomplete = {"id": response_id, "object": "response", "status": "incomplete", "created_at": created_at,
+                  "incomplete_details": {"reason": "hidden"}}
+    if not stream:
+        return web.json_response(incomplete)
+    resp = web.StreamResponse(status=200, headers={"content-type": "text/event-stream",
+                                                   "cache-control": "no-cache"})
+    await resp.prepare(request)
+    payload = json.dumps({"type": "response.incomplete", "response": incomplete})
+    with contextlib.suppress(Exception):
+        await resp.write(f"event: response.incomplete\ndata: {payload}\n\n".encode("utf-8"))
+    with contextlib.suppress(Exception):
+        await resp.write_eof()
+    return resp
+
+
 async def handle_responses(adapter, request: "web.Request") -> "web.StreamResponse":
     """POST /v1/responses — turn dispatch with optional streaming."""
     if not adapter._check_http_auth(request):
@@ -437,11 +460,17 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
     # that painted this bubble from the broadcast showed no trace of the
     # files — he had to check the phone to be sure the PDF was sent.
     # Who put the message decides whether it is conversation at all
-    # (parley_message_filters): a live call's stop for a hand-over it
-    # withdrew is not — no bubble on any device, no in-flight row, and
+    # (parley_message_filters.hidden_input): a live call's stop for a
+    # hand-over it withdrew is not. It is handed to the agent and answered
+    # at once, touching nothing of the turn it stops (that turn owns the
+    # chat's queue, in-flight row, reserved reply id and linker window);
     # the agent's reply to it is dropped in send() (remember_input).
     from . import parley_message_filters as _mf  # noqa: WPS433
-    hidden = bool(origin) and _mf.classify(text, "user", origin=origin) == "hide"
+    if _mf.hidden_input(text, origin, attachments):
+        return await _handle_hidden(adapter, request, chat_id, text, user_message_id, origin,
+                                    response_id, created_at, stream)
+    if origin in _mf.HIDDEN_ORIGINS:
+        origin = ""  # claimed for anything else: an ordinary message
     adapter.remember_input(user_message_id, origin)
     _um_env: Dict[str, Any] = {
         "type": "user_message",
@@ -465,8 +494,7 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
             _um_env["attachments"] = _meta
     except Exception:  # never let metadata break the send
         pass
-    if not hidden:
-        await adapter._safe_send_envelope(_um_env)
+    await adapter._safe_send_envelope(_um_env)
 
     # Register the turn queue. If a queue already exists for this
     # chat_id, replace it — the proxy is expected to serialize per-
@@ -496,7 +524,7 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
     # /v1/conversations/{id}/items between POST receipt and
     # reply_final's link-write — the PWA's mid-flight reload
     # gets the user prompt + tool rows immediately.
-    if adapter._turn_buffer is not None and not hidden:
+    if adapter._turn_buffer is not None:
         adapter._turn_buffer.open_turn(
             chat_id=chat_id, user_message=text,
             user_message_id=user_message_id,

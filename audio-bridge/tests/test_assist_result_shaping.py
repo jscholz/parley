@@ -97,7 +97,7 @@ def link_with(shaped, **answers):
     link = live_assist.BridgeLink.__new__(live_assist.BridgeLink)
     link.port = SimpleNamespace(shaped=lambda meta, answer: shaped.append((dict(meta), answer)))
     link.answers = {cid: dict(meta=meta, answer=answer, parts=[]) for cid, (meta, answer) in answers.items()}
-    link.asking, link.restarts = {}, {}
+    link.asking, link.restarts, link.returned = {}, {}, {}
     return link
 
 

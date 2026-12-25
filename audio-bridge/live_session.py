@@ -262,7 +262,19 @@ class VoiceSession:
             transcript=self._assist_transcript, request_agent=self.request_agent,
             completion=self.sinks.completion, emit=self.io.send_event, record=self.sinks.record,
             echo_warmup=self._echo_warmup, shaped=self._assist_shaped, cancel_agent=self.sinks.cancel,
+            withdrawn=self._assist_withdrawn,
         ))
+
+    def _assist_withdrawn(self, meta, answer) -> None:
+        """A hand-over withdrawn after its answer came back: Assist dropped the
+        answer, so it is never spoken. Its row is written once more, cancelled,
+        instead of waiting to be settled as "not spoken"."""
+        uid = meta.get("user_message_id")
+        entry = self._unsaid.get(uid)
+        if entry is not None and entry["meta"] is meta:
+            self._forget_unsaid(uid)
+        meta["cancelled"] = True
+        self.sinks.completion(meta, answer)
 
     def _assist_shaped(self, meta, answer) -> None:
         """What Assist said of a hand-over answer changed; ``meta`` carries ``spoken_part``,

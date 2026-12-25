@@ -34,9 +34,13 @@ class StopProxy(FakeProxy):
     """A proxy whose agent lists a stop command; a posted /stop ends the running turn
     unless ``stops`` is False."""
 
-    def __init__(self, *, commands=("stop",), stops=True):
+    def __init__(self, *, commands=("stop",), stops=True, commands_status=200, stop_status=202):
         super().__init__()
         self.commands, self.stops = list(commands), stops
+        self.commands_status, self.stop_status = commands_status, stop_status
+        self.probes = 0
+        self.probe_gate = None  # an asyncio.Event the commands probe waits for, when set
+        self.post_gate = None   # an asyncio.Event other messages wait for, when set
         self.running = None  # (turn_id, user_message_id) of the turn the agent works on
 
     def routes(self, app):
@@ -44,9 +48,20 @@ class StopProxy(FakeProxy):
         app.router.add_get("/api/parley/commands", self._commands)
 
     async def _commands(self, request):
+        self.probes += 1
+        if self.probe_gate is not None:
+            await self.probe_gate.wait()
+        if self.commands_status != 200:
+            return web.json_response({"error": "upstream"}, status=self.commands_status)
         return web.json_response({"object": "list", "data": [dict(name=n, aliases=[]) for n in self.commands]})
 
     async def _post(self, request):
+        body = await request.json()
+        if body["text"] != "/stop" and self.post_gate is not None:
+            await self.post_gate.wait()
+        if body["text"] == "/stop" and self.stop_status not in (200, 202):
+            self.posts.append(body)
+            return web.json_response({"error": "down"}, status=self.stop_status)
         response = await super()._post(request)
         body = self.posts[-1]
         if body["text"] == "/stop" and self.stops and self.running:
@@ -190,6 +205,193 @@ async def test_an_answer_finished_before_the_stop_is_kept_but_still_cancelled():
     await with_agent(proxy, body)
 
 
+# ── races and failures (review) ───────────────────────────────────────
+
+def la(call_id, generation=1):
+    return dict(version=1, call_id=call_id, generation=generation)
+
+
+async def test_a_turn_that_ends_while_the_catalogue_is_asked_is_not_stopped():
+    proxy = StopProxy()
+    proxy.probe_gate = asyncio.Event()
+
+    async def body(agent):
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: len(proxy.posts) == 1)
+        umid = await proxy.start()
+        agent.cancel("c1", 1)
+        await until(lambda: proxy.probes == 1)
+        await proxy.push(type="reply_delta", chat_id=CHAT, message_id="a", text="Booked.", user_message_id=umid)
+        await proxy.push(type="reply_final", chat_id=CHAT, message_id="a", user_message_id=umid)
+        await proxy.push(type="turn_end", chat_id=CHAT, turn_id="t1", user_message_id=umid, outcome="success")
+        await asyncio.sleep(0.05)
+        proxy.probe_gate.set()
+        reply = await asyncio.wait_for(first, 3)
+        assert reply.cancelled and reply.text == "Booked."
+        await asyncio.sleep(0.05)
+        assert not stops(proxy), "the turn had ended: a stop now would hit an idle agent or the next turn"
+
+    await with_agent(proxy, body)
+
+
+async def test_the_grace_runs_from_the_stop_not_from_the_cancel(monkeypatch):
+    monkeypatch.setattr(agent_turn, "CANCEL_GRACE_S", 0.4)
+    proxy = StopProxy(stops=False)
+
+    async def body(agent):
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: len(proxy.posts) == 1)
+        agent.cancel("c1", 1)
+        await asyncio.sleep(0.3)
+        await proxy.start()  # the turn starts late; the stop goes now
+        await until(lambda: stops(proxy))
+        await asyncio.sleep(0.25)  # past the cancel's grace, inside the stop's
+        assert not first.done(), "released while the stop was still on its way"
+        reply = await asyncio.wait_for(first, 2)
+        assert reply.cancelled
+
+    await with_agent(proxy, body)
+
+
+async def test_a_failing_catalogue_is_not_no_stop_command(monkeypatch):
+    monkeypatch.setattr(agent_turn, "CANCEL_GRACE_S", 5)
+    proxy = StopProxy(commands_status=502, stops=False)
+
+    async def body(agent):
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: len(proxy.posts) == 1)
+        umid = await proxy.start()
+        agent.cancel("c1", 1)
+        await until(lambda: proxy.probes >= 1)
+        await asyncio.sleep(0.1)
+        assert not first.done(), "released on top of a turn that is still running"
+        await proxy.push(type="turn_end", chat_id=CHAT, turn_id="t1", user_message_id=umid, outcome="success")
+        assert (await asyncio.wait_for(first, 2)).cancelled
+        assert agent._can_stop is None, "asked again next time"
+
+    await with_agent(proxy, body)
+
+
+async def test_a_stop_that_cannot_be_delivered_does_not_hold_the_next_request(monkeypatch):
+    monkeypatch.setattr(agent_turn, "CANCEL_GRACE_S", 5)
+    proxy = StopProxy(stop_status=503, stops=False)
+
+    async def body(agent):
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: len(proxy.posts) == 1)
+        await proxy.start()
+        agent.cancel("c1", 1)
+        reply = await asyncio.wait_for(first, 1)
+        assert reply.cancelled and len(stops(proxy)) == 1
+
+    await with_agent(proxy, body)
+
+
+async def test_an_agent_without_turn_brackets_is_stopped_once_it_works():
+    proxy = StopProxy()
+
+    async def body(agent):
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: len(proxy.posts) == 1)
+        await proxy.push(type="tool_call", chat_id=CHAT, message_id="tc")
+        agent.cancel("c1", 1)
+        await until(lambda: stops(proxy))
+        assert (await asyncio.wait_for(first, 5)).cancelled
+
+    await with_agent(proxy, body)
+
+
+async def test_an_agent_without_turn_brackets_that_already_answered_is_not_stopped(monkeypatch):
+    monkeypatch.setattr(agent_turn, "QUIET_AFTER_REPLY_S", 0.3)
+    proxy = StopProxy()
+
+    async def body(agent):
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: len(proxy.posts) == 1)
+        await proxy.push(type="reply_delta", chat_id=CHAT, message_id="a", text="Booked.")
+        await proxy.push(type="reply_final", chat_id=CHAT, message_id="a")
+        await asyncio.sleep(0.05)
+        agent.cancel("c1", 1)
+        reply = await asyncio.wait_for(first, 2)
+        assert reply.cancelled and reply.text == "Booked."
+        assert not stops(proxy)
+
+    await with_agent(proxy, body)
+
+
+async def test_withdrawn_ids_belong_to_one_connection_and_do_not_leak():
+    proxy = StopProxy()
+
+    async def body(agent):
+        first = asyncio.create_task(agent.ask("First", 30, live_ask=la("c0")))
+        await until(lambda: len(proxy.posts) == 1)
+        waiting = asyncio.create_task(agent.ask("Second", 30, live_ask=la("c1", 1)))
+        await asyncio.sleep(0.02)
+        agent.cancel("c1", 1)
+        waiting.cancel()  # the connection that asked went away
+        await asyncio.gather(waiting, return_exceptions=True)
+        agent.cancel("c7", 1)  # nobody asked c7: nothing to remember
+        await proxy.agent_replies("Zero.")
+        await first
+        # A later connection reuses both ids: they are new requests.
+        for n, cid in enumerate(("c1", "c7")):
+            again = asyncio.create_task(agent.ask(f"Again {cid}", 30, live_ask=la(cid, 2)))
+            await until(lambda: len(proxy.posts) == 2 + n)
+            await proxy.agent_replies("Yes.")
+            assert (await again).ok
+        assert not agent._withdrawn and not agent._waiting
+
+    await with_agent(proxy, body)
+
+
+async def test_a_cancel_during_a_failed_post_is_still_a_cancel():
+    proxy = StopProxy()
+    proxy.post_status, proxy.post_gate = 502, asyncio.Event()
+
+    async def body(agent):
+        posting = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: agent._turn is not None)
+        agent.cancel("c1", 1)
+        proxy.post_gate.set()
+        reply = await posting
+        assert reply.cancelled
+
+    await with_agent(proxy, body)
+
+
+async def test_hanging_up_mid_cancel_still_sends_a_best_effort_stop():
+    proxy = StopProxy()
+    proxy.probe_gate = asyncio.Event()
+
+    async def body(agent):
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: len(proxy.posts) == 1)
+        await proxy.start()
+        agent.cancel("c1", 1)
+        await until(lambda: proxy.probes == 1)
+        first.cancel()  # hung up before the stop went out
+        await asyncio.gather(first, return_exceptions=True)
+        proxy.probe_gate.set()
+        await until(lambda: stops(proxy))
+
+    await with_agent(proxy, body)
+
+
+async def test_hanging_up_without_a_cancel_stops_nothing():
+    proxy = StopProxy()
+
+    async def body(agent):
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: len(proxy.posts) == 1)
+        await proxy.start()
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        await asyncio.sleep(0.1)
+        assert not stops(proxy)
+
+    await with_agent(proxy, body)
+
+
 # ── through a call (client-side Assist) ───────────────────────────────
 
 def outputs(server):
@@ -320,3 +522,29 @@ async def test_hanging_up_mid_hand_over_without_a_cancel_stops_nothing(monkeypat
         row, = await settled(proxy)
         assert row["spoken"] == "no" and "cancelled" not in row
         assert not stops(proxy) and link.asking == {}
+
+
+async def test_a_cancel_that_lands_after_the_answer_came_back_still_marks_the_row(monkeypatch):
+    """Assist sends sage.cancel before it calls on_cancel: the answer can come back in
+    between. The row is then a withdrawn hand-over (not "not spoken"), nothing is
+    stopped, and a steer restart still links the new row to it."""
+    server, proxy, seq = sage_server(monkeypatch, "client"), StopProxy(), Seq()
+    async with live_call(server, proxy) as call:
+        link = call.session.link
+        await server.send("sage.reply.done", **reply_done(seq, source=dict(kind="model"), text="Sure.", reply_id="r0"))
+        await ask(server, proxy, seq)
+        request = await running(link)
+        umid = proxy.posts[0]["user_message_id"]
+        await proxy.agent_replies("Booked.")
+        await until(lambda: "c" not in link.asking)
+        assert link.steer(request, "make it Friday") is False
+        link.cancel(request)
+        link.decision(dict(type="assist.decision", utterance_id="u2", decision="delegate", reason="steer_restart",
+                           query="q", call_id="c"))
+        assert link.restarts == {"u2": umid}
+        await hang_up(call)
+        await asyncio.sleep(0.1)
+        rows = [r for r in await settled(proxy) if r["user_message_id"] == umid]
+        assert rows[-1]["cancelled"] is True and "spoken" not in rows[-1] and rows[-1]["steered"] == ["make it Friday"]
+        assert all("spoken" not in r for r in rows)
+        assert not stops(proxy)

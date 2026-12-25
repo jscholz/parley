@@ -35,8 +35,11 @@ class AssistPort:
     # spoken_part / truncated / read_stopped, the full answer). The session decides
     # whether the hand-over row needs a write for it.
     shaped: Callable[[dict, str], None] = lambda meta, answer: None
-    # Withdraw the agent turn of a hand-over by its call id (Sinks.cancel): never waits.
-    cancel_agent: Callable[[str], bool] = lambda call_id: False
+    # Withdraw the agent turn of a hand-over by its row meta (Sinks.cancel): never waits.
+    cancel_agent: Callable[[dict], bool] = lambda meta: False
+    # A hand-over withdrawn after its answer came back (Assist dropped that answer):
+    # (the row meta, the answer). The session records the row as cancelled.
+    withdrawn: Callable[[dict, str], None] = lambda meta, answer: None
 
 
 # Said where Assist left part of an answer out; the whole answer is in the chat.
@@ -114,6 +117,7 @@ class BridgeLink:
         self.requests = {}
         self.answers = {}
         self.asking = {}    # call id -> the row meta of a hand-over the agent is still answering
+        self.returned = {}  # call id -> the row meta of a recent hand-over whose ask has returned
         self.restarts = {}  # utterance id -> the user_message_id of the hand-over a steer withdrew
         cfg = port.context.config
         url, model, token = cfg.decider_url, cfg.decider_model, cfg.token
@@ -241,7 +245,7 @@ class BridgeLink:
                 del self.requests[next(iter(self.requests))]
             if event.get("reason") == "steer_restart":
                 # The new hand-over gets its own row, linked to the one it replaces.
-                withdrawn = self.asking.get(event.get("call_id")) or {}
+                withdrawn = self.handover(event.get("call_id")) or {}
                 if withdrawn.get("user_message_id"):
                     self.restarts[uid] = withdrawn["user_message_id"]
                     if len(self.restarts) > 32:
@@ -327,7 +331,10 @@ class BridgeLink:
         try:
             answer = await self.dispatch(request.query, meta)
         finally:
-            self.asking.pop(request.call_id, None)
+            # Kept a while: a cancel or a steer restart can land just after the ask returned.
+            self.returned[request.call_id] = self.asking.pop(request.call_id, meta)
+            while len(self.returned) > 32:
+                del self.returned[next(iter(self.returned))]
         # A withheld answer logs no assist.result: the oldest entries go first.
         self.answers[request.call_id] = dict(meta=meta, answer=answer, parts=[])
         while len(self.answers) > MAX_PENDING_RESULTS:
@@ -342,7 +349,7 @@ class BridgeLink:
         tools; one arriving after its last tool batch runs as a separate next turn,
         whose answer is not attributed to this request, and nothing on the stream says
         which happened. The change is kept on the withdrawn row (``steered``)."""
-        meta = self.asking.get(request.call_id)
+        meta = self.handover(request.call_id)
         if meta is not None:
             meta.setdefault("steered", []).append(text)
         logging.info("[assist] steer call=%s: asking again with the change", request.call_id)
@@ -352,10 +359,22 @@ class BridgeLink:
         """Assist ``on_cancel``: stop the agent's turn for this hand-over and mark its
         row ``cancelled``. Does not wait; the hand-over's own ask ends once the agent
         has stopped, and Assist drops whatever it returns."""
-        meta = self.asking.get(request.call_id)
+        cid = request.call_id
+        meta = self.asking.get(cid)
         if meta is not None:
             meta["cancelled"] = True
-        self.port.cancel_agent(request.call_id)
+            self.port.cancel_agent(meta)
+        elif cid in self.returned:
+            # Its answer came back while Assist was withdrawing it (Assist drops it): nothing
+            # to stop, but the row is a withdrawn hand-over, not an unspoken answer.
+            meta = self.returned[cid]
+            meta["cancelled"] = True
+            entry = self.answers.pop(cid, None)
+            self.port.withdrawn(meta, entry["answer"] if entry else "")
+
+    def handover(self, call_id):
+        """The row meta of a hand-over still asking or recently returned."""
+        return self.asking.get(call_id) or self.returned.get(call_id)
 
     async def dispatch(self, query, meta):
         reply = await self.port.request_agent(query, meta, wrapped=True)

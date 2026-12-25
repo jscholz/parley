@@ -164,10 +164,11 @@ class Sinks:
     async def ask(self, *args, **kwargs):
         return await self.agent.ask(*args, **kwargs)
 
-    def cancel(self, call_id) -> bool:
-        """Withdraw the hand-over asked for ``call_id`` (AgentTurns.cancel)."""
+    def cancel(self, meta) -> bool:
+        """Withdraw the hand-over whose row meta this is (AgentTurns.cancel, by
+        its call id on its connection generation)."""
         cancel = getattr(self.agent, "cancel", None)
-        return bool(cancel(call_id)) if cancel else False
+        return bool(cancel(meta.get("call_id"), meta.get("generation"))) if cancel else False
 
     @property
     def diagnostics(self):
@@ -295,6 +296,8 @@ def sinks_for(context: StartContext, deps: Optional[SinkDeps] = None, *, closing
     agent = None
     if handover and context.chat_id:
         agent = deps.agent(context.proxy_url or "http://127.0.0.1:3001", context.chat_id)
+        if hasattr(agent, "detach"):
+            agent.detach = closing.background  # a stop sent at hang-up outlives the call
     if cfg.meeting:
         meeting = MeetingLines(context, time.monotonic() - context.recorder_ms / 1000, closing, agent)
         return Sinks(True, closing, agent, None, dump, meeting, keep_frames=True, lines=(meeting,))

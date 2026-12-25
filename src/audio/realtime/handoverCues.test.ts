@@ -6,7 +6,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { handoverCue, newHandoverCueState } from './handoverCues.ts';
+import { delegationsOpen, handoverCue, newHandoverCueState } from './handoverCues.ts';
 import { CALL_CUE_PEAK, callCueNotes, callCuePeak, playCallCue, scheduleCallCue } from '../shared/feedback.ts';
 
 const delegation = (state: string) => ({ type: 'live-delegation', state });
@@ -23,6 +23,26 @@ describe('hand-over cue rule', () => {
     const heard = ['started', 'started', 'finished', 'answering', 'finished', 'answering', 'answering']
       .map(s => handoverCue(delegation(s), state, false));
     assert.deepEqual(heard, ['handover', 'handover', null, 'answer', null, 'answer', null]);
+  });
+
+  it('a withdrawn or failed hand-over owes no answer cue (a steer restart: old cancelled after the new one started)', () => {
+    const state = newHandoverCueState();
+    const heard = ['started', 'started', 'cancelled', 'finished', 'answering', 'answering']
+      .map(s => handoverCue(delegation(s), state, false));
+    assert.deepEqual(heard, ['handover', 'handover', null, null, 'answer', null]);
+    const failed = newHandoverCueState();
+    assert.deepEqual(['started', 'failed', 'answering'].map(s => handoverCue(delegation(s), failed, false)), ['handover', null, null]);
+  });
+
+  it('the call is still asking while any hand-over is out', () => {
+    const state = newHandoverCueState();
+    const open = ['started', 'started', 'cancelled', 'answering', 'finished', 'failed']
+      .map(s => { handoverCue(delegation(s), state, false); return delegationsOpen(state); });
+    assert.deepEqual(open, [1, 2, 1, 1, 0, 0]);
+    // Meetings count too (their status line), without cues.
+    const meeting = newHandoverCueState();
+    assert.equal(handoverCue(delegation('started'), meeting, true), null);
+    assert.equal(delegationsOpen(meeting), 1);
   });
 
   it('an answer with no hand-over asked on this call is no cue (a fresh call after a reconnect)', () => {

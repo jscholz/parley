@@ -218,6 +218,16 @@ def match(text: Optional[str], role: Role = "assistant") -> Optional[Rule]:
 
 #: Origins whose messages, and the agent's replies to them, are plumbing.
 HIDDEN_ORIGINS = frozenset({"live_cancel"})
+#: The one message each hidden origin may carry (a live call's stop).
+_HIDDEN_TEXT = {"live_cancel": "/stop"}
+
+
+def hidden_input(text: Optional[str], origin: Optional[str], attachments: Any = None) -> bool:
+    """Is this incoming message plumbing rather than conversation? Only for
+    exactly the message its origin exists for, with nothing attached: the
+    origin must not hide anything else a client might send."""
+    return (origin in HIDDEN_ORIGINS and not attachments
+            and isinstance(text, str) and text.strip() == _HIDDEN_TEXT[origin])
 
 
 def classify(text: Optional[str], role: Role = "assistant",

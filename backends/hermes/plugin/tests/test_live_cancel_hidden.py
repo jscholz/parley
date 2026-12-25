@@ -68,7 +68,9 @@ async def _post(plugin, adapter, text, umid, origin=None):
     body = {"conversation": "chat-1", "input": text, "stream": True,
             "metadata": {"user_message_id": umid, **({"origin": origin} if origin else {})}}
     with mock.patch.object(route, "_handle_streaming", mock.AsyncMock()), \
-            mock.patch.object(route, "_handle_blocking", mock.AsyncMock()):
+            mock.patch.object(route, "_handle_blocking", mock.AsyncMock()), \
+            mock.patch.object(route.web, "StreamResponse", _Stream, create=True), \
+            mock.patch.object(adapter, "_dispatch_message", mock.AsyncMock(), create=True):
         await route.handle_responses(adapter, _FakeRequest(body))
     # What _dispatch_message does before handing the event to hermes.
     adapter._lifecycle.remember_event(f"evt-{umid}", umid)
@@ -109,4 +111,123 @@ def test_a_reply_to_an_unknown_event_is_shown(plugin):
     adapter, sent = _adapter(plugin)
     asyncio.run(_post(plugin, adapter, "/stop", "umsg_stop", origin="live_cancel"))
     asyncio.run(adapter.send("chat-1", STOPPED, reply_to="evt-someone-else"))
+    assert [e["type"] for e in sent] == ["reply_delta", "reply_final"]
+
+
+# ── the hidden stop beside a REAL streaming turn (review defect 1) ────
+
+class _Stream:
+    """Stands in for aiohttp's StreamResponse (the repo conftest stubs aiohttp.web
+    without one): the REAL _handle_streaming writes its SSE frames here."""
+
+    def __init__(self, status=200, headers=None):
+        self.status, self.frames, self.ended = status, [], False
+
+    async def prepare(self, request):
+        return self
+
+    async def write(self, data):
+        self.frames.append(data.decode())
+
+    async def write_eof(self):
+        self.ended = True
+
+    def text(self):
+        return "".join(self.frames)
+
+
+def _live_adapter(plugin):
+    from ..parley_turn_buffer import TurnBuffer
+    adapter, sent = _adapter(plugin)
+    adapter._turn_buffer = TurnBuffer()
+    dispatched = []
+
+    async def dispatch(*, chat_id, text, attachments=None, user_message_id=""):
+        dispatched.append((text, user_message_id))
+        adapter._lifecycle.remember_event(f"evt-{user_message_id}", user_message_id)
+    adapter._dispatch_message = dispatch
+    return adapter, sent, dispatched
+
+
+def _body(text, umid, origin=None, **extra):
+    return {"conversation": "chat-1", "input": text, "stream": True,
+            "metadata": {"user_message_id": umid, **({"origin": origin} if origin else {})}, **extra}
+
+
+def test_a_hidden_stop_leaves_the_running_turn_alone_and_ends_at_once(plugin, monkeypatch):
+    route = plugin.parley_route_responses
+    monkeypatch.setattr(route, "_TURN_TIMEOUT_S", 3)
+    monkeypatch.setattr(route.web, "StreamResponse", _Stream, raising=False)
+
+    async def run():
+        adapter, sent, dispatched = _live_adapter(plugin)
+        turn = asyncio.ensure_future(route.handle_responses(adapter, _FakeRequest(_body("Look it up", "umsg_1", "live_ask"))))
+        for _ in range(200):
+            if "chat-1" in adapter._turn_queues and dispatched:
+                break
+            await asyncio.sleep(0.01)
+        queue = adapter._turn_queues["chat-1"]
+        reserved = dict(adapter._response_message_ids)
+        assert reserved and adapter._turn_buffer.active_for_chat("chat-1").user_message_id == "umsg_1"
+        stop = await asyncio.wait_for(route.handle_responses(adapter, _FakeRequest(_body("/stop", "umsg_stop", "live_cancel"))), 2)
+        assert stop.ended and "response.incomplete" in stop.text() and "turn timed out" not in stop.text()
+        for _ in range(100):
+            if ("/stop", "umsg_stop") in dispatched:
+                break
+            await asyncio.sleep(0.01)
+        assert ("/stop", "umsg_stop") in dispatched, "the stop still reaches the agent"
+        # Nothing of the running turn was touched.
+        assert adapter._turn_queues["chat-1"] is queue
+        assert adapter._response_message_ids == reserved
+        assert adapter._turn_buffer.active_for_chat("chat-1").user_message_id == "umsg_1"
+        # The running turn still ends normally through its own queue.
+        queue.put_nowait({"type": "turn_end", "user_message_id": "umsg_1", "outcome": "cancelled"})
+        first = await asyncio.wait_for(turn, 2)
+        assert "response.incomplete" in first.text() and "turn timed out" not in first.text()
+        assert "chat-1" not in adapter._turn_queues
+
+    asyncio.run(run())
+
+
+# ── the origin is honoured for exactly the stop command (review defect 2) ──
+
+@pytest.mark.parametrize("text,extra", [("/reset", {}), ("Book the table", {}), ("/stop now", {}),
+                                        ("/stop", {"attachments": [{"type": "image", "content": "data:,"}]})])
+def test_live_cancel_is_honoured_only_for_a_bare_stop(plugin, text, extra):
+    adapter, sent = _adapter(plugin)
+    route = plugin.parley_route_responses
+    body = dict(_body(text, "umsg_x", "live_cancel"), **extra)
+    with mock.patch.object(route, "_handle_streaming", mock.AsyncMock()), \
+            mock.patch.object(route, "_handle_blocking", mock.AsyncMock()), \
+            mock.patch.object(adapter, "_materialize_attachments", lambda *a, **k: ([], [], "text"), create=True):
+        asyncio.run(route.handle_responses(adapter, _FakeRequest(body)))
+    users = [e for e in sent if e["type"] == "user_message"]
+    assert len(users) == 1 and "origin" not in users[0], "shown, and not tagged live_cancel"
+    adapter._lifecycle.remember_event("evt-x", "umsg_x")
+    sent.clear()
+    asyncio.run(adapter.send("chat-1", STOPPED, reply_to="evt-x"))
+    assert [e["type"] for e in sent] == ["reply_delta", "reply_final"]
+
+
+def test_a_stop_cannot_take_over_another_messages_origin(plugin):
+    adapter, sent = _adapter(plugin)
+    asyncio.run(_post(plugin, adapter, "Look it up", "umsg_1", origin="live_ask"))
+    asyncio.run(_post(plugin, adapter, "/stop", "umsg_1", origin="live_cancel"))
+    sent.clear()
+    asyncio.run(adapter.send("chat-1", "Booked.", reply_to="evt-umsg_1"))
+    assert [e["type"] for e in sent] == ["reply_delta", "reply_final"], "the real turn's answer stays visible"
+
+
+def test_other_origins_are_not_run_through_the_user_text_rules(plugin):
+    adapter, sent = _adapter(plugin)
+    asyncio.run(_post(plugin, adapter, "[OUT-OF-BAND USER MESSAGE] look it up", "umsg_p", origin="live_ask"))
+    assert [e["message_id"] for e in sent if e["type"] == "user_message"] == ["umsg_p"]
+
+
+def test_a_stop_cannot_retag_an_ordinary_message(plugin):
+    adapter, sent = _adapter(plugin)
+    asyncio.run(_post(plugin, adapter, "Look it up", "umsg_2"))
+    asyncio.run(_post(plugin, adapter, "/stop", "umsg_2", origin="live_cancel"))
+    sent.clear()
+    asyncio.run(adapter.send("chat-1", "Here it is.", reply_to="evt-umsg_2"))
     assert [e["type"] for e in sent] == ["reply_delta", "reply_final"]

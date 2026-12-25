@@ -35,6 +35,7 @@
 
 import { liveAskView, LIVE_ASK_ORIGIN } from '../../src/transcript/liveCall.ts';
 import { getUpstream } from './index.ts';
+import { claimedOrigin } from './messageOrigins.ts';
 import type { LiveMeta } from './contract/envelopes.ts';
 import { pushEnvelope } from './stream.ts';
 import type { UpstreamAgent } from './upstream.ts';
@@ -108,7 +109,7 @@ export async function handleParleyMessage(req, res) {
   // Who put the turn when it was not the user typing or dictating it. Only
   // the origins a client may claim over HTTP (HTTP_ORIGINS); Parley's own
   // instructions ("parley") are sent from inside the proxy only.
-  const origin = typeof body?.origin === 'string' && HTTP_ORIGINS.has(body.origin) ? body.origin : undefined;
+  const origin = claimedOrigin(body?.origin, text, attachments);
   if (!chatId) {
     res.writeHead(400, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: 'chat_id required' }));
@@ -144,17 +145,7 @@ export async function handleParleyMessage(req, res) {
   res.end(JSON.stringify({ ok: true, message_id: messageId }));
 }
 
-/** Origins a client may set on POST /api/parley/messages (forwarded as
- *  `metadata.origin`, ABSTRACT_AGENT_PROTOCOL §Request body):
- *    live_ask — a live voice call asking the agent (audio-bridge
- *               agent_turn.py). The text is the call's digest + the
- *               request; clients show one compact "asked during the call"
- *               line with the digest behind a disclosure.
- *    live_cancel — the agent's stop command a live call sends for a
- *               hand-over it withdrew (agent_turn.py AgentTurns.cancel).
- *               A backend that knows the origin shows neither it nor the
- *               agent's reply to it as conversation. */
-export const HTTP_ORIGINS: ReadonlySet<string> = new Set(['live_ask', 'live_cancel']);
+export { HTTP_ORIGINS } from './messageOrigins.ts';
 
 /** Internal (non-HTTP) message dispatch — the same upstream send path
  *  a user's composer message rides, callable by other proxy modules.

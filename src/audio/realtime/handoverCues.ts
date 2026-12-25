@@ -21,15 +21,31 @@
 import type { CallCue } from '../shared/feedback.ts';
 import { voiceType } from './voiceProtocol.ts';
 
-export interface HandoverCueState { asked: number; answered: number }
+/** `asked`/`answered`: hand-overs that may still sound an answer cue, and
+ *  answer cues played. `open`: hand-overs started and not yet ended
+ *  (finished, failed or cancelled) — the call is "asking" while any is out:
+ *  a steer restart's new hand-over starts before the old one's `cancelled`. */
+export interface HandoverCueState { asked: number; answered: number; open: number }
 
 export function newHandoverCueState(): HandoverCueState {
-  return { asked: 0, answered: 0 };
+  return { asked: 0, answered: 0, open: 0 };
+}
+
+export function delegationsOpen(state: HandoverCueState): number {
+  return state.open;
 }
 
 export function handoverCue(ev: { type: string; state?: unknown }, state: HandoverCueState,
   meeting: boolean): CallCue | null {
-  if (meeting || ev.type !== voiceType.delegation) return null;
+  if (ev.type !== voiceType.delegation) return null;
+  if (ev.state === 'started') state.open++;
+  else if (ev.state !== 'answering') {
+    // Any other state ends one (finished, failed, cancelled; an unknown one too, as before).
+    state.open = Math.max(0, state.open - 1);
+    // A hand-over that ended without an answer owes no answer cue.
+    if (ev.state === 'failed' || ev.state === 'cancelled') state.asked = Math.max(state.answered, state.asked - 1);
+  }
+  if (meeting) return null;
   if (ev.state === 'started') { state.asked++; return 'handover'; }
   if (ev.state === 'answering' && state.answered < state.asked) { state.answered++; return 'answer'; }
   return null;

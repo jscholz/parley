@@ -5,7 +5,7 @@ import { levelProbe } from '../shared/platform.ts';
 import { getAgentLabel } from '../../config.ts';
 import { endSpeech, receiveSpeech, tickSpeech } from '../../transcript/store.ts';
 import * as conn from './realtime.ts';
-import { handoverCue, newHandoverCueState } from './handoverCues.ts';
+import { delegationsOpen, handoverCue, newHandoverCueState } from './handoverCues.ts';
 import { playCallCue } from '../shared/feedback.ts';
 
 const mic = levelProbe();
@@ -23,7 +23,7 @@ let transport = 'connecting';
 export function connection(state: string): void {
   transport = state;
   if (state === 'requesting-mic') bridge = 'connecting';
-  if (state === 'reconnecting') { asking = false; bridge = null; }
+  if (state === 'reconnecting') { asking = false; cues.open = 0; bridge = null; }
   paint(0);
 }
 
@@ -78,6 +78,8 @@ export function onEvent(ev: conn.DataChannelEvent): void {
   if (ev.type === voiceType.playout) playoutUntil = Date.now() + 300;
   if (ev.type === voiceType.listening || ev.type === voiceType.interrupted) playoutUntil = 0;
   if (ev.type === voiceType.state) {
+    // A new connection has no hand-over out yet (the bridge ends a call's own on hang-up).
+    if (ev.state === 'connecting') { asking = false; cues.open = 0; }
     bridge = ev.state === 'ready' ? null
       : ev.state === 'connecting' || ev.state === 'reconnecting' ? ev.state : 'failed';
     paint(0);
@@ -89,13 +91,13 @@ export function onEvent(ev: conn.DataChannelEvent): void {
     if (call && conn.activeCallSave() !== 'off') receiveSpeech(call, 'live_dc_' + session + '_' + ev.role + '_' + id,
       id, ev as Parameters<typeof receiveSpeech>[3], Date.now(), audible);
   } else if (ev.type === voiceType.delegation) {
-    // `answering` (the answer is about to be spoken) says nothing about whether another hand-over is out.
-    if (ev.state !== 'answering') asking = ev.state === 'started';
+    // Asking while any hand-over is out: a steer restart's new hand-over starts before the old one ends.
     const cue = handoverCue(ev, cues, false);
+    asking = delegationsOpen(cues) > 0;
     if (cue) playCallCue(cue, conn.callOutputContext());
   }
   else if (ev.type === voiceType.interrupted || (ev.type === voiceType.state && ev.state === 'reconnecting')) {
-    if (ev.type === voiceType.state) asking = false;
+    if (ev.type === voiceType.state) { asking = false; cues.open = 0; }
     tickSpeech(conn.callChat(), Date.now(), false, true);
   }
 }

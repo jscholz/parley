@@ -70,6 +70,7 @@ test('web handler effects for bridge fixtures and recorded wire sequences', asyn
   assert.deepEqual(remote, { type: 'answer', sdp: answer.sdp });
   voice.begin();
   const emit = (data: string) => channel.dispatchEvent(new MessageEvent('message', { data }));
+  let open = 0;
   for (const [name, frames] of Object.entries({
     fixtures: fixtures.filter(c => c.name !== 'answer').map(c => JSON.stringify(c.wire)),
     ...recordings,
@@ -78,6 +79,12 @@ test('web handler effects for bridge fixtures and recorded wire sequences', asyn
       const ev = JSON.parse(data);
       const before = { rows: rows.length, cuts, notices: notices.length, sent: sent.length };
       const wasWorking = working;
+      // Hand-overs out: working while any is (a steer restart's new one starts before the old one ends).
+      if (ev.type === 'live-state' && (ev.state === 'connecting' || ev.state === 'reconnecting')) open = 0;
+      if (ev.type === 'live-delegation') {
+        if (ev.state === 'started') open++;
+        else if (ev.state !== 'answering') open = Math.max(0, open - 1);
+      }
       emit(data);
       refresh();
       const context = name + ' ' + ev.type;
@@ -94,7 +101,7 @@ test('web handler effects for bridge fixtures and recorded wire sequences', asyn
           break;
         case 'live-delegation':
           // `answering` (a cue that the answer is about to be heard) leaves the working state alone.
-          assert.equal(working, ev.state === 'answering' ? wasWorking : ev.state === 'started', context);
+          assert.equal(working, ev.state === 'answering' ? wasWorking : open > 0, context);
           assert.equal(rows.length, before.rows, context);
           break;
         case 'live-playout': assert.equal(speaking, true, context); break;
@@ -167,6 +174,7 @@ test('a bad frame cannot break subsequent playback or leak fields to subscribers
   t.after(async () => { stop(); await rtc.close(); });
   await rtc.open('live', { chatId: 'chat' });
   const emit = (data: string) => channel.dispatchEvent(new MessageEvent('message', { data }));
+  let open = 0;
   emit('{"type":"live-playout","reply_id":"active","at_sample":480,"sent_ms":20}');
   for (const data of ['{', 'null', '[]', '{"type":"live-state","state":false}',
     '{"type":"live-unknown","state":"reconnecting"}', '{"type":"live-playout","sent_ms":10}']) emit(data);
