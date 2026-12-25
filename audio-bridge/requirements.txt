@@ -3,7 +3,7 @@ av>=11
 aiohttp>=3.9
 websockets>=12
 numpy>=1.26
-sage-assist @ git+https://github.com/jscholz/sage-realtime@93537aa3259f66a4dae818e1fb4066dd32f8c235#subdirectory=sage_assist
+sage-assist @ git+https://github.com/jscholz/sage-realtime@486898512cf5bfe1ef3298a3846e8b847b7cf3b4#subdirectory=sage_assist
 
 # Server-side barge VAD. onnxruntime (CPU) runs the vendored
 # assets/silero_vad.onnx model — a few MB, no torch, no CUDA. This is the
