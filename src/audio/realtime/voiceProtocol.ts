@@ -1,11 +1,12 @@
 import type { CallMode } from './realtime.ts';
 import type { LiveCallSave } from './callStyle.ts';
+import type { TimedWord } from '../shared/stt-provider.ts';
 
 // JSON object boundary only. Admission, timing and provider events belong to the session.
 export type Transport = 'socket' | 'dc' | 'signaling';
 const profile = { agentLabel: 'string?', agentAliases: 'strings?', agentAbout: 'string?', meetingAgentSpeak: 'string?' } as const;
 const admission = { ...profile, echoCancelled: 'bool?', recorder_ms: 'int?', mode: 'string', liveCallSave: 'string?' } as const;
-const dictationStart = { chat_id: 'string', take_id: 'string', keyterms: 'strings', sample_rate: 'int', resume_from: 'int?' } as const;
+const dictationStart = { chat_id: 'string', take_id: 'string', keyterms: 'strings', sample_rate: 'int', resume_from: 'int?', words: 'bool?' } as const;
 const shapes = {
   start: { ...admission, meeting: 'string', chat_id: 'string', capture_id: 'string', muted: 'bool', continuous_pcm: 'bool?', liveCallSave: 'string' },
   offer: { ...admission, run_id: 'string?', variant: 'string?', meeting: 'string?', chat_id: 'string?', capture_id: 'string?', sdp: 'string', conv_name: 'nullable?', voice: 'string?', keyterms: 'strings?' },
@@ -31,11 +32,13 @@ const shapes = {
 } as const;
 const socketShapes = { ...shapes,
   ack: { seq: 'int' }, finish: { two_pass: 'bool?' },
-  transcript: { role: 'string', text: 'string', is_final: 'bool' },
-  'dictation-final': { id: 'nullable', text: 'string?', error: 'string?' },
+  // words: [[text, start_s, end_s], …] on the take's clock, for a take that
+  // asked (start.words) — the web's caret placement (dictate.ts).
+  transcript: { role: 'string', text: 'string', is_final: 'bool', words: 'words?' },
+  'dictation-final': { id: 'nullable', text: 'string?', error: 'string?', words: 'words?' },
 } as const;
 type Values = { route: 'speaker' | 'receiver' | 'headphones' | 'bluetooth' | 'other';
-  string: string; nullable: string | null; strings: string[]; bool: boolean; number: number;
+  words: TimedWord[]; string: string; nullable: string | null; strings: string[]; bool: boolean; number: number;
   int: number; uint32: number; id: string | number; object: object };
 type Fields<S> = { [K in keyof S as S[K] extends keyof Values ? K : never]: Values[S[K] & keyof Values] }
   & { [K in keyof S as S[K] extends keyof Values ? never : K]?: S[K] extends `${infer T extends keyof Values}?` ? Values[T] : never };
@@ -51,6 +54,8 @@ function valid(rule: string, value: unknown, transport: Transport): boolean {
     case 'bool': return typeof value === 'boolean';
     case 'number': return Number.isFinite(value);
     case 'object': return !!value && typeof value === 'object' && !Array.isArray(value);
+    case 'words': return Array.isArray(value) && value.every((w) => Array.isArray(w) && w.length === 3
+      && typeof w[0] === 'string' && Number.isFinite(w[1]) && Number.isFinite(w[2]) && 0 <= w[1] && w[1] <= w[2]);
     case 'id': return valid(transport === 'socket' ? 'uint32' : 'string', value, transport);
     case 'uint32': case 'int':
       return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && (rule !== 'uint32' || (value > 0 && value <= 0xffffffff));
@@ -141,8 +146,8 @@ export const voiceMessage = {
     ({ type: 'live-playback', reply_id, played_ms, at_sample, queued_ms } satisfies VoiceEvent),
   // Live dictation socket (/api/rtc/dictation → audio-bridge/dictation_socket.py),
   // the same messages as the iPhone's VoiceProtocol.dictation / .finish.
-  dictationStart: (chat_id: string, take_id: string, keyterms: string[], resume_from: number) =>
-    ({ type: 'start', chat_id, take_id, keyterms, sample_rate: 16000, resume_from } satisfies VoiceEvent),
+  dictationStart: (chat_id: string, take_id: string, keyterms: string[], resume_from: number, words = false) =>
+    ({ type: 'start', chat_id, take_id, keyterms, sample_rate: 16000, resume_from, ...(words && { words }) } satisfies VoiceEvent),
   dictationFinish: (two_pass: boolean) => ({ type: 'finish', two_pass } satisfies VoiceEvent),
 };
 

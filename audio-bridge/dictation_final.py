@@ -79,7 +79,16 @@ async def finish(peer, request_id: Optional[str], send) -> None:
         try:
             audio = wav(pcm)
             pcm.clear()
-            reply["text"] = (await stt.transcribe(audio, "audio/wav")) or ""
+            # A take that asked for word times gets them here too, on the
+            # same clock: this audio starts at the take's first frame.
+            if getattr(peer, "timed_words", False) and hasattr(stt, "transcribe_timed"):
+                text, words = await stt.transcribe_timed(audio, "audio/wav")
+                reply["text"] = text or ""
+                timed = vp.take_words(words, 0.0)
+                if timed:
+                    reply["words"] = timed
+            else:
+                reply["text"] = (await stt.transcribe(audio, "audio/wav")) or ""
         except Exception as e:  # network, provider
             logger.warning("[dictation-final] peer %s transcribe failed: %s", getattr(peer, "peer_id", "?"), e)
             reply["error"] = str(e) or "transcription failed"

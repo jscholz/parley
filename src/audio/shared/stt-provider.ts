@@ -32,6 +32,20 @@ export interface TranscriptEvent {
   text: string;
   is_final: boolean;
   role: 'user' | 'assistant';
+  /** Each word with its start and end, in seconds on the provider's take
+   *  clock (`takeTime`), when the provider reports them. Absent: untimed
+   *  (dictate.ts then places the whole phrase by when it first appeared). */
+  words?: readonly TimedWord[];
+}
+
+/** [text, start, end]: the word as written (provider punctuation kept), and
+ *  its start and end in seconds since the take's first sample. */
+export type TimedWord = readonly [string, number, number];
+
+/** A complete-take transcript, with word times when the provider has them. */
+export interface TimedText {
+  text: string;
+  words?: readonly TimedWord[];
 }
 
 /** Unsubscribe handle returned by `onTranscript`. Calling it removes
@@ -62,5 +76,9 @@ export interface STTProvider {
    *  text, or null when it cannot be had (no support, error, timeout, or
    *  the session's audio is incomplete). Does not stop the session —
    *  stop() still does that. */
-  finish?(timeoutMs: number): Promise<string | null>;
+  finish?(timeoutMs: number): Promise<string | TimedText | null>;
+  /** Seconds of audio recorded in this take so far — the clock its word times
+   *  are on (optional). dictate.ts stamps each caret move with it, so a word
+   *  spoken before the move is placed before it, however late it arrives. */
+  takeTime?(): number;
 }

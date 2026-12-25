@@ -33,6 +33,12 @@ class Take:
         require_stt_capability(config.stt.provider, STT_LIVE, "needed for live dictation")
         terms = [k for k in start["keyterms"] if isinstance(k, str) and 0 < len(k.encode()) <= 48][:32]
         self.extra = {"keyterms": supported_keyterms(config.stt.provider, terms, "dictation")}
+        # The web places each word where the caret was when it was spoken, so
+        # it asks for word times (on the take's clock — stt_bridge._run_stt).
+        # The phone does not ask: its transcripts stay as they were.
+        self.timed_words = start.get("words") is True
+        self.final_words = []
+        self.interim_words = []
         # degraded: the live stream missed audio at some point (sticky — the
         # joined live finals are then incomplete). stt_down: the provider is
         # down right now (cleared by stt-up) — only then is waiting for queue
@@ -62,10 +68,13 @@ class Take:
             return False
         if vp.kind(event) == "transcript":
             self.interim = event["text"].strip()
+            self.interim_words = event.get("words") or []
             if event["is_final"]:
                 if self.interim:
                     self.finals.append(self.interim)
+                    self.final_words.extend(self.interim_words)
                 self.interim = ""
+                self.interim_words = []
         self.events.put_nowait(encoded)
         return True
 
@@ -117,7 +126,10 @@ class Take:
                 return replies[0]
             if self.degraded or not self.audio.empty():
                 return vp.dictation_result(self.peer_id, error="incomplete stream")
-            return vp.dictation_result(self.peer_id, text=" ".join(self.finals + [self.interim]).strip())
+            text = " ".join(self.finals + [self.interim]).strip()
+            if self.timed_words:
+                return vp.dictation_result(self.peer_id, text=text, words=self.final_words + self.interim_words)
+            return vp.dictation_result(self.peer_id, text=text)
         finally:
             job.cancel()
 

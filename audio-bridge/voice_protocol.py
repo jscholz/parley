@@ -51,6 +51,7 @@ class VoiceEvent(TypedDict, total=False):
     sample_rate: int
     resume_from: int
     two_pass: bool
+    words: list
     error: str
     seq: int
     expires_ms: int
@@ -82,8 +83,10 @@ def _fields(kind: str, transport: Transport):
         "answer": (dict(sdp=str, peer_id=str), dict(mode=str)),
         "ack": (dict(seq=int), {}),
         "finish": ({}, dict(two_pass=bool)),
-        "transcript": (dict(role=str, text=str, is_final=bool), {}),
-        "dictation-final": (dict(id="nullable"), dict(text=str, error=str)),
+        # words: [[text, start_s, end_s], ...] on the take's clock — only on
+        # the dictation socket, only for a take that asked (start.words).
+        "transcript": (dict(role=str, text=str, is_final=bool), dict(words="words") if transport == "socket" else {}),
+        "dictation-final": (dict(id="nullable"), dict(text=str, error=str, words="words")),
         "ready": ({}, dict(speak_control=bool)),
         "error": ({}, dict(code=str)),
         "live-state": (dict(state=str), dict(detail=str)),
@@ -118,6 +121,11 @@ def _fields(kind: str, transport: Transport):
 
 
 def _valid(rule, value) -> bool:
+    if rule == "words":
+        return isinstance(value, list) and all(
+            isinstance(w, list) and len(w) == 3 and isinstance(w[0], str)
+            and all(type(t) in (int, float) and math.isfinite(t) for t in w[1:]) and 0 <= w[1] <= w[2]
+            for w in value)
     if rule == "nullable":
         return value is None or isinstance(value, str)
     if rule is list:
@@ -217,7 +225,7 @@ def decode(wire: object, transport: Transport,
         if not wire.get("conv_name") and wire.get("session_id"):
             wire = dict(wire, conv_name=wire["session_id"])
     if kind == "start" and "sample_rate" in wire and policy != "bridge":
-        fields = (dict(chat_id=str, take_id=str, sample_rate=int, keyterms=list), dict(resume_from=int))
+        fields = (dict(chat_id=str, take_id=str, sample_rate=int, keyterms=list), dict(resume_from=int, words=bool))
     elif kind == "start" and (wire.get("mode") != "live" or wire.get("liveCallSave") != "off"):
         raise ValueError("invalid")
     result = {"type": kind}
@@ -374,8 +382,11 @@ def frame(fid: int, part: int, parts: int, data: str) -> VoiceEvent:
     return {"type": "live-frame", "id": fid, "part": part, "parts": parts, "data": data}
 
 
-def dictation_start(chat: str, take: str, terms: list[str], resume: int = 1) -> VoiceEvent:
-    return dict(type="start", chat_id=chat, take_id=take, keyterms=terms, sample_rate=16000, resume_from=resume)
+def dictation_start(chat: str, take: str, terms: list[str], resume: int = 1, words: bool = False) -> VoiceEvent:
+    start: VoiceEvent = dict(type="start", chat_id=chat, take_id=take, keyterms=terms, sample_rate=16000, resume_from=resume)
+    if words:
+        start["words"] = True
+    return start
 
 
 def ack(seq: int) -> VoiceEvent:
@@ -386,8 +397,27 @@ def finish(two_pass: bool = True) -> VoiceEvent:
     return dict(type="finish", two_pass=two_pass)
 
 
-def stream_words(text: str, final: bool, role: str = "user") -> VoiceEvent:
-    return dict(type="transcript", text=text, is_final=final, role=role)
+def stream_words(text: str, final: bool, role: str = "user", words: list | None = None) -> VoiceEvent:
+    event: VoiceEvent = dict(type="transcript", text=text, is_final=final, role=role)
+    if words is not None:
+        event["words"] = words
+    return event
+
+
+def take_words(words, offset_s: float) -> list:
+    """Provider word times ([(text, start, end)] on its stream's clock) moved
+    onto the take's clock and rounded to the millisecond; words without text
+    or with impossible times are left out one by one."""
+    out = []
+    for w in words or ():
+        try:
+            text, start, end = w
+            start, end = float(start) + offset_s, float(end) + offset_s
+        except (TypeError, ValueError):
+            continue
+        if isinstance(text, str) and text and math.isfinite(start) and math.isfinite(end) and 0 <= start <= end:
+            out.append([text, round(start, 3), round(end, 3)])
+    return out
 
 
 def dictation_result(request_id, **fields):

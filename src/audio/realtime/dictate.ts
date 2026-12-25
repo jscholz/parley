@@ -3,145 +3,110 @@
  * composer textarea while respecting the user's caret and edits.
  *
  * Used when the unified composer mic is in (call=true, autoSend=false):
- * a live WebRTC stream that lands transcripts inline so the user can
- * review, edit, and manually send. Distinct from the auto-send path
+ * a live stream that lands transcripts inline so the user can review,
+ * edit, and manually send. Distinct from the auto-send path
  * (dictation.ts — silence/commit-phrase auto-dispatch as chat bubbles).
  *
- * ── State machine ─────────────────────────────────────────────────────
+ * ── The contract (2026-12-25) ─────────────────────────────────────────
  *
- * The textarea is shared between human (typing/paste/cursor moves) and
- * voice (interim → final transcripts arriving asynchronously). Two
- * principles drive the state machine:
+ * Every word lands where the caret was WHEN IT WAS SPOKEN. He talks and
+ * types (or clicks) at once, without waiting for the words to appear: words
+ * spoken before a caret move go to the old place even when their text
+ * arrives (or is revised) after the move; words spoken after it go to the
+ * new caret. Human edits are sacrosanct: voice never yanks the caret back,
+ * and text the user edited is never rewritten.
  *
- *   1. Human edits are sacrosanct. The user owns the caret: if they move
- *      it (or type elsewhere) mid-utterance, voice NEVER yanks it back —
- *      but the utterance keeps its anchor, so transcripts for speech that
- *      started at P0 land at P0 even while the user edits at P1 (the user
- *      Regression: finals used to chase the moved caret).
- *      Manual edits outside the utterance span slide the anchor by the
- *      edit delta; an edit INSIDE the span (the user touched the dictated
- *      text itself) drops the pending utterance — the fallback when
- *      anchor bookkeeping is no longer reliable.
- *   2. Cursor advances with the dictated text, just like typing. Each
- *      interim REPLACES the previous interim's text in place, and after
- *      every splice the caret is moved to the END of what's been written
- *      so far. The user's mental model: "the cursor follows what I'm
- *      saying" — exactly as if they were typing the words themselves.
- *      If they STOP dictating, the cursor is at the end of what they
- *      just said. If they then click elsewhere, the next utterance
- *      starts at that new caret position.
+ * ── One clock, one list ───────────────────────────────────────────────
  *
- * ── Deepgram quirks the state machine has to absorb ───────────────────
+ * The take has a clock: seconds of audio recorded since its first sample
+ * (`provider.takeTime()` — for the local-first socket path, the capture
+ * buffer's frame count: exact, local, and the clock the bridge puts each
+ * word's time on). Every caret move — click, arrows, Home/End, typing or
+ * pasting, a selection — is stamped with it. The stamps cut the take into
+ * SEGMENTS, kept in one list in the order they were made; segment i owns
+ * the words that STARTED in [its stamp, the next segment's stamp)
+ * (dictationPlacement.placeWords). A segment is a span of the composer:
  *
- * Deepgram emits MULTIPLE `is_final: true` Results per utterance — one
- * per endpoint (sentence/pause boundary inside a single breath). It
- * also emits an empty-text final for `UtteranceEnd` (true end-of-turn).
- * If we treated every is_final as "utterance done, capture cursor
- * fresh next time", we'd:
- *   - re-capture anchor between sentence-final and the next-sentence
- *     interim, leaking previously-committed text into new splice
- *     ranges and producing duplicates / fragments;
- *   - lose the per-utterance invariant that the cursor stays pinned
- *     while the user dictates a multi-sentence block.
+ *     [anchor ········ live ········ end)
+ *      settled text     words in flight (rewritten on every revision)
  *
- * So this module distinguishes two levels of finality:
- *   - CONTENT FINAL  (text non-empty, is_final=true): a sentence segment
- *     is locked in; we BAKE it into committed[anchor, anchor+committedLen]
- *     and keep the same anchor for the next interim/final.
- *   - UTTERANCE END  (text empty, is_final=true — bridge yields one of
- *     these on Deepgram's UtteranceEnd event): the user stopped
- *     speaking; we close out the utterance, advance the cursor, and
- *     null the anchor so the NEXT speech captures fresh.
+ *   anchor   where the caret was at the stamp; the segment's text starts here
+ *   live     end of its settled text (finals; text a user edit settled)
+ *   end      end of its text; [live, end) is exactly `liveWritten`
+ *   wordsEnd end of its last final's words (the join rule), or null
+ *   selEnd   a selection the user made there: its first words replace it
  *
- * Defensive measures (should rarely trigger but kill regressions):
- *   - duplicate / stale finals are dropped if their text matches the
- *     most recent committed segment;
- *   - interims that start with text we've already committed in this
- *     utterance have that prefix stripped before splicing.
+ * Each transcript (interim or final) is the provider's current hypothesis
+ * of the words not yet final. It is split by the stamps and EVERY segment's
+ * in-flight range is rewritten with its share (often empty), fitted where it
+ * lands (dictationSplice.spliceLive: case, closing punctuation, spaces). A
+ * final also settles what it wrote (live = end). So a revision that adds a
+ * late word of an earlier segment rewrites that segment in place, a final
+ * with fewer words than its interim shrinks it, and nothing is written twice.
  *
- * ── Per-utterance state ──────────────────────────────────────────────
+ * Every write goes through writeRange, which moves every OTHER segment's
+ * positions (and fixes the user's caret) across it. Positions exactly at the
+ * write are decided by the list's READING order (`reading`: segments in
+ * composer order): one that reads after the writer moves past the new text,
+ * one before stays. A caret move made at another segment's end reads after
+ * it; one made at the start of a segment's text reads before it; one made at
+ * an empty segment's place reads after it (it was made later). A caret moved
+ * strictly INTO a segment's text settles that segment first (its words in
+ * flight become settled; revisions of them are dropped), so a segment's
+ * in-flight range never contains another segment — only settled text can.
  *
- *   anchor: number | null
- *     null = idle (no in-flight utterance). When a number, it's the
- *     textarea index of the start of the current utterance.
+ * Without word times (a provider that has none, the Web Speech API, tests'
+ * mocks) a phrase takes the stamp of the moment its first text appeared, so
+ * the whole phrase stays with the segment it started in (the earlier
+ * behaviour: revisions land at the anchor; speech after a move lands at the
+ * move). Such providers stamp with an event counter instead of an audio
+ * clock. Nothing else differs.
  *
- *   committedLen: number
- *     Length of the text already locked-in by content-finals for this
- *     utterance. Lives at [anchor, anchor + committedLen].
+ * ── User events ──────────────────────────────────────────────────────
  *
- *   interimLen: number
- *     Length of the in-flight interim past committed end. Lives at
- *     [anchor + committedLen, anchor + committedLen + interimLen]. New
- *     interims REPLACE this range.
+ *   • Caret move (selectionchange, or typing — the caret moved): stamped as a
+ *     new segment at the caret. If the newest segment never got a word and
+ *     was made less than MERGE_S ago (untimed: at any age), it moves there
+ *     instead: a held arrow key or a typed word is one move, not one per
+ *     keystroke, and the words spoken during it go after it. The caret then
+ *     follows the new segment's words again, as it would follow typing.
+ *   • Edit (input): diffed against what we last saw (util/textAnchor.diffEdit)
+ *     and applied to every segment like a write. An edit INSIDE a segment's
+ *     text settles that segment (its in-flight words are the user's now;
+ *     their revisions are dropped) and keeps it out of two-pass; words it
+ *     has not shown yet still arrive, after it. Any edit ends the join rule.
+ *   • Focus (a tap) with the caret where it was: the caret is the user's — no
+ *     programmatic caret moves until the next caret move (iOS WebKit holds
+ *     the keyboard back while selection is set programmatically). Coming
+ *     back to the WINDOW is not a tap (refocusIsWindowReturn).
+ *   • A move or edit we were not told about (coalesced WebKit events, a
+ *     transcript that beat its selectionchange) is caught up before every
+ *     transcript (syncWithComposer); a segment whose in-flight text is no
+ *     longer what we wrote is re-anchored at the caret (resyncIfStale).
  *
- *   lastFinalText: string
- *     The text of the most-recent content-final in this utterance —
- *     used to drop duplicate / stale finals.
+ * ── Fitting, the join rule and two-pass (2026-12-17) ──────────────────
  *
- *   updating: boolean
- *     Re-entrancy guard. Set while WE'RE writing to the textarea so the
- *     `input` and `selectionchange` listeners don't treat our own
- *     writes as user actions and bail out.
- *
- * Events:
- *   • Interim transcript arrives:
- *     - if anchor is null (new utterance): use the cursor position
- *       captured at start() time (initialCursor) — set BEFORE the user's
- *       gesture moved focus off the textarea. If absent, fall back to
- *       reading composerInput.selectionStart. If there's a selection
- *       range (start ≠ end), delete the selected text first (replaces
- *       user's selection with voice).
- *     - strip any prefix that overlaps with already-committed text in
- *       this utterance (defensive — Deepgram normally doesn't do this).
- *     - splice the new text into [anchor+committedLen,
- *       anchor+committedLen+interimLen]; update interimLen. Cursor
- *       moves to anchor + committedLen + interimLen (the end of the
- *       in-flight text).
- *
- *   • Content final arrives (text non-empty):
- *     - drop if it matches lastFinalText (duplicate / stale).
- *     - same splice as interim, then advance committedLen by the baked
- *       length, reset interimLen=0, remember lastFinalText. anchor
- *       STAYS — we're still in the same utterance. Cursor is moved to
- *       the new end of committed text.
- *
- *   • Utterance end arrives (text empty, is_final=true):
- *     - if there's still an in-flight interim, leave it where it sits
- *       (it'll be overwritten by the next utterance's first splice if
- *       the user keeps talking, or stays as live caption if not).
- *     - add a trailing space if the committed text doesn't already end
- *       in whitespace, so the next utterance / typed char isn't glued
- *       to the previous word.
- *     - advance cursor to anchor + committedLen (post-trailing-space).
- *     - reset: anchor=null, committedLen=0, interimLen=0, lastFinalText=''.
- *
- *   • User input event (typing/paste, NOT our own writes):
- *     - diff the previous vs current value into one contiguous edit
- *       (util/textAnchor.diffEdit) and slide the anchor across it
- *       (shiftSpan). Edit before the span → anchor shifts; after →
- *       no-op; INTERSECTING the span → drop the pending utterance
- *       (resetUtterance + abandon suppression) — the user rewrote the
- *       dictated text, so splicing at stale offsets would corrupt it.
- *       Either way the caret is detached: voice stops moving it.
- *
- *   • User selectionchange (caret move that wasn't ours):
- *     - detach the caret (caretDetached=true). The utterance KEEPS its
- *       anchor — subsequent interims/finals still land there — but
- *       setCursor becomes a no-op so the user's new caret position is
- *       respected. writeRange's setRangeText(…, 'preserve') shifts the
- *       user's caret automatically when a splice lands before it.
- *
- * On call close: stop() clears state and restores the prior data-channel
- * listener (call-mode wiring registers one at boot; we replaced it).
+ * The JOIN RULE: a final landing directly after the same segment's previous
+ * final drops the "." between them when it came from a pause (pauseStopAt) —
+ * only ever a "." this module wrote, so any user edit clears it.
+ * UTTERANCE END (an empty final): the segment that took the last final gets
+ * a trailing space unless whitespace already borders it.
+ * TWO-PASS (finish()): the complete-take transcript replaces the live words.
+ * With word times, per segment: each segment the user did not edit or move
+ * into gets its own share of the final words, in place. Without times, only
+ * a take that is still one untouched segment the user did not type around
+ * (as before). The local-first host's batch route (no word times) swaps its
+ * transcript in only for such a passage (passageRange); otherwise the live
+ * words stay and only the audio they do not cover is transcribed, landing
+ * after the newest segment (tailPosition). A bridge that lost the take and
+ * replays it gets every untouched timed segment cleared (clearPassage): the
+ * replayed words find their stamps again.
  *
  * ── Diagnostic logging ───────────────────────────────────────────────
  *
  * Heavy per-event logging is gated behind `?dictate-debug=1` (URL) or
- * `localStorage.dictate_debug='1'`. When enabled, every interim, final,
- * splice, and reset prints with timestamps, anchor, committedLen,
- * interimLen, and a short snapshot of the current span. Tail in the
- * console (or the on-page debug panel via ?debug=1) to verify
- * post-fix behavior.
+ * `localStorage.dictate_debug='1'`: every transcript, move and write prints
+ * with the segments.
  */
 
 import * as conn from './realtime.ts';
@@ -150,15 +115,14 @@ import { dictationVocabulary } from '../../composer.ts';
 import { flashCorrections, refreshMuted, setMutedSource } from '../../composerQuotes.ts';
 import { changedRanges } from '../../dictationDiff.ts';
 import { pauseStopAt, replaceDictated, spliceLive } from '../../dictationSplice.ts';
+import { phrase, placeWords, usableWords } from '../../dictationPlacement.ts';
 import { log, diag } from '../../util/log.ts';
-import { diffEdit, shiftSpan } from '../../util/textAnchor.ts';
-import type { STTProvider, TranscriptEvent, Unsubscribe } from '../shared/stt-provider.ts';
+import { diffEdit } from '../../util/textAnchor.ts';
+import type { STTProvider, TimedText, TimedWord, TranscriptEvent, Unsubscribe } from '../shared/stt-provider.ts';
 
 // ── Diagnostic flag ────────────────────────────────────────────────────
 
 const dictateDebugOn = (() => {
-  // isDevMode() subsumes all three diag flags. Dynamic import to avoid
-  // a hot-import cycle through main.ts (boot order).
   try {
     const qs = new URLSearchParams(location.search);
     if (qs.get('dictate-debug') === '1') return true;
@@ -171,162 +135,115 @@ const dictateDebugOn = (() => {
   return false;
 })();
 
-/** Per-event diagnostic log. Tag every line with [dictate] + a phase
- *  label so it's greppable. No-op unless the dictate-debug flag is on. */
+/** Per-event diagnostic log. No-op unless the dictate-debug flag is on. */
 function dlog(phase: string, info: Record<string, unknown> = {}): void {
   if (!dictateDebugOn) return;
-  const snapshot = composerInput
-    ? composerInput.value.slice(
-        Math.max(0, (anchor ?? 0)),
-        Math.max(0, (anchor ?? 0)) + committedLen + interimLen,
-      )
-    : '';
-  log(
-    `[dictate] ${phase}`,
-    JSON.stringify({
-      anchor,
-      committedLen,
-      interimLen,
-      lastFinalText: lastFinalText.slice(0, 40),
-      span: snapshot.slice(0, 80),
-      ...info,
-    }),
-  );
+  log(`[dictate] ${phase}`, JSON.stringify({
+    segments: segments.map((s) => `${s.at.toFixed(2)}@${s.anchor}-${s.live}-${s.end}${s.touched ? '*' : ''}`).join(' '),
+    ...info,
+  }));
 }
 
 // ── State ──────────────────────────────────────────────────────────────
 
+/** One caret's share of the take (see the header). */
+interface Segment {
+  /** Take time it begins (a caret move's stamp). */
+  at: number;
+  anchor: number;
+  live: number;
+  end: number;
+  /** Exactly what we wrote at [live, end). */
+  liveWritten: string;
+  wordsEnd: number | null;
+  selEnd: number | null;
+  /** Words starting at or before this are no longer written here (the user
+   *  edited or moved into them). */
+  dropThrough: number;
+  /** The same bound for the words now in flight, ready for a settle. */
+  liveThrough: number;
+  /** Edited by the user, moved into, or re-anchored: two-pass leaves it. */
+  touched: boolean;
+  /** It has held words this take. */
+  wrote: boolean;
+  /** Whitespace at the end of its text (after its last word). */
+  trailing: number;
+}
+
+/** A move this soon after the newest (still wordless) segment's stamp moves
+ *  that segment rather than making another (seconds of take time). */
+const MERGE_S = 0.3;
+
 let active = false;
+/** Following the user's edits and moves: from start() (the microphone may
+ *  still be opening) to stop(). */
+let tracking = false;
 let composerInput: HTMLTextAreaElement | null = null;
 
-/** Index of the start of the current utterance. null = idle. */
-let anchor: number | null = null;
-/** Length of finalized text from this utterance baked at [anchor, anchor+committedLen]. */
-let committedLen = 0;
-/** Length of in-flight interim past anchor+committedLen. */
-let interimLen = 0;
+/** In stamp order. */
+let segments: Segment[] = [];
+/** The same segments in composer order (ties at one position — see header). */
+let reading: Segment[] = [];
+/** The untimed clock: an event counter. */
+let counter = 0;
+/** An untimed phrase in flight: the stamp its words take. */
+let hyp: { at: number } | null = null;
+/** A transcript with word times arrived this take. */
+let timedTake = false;
+/** The user typed during this take (untimed two-pass keeps the live text). */
+let typed = false;
+/** The caret follows the newest segment's words. */
+let follow = true;
+/** The composer selection as we last saw or set it. */
+let lastSel: [number, number] = [-1, -1];
+/** The segment the last final went to (utterance end spaces it). */
+let lastFinalSeg: Segment | null = null;
+/** Most recent final's text (and first word time) — drops a re-sent final. */
+let lastFinalText = '';
+let lastFinalAt: number | null = null;
 
 // The phrase in progress is drawn muted in the composer (composerQuotes.ts),
-// as on the iPhone: the range is read at each render, so it always matches
-// the text drawn.
+// as on the iPhone: the newest segment with words in flight.
 setMutedSource(() => {
-  if (anchor === null || interimLen <= 0) return null;
-  const start = anchor + committedLen;
-  return [start, start + interimLen];
+  if (!active) return null;
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const s = segments[i];
+    if (s.end > s.live) return [s.live, s.end];
+  }
+  return null;
 });
-/** Most recent content-final text — used to drop duplicates. */
-let lastFinalText = '';
+
 /** Re-entrancy guard for our own writes. */
 let updating = false;
 
-/** Active STTProvider for the in-flight session. Held so stop() can
- *  unwind even if the caller didn't pass it back. */
 let activeProvider: STTProvider | null = null;
-/** Unsubscribe handle returned by provider.onTranscript. */
 let activeUnsubscribe: Unsubscribe | null = null;
 let onStateChangeCb: ((opening: boolean, error?: string) => void) | null = null;
 
-/** Cursor position captured at the GESTURE site (e.g. mic-button
- *  pointerdown, hotkey handler) BEFORE focus shifts off the textarea.
- *  Consumed by the first ensureAnchor() of a session and then nulled.
- *  Without this, by the time the first interim arrives the textarea is
- *  blurred and reading selectionStart can return 0 / value.length /
- *  stale values, dropping voice text at the wrong location. */
-let initialCursor: number | null = null;
-
 /** The chat this dictation session is BOUND to (captured at record
  *  start). Every transcript event is routed against it: same chat →
- *  splice into the visible textarea exactly as before; different chat →
- *  the origin's persisted draft, and the visible textarea is not
- *  touched. See dictationBinding.ts. Survives stop() on purpose so a
- *  flushed straggler final is still routed. */
+ *  splice into the visible textarea; different chat → the origin's
+ *  persisted draft, and the visible textarea is not touched. See
+ *  dictationBinding.ts. Survives stop() on purpose so a flushed straggler
+ *  final is still routed. */
 let originChatId: string | null = null;
-/** Reason-stamped once per off-origin session so the log says WHY the
- *  box stopped filling, without a line per transcript event. */
 let offOriginLogged = false;
 
-/** Timestamp (ms) of the last user-driven reset (typing or cursor moved
- *  outside the in-flight utterance). STT events arriving within
- *  ABANDON_SUPPRESS_MS after this and matching the abandoned interim
- *  text by content-prefix are suppressed: the in-flight interim is
- *  already in the textarea at the abandoned location, so a late final
- *  from the same utterance would land at the user's NEW caret and
- *  produce a duplicate.
- *
- *  Why content-aware: a fixed time window large
- *  enough to catch slow bridge tails (~2s) ALSO swallows the first
- *  interim of a genuinely-new utterance. Comparing first-N-chars
- *  distinguishes "Deepgram refining the abandoned utterance" from "a
- *  brand new utterance with different words." */
+/** Untimed only. After the user edits a phrase in flight (or stops), late
+ *  refinements of it within ABANDON_SUPPRESS_MS whose first characters match
+ *  it are dropped, while a genuinely new phrase passes. (Timed words need no
+ *  such guess: their times say which segment they belong to.) */
 let abandonedAt = 0;
 let abandonedText = '';
 const ABANDON_SUPPRESS_MS = 2500;
 const ABANDON_PREFIX_MIN = 8;
-
-/** Most-recent interim text — captured at handleInterim time so that
- *  resetUtterance() can stash it as `abandonedText` for the post-abandon
- *  content-prefix suppression check. Cleared on reset. */
+/** Most recent untimed interim text (for the abandon check). */
 let lastInterimText = '';
 
-/** The EXACT string we last wrote into the in-flight interim range
- *  [anchor+committedLen, anchor+committedLen+interimLen] — i.e. the
- *  fitted insert (spliceLive: lead space + fitted words + trail space) from
- *  spliceInterim, NOT the raw transcript.
- *  Used by resyncIfAnchorStale() to detect that the textarea no longer
- *  holds what we think it does (the buffer shifted under us via an edit
- *  we never observed — see that function). '' whenever interimLen is 0. */
-let lastInterimWritten = '';
-
-/** Cursor position WE last placed via setCursor(). Used by
- *  onUserSelectionChange to detect user-driven caret moves with a
- *  strict equality check — the previous "is pos inside the utterance
- *  range" heuristic was too lenient when the utterance covered the
- *  whole textarea (ANY click inside existing content was tolerated,
- *  never resetting, and voice kept appending at the end). */
-let lastSetCursor = -1;
-
-/** True once the user has taken the caret mid-utterance (moved it,
- *  focused the composer, or typed). While detached, splices keep landing
- *  at the anchor but setCursor is a no-op — voice must not yank the
- *  caret away from where the user is editing. setRangeText's 'preserve'
- *  mode keeps their caret consistent when a splice lands before it.
- *  Reset at each utterance boundary: the NEXT utterance anchors at the
- *  user's chosen caret and cursor-follow resumes. */
-let caretDetached = false;
-
 /** Snapshot of the textarea value after our last write / last processed
- *  user edit. onUserInput diffs this against the live value to derive
- *  the single-region edit that shifts (or drops) the anchor. */
+ *  user edit; the next edit is the diff against it. */
 let observedValue = '';
 
-// ── Fitting, the join rule and two-pass (2026-12-17) ──────────────────
-//
-// Every interim and final is FITTED to where it lands (dictationSplice.ts
-// spliceLive: lowercase mid-sentence, no closing full stop when the
-// sentence carries on, one space each side) — the rules batch dictation
-// already used, now on the live path too.
-//
-// The JOIN RULE: a final landing directly after the previous dictated final
-// drops the "." between them when it came from a pause (pauseStopAt). Only
-// ever a "." this module wrote: any user edit clears lastFinalEnd.
-//
-// TWO-PASS (finish()): the words this dictation wrote are swapped for the
-// bridge's one-pass transcript — but only while they are ONE untouched
-// passage [passStart, passEnd): the user typed nothing during the
-// dictation, and every utterance began where the previous one ended.
-
-/** End of the last dictated final's words (no trailing space), or null —
- *  none yet, or the user has edited since. */
-let lastFinalEnd: number | null = null;
-/** End of the current utterance's committed words (absolute), or null. */
-let committedWordsEnd: number | null = null;
-/** Where this dictation's words begin; null until the first anchor. */
-let passStart: number | null = null;
-/** End of the words this dictation has written so far (no trailing space). */
-let passEnd = 0;
-/** False once the user typed during the dictation, or an utterance began
- *  away from the end of the passage. Two-pass then keeps the live text. */
-let passIntact = true;
 /** finish() is waiting for the one-pass transcript. */
 let finishing = false;
 
@@ -349,9 +266,7 @@ export function isFinishing(): boolean {
   return finishing;
 }
 
-/** The chat this dictation is bound to (record-start capture), or null
- *  when nothing has been started. Read by main.ts's view-commit listener
- *  to decide whether a switch just walked away from the live session. */
+/** The chat this dictation is bound to (record-start capture), or null. */
 export function originId(): string | null {
   return originChatId;
 }
@@ -361,9 +276,8 @@ function notify(opening: boolean, error?: string): void {
   try { onStateChangeCb(opening, error); } catch { /* ignore */ }
 }
 
-/** Bind the composer textarea once on boot so start() doesn't have to
- *  re-query each time. Also wires the user-action listeners that the
- *  state machine uses to detect cursor moves and edits. */
+/** Bind the composer textarea once on boot and wire the user-action
+ *  listeners the state machine uses to see caret moves and edits. */
 export function init(input: HTMLTextAreaElement | null): void {
   composerInput = input;
   if (!input) return;
@@ -371,21 +285,11 @@ export function init(input: HTMLTextAreaElement | null): void {
   // selectionchange fires on document, not the element. We filter to the
   // composer's selection by checking activeElement at handler time.
   document.addEventListener('selectionchange', onUserSelectionChange);
-  // User-tap-to-focus during active dictation: commit the in-flight
-  // utterance and stop fighting iOS for the cursor. Tapping the
-  // composer during dictation deferred the iOS keyboard appearance by
-  // ~7 seconds because dictate's setCursor()
-  // polling kept calling setSelectionRange() right as iOS was trying
-  // to present the keyboard — WKWebView treats programmatic selection
-  // as a reason to delay keyboard from a user-gesture focus. After
-  // resetUtterance, dictate stops calling setCursor on the focused
-  // textarea (no in-flight anchor) and iOS can present immediately.
-  // The user can keep dictating; the next utterance captures fresh
-  // wherever they leave the cursor.
+  // A tap on the composer while dictating: the caret is the user's — see
+  // onComposerFocus (iOS WebKit holds the keyboard while we set selection).
   input.addEventListener('focus', onComposerFocus);
   // Leaving the WINDOW (app switch, ⌘-Tab) blurs the composer without the
-  // user leaving it; coming back fires 'focus' again. That is not the user
-  // taking the caret — see onComposerFocus.
+  // user leaving it; coming back fires 'focus' again. That is not a tap.
   input.addEventListener('blur', () => {
     const windowLeft = typeof document.hasFocus === 'function' && !document.hasFocus();
     refocusIsWindowReturn = windowLeft || document.activeElement === input;
@@ -393,28 +297,21 @@ export function init(input: HTMLTextAreaElement | null): void {
   if (dictateDebugOn) log('[dictate] debug logging enabled');
 }
 
-/** Open a stream-mode STT session and start routing user transcripts
- *  to the composer with cursor-aware injection.
+/** Open a stream-mode STT session and route the user's transcripts into the
+ *  composer.
  *
  *  `initialCursor` should be the textarea selectionStart captured at the
  *  user's gesture site (mic-button pointerdown, hotkey handler) BEFORE
- *  focus shifted off the textarea. The first interim/final of the
- *  session uses this as the anchor. Pass null if the gesture site
- *  couldn't reasonably know the cursor position; we'll fall back to
- *  reading selectionStart at first-interim time (correct on browsers
- *  that preserve selection across blur, wrong on ones that don't).
+ *  focus shifted off the textarea; it is where the take's first segment
+ *  begins. Null: the composer's selection now (a selection there is then
+ *  replaced by the first words, as native dictation does).
  *
- *  `provider` is the STT backend. Defaults to the WebRTC implementation
- *  (`conn.defaultWebRTCSTTProvider`) so existing callers don't change.
- *  Tests inject a `MockSTTProvider` to fire synthetic transcript events
- *  without touching WebRTC. */
+ *  `provider` defaults to the WebRTC implementation; tests inject mocks. */
 export async function start(opts: {
   sessionId?: string | null;
   chatId?: string | null;
   /** The chat this dictation is BOUND to, captured at record start.
-   *  Distinct from `chatId`, which addresses the bridge session: this
-   *  one decides where the WORDS go if focus moves. Defaults to chatId
-   *  so a caller that only knows one id still gets the binding. */
+   *  Defaults to chatId. */
   originChatId?: string | null;
   initialCursor?: number | null;
   provider?: STTProvider;
@@ -427,31 +324,29 @@ export async function start(opts: {
     diag('[dictate] start() called before init() bound the composer');
     throw new Error('dictate not initialized');
   }
-  // Reset per-session state. anchor=null means the next interim/final
-  // captures the cursor fresh; that's what we want at the top of every
-  // dictation session.
-  resetUtterance('start');
+  const provider: STTProvider = opts.provider ?? conn.defaultWebRTCSTTProvider;
+  activeProvider = provider;
+  resetTake();
   abandonedAt = 0;
   abandonedText = '';
-  lastInterimText = '';
-  lastSetCursor = -1;
-  observedValue = composerInput.value;
-  initialCursor = (typeof opts.initialCursor === 'number') ? opts.initialCursor : null;
   originChatId = opts.originChatId ?? opts.chatId ?? null;
   offOriginLogged = false;
-  lastFinalEnd = null;
-  committedWordsEnd = null;
-  passStart = null;
-  passEnd = 0;
-  passIntact = true;
   finishing = false;
-  if (dictateDebugOn) log('[dictate] start initialCursor=', initialCursor);
+  observedValue = composerInput.value;
+  const len = composerInput.value.length;
+  const selStart = composerInput.selectionStart ?? len;
+  const selEnd = composerInput.selectionEnd ?? selStart;
+  lastSel = [selStart, selEnd];
+  const first = typeof opts.initialCursor === 'number'
+    ? newSegment(timedClock() ? 0 : ++counter, Math.max(0, Math.min(opts.initialCursor, len)), null)
+    : newSegment(timedClock() ? 0 : ++counter, selStart, selEnd > selStart ? selEnd : null);
+  segments = [first];
+  reading = [first];
+  tracking = true;
+  if (dictateDebugOn) log('[dictate] start at', first.anchor);
 
-  const provider: STTProvider = opts.provider ?? conn.defaultWebRTCSTTProvider;
   // Subscribe BEFORE start() so we don't miss any opening events.
   activeUnsubscribe = provider.onTranscript(transcriptHandler);
-  activeProvider = provider;
-
   try {
     await provider.start({
       sessionId: opts.sessionId ?? null,
@@ -463,6 +358,8 @@ export async function start(opts: {
     }
     activeUnsubscribe = null;
     activeProvider = null;
+    tracking = false;
+    resetTake();
     notify(false, e?.message || String(e));
     throw e;
   }
@@ -479,53 +376,33 @@ export async function stop(): Promise<void> {
       activeUnsubscribe = null;
     }
     activeProvider = null;
+    tracking = false;
     return;
   }
   active = false;
-  // Mark the in-flight interim as abandoned BEFORE tearing down.
-  // STT providers commonly flush a buffered final between the stop request
-  // and its response; without this, that late final would splice into a
-  // composer the caller has already cleared (sendTypedMessage clears the
-  // textarea after dispatching), leaving a dictation residue. The existing
-  // isLateEventFromAbandoned() check already drops events that match the
-  // abandoned interim's prefix within ABANDON_SUPPRESS_MS.
+  tracking = false;
+  // A provider commonly flushes a final between the stop request and its
+  // response; arm the abandon check against it (the subscription goes too).
   if (lastInterimText) {
     abandonedAt = Date.now();
     abandonedText = lastInterimText;
   }
   const provider = activeProvider;
   activeProvider = null;
-
   // Release the user-facing state SYNCHRONOUSLY — before awaiting the
-  // provider's WebRTC teardown (ICE close is ~1-2s). Awaiting it first
-  // kept the "dictating" indicator lit and routed any late finals into
-  // the composer for that whole window, which read as a 1-2s talk→type
-  // gap. Unsubscribing here also stops transcript routing immediately, so
-  // a flush-final from the in-flight teardown can't splice (strictly
-  // better than the old order, which kept the subscription live across
-  // the await). The provider.stop() is still awaited below so callers
-  // that switch modes (startMemo/startListen/startCallStream) serialize
-  // the mic/WebRTC handoff and don't race a half-torn-down peer.
+  // provider's teardown — so late finals stop routing at once.
   if (activeUnsubscribe) {
     try { activeUnsubscribe(); } catch { /* ignore */ }
     activeUnsubscribe = null;
   }
-  // Clear per-session state so a re-start() captures fresh. NOTE: we
-  // intentionally leave abandonedAt/abandonedText alone here — they self-
-  // expire via ABANDON_SUPPRESS_MS so any straggler events arriving after
-  // the unsubscribe race (rare but possible if the runtime queues another
-  // tick before tearing down) still get filtered.
-  resetUtterance('stop');
+  // The segments stay until the next start(): the host settles the take
+  // after stop (passageRange / clearPassage for the batch route), as the
+  // single passage did. originChatId stays too: a straggler final is still
+  // routed by the binding.
+  hyp = null;
   lastInterimText = '';
-  lastSetCursor = -1;
-  initialCursor = null;
-  // Deliberately NOT cleared here: a provider commonly flushes a final
-  // between the stop request and its response, and that straggler must
-  // still be routed by the binding rather than spliced into whatever
-  // composer is on screen. It is overwritten by the next start().
-  // originChatId stays.
+  refreshMuted();
   notify(false);
-
   try {
     if (provider) await provider.stop();
   } catch (e: any) {
@@ -533,106 +410,156 @@ export async function stop(): Promise<void> {
   }
 }
 
-/** Stop and DROP the phrase still in progress (the dictation row's ✕):
- *  the in-flight interim is taken out of the composer; finished phrases
- *  stay. Late refinements of the dropped phrase are suppressed by stop(). */
+/** Stop and DROP the words still in flight (the dictation row's ✕); settled
+ *  ones stay. Late refinements of the dropped words are suppressed by stop(). */
 export async function cancel(): Promise<void> {
-  if (active && composerInput && anchor !== null && interimLen > 0) {
-    const at = anchor + committedLen;
-    if (composerInput.value.slice(at, at + interimLen) === lastInterimWritten) {
-      writeRange(at, at + interimLen, '');
-      if (!caretDetached) setCursor(at);
+  if (active && composerInput) {
+    for (const s of segments) {
+      if (s.end > s.live && composerInput.value.slice(s.live, s.end) === s.liveWritten) {
+        writeRange(s.live, s.end, '', s);
+        s.end = s.live;
+        s.liveWritten = '';
+      }
     }
-    interimLen = 0;
-  refreshMuted();
-    lastInterimWritten = '';
+    const newest = segments[segments.length - 1];
+    if (follow && newest) setCursor(newest.end);
+    refreshMuted();
   }
   await stop();
 }
 
 /** Two-pass stop (the dictation row's ■ / ↑ with dictationTwoPass on):
- *  the mic goes quiet, the provider is asked for the whole dictation
- *  transcribed in one pass (memo-quality punctuation), and that replaces
- *  exactly the words this dictation wrote live — fitted into the sentence —
- *  if they are still one untouched passage (the user's edits win).
- *  Then stops. Transcripts that arrive meanwhile still land, so a missing
- *  or failed one-pass leaves the best live text. Resolves 'replaced' or
+ *  the mic goes quiet, the provider is asked for the whole take transcribed
+ *  in one pass, and that replaces the words this dictation wrote live — per
+ *  segment when it carries word times (see the header). Then stops.
+ *  Transcripts that arrive meanwhile still land. Resolves 'replaced' or
  *  'kept'. A stop() meanwhile (chat switch) abandons the swap. */
 export async function finish(opts: { timeoutMs?: number } = {}): Promise<'replaced' | 'kept'> {
   if (!active || finishing) return 'kept';
   const provider = activeProvider;
   finishing = true;
-  let text: string | null = null;
+  let result: string | TimedText | null = null;
   try {
-    if (provider?.finish) text = await provider.finish(opts.timeoutMs ?? 12_000);
+    if (provider?.finish) result = await provider.finish(opts.timeoutMs ?? 12_000);
   } catch (e: any) {
     diag('[dictate] two-pass finish failed', e?.message);
-    text = null;
+    result = null;
   }
   finishing = false;
+  const final: TimedText | null = typeof result === 'string' ? { text: result } : result;
   let outcome: 'replaced' | 'kept' = 'kept';
-  if (active && text !== null) outcome = replacePassage(text) ? 'replaced' : 'kept';
-  log(`[dictate] two-pass ${outcome}${text === null ? ' (no one-pass transcript)' : passIntact ? '' : ' (edited during dictation)'}`);
+  if (active && final) outcome = replacePassage(final) ? 'replaced' : 'kept';
+  log(`[dictate] two-pass ${outcome}${final === null ? ' (no one-pass transcript)' : ''}`
+    + `${final?.words ? ` (timed, ${textSegments().length} segment(s))` : ''}`);
   await stop();
   return outcome;
 }
 
-/** Swap the passage for the one-pass transcript. False (nothing changed)
- *  when the passage is not intact, the composer holds another chat, or the
- *  transcript is empty. */
-function replacePassage(text: string): boolean {
-  if (!composerInput || !passIntact || passStart === null) return false;
+/** Swap the live words for the complete-take transcript. False when nothing
+ *  changed (the composer holds another chat, nothing replaceable, an empty
+ *  transcript). */
+function replacePassage(final: TimedText): boolean {
+  if (!composerInput || !final.text.trim()) return false;
   if (dictationBinding.routeDictation({ focusedId: dictationBinding.captureOrigin(), originChatId }) === 'draft') return false;
-  const value = composerInput.value;
-  if (passEnd > value.length || passEnd <= passStart) return false;
-  const r = replaceDictated(value, passStart, passEnd, text, vocabulary());
-  if (!r) return false;
-  const start = passStart, end = passEnd;
-  const sel = composerInput.selectionStart ?? end;
-  // Once per finalisation: which words did the second pass change?
-  const corrected = changedRanges(value.slice(start, end), r.insert);
-  writeRange(start, end, r.insert);
-  if (corrected.length) flashCorrections(corrected.map((c) => ({ start: start + c.start, end: start + c.end })));
-  // The caret: one before the passage stays; one at or inside its end goes
-  // to the end of the new words; one after it moves with the text.
-  const caret = sel <= start ? sel : sel <= end ? r.wordsEnd : sel + r.insert.length - (end - start);
+  const words = usableWords(final.words);
+  const targets: Array<{ s: Segment; text: string }> = [];
+  if (words) {
+    const parts = placeWords(words, segments.map((s) => s.at));
+    segments.forEach((s, i) => { if (s.wrote && replaceable(s)) targets.push({ s, text: phrase(parts[i]) }); });
+  } else if (segments.length === 1 && segments[0].wrote && replaceable(segments[0]) && !typed) {
+    targets.push({ s: segments[0], text: final.text });
+  }
+  if (!targets.length) return false;
+  let caret = composerInput.selectionStart ?? composerInput.value.length;
+  const before = composerInput.value;
+  const flashes: Array<{ start: number; end: number }> = [];
+  let changed = false;
+  for (const { s, text } of targets) {
+    const value = composerInput.value;
+    const stop = s.end - s.trailing;
+    if (stop <= s.anchor) continue;
+    const r = replaceDictated(value, s.anchor, stop, text, vocabulary());
+    // No words of the final fell in this segment: its live words go.
+    const insert = r ? r.insert : '';
+    const start = s.anchor;
+    if (r) for (const c of changedRanges(value.slice(start, stop), insert)) flashes.push({ start: start + c.start, end: start + c.end });
+    // The caret: one before stays; one at or inside goes to the end of the
+    // new words; one after moves with the text.
+    caret = caret <= start ? caret : caret <= stop ? start + (r ? r.wordsEnd - start : 0) : caret + insert.length - (stop - start);
+    writeRange(start, stop, insert, s);
+    s.end = s.end + insert.length - (stop - start);
+    s.live = s.end;
+    s.liveWritten = '';
+    s.wordsEnd = null;
+    noteTrailing(s);
+    changed = true;
+  }
+  if (!changed) return false;
+  if (flashes.length && composerInput.value !== before) flashCorrections(flashes);
   setCursor(Math.min(caret, composerInput.value.length));
-  passEnd = r.wordsEnd;
-  lastFinalEnd = null;
+  refreshMuted();
   return true;
 }
 
-/** Local-first dictation (2026-12-24). When the socket could not finish a
- *  take, its complete recording goes to the batch route, and the partial
- *  live words leave the composer so the batch transcript lands in their
- *  place instead of beside them; when a bridge lost the take and replays it,
- *  the live words leave so the replay rebuilds them (the iPhone's
- *  restartLive). Same rule as two-pass: only while they are one untouched
- *  passage in the origin's composer. Returns where they began, or null
- *  (nothing removed). While dictating, the next words anchor there. */
-export function clearPassage(): number | null {
-  if (!composerInput || !passIntact || passStart === null) return null;
-  if (dictationBinding.routeDictation({ focusedId: dictationBinding.captureOrigin(), originChatId }) === 'draft') return null;
-  if (passEnd > composerInput.value.length || passEnd < passStart) return null;
-  const start = passStart;
-  if (passEnd > start) writeRange(start, passEnd, '');
-  if (active) {
-    resetUtterance('restart');
-    initialCursor = start;
-    if (!caretDetached) setCursor(start);
-  }
-  passStart = null;
-  passEnd = 0;
-  lastFinalEnd = null;
-  return start;
+/** Segments holding words now. */
+function textSegments(): Segment[] {
+  return segments.filter((s) => s.wrote && s.end > s.anchor);
 }
 
-/** This dictation's words as [start, end) in the origin's text, while they
- *  are one untouched passage — whichever chat is on screen now (a chat
- *  switch saved that text as the origin's draft). Null otherwise. */
+/** This dictation's words as [start, end) while they are ONE untouched
+ *  passage — one segment holds words, it is the newest (no caret move came
+ *  after it), and the user typed nothing during the take — whichever chat is
+ *  on screen now (a chat switch saved that text as the origin's draft). The
+ *  host then swaps an untimed transcript (the batch route) in for it. Null
+ *  otherwise: the live words stay. */
 export function passageRange(): { start: number; end: number } | null {
-  if (!passIntact || passStart === null || passEnd < passStart) return null;
-  return { start: passStart, end: passEnd };
+  const held = textSegments();
+  const s = held[0];
+  if (held.length !== 1 || s !== segments[segments.length - 1] || !replaceable(s) || typed) return null;
+  // Not read from the composer: after a chat switch it holds another chat.
+  return { start: s.anchor, end: s.end - s.trailing };
+}
+
+/** Where speech after the live words belongs when they stay: the end of the
+ *  newest segment (where the caret last went). Null with no take. */
+export function tailPosition(): number | null {
+  const s = segments[segments.length - 1];
+  return s ? s.end : null;
+}
+
+/** Take the live words out of the origin's composer. Two callers
+ *  (local-first, 2026-12-24): the batch route, which then lands its
+ *  transcript where they began — only for one untouched passage
+ *  (passageRange); and a bridge that lost the take and replays it, whose
+ *  words rebuild them — with word times every untouched segment can go (each
+ *  keeps its stamp, so the replayed words find their carets again; typing
+ *  elsewhere does not matter). Returns where the first of them began, or null
+ *  (nothing removed). */
+export function clearPassage(): number | null {
+  if (!composerInput) return null;
+  const held = textSegments();
+  if (!held.length || held.some((s) => !replaceable(s))) return null;
+  if (passageRange() === null && !timedTake) return null;
+  if (dictationBinding.routeDictation({ focusedId: dictationBinding.captureOrigin(), originChatId }) === 'draft') return null;
+  const first = held[0];
+  for (const s of held) {
+    writeRange(s.anchor, s.end, '', s);
+    s.live = s.end = s.anchor;
+    s.trailing = 0;
+  }
+  for (const s of segments) {
+    s.liveWritten = '';
+    s.wordsEnd = null;
+    s.wrote = false;
+    s.dropThrough = s.liveThrough = -Infinity;
+  }
+  hyp = null;
+  lastFinalSeg = null;
+  lastFinalText = '';
+  lastFinalAt = null;
+  if (active && follow) setCursor(segments[segments.length - 1].end);
+  refreshMuted();
+  return first.anchor;
 }
 
 // ── STT transcript routing ─────────────────────────────────────────────
@@ -640,14 +567,8 @@ export function passageRange(): { start: number; end: number } | null {
 function transcriptHandler(ev: TranscriptEvent): void {
   if (ev.role !== 'user') return;
   const trimmed = ev.text.trim();
-  // OFF-ORIGIN GUARD, before any state-machine work. The splice model
-  // below addresses a POSITION in the composer; a position has no
-  // meaning once the composer holds a different conversation's text, and
-  // splicing anyway is precisely how a dictation ends up in the wrong
-  // chat. main.ts normally ends the session at the switch (see the
-  // parley:view-committed listener there), so what reaches here is the
-  // straggler final a provider flushes during teardown — small, and
-  // exactly the text that is easiest to lose.
+  // OFF-ORIGIN GUARD, before any state-machine work: a position has no
+  // meaning once the composer holds a different conversation's text.
   if (dictationBinding.routeDictation({
     focusedId: dictationBinding.captureOrigin(),
     originChatId,
@@ -656,363 +577,176 @@ function transcriptHandler(ev: TranscriptEvent): void {
       offOriginLogged = true;
       log(`[dictate] focus left ${originChatId?.slice(-12)} — transcripts now go to its draft`);
     }
-    // Interims are a live caption for a textarea we are no longer
-    // writing; only finalized words are worth persisting. Utterance-end
-    // (empty final) carries no text and needs no handling: everything
-    // committed has already been appended below.
+    // Only finalized words are worth persisting.
     if (ev.is_final && trimmed) {
-      // Sentence-fragment separator: successive finals belong to one
-      // spoken utterance, so they join with a space rather than becoming
-      // a paragraph each. Written through on every final (not buffered
-      // to the end) so a tab that dies mid-dictation still leaves the
-      // words in IDB.
       dictationBinding.deliver(trimmed, { originChatId, separator: ' ', quiet: true });
     }
-    // Whatever the state machine was tracking described the OLD textarea
-    // contents; keep it from being re-used if focus comes back.
-    if (anchor !== null) resetUtterance('off-origin');
+    // The segments describe the ORIGIN's text (now its draft): leave them be —
+    // the host settles the take against them (passageRange) — and write
+    // nothing into this composer.
     return;
   }
   offOriginLogged = false;
+  if (!composerInput || !segments.length) return;
+  syncWithComposer();
+  if (ev.is_final && !trimmed) { utteranceEnd(); return; }
+  if (!trimmed) return;
+  const timed = usableWords(ev.words);
+  dlog(ev.is_final ? 'final<-' : 'interim<-', { text: trimmed.slice(0, 80), timed: !!timed });
+  if (timed) {
+    timedTake = true;
+    if (ev.is_final && trimmed === lastFinalText && timed[0][1] === lastFinalAt) {
+      dlog('final drop (duplicate)');
+      return;
+    }
+    apply(timed, ev.is_final);
+  } else {
+    if (isLateEventFromAbandoned(trimmed)) { dlog('drop (abandoned phrase)'); return; }
+    if (ev.is_final && trimmed === lastFinalText) { dlog('final drop (duplicate)'); return; }
+    const text = stripCommittedPrefix(trimmed);
+    if (!text) return;
+    // A phrase the user settled (edited, moved into) that is still talking
+    // past the abandon check is a new phrase.
+    if (hyp && segmentAt(hyp.at).dropThrough >= hyp.at) hyp = null;
+    if (!hyp) hyp = { at: clockNow() };
+    apply([[text, hyp.at, hyp.at]], ev.is_final);
+    lastInterimText = ev.is_final ? '' : trimmed;
+  }
   if (ev.is_final) {
-    if (trimmed) handleContentFinal(trimmed);
-    else handleUtteranceEnd();
-  } else {
-    if (trimmed) handleInterim(trimmed);
+    lastFinalText = trimmed;
+    lastFinalAt = timed ? timed[0][1] : null;
+    hyp = null;
   }
 }
 
-// ── State machine — voice events ───────────────────────────────────────
+/** The segment whose stamp range holds `t`. */
+function segmentAt(t: number): Segment {
+  let i = segments.length - 1;
+  while (i > 0 && t < segments[i].at) i--;
+  return segments[i];
+}
 
-/** Defense-in-depth against a user edit / caret move we never observed.
- *  The splice model assumes the textarea still holds the exact text we
- *  last wrote at [anchor+committedLen, anchor+committedLen+interimLen].
- *  onUserInput / onUserSelectionChange normally null the anchor when the
- *  user edits mid-utterance — but on iOS WKWebView those events can be
- *  coalesced or arrive as composition/autocorrect mutations that never
- *  surface as a plain `input`. When that happens the buffer shifts under
- *  a still-live anchor, and the NEXT splice overwrites the wrong span —
- *  leaving the old interim in place AND writing the new one, duplicating
- *  the chunk between the old and new caret (the reported bug).
- *
- *  So before every splice, verify the interim range still holds what we
- *  wrote. If not, the anchor is stale: reset (offsets only — reason
- *  'anchor-stale' is intentionally NOT one of the suppression-arming
- *  reasons, so voice keeps flowing) and let ensureAnchor() re-capture at
- *  the user's live caret. */
-function resyncIfAnchorStale(): void {
-  if (anchor === null || !composerInput) return;
-  const at = anchor + committedLen;
-  if (composerInput.value.slice(at, at + interimLen) === lastInterimWritten) return;
-  dlog('anchor stale — buffer desynced, re-anchoring', {
-    expected: lastInterimWritten.slice(0, 40),
-    found: composerInput.value.slice(at, at + interimLen).slice(0, 40),
+/** Write the current hypothesis: every segment's in-flight range becomes its
+ *  share of `words` (a final settles it). */
+function apply(words: readonly TimedWord[], final: boolean): void {
+  const parts = placeWords(words, segments.map((s) => s.at));
+  // Iterate a copy: resyncIfStale may reorder `reading`, never `segments`.
+  segments.slice().forEach((s, i) => {
+    const mine = parts[i].filter((w) => w[1] > s.dropThrough);
+    const text = phrase(mine);
+    if (!text && s.end === s.live) return;
+    resyncIfStale(s);
+    const through = mine.length
+      ? (timedTake && mine.some((w) => w[2] > w[1]) ? Math.max(...mine.map((w) => w[2])) - 0.0005 : Math.max(...mine.map((w) => w[1])))
+      : -Infinity;
+    writeLive(s, text, final, through);
   });
-  resetUtterance('anchor-stale');
-}
-
-function handleInterim(text: string): void {
-  if (!composerInput) return;
-  dlog('interim<-', { text: text.slice(0, 80) });
-  if (isLateEventFromAbandoned(text)) {
-    dlog('interim drop (post-abandon)', { text });
-    return;
-  }
-  resyncIfAnchorStale();
-  ensureAnchor();
-  const stripped = stripCommittedPrefix(text);
-  if (!stripped) {
-    dlog('interim drop (fully overlaps committed)', { text });
-    return;
-  }
-  spliceInterim(stripped);
-  lastInterimText = text;
-  dlog('interim->', { text: stripped.slice(0, 80) });
-}
-
-function handleContentFinal(text: string): void {
-  if (!composerInput) return;
-  dlog('final<-', { text: text.slice(0, 80) });
-  if (isLateEventFromAbandoned(text)) {
-    dlog('final drop (post-abandon)', { text });
-    return;
-  }
-  // Stale / duplicate final — same text as the last segment we baked.
-  // STT providers occasionally re-emit a finalized segment; don't double-write.
-  if (text === lastFinalText) {
-    dlog('final drop (duplicate)', { text });
-    return;
-  }
-  resyncIfAnchorStale();
-  ensureAnchor();
-  const stripped = stripCommittedPrefix(text);
-  if (!stripped) {
-    dlog('final drop (fully overlaps committed)', { text });
-    return;
-  }
-  spliceFinal(stripped);
-  dlog('final->', { text: stripped.slice(0, 80) });
-}
-
-function handleUtteranceEnd(): void {
-  if (!composerInput) return;
-  dlog('utterance-end<-');
-  if (anchor === null) {
-    dlog('utterance-end drop (no anchor)');
-    return;
-  }
-  // Add a trailing space so the next utterance / typed char isn't
-  // glued to the last word — only if we actually committed something
-  // and there's no whitespace there yet.
-  if (committedLen > 0) {
-    const endIdx = anchor + committedLen + interimLen;
-    const tail = composerInput.value.charAt(endIdx - 1);
-    const nextCh = composerInput.value.charAt(endIdx);
-    if (nextCh && /\s/.test(nextCh)) {
-      // Already bordered by whitespace on the right (dictated into the
-      // middle of existing text) — adding another space doubles it.
-    } else if (!/\s/.test(tail)) {
-      // Append a single space at the end of the utterance span. We
-      // splice it in AFTER the interim (if any), so an in-flight
-      // interim isn't disturbed.
-      writeRange(endIdx, endIdx, ' ');
-      committedLen += 1;
-    }
-    // Advance cursor to the end of committed text (NOT past interim —
-    // the user's next keystroke should land between committed and
-    // interim if interim is still showing; in practice handleUtterance
-    // End fires after interimLen has been zeroed by the last final).
-    // Skipped while the user owns the caret — closing out an anchored
-    // utterance must not yank them away from where they're editing.
-    if (!caretDetached) setCursor(anchor + committedLen);
-  }
-  resetUtterance('utterance-end');
-}
-
-/** Capture cursor at start of a new utterance. If the user has selected
- *  text, the selection is the insertion target — voice REPLACES the
- *  selection (matching native dictation behavior on macOS / iOS).
- *
- *  Anchor source priority:
- *    1. initialCursor (captured at gesture site BEFORE focus shifted) —
- *       used once, then nulled.
- *    2. composerInput.selectionStart — fallback for mid-session
- *       re-captures (after a user-input or user-cursor-outside reset)
- *       where the textarea is presumably focused at the user's chosen
- *       caret position.
- *    3. composerInput.value.length — last-ditch fallback if both above
- *       are null (selectionStart can return null on never-focused
- *       textareas in some browsers). */
-function ensureAnchor(): void {
-  if (anchor !== null) return;
-  if (!composerInput) return;
-  // Diagnostic snapshot — verifies the gesture-site capture is doing
-  // its job vs. falling back to selectionStart on a blurred element.
-  if (dictateDebugOn) {
-    const ss = composerInput.selectionStart;
-    const se = composerInput.selectionEnd;
-    const len = composerInput.value.length;
-    const focused = document.activeElement === composerInput;
-    log(
-      '[dictate] ensureAnchor enter',
-      JSON.stringify({ initialCursor, selectionStart: ss, selectionEnd: se, valueLen: len, focused }),
-    );
-  }
-  let start: number;
-  let end: number;
-  if (typeof initialCursor === 'number') {
-    // Clamp into [0, value.length] in case the textarea contents changed
-    // between gesture and first interim (e.g. user typed during connect).
-    const clamped = Math.max(0, Math.min(initialCursor, composerInput.value.length));
-    start = clamped;
-    end = clamped;
-    initialCursor = null;
-  } else {
-    start = composerInput.selectionStart ?? composerInput.value.length;
-    end = composerInput.selectionEnd ?? start;
-  }
-  if (start !== end) {
-    // Delete the selection so voice writes into the gap. We use
-    // setRangeText so we get the native behavior + the input event
-    // (which our own listener will see, but the `updating` flag
-    // suppresses the user-input bailout).
-    updating = true;
-    try {
-      composerInput.setRangeText('', start, end, 'start');
-    } finally {
-      updating = false;
-    }
-    lastFinalEnd = null;
-    if (passStart !== null) passIntact = false;
-  }
-  // Two-pass passage: the first utterance opens it; a later one keeps it
-  // whole only if it begins where the passage ends (spaces between).
-  if (passStart === null) {
-    passStart = start;
-    passEnd = start;
-  } else if (passIntact && !(start >= passEnd && /^\s*$/.test(composerInput.value.slice(passEnd, start)))) {
-    passIntact = false;
-  }
-  if (lastFinalEnd !== null && start < lastFinalEnd) lastFinalEnd = null;
-  committedWordsEnd = null;
-  anchor = start;
-  committedLen = 0;
-  interimLen = 0;
   refreshMuted();
-  lastFinalText = '';
-  lastInterimWritten = '';
-  caretDetached = false;
-  observedValue = composerInput.value;
-  // Refocus the textarea so the caret is VISIBLE as text streams in.
-  // Without this, the user's gesture (e.g. clicking the mic button)
-  // moved focus to the button; setSelectionRange on a non-focused
-  // textarea silently updates the selection but the caret doesn't
-  // render. Re-focusing here brings the cursor back where we want it.
-  //
-  // Skip on Cap (iOS native shell): focus on a textarea pops the iOS
-  // soft keyboard, which obscures composer controls and isn't needed
-  // for voice dictation. Cap users who want to co-edit during
-  // dictation tap the composer themselves — that's a real user
-  // gesture and pops the keyboard naturally. Tradeoff: caret isn't
-  // visible during the streaming on Cap, but the streaming text
-  // itself is plenty visible. Detection via the .capacitor-app class
-  // on documentElement (set by the Cap WKUserScript at boot); shared
-  // code stays Cap-agnostic — it's just reading a CSS class hint.
-  // Skip on Cap: keyboard pop on dictate entry hides composer
-  // controls and doesn't push the app up.
-  const isCap = typeof document !== 'undefined' &&
-                document.documentElement.classList.contains('capacitor-app');
-  if (!isCap) {
-    try {
-      if (document.activeElement !== composerInput) {
-        // preventScroll keeps the page from jumping when refocusing
-        // mid-stream (e.g. inside a long composer).
-        (composerInput as any).focus({ preventScroll: true });
-      }
-    } catch { /* not all browsers support focus options; ignore */ }
-  }
-  dlog('anchor-capture', { at: start, capSkippedFocus: isCap });
+  dlog(final ? 'final->' : 'interim->');
 }
 
-/** If `text` starts with a suffix of the already-committed text, strip
- *  that overlap. Defensive against Deepgram occasionally re-sending
- *  finalized words in a subsequent interim — without this, that
- *  re-send would duplicate text in the textarea.
- *
- *  Note: we look at the LAST committed final's text (lastFinalText),
- *  not the entire committed buffer, because Deepgram's interims for a
- *  new sentence segment never re-include text from segments before
- *  the previous one. Only adjacent overlap is plausible. */
+/** Rewrite segment `s`'s in-flight range with `text` (fitted); a final
+ *  settles it. The caret follows the newest segment's words. */
+function writeLive(s: Segment, text: string, final: boolean, through: number): void {
+  if (!composerInput) return;
+  if (text && !s.wrote) focusComposer();
+  if (text && s.selEnd !== null) {
+    // The user selected text here: the first words replace it.
+    const selEnd = s.selEnd;
+    s.selEnd = null;
+    if (s.end === s.anchor && selEnd > s.anchor && selEnd <= composerInput.value.length) writeRange(s.anchor, selEnd, '', s);
+  }
+  if (final && text) {
+    // The join rule: a "." the previous final of this segment ended on,
+    // directly before this one, goes when it came from a pause.
+    const dot = pauseStopAt(composerInput.value, s.wordsEnd, s.live, text);
+    if (dot >= 0) {
+      writeRange(dot, dot + 1, '', s);
+      if (dot < s.anchor) s.anchor -= 1;
+      s.live -= 1;
+      s.end -= 1;
+      if (s.wordsEnd !== null && dot < s.wordsEnd) s.wordsEnd -= 1;
+      dlog('join: pause full stop dropped', { at: dot });
+    }
+  }
+  const value = composerInput.value;
+  const fit = spliceLive(text, value.slice(0, s.live), value.slice(s.end), vocabulary());
+  writeRange(s.live, s.end, fit.insert, s);
+  s.end = s.live + fit.insert.length;
+  if (fit.insert) s.wrote = true;
+  if (final) {
+    if (fit.insert) {
+      s.wordsEnd = s.live + fit.wordsEnd;
+      lastFinalSeg = s;
+    }
+    s.live = s.end;
+    s.liveWritten = '';
+    s.liveThrough = -Infinity;
+  } else {
+    s.liveWritten = fit.insert;
+    s.liveThrough = fit.insert ? through : -Infinity;
+  }
+  noteTrailing(s);
+  if (follow && s === segments[segments.length - 1]) setCursor(s.end);
+}
+
+function noteTrailing(s: Segment): void {
+  if (!composerInput) return;
+  const text = composerInput.value.slice(s.anchor, s.end);
+  s.trailing = text.length - text.trimEnd().length;
+}
+
+/** Deepgram's UtteranceEnd (an empty final): the speaker stopped. The
+ *  segment that took the last final gets a trailing space, so the next word
+ *  spoken or typed there is not glued on. */
+function utteranceEnd(): void {
+  hyp = null;
+  lastFinalText = '';
+  lastFinalAt = null;
+  const s = lastFinalSeg;
+  lastFinalSeg = null;
+  if (!s || !composerInput || s.end !== s.live || s.end <= s.anchor) return;
+  const tail = composerInput.value.charAt(s.end - 1);
+  const next = composerInput.value.charAt(s.end);
+  if (!(next && /\s/.test(next)) && !/\s/.test(tail)) {
+    writeRange(s.end, s.end, ' ', s);
+    s.end += 1;
+    s.live = s.end;
+    noteTrailing(s);
+  }
+  if (follow && s === segments[segments.length - 1]) setCursor(s.end);
+  dlog('utterance-end');
+}
+
+/** Defense in depth: before rewriting a segment's in-flight range, check it
+ *  still holds what we wrote. syncWithComposer maps every edit we can see; a
+ *  mismatch means one we could not (a multi-region change the single diff
+ *  misread). Then the segment's text is the user's: it re-anchors at the
+ *  caret, as the earlier single-anchor machine did. */
+function resyncIfStale(s: Segment): void {
+  if (!composerInput) return;
+  if (composerInput.value.slice(s.live, s.end) === s.liveWritten) return;
+  dlog('stale segment — re-anchored at the caret', { expected: s.liveWritten.slice(0, 40) });
+  const at = Math.min(composerInput.selectionStart ?? composerInput.value.length, composerInput.value.length);
+  s.anchor = s.live = s.end = at;
+  s.trailing = 0;
+  s.liveWritten = '';
+  s.wordsEnd = null;
+  s.touched = true;
+  placeInReading(s);
+  observedValue = composerInput.value;
+}
+
+/** If `text` starts with the previous final's text, strip that overlap
+ *  (untimed only: a provider re-sending finalized words in an interim). */
 function stripCommittedPrefix(text: string): string {
   if (!lastFinalText) return text;
-  // Try progressively longer prefixes of lastFinalText that match the
-  // start of `text`. If we find one, strip it.
-  const lower = text.toLowerCase();
-  const lastLower = lastFinalText.toLowerCase();
-  // Quick check: does text start with the entire last final? Then strip.
-  if (lower.startsWith(lastLower)) {
+  if (text.toLowerCase().startsWith(lastFinalText.toLowerCase())) {
     return text.slice(lastFinalText.length).replace(/^[\s.,!?]+/, '');
   }
   return text;
 }
 
-/** Replace [anchor + committedLen, anchor + committedLen + interimLen]
- *  with `text` fitted to where it lands (spliceLive: case, closing
- *  punctuation, a space each side where needed). Does NOT advance committedLen — the next interim should
- *  overwrite this one. Cursor moves to the END of the in-flight text
- *  so the user sees their words advancing the caret, just like typing. */
-function spliceInterim(text: string): void {
-  if (!composerInput || anchor === null) return;
-  const at = anchor + committedLen;
-  const value = composerInput.value;
-  // Fitted to where it lands, as the final will be (dictationSplice.ts).
-  const fit = spliceLive(text, value.slice(0, at), value.slice(at + interimLen), vocabulary());
-  const insert = fit.insert;
-  writeRange(at, at + interimLen, insert);
-  interimLen = insert.length;
-  lastInterimWritten = insert;
-  if (passIntact) passEnd = insert ? at + fit.wordsEnd : (committedWordsEnd ?? at);
-  // Move cursor to the end of the in-flight text — matches user's
-  // mental model of "the cursor follows what I'm saying." If they
-  // pause, the cursor is sitting right after the last word; their
-  // next keystroke / mouse-click resumes from there. setSelectionRange
-  // fires selectionchange; our own listener short-circuits via
-  // `updating`. Skipped once the user has taken the caret (they're
-  // editing elsewhere — the splice still lands at the anchor, but the
-  // caret is theirs).
-  if (!caretDetached) setCursor(anchor + committedLen + interimLen);
-}
-
-/** Bake a content final into committed text: replace the in-flight
- *  interim, advance committedLen by the baked length. anchor STAYS —
- *  Deepgram will keep emitting more finals (and interims for those
- *  finals) within the same utterance until UtteranceEnd. */
-function spliceFinal(text: string): void {
-  if (!composerInput || anchor === null) return;
-  // The join rule: a "." the previous dictated phrase ended on, directly
-  // before this one, goes when it came from a pause (to. / . And …); this
-  // phrase is then fitted as the same sentence (lowercase).
-  const dot = pauseStopAt(composerInput.value, lastFinalEnd, anchor + committedLen, text);
-  if (dot >= 0) {
-    writeRange(dot, dot + 1, '');
-    if (dot < anchor) anchor -= 1;
-    else committedLen -= 1;
-    if (committedWordsEnd !== null && dot < committedWordsEnd) committedWordsEnd -= 1;
-    if (dot < passEnd) passEnd -= 1;
-    dlog('join: pause full stop dropped', { at: dot });
-  }
-  const at = anchor + committedLen;
-  const value = composerInput.value;
-  const fit = spliceLive(text, value.slice(0, at), value.slice(at + interimLen), vocabulary());
-  const insert = fit.insert;
-  writeRange(at, at + interimLen, insert);
-  committedLen += insert.length;
-  if (insert) {
-    committedWordsEnd = at + fit.wordsEnd;
-    lastFinalEnd = committedWordsEnd;
-  }
-  if (passIntact) passEnd = committedWordsEnd ?? at;
-  interimLen = 0;
-  refreshMuted();
-  lastInterimWritten = '';
-  lastFinalText = text;
-  // Cursor sits at the end of committed text — same advancing-with-
-  // speech invariant as the interim path. Text should land
-  // immediately behind the cursor as if the user had typed it.
-  // Skipped while the user owns the caret (see spliceInterim).
-  if (!caretDetached) setCursor(anchor + committedLen);
-}
-
-// ── Reset helper ──────────────────────────────────────────────────────
-
-function resetUtterance(reason: string): void {
-  // A user-edit drop means the user rewrote the in-flight utterance's
-  // text where it sits and owns the result. Stash the abandoned
-  // interim's text + timestamp so handleInterim / handleContentFinal
-  // can drop late events refining the same utterance (which would
-  // otherwise re-paste at their caret and duplicate). New utterances
-  // with different content pass the prefix check and process normally.
-  // (Caret moves and out-of-span edits no longer reset at all — the
-  // utterance stays anchored; see onUserSelectionChange / onUserInput.)
-  if (reason === 'user-input' && lastInterimText) {
-    abandonedAt = Date.now();
-    abandonedText = lastInterimText;
-  }
-  anchor = null;
-  committedLen = 0;
-  interimLen = 0;
-  refreshMuted();
-  lastFinalText = '';
-  lastInterimText = '';
-  lastInterimWritten = '';
-  caretDetached = false;
-  if (dictateDebugOn) dlog('reset', { reason });
-}
-
-/** True if `text` is a late event from the just-abandoned utterance:
- *  the timestamp is inside the suppression window AND the first N
- *  characters match the abandoned interim's prefix (case-insensitive).
- *  Auto-clears the marker once the time window expires. */
 function isLateEventFromAbandoned(text: string): boolean {
   if (!abandonedAt) return false;
   if (Date.now() - abandonedAt > ABANDON_SUPPRESS_MS) {
@@ -1028,49 +762,155 @@ function isLateEventFromAbandoned(text: string): boolean {
   return abandonedText.slice(0, min).toLowerCase() === t.slice(0, min).toLowerCase();
 }
 
+// ── Segments ───────────────────────────────────────────────────────────
+
+function newSegment(at: number, anchor: number, selEnd: number | null): Segment {
+  return {
+    at, anchor, live: anchor, end: anchor, liveWritten: '', wordsEnd: null, selEnd,
+    dropThrough: -Infinity, liveThrough: -Infinity, touched: false, wrote: false, trailing: 0,
+  };
+}
+
+function resetTake(): void {
+  segments = [];
+  reading = [];
+  counter = 0;
+  hyp = null;
+  timedTake = false;
+  typed = false;
+  follow = true;
+  lastFinalSeg = null;
+  lastFinalText = '';
+  lastFinalAt = null;
+  lastInterimText = '';
+  refreshMuted();
+}
+
+function timedClock(): boolean {
+  return typeof activeProvider?.takeTime === 'function';
+}
+
+/** Now, on the take's clock (untimed providers: an event counter). */
+function clockNow(): number {
+  if (timedClock()) {
+    const t = activeProvider!.takeTime!();
+    if (Number.isFinite(t)) return t;
+  }
+  return ++counter;
+}
+
+/** Put `s` in reading order at its anchor: after segments that start
+ *  earlier and after empty ones already there; before those whose text
+ *  starts at or after it. */
+function placeInReading(s: Segment): void {
+  const i = reading.indexOf(s);
+  if (i >= 0) reading.splice(i, 1);
+  const at = reading.findIndex((o) => o.anchor > s.anchor || (o.anchor === s.anchor && o.end > o.anchor));
+  reading.splice(at < 0 ? reading.length : at, 0, s);
+}
+
+/** Its in-flight words become settled: no longer rewritten; their revisions
+ *  are dropped (words not shown yet still arrive, after them). `edited`: the
+ *  user changed its text — two-pass leaves it alone. */
+function settle(s: Segment, edited: boolean): void {
+  if (s.end > s.live) s.dropThrough = Math.max(s.dropThrough, s.liveThrough);
+  s.live = s.end;
+  s.liveWritten = '';
+  s.liveThrough = -Infinity;
+  if (edited) s.touched = true;
+}
+
+/** Another segment's words sit inside this one's text (a caret moved into
+ *  it): rewriting or clearing it whole would take them too. */
+function hostsOther(s: Segment): boolean {
+  return segments.some((o) => o !== s && o.end > o.anchor && s.anchor < o.anchor && o.end < s.end);
+}
+
+/** Its words may be swapped or taken out whole (two-pass, clearPassage). */
+function replaceable(s: Segment): boolean {
+  return !s.touched && !hostsOther(s);
+}
+
+/** A caret move at [start, end): stamp a segment there (see the header). */
+function recordMove(start: number, end: number): void {
+  const t = clockNow();
+  const selEnd = end > start ? end : null;
+  for (const s of segments) if (s.anchor < start && start < s.end) settle(s, false);
+  follow = true;
+  const newest = segments[segments.length - 1];
+  if (newest && !newest.wrote && newest.end === newest.anchor && (!timedClock() || t - newest.at < MERGE_S)) {
+    newest.anchor = newest.live = newest.end = start;
+    newest.selEnd = selEnd;
+    placeInReading(newest);
+    dlog('move (merged)', { start, end });
+    return;
+  }
+  const s = newSegment(t, start, selEnd);
+  segments.push(s);
+  placeInReading(s);
+  dlog('move', { start, end, at: t });
+}
+
 // ── Textarea writes (with re-entrancy guard) ──────────────────────────
 
-function writeRange(start: number, end: number, text: string): void {
+/** Replace [start, end) with `text` for segment `owner` (whose own positions
+ *  the caller sets), moving every other segment's positions and the user's
+ *  selection across it. */
+function writeRange(start: number, end: number, text: string, owner: Segment): void {
   if (!composerInput) return;
+  const L = text.length;
+  const delta = L - (end - start);
+  const newEnd = start + L;
+  const rank = reading.indexOf(owner);
+  const after = (o: Segment) => reading.indexOf(o) > rank;
+  const newest = segments[segments.length - 1];
   updating = true;
   try {
-    // setRangeText splices in place but DOES NOT dispatch an input
-    // event (per HTML spec — was wrong in the prior comment). We
-    // dispatch one explicitly so the OTHER listeners on the textarea
-    // (autoResize + updateSendButtonState in main.ts) react. Without
-    // this dispatch, streaming dictation grew the value but the box
-    // didn't auto-grow.
-    // Our own onUserInput sees this event but `updating=true` makes
-    // it a no-op for the state machine.
     const selStart = composerInput.selectionStart ?? 0;
     const selEnd = composerInput.selectionEnd ?? selStart;
+    // setRangeText does not dispatch input; we do, so the OTHER listeners
+    // (autoResize, send-button state) react. Our own sees `updating`.
     composerInput.setRangeText(text, start, end, 'preserve');
-    // 'preserve' turns a caret that sat inside or at the end of the replaced
-    // range into a SELECTION of the whole new text (start stays at `start`,
-    // end moves to the new end). setCursor() collapses it again while the
-    // caret follows the speech, but not once the caret is detached — and
-    // coming back to the window focuses the composer, which detaches it. The
-    // unfinished phrase then sat selected, and the next thing typed or pasted
-    // replaced it. Put the selection back ourselves:
-    // points before the range stay, points after it shift, points inside
-    // follow the end of the new text. Only when the browser got it wrong, so
-    // a caret the user parked elsewhere sees no programmatic selection call.
-    const delta = text.length - (end - start);
-    const newEnd = start + text.length;
-    const fix = (p: number) => (p <= start ? p : p >= end ? p + delta : Math.min(p, newEnd));
+    // 'preserve' turns a caret inside or at the end of the replaced range
+    // into a SELECTION of the new text; a phrase was left selected and the
+    // next keystroke replaced it. Put the selection back ourselves: points
+    // before stay, points after shift, points inside follow the new end. A
+    // caret exactly at an insertion point stays — unless it sits with the
+    // newest segment and that segment reads after the writer.
+    const tie = selStart === selEnd && !!newest && newest !== owner && newest.anchor === selStart
+      && newest.end === selStart && after(newest);
+    const fix = (p: number) => (p < start ? p
+      : p > end ? p + delta
+      : start < p && p < end ? Math.min(p, newEnd)
+      : start === end ? (tie ? p + L : p)
+      : p === start ? p : p + delta);
     const wantStart = fix(selStart);
     const wantEnd = selStart === selEnd ? wantStart : fix(selEnd);
     if (composerInput.selectionStart !== wantStart || composerInput.selectionEnd !== wantEnd) {
       composerInput.setSelectionRange(wantStart, wantEnd);
-      lastSetCursor = wantStart;
     }
     composerInput.dispatchEvent(new Event('input', { bubbles: true }));
   } finally {
     updating = false;
   }
-  // Keep the user-edit diff baseline in sync with our own writes so the
-  // next onUserInput diff only sees the USER's edit.
+  for (const o of segments) {
+    if (o === owner) continue;
+    // Our write took some of its text (a replaced selection): it is the user's.
+    if (end > start && Math.max(start, o.anchor) < Math.min(end, o.end)) settle(o, true);
+    const ahead = after(o);
+    const move = (p: number) => (p < start ? p
+      : p > end ? p + delta
+      : start < p && p < end ? newEnd
+      : start === end ? (ahead ? p + L : p)
+      : p === start ? p : p + delta);
+    o.anchor = move(o.anchor);
+    o.live = move(o.live);
+    o.end = move(o.end);
+    if (o.wordsEnd !== null) o.wordsEnd = move(o.wordsEnd);
+    if (o.selEnd !== null) o.selEnd = move(o.selEnd);
+  }
   observedValue = composerInput.value;
+  lastSel = [composerInput.selectionStart ?? 0, composerInput.selectionEnd ?? 0];
 }
 
 function setCursor(pos: number): void {
@@ -1082,141 +922,115 @@ function setCursor(pos: number): void {
   } finally {
     updating = false;
   }
-  lastSetCursor = pos;
+  lastSel = [pos, pos];
+}
+
+/** Bring the caret into view as the first words of a segment stream in.
+ *  Not on the iPhone shell (.capacitor-app): focusing pops the keyboard. */
+function focusComposer(): void {
+  if (!composerInput) return;
+  const isCap = typeof document !== 'undefined' && document.documentElement.classList.contains('capacitor-app');
+  if (isCap || document.activeElement === composerInput) return;
+  updating = true;
+  try { (composerInput as any).focus({ preventScroll: true }); } catch { /* no focus options */ } finally { updating = false; }
 }
 
 // ── User events — typing, paste, cursor moves ─────────────────────────
 
-/** Close out the current utterance IN PLACE because the user took the
- *  caret (moved it, typed, or focused the composer) while nothing was
- *  in flight (interimLen===0 — all speech baked). Distinct from the
- *  mid-utterance detach (Regression: while words are still
- *  streaming, a caret move must NOT re-anchor them): at rest, a
- *  deliberate caret move means "the next thing I say goes HERE", so
- *  the old anchor must die now — not whenever Deepgram's UtteranceEnd
- *  straggles in (utterance_end_ms is 1.5s and the marker was dropped
- *  by the bridge entirely until 2026-08-09; field bug: second
- *  utterance kept landing at the first utterance's position).
- *  Bakes the trailing space (same bookkeeping as handleUtteranceEnd),
- *  never touches the cursor — the user owns it — and arms the
- *  late-event suppressor against re-emits of the closed utterance. */
-function closeUtteranceAtRest(reason: string): void {
-  if (anchor === null || !composerInput) return;
-  if (committedLen > 0) {
-    const endIdx = anchor + committedLen;
-    const tail = composerInput.value.charAt(endIdx - 1);
-    const next = composerInput.value.charAt(endIdx);
-    // Skip when either side is already whitespace — the span may sit
-    // mid-text (dictated into "alpha | omega"), where adding a space
-    // against the existing one doubles it.
-    if (!/\s/.test(tail) && !(next && /\s/.test(next))) {
-      writeRange(endIdx, endIdx, ' ');
-      committedLen += 1;
-    }
-  }
-  if (lastFinalText) {
-    abandonedAt = Date.now();
-    abandonedText = lastFinalText;
-  }
-  diag(`[dictate] utterance closed at rest (${reason}) — next speech re-anchors at the user's caret`);
-  resetUtterance(reason);
+/** Catch up with an edit or move the events have not told us about yet. */
+function syncWithComposer(): void {
+  if (!composerInput || updating || !tracking) return;
+  if (composerInput.value !== observedValue) userEdited();
+  noteSelection();
 }
 
-function onUserInput(_ev: Event): void {
-  if (updating) return;          // our own write — ignore
-  if (!active) return;           // not dictating — irrelevant
+/** The user's selection, if it moved since we last saw it, is a caret move. */
+function noteSelection(): void {
+  if (!composerInput || document.activeElement !== composerInput) return;
+  const start = composerInput.selectionStart ?? 0;
+  const end = composerInput.selectionEnd ?? start;
+  if (start === lastSel[0] && end === lastSel[1]) return;
+  lastSel = [start, end];
+  recordMove(start, end);
+}
+
+/** Apply the user's edit (observed value → live value) to every segment. */
+function userEdited(): void {
   if (!composerInput) return;
-  // The user typed during the dictation: their edits win over two-pass,
-  // and the join rule never touches a full stop near typed text.
-  passIntact = false;
-  lastFinalEnd = null;
-  if (anchor === null) return;   // no in-flight utterance — nothing to track
-  // The user typed (or pasted, or undo'd) DURING an in-flight utterance.
-  // Diff our last-observed value against the live one and slide the
-  // anchor across the edit so the utterance keeps landing where the
-  // speech started. The user owns the caret from
-  // here on — voice stops moving it.
   const edit = diffEdit(observedValue, composerInput.value);
   observedValue = composerInput.value;
   if (!edit) return;
-  const spanLen = committedLen + interimLen;
-  const shifted = shiftSpan(anchor, spanLen, edit);
-  if (shifted === null) {
-    // The edit touched the dictated span itself — anchor bookkeeping
-    // through that isn't reliable. Fallback semantics: drop the pending
-    // utterance in place (their edit is the truth) and suppress its
-    // late refinements.
-    diag('[dictate] user edited inside the utterance span — dropping pending utterance');
-    resetUtterance('user-input');
-    return;
+  typed = true;
+  const s0 = edit.start;
+  const e0 = s0 + edit.removedLen;
+  const L = edit.insertedLen;
+  const delta = L - edit.removedLen;
+  for (const o of segments) {
+    const inside = edit.removedLen > 0
+      ? Math.max(s0, o.anchor) < Math.min(e0, o.end)
+      : o.anchor < s0 && s0 < o.end;
+    if (inside) {
+      if (o.end > o.live && lastInterimText) {
+        abandonedAt = Date.now();
+        abandonedText = lastInterimText;
+      }
+      settle(o, true);
+      diag('[dictate] user edited inside a dictated phrase — its words there are theirs now');
+    }
+    // Typed at the start of a segment's text: before it. At its end, or
+    // where an empty one waits: after it (its words were spoken first).
+    const textStart = !inside && o.end > o.anchor ? o.anchor : -1;
+    const move = (p: number) => (p < s0 ? p
+      : p > e0 ? p + delta
+      : s0 < p && p < e0 ? s0 + L
+      : s0 === e0 ? (p === textStart ? p + L : p)
+      : p === s0 ? p : p + delta);
+    o.anchor = move(o.anchor);
+    o.live = move(o.live);
+    o.end = move(o.end);
+    if (o.selEnd !== null) o.selEnd = move(o.selEnd);
   }
-  if (shifted !== anchor) {
-    dlog('anchor shift (user edit)', { from: anchor, to: shifted, edit: JSON.stringify(edit) });
-    anchor = shifted;
-  }
-  // Typing with nothing in flight = the user has moved on. Close the
-  // utterance here (post-slide, so the trailing space lands right)
-  // instead of leaving a live anchor that a straggling UtteranceEnd may
-  // never kill.
-  if (interimLen === 0) {
-    closeUtteranceAtRest('user-input-at-rest');
-    return;
-  }
-  caretDetached = true;
+  dlog('user edit', { edit: JSON.stringify(edit) });
 }
 
-/** Set when the composer lost focus because the window did (it stayed the
- *  document's active element). The focus event on return is the window
- *  coming back, not a tap: the caret has not moved and must keep following
- *  the speech. Treating it as a tap detached the caret, so the rest of the
- *  utterance grew AFTER a caret left behind, and the next utterance landed
- *  earlier in the sentence. A real click on return
- *  still moves the selection and is handled by onUserSelectionChange. */
+/** The composer holds the origin chat (not another chat's text). */
+function onOrigin(): boolean {
+  return dictationBinding.routeDictation({ focusedId: dictationBinding.captureOrigin(), originChatId }) !== 'draft';
+}
+
+function onUserInput(_ev: Event): void {
+  if (updating || !tracking || !composerInput || !onOrigin()) return;
+  // Any edit: two-pass without word times keeps the live text, and the join
+  // rule never touches a full stop near typed text.
+  typed = true;
+  for (const s of segments) s.wordsEnd = null;
+  userEdited();
+  // Typing moved the caret: words spoken from now on go after what was typed.
+  noteSelection();
+}
+
+/** Set when the composer lost focus because the window did. The focus event
+ *  on return is the window coming back, not a tap: the caret has not moved
+ *  and keeps following the speech. A real click on return moves the
+ *  selection and is handled by onUserSelectionChange. */
 let refocusIsWindowReturn = false;
 
 function onComposerFocus(_ev: Event): void {
   if (refocusIsWindowReturn) { refocusIsWindowReturn = false; return; }
-  if (updating) return;          // our own write — ignore (defensive; setSelectionRange shouldn't fire focus)
-  if (!active) return;           // not dictating — let iOS handle focus normally
-  if (anchor === null) return;   // no in-flight utterance — programmatic focus at dictation start fires before the first interim
-  if (interimLen === 0) {
-    // Tap with nothing in flight — user repositioning between
-    // utterances. Close out so the next speech anchors at their tap.
-    closeUtteranceAtRest('focus-at-rest');
-    return;
-  }
-  // User tapped the composer while we had a voice utterance in flight.
-  // Detach the caret: the utterance keeps its anchor (transcripts still
-  // land there), but we stop calling setCursor on the now-focused
-  // textarea so iOS WKWebView can present the keyboard without
-  // programmatic-selection interference.
-  diag('[dictate] composer focused mid-utterance — caret detached, utterance stays anchored');
-  caretDetached = true;
+  if (updating || !active) return;
+  // A tap: the caret is the user's. Stop setting the selection until they
+  // move it, so iOS WebKit can present the keyboard (it holds it back while
+  // the selection is set programmatically — a ~7 s stall, 2026-05).
+  if (follow) diag('[dictate] composer tapped — the caret is the user\'s until it moves');
+  follow = false;
 }
 
-function onUserSelectionChange(_ev: Event): void {
-  if (updating) return;
-  if (!active) return;
-  if (anchor === null) return;
-  if (!composerInput) return;
-  // Only react to selection changes IN the composer. Cursor moves in
-  // chat bubbles, settings, etc. shouldn't affect the dictation state.
+function onUserSelectionChange(_ev?: Event): void {
+  if (updating || !tracking || !composerInput || !onOrigin()) return;
+  // Only the composer's selection. Cursor moves in chat bubbles, settings,
+  // etc. don't affect dictation.
   if (document.activeElement !== composerInput) return;
-  const pos = composerInput.selectionStart ?? 0;
-  // Strict equality with the cursor we last placed — anything else is a
-  // user-driven move (or the 'preserve'-mode shift of a caret the user
-  // already owns, in which case caretDetached is already true).
-  if (pos === lastSetCursor) return;
-  if (interimLen === 0) {
-    // Caret move with nothing in flight — deliberate repositioning
-    // between utterances. Close out so the next speech anchors here.
-    closeUtteranceAtRest('caret-moved-at-rest');
-    return;
-  }
-  // The user took the caret. Keep the utterance anchored where speech
-  // started — pending finals land there — but stop moving the caret.
-  if (!caretDetached) {
-    diag('[dictate] user moved cursor — caret detached, utterance stays anchored');
-    caretDetached = true;
-  }
+  // An edit we were not told about comes first: the move is in its coordinates.
+  if (composerInput.value !== observedValue) userEdited();
+  noteSelection();
 }

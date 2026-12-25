@@ -251,7 +251,12 @@ class DeepgramSTT(STTProvider):
                     pass
 
     async def transcribe(self, audio: bytes, mime: str) -> str:
-        """Batch transcribe an audio blob via Deepgram REST /listen.
+        return (await self.transcribe_timed(audio, mime))[0]
+
+    async def transcribe_timed(self, audio: bytes, mime: str) -> tuple[str, list | None]:
+        """Batch transcribe an audio blob via Deepgram REST /listen; the text
+        and each word's (text, start, end) in seconds from the blob's start
+        (None when the reply carries no word times).
 
         Mirrors the streaming-path query parameters (model + language +
         smart_format) so live and memo bubbles read the same way.  We
@@ -266,7 +271,7 @@ class DeepgramSTT(STTProvider):
                 "voice.stt.api_key_env (default DEEPGRAM_API_KEY)."
             )
         if not audio:
-            return ""
+            return "", None
 
         try:
             import aiohttp  # type: ignore
@@ -314,21 +319,19 @@ class DeepgramSTT(STTProvider):
                 payload = await resp.json()
 
         try:
-            text = (
-                payload.get("results", {})
-                .get("channels", [{}])[0]
-                .get("alternatives", [{}])[0]
-                .get("transcript", "")
-                or ""
-            )
+            best = payload.get("results", {}).get("channels", [{}])[0].get("alternatives", [{}])[0]
+            text = best.get("transcript", "") or ""
+            raw_words = best.get("words") or []
         except (IndexError, AttributeError, TypeError):
-            text = ""
+            text, raw_words = "", []
 
         # Same normalization as the streaming Results parser; smart_format
         # injects newlines at speaker pauses / paragraph breaks and we
         # want clean inline text in user bubbles.
         text = _WHITESPACE_RE.sub(" ", text).strip()
-        return text
+        words = [(w.get("punctuated_word") or w.get("word") or "", w["start"], w["end"])
+                 for w in raw_words if isinstance(w, dict) and "start" in w and "end" in w] or None
+        return text, words
 
     async def transcribe_diarized(self, audio: bytes, mime: str) -> list:
         """Batch transcribe with SPEAKER labels — the meeting-capture

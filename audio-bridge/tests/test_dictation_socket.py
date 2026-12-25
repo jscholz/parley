@@ -448,3 +448,157 @@ async def test_provider_clean_close_reconnects(monkeypatch):
             await ws.send_bytes(frame(i))
         got = [await ws.receive_json(timeout=2) for _ in range(3)]
         assert got[-1] == vp.stream_words("3", True)
+
+
+# ── 2026-12-25: word times on the TAKE's clock (the web places each word
+# where the caret was when it was spoken) ───────────────────────────────
+
+class Timed(Speech):
+    """Word i (the frame's first byte) at its time on THIS stream's clock: the
+    n-th frame this stream heard starts at (n - 1) × 20 ms. `drop_after`
+    closes each of the first streams after that many frames (a provider
+    reconnect on the bridge)."""
+
+    def __init__(self, drop_after=None, drops=0):
+        super().__init__()
+        self.drop_after, self.drops = drop_after, drops
+
+    async def stream(self, source):
+        heard = 0
+        async for pcm in source:
+            t = heard * .02
+            heard += 1
+            self.frames.append(pcm)
+            yield Transcript(str(pcm[0]), True, words=[(str(pcm[0]), t + .001, t + .019)])
+            if self.drops and heard == self.drop_after:
+                self.drops -= 1
+                raise RuntimeError("provider closed")
+
+    async def transcribe_timed(self, data, mime):
+        n = (len(data) - 44) // 640
+        return "One pass.", [("One", 0.0, .5), ("pass.", (n - 1) * .02, n * .02)]
+
+
+def take_time(i):
+    """Frame i of the take starts at (i - 1) × 20 ms."""
+    return [[str(i), round((i - 1) * .02 + .001, 3), round((i - 1) * .02 + .019, 3)]]
+
+
+async def transcripts(ws, n):
+    out = []
+    while len(out) < n:
+        event = await ws.receive_json(timeout=2)
+        if vp.kind(event) == "transcript":
+            out.append(event)
+    return out
+
+
+@pytest.mark.asyncio
+async def test_word_times_on_the_take_clock_across_resume_and_provider_reconnect(monkeypatch):
+    monkeypatch.setattr(stt_bridge, "STT_RETRY_BASE_S", 0.01)
+    speech = Timed(drop_after=4, drops=1)
+    async with client(monkeypatch, speech) as http:
+        ws = await http.ws_connect(PATH)
+        await ws.send_json(vp.dictation_start("c", "t", [], words=True))
+        assert await ws.receive_json() == vp.ack(0)
+        for i in range(1, 7):
+            await ws.send_bytes(frame(i))
+            await asyncio.sleep(.03)
+        got = await transcripts(ws, 6)
+        # Frames 5 and 6 went to a NEW provider stream (its clock restarted
+        # at 0); their times still count from the take's first frame.
+        assert [e["words"] for e in got] == [take_time(i) for i in range(1, 7)]
+        # The socket drops and resumes on the same bridge: same stream, same clock.
+        await ws.close(code=1001)
+        ws = await http.ws_connect(PATH)
+        await ws.send_json(vp.dictation_start("c", "t", [], 7, words=True))
+        assert await ws.receive_json() == vp.ack(6)
+        for i in range(7, 9):
+            await ws.send_bytes(frame(i))
+        assert [e["words"] for e in await transcripts(ws, 2)] == [take_time(7), take_time(8)]
+        await ws.send_json(vp.finish())
+        assert await ws.receive_json(timeout=2) == vp.ack(8)
+        final = await ws.receive_json(timeout=2)
+        # The complete-take final: its own clock is the take's (the audio starts at frame 1).
+        assert final == vp.dictation_result("t", text="One pass.", words=[["One", 0.0, .5], ["pass.", .14, .16]])
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_bridge_replays_the_take_from_time_zero(monkeypatch):
+    speech = Timed()
+    async with client(monkeypatch, speech) as http:
+        ws = await http.ws_connect(PATH)
+        await ws.send_json(vp.dictation_start("c", "t", [], words=True))
+        assert await ws.receive_json() == vp.ack(0)
+        for i in range(1, 4):
+            await ws.send_bytes(frame(i))
+        assert [e["words"] for e in await transcripts(ws, 3)] == [take_time(i) for i in range(1, 4)]
+        await ws.close(code=1000)               # the bridge forgets the take
+    async with client(monkeypatch, Timed()) as http:
+        # The client offers the whole take (resume 1); a fresh bridge answers 0
+        # and the take is replayed: the words come again at the same times.
+        ws = await http.ws_connect(PATH)
+        await ws.send_json(vp.dictation_start("c", "t", [], 1, words=True))
+        assert await ws.receive_json() == vp.ack(0)
+        for i in range(1, 4):
+            await ws.send_bytes(frame(i))
+        assert [e["words"] for e in await transcripts(ws, 3)] == [take_time(i) for i in range(1, 4)]
+        await ws.send_json(vp.finish(False))
+        assert await ws.receive_json(timeout=2) == vp.ack(3)
+        # Two-pass off: the take's own finals, with their words.
+        assert await ws.receive_json(timeout=2) == vp.dictation_result(
+            "t", text="1 2 3", words=take_time(1) + take_time(2) + take_time(3))
+
+
+@pytest.mark.asyncio
+async def test_a_take_that_did_not_ask_gets_no_words(monkeypatch):
+    """The phone's takes (and every call) stay as they were on the wire."""
+    async with client(monkeypatch, Timed()) as http:
+        ws = await connect(http)
+        assert await ws.receive_json() == vp.ack(0)
+        await ws.send_bytes(frame(1))
+        assert await ws.receive_json() == vp.stream_words("1", True)
+        await ws.send_json(vp.finish())
+        assert await ws.receive_json() == vp.ack(1)
+        assert await ws.receive_json() == vp.dictation_result("t", text="One pass.")
+
+
+@pytest.mark.asyncio
+async def test_untimed_provider_sends_no_words_field(monkeypatch):
+    async with client(monkeypatch, Speech()) as http:
+        ws = await http.ws_connect(PATH)
+        await ws.send_json(vp.dictation_start("c", "t", [], words=True))
+        assert await ws.receive_json() == vp.ack(0)
+        await ws.send_bytes(frame(1))
+        assert await ws.receive_json() == vp.stream_words("1", False)
+
+
+@pytest.mark.asyncio
+async def test_words_count_against_the_event_budget(monkeypatch):
+    """Retained finals are counted with their words: the budget that ends a
+    take early (overflow → the client's complete recording) sees the real
+    size, so words can never blow it silently."""
+    monkeypatch.setattr(stt_bridge, "peer_stt", lambda *_: Speech())
+    config = SimpleNamespace(stt=SimpleNamespace(provider="deepgram"))
+    timed = dictation_socket.Take(vp.dictation_start("c", "a", [], words=True), config)
+    plain = dictation_socket.Take(vp.dictation_start("c", "b", []), config)
+    try:
+        words = [["word", 1.0, 1.25]] * 20
+        event = vp.stream_words(" ".join(["word"] * 20), True, words=words)
+        assert timed.event_sink(event)
+        assert timed.event_bytes == len(__import__("json").dumps(vp.encode(event, "socket")))
+        monkeypatch.setattr(dictation_socket, "MAX_EVENT_BYTES", timed.event_bytes * 3 - 1)
+        assert timed.event_sink(event) and not timed.event_sink(event)
+        assert timed.overflow
+        # The same text without words fits three times over.
+        plain_event = vp.stream_words(event["text"], True)
+        assert all(plain.event_sink(plain_event) for _ in range(3))
+    finally:
+        timed.stop()
+        plain.stop()
+
+
+def test_take_words_filters_one_word_at_a_time():
+    assert vp.take_words([("a", 0, .1), ("", .1, .2), ("b", .3, .2), ("c", float("nan"), 1), ("d", .4, .5)], 1) == [
+        ["a", 1.0, 1.1], ["d", 1.4, 1.5]]
+    assert vp.take_words(None, 0) == []

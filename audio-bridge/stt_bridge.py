@@ -732,11 +732,21 @@ async def _run_stt(
     # Socket PCM: the source ended on its None sentinel (not merely the
     # provider closing its stream cleanly).
     source_ended = [False]
+    # Socket PCM (live dictation): frames handed to the provider so far. The
+    # queue holds the take's frames in order, one per sequence number, from
+    # the take's first frame, so a provider stream opened after `n` frames
+    # hears frame n+1 at its own time 0: its word times plus n × 20 ms are on
+    # the TAKE's clock (the client's). Counted as each frame is handed over,
+    # so a frame a dying stream took but never sent still counts (the next
+    # stream starts after it). A fresh bridge replaying a take starts a fresh
+    # count at its first frame; a resumed socket keeps this stream and count.
+    handed = [0]
 
     async def _pcm_iter() -> AsyncIterator[bytes]:
         if pump_task is None:
             # Socket PCM is already framed, with no playback or echo gate.
             while (chunk := await pcm_q.get()) is not None:
+                handed[0] += 1
                 yield chunk
             source_ended[0] = True
             return
@@ -1020,6 +1030,8 @@ async def _run_stt(
     try:
         while True:
             try:
+                if pump_task is None:
+                    peer.extra["stt_take_offset_s"] = handed[0] * 0.02
                 async for tx in stt.stream(_pcm_iter()):
                     if degraded:
                         degraded = False
@@ -1247,6 +1259,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
     # Round counters + Deepgram-ate-the-utterance probe — see the
     # transcript-hole diagnostics comment near STALL_AFTER_S.
     recovered_text = ""
+    recovered_words = None
     if extra is not None:
         now_mono = time.monotonic()
         extra["last_tx_mono"] = now_mono
@@ -1268,6 +1281,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
                     extra["tx_recovered_text"] = ""
                     extra["tx_interims_since_final"] = 0
                     extra["tx_last_interim_text"] = ""
+                    extra["tx_last_interim_words"] = None
                     logger.info(
                         "[stt-bridge] peer %s suppressed late final duplicating "
                         "a recovered utterance (%d chars) — client already has it",
@@ -1278,6 +1292,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
                 extra["tx_finals"] = extra.get("tx_finals", 0) + 1
                 extra["tx_interims_since_final"] = 0
                 extra["tx_last_interim_text"] = ""
+                extra["tx_last_interim_words"] = None
             else:
                 extra["tx_empty_finals"] = extra.get("tx_empty_finals", 0) + 1
                 orphaned = extra.get("tx_interims_since_final", 0)
@@ -1288,6 +1303,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
                     # nothing on the happy path, runs only on a shape
                     # that was previously a total loss.
                     recovered_text = (extra.get("tx_last_interim_text") or "").strip()
+                    recovered_words = extra.get("tx_last_interim_words")
                     if recovered_text:
                         extra["tx_recovered_finals"] = extra.get("tx_recovered_finals", 0) + 1
                         extra["tx_recovered_text"] = recovered_text
@@ -1310,6 +1326,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
                         )
                     extra["tx_interims_since_final"] = 0
                     extra["tx_last_interim_text"] = ""
+                    extra["tx_last_interim_words"] = None
         elif has_text:
             extra["tx_interims"] = extra.get("tx_interims", 0) + 1
             extra["tx_interims_since_final"] = extra.get("tx_interims_since_final", 0) + 1
@@ -1317,6 +1334,15 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
             # recent one is the fullest view of the utterance we ever get
             # if the final never arrives. Keep only that one.
             extra["tx_last_interim_text"] = tx.text
+            extra["tx_last_interim_words"] = tx.words
+
+    # Live dictation over the socket, for a take that asked: each word with
+    # its time on the take's clock (see _run_stt). Nothing else carries them.
+    def timed(words):
+        # None: the provider gave no times (the client places by arrival).
+        if words is None or not getattr(peer, "timed_words", False):
+            return None
+        return vp.take_words(words, (extra or {}).get("stt_take_offset_s", 0.0)) or None
 
     # Emit the recovered final FIRST, then fall through to the empty
     # end-of-utterance marker below — the client needs the words before
@@ -1327,7 +1353,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
                 await peer.on_transcript(recovered_text, True)
             except Exception as e:  # pragma: no cover
                 logger.warning("[stt-bridge] peer %s on_transcript hook raised: %s", peer.peer_id, e)
-        send_data_channel(peer, vp.stream_words(recovered_text, True))
+        send_data_channel(peer, vp.stream_words(recovered_text, True, words=timed(recovered_words)))
 
     if peer.on_transcript is not None:
         try:
@@ -1338,7 +1364,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
     if not tx.text and not tx.is_final:
         return
 
-    send_data_channel(peer, vp.stream_words(tx.text, tx.is_final))
+    send_data_channel(peer, vp.stream_words(tx.text, tx.is_final, words=timed(tx.words)))
 
 
 async def dispatch_to_agent(peer, utterance: str, *, user_message_id: Optional[str] = None) -> None:

@@ -372,19 +372,20 @@ describe('dictate — late final after user-driven reset', () => {
     textarea.selectionStart = textarea.value.length;
     textarea.selectionEnd = textarea.value.length;
 
-    // Next interim arrives. The anchor (0) + interimLen (11) range now
-    // holds "PREFIX Hell" — NOT the "Hello world" we wrote. The guard
-    // must detect the desync, reset, and re-anchor at the live caret.
+    // Next interim arrives. The old offsets (0..11) now hold "PREFIX Hell"
+    // — NOT the "Hello world" we wrote. Since 2026-12-25 the unobserved
+    // edit is caught up before the transcript (diffed like any edit: text
+    // inserted before the phrase), so the revision replaces the phrase where
+    // it now sits — no stale copy left behind, front intact. (Until then the
+    // guard re-anchored at the caret and left "Hello world" behind.)
     userInterim(provider, 'Hello world today');
 
-    // Front is intact (no corruption), original interim untouched, and
-    // the new utterance landed at the user's caret with a word-break —
-    // fitted mid-sentence (lowercase) since 2026-12-17.
     assert.equal(
       textarea.value,
-      'PREFIX Hello world hello world today',
-      'stale anchor must be re-synced; the front of the buffer must not be overwritten',
+      'PREFIX hello world today',
+      'the shifted phrase is revised in place; the front of the buffer is not overwritten',
     );
+    assert.equal(countOccurrences(textarea.value.toLowerCase(), 'hello world'), 1);
   });
 
   it('does not re-anchor spuriously when the buffer is intact (no false positives)', () => {

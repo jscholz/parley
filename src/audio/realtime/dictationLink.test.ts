@@ -70,6 +70,8 @@ class FakeBridge {
   starts: Array<{ resume: number; take: string }> = [];
   protocolErrors = 0;
   finalText: ((frames: number[]) => string) | null = null;
+  finalWords: unknown[] | null = null;
+  startMessages: Array<Record<string, unknown>> = [];
   finalError: string | null = null;
   ackTwice = false;
   noFinal = false;
@@ -90,6 +92,7 @@ class FakeBridge {
       if (!key) {
         assert.equal(msg.type, 'start');
         assert.equal(msg.sample_rate, 16000);
+        this.startMessages.push(msg);
         this.starts.push({ resume: msg.resume_from, take: msg.take_id });
         let take = this.takes.get(msg.take_id);
         if (!take) {
@@ -112,7 +115,7 @@ class FakeBridge {
       setTimeout(() => {
         if (ws.closed || this.noFinal) return;
         if (this.finalError) ws.deliver({ type: 'dictation-final', id: key, error: this.finalError });
-        else ws.deliver({ type: 'dictation-final', id: key, text: this.finalText ? this.finalText(take.frames) : take.frames.map((n) => `f${n}`).join(' ') });
+        else ws.deliver({ type: 'dictation-final', id: key, text: this.finalText ? this.finalText(take.frames) : take.frames.map((n) => `f${n}`).join(' '), ...(this.finalWords && { words: this.finalWords }) });
       }, 5);
       return;
     }
@@ -463,4 +466,26 @@ test('link: cancel closes normally (the bridge discards the take) and stops retr
   await sleep(100);
   assert.equal(bridge.sockets.length, opened);
   assert.equal(link.state(), 'ended');
+});
+
+test('link: asks for word times; live words and the complete-take final carry them (on the take clock)', async () => {
+  const bridge = new FakeBridge();
+  bridge.wordsEvery = 1e9;
+  bridge.finalText = () => 'Hi there.';
+  bridge.finalWords = [['Hi', 0.1, 0.3], ['there.', 0.4, 0.8]];
+  const { buffer, link, stopWriting } = setup(bridge);
+  const got: Array<[string, boolean, unknown]> = [];
+  link.onWords = (t, f, w) => got.push([t, f, w]);
+  link.start();
+  await until(() => buffer.acknowledged >= 10, 3000, 'acks');
+  assert.equal(bridge.startMessages[0].words, true, 'the web asks for word times');
+  bridge.take().socket!.deliver({ type: 'transcript', role: 'user', text: 'hi', is_final: false, words: [['hi', 0.1, 0.3]] });
+  // A malformed words field is dropped (the text still arrives, untimed).
+  bridge.take().socket!.deliver({ type: 'transcript', role: 'user', text: 'x', is_final: false, words: [['x', 2, 1]] });
+  await until(() => got.length === 2, 3000, 'words');
+  assert.deepEqual(got, [['hi', false, [['hi', 0.1, 0.3]]], ['x', false, undefined]]);
+  await stopWriting();
+  const { text } = await link.finish(2000, true);
+  assert.equal(text, 'Hi there.');
+  assert.deepEqual(link.resultWords, [['Hi', 0.1, 0.3], ['there.', 0.4, 0.8]]);
 });

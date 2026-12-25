@@ -119,3 +119,32 @@ async def test_on_transcript_hook_fires_even_for_skipped_empty_interim():
     assert peer.data_channel.sent == [{
         "type": "transcript", "text": "", "is_final": True, "role": "user",
     }]
+
+
+@pytest.mark.asyncio
+async def test_word_times_stay_off_calls_and_the_stream_path():
+    """Only a dictation-socket take that asked carries word times (2026-12-25):
+    a WebRTC stream or call peer sends exactly what it sent before."""
+    peer = _FakePeer()
+    peer.extra = {}
+    await _handle_transcript(peer, Transcript(text="hello there", is_final=True,
+                                              words=[("hello", 0.1, 0.4), ("there", 0.5, 0.9)]))
+    assert peer.data_channel.sent == [{"type": "transcript", "text": "hello there", "is_final": True, "role": "user"}]
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_final_carries_its_interim_word_times():
+    """Empty-final recovery forwards the last interim as the final: for a timed
+    take, with that interim's words (on the take clock), never untimed."""
+    peer = _FakePeer()
+    peer.timed_words = True
+    peer.extra = {"stt_take_offset_s": 10.0}
+    await _handle_transcript(peer, Transcript(text="lost words", is_final=False,
+                                              words=[("lost", 0.1, 0.3), ("words", 0.4, 0.6)]))
+    await _handle_transcript(peer, Transcript(text="", is_final=True))
+    timed = [["lost", 10.1, 10.3], ["words", 10.4, 10.6]]
+    assert peer.data_channel.sent == [
+        {"type": "transcript", "text": "lost words", "is_final": False, "role": "user", "words": timed},
+        {"type": "transcript", "text": "lost words", "is_final": True, "role": "user", "words": timed},
+        {"type": "transcript", "text": "", "is_final": True, "role": "user"},
+    ]

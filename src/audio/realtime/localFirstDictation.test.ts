@@ -138,3 +138,37 @@ test('local-first: a second start while one is opening joins it (one microphone,
   assert.equal(mic.live, 0);
   assert.equal(sockets.closed, 1);
 });
+
+test('local-first: the take clock is the buffer — exact with the link down; finish hands back the final\'s word times', async () => {
+  const mic = mic0();
+  const counter = { opened: 0, closed: 0 };
+  const provider = new LocalFirstSTTProvider({
+    context: () => null, capture: fakeCapture(mic) as any, open: neverSocket(counter), terms: () => [],
+  });
+  assert.equal(provider.takeTime(), 0);
+  await provider.start({ chatId: 'c' });
+  await sleep(60);
+  // Never connected, nothing acknowledged: the stamp is still the audio recorded.
+  const recorded = (provider as any).buffer.last as number;
+  assert.ok(recorded > 0 && provider.linkState() !== 'live');
+  assert.equal(provider.takeTime(), recorded * 0.02);
+  await provider.stop();
+});
+
+test('local-first: live words pass through with their times; untimed ones without', async () => {
+  const mic = mic0();
+  const provider = new LocalFirstSTTProvider({
+    context: () => null, capture: fakeCapture(mic) as any, open: () => new Promise<LinkSocket>(() => {}), terms: () => [],
+  });
+  const events: unknown[] = [];
+  provider.onTranscript((ev) => events.push(ev));
+  await provider.start({ chatId: 'c' });
+  const link = (provider as any).link;
+  link.onWords('hi', true, [['hi', 0.1, 0.3]]);
+  link.onWords('there', false);
+  assert.deepEqual(events, [
+    { type: 'transcript', text: 'hi', is_final: true, role: 'user', words: [['hi', 0.1, 0.3]] },
+    { type: 'transcript', text: 'there', is_final: false, role: 'user' },
+  ]);
+  await provider.stop();
+});

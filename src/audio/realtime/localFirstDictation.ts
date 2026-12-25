@@ -18,7 +18,7 @@
  * the socket cannot deliver; `outcome()` then says why, and `recording()`
  * hands the complete take to the batch route (memoOutbox, durable).
  */
-import type { STTProvider, TranscriptEvent, Unsubscribe } from '../shared/stt-provider.ts';
+import type { STTProvider, TimedText, TimedWord, TranscriptEvent, Unsubscribe } from '../shared/stt-provider.ts';
 import { DictationBuffer, FRAME_MS } from '../shared/dictationBuffer.ts';
 import { PcmFramer } from '../shared/dictationPcm.ts';
 import { openDictationCapture, prepareDictationContext, type DictationCapture } from '../shared/dictationCapture.ts';
@@ -125,7 +125,7 @@ export class LocalFirstSTTProvider implements STTProvider {
       terms: this.opts.terms ?? defaultTerms,
       timing: this.opts.timing,
     });
-    link.onWords = (text, final) => this.words(link, text, final);
+    link.onWords = (text, final, words) => this.words(link, text, final, words);
     link.onRestart = () => {
       this.coveredSeq = 0;
       // No live words yet: nothing to take out.
@@ -186,12 +186,12 @@ export class LocalFirstSTTProvider implements STTProvider {
     log(`[dictate-local] recording (${cap.engine}, ${cap.rate} Hz); link ${link.state()}`);
   }
 
-  private words(link: DictationLink, text: string, final: boolean): void {
+  private words(link: DictationLink, text: string, final: boolean, words?: readonly TimedWord[]): void {
     if (text.trim()) {
       this.hadWords = true;
       if (final) this.coveredSeq = link.buffer.acknowledged;
     }
-    try { this.listener?.({ type: 'transcript', text, is_final: final, role: 'user' }); }
+    try { this.listener?.({ type: 'transcript', text, is_final: final, role: 'user', ...(words && { words }) }); }
     catch (e: any) { diag('[dictate-local] listener threw:', e?.message); }
   }
 
@@ -216,7 +216,7 @@ export class LocalFirstSTTProvider implements STTProvider {
     if (!(this.result && this.result.text === null)) this.buffer = null;
   }
 
-  async finish(timeoutMs: number): Promise<string | null> {
+  async finish(timeoutMs: number): Promise<TimedText | null> {
     const link = this.link;
     if (!link) return null;
     // The samples still inside the worklet belong to the take.
@@ -225,13 +225,14 @@ export class LocalFirstSTTProvider implements STTProvider {
     const twoPass = this.opts.twoPass ? this.opts.twoPass() : true;
     const backlog = link.buffer.backlog;
     const { text, miss } = await link.finish(timeoutMs, twoPass);
+    const timed = text === null ? null : { text, ...(link.resultWords && { words: link.resultWords }) };
     // A newer take may have started meanwhile (it cannot while the host
     // settles, but never let this one write over it).
-    if (this.link !== link) return text;
+    if (this.link !== link) return timed;
     this.result = { text, miss, hadWords: this.hadWords, backlogAtStopMs: backlog * FRAME_MS, coveredSeq: this.coveredSeq };
     log(`[dictate-local] finish: ${text !== null ? `bridge transcript (${text.length} chars, complete take)` : `no transcript (${miss})`}`
       + ` · take ${Math.round(link.buffer.durationMs / 100) / 10} s · backlog at stop ${backlog * FRAME_MS} ms · sockets ${link.connects}`);
-    return text;
+    return timed;
   }
 
   /** ✕ while the microphone is still opening (a permission prompt): give up
@@ -243,6 +244,15 @@ export class LocalFirstSTTProvider implements STTProvider {
   /** Stop waiting in finish() (it resolves null at once, miss 'cancelled'). */
   abandonFinish(): void {
     this.link?.cancel();
+  }
+
+  /** The take's clock: seconds of audio in the buffer — exact, local, and the
+   *  clock the bridge's word times are on (frame 1 starts at 0). The audio
+   *  still inside the worklet (≤ one ~21 ms block) and the framer's partial
+   *  frame are not counted yet, so a stamp runs up to ~40 ms (plus the
+   *  input latency) behind the moment it is taken. 0 with no take. */
+  takeTime(): number {
+    return (this.buffer?.last ?? 0) * FRAME_MS / 1000;
   }
 
   onTranscript(cb: (ev: TranscriptEvent) => void): Unsubscribe {

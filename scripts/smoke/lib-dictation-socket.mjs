@@ -20,6 +20,10 @@
 // Live words (`autoWords`): one final word "w<k>" per 25 frames received
 // (0.5 s of audio), and the final transcript is every word of the complete
 // take — so "no word lost" is checkable as w1..wN, each exactly once.
+// A take that asks for word times (start.words, as the web does since
+// 2026-12-25) gets them as the bridge sends them: [text, start_s, end_s] on
+// the take's clock — w<k> spoken over [(k-1)·0.5 + 0.1, k·0.5 - 0.1] — on
+// live words and on the default final. `finalWords(take)` sets the final's.
 
 export const FRAMES_PER_WORD = 25;
 
@@ -30,6 +34,9 @@ export async function installDictationBridge(page, opts = {}) {
     autoWords: opts.autoWords ?? true,
     /** (take) => final text; default: the words of the whole take. */
     finalText: null,
+    /** (take) => the final's word times (a take that asked); default: those
+     *  of the default final, none with a custom finalText. */
+    finalWords: null,
     finalDelayMs: 150,
     /** Answer finish with an error instead. */
     finalError: null,
@@ -53,6 +60,8 @@ export async function installDictationBridge(page, opts = {}) {
       const n = Math.ceil(take.seq / FRAMES_PER_WORD);
       return Array.from({ length: n }, (_, i) => `w${i + 1}`).join(' ');
     },
+    /** Word k's times on the take clock. */
+    timed(k) { return [`w${k}`, Math.round(((k - 1) * 0.5 + 0.1) * 1000) / 1000, Math.round((k * 0.5 - 0.1) * 1000) / 1000]; },
     take() { return [...this.takes.values()].at(-1) ?? null; },
     openSockets() { return this.sockets.filter((s) => !s.closed); },
     /** Send an event to the newest open socket. */
@@ -122,7 +131,7 @@ export async function installDictationBridge(page, opts = {}) {
           let take = bridge.takes.get(msg.take_id);
           if (!take) {
             if (msg.resume_from !== 1) return reject(s);
-            take = { id: msg.take_id, chat: msg.chat_id, seq: 0, socket: null, finishing: false, nonSilent: 0, dupes: 0, frames: 0 };
+            take = { id: msg.take_id, chat: msg.chat_id, seq: 0, socket: null, finishing: false, nonSilent: 0, dupes: 0, frames: 0, timed: msg.words === true };
             bridge.takes.set(take.id, take);
           }
           if (take.chat !== msg.chat_id || msg.resume_from > take.seq + 1) return reject(s);
@@ -153,9 +162,11 @@ export async function installDictationBridge(page, opts = {}) {
           }
           await new Promise((res) => setTimeout(res, bridge.finalDelayMs));
           if (s.closed) return;
+          const words = !take.timed ? null : bridge.finalWords ? bridge.finalWords(take)
+            : bridge.finalText ? null : Array.from({ length: Math.ceil(take.seq / FRAMES_PER_WORD) }, (_, i) => bridge.timed(i + 1));
           const env = bridge.finalError
             ? { type: 'dictation-final', id: take.id, error: bridge.finalError }
-            : { type: 'dictation-final', id: take.id, text: bridge.finalText ? bridge.finalText(take) : bridge.words(take) };
+            : { type: 'dictation-final', id: take.id, text: bridge.finalText ? bridge.finalText(take) : bridge.words(take), ...(words && { words }) };
           ws.send(JSON.stringify(env));
           s.closed = true;
           bridge.takes.delete(take.id);
@@ -177,11 +188,13 @@ export async function installDictationBridge(page, opts = {}) {
       else {
         take.seq = seq;
         for (let i = 4; i < 644; i += 2) { if (buf.readInt16LE(i) !== 0) { take.nonSilent++; break; } }
+        const k = Math.ceil(seq / FRAMES_PER_WORD);
+        const words = take.timed ? { words: [bridge.timed(k)] } : {};
         if (bridge.autoWords && seq % FRAMES_PER_WORD === 0) {
-          ws.send(JSON.stringify({ type: 'transcript', role: 'user', text: `w${seq / FRAMES_PER_WORD}`, is_final: true }));
+          ws.send(JSON.stringify({ type: 'transcript', role: 'user', text: `w${k}`, is_final: true, ...words }));
         } else if (bridge.autoWords && seq % FRAMES_PER_WORD === 12) {
           // The word in progress, as an interim, before its final.
-          ws.send(JSON.stringify({ type: 'transcript', role: 'user', text: `w${Math.ceil(seq / FRAMES_PER_WORD)}`, is_final: false }));
+          ws.send(JSON.stringify({ type: 'transcript', role: 'user', text: `w${k}`, is_final: false, ...words }));
           bridge.interims++;
         }
       }

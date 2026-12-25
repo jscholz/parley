@@ -25,6 +25,7 @@
  */
 import { DictationBuffer } from '../shared/dictationBuffer.ts';
 import { dictationType, encodeVoice, receiveDictation, voiceMessage } from './voiceProtocol.ts';
+import type { TimedWord } from '../shared/stt-provider.ts';
 
 /** What the link needs from a socket. */
 export interface LinkSocket {
@@ -112,11 +113,13 @@ export class DictationLink {
   private lastState: LinkState | null = null;
   /** The bridge's final transcript (null: none, or an error reply). */
   result: string | null = null;
+  /** Its word times on the take's clock, when the bridge sent them. */
+  resultWords: readonly TimedWord[] | null = null;
   finalError: string | null = null;
   /** Sockets that completed the hello (diagnostics and tests). */
   connects = 0;
 
-  onWords: ((text: string, final: boolean) => void) | null = null;
+  onWords: ((text: string, final: boolean, words?: readonly TimedWord[]) => void) | null = null;
   /** A fresh bridge is replaying the take from its first frame, so its live
    *  words start over. Return true when the live words so far were taken
    *  out (they will be rebuilt by the replay, as the iPhone does); false
@@ -215,7 +218,8 @@ export class DictationLink {
         this.progress = this.now();
         const from = probe ? 1 : this.buffer.resumeFrom;
         const terms = await this.terms();
-        ws.send(JSON.stringify(encodeVoice(voiceMessage.dictationStart(this.chat, this.take, terms, from), 'socket')));
+        // words: the web asks for word times (dictate.ts places by them).
+        ws.send(JSON.stringify(encodeVoice(voiceMessage.dictationStart(this.chat, this.take, terms, from, true), 'socket')));
         const hello = await this.receive(ws);
         const seq = hello?.type === dictationType.ack ? hello.seq : -1;
         if (seq < from - 1 || seq > this.buffer.last) throw new Invalid('hello');
@@ -306,11 +310,12 @@ export class DictationLink {
           this.emitState();
         } else if (event.type === dictationType.words) {
           if (event.role === 'user' && !this.muted) {
-            try { this.onWords?.(event.text, event.is_final); } catch { /* listener */ }
+            try { this.onWords?.(event.text, event.is_final, event.words); } catch { /* listener */ }
           }
         } else if (event.type === dictationType.final) {
           if (!this.finishing || this.buffer.backlog !== 0) throw new Invalid('early final');
           this.result = event.error == null && typeof event.text === 'string' ? event.text.trim() : null;
+          this.resultWords = this.result !== null ? event.words ?? null : null;
           this.finalError = event.error ?? null;
           this.completed = true;
           this.endNow();

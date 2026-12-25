@@ -29,3 +29,22 @@ test('voice protocol: dictation constructors match the shared fixtures', () => {
   assert.equal(receiveDictation(JSON.stringify({ type: 'future' })), null);
   assert.throws(() => receiveDictation(new ArrayBuffer(4)));
 });
+
+// Word times (2026-12-25): web-only, on the dictation socket, for a take that
+// asked. Not in the shared fixtures on purpose — the iPhone's decoder keeps
+// only the fields it knows, so a fixture with words would not round-trip
+// there; the phone never asks for them and never receives them.
+test('voice protocol: dictation word times — start asks, transcript and final carry them; bad ones are dropped', () => {
+  assert.deepEqual(encodeVoice(voiceMessage.dictationStart('c', 't', [], 1, true), 'socket'),
+    { type: 'start', chat_id: 'c', take_id: 't', keyterms: [], sample_rate: 16000, resume_from: 1, words: true });
+  const words = [['Hi,', 0.12, 0.4], ['there.', 0.4, 0.9]];
+  assert.deepEqual(receiveDictation(JSON.stringify({ type: 'transcript', role: 'user', text: 'Hi, there.', is_final: true, words })),
+    { type: 'transcript', role: 'user', text: 'Hi, there.', is_final: true, words });
+  assert.deepEqual(receiveDictation(JSON.stringify({ type: 'dictation-final', id: 't', text: 'Hi, there.', words })),
+    { type: 'dictation-final', id: 't', text: 'Hi, there.', words });
+  for (const bad of [[['x', 1, 0.5]], [['x', -1, 0]], [['x', 0]], [[1, 0, 1]], 'x']) {
+    assert.deepEqual(receiveDictation(JSON.stringify({ type: 'transcript', role: 'user', text: 'x', is_final: false, words: bad })),
+      { type: 'transcript', role: 'user', text: 'x', is_final: false }, JSON.stringify(bad));
+  }
+  assert.throws(() => decodeVoice({ type: 'transcript', role: 'user', text: 'x', is_final: false, words: [['x', 2, 1]] }, 'socket'));
+});

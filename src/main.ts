@@ -4360,7 +4360,9 @@ async function boot() {
         // The live words stay; transcribe what they do not cover, and add it after them.
         from = Math.max(1, outcome.coveredSeq - TAIL_OVERLAP_FRAMES + 1);
         composer.releaseAnchor(anchor);
-        anchor = onScreen ? composer.createAnchor(range ? range.end : composerInput.value.length) : null;
+        // (Several carets this take: after the newest one's words — the
+        // uncovered audio is the latest speech, spoken where he went last.)
+        anchor = onScreen ? composer.createAnchor(range ? range.end : webrtcDictate.tailPosition() ?? composerInput.value.length) : null;
       } else {
         composer.releaseAnchor(anchor);
         const at = onScreen ? webrtcDictate.clearPassage() : (origin ? replaceInDraft(origin, range!, '') : null);
