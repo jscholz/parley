@@ -29,7 +29,7 @@ def test_verdicts():
     assert d.verdict("api.deepgram.com", 443) == "allow"
     assert d.verdict("127.0.0.1", 3001) != "allow"
     assert d.verdict("localhost", 3001) != "allow"
-    assert d.verdict("100.64.0.7", 3001) != "allow"      # the live proxy on any host
+    assert d.verdict("192.0.2.7", 3001) != "allow"      # the live proxy on any host
     assert d.verdict("::1", 3000) != "allow"             # unlisted loopback port
     assert d.verdict("localhost", 18080) == "allow"
 
