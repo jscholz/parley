@@ -604,6 +604,84 @@ export function __resetFeedbackForTests(): void {
   primed = false;
 }
 
+// ── Call cues: hand-overs on a live call ────────────────────────────────
+//
+//   handover  the question has gone to the agent        (one soft low note)
+//   answer    the agent's answer is about to be spoken   (two quick rising notes)
+//
+// Unlike the catalogue above these are NOT WAV elements: they are scheduled
+// on the call's own Web Audio output (realtime.ts callOutputContext), the
+// destination the remote voice plays through, so an echo canceller that
+// takes that output as its reference has them too, and nothing here touches
+// the microphone or the call's sender. Calls only — never a meeting, where
+// the room would hear them (src/audio/realtime/handoverCues.ts decides).
+
+export const CALL_CUES = ['handover', 'answer'] as const;
+export type CallCue = typeof CALL_CUES[number];
+
+/** Peak level at the default feedback volume (0.85): about −24 dBFS, well
+ *  under speech. Scales with the user's feedback volume; 0 = silent. */
+export const CALL_CUE_PEAK = 0.063;
+const CALL_CUE_DEFAULT_VOLUME = 0.85;
+/** Linear fades at each note's ends, so no note starts or stops with a click. */
+const CUE_ATTACK_S = 0.012;
+const CUE_RELEASE_S = 0.035;
+
+/** The notes of a cue: pitch, start and length in seconds. Sine, in the
+ *  family of `listening` (440→523) — a soft low D4 alone for the hand-over,
+ *  a rising fourth (B4→E5, an interval no other cue uses) for the answer. */
+export function callCueNotes(name: CallCue): { hz: number; at: number; length: number }[] {
+  return name === 'handover'
+    ? [{ hz: 294, at: 0, length: 0.15 }]
+    : [{ hz: 494, at: 0, length: 0.09 }, { hz: 659, at: 0.09, length: 0.09 }];
+}
+
+export function callCuePeak(volume: number): number {
+  const v = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : CALL_CUE_DEFAULT_VOLUME;
+  return CALL_CUE_PEAK * v / CALL_CUE_DEFAULT_VOLUME;
+}
+
+/** Schedule a cue on `ctx` at `t0` (pure scheduling, like scheduleChime). */
+export function scheduleCallCue(name: CallCue, ctx: BaseAudioContext, t0: number, peak: number): void {
+  for (const note of callCueNotes(name)) {
+    const start = t0 + note.at;
+    const end = start + note.length;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(note.hz, start);
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(peak, start + CUE_ATTACK_S);
+    gain.gain.setValueAtTime(peak, end - CUE_RELEASE_S);
+    gain.gain.linearRampToValueAtTime(0, end);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(end + 0.005);
+  }
+}
+
+/** Sound a call cue on the call's output context. Silent when the page must
+ *  be (setFeedbackMuted), the feedback volume is 0, or there is no running
+ *  call output to play it through (never a separate element). */
+export function playCallCue(name: CallCue, ctx: BaseAudioContext | null): void {
+  try {
+    const w = (typeof window !== 'undefined') ? window : null;
+    const log = w && (w as any).__TEST_FEEDBACK_LOG__;
+    if (Array.isArray(log)) log.push({ type: 'call-cue:' + name, t: Date.now() });
+  } catch { /* best-effort */ }
+  if (feedbackMutes.size > 0) { diag(`[feedback] call cue ${name} suppressed (${[...feedbackMutes].join(', ')})`); return; }
+  const peak = callCuePeak(settings.get().audioFeedbackVolume ?? CALL_CUE_DEFAULT_VOLUME);
+  if (peak <= 0) { diag(`[feedback] call cue ${name} suppressed: user volume = 0`); return; }
+  if (!ctx || (ctx as AudioContext).state !== 'running') { diag(`[feedback] call cue ${name}: no running call output`); return; }
+  try {
+    scheduleCallCue(name, ctx, ctx.currentTime + 0.005, peak);
+    diag(`[feedback] call cue (${name}) peak=${peak.toFixed(3)}`);
+  } catch (err: any) {
+    diag(`[feedback] call cue ${name} failed: ${err?.message ?? err}`);
+  }
+}
+
 /**
  * Fire a vibration pattern via the Vibration API. Best-effort: silently
  * no-ops where unsupported (notably iOS Safari/PWA does not implement

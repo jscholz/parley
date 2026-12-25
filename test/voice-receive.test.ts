@@ -77,6 +77,7 @@ test('web handler effects for bridge fixtures and recorded wire sequences', asyn
     for (const data of frames) {
       const ev = JSON.parse(data);
       const before = { rows: rows.length, cuts, notices: notices.length, sent: sent.length };
+      const wasWorking = working;
       emit(data);
       refresh();
       const context = name + ' ' + ev.type;
@@ -92,7 +93,8 @@ test('web handler effects for bridge fixtures and recorded wire sequences', asyn
           assert.deepEqual(rows.at(-1).event, ev, context);
           break;
         case 'live-delegation':
-          assert.equal(working, ev.state === 'started', context);
+          // `answering` (a cue that the answer is about to be heard) leaves the working state alone.
+          assert.equal(working, ev.state === 'answering' ? wasWorking : ev.state === 'started', context);
           assert.equal(rows.length, before.rows, context);
           break;
         case 'live-playout': assert.equal(speaking, true, context); break;

@@ -1498,11 +1498,20 @@ class VoiceSession:
         return None
 
     def _admitted(self, entry, reply_id) -> None:
-        """A unit admitted a result into a reply: its audio is that answer."""
+        """A unit admitted a result into a reply: its audio is that answer.
+        The first time for a hand-over, tell the client (``live-delegation``
+        ``answering``): the unit arrives before the reply's audio, so the
+        client can sound its "answer arriving" cue just before the answer.
+        Once per hand-over, whatever replies later carry it; never in a
+        meeting (``_tracks``)."""
         key = self._source_key(entry)
         uid = self._unsaid_by.get(key) if isinstance(key, tuple) else None
         if uid in self._unsaid and isinstance(reply_id, str):
-            self._unsaid[uid]["replies"].add(reply_id)
+            record = self._unsaid[uid]
+            record["replies"].add(reply_id)
+            if not record.get("announced"):
+                record["announced"] = True
+                self.io.send_event(vp.delegation("answering"))
 
     def _heard(self, event: Dict[str, Any]) -> None:
         """A reply finished. Completed and speaking a hand-over result

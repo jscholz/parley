@@ -484,6 +484,35 @@ that convention once at ingestion. The clients use quote matching,
 nearest-line placement and last-line parsing only for older rows
 without this metadata. Client-owned checks use the verdict from `sage_assist`.
 
+### Hand-over cues
+
+A call sounds two short synthesised cues so a listener knows the agent is
+involved before anything is said:
+
+* **hand-over** — one soft low note (D4, 150 ms) on `live-delegation`
+  `started`: the question has gone to the agent, the moment its "Asked the
+  agent" row appears. One per hand-over; the supervisor's other decisions
+  never reach the client.
+* **answer** — two quick rising notes (B4→E5, 2×90 ms) on
+  `live-delegation` `answering`. The bridge sends it once per hand-over,
+  when the server's `sage.unit` first admits that hand-over's result into a
+  reply (`admitted: [{kind: "result" | "inject"}]`). That unit precedes the
+  reply's audio, so the cue lands just before the answer. It is played
+  before **every** spoken hand-over result. Whether the voice had already
+  answered the question is not something the call can tell reliably, so
+  this is a consistent "answer arriving" cue.
+
+Both are quiet (about −24 dBFS peak at the default feedback volume, scaled
+by it, silent at 0) with linear fades at each end. They play only in calls,
+never in meetings (the room would hear them). They are made on the
+client and never mixed into anything it sends. Web schedules them on the
+call's own Web Audio output (`realtime.ts callOutputContext`): on iOS that
+is the graph the voice plays through, which is the echo canceller's
+reference. Desktop Chromium plays the voice from an `<audio>` element, so
+the cue goes to the shared context on the same output device. Whether
+the browser's canceller includes that output is not verified; headphones
+make it moot.
+
 ## 8. Errors and lifetime
 
 ```json
@@ -855,7 +884,7 @@ handshakes have the same readers as `agent-profile`.
 | Bridge → client | Both | `live-state` | `state`, `detail?` | Calls read connecting, ready, reconnecting, error (nonterminal), failed or ended and display detail (including idle or max_seconds). Web meeting reads terminal detail. Socket forwards reconnecting (relay flush), ready (reset mic count), failed and ended (leave). Phone meeting ignores detail. |
 | Bridge → client | DC | `stt-down`, `stt-up` | — | Client-assist speech recognition is unavailable or has recovered. |
 | Bridge → client | DC | `listening` | — | Web resets playout and signals readiness. Phone treats this as ready too. |
-| Bridge → client | Both | `live-delegation` | `state`, `request?`, `detail?` | All clients use started, finished or failed for working status. Calls use failure detail. Meetings ignore detail. No client displays request from this frame. |
+| Bridge → client | Both | `live-delegation` | `state`, `request?`, `detail?` | All clients use started, finished or failed for working status. Calls use failure detail. Meetings ignore detail. No client displays request from this frame. `answering` (calls only, since 2026-12-25): a hand-over's answer is about to be spoken; it never changes working status, and readers that predate it ignore it. Calls sound their cues from `started` and `answering` (§Hand-over cues). |
 | Bridge → client | DC | `live-transcript` | `role`, `text`, `is_final`, `item_id`, `interrupted?`, `live_ask?` | Web speech store and phone call lines key user or assistant text by role and item, finalize and stop cut speech. Web meetings render assistant lines. Both attach live metadata. Phone meetings get text through history and SSE. |
 | Bridge → client | DC | `live-recording` | `state`, `capture_id?`, `detail?` | Call panels use on/off and detail. Phone also stores capture ID and infers on from it if state is absent. Web requires explicit on. |
 | Bridge → client | DC | `live-camera` | `state: dropped`, `dropped` | Both call UIs warn on state. Count is diagnostic only. |

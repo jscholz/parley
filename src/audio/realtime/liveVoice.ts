@@ -5,6 +5,8 @@ import { levelProbe } from '../shared/platform.ts';
 import { getAgentLabel } from '../../config.ts';
 import { endSpeech, receiveSpeech, tickSpeech } from '../../transcript/store.ts';
 import * as conn from './realtime.ts';
+import { handoverCue, newHandoverCueState } from './handoverCues.ts';
+import { playCallCue } from '../shared/feedback.ts';
 
 const mic = levelProbe();
 let stopPresence: (() => void) | undefined;
@@ -15,6 +17,7 @@ let speaking = false;
 let audible = false;
 let chat = '';
 let session = 0;
+let cues = newHandoverCueState();
 
 let transport = 'connecting';
 export function connection(state: string): void {
@@ -44,6 +47,7 @@ function paint(level: number): void {
 export function begin(): void {
   if (stopPresence != null) return;
   session++;
+  cues = newHandoverCueState();
   chat = conn.callChat();
   stopPresence = presence.watchPresence(chat, conn.remoteStream, sample => {
     notifyMicPeak(conn.isLiveMuted() ? 0 : Math.min(1, mic(conn.getMicStream()) * 8));
@@ -84,7 +88,12 @@ export function onEvent(ev: conn.DataChannelEvent): void {
     const call = conn.callChat();
     if (call && conn.activeCallSave() !== 'off') receiveSpeech(call, 'live_dc_' + session + '_' + ev.role + '_' + id,
       id, ev as Parameters<typeof receiveSpeech>[3], Date.now(), audible);
-  } else if (ev.type === voiceType.delegation) asking = ev.state === 'started';
+  } else if (ev.type === voiceType.delegation) {
+    // `answering` (the answer is about to be spoken) says nothing about whether another hand-over is out.
+    if (ev.state !== 'answering') asking = ev.state === 'started';
+    const cue = handoverCue(ev, cues, false);
+    if (cue) playCallCue(cue, conn.callOutputContext());
+  }
   else if (ev.type === voiceType.interrupted || (ev.type === voiceType.state && ev.state === 'reconnecting')) {
     if (ev.type === voiceType.state) asking = false;
     tickSpeech(conn.callChat(), Date.now(), false, true);

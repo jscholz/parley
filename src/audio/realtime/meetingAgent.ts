@@ -114,7 +114,7 @@ export function joinMeeting(
       if (!ev) return;
       if (ev.type === voiceType.playout) playoutUntil = Date.now() + 300;
       if (ev.type === voiceType.interrupted || ev.type === voiceType.listening) playoutUntil = 0;
-      if (ev.type === voiceType.delegation) asking = ev.state === 'started';
+      if (ev.type === voiceType.delegation && ev.state !== 'answering') asking = ev.state === 'started';
       if (ev.type === voiceType.state) recovering = ev.state === 'reconnecting';
       if (ev.type === voiceType.state && ['failed', 'ended'].includes(ev.state)) return fail(typeof ev.detail === 'string' && ev.detail.trim() ? ev.detail.slice(0, 100) : 'session ended');
       if (ev.type === voiceType.state) agent.status(ev.state === 'reconnecting' ? agent.name + ' reconnecting…' : 'Live transcript');

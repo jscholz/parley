@@ -313,3 +313,40 @@ async def test_completion_writes_for_one_hand_over_arrive_in_order(monkeypatch):
     sinks.completion(meta, "second", spoken="yes")
     await closing.drain()
     assert order == ["first", "second"]
+
+
+def delegations(call):
+    return [e["state"] for e in call.of("live-delegation")]
+
+
+@pytest.mark.parametrize("assists", ["server", "client"])
+async def test_the_client_hears_answering_once_before_the_result_reply_audio(monkeypatch, assists):
+    """The chime cue: ``answering`` when a unit admits the hand-over's result
+    into a reply — after the agent finished, before that reply's audio, and
+    only once however many replies carry it."""
+    server, proxy, seq = sage_server(monkeypatch, assists), FakeProxy(), Seq()
+    async with live_call(server, proxy) as call:
+        await ask(server, proxy, seq)
+        await answered(server, proxy)
+        assert delegations(call) == ["started", "finished"]
+        await server.send("sage.unit", seq=seq(), input_seq=1, n=1, reply_id="r2", utterance_id="u",
+                          action="speak", text="Dentist", admitted=[dict(kind="result", id="c")])
+        await until(lambda: "answering" in delegations(call))
+        assert call.track._frame_queue.empty()  # noqa: SLF001 — no audio of the answer yet
+        await server.reply_audio(bytes(9600), response_id="resp_r2", item_id="r2")
+        await until(lambda: not call.track._frame_queue.empty())  # noqa: SLF001
+        # Cut, then said again by a later reply: still one cue.
+        await server.send("sage.unit", seq=seq(), input_seq=2, n=2, reply_id="r4", utterance_id="u",
+                          action="speak", text="Dentist", admitted=[dict(kind="result", id="c")])
+        await barrier(server, call, seq)
+        assert delegations(call) == ["started", "finished", "answering"]
+
+
+async def test_no_answering_for_a_result_the_call_does_not_track(monkeypatch):
+    """A result id the call never asked for (or a model reply) is no cue."""
+    server, proxy, seq = sage_server(monkeypatch), FakeProxy(), Seq()
+    async with live_call(server, proxy) as call:
+        await server.send("sage.unit", seq=seq(), input_seq=1, n=1, reply_id="r2", utterance_id="u",
+                          action="speak", text="Hi", admitted=[dict(kind="result", id="other")])
+        await barrier(server, call, seq)
+        assert delegations(call) == []

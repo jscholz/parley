@@ -2675,6 +2675,7 @@ async function boot() {
       return;
     }
     if (ev.type === voiceType.delegation) {
+      if (ev.state === 'answering') return;   // the answer is about to be heard: a cue, not a status
       if (ev.state === 'started') status.setStatus('Asking the agent…', 'live');
       else if (ev.state === 'failed') status.setStatus(`The agent did not answer: ${ev.detail || 'unknown reason'}`, 'err');
       else status.setStatus('On call · realtime', 'ok');

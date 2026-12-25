@@ -343,6 +343,10 @@ def transcript(role: str, text: str, is_final: bool, item_id: str, *,
 
 
 def delegation(state: str, *, request: str = "", detail: str = "") -> VoiceEvent:
+    """A hand-over to the agent: ``started`` (asked), ``finished`` /
+    ``failed`` (answered or not), and ``answering`` (its answer is about to
+    be spoken on the call; clients cue it). Readers ignore states they do
+    not know."""
     event: VoiceEvent = {"type": "live-delegation", "state": state}
     if state == "started":
         event["request"] = request

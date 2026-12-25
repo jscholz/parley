@@ -547,6 +547,18 @@ let duckRampTimer: ReturnType<typeof setInterval> | null = null;
 let duckWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
 let remoteDucked = false;
 
+/** The Web Audio context the call's voice plays through, for sounds that
+ *  must share its output (feedback.ts playCallCue): the iOS route's own
+ *  graph (source → remoteGain → destination, the echo canceller's
+ *  reference), else the shared context on the same output device when it
+ *  is running. Null when there is neither. */
+export function callOutputContext(): AudioContext | null {
+  const own = remoteGain?.context as AudioContext | undefined;
+  if (own && own.state === 'running') return own;
+  const shared = audioPlatform.getSharedAudioCtx();
+  return shared && shared.state === 'running' ? shared : null;
+}
+
 /** Current audible level of the remote (TTS) output, 0..1. Diagnostic —
  *  "is the agent audible right now" is otherwise unobservable. */
 export function getRemotePlaybackLevel(): number {
