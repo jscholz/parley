@@ -43,6 +43,7 @@ The modules in `audio-bridge/` divide the work as follows.
   tools and idle handling. It gives `BridgeLink` an `AssistPort` and the
   transcriber receives a `SttPort`. These callbacks carry provider commands,
   transcripts, health events and diagnostics.
+- `greeting.py` picks the short line a call opens with (see "Greeting").
 
 To **add a transport**, implement `VoiceIO`, validate its start message and
 construct `VoiceSession(context, io, sinks_for(context))`. Start the agent
@@ -947,6 +948,29 @@ becomes a user row or decider input. While the warm-up is running, a line is
 judged only after the units covering it have arrived; meetings and raw-echo
 calls skip the gate.
 
+### Greeting
+
+Every call (never a meeting) opens with one short spoken line, so that the
+warm-up above is spent on it rather than on the caller's first request. Right
+after the first connection of a call is set up (the `session.updated` that
+confirms the settings), before any microphone audio is sent, the session sends
+an ordinary `sage.inject {query: "Greet the caller in exactly these words",
+content: <line>, expires_ms: 5000}`; the model speaks it verbatim as its first
+reply (`source.kind: inject`), from about 1.3 s after connecting, for two to
+three seconds. It goes out once per call: not on a reconnect to the server,
+not on a resumed session, and not at all from a server that is not `sage.2`
+or does not advertise `inject`. It is a normal agent line in the transcript,
+writes no hand-over row and asks the agent nothing. Voice cannot interrupt it
+(it plays inside the warm-up); cancel commands still stop it.
+
+The lines live in `audio-bridge/greeting.py`: casual, three to seven words, no
+agent name. A chat's first call in a bridge process gets a general line ("Hey,
+what's up?"); a later call to the same chat an "again" line ("Hey again.
+What's next?"); never the same line twice in a row for one chat (kept in
+memory only). Morning and late-night lines exist but are used only when the
+caller's own local hour is known, and the start message does not carry it yet
+(the bridge's clock is wrong for a travelling user). No setting.
+
 ### Private simulated phone bench
 
 From this checkout, run `scripts/audio-bench.sh` for the five raw meeting
@@ -959,7 +983,11 @@ or in `BENCH_DEPS` (default `/tmp/parley-bench/deps`). Set `UV_CACHE_DIR`
 (default `$HOME/.cache/uv`) for offline Piper, `SAGE_BENCH_TTS_VOICE`
 (default `$HOME/voices/en_US-amy-medium.onnx`) for its voice model, and
 `BENCH_IR` (default `$HOME/bench/iphone-echo-path.npy`, empty to disable)
-for a measured impulse response.
+for a measured impulse response. Calls open with the greeting, so on the
+call routes a line timed from a reply counts it as reply 1; set
+`BENCH_LINE_OFFSET_S` (default 0) to start the script that many seconds later
+(lines at fixed times, the scenario's inject and restart, and its length), so
+the caller speaks after the greeting. 4 is enough; 0 has the caller talk over it.
 
 The runner reads Deepgram and relay credentials from this checkout’s
 `.env` in process. It requests `gpt-5.6-luna` by default. It checks Sage

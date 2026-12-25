@@ -287,7 +287,8 @@ def meeting_socket(url):
 async def main(name, route="socket"):
     from dotenv import dotenv_values
     root = Path("/tmp/parley-bench")
-    case = prepare(load(name), route, os.getenv("BENCH_IR"))
+    offset = float(os.getenv("BENCH_LINE_OFFSET_S") or 0)
+    case = prepare(load(name), route, os.getenv("BENCH_IR"), offset)
     logging.disable(logging.CRITICAL)
     env = dotenv_values(os.path.join(os.path.dirname(__file__), "../../.env"))
     for key in ("PARLEY_PLATFORM_URL", "PARLEY_PLATFORM_TOKEN", "DEEPGRAM_API_KEY"):
@@ -317,7 +318,7 @@ async def main(name, route="socket"):
         wavfile.write(folder/r["wav"], RATE, np.frombuffer(transport.audio[rid], "<i2", count=played))
     for stats in transport.session.sinks.stt_stats():
         transport.trace.append(dict(type="stt_input", t=time.monotonic()-transport.start, **asdict(stats)))
-    result.update(events=transport.trace, drops=transport.fifo.drops, underruns=transport.fifo.underruns,
+    result.update(line_offset_s=offset, events=transport.trace, drops=transport.fifo.drops, underruns=transport.fifo.underruns,
                   failures=failures(result, case.get("expect", {})))
     result["failures"] += result.get("handover", {}).get("failures", [])
     if route == CANCELLED:

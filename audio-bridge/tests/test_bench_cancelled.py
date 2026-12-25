@@ -47,6 +47,24 @@ def test_cancelled_route_keeps_scenario_acoustics():
     assert case["acoustics"]["delay"] == 0.16
 
 
+def test_calls_count_the_greeting_and_the_script_can_start_after_it():
+    script = dict(copy.deepcopy(CASE), seconds=24, restart_at=9,
+                  lines=[dict(at=1, text="a"), dict(after_start=5, text="b"), dict(after_reply=1, reply=2, text="c")],
+                  inject=dict(at=3, query="q", content="c"))
+    case = prepare(copy.deepcopy(script), CANCELLED)
+    assert [l.get("at") for l in case["lines"]] == [1, None, None]
+    assert [l.get("reply") for l in case["lines"]] == [None, 2, 3]   # the greeting is reply 1
+    assert case["inject"]["at"] == 3 and case["seconds"] == 24 and case["restart_at"] == 9
+    case = prepare(copy.deepcopy(script), "webrtc-call", offset_s=4)
+    assert [l.get("at") for l in case["lines"]] == [5, None, None]
+    assert [l.get("reply") for l in case["lines"]] == [None, 2, 3]
+    assert case["inject"]["at"] == 7 and case["seconds"] == 28 and case["restart_at"] == 13
+    for route in ("socket", "webrtc-meeting"):                       # meetings are never greeted
+        case = prepare(copy.deepcopy(script), route, offset_s=4)
+        assert [l.get("reply") for l in case["lines"]] == [None, None, 2]
+        assert case["lines"][0]["at"] == 5
+
+
 def test_route_reports_first_then_debounced_changes():
     route = AudioRoute()
     first = route.first()

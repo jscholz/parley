@@ -10,6 +10,7 @@ import json
 
 import pytest
 
+import greeting
 import live_session
 from fake_realtime import FakeProxy
 from test_live_voice import live_call, until
@@ -192,8 +193,10 @@ async def test_an_answer_resent_after_a_reconnect_is_spoken_by_its_inject(monkey
         await until(lambda: call.states().count("ready") == 2)
         seq.n = 2
         await proxy.agent_replies(ANSWER)
-        await until(lambda: server.sent("sage.inject"))
-        inject = server.sent("sage.inject")[-1]
+        # The call's opening line (greeting.py) is an inject too; this is the answer's.
+        answers = lambda: [e for e in server.sent("sage.inject") if e["query"] != greeting.QUERY]
+        await until(answers)
+        inject = answers()[-1]
         # The old connection's call id means nothing now.
         await server.send("sage.reply.done", **reply_done(seq, source=dict(kind="result", call_id="c"), reply_id="r9"))
         await barrier(server, call, seq)

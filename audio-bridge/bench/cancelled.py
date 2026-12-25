@@ -25,9 +25,29 @@ def webrtc_options(route):
     return options[route]
 
 
-def prepare(case, route, ir=None):
+def prepare(case, route, ir=None, offset_s=0.0):
     """Adjust a loaded scenario for a route. Only the cancelled route keeps
-    the scenario's device acoustics (converging / decorrelated canceller)."""
+    the scenario's device acoustics (converging / decorrelated canceller).
+
+    Calls open with a spoken greeting (greeting.py), so on the call routes it
+    is reply 1 and a line timed from a reply counts it. ``offset_s``
+    (BENCH_LINE_OFFSET_S) starts the script that much later: every line at a
+    fixed time, the scenario's inject and canceller restart, and the length,
+    so the caller speaks after the greeting as a person would."""
+    if route in (CALL, CANCELLED):
+        for line in case.get("lines", []):
+            if "after_start" in line or "after_reply" in line:
+                line["reply"] = line.get("reply", 1) + 1
+    if offset_s:
+        for line in case.get("lines", []):
+            if "at" in line:
+                line["at"] += offset_s
+        for key in ("inject",):
+            if case.get(key) and "at" in case[key]:
+                case[key]["at"] += offset_s
+        if "restart_at" in case:
+            case["restart_at"] += offset_s
+        case["seconds"] = case.get("seconds", 0) + offset_s
     if route == CANCELLED:
         case["settings"].setdefault("input", {})["echo"] = "cancelled"
         case["acoustics"].setdefault("delay", DEVICE_DELAY_S)

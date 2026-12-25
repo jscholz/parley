@@ -9,6 +9,7 @@ import logging
 import time
 from typing import Any, Deque, Dict, Optional, Set, Tuple
 
+import greeting
 import voice_protocol as vp
 import live_protocol as proto
 from agent_turn import AgentReply
@@ -45,6 +46,9 @@ SEED_LINES = 80
 # call), how long the client gets to hear why before the bridge tears the
 # peer down itself (mic, camera frames, recording all stop with it).
 TERMINAL_GRACE_S = 5.0
+# The opening line (greeting.py) is dropped if the server cannot start it by
+# then: a greeting that arrives late talks over the caller.
+GREETING_EXPIRES_MS = 5000
 
 
 TOOL_NAME = "ask_agent"
@@ -177,6 +181,7 @@ class VoiceSession:
         self._dropped_reported = 0
         self._connections = 0
         self._replacement = False
+        self._greeted = False           # the call's opening line went out (once per call)
         # What the server said it can do beyond the protocol (session.sage);
         # per connection, empty for any server that says nothing.
         self._caps = proto.ServerExtensions()
@@ -991,6 +996,7 @@ class VoiceSession:
                     await self.command(proto.C_SAGE_MUTE, on=self.meeting_muted)
                 if self.quiet != echo.get("quiet"):
                     await self.command(proto.C_SAGE_QUIET, on=self.quiet)
+                await self._greet()
         elif self.sage2 and not self._ready:
             return
         # Even an unsolicited tool request must get a result. Route it
@@ -1065,6 +1071,23 @@ class VoiceSession:
                         continue
                     call["sage"] = {**(event.get("sage") or {}), **self.scope(), "call_id": call["call_id"]}
                 self._start_tool(call)
+
+    async def _greet(self) -> None:
+        """Open a call with one short spoken line (greeting.py): it spends
+        the server's echo warm-up before the user's first request. Once per
+        call, on the connection that first sets the call up: never in a
+        meeting, never on a reconnect to the server or a resumed session,
+        never from a server without sage.inject. An ordinary inject, so the
+        reply is a normal agent line and no hand-over or agent turn."""
+        if self._greeted or self.config.meeting or self._replacement or self._seed_lines:
+            return
+        self._greeted = True
+        if not (self.sage2 and self._caps.has("inject")):
+            return
+        line = greeting.GREETER.line_for(self.context.chat_id)
+        command = await self.command(proto.C_SAGE_INJECT, query=greeting.QUERY, content=line,
+                                     expires_ms=GREETING_EXPIRES_MS)
+        logger.info("[live] peer %s greeting %s: %r", self.context.peer_id, command, line)
 
     def _mark_ready(self) -> None:
         if self._ready:
