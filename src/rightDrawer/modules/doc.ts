@@ -247,7 +247,7 @@ export function createDocModule(opts: {
   function renderList(ctx: RightDrawerModuleContext): void {
     // ONE list (right-drawer redesign 2026-12-25, the approved "Revised
     // A" mock): the OPEN documents first, in TAB order (insertion order,
-    // drag-reorderable — the order ⌘⇧1…9 reads), each with an "open" dot
+    // drag-reorderable — the order ⌘⌥1…9 reads), each with an "open" dot
     // and its key hint at the right edge; a hairline; then what was
     // closed, newest first, by date. This list took over everything the
     // per-document rail tabs did: open/switch (click), close (× on hover
@@ -296,7 +296,7 @@ export function createDocModule(opts: {
       kbd.textContent = hint;
       kbd.setAttribute('aria-hidden', 'true');
       main.appendChild(kbd);
-      main.setAttribute('aria-keyshortcuts', hint.replace('⌘', 'Meta+').replace('⇧', 'Shift+').replace('⌥', 'Alt+').replace('⌃', 'Control+'));
+      main.setAttribute('aria-keyshortcuts', hint.replace('Ctrl+', 'Control+').replace('⌘', 'Meta+').replace('⇧', 'Shift+').replace('⌥', 'Alt+').replace('⌃', 'Control+'));
     }
     main.onclick = () => { selectDoc(d.id); setViewState('reader'); rerender(ctx); };
     li.appendChild(main);
@@ -378,7 +378,7 @@ export function createDocModule(opts: {
     host.appendChild(section);
   }
 
-  /** Drag-reorder for the OPEN rows — the order ⌘⇧1…9 reads,
+  /** Drag-reorder for the OPEN rows — the order ⌘⌥1…9 reads,
    *  committed through setTabOrder (it used to be shared with the rail's
    *  per-document tabs, which went with the rail on 2026-12-25). Unlike the pinned
    *  sessions list, this <ul> is REBUILT every render (renderList

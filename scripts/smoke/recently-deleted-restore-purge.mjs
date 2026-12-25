@@ -132,10 +132,10 @@ export default async function run({ page, log, mock }) {
   // 3. Purge forever — from the LIST view section this time (the shelf
   //    now has the restored doc). Cancel must really cancel; only an
   //    explicit confirm may hit POST /purge; bare DELETE never fires.
-  // List entry via the open-document prefix + 0 (Ctrl+Shift since bare
+  // List entry via the open-document prefix + 0 (Ctrl+Alt since bare
   // Ctrl+1–3 became the drawer's tab keys, 2026-12-25); one press lands
   // on the list.
-  await page.keyboard.press('Control+Shift+Digit0');
+  await page.keyboard.press('Control+Alt+Digit0');
   await page.waitForFunction(
     () => /Recently Deleted \(1\)/.test(
       document.querySelector('#doc-drawer-body .recently-deleted-toggle')?.textContent || ''),

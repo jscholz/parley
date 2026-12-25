@@ -58,8 +58,8 @@ function buildCatalog(): Category[] {
   const hkArtifacts = (s as any).hotkeyToggleArtifacts || 'Cmd+Shift+A';
   const hkActivity = (s as any).hotkeyToggleActivity || 'Cmd+Shift+E';
   // Open-document prefix: the stored example combo minus its digit
-  // ("Cmd+Shift+1" → "Cmd+Shift+"); empty = disabled.
-  const docCombo = String((s as any).hotkeyDocTabs ?? 'Cmd+Shift+1');
+  // ("Cmd+Alt+1" → "Cmd+Alt+"); empty = disabled.
+  const docCombo = String((s as any).hotkeyDocTabs ?? 'Cmd+Alt+1');
   const docMods = docCombo.split('+').map(x => x.trim()).filter(x => x && !/^\d$/.test(x));
   const hkDocs = docMods.length ? docMods.join('+') + '+' : '';
   return [

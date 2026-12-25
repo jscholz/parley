@@ -304,14 +304,14 @@ const DEFAULTS = {
   hotkeyToggleMic: 'Cmd+Shift+D',
   // Open-document hotkeys. Stored as ONE example combo (whatever digit
   // the user pressed while recording); the dispatcher strips the digit
-  // and applies the MODIFIERS to all of 1…9 — configuring the prefix
-  // once rather than nine bindings. Default ⌘⇧ since 2026-12-25: bare ⌘1
-  // / ⌘2 / ⌘3 now go to the right drawer's tabs (fixed keys). Caveat:
-  // ⌘⇧3/4/5 are macOS screenshot keys the page never receives, so on a
-  // Mac positions 3–5 need another prefix (e.g. ⌘⌥). A stored bare-⌘
-  // prefix keeps working for 4–9 (1–3 yield to the tab keys). Empty =
-  // disabled, like the other hotkeys.
-  hotkeyDocTabs: 'Cmd+Shift+1',
+  // and applies the MODIFIERS to all of 1…9 (and 0 = the Documents list)
+  // — configuring the prefix once rather than nine bindings. Default ⌘⌥
+  // (Ctrl+Alt elsewhere) since 2026-12-25: bare ⌘1/2/3 go to the right
+  // drawer's tabs, and ⌘⇧3/4/5 are macOS screenshot keys the page never
+  // receives. The two earlier defaults (bare ⌘, then ⌘⇧ briefly) migrate
+  // to ⌘⌥ on read (migrateDocTabsPrefix); any other stored prefix is the
+  // user's and is kept. Empty = disabled, like the other hotkeys.
+  hotkeyDocTabs: 'Cmd+Alt+1',
   // Meeting-polish #25: toggle meeting capture in the CURRENT session
   // (start when idle; stop when one is recording — same start↔stop
   // flip as the header capture button).
@@ -563,6 +563,22 @@ export function migrateCallPrefs(prefs: Record<string, any>): Record<string, boo
   return missing;
 }
 
+/** Open-document prefix migration (2026-12-25): a stored hotkeyDocTabs
+ *  that is one of the old defaults — bare ⌘ ("Cmd+1") or ⌘⇧
+ *  ("Cmd+Shift+1"), any digit — becomes ⌘⌥ with the same example digit.
+ *  Anything else (a prefix the user recorded, or '' = disabled) is kept.
+ *  Returns the keys to change ({} = nothing to do), like migrateCallPrefs. */
+export function migrateDocTabsPrefix(prefs: Record<string, any>): Record<string, string> {
+  const v = prefs.hotkeyDocTabs;
+  if (typeof v !== 'string' || !v.trim()) return {};
+  const parts = v.split('+').map(p => p.trim().toLowerCase()).filter(Boolean);
+  const digit = parts.find(p => /^\d$/.test(p)) ?? '1';
+  const mods = parts.filter(p => !/^\d$/.test(p)).map(p => (p === 'meta' || p === 'command' ? 'cmd' : p));
+  const key = [...new Set(mods)].sort().join('+');
+  if (key !== 'cmd' && key !== 'cmd+shift') return {};
+  return { hotkeyDocTabs: `Cmd+Alt+${digit}` };
+}
+
 /** Apply the last-good synced snapshot (written by revalidate() after each
  *  successful /prefs read) so boot hydrates synced values synchronously
  *  from localStorage instead of blocking on the network. */
@@ -571,7 +587,7 @@ function applyCachedSynced(): void {
     const raw = localStorage.getItem(SYNCED_CACHE_KEY);
     if (!raw) return;
     const cached = JSON.parse(raw) as Record<string, any>;
-    Object.assign(cached, migrateCallPrefs(cached));
+    Object.assign(cached, migrateCallPrefs(cached), migrateDocTabsPrefix(cached));
     for (const k of syncedKeys()) {
       if (Object.prototype.hasOwnProperty.call(cached, k)) {
         (current as any)[k] = cached[k];
@@ -637,7 +653,9 @@ async function revalidate(): Promise<void> {
         dbOk = true;
         const j = await r.json() as { settings?: Record<string, any> };
         const s = j?.settings || {};
-        for (const [key, value] of Object.entries(migrateCallPrefs(s))) {
+        // Migrations write their result back to the DB at once (the
+        // same read that found the old value), so every device converges.
+        for (const [key, value] of Object.entries({ ...migrateCallPrefs(s), ...migrateDocTabsPrefix(s) })) {
           s[key] = value;
           putServerSetting(key, value);
         }

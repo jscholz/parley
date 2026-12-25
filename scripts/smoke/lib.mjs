@@ -301,7 +301,7 @@ export async function openDrawerTab(page, tab, { timeout = 4_000 } = {}) {
 }
 
 /** Titles of the OPEN documents in tab order (insertion / drag order —
- *  what ⌘⇧1…9 and the Documents list's open rows read), from the shelf's
+ *  what ⌘⌥1…9 and the Documents list's open rows read), from the shelf's
  *  persisted snapshot. Replaces counting the old rail's per-doc tabs. */
 export function openDocTitles(page) {
   return page.evaluate(() => {

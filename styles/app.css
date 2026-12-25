@@ -5939,7 +5939,7 @@ body.doc-fullscreen-open { overflow: hidden; }
 }
 /* The Documents tab's ONE list (2026-12-25, the "Revised A" mock): open
    documents first — a green "open" dot, the kind glyph, the title, the
-   ⌘⇧n key at the right edge (a × replaces it on hover / focus) — then a
+   ⌘⌥n key at the right edge (a × replaces it on hover / focus) — then a
    hairline, then what was closed, by date. Rows bleed 6px into the panel
    gutter; the list carries that bleed as its own padding so the
    scroller's overflow clip never cuts a row's tint. Separated by rhythm,

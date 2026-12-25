@@ -54,11 +54,11 @@ export default async function run({ page, log, mock }) {
   log('T1 on an empty shelf the toggle opens and collapses the drawer on every tab ✓');
 
   // ── T2 ──────────────────────────────────────────────────────────────
-  // ⌘0 lives under the open-document prefix (⌘⇧ by default).
-  await page.keyboard.press('ControlOrMeta+Shift+Digit0');
+  // ⌘0 lives under the open-document prefix (⌘⌥ / Ctrl+Alt by default).
+  await page.keyboard.press('ControlOrMeta+Alt+Digit0');
   const opened = await drawerIs(page, true).then(() => true, () => false);
   if (opened) {
-    await page.keyboard.press('ControlOrMeta+Shift+Digit0');
+    await page.keyboard.press('ControlOrMeta+Alt+Digit0');
     await drawerIs(page, false).catch(() => { throw new Error('T2: the all-documents hotkey opened the empty shelf but did not collapse it'); });
     log('T2 the all-documents hotkey toggles on an empty shelf ✓');
   } else {

@@ -6038,23 +6038,23 @@ async function boot() {
         if (goToRightDrawerTab(tab)) { claim(); return; }
       }
     }
-    // Doc tabs: ⌘⇧1…⌘⇧9 select the Nth rail doc tab (current VISUAL
-    // order, 1 = top — browser tab semantics; a drag-reorder renumbers).
-    // Matched on e.code, NOT e.key: shift+digit mangles e.key layout-
-    // dependently ('!' on US, '+' on German), while Digit1…Digit9 name
-    // the physical key regardless of layout. Alt excluded so option-
-    // modified combos stay the browser's. Claim only on a hit — with no
-    // doc at that position the keystroke keeps its browser meaning.
-    // Doc tabs: the stored hotkeyDocTabs combo carries ONE example digit
-    // ('Cmd+1'); its digit is stripped and the MODIFIERS apply to every
-    // Digit1…Digit9 — configuring the prefix once instead of nine
-    // bindings. Default is bare ⌘/Ctrl (Chrome's tab idiom): Shift is
-    // unusable because ⌘⇧3/4/5 are macOS SYSTEM screenshot shortcuts the
-    // page never receives, so a shifted default silently loses tabs 3–5.
-    // In an installed PWA / the CAP shell the digits reach us; in a
-    // regular browser tab the browser wins — accepted trade. Same
-    // meta/ctrl interchangeability as matches() above; empty setting =
-    // disabled, matching the other hotkeys' Backspace-clear.
+    // Open documents: the hotkeyDocTabs prefix + 1…9 selects the Nth open
+    // document in tab order (the Documents list's open rows, 1 = top; a
+    // drag-reorder renumbers); prefix + 0 = the Documents list. The stored
+    // combo carries ONE example digit ('Cmd+Alt+1'); its digit is stripped
+    // and the MODIFIERS apply to every digit — one setting, not nine.
+    // Default ⌘⌥ / Ctrl+Alt (2026-12-25): bare ⌘1–3 are the drawer's tab
+    // keys above, and ⌘⇧3/4/5 are macOS screenshot keys the page never
+    // receives. Matched on e.code, NOT e.key: Option and Shift turn e.key
+    // into layout-dependent characters ('¡', '™', '!', '+'), while
+    // Digit0…Digit9 name the physical key. With ⌘ held nothing is typed,
+    // and claim() cancels the keydown, so the composer never gets a
+    // character. Claim only on a hit — with no doc at that position the
+    // keystroke keeps its browser meaning. Same meta/ctrl
+    // interchangeability as matches() above; empty setting = disabled.
+    // AltGr guard: on Windows/Linux layouts with AltGr, Ctrl+Alt+digit IS
+    // AltGr+digit — the way to type { [ ] } ² ³ on German and many other
+    // layouts — so a keydown the browser flags as AltGraph is left alone.
     if (/^Digit[0-9]$/.test(e.code)) {
       const combo = String((s as any).hotkeyDocTabs || '');
       const mods = combo.split('+').map(x => x.trim().toLowerCase()).filter(x => x && !/^\d$/.test(x));
@@ -6068,10 +6068,11 @@ async function boot() {
           (needCtrl ? (e.ctrlKey || e.metaKey) : (needMeta || !e.ctrlKey)) &&
           (needAlt ? e.altKey : !e.altKey) &&
           (needShift ? e.shiftKey : !e.shiftKey);
-        // A bare-⌘ prefix (the pre-2026-12-25 default) yields digits 1–3
-        // to the drawer-tab keys above; 4–9 and 0 still select documents.
+        // A bare-⌘/Ctrl prefix the user kept yields digits 1–3 to the
+        // drawer-tab keys above; 4–9 and 0 still select documents.
         const shadowed = docPrefixIsBareCmd() && /^Digit[1-3]$/.test(e.code);
-        if (modifierOK && (needMeta || needCtrl) && !shadowed) {
+        const altGraph = needAlt && !e.metaKey && typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
+        if (modifierOK && (needMeta || needCtrl) && !shadowed && !altGraph) {
           // ⌘0 → All docs (Regression: open the full document list with the keyboard) — completes the browser-tab idiom under the SAME
           // stored prefix as ⌘1…9 (no new setting key; a synced key
           // costs two places — settings.ts + frontend-config). Routes

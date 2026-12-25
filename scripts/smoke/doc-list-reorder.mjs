@@ -2,13 +2,13 @@
 // from doc-rail-reorder; the rail's per-doc tabs are gone, their reorder
 // lives on the list's open rows, same SortableJS bundle, same order
 // store). The order persists in docStore's localStorage snapshot, and the
-// ⌘⇧n hotkeys follow the new order (a deliberate reorder renumbers).
+// ⌘⌥n hotkeys follow the new order (a deliberate reorder renumbers).
 //
 // Covered here:
 //   1. Real mouse drag: the top open row dragged below the second → the
 //      DOM order flips, and the drop does NOT open the dragged document.
 //   2. The order survives a reload (persisted `order` field).
-//   3. Hotkey 1 (⌃⇧1) selects the doc NOW at the top — numbering follows
+//   3. Hotkey 1 (⌃⌥1) selects the doc NOW at the top — numbering follows
 //      the list order, not push order — and the rows' key hints follow.
 //   4. A press on a row's × is a close, never a drag.
 //   5. Rows below the hairline (recently closed) are not draggable.
@@ -87,13 +87,13 @@ export default async function run({ page, log, mock }) {
 
   // 3. Hotkey numbering follows the new order: position 1 is Bravo now,
   // and the list's hints say so.
-  await page.keyboard.press('Control+Shift+Digit1');
-  await pollUntil(page, () => document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes('BRAVO-MARK'), null, { timeout: 4_000, label: '3: ⌃⇧1 must select the doc now at the top' });
+  await page.keyboard.press('Control+Alt+Digit1');
+  await pollUntil(page, () => document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes('BRAVO-MARK'), null, { timeout: 4_000, label: '3: ⌃⌥1 must select the doc now at the top' });
   await toList(page);
   assert(JSON.stringify(await rowTitles(page)) === JSON.stringify(['Bravo', 'Alpha', 'Charlie']), `3: list must mirror the order, got ${JSON.stringify(await rowTitles(page))}`);
   const hints = (await rowHints(page)).map((h) => h.replace(/\s/g, ''));
-  assert(hints.join('|') === 'Ctrl+Shift+1|Ctrl+Shift+2|Ctrl+Shift+3', `3: hints follow the positions, got ${hints.join('|')}`);
-  log('3 ⌃⇧1 selects the doc now at the top; rows and hints follow ✓');
+  assert(hints.join('|') === 'Ctrl+Alt+1|Ctrl+Alt+2|Ctrl+Alt+3', `3: hints follow the positions, got ${hints.join('|')}`);
+  log('3 ⌃⌥1 selects the doc now at the top; rows and hints follow ✓');
 
   // 4. A press on the × closes; it is never a drag.
   const second = page.locator('#doc-drawer-body .doc-shelf-open li.doc-shelf-item').nth(1);

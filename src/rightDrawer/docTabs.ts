@@ -1,4 +1,4 @@
-// Open-document hotkeys — ⌘⇧1…9 (the configurable hotkeyDocTabs
+// Open-document hotkeys — ⌘⌥1…9 (the configurable hotkeyDocTabs
 // prefix) select an open document by its position in the ONE tab order
 // (docStore.tabOrderDocs: insertion order, drag-reorderable from the
 // Documents list). The per-document rail tabs that used to live here
@@ -19,10 +19,11 @@ let hostRef: RightDrawerHost | null = null;
 let docModuleRef: DocModule | null = null;
 
 /** The fixed "go to tab" keys (⌘1 / ⌘2 / ⌘3 → Documents / Saved /
- *  Activity, main.ts) own bare-⌘ digits 1–3. A doc prefix configured as
- *  bare ⌘/Ctrl (the pre-2026-12-25 default) therefore loses positions
- *  1–3 to them; its hints are suppressed there so the list never shows
- *  a key that does something else. */
+ *  Activity, main.ts) own bare-⌘ digits 1–3. The old bare-⌘ default
+ *  migrates to ⌘⌥ (settings.migrateDocTabsPrefix), but a bare prefix the
+ *  user recorded (e.g. Ctrl+1) is kept and loses positions 1–3 to the
+ *  tab keys; its hints are suppressed there so the list never shows a
+ *  key that does something else. */
 export const DRAWER_TAB_DIGITS = 3;
 
 function prefixMods(): string[] {
@@ -60,7 +61,7 @@ export function selectDocTab(index: number): boolean {
   return true;
 }
 
-/** Key hint for list position `index` ("⌘⇧2"), or '' past nine, with
+/** Key hint for list position `index` ("⌘⌥2"), or '' past nine, with
  *  the prefix disabled, or where a fixed go-to-tab key shadows it.
  *  Platform picture only: the dispatcher accepts Cmd OR Ctrl either way
  *  (main.ts's cross-platform rule). Read per render, so a rebind in

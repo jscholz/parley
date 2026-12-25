@@ -492,7 +492,7 @@ export function initPinDrawer(opts: {
     drawerHost?.close();
   });
 
-  // Open-document hotkeys (⌘⇧1…9) need the host and the doc module.
+  // Open-document hotkeys (⌘⌥1…9) need the host and the doc module.
   if (docModule) initDocTabs({ host: drawerHost, docModule });
 
   window.addEventListener('parley:unread-changed', () => refreshCombinedBanner());

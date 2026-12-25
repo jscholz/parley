@@ -168,7 +168,7 @@ export function listDocs(): DocState[] {
 }
 
 /** Shelf in TAB order — insertion order until the user drag-reorders.
- *  The Documents list (open documents first), the ⌘⇧1…9 hotkeys and
+ *  The Documents list (open documents first), the ⌘⌥1…9 hotkeys and
  *  the full-screen strip all read this one sequence so "position n"
  *  means the same thing everywhere. ONE flat order (2026-12-25): the
  *  Kind / Recent grouping went with the rail — the list is one list. */

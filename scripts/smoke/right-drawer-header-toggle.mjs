@@ -11,7 +11,7 @@
 //   R4  ⌃1 / ⌃2 / ⌃3 go to Documents / Saved / Activity from closed and
 //       from open; the key of the tab on screen leaves it open (go-to)
 //   R5  Documents list: open documents first, in insertion order, with an
-//       open dot and their ⌃⇧n hint; ⌃⇧2 switches to the second; back
+//       open dot and their ⌃⌥n hint; ⌃⌥2 switches to the second; back
 //       returns to the list; × closes one
 //   R6  keyboard only: Tab to the header toggle, Enter opens, Tab into the
 //       tab row, arrow keys move across tabs
@@ -170,11 +170,11 @@ export default async function run({ page, log, mock }) {
   log(`R5 rows ${JSON.stringify(rows)}`);
   assert(rows.map((r) => r.title).join('|') === 'Alpha notes|Bravo plan|Charlie brief', `R5: open documents in insertion order, got ${rows.map((r) => r.title).join('|')}`);
   assert(rows.every((r) => r.dot), 'R5: every open row carries the open dot');
-  assert(rows.map((r) => r.key.replace(/\s/g, '')).join('|') === 'Ctrl+Shift+1|Ctrl+Shift+2|Ctrl+Shift+3', `R5: key hints, got ${rows.map((r) => r.key).join('|')}`);
+  assert(rows.map((r) => r.key.replace(/\s/g, '')).join('|') === 'Ctrl+Alt+1|Ctrl+Alt+2|Ctrl+Alt+3', `R5: key hints, got ${rows.map((r) => r.key).join('|')}`);
   const noGroups = await page.evaluate(() => !document.querySelector('.doc-shelf-group, .doc-shelf-seg, .doc-shelf-toolbar'));
   assert(noGroups, 'R5: one list — no Kind/Recent groups or toolbar');
-  await page.keyboard.press('Control+Shift+Digit2');
-  await until(page, { open: true, tab: 'doc', reader: true, readerTitle: 'Bravo plan' }, 'R5: ⌃⇧2 must switch to the second document');
+  await page.keyboard.press('Control+Alt+Digit2');
+  await until(page, { open: true, tab: 'doc', reader: true, readerTitle: 'Bravo plan' }, 'R5: ⌃⌥2 must switch to the second document');
   await page.click('#doc-drawer-body .doc-drawer-back');
   await until(page, { open: true, tab: 'doc', list: true }, 'R5: back must return to the Documents list');
   const first = page.locator('.doc-shelf-open li.doc-shelf-item').first();
@@ -182,7 +182,7 @@ export default async function run({ page, log, mock }) {
   await first.locator('.doc-shelf-item-close').click();
   await pollUntil(page, () => Array.from(document.querySelectorAll('.doc-shelf-open li.doc-shelf-item .doc-shelf-item-title')).map((t) => t.textContent.trim()).join('|') === 'Bravo plan|Charlie brief',
     null, { timeout: 4_000, label: 'R5: × must close the first open document' });
-  log('R5 open docs first with dot + hint, ⌃⇧2 switches, back to list, × closes ✓');
+  log('R5 open docs first with dot + hint, ⌃⌥2 switches, back to list, × closes ✓');
 
   // ── R6 — keyboard only ──────────────────────────────────────────────
   await page.keyboard.press('Control+Shift+A');
