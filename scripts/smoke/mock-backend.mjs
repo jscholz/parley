@@ -566,6 +566,8 @@ export async function installMockBackend(page) {
       // the meeting hand-off) — the real plugin's attach_origins.
       if (m.origin) out.origin = m.origin;
       if (m.display_text) out.display_text = m.display_text;
+      // A live call's hand-over metadata (the plugin's msg_links.live_ask).
+      if (m.live_ask) out.live_ask = m.live_ask;
       // Durable user attachments (user-upload lane): {url, mimeType, fileName, size}.
       if (Array.isArray(m.attachments)) out.attachments = m.attachments;
       // Tool-call linkage (hermes plugin /items extension, 2026-05-17).

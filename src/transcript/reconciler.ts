@@ -39,7 +39,7 @@ import { approvalFromEnvelope } from '../notifications/approvalText.ts';
 import {
   APPROVAL_ACTION_LABELS, APPROVAL_RESOLUTION_LABELS, sendApprovalAction,
 } from '../notifications/approvalActions.ts';
-import { callCardSubtitle, type LiveAsk, liveAskSummary } from './liveCall.ts';
+import { callCardSubtitle, type LiveAsk, liveAskSections, liveAskSummary } from './liveCall.ts';
 import type { ArtifactCardSpec, LiveLineSpec, TurnStatusSpec, ActivityRowSpec, ActivityTool, AssistantBubbleSpec, BubbleSpec, GapBubbleSpec, MemoCardSpec, NotificationBubbleSpec, SystemLineSpec, UserBubbleSpec } from './types.ts';
 
 const KEY_ATTR = 'data-key';
@@ -1137,37 +1137,54 @@ const ICON_SPINNER = `<svg class="ar-icon ar-icon-spin" viewBox="0 0 24 24" fill
 const ICON_CHECK = `<svg class="ar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 12 10 18 20 6"/></svg>`;
 const ICON_TOOL = `<svg class="ar-icon ar-icon-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>`;
 
+/** The expanded hand-over: what the agent was given (Request, Context from
+ *  the call, Camera), how it went (Outcome), then its tool steps and answer.
+ *  Mounted once and patched, so an open row survives the answer streaming. */
+const LIVE_ASK_SECTIONS: [string, string][] = [
+  ['request', 'Request'], ['context', 'Context from the call'], ['camera', 'Camera'], ['outcome', 'Outcome'],
+];
+
 function renderLiveAsk(summary: HTMLElement, full: HTMLElement, ask: LiveAsk, steps: ActivityTool[]): void {
   const verdict = ask.verdict;
   const mark = verdict
     ? `<span class="live-verdict" data-verdict="${verdict.kind}" aria-label="${verdict.kind}">${verdict.kind === 'confirmed' ? '✓' : '✗'}</span>`
     : LIVE_LINE_ICON;
   summary.innerHTML = mark + `<span class="ar-summary-label">${escapeHtml(liveAskSummary(ask))}</span>`;
-  const lines = [ask.request];
-  if (ask.pictures) lines.push(`${ask.pictures} camera picture${ask.pictures === 1 ? '' : 's'}`);
-  // Keep tool and context disclosures mounted while the answer streams.
-  if (!full.firstElementChild) {
-    full.innerHTML = '<div class="live-ask-request"></div><div class="live-ask-tools"></div><div class="live-ask-content"></div>';
+  if (!full.querySelector(':scope > .live-ask-section')) {
+    full.innerHTML = LIVE_ASK_SECTIONS.map(([key, title]) =>
+      `<div class="live-ask-section" data-section="${key}"><div class="live-ask-label">${title}</div><div class="live-ask-value"></div></div>`).join('')
+      + '<div class="live-ask-tools"></div><div class="live-ask-content"></div>';
   }
-  const request = full.querySelector('.live-ask-request')!;
-  const question = lines.join('\n');
-  if (request.textContent !== question) request.textContent = question;
-  const tools = full.querySelector<HTMLElement>('.live-ask-tools')!;
+  const sections = liveAskSections(ask);
+  const value = (key: string) => full.querySelector<HTMLElement>(`:scope > [data-section="${key}"] > .live-ask-value`)!;
+  const setText = (el: HTMLElement, text: string) => { if (el.textContent !== text) el.textContent = text; };
+  setText(value('request'), sections.request);
+  const context = value('context');
+  setText(context, sections.context.length ? sections.context.join('\n') : 'None');
+  context.classList.toggle('is-none', !sections.context.length);
+  const camera = value('camera');
+  let count = camera.querySelector<HTMLElement>(':scope > .live-ask-camera-count');
+  if (!count) {
+    count = document.createElement('span');
+    count.className = 'live-ask-camera-count';
+    camera.appendChild(count);
+  }
+  setText(count, sections.camera);
+  // The frames themselves, when the chat keeps them: the ordinary attachment view.
+  const frames = ask.frames ?? [];
+  const framesKey = frames.map(f => f.url || f.dataUrl || '').join('|');
+  if ((camera.dataset.frames ?? '') !== framesKey) {
+    camera.dataset.frames = framesKey;
+    camera.querySelector(':scope > .line-attachments')?.remove();
+    if (frames.length) camera.appendChild(chat.renderAttachments(frames));
+  }
+  setText(value('outcome'), sections.outcome);
+  const tools = full.querySelector<HTMLElement>(':scope > .live-ask-tools')!;
   reconcileTools(tools, steps);
   tools.hidden = !steps.length;
-  const content = full.querySelector('.live-ask-content')!;
+  const content = full.querySelector(':scope > .live-ask-content')!;
   const answer = [ask.answer, verdict?.kind === 'confirmed' ? 'Confirmed' : verdict?.correction].filter(Boolean).join('\n');
   if (content.textContent !== answer) content.innerHTML = renderAgentReply(answer, escapeHtml);
-  let details = full.querySelector(':scope > details');
-  if (!ask.context.length) { details?.remove(); return; }
-  if (!details) {
-    details = document.createElement('details');
-    details.innerHTML = '<summary>Call context</summary><div></div>';
-    full.appendChild(details);
-  }
-  const digest = details.querySelector('div')!;
-  const context = ask.context.join('\n');
-  if (digest.textContent !== context) digest.textContent = context;
 }
 
 function renderActivityRowBody(row: HTMLElement, spec: ActivityRowSpec): void {

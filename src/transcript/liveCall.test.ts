@@ -225,7 +225,7 @@ describe('live #2: a call in progress, lines in arrival order around the card an
   });
 });
 
-import { liveAskView, liveAskSummary, liveReplyView } from './liveCall.ts';
+import { liveAskView, liveAskSections, liveAskSummary, liveReplyView } from './liveCall.ts';
 
 describe('a live call asking the agent (origin live_ask)', () => {
   it('shows the request; the digest is the context behind it', () => {
@@ -496,6 +496,41 @@ describe('sage.2 hand-overs', () => {
       assert.equal(liveAskSummary(row.liveAsk),
         'Asked the agent: Tomorrow?' + (spoken === 'no' ? ' · not spoken' : spoken === 'cut' ? ' · cut off' : ''));
     }
+  });
+
+  it('the expanded row shows the request as sent, the call lines, the frames and the outcome', () => {
+    const meta = { ...scope, kind: 'delegate' as const, call_id: 'd', request: 'Tomorrow?', user_message_id: 'umsg_1',
+      sent_request: '[Atlas refers to you, the agent.]\nTomorrow?', context: ['User: and tomorrow?', 'Voice: Let me check.'],
+      pictures: 2 };
+    const frames = [1, 2].map(i => ({ url: `/api/parley/uploads/umsg_1/${i}`, mimeType: 'image/jpeg', fileName: `frame-${i}.jpg` }));
+    const chat = 'parley:sections-new';
+    store.getState(chat).durable = [{ ...ask, live_ask: meta, attachments: frames } as any,
+      { ...a('msg_d', 'Dentist at nine.', T0 + 1000), live_ask: meta }, target];
+    noteLiveRows(chat, { rows: [], completion: { ...meta, answer: 'Dentist at nine.', spoken: 'cut', answered_ms: 4200 } });
+    const row = project(store.getState(chat)).find(s => s.kind === 'activityRow');
+    assert.ok(row?.kind === 'activityRow' && row.liveAsk);
+    assert.equal(row.liveAsk.frames?.length, 2);
+    assert.deepEqual(liveAskSections(row.liveAsk), {
+      request: '[Atlas refers to you, the agent.]\nTomorrow?',
+      context: ['User: and tomorrow?', 'Voice: Let me check.'],
+      camera: '2 frames',
+      outcome: 'Answered in 4.2 s · cut off',
+    });
+    // The summary line keeps the short request.
+    assert.equal(liveAskSummary(row.liveAsk), 'Asked the agent: Tomorrow? · cut off');
+  });
+
+  it('a row from before sent_request shows what it has', () => {
+    const old = { ...scope, kind: 'delegate' as const, call_id: 'd', request: 'Tomorrow?', user_message_id: 'umsg_1', context: ['User: hi', ''] };
+    const specs = project(state({ durable: [{ ...ask, live_ask: old }, { ...a('msg_d', 'Free.', T0 + 1000), live_ask: old }, target] }));
+    const row = specs.find(s => s.kind === 'activityRow');
+    assert.ok(row?.kind === 'activityRow' && row.liveAsk);
+    assert.deepEqual(liveAskSections(row.liveAsk), { request: 'Tomorrow?', context: ['User: hi'], camera: 'None', outcome: 'Answered' });
+    // A text-only row (no metadata at all): parsed from what was sent.
+    const parsed = liveAskView('[Live call, the last things said (most recent last)]\nUser: hi\n\n[Request from the live call]\nBook it');
+    assert.deepEqual(liveAskSections(parsed), { request: 'Book it', context: ['User: hi'], camera: 'None', outcome: 'No answer yet' });
+    assert.equal(liveAskSections({ ...parsed, answeredMs: 12_400, verdict: { kind: 'confirmed' }, pictures: 1 }).outcome, 'Answered in 12 s · confirmed');
+    assert.equal(liveAskSections({ ...parsed, pictures: 1 }).camera, '1 frame');
   });
 
   it('leaves missing targets unmarked and keeps a validated You', () => {

@@ -439,10 +439,17 @@ during playback. Interruption freezes the heard prefix and marks it
 A fresh history load can only show flags the backend retains.
 
 An `origin: "live_ask"` turn appears as a collapsed activity row under
-the matching voice line. Expand it to read the request, camera picture
-count, tool steps and agent reply. *Call context* reveals the digest before
-`[Request from the live call]`. A delegation also keeps the agent's
-written answer in the thread.
+the matching voice line. Expanded, it shows what the agent was given and
+how it went, in order: **Request** (`live_ask.sent_request`: the request
+exactly as sent, preamble lines included; older rows show the short
+`request`), **Context from the call** (`context`: the digest lines as sent,
+or "None"), **Camera** (`pictures`: "3 frames" / "None", with the frames
+themselves when the chat keeps them as the turn's image attachments) and
+**Outcome** (`answered_ms`, set with the completion, and `spoken` or a
+check's verdict), then the tool steps and the agent's reply. The bridge
+splits the text it sends (`sent_parts`): only the two bracketed section
+headers are not shown. A delegation also keeps the agent's written answer
+in the thread.
 
 Sage 2.1 rows carry versioned `live_ask` metadata. Web and iPhone
 scope each join to `live_call` and `generation`. The agent turn and

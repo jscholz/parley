@@ -7724,6 +7724,15 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 .live-ask .ar-summary-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .live-ask .activity-row-full { white-space: pre-wrap; overflow-wrap: anywhere; }
 .live-ask-content { color: var(--fg); }
+.live-ask-section { margin: 0 0 8px; }
+.live-ask-label {
+  font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 2px;
+}
+.live-ask-value { color: var(--fg); }
+.live-ask-value.is-none { color: var(--muted); }
+.live-ask .live-ask-value .line-attachments { margin-top: 4px; white-space: normal; }
+.live-ask .live-ask-value .line-attachments img { max-width: 96px; max-height: 96px; }
 .live-ask summary { cursor: pointer; }
 .live-verdict { flex: none; font-size: 13px; color: var(--muted); }
 .live-verdict[data-verdict="corrected"] {

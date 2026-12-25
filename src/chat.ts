@@ -1450,6 +1450,130 @@ function wireMessageActions(root: HTMLElement): void {
   });
 }
 
+/** A message's files as the transcript shows them (`.line-attachments`):
+ *  image thumbnails (tap → the viewer), inline video, audio players, PDF
+ *  and file chips, and a download link per durable copy. Shared by user
+ *  bubbles and the live-call hand-over row's camera frames. */
+export type LineAttachment = { dataUrl?: string; url?: string; mimeType: string; fileName?: string; size?: number; purged?: boolean; thumbUrl?: string };
+
+export function renderAttachments(attachments: LineAttachment[]): HTMLElement {
+  const attDiv = document.createElement('div');
+  attDiv.className = 'line-attachments';
+  for (const att of attachments) {
+    // Live echo: dataUrl. Durable row (user-upload lane): url, resolved
+    // against the API origin (CAP contract) — 2026-10-11.
+    const src = att?.dataUrl || (att?.url ? apiUrl(att.url) : '');
+    if (!src) continue;
+    if (att?.purged) {
+      // Swept by the storage policy: the record that a file was sent
+      // outlives the file (Regression: show an indicator for attachments).
+      const gone = document.createElement('span');
+      gone.className = 'pdf-chip file-chip purged';
+      gone.title = 'This file was removed by the storage cleanup policy';
+      gone.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 1.5h7L13 4.5V14a.5.5 0 0 1-.5.5h-9A.5.5 0 0 1 3 14V1.5z"/><path d="M9.5 1.5V4.5H13"/><path d="M5.5 9l5 3M10.5 9l-5 3"/></svg><span class="pdf-chip-label">${escapeHtml(att.fileName || 'file')} — no longer stored</span>`;
+      attDiv.appendChild(gone);
+      continue;
+    }
+    if (att.mimeType?.startsWith('image/')) {
+      const img = document.createElement('img');
+      // HEIC/TIFF: browsers can't decode the original; the plugin wrote a
+      // JPEG beside it (2026-10-27). The viewer shows the same JPEG and
+      // keeps the original for Download.
+      const thumb = att?.thumbUrl ? apiUrl(att.thumbUrl) : '';
+      img.src = thumb || src;
+      if (thumb) { img.dataset.original = src; img.dataset.fileName = att.fileName || ''; }
+      img.alt = att.fileName || 'attachment';
+      img.title = att.fileName || 'attachment';
+      img.loading = 'lazy';
+      if (thumb || /^data:image\/hei/.test(src)) {
+        // No decoder (Chrome on a HEIC data: URL, or a thumbnail not written yet): a chip, not a broken image.
+        img.addEventListener('error', () => {
+          const chip = document.createElement('a');
+          chip.className = 'pdf-chip file-chip'; chip.href = src; chip.download = att.fileName || 'image';
+          chip.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 11l4-4 3 3 2-2 3 3"/></svg><span class="pdf-chip-label">${escapeHtml(att.fileName || 'image')}</span>`;
+          img.replaceWith(chip);
+        }, { once: true });
+      }
+      attDiv.appendChild(img);
+    } else if (att.mimeType?.startsWith('video/') && !/^audio\//.test(att.mimeType)) {
+      const vid = document.createElement('video');
+      vid.src = src;
+      vid.controls = true;
+      vid.preload = 'metadata';
+      vid.playsInline = true;
+      vid.title = att.fileName || 'attachment';
+      attDiv.appendChild(vid);
+    } else if (att.mimeType?.startsWith('audio/') || att.mimeType === 'application/ogg') {
+      // Voice note / recording (2026-10-25): a native player on the
+      // durable copy, with the name beside it.
+      const wrap = document.createElement('div');
+      wrap.className = 'line-audio';
+      const aud = document.createElement('audio');
+      aud.src = src;
+      aud.controls = true;
+      aud.preload = 'metadata';
+      aud.title = att.fileName || 'audio';
+      wrap.appendChild(aud);
+      const name = document.createElement('span');
+      name.className = 'line-audio-name';
+      name.textContent = att.fileName || 'audio';
+      wrap.appendChild(name);
+      attDiv.appendChild(wrap);
+    } else if (att.mimeType === 'application/pdf') {
+      // PDF chip → the in-app viewer (imageViewer.ts, via the
+      // transcript's capture-phase link handler). Prefers the durable
+      // copy (user-upload lane) so it works after a reload; a fresh
+      // send's data: URL is turned into a blob: URL by the viewer —
+      // Chrome refuses to show data: PDFs.
+      const a = document.createElement('a');
+      a.href = att?.url ? apiUrl(att.url) : src;
+      a.dataset.fileName = att.fileName || 'document.pdf';
+      a.className = 'pdf-chip';
+      a.title = att.fileName || 'PDF attachment';
+      a.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 1.5h7L13 4.5V14a.5.5 0 0 1-.5.5h-9A.5.5 0 0 1 3 14V1.5z"/><path d="M9.5 1.5V4.5H13"/></svg><span class="pdf-chip-label">${escapeHtml(att.fileName || 'PDF')}</span>`;
+      attDiv.appendChild(a);
+    } else {
+      // Any other file (text/markdown/source uploads, 2026-10-24): a
+      // named chip that opens the durable copy. The file's existence
+      // must be visible on every device, not only the one that sent it.
+      const a = document.createElement('a');
+      a.href = att?.url ? apiUrl(att.url) : src;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.dataset.fileName = att.fileName || 'file';
+      a.className = 'pdf-chip file-chip';
+      a.title = att.fileName || 'attachment';
+      const ext = String(att.fileName || '').split('.').pop() || '';
+      a.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 1.5h7L13 4.5V14a.5.5 0 0 1-.5.5h-9A.5.5 0 0 1 3 14V1.5z"/><path d="M9.5 1.5V4.5H13"/><path d="M5.5 8h5M5.5 10.5h5"/></svg><span class="pdf-chip-label">${escapeHtml(att.fileName || (ext ? `file.${ext}` : 'file'))}</span>`;
+      attDiv.appendChild(a);
+    }
+  }
+  // Download affordance for durable copies: one small link per file.
+  // (CAP's WKWebView cannot save an <a download>; hand it to the OS.)
+  const durable = attachments.filter((a: any) => a?.url && !a?.purged);
+  if (durable.length) {
+    const row = document.createElement('div');
+    row.className = 'line-attachment-downloads';
+    for (const att of durable) {
+      const a = document.createElement('a');
+      a.className = 'attachment-dl';
+      a.href = apiUrl(att.url!);
+      a.setAttribute('download', att.fileName || '');
+      a.textContent = `⤓ ${att.fileName || 'file'}${att.size ? ` (${humanSize(att.size)})` : ''}`;
+      a.title = `Download ${att.fileName || 'attachment'}`;
+      a.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!isNativeShell()) return;
+        e.preventDefault();
+        void openExternal(apiUrl(att.url!));
+      });
+      row.appendChild(a);
+    }
+    attDiv.appendChild(row);
+  }
+  return attDiv;
+}
+
 /** Append (or prepend) a line to the transcript. Returns the rendered
  *  `<div>` so callers can attach pending/failed state. Returns `null`
  *  if the transcript element hasn't been wired via `init()` yet. */
@@ -1462,7 +1586,7 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   /** Message timestamp; defaults to now. */
   timestamp?: number | Date | string;
   /** Image / video thumbnails rendered under the line. */
-  attachments?: Array<{ dataUrl?: string; url?: string; mimeType: string; fileName?: string; size?: number; purged?: boolean; thumbUrl?: string }>;
+  attachments?: LineAttachment[];
   /** TTS reply id for agent lines — links bubble to playback events
    *  (loading bar + play-icon wiring). */
   replyId?: string;
@@ -1721,120 +1845,7 @@ export function addLine(speaker: string, text: string, cls = '', opts: {
   // `type: 'image'` blocks; which models accept video is model-
   // specific (Gemini / some Gemma variants do).
   if (Array.isArray(opts.attachments) && opts.attachments.length > 0) {
-    const attDiv = document.createElement('div');
-    attDiv.className = 'line-attachments';
-    for (const att of opts.attachments) {
-      // Live echo: dataUrl. Durable row (user-upload lane): url, resolved
-      // against the API origin (CAP contract) — 2026-10-11.
-      const src = att?.dataUrl || (att?.url ? apiUrl(att.url) : '');
-      if (!src) continue;
-      if (att?.purged) {
-        // Swept by the storage policy: the record that a file was sent
-        // outlives the file (Regression: show an indicator for attachments).
-        const gone = document.createElement('span');
-        gone.className = 'pdf-chip file-chip purged';
-        gone.title = 'This file was removed by the storage cleanup policy';
-        gone.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 1.5h7L13 4.5V14a.5.5 0 0 1-.5.5h-9A.5.5 0 0 1 3 14V1.5z"/><path d="M9.5 1.5V4.5H13"/><path d="M5.5 9l5 3M10.5 9l-5 3"/></svg><span class="pdf-chip-label">${escapeHtml(att.fileName || 'file')} — no longer stored</span>`;
-        attDiv.appendChild(gone);
-        continue;
-      }
-      if (att.mimeType?.startsWith('image/')) {
-        const img = document.createElement('img');
-        // HEIC/TIFF: browsers can't decode the original; the plugin wrote a
-        // JPEG beside it (2026-10-27). The viewer shows the same JPEG and
-        // keeps the original for Download.
-        const thumb = att?.thumbUrl ? apiUrl(att.thumbUrl) : '';
-        img.src = thumb || src;
-        if (thumb) { img.dataset.original = src; img.dataset.fileName = att.fileName || ''; }
-        img.alt = att.fileName || 'attachment';
-        img.title = att.fileName || 'attachment';
-        img.loading = 'lazy';
-        if (thumb || /^data:image\/hei/.test(src)) {
-          // No decoder (Chrome on a HEIC data: URL, or a thumbnail not written yet): a chip, not a broken image.
-          img.addEventListener('error', () => {
-            const chip = document.createElement('a');
-            chip.className = 'pdf-chip file-chip'; chip.href = src; chip.download = att.fileName || 'image';
-            chip.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 11l4-4 3 3 2-2 3 3"/></svg><span class="pdf-chip-label">${escapeHtml(att.fileName || 'image')}</span>`;
-            img.replaceWith(chip);
-          }, { once: true });
-        }
-        attDiv.appendChild(img);
-      } else if (att.mimeType?.startsWith('video/') && !/^audio\//.test(att.mimeType)) {
-        const vid = document.createElement('video');
-        vid.src = src;
-        vid.controls = true;
-        vid.preload = 'metadata';
-        vid.playsInline = true;
-        vid.title = att.fileName || 'attachment';
-        attDiv.appendChild(vid);
-      } else if (att.mimeType?.startsWith('audio/') || att.mimeType === 'application/ogg') {
-        // Voice note / recording (2026-10-25): a native player on the
-        // durable copy, with the name beside it.
-        const wrap = document.createElement('div');
-        wrap.className = 'line-audio';
-        const aud = document.createElement('audio');
-        aud.src = src;
-        aud.controls = true;
-        aud.preload = 'metadata';
-        aud.title = att.fileName || 'audio';
-        wrap.appendChild(aud);
-        const name = document.createElement('span');
-        name.className = 'line-audio-name';
-        name.textContent = att.fileName || 'audio';
-        wrap.appendChild(name);
-        attDiv.appendChild(wrap);
-      } else if (att.mimeType === 'application/pdf') {
-        // PDF chip → the in-app viewer (imageViewer.ts, via the
-        // transcript's capture-phase link handler). Prefers the durable
-        // copy (user-upload lane) so it works after a reload; a fresh
-        // send's data: URL is turned into a blob: URL by the viewer —
-        // Chrome refuses to show data: PDFs.
-        const a = document.createElement('a');
-        a.href = att?.url ? apiUrl(att.url) : src;
-        a.dataset.fileName = att.fileName || 'document.pdf';
-        a.className = 'pdf-chip';
-        a.title = att.fileName || 'PDF attachment';
-        a.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 1.5h7L13 4.5V14a.5.5 0 0 1-.5.5h-9A.5.5 0 0 1 3 14V1.5z"/><path d="M9.5 1.5V4.5H13"/></svg><span class="pdf-chip-label">${escapeHtml(att.fileName || 'PDF')}</span>`;
-        attDiv.appendChild(a);
-      } else {
-        // Any other file (text/markdown/source uploads, 2026-10-24): a
-        // named chip that opens the durable copy. The file's existence
-        // must be visible on every device, not only the one that sent it.
-        const a = document.createElement('a');
-        a.href = att?.url ? apiUrl(att.url) : src;
-        a.target = '_blank';
-        a.rel = 'noopener';
-        a.dataset.fileName = att.fileName || 'file';
-        a.className = 'pdf-chip file-chip';
-        a.title = att.fileName || 'attachment';
-        const ext = String(att.fileName || '').split('.').pop() || '';
-        a.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 1.5h7L13 4.5V14a.5.5 0 0 1-.5.5h-9A.5.5 0 0 1 3 14V1.5z"/><path d="M9.5 1.5V4.5H13"/><path d="M5.5 8h5M5.5 10.5h5"/></svg><span class="pdf-chip-label">${escapeHtml(att.fileName || (ext ? `file.${ext}` : 'file'))}</span>`;
-        attDiv.appendChild(a);
-      }
-    }
-    // Download affordance for durable copies: one small link per file.
-    // (CAP's WKWebView cannot save an <a download>; hand it to the OS.)
-    const durable = opts.attachments.filter((a: any) => a?.url && !a?.purged);
-    if (durable.length) {
-      const row = document.createElement('div');
-      row.className = 'line-attachment-downloads';
-      for (const att of durable) {
-        const a = document.createElement('a');
-        a.className = 'attachment-dl';
-        a.href = apiUrl(att.url!);
-        a.setAttribute('download', att.fileName || '');
-        a.textContent = `⤓ ${att.fileName || 'file'}${att.size ? ` (${humanSize(att.size)})` : ''}`;
-        a.title = `Download ${att.fileName || 'attachment'}`;
-        a.addEventListener('click', (e) => {
-          e.stopPropagation();
-          if (!isNativeShell()) return;
-          e.preventDefault();
-          void openExternal(apiUrl(att.url!));
-        });
-        row.appendChild(a);
-      }
-      attDiv.appendChild(row);
-    }
+    const attDiv = renderAttachments(opts.attachments);
     if (attDiv.children.length > 0) (div.querySelector(':scope > .bubble') || div).appendChild(attDiv);
   }
 

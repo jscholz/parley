@@ -913,6 +913,9 @@ function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): Bu
     rows.push({ kind: 'activityRow', key: 'ask:' + spec.key, timestamp: spec.timestamp,
       tools: activity?.tools ?? [], complete: activity?.complete ?? true,
       liveAsk: { request: m.request ?? '', context: m.context ?? [], pictures: m.pictures,
+        ...(typeof m.sent_request === 'string' && m.sent_request ? { sent: m.sent_request } : {}),
+        ...(typeof m.answered_ms === 'number' ? { answeredMs: m.answered_ms } : {}),
+        ...(cameraFrames(spec) ? { frames: cameraFrames(spec) } : {}),
         voicedAnswer: check ? m.voicedAnswer : undefined, answer: m.answer ?? replies[replies.length - 1]?.text,
         verdict: check ? m.verdict : undefined, spoken: check ? undefined : m.spoken } });
     anchored.set(line ?? spec, rows);
@@ -933,8 +936,8 @@ function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): Bu
       pending = undefined;
       if (spec.origin === LIVE_ASK_ORIGIN) {
         const ask = liveAskView(spec.text);
-        const images = spec.attachments?.filter(a => a.mimeType?.startsWith('image/')).length;
-        if (images) ask.pictures = Math.max(images, ask.pictures ?? 0);
+        const frames = cameraFrames(spec);
+        if (frames) { ask.frames = frames; ask.pictures = Math.max(frames.length, ask.pictures ?? 0); }
         const quote = ask.voicedAnswer ?? ask.context.filter(l => /^Voice: /.test(l)).pop()?.slice(7);
         const match = spokenTextKey(quote ?? '');
         target = undefined;
@@ -981,6 +984,13 @@ function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): Bu
 }
 
 // ── helpers ────────────────────────────────────────────────────────────
+
+/** A hand-over's camera frames, when the chat keeps them as the request's
+ *  image attachments (shown in the row with the ordinary attachment view). */
+function cameraFrames(spec: UserBubbleSpec): NonNullable<UserBubbleSpec['attachments']> | undefined {
+  const images = spec.attachments?.filter(a => a.mimeType?.startsWith('image/'));
+  return images?.length ? images : undefined;
+}
 
 function isNotificationLikeItem(item: ConversationItem): boolean {
   if (typeof item.kind === 'string' && item.kind.length > 0) return true;

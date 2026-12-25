@@ -1146,7 +1146,9 @@ POST /v1/live-rows
 and optional `reply_id` or `validated`. A turn with origin `live_ask`
 carries the same scope, kind `delegate` or `check`, `call_id`,
 `user_message_id`, request, context, pictures and optional `command_id`,
-`origin` and `voicedAnswer`. The Responses request encodes this object as
+`origin`, `voicedAnswer`, `sent_request` (the request exactly as sent) and,
+on completions, `answered_ms`. Store the object as given: fields are
+added without a version bump when an older reader cannot misread them. The Responses request encodes this object as
 a JSON string in `metadata.live_ask`. Return the object on history rows
 and envelopes for the user turn and assistant answer. Check replies are
 silent for push and unread counts.

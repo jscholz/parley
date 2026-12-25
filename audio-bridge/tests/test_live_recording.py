@@ -361,6 +361,55 @@ def test_handover_frames_the_configured_agent_even_before_transcript_arrives():
     assert prompt.endswith("[Request from the live call]\n" + request)
 
 
+def test_sent_parts_split_the_agent_text_into_request_and_call_lines():
+    from live_session import sent_parts
+    lines = [("user", "Book the  dentist"), ("assistant", "Which day?")]
+    prompt = live_voice.with_digest("Book it\nfor Friday", lines, agent_label="Atlas")
+    request, context = sent_parts(prompt)
+    # The preamble is part of the request; the call lines are exactly as sent.
+    assert request.startswith("[Live call: “Atlas” refers to you, the agent.")
+    assert request.endswith("\nBook it\nfor Friday")
+    assert context == ["User: Book the dentist", "Voice: Which day?"]
+    # Nothing is lost but the two section headers.
+    preamble, _, asked = request.partition("\n")
+    assert prompt == ("[Live call, the last things said (most recent last)]\n" + preamble + "\n"
+                      + "\n".join(context) + "\n\n[Request from the live call]\n" + asked)
+    # No digest: all of it is the request.
+    assert sent_parts("Just this") == ("Just this", [])
+    # Sage path: the library's wrapper already framed the request.
+    wrapped = live_voice.with_digest("[Atlas refers to you, the agent.]\nCheck it", lines)
+    assert sent_parts(wrapped) == ("[Atlas refers to you, the agent.]\nCheck it",
+                                   ["User: Book the dentist", "Voice: Which day?"])
+
+
+def test_sent_parts_keeps_a_meeting_notice_in_the_request():
+    from live_session import sent_parts
+    inner = "[Recent meeting transcript]\nAna: budget?\nBo: later\n\n\n[Request from the meeting]\nCheck the budget"
+    prompt = live_voice.MEETING_PREAMBLE + inner
+    request, context = sent_parts(prompt)
+    assert request == live_voice.MEETING_PREAMBLE + "Check the budget"
+    assert context == ["Ana: budget?", "Bo: later"]
+
+
+@pytest.mark.asyncio
+async def test_completion_tolerates_rows_without_the_sent_fields():
+    import live_sinks
+
+    class Agent:
+        rows = []
+
+        async def append_spoken(self, row):
+            self.rows.append(row)
+
+    agent = Agent()
+    old = dict(version=1, live_call="c", generation=1, kind="delegate", user_message_id="u",
+               request="Book it", context=["User: hi"], pictures=2)
+    await live_sinks.complete(agent, old, "Booked.", spoken="yes")
+    update = agent.rows[0]["completion"]
+    assert update["answer"] == "Booked." and update["spoken"] == "yes"
+    assert "sent_request" not in update and "answered_ms" not in update
+
+
 def test_spoken_result_is_plain_and_capped():
     md = "## Tomorrow\n\n- **Standup** at 9 ([invite](https://x.example/1))\n- Review at `2pm`\n\n| a | b |\n|---|---|\n"
     assert live_voice.plain_text(md) == "Tomorrow. Standup at 9 (invite). Review at 2pm. a b"

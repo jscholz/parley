@@ -5,6 +5,8 @@
 //       prompt, image paths and the CONFIRMED reply never show as text or bubbles
 //   T3  the verified voice bubble carries a confirmed verdict; a corrected one a corrected verdict
 //   T4  a delegation's reply stays a normal agent bubble
+//   T5  expanding a hand-over shows what the agent was given, in order:
+//       Request (exactly as sent), Context from the call, Camera (frames), Outcome
 
 import { waitForReady, pollUntil, assert, openSidebar, clickRow } from './lib.mjs';
 
@@ -16,6 +18,14 @@ export const BACKEND = 'mocked';
 const CHAT = 'parley:live-call-ux';
 const DIGEST = '[Live call, the last things said (most recent last)]\nUser: How do you describe those tiles?\nVoice: They are light beige with subtle natural variations.\n\n[Request from the live call]\n';
 const VERIFY = (q, a) => `${DIGEST}${q}\n\nThe voice model has already answered the person: "${a}"\nWrite two lines in the content field. On the first line, independently answer the question in a few words. On the last line, write exactly CONFIRMED if the voice answer agrees in meaning. Reasonable rounding and loose wording are fine. If anything is wrong, even an extra detail, write only a short spoken correction on the last line, starting with "Actually," or "Not quite,".\n\n[Image attached at: /home/x/.hermes/cache/documents/native-inputs/abc/parley-attach-1.jpg]\n[Image attached at: /home/x/.hermes/cache/documents/native-inputs/def/parley-attach-2.jpg]\n[screenshot]\n[screenshot]`;
+
+const SENT = '[Atlas refers to you, the agent.]\nRead the dentist letter on camera';
+const SECTIONS_META = {
+  version: 1, live_call: 'peer-1', generation: 1, kind: 'delegate', call_id: 'call_s1', user_message_id: 'umsg_s1',
+  request: 'Read the dentist letter on camera', sent_request: SENT,
+  context: ['User: What does the dentist letter say?', 'Voice: Let me look.'], pictures: 3,
+  answer: 'SECTIONS-ANSWER: Tuesday at nine.', spoken: 'cut', answered_ms: 6400,
+};
 
 export function MOCK_SETUP(mock) {
   const t = Date.now() / 1000 - 600;
@@ -37,6 +47,11 @@ export function MOCK_SETUP(mock) {
       { role: 'assistant', content: 'White.\nActually, the scale is white.', parley_id: 'msg_v2', timestamp: t + 8 },
       { role: 'user', origin: 'live_ask', content: `${DIGEST}What is on my calendar tomorrow?`, parley_id: 'umsg_d1', timestamp: t + 9 },
       { role: 'assistant', content: 'DELEGATION-ANSWER-MARK: two meetings tomorrow.', parley_id: 'msg_d1', timestamp: t + 10 },
+      live('user', 'What does the dentist letter say?', 'live_u3', 11),
+      live('assistant', 'Let me look.', 'live_a3', 12),
+      { role: 'user', origin: 'live_ask', content: `${DIGEST}${SENT}`, parley_id: 'umsg_s1', timestamp: t + 13, live_ask: SECTIONS_META,
+        attachments: [1, 2, 3].map(i => ({ url: `/api/parley/uploads/umsg_s1/${i}`, mimeType: 'image/jpeg', fileName: `frame-${i}.jpg`, size: 900 })) },
+      { role: 'assistant', content: 'SECTIONS-ANSWER: Tuesday at nine.', parley_id: 'msg_s1', timestamp: t + 14, live_ask: SECTIONS_META },
     ],
   });
 }
@@ -70,7 +85,7 @@ export default async function run({ page, log }) {
   assert(/s0|user/.test(s.user1) && !/live-ask/.test(s.user1), `T1: user line not a user bubble (${s.user1})`);
   assert(s.wave && /voice-bubble/.test(s.voice1) && s.plain, 'T1: voice alone has a tinted waveform bubble');
   assert(/agent|assistant|s1/.test(s.voice1), `T1: voice line not an agent bubble (${s.voice1})`);
-  assert(s.handovers === 3, `T2: expected 3 hand-over rows, got ${s.handovers}`);
+  assert(s.handovers === 4, `T2: expected 4 hand-over rows, got ${s.handovers}`);
   assert(!s.prompt, 'T2: supervisor prompt / image paths visible while collapsed');
   assert(!s.confirmedBubble, 'T2: CONFIRMED reply shown as a bubble');
   assert(s.v1 === 'confirmed', `T3: first voice line verdict ${s.v1}`);
@@ -80,5 +95,22 @@ export default async function run({ page, log }) {
   await check.locator('.activity-row-summary').click();
   assert(await check.locator('.tool-row:visible').count() === 2, 'both vision steps appear inside the check');
   assert(await check.locator('.live-ask-content').innerText().then(t => t.includes('Light beige')), 'answer below tools');
+  // T5: the delegation with the new metadata, collapsed until asked.
+  const row = page.locator('#transcript .live-ask').filter({ hasText: 'Read the dentist letter' });
+  assert(!(await row.locator('.live-ask-section').first().isVisible()), 'T5: sections visible while collapsed');
+  await row.locator('.activity-row-summary').click();
+  const sections = await pollUntil(page, () => {
+    const el = Array.from(document.querySelectorAll('#transcript .live-ask')).find(r => /Read the dentist letter/.test(r.textContent || ''));
+    const shown = el && Array.from(el.querySelectorAll('.live-ask-section')).filter(x => x.getClientRects().length);
+    if (!shown || shown.length !== 4) return null;
+    return shown.map(x => ({ label: x.querySelector('.live-ask-label').innerText.trim(), value: x.querySelector('.live-ask-value').innerText.trim(),
+      images: x.querySelectorAll('.line-attachments img').length }));
+  }, null, { timeout: 5000, label: 'T5: expanded hand-over did not show four sections' });
+  log(JSON.stringify(sections));
+  assert(sections.map(x => x.label.toLowerCase()).join('|') === 'request|context from the call|camera|outcome', `T5: section order ${sections.map(x => x.label)}`);
+  assert(sections[0].value === SENT, `T5: request ${JSON.stringify(sections[0].value)}`);
+  assert(sections[1].value.includes('User: What does the dentist letter say?') && sections[1].value.includes('Voice: Let me look.'), `T5: context ${sections[1].value}`);
+  assert(sections[2].value.startsWith('3 frames') && sections[2].images === 3, `T5: camera ${JSON.stringify(sections[2])}`);
+  assert(sections[3].value === 'Answered in 6.4 s · cut off', `T5: outcome ${sections[3].value}`);
   await page.screenshot({ path: process.env.SMOKE_SHOT || '/tmp/live-call-transcript.png' });
 }

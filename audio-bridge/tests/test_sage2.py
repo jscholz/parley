@@ -218,9 +218,18 @@ async def test_hosted_check_keeps_turn_and_reply_ids(monkeypatch):
         assert post["live_ask"]["kind"] == "check"
         assert post["live_ask"]["call_id"] == "c"
         assert post["live_ask"]["reply_id"] == "r"
+        # The hand-over row's disclosure: the request exactly as the agent got
+        # it (everything after the request header), the call lines as sent, the frames.
+        sent = post["live_ask"]["sent_request"]
+        assert sent.endswith('Capital? The voice model has already answered the person: "Paris." Write two lines')
+        assert all(line in post["text"] for line in sent.splitlines())
+        assert post["live_ask"]["pictures"] == 0
+        assert all(line.strip() and not line.startswith("[") for line in post["live_ask"]["context"])
         await proxy.agent_replies("Paris\nCONFIRMED")
         await until(lambda: proxy.live_rows and server.sent("conversation.item.create"))
         update = proxy.live_rows[0]["completion"]
+        assert isinstance(update["answered_ms"], int) and update["answered_ms"] >= 0
+        assert update["sent_request"] == sent
         assert update["user_message_id"] == post["user_message_id"]
         assert update["answer"] == "Paris" and update["verdict"]["kind"] == "confirmed"
         assert not server.sent("response.create")

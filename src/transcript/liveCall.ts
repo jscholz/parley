@@ -54,6 +54,11 @@ export interface LiveAsk {
   request: string;
   context: string[];
   pictures?: number;
+  /** The request exactly as the agent got it (LiveMeta.sent_request). */
+  sent?: string;
+  answeredMs?: number;
+  /** The camera frames sent, when the chat keeps them as attachments. */
+  frames?: import('../chat.ts').LineAttachment[];
   voicedAnswer?: string;
   answer?: string;
   verdict?: LiveVerdict;
@@ -112,6 +117,40 @@ export function liveAskSummary(ask: LiveAsk): string {
   const summary = ask.voicedAnswer ? `${name} checked: ${ask.request}` : `Asked the ${name.toLowerCase()}: ${ask.request}`;
   const note = ask.spoken === 'no' || ask.spoken === 'cut' ? UNSPOKEN_NOTE[ask.spoken] : '';
   return note ? `${summary} · ${note}` : summary;
+}
+
+/** How a delegation's answer went on the call, for the row's Outcome. */
+const SPOKEN_OUTCOME: Record<'yes' | 'cut' | 'no', string> = { yes: 'spoken', cut: 'cut off', no: 'not spoken' };
+
+function fmtSeconds(ms: number): string {
+  return ms < 10_000 ? `${(Math.max(0, ms) / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`;
+}
+
+export interface LiveAskSections {
+  request: string;
+  /** The call lines the agent got; empty = none. */
+  context: string[];
+  camera: string;
+  outcome: string;
+}
+
+/** The expanded hand-over row, in order: what the agent was asked (exactly,
+ *  when the row carries it), the call lines sent with it, the camera frames,
+ *  and how it went. Rows from before `sent_request` show what they have. */
+export function liveAskSections(ask: LiveAsk): LiveAskSections {
+  const n = Math.max(ask.pictures ?? 0, ask.frames?.length ?? 0);
+  const parts: string[] = [];
+  if (typeof ask.answeredMs === 'number' && Number.isFinite(ask.answeredMs)) parts.push(`answered in ${fmtSeconds(ask.answeredMs)}`);
+  else if (ask.answer?.trim()) parts.push('answered');
+  if (ask.verdict) parts.push(ask.verdict.kind);
+  else if (ask.spoken && SPOKEN_OUTCOME[ask.spoken]) parts.push(SPOKEN_OUTCOME[ask.spoken]);
+  const outcome = parts.join(' · ');
+  return {
+    request: ask.sent ?? ask.request,
+    context: ask.context.filter(line => line.trim()),
+    camera: n ? `${n} frame${n === 1 ? '' : 's'}` : 'None',
+    outcome: outcome ? outcome[0].toUpperCase() + outcome.slice(1) : 'No answer yet',
+  };
 }
 
 /** WebRTC supplies a continuous track with no item timestamps. Start at

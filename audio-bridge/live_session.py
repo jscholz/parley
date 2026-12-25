@@ -1413,18 +1413,23 @@ class VoiceSession:
                 if not wrapped:
                     prompt = wrap_request(self.context, prompt, profile(self.config, self.identity))
             if meta:
-                context = prompt.split("[Request from")[0].splitlines()[1:]
                 if self.config.meeting:
                     meta["meeting"] = True
                 meta.setdefault("kind", "delegate")
                 meta.setdefault("request", request.split("\n")[-1] if wrapped else request)
-                meta["context"] = [line for line in context if not line.startswith("[Live call:")]
+                # What the agent is given, split for the hand-over row's disclosure: the
+                # request as sent and the call lines as sent (sent_parts). The frame
+                # count (``pictures``) is set when the attachments are chosen.
+                meta["sent_request"], meta["context"] = sent_parts(prompt)
                 if not self.client or not self.sage2:
                     hosted_request(meta)
             reply = await self.sinks.ask(
                 prompt, self.config.agent_timeout_s,
                 attachments=attachments, **({"live_ask": meta} if meta else {}),
             )
+            if meta and reply.ok:
+                # From the ask to the answer, including any wait behind an earlier request.
+                meta["answered_ms"] = int((time.monotonic() - started) * 1000)
             if reply.ok and self._tracks(meta):
                 # One completion, once the call knows whether it was spoken.
                 self._await_speech(meta, reply.text)
@@ -1569,6 +1574,39 @@ def with_digest(request: str, lines, *, agent_label: Optional[str] = None) -> st
         "[Live call, the last things said (most recent last)]\n" + "\n".join(rendered)
         + "\n\n[Request from the live call]\n" + request
     )
+
+
+#: Section headers in the text handed to the agent (with_digest, request_agent).
+DIGEST_HEADERS = ("[Live call, the last things said (most recent last)]", "[Recent meeting transcript]")
+REQUEST_HEADERS = ("[Request from the live call]", "[Request from the meeting]")
+#: A digest line that is not something said: who "the agent" is on this call.
+_PREAMBLE_PREFIX = "[Live call:"
+
+
+def sent_parts(prompt: str) -> Tuple[str, list]:
+    """The text handed to the agent as (request, digest lines), for the
+    hand-over row (``live_ask.sent_request`` / ``context``). Nothing is left
+    out but the two section headers, which the row's own section titles
+    replace: the request keeps every preamble line (a meeting's notice, who
+    "the agent" is) and the request itself verbatim; the digest keeps the
+    call's lines exactly as sent. A text without a digest is all request."""
+    for header in REQUEST_HEADERS:
+        head, sep, request = prompt.partition("\n\n" + header + "\n")
+        if sep:
+            break
+    else:
+        return prompt, []
+    lines = head.split("\n")
+    start = next((i for i, line in enumerate(lines) if line in DIGEST_HEADERS), None)
+    if start is None:
+        return prompt, []
+    live = lines[start] == DIGEST_HEADERS[0]
+    digest = lines[start + 1:]
+    preamble = [line for line in digest if live and line.startswith(_PREAMBLE_PREFIX)]
+    said = [line for line in digest if not (live and line.startswith(_PREAMBLE_PREFIX))]
+    while said and not said[-1].strip():
+        said.pop()   # a stored transcript's closing newline, not a line
+    return "\n".join(lines[:start] + preamble + [request]), said
 
 
 async def meeting_context(url, chat):

@@ -204,6 +204,13 @@ export interface LiveMeta {
    *  late). Absent until the call knows. The full answer is always the
    *  agent's written reply in the chat. */
   spoken?: 'yes' | 'cut' | 'no';
+  /** What the agent was given, for the row's disclosure (audio-bridge
+   *  live_session.py sent_parts): the request exactly as sent, preamble
+   *  lines included (`context` holds the call lines as sent, `pictures`
+   *  the camera frames attached). Absent on rows from before 2026-12-25. */
+  sent_request?: string;
+  /** From the ask to the agent's answer, ms. Set with the completion. */
+  answered_ms?: number;
   voicedAnswer?: string;
   answer?: string;
   verdict?: { kind: 'confirmed' } | { kind: 'corrected'; correction: string };
