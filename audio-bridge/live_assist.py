@@ -99,6 +99,12 @@ class BridgeLink:
             # The one-call audit that replaces supervisor + check + backend. "shadow" acts on the
             # current path and only logs what the merged audit would have done, for comparison.
             audit=cfg.audit,
+            # Strip recognised text that matches what the agent was playing. The library turns
+            # this on by itself only for raw-echo sessions; on a call where the phone cancels
+            # echo, a faint tail of a reply ("Sure.") still reached speech-to-text and was filed
+            # as the caller's line (2026-12-25). Clients report what they played, so the filter
+            # compares against played audio.
+            self_speech_filter=True,
         )
         self.assist.observe_context(port.seed)
         self.reader = asyncio.create_task(self.assist.run())
