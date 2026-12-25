@@ -221,9 +221,7 @@ struct SettingsScreen: View {
             }
             Section {
                 NavigationLink { VoiceSettings(model: model) } label: { SettingsLabel("Voice", icon: "waveform") }
-                if advanced {
-                    NavigationLink { MeetingsSettings() } label: { SettingsLabel("Meetings", icon: "person.2") }
-                }
+                NavigationLink { MeetingsSettings(model: model) } label: { SettingsLabel("Meetings", icon: "person.2") }
             }
             if advanced {
                 Section {
@@ -237,7 +235,7 @@ struct SettingsScreen: View {
             Section {
                 Toggle(isOn: $advanced) { SettingsLabel("Advanced settings", icon: "slider.horizontal.3") }
             } footer: {
-                Text("Shows every setting, as the web app's Advanced mode does: Meetings, Tasks, Usage, Skills and Memory files, plus the advanced rows inside each section. On this phone only. Hotkeys and window layout are desktop-only and stay in the web app.")
+                Text("Shows every setting, as the web app's Advanced mode does: Tasks, Usage, Skills and Memory files, plus the advanced rows inside each section. On this phone only. Hotkeys and window layout are desktop-only and stay in the web app.")
             }
         }
         .settingsListStyle()
@@ -435,18 +433,11 @@ private struct VoiceSettings: View {
             // VERIFY-COMPILE: Check multiline profile fields and Save in the Voice list.
             Section("Agent profile") {
                 TextField("Name", text: $profileName)
-                Text("Leave blank to display “Agent” with no wake name. In When addressed mode, include the agent and address it generically.")
+                Text("Leave blank to display “Agent” with no wake name.")
                     .font(.caption).foregroundStyle(.secondary)
                 TextField("Also answers to", text: $aliases, prompt: Text("Also answers to (comma-separated)"))
                 TextField("About the agent", text: $about, axis: .vertical)
                     .lineLimit(2...6)
-                Picker("Agent speaks", selection: Binding(get: { model.string("meetingAgentSpeak", "addressed") }, set: { mode in
-                    model.setPref("meetingAgentSpeak", mode)
-                    NotificationCenter.default.post(name: LiveAgentProfile.changed, object: ["meetingAgentSpeak": mode])
-                })) {
-                    Text("When addressed").tag("addressed")
-                    Text("Freely").tag("free")
-                }
                 Button("Save profile") {
                     profileName = String(profileName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
                     model.setPref("agentName", profileName)
@@ -1143,11 +1134,26 @@ private struct SettingRow: View {
 
 /// Settings › Meetings: defaults for the next recording made on this phone (per device, as on the web).
 private struct MeetingsSettings: View {
+    let model: SettingsModel
+    @AppStorage(AdvancedSettings.key) private var advanced = false
     @AppStorage(MeetingDefaults.diarizeKey) private var diarize = true
     @AppStorage(MeetingDefaults.autoIngestKey) private var autoIngest = true
 
     var body: some View {
         List {
+            Section {
+                // Same synced key as the meeting start menu's Agent choice (MeetingsScreen); saves on change.
+                MenuChoiceRow(title: "Agent speaks", symbol: "person.badge.plus", selection: Binding(
+                    get: { model.string("meetingAgentSpeak", "addressed") },
+                    set: { mode in
+                        model.setPref("meetingAgentSpeak", mode)
+                        NotificationCenter.default.post(name: LiveAgentProfile.changed, object: ["meetingAgentSpeak": mode])
+                    }), options: [
+                    MenuOption(value: "addressed", title: "When addressed", detail: "Speaks only when someone says its name or asks it directly."),
+                    MenuOption(value: "free", title: "Freely", detail: "May speak whenever it has something useful."),
+                ])
+            } footer: { Text("Choose when the agent talks during a meeting. Freely lets it decide for itself when to join the discussion.") }
+            if advanced {
             Section {
                 Toggle(isOn: $diarize) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -1162,6 +1168,7 @@ private struct MeetingsSettings: View {
                     }
                 }
             } footer: { Text("Used for the next meeting you start on this phone.") }
+            }
         }
         .settingsListStyle()
         .navigationTitle("Meetings")
