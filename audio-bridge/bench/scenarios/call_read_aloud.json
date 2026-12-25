@@ -1,0 +1,33 @@
+{
+  "settings": {
+    "speak": "always",
+    "input": {
+      "echo": "cancelled"
+    },
+    "interrupt_response": true
+  },
+  "acoustics": {
+    "mode": "none",
+    "gain": 0.6,
+    "delay": 0,
+    "jitter_ms": 100
+  },
+  "active_assist": true,
+  "seconds": 190,
+  "lines": [
+    {
+      "at": 1,
+      "text": "Can you read me the full setup instructions for the new router, word for word?",
+      "decision": "delegate"
+    }
+  ],
+  "agent": {
+    "answer": "The first step is to unplug the old router and wait thirty seconds before connecting the new one. Connect the cable from the wall socket to the port marked internet on the back of the new router. Plug in the power supply and wait until the front light turns a steady white, which takes about two minutes. On your phone, open the wireless settings and join the network printed on the label under the router. The password for that first connection is printed on the same label, just below the network name. Open a browser and go to the setup page, where you will be asked to choose a new network name. Pick a new password of at least twelve characters and write it down somewhere safe. The router will restart once, and every device will need to join the new network with the new password. After the restart, check for a firmware update in the settings page and install it if one is offered. Place the router in an open spot near the middle of the house, away from thick walls and large metal objects. If the upstairs rooms have a weak signal, the second unit in the box can be paired by pressing its button once. The second unit shows a green light when the link is good and an orange light when it is too far away. Finally, the guest network can be switched on from the same settings page with its own separate password.",
+    "delay": 4
+  },
+  "expect": {
+    "replies_min": 1,
+    "false_interrupts_max": 0,
+    "handover_spoken_within_s": 14
+  }
+}
