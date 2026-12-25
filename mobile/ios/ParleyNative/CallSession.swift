@@ -995,16 +995,29 @@ struct RealtimeNotices: View {
 struct CallMuteButton: View {
     let call: CallSession
 
+    // The call's mute toggle, beside the hang-up. Never red (hang-up is the only red control): unmuted is an
+    // outlined mic in the text colour; muted is a slashed mic on the warning tint, with the word "Muted". Same
+    // look and labels as the web composer. No animation, so the state change lands with the tap.
     var body: some View {
         Button { call.toggleMute() } label: {
-            Image(systemName: call.muted ? "mic.slash.circle.fill" : "mic.circle.fill")
-                .font(.system(size: 30))
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(call.muted ? Theme.Colors.onDanger : Theme.Colors.onAccent,
-                                 call.muted ? Theme.Colors.danger : Theme.Colors.accent)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }.accessibilityLabel(call.muted ? "Unmute" : "Mute")
+            HStack(spacing: Theme.Space.xs) {
+                if call.muted {
+                    Text("Muted").font(Theme.Fonts.caption.weight(.semibold)).foregroundStyle(Theme.Colors.text)
+                }
+                Image(systemName: call.muted ? "mic.slash.fill" : "mic")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(call.muted ? Theme.Colors.onWarning : Theme.Colors.text)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(call.muted ? Theme.Colors.warning : Color.clear))
+                    .overlay(Circle().strokeBorder(call.muted ? Color.clear : Theme.Colors.text.opacity(0.55), lineWidth: 1.5))
+                    .frame(width: 44, height: 44)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .transaction { $0.animation = nil }
+        .accessibilityLabel(call.muted ? "Unmute microphone" : "Mute microphone")
+        .accessibilityAddTraits(call.muted ? .isSelected : [])
     }
 }
 
