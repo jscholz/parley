@@ -31,10 +31,19 @@ test('restoreRememberedTab validates the stored id', () => {
   assert.equal(restoreRememberedTab(undefined, TABS, 'missing'), 'doc');
 });
 
-test('go-to never closes: same tab on screen is a no-op', () => {
+test('go-to never closes: same tab on screen at its root is a no-op', () => {
   assert.equal(goToAction({ open: true, activeTab: 'pins', target: 'pins' }), 'none');
+  assert.equal(goToAction({ open: true, activeTab: 'doc', target: 'doc', atRoot: true }), 'none');
   assert.equal(goToAction({ open: true, activeTab: 'doc', target: 'pins' }), 'select');
   assert.equal(goToAction({ open: false, activeTab: 'pins', target: 'pins' }), 'select');
+});
+
+test('go-to on the showing tab in a sub-view returns to its root', () => {
+  assert.equal(goToAction({ open: true, activeTab: 'doc', target: 'doc', atRoot: false }), 'root');
+  // Closed: a plain select (opens on the tab as it was left).
+  assert.equal(goToAction({ open: false, activeTab: 'doc', target: 'doc', atRoot: false }), 'select');
+  // Another tab: select, whatever the target's own view is.
+  assert.equal(goToAction({ open: true, activeTab: 'pins', target: 'doc', atRoot: false }), 'select');
 });
 
 test('arrow keys rove across tabs and wrap', () => {

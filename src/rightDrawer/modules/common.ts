@@ -35,3 +35,38 @@ export function rowTooltip(target: HTMLElement, titleEl: HTMLElement, fullTitle:
   target.addEventListener('pointerenter', apply);
   target.addEventListener('focus', apply);
 }
+
+/** The Documents list's group header (2026-12-25): one component for
+ *  Open, Recently closed and Recently Deleted — chevron · "Label (n)" ·
+ *  optional right-hand note — a button with aria-expanded/aria-controls
+ *  (Enter/Space toggle as for any button). `onToggle` gets the new state;
+ *  the caller shows/hides the controlled list and remembers it. */
+export function buildGroupHeader(opts: {
+  label: string; count: number; note?: string; expanded: boolean; controls: string;
+  extraClass?: string; chevron: string; onToggle: (expanded: boolean) => void;
+}): HTMLButtonElement {
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'doc-group-toggle' + (opts.extraClass ? ` ${opts.extraClass}` : '');
+  toggle.setAttribute('aria-expanded', String(opts.expanded));
+  toggle.setAttribute('aria-controls', opts.controls);
+  const caret = document.createElement('span');
+  caret.className = 'recently-deleted-caret';
+  caret.innerHTML = opts.chevron;
+  const label = document.createElement('span');
+  label.className = 'recently-deleted-label doc-group-label';
+  label.textContent = `${opts.label} (${opts.count})`;
+  toggle.append(caret, label);
+  if (opts.note) {
+    const hint = document.createElement('span');
+    hint.className = 'recently-deleted-hint';
+    hint.textContent = opts.note;
+    toggle.appendChild(hint);
+  }
+  toggle.onclick = () => {
+    const next = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.setAttribute('aria-expanded', String(next));
+    opts.onToggle(next);
+  };
+  return toggle;
+}

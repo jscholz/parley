@@ -29,10 +29,17 @@ export function restoreRememberedTab(stored: string | null | undefined, tabs: re
   return tabs.includes(fallback) ? fallback : (tabs[0] ?? fallback);
 }
 
-/** What a "go to tab" press does: 'none' when that tab is already on
- *  screen (go-to never closes), otherwise 'select' (switch + open). */
-export function goToAction(opts: { open: boolean; activeTab: string; target: string }): 'none' | 'select' {
-  return opts.open && opts.activeTab === opts.target ? 'none' : 'select';
+/** What a "go to tab" press does (tab click, ⌘1/2/3, ⌘⇧P/⌘⇧E):
+ *  - 'select': another tab is showing, or the drawer is closed → switch
+ *    to the target and open;
+ *  - 'root': the target is already showing but on a sub-view (the
+ *    Documents tab with a reader open) → back to that tab's root (the
+ *    list), drawer stays open;
+ *  - 'none': the target is already showing at its root (go-to never
+ *    closes). `atRoot` defaults to true for tabs without sub-views. */
+export function goToAction(opts: { open: boolean; activeTab: string; target: string; atRoot?: boolean }): 'none' | 'select' | 'root' {
+  if (!opts.open || opts.activeTab !== opts.target) return 'select';
+  return opts.atRoot === false ? 'root' : 'none';
 }
 
 /** Roving focus across a tablist (WAI-ARIA tabs pattern): the index the

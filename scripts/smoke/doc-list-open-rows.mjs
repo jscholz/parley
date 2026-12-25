@@ -4,7 +4,7 @@
 //
 // Covered here:
 //   1. One open row per doc, INSERTION order (not the shelf's
-//      newest-first), each with the open dot; no hairline when nothing
+//      newest-first), each with the open dot; no closed group when nothing
 //      was closed.
 //   2. Glyph anatomy: plain docs carry their kind glyph; capture docs
 //      keep the record glyph.
@@ -68,8 +68,8 @@ export default async function run({ page, log, mock }) {
   assert(r[0].kind && r[1].kind && !r[0].capture, `plain docs carry their kind glyph: ${JSON.stringify(r)}`);
   assert(r[2].capture, `the capture doc keeps the record glyph: ${JSON.stringify(r)}`);
   assert(r[2].active, 'the doc last read (the capture) is the active row');
-  const hair = await page.evaluate(() => !!document.querySelector('#doc-drawer-body .doc-shelf-hairline'));
-  assert(!hair, 'no hairline while nothing was closed');
+  const closedGroup = await page.evaluate(() => !!document.querySelector('#doc-drawer-body .recently-closed'));
+  assert(!closedGroup, 'no closed group (and no separator) while nothing was closed');
   log('1–2 three open rows in insertion order, dots, glyphs ✓');
 
   // 3 — a row click switches the reader; the active row tracks it.

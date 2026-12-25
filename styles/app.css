@@ -5949,7 +5949,6 @@ body.doc-fullscreen-open { overflow: hidden; }
    the session-row values (fg 6% / 10%) so both drawers speak one
    language. */
 .doc-shelf-list { list-style: none; margin: 0 -6px; padding: 0 6px; flex: none; }   /* the body scrolls; sections stack */
-.doc-shelf-open { margin-top: 6px; }
 .doc-shelf-item, .recently-closed-item {
   display: flex; align-items: center; gap: 2px;
   margin: 0 -6px 1px; padding: 0 4px 0 6px;
@@ -5998,13 +5997,13 @@ body.doc-fullscreen-open { overflow: hidden; }
 /* Key hints are for keyboards: none on a phone or a touch-only device. */
 @media (max-width: 699px), (hover: none) { .doc-shelf-item-key { display: none; } }
 .doc-shelf-item-date { flex: none; font-size: 13px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.doc-shelf-hairline { height: 1px; background: var(--border); margin: 6px 4px; }
-/* The closed group's caption: the Recently Deleted toggle's label voice
-   (12 px, 600, muted), but static — the closed rows are the main list. */
-.doc-shelf-caption {
-  font-size: 12px; font-weight: 600; color: var(--muted);
-  padding: 8px 2px 4px;
-}
+/* Groups (2026-12-25): Open · Recently closed · Recently Deleted, each a
+   collapsible section with the same header. Exactly one line between
+   adjacent groups — the later group's top border (Recently Deleted keeps
+   its own top border also under the empty state, as before). */
+.doc-group { flex: none; text-align: left; }
+.doc-group ~ .doc-group { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 2px; }
+.doc-group-open { margin-top: 2px; }
 .recently-closed .doc-shelf-item-main { padding-left: 4px; }
 .recently-closed-item.busy { opacity: .55; pointer-events: none; }
 /* Close (open rows only): where a pointer can hover, the × takes the
@@ -6037,9 +6036,6 @@ body.doc-fullscreen-open { overflow: hidden; }
    bottom of the Docs LIST view (and under the empty state): quiet,
    muted chrome — a trash drawer, not a feature — that self-hides when
    nothing is deleted. */
-/* (.recently-closed used to share this rule — its border-top drew a
-   second line under the open/closed hairline; it has its own rule now.) */
-.recently-closed { flex: none; text-align: left; }
 .recently-deleted {
   flex: none;
   border-top: 1px solid var(--border);
@@ -6050,7 +6046,7 @@ body.doc-fullscreen-open { overflow: hidden; }
   text-align: left;
 }
 .recently-deleted[hidden] { display: none; }
-.recently-deleted-toggle {
+.recently-deleted-toggle, .doc-group-toggle {
   display: flex; align-items: center; gap: 6px; width: 100%;
   background: none; border: none; cursor: pointer; font: inherit;
   font-size: 12px; font-weight: 600; color: var(--muted);
@@ -6058,12 +6054,13 @@ body.doc-fullscreen-open { overflow: hidden; }
   min-height: 32px;
   touch-action: manipulation; -webkit-tap-highlight-color: rgba(0,0,0,0);
 }
-.recently-deleted-toggle:hover { color: var(--fg); }
+.recently-deleted-toggle:hover, .doc-group-toggle:hover { color: var(--fg); }
+.doc-group-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: 6px; }
 .recently-deleted-caret {
   display: inline-flex; transition: transform 0.15s ease;
   font-size: 14px; line-height: 1;
 }
-.recently-deleted-toggle[aria-expanded="true"] .recently-deleted-caret {
+.doc-group-toggle[aria-expanded="true"] .recently-deleted-caret {
   transform: rotate(90deg);
 }
 .recently-deleted-hint { margin-left: auto; font-weight: 400; font-size: 11px; }

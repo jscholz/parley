@@ -71,9 +71,10 @@ export function toggleRightDrawer(): boolean {
 }
 
 /** "Go to tab" (⌘1 / ⌘2 / ⌘3, ⌘⇧P, ⌘⇧E): open the drawer on that tab;
- *  with the tab already on screen, nothing changes (not a toggle).
- *  Documents coming from another tab shows its list, as the tab click
- *  does; a reader already in front stays. */
+ *  with the tab already on screen at its root nothing changes (not a
+ *  toggle); on a sub-view (Documents with a reader open) it returns to
+ *  the root — the list. Documents coming from another tab shows its list,
+ *  as the tab click does. Saved and Activity have no sub-views. */
 export function goToRightDrawerTab(moduleId: 'doc' | 'pins' | 'activity'): boolean {
   if (!drawerHost) return false;
   if (moduleId === 'doc') {
@@ -402,27 +403,14 @@ export function initPinDrawer(opts: {
     });
   }
 
-  // The Documents TAB aims the doc panel at its LIST (the one list:
-  // open documents first, then recently closed). Capture-phase and
-  // registered BEFORE the host wires its own capture listener on the
-  // same button, so the view is aimed by the time the host renders.
-  //   • reading a document on this tab → back to the list (the tab is the
-  //     way home; the host's go-to would otherwise do nothing here)
-  //   • coming from another tab → the list
-  //   • already on the list → nothing (tabs never close the drawer)
-  // An empty shelf has no list (the panel shows its empty state), so the
-  // reader branch is skipped there.
+  // The Documents TAB coming from another tab shows its LIST (the one
+  // list: open, recently closed, deleted). Capture-phase and registered
+  // BEFORE the host's own listener, so the view is aimed before the host
+  // renders. Reader in front → back to the list is the host's go-to rule
+  // (a sub-view returns to its root: module.isAtRoot / toRoot), the same
+  // path ⌘1 takes.
   if (docModule) {
-    document.getElementById('btn-doc-drawer-rail')?.addEventListener('click', (e) => {
-      if (drawerHost?.isOpen() && drawerHost.activeModuleId() === 'doc'
-          && docModule.getView() === 'reader' && !docModule.isEmpty()) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        e.stopPropagation();
-        docModule.setView('list');
-        drawerHost.render();
-        return;
-      }
+    document.getElementById('btn-doc-drawer-rail')?.addEventListener('click', () => {
       if (drawerHost?.activeModuleId() !== 'doc') docModule.setView('list');
     }, true);
   }

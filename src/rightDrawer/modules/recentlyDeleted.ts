@@ -38,7 +38,8 @@ import { confirmDialog } from '../../confirmDialog.ts';
 import { toast } from '../../toast.ts';
 import { listDocs, setDoc, removeDocsFor } from '../docStore.ts';
 import { refreshMeetingsIndex } from '../../capture/meetingsIndex.ts';
-import { formatRelativeTime, rowTooltip } from './common.ts';
+import { formatRelativeTime, rowTooltip, buildGroupHeader } from './common.ts';
+import { groupExpanded, setGroupExpanded } from '../groupMemory.ts';
 
 export interface DiscardedCapture {
   id: string;
@@ -105,7 +106,6 @@ export function fmtDurationMs(ms: number | null): string | null {
 // Module-level so the disclosure survives the panel's frequent
 // re-renders (every doc-changed event rebuilds the list view) and the
 // last-known rows paint instantly while the refresh is in flight.
-let expanded = false;
 let cache: DiscardedCapture[] | null = null;
 
 function lifecycleHeaders(json = false): Record<string, string> {
@@ -124,7 +124,7 @@ function lifecycleHeaders(json = false): Record<string, string> {
 export function mountRecentlyDeletedSection(host: HTMLElement): void {
   host.querySelector('.recently-deleted')?.remove();   // idempotent re-mount
   const section = document.createElement('div');
-  section.className = 'recently-deleted';
+  section.className = 'doc-group recently-deleted';
   section.hidden = !(cache && cache.length);
   host.appendChild(section);
   if (cache) paint(section, cache);
@@ -148,31 +148,19 @@ function paint(section: HTMLElement, rows: DiscardedCapture[]): void {
   section.innerHTML = '';
   if (!rows.length) return;
 
-  const toggle = document.createElement('button');
-  toggle.type = 'button';
-  toggle.className = 'recently-deleted-toggle';
-  toggle.setAttribute('aria-expanded', String(expanded));
-  const caret = document.createElement('span');
-  caret.className = 'recently-deleted-caret';
-  caret.innerHTML = icon('chevronRight', { size: 14 });
-  const label = document.createElement('span');
-  label.className = 'recently-deleted-label';
-  label.textContent = `Recently Deleted (${rows.length})`;
-  const hint = document.createElement('span');
-  hint.className = 'recently-deleted-hint';
-  hint.textContent = 'kept ~7 days';
-  toggle.append(caret, label, hint);
-  section.appendChild(toggle);
-
+  // The Documents list's shared group header (Open · Recently closed ·
+  // Recently Deleted, 2026-12-25); collapsed by default, remembered per
+  // device (groupMemory.ts).
   const ul = document.createElement('ul');
   ul.className = 'recently-deleted-list';
-  ul.hidden = !expanded;
+  ul.id = `recently-deleted-list-${section.parentElement?.id || 'x'}`;
+  ul.hidden = !groupExpanded('deleted');
+  section.appendChild(buildGroupHeader({
+    label: 'Recently Deleted', count: rows.length, note: 'kept ~7 days', expanded: !ul.hidden, controls: ul.id,
+    extraClass: 'recently-deleted-toggle', chevron: icon('chevronRight', { size: 14 }),
+    onToggle: (on) => { ul.hidden = !on; setGroupExpanded('deleted', on); },
+  }));
   section.appendChild(ul);
-  toggle.onclick = () => {
-    expanded = !expanded;
-    toggle.setAttribute('aria-expanded', String(expanded));
-    ul.hidden = !expanded;
-  };
 
   for (const row of rows) {
     const li = document.createElement('li');

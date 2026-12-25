@@ -11,13 +11,20 @@
 //       named Documents
 //   S1  exactly ONE separator between the open rows and the closed rows
 //       (the closed section once also drew Recently Deleted's border, a
-//       second line 14 px lower); a "Recently closed" caption only while
-//       closed rows exist; no stray line with no open rows, no closed rows,
-//       or neither
+//       second line 14 px lower); no stray line with no open rows, no
+//       closed rows, or neither
+//   C1  three collapsible groups with one header component: "Open (n)",
+//       "Recently closed (n)", "Recently Deleted (n)"; defaults Open and
+//       Recently closed expanded, Recently Deleted collapsed; a group with
+//       no rows has no header
+//   C2  toggle by click and by keyboard (Enter, Space) with aria-expanded
+//       and aria-controls; the state survives a reload
+//   C3  with Open collapsed, ⌘⌥2 still opens the second open document, and
+//       ⌘1 from its reader returns to the list (drawer stays open)
 //   T1  no row's title, tooltip or label carries a filesystem path
 //       (/home/…, a .md path, a cap_ id) — open, closed and deleted rows
 
-import { waitForReady, assert, pollUntil, waitOpenDocs, openDrawerTab } from './lib.mjs';
+import { waitForReady, assert, pollUntil, waitOpenDocs, openDrawerTab, openDocTitles } from './lib.mjs';
 
 export const NAME = 'documents-one-list';
 export const DESCRIPTION = 'Documents list: one list in insertion order (meetings interleaved), no grouping, order survives reload; ⌘⇧A toggles the drawer, ⌘⇧E goes to Activity';
@@ -59,7 +66,8 @@ const separators = (page) => page.evaluate(() => {
   }
   return {
     lines,
-    caption: root.querySelector('.doc-shelf-caption')?.textContent?.trim() || null,
+    caption: root.querySelector('.recently-closed .doc-group-label')?.textContent?.trim() || null,
+    headers: Array.from(root.querySelectorAll('.doc-group-toggle')).filter((b) => b.getBoundingClientRect().width > 0).map((b) => ({ label: b.querySelector('.doc-group-label')?.textContent?.trim(), expanded: b.getAttribute('aria-expanded'), controls: b.getAttribute('aria-controls'), controlled: !!document.getElementById(b.getAttribute('aria-controls') || '') })),
     openRows: root.querySelectorAll('.doc-shelf-open li.doc-shelf-item').length,
     closedRows: root.querySelectorAll('.recently-closed-item').length,
   };
@@ -151,7 +159,8 @@ export default async function run({ page, log, mock }) {
   // ── S1 + T1 ─────────────────────────────────────────────────────────
   await toList(page);
   const none = await separators(page);
-  assert(none.closedRows === 0 && none.caption === null && none.lines.length === 0, `S1: open rows only — no caption, no line: ${JSON.stringify(none)}`);
+  assert(none.closedRows === 0 && none.caption === null && none.lines.length === 0, `S1: open rows only — no closed header, no line: ${JSON.stringify(none)}`);
+  assert(none.headers[0]?.label === 'Open (3)' && !none.headers.some((h) => /^Recently closed/.test(h.label)), `C1: an Open header and no Recently closed header while nothing was closed, got ${JSON.stringify(none.headers)}`);
   // The proxy only records a close for a doc it knew was open.
   await pollUntil(page, () => fetch('/api/parley/docs/shelf').then((r) => r.json()).then((x) => Object.keys(x.docs || {}).length === 3), null, { timeout: 8_000, label: 'S1: the shelf push did not land' });
   const row = page.locator('#doc-drawer-body .doc-shelf-open li.doc-shelf-item').first();
@@ -161,7 +170,51 @@ export default async function run({ page, log, mock }) {
   const both = await separators(page);
   log(`S1 both groups ${JSON.stringify(both)}`);
   assert(both.lines.length === 1, `S1: exactly one line between the open and the closed rows, got ${JSON.stringify(both.lines)}`);
-  assert(both.caption === 'Recently closed', `S1: the closed group is captioned, got ${both.caption}`);
+  assert(both.caption === 'Recently closed (1)', `C1: the closed group has its header, got ${both.caption}`);
+  await pollUntil(page, () => !document.querySelector('#doc-drawer-panel .recently-deleted')?.hidden, null, { timeout: 6_000, label: 'C1: the deleted group did not show' });
+  const hdrs = (await separators(page)).headers;
+  log(`C1 headers ${JSON.stringify(hdrs)}`);
+  assert(hdrs.map((h) => `${h.label}:${h.expanded}`).join('|') === 'Open (2):true|Recently closed (1):true|Recently Deleted (1):false', `C1: three headers with their default states, got ${JSON.stringify(hdrs)}`);
+  assert(hdrs.every((h) => h.controlled), `C1: every header controls a list by id: ${JSON.stringify(hdrs)}`);
+
+  // ── C2 — click and keyboard; persistence ────────────────────────────
+  const hdr = (label) => page.locator('#doc-drawer-panel .doc-group-toggle', { hasText: label });
+  const listShown = (label) => page.evaluate((l) => { const b = Array.from(document.querySelectorAll('#doc-drawer-panel .doc-group-toggle')).find((x) => x.textContent.includes(l)); const ul = document.getElementById(b.getAttribute('aria-controls')); return { expanded: b.getAttribute('aria-expanded'), hidden: ul.hidden, visible: ul.getBoundingClientRect().height > 0 }; }, label);
+  await hdr('Open (').click();
+  await pollUntil(page, () => { const b = document.querySelector('#doc-drawer-panel .doc-group-open .doc-group-toggle'); return b.getAttribute('aria-expanded') === 'false' && document.getElementById(b.getAttribute('aria-controls')).hidden; }, null, { timeout: 3_000, label: 'C2: click did not collapse Open' });
+  await hdr('Recently closed').focus();
+  await page.keyboard.press('Enter');
+  await pollUntil(page, () => document.querySelector('#doc-drawer-panel .recently-closed .doc-group-toggle').getAttribute('aria-expanded') === 'false', null, { timeout: 3_000, label: 'C2: Enter did not collapse Recently closed' });
+  await page.keyboard.press('Space');
+  await pollUntil(page, () => document.querySelector('#doc-drawer-panel .recently-closed .doc-group-toggle').getAttribute('aria-expanded') === 'true', null, { timeout: 3_000, label: 'C2: Space did not expand Recently closed' });
+  await hdr('Recently Deleted').focus();
+  await page.keyboard.press('Space');
+  const del = await listShown('Recently Deleted');
+  assert(del.expanded === 'true' && !del.hidden && del.visible, `C2: Space should expand Recently Deleted: ${JSON.stringify(del)}`);
+  await page.reload({ waitUntil: 'load' });
+  await waitForReady(page);
+  // (The mock replays its doc_show envelopes on reconnect, which can
+  // re-open the closed doc; the group STATES are what this checks.)
+  await pollUntil(page, () => { try { return (JSON.parse(localStorage.getItem('parley.docs.v2') || '{}').docs || []).length >= 2; } catch { return false; } }, null, { timeout: 8_000, label: 'C2: docs did not come back after reload' });
+  await openDrawerTab(page, 'doc');
+  await pollUntil(page, () => !!document.querySelector('#doc-drawer-panel .doc-group-open .doc-group-toggle') && !document.querySelector('#doc-drawer-panel .recently-deleted')?.hidden, null, { timeout: 8_000, label: 'C2: groups did not render after reload' });
+  const afterReload = (await separators(page)).headers.map((h) => `${h.label.replace(/ \(\d+\)$/, '')}:${h.expanded}`).join('|');
+  assert(/^Open:false\|(Recently closed:true\|)?Recently Deleted:true$/.test(afterReload), `C2: group states must survive a reload, got ${afterReload}`);
+  log('C2 click / Enter / Space toggle; states survive a reload ✓');
+
+  // ── C3 — keys with Open collapsed ───────────────────────────────────
+  await page.evaluate(() => document.getElementById('composer-input')?.focus());
+  await page.keyboard.press('Control+Alt+Digit2');
+  await pollUntil(page, () => !!document.querySelector('#doc-drawer-body .doc-drawer-header'), null, { timeout: 4_000, label: 'C3: ⌘⌥2 must open the second document with Open collapsed' });
+  const second = await page.evaluate(() => document.querySelector('#doc-drawer-body .doc-drawer-title-text')?.textContent?.trim());
+  const order2 = await openDocTitles(page);
+  assert(second === order2[1], `C3: ⌘⌥2 opened "${second}", expected "${order2[1]}"`);
+  await page.keyboard.press('Control+Digit1');
+  await pollUntil(page, () => document.body.classList.contains('pin-drawer-open') && !!document.querySelector('#doc-drawer-panel .doc-group-open') && !document.querySelector('#doc-drawer-body .doc-drawer-header'), null, { timeout: 4_000, label: 'C3: ⌘1 from the reader must return to the list' });
+  const stillCollapsed = await page.evaluate(() => document.querySelector('#doc-drawer-panel .doc-group-open .doc-group-toggle').getAttribute('aria-expanded'));
+  assert(stillCollapsed === 'false', 'C3: opening a document from a collapsed group does not expand it');
+  await hdr('Open (').click();   // expanded again for the rest
+  log('C3 ⌘⌥2 works with Open collapsed; ⌘1 returns to the list ✓');
   const leaks = await pathLeaks(page);
   assert(leaks.length === 0, `T1: rows must not carry filesystem paths: ${JSON.stringify(leaks)}`);
   // Closed only: clear the shelf.
@@ -169,13 +222,14 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, () => document.querySelectorAll('#doc-drawer-panel .recently-closed-item').length === 3, null, { timeout: 8_000, label: 'S1: clear-all should close all three' });
   const closedOnly = await separators(page);
   log(`S1 closed only ${JSON.stringify(closedOnly)}`);
-  assert(closedOnly.openRows === 0 && closedOnly.caption === 'Recently closed', `S1: closed only keeps the caption: ${JSON.stringify(closedOnly)}`);
+  assert(closedOnly.openRows === 0 && closedOnly.caption === 'Recently closed (3)', `S1: closed only keeps its header: ${JSON.stringify(closedOnly)}`);
+  assert(!closedOnly.headers.some((h) => /^Open/.test(h.label)), `C1: no Open header with nothing open: ${JSON.stringify(closedOnly.headers)}`);
   const strayAbove = await page.evaluate(() => {
     const sec = document.querySelector('#doc-drawer-panel .recently-closed');
     const cs = getComputedStyle(sec);
-    return { hair: !!sec.querySelector('.doc-shelf-hairline'), border: parseFloat(cs.borderTopWidth) };
+    return { hair: !!sec.querySelector('.doc-shelf-hairline, [role="separator"]'), border: parseFloat(cs.borderTopWidth) };
   });
   assert(!strayAbove.hair && strayAbove.border === 0, `S1: no line above the closed rows when nothing is open: ${JSON.stringify(strayAbove)}`);
   assert((await pathLeaks(page)).length === 0, 'T1: closed rows carry no path');
-  log('S1 one separator, caption only with closed rows, no stray line; T1 no paths in rows ✓');
+  log('S1 one separator, no stray line; C1 no header for an empty group; T1 no paths in rows ✓');
 }

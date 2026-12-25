@@ -10,7 +10,8 @@
 //       and from a document reader, and reopens where it was
 //   R4  ⌃1 / ⌃2 / ⌃3 go to Documents / Saved / Activity from closed and
 //       from open; the key of the tab on screen leaves it open (go-to)
-//   R5  Documents list: open documents first, in insertion order, with an
+//   R5  Documents list (⌘1 inside a reader returns to it, focus kept in
+//       the drawer): open documents first, in insertion order, with an
 //       open dot and their ⌃⌥n hint; ⌃⌥2 switches to the second; back
 //       returns to the list; × closes one
 //   R6  keyboard only: Tab to the header toggle, Enter opens, Tab into the
@@ -177,6 +178,15 @@ export default async function run({ page, log, mock }) {
   await until(page, { open: true, tab: 'doc', reader: true, readerTitle: 'Bravo plan' }, 'R5: ⌃⌥2 must switch to the second document');
   await page.click('#doc-drawer-body .doc-drawer-back');
   await until(page, { open: true, tab: 'doc', list: true }, 'R5: back must return to the Documents list');
+  // ⌘1 / Ctrl+1 inside a document goes to the Documents root (the list),
+  // like a click on the Documents tab; the drawer stays open and focus
+  // lands somewhere sensible, never on <body>.
+  await page.click('#doc-drawer-body .doc-shelf-open li.doc-shelf-item:nth-child(1) .doc-shelf-item-main');
+  await until(page, { open: true, tab: 'doc', reader: true }, 'R5: a row click must open its reader');
+  await page.keyboard.press('Control+Digit1');
+  await until(page, { open: true, tab: 'doc', list: true }, 'R5: Ctrl+1 from a reader must return to the Documents list');
+  const focusAfter = await page.evaluate(() => { const a = document.activeElement; return { body: a === document.body || !a, id: a?.id || '', inPanel: !!a?.closest?.('#pin-drawer') }; });
+  assert(!focusAfter.body && focusAfter.inPanel, `R5: focus after Ctrl+1 must be in the drawer (tab or list), got ${JSON.stringify(focusAfter)}`);
   const first = page.locator('.doc-shelf-open li.doc-shelf-item').first();
   await first.hover();
   await first.locator('.doc-shelf-item-close').click();

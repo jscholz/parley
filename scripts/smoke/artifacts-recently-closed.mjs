@@ -2,9 +2,10 @@
 // they've created" — kept inside the canvas metaphor: the last ten shelf
 // entries the user put away, from the proxy's shelf record. Not a file
 // browser. Since 2026-12-25 (one Documents list) they are plain rows
-// with their date, below a hairline under the open documents.
+// with their date, in their own collapsible group ("Recently closed (n)")
+// under the open documents, one separator between the groups.
 //   C1  closing a doc in the reader → the list gains a row under the
-//       hairline naming it (after the shelf round-trip), with a date
+//       group header naming it (after the shelf round-trip), with a date
 //   C2  clicking that row puts it back on the shelf, in the reader; the
 //       row goes (the proxy drops reopened ids)
 //   C3  a clear-all lands every doc there, newest first, cap 10
@@ -28,7 +29,8 @@ const section = (page) => page.evaluate(() => {
   const s = document.querySelector('#doc-drawer-body .recently-closed');
   return {
     present: !!s,
-    hairline: !!s?.querySelector('.doc-shelf-hairline'),
+    header: s?.querySelector('.doc-group-toggle .doc-group-label')?.textContent?.trim() || null,
+    borderTop: s ? parseFloat(getComputedStyle(s).borderTopWidth) : 0,
     rows: Array.from(s?.querySelectorAll('.recently-closed-item .doc-shelf-item-title') || []).map((t) => t.textContent.trim()),
     dates: Array.from(s?.querySelectorAll('.recently-closed-item .doc-shelf-item-date') || []).map((t) => t.textContent.trim()),
   };
@@ -60,7 +62,8 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, () => !!document.querySelector('#doc-drawer-body .recently-closed .recently-closed-item'), null, { timeout: 8_000, label: 'C1: the closed row did not appear after the shelf round-trip' });
   const c1 = await section(page);
   log(`C1 closed "${closing}" → ${JSON.stringify(c1)}`);
-  assert(c1.hairline, 'C1: a hairline separates the closed rows from the open ones');
+  assert(c1.header === 'Recently closed (1)', `C1: the closed group has its header, got ${c1.header}`);
+  assert(c1.borderTop === 1, `C1: one separator line between the open and closed groups, got ${c1.borderTop}`);
   assert(c1.rows.length === 1 && c1.rows[0] === closing, `C1: expected the closed doc "${closing}" listed, got ${JSON.stringify(c1.rows)}`);
   assert(c1.dates.length === 1 && c1.dates[0].length > 0, `C1: the closed row shows its date, got ${JSON.stringify(c1.dates)}`);
   const openFirst = await page.evaluate(() => {
@@ -84,8 +87,8 @@ export default async function run({ page, log, mock }) {
   // The empty state hosts the section too once the shelf round-trip lands.
   await pollUntil(page, () => document.querySelectorAll('#pin-drawer .recently-closed .recently-closed-item').length === 3, null, { timeout: 8_000, label: 'C3: all three should be recently closed' });
   const c3 = await page.evaluate(() => ({
-    hairline: !!document.querySelector('#pin-drawer .recently-closed .doc-shelf-hairline'),
+    border: parseFloat(getComputedStyle(document.querySelector('#pin-drawer .recently-closed')).borderTopWidth),
   }));
-  assert(!c3.hairline, 'C3: no hairline when no document is open');
+  assert(c3.border === 0, 'C3: no separator above the closed group when no document is open');
   log('C3 clear all → three closed rows ✓');
 }

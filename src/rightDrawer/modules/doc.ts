@@ -45,7 +45,8 @@ import { currentDoc, tabOrderDocs, selectDoc, removeDocsFor, removeDoc, clearDoc
 import { docTabHint } from '../docTabs.ts';
 import { toggleDocFullscreen, syncExpandButtons } from '../docFullscreen.ts';
 import { loadSortable } from '../sortableLoader.ts';
-import { formatRelativeTime, rowTooltip } from './common.ts';
+import { formatRelativeTime, rowTooltip, buildGroupHeader } from './common.ts';
+import { groupExpanded, setGroupExpanded } from '../groupMemory.ts';
 import { shortAge } from '../../drawerRowMeta.ts';
 import { mountRecentlyDeletedSection } from './recentlyDeleted.ts';
 import { closedDocs, type ClosedDocMeta } from '../docStore.ts';
@@ -226,7 +227,7 @@ export function createDocModule(opts: {
       // want the thing you just put away back. Re-mounted each render
       // (idempotent), newest first.
       opts.empty.querySelector('.recently-closed')?.remove();
-      mountRecentlyClosedSection(opts.empty, ctx, false);
+      mountRecentlyClosedSection(opts.empty, ctx);
       mountRecentlyDeletedSection(opts.empty);
       return;
     }
@@ -245,26 +246,34 @@ export function createDocModule(opts: {
   const rerender = (ctx: RightDrawerModuleContext) => render(ctx);
 
   function renderList(ctx: RightDrawerModuleContext): void {
-    // ONE list (right-drawer redesign 2026-12-25, the approved "Revised
-    // A" mock): the OPEN documents first, in TAB order (insertion order,
-    // drag-reorderable — the order ⌘⌥1…9 reads), each with an "open" dot
-    // and its key hint at the right edge; a hairline; then what was
-    // closed, newest first, by date. This list took over everything the
-    // per-document rail tabs did: open/switch (click), close (× on hover
-    // or focus), reorder (drag). No Kind / Recent switch and no "Back to
-    // document" link any more: the rows ARE the way back.
+    // ONE list in three collapsible groups (2026-12-25): Open — the open
+    // documents in TAB order (insertion order, drag-reorderable — the
+    // order ⌘⌥1…9 reads), each with an "open" dot and its key hint, × on
+    // hover or focus; Recently closed — newest first, by date; Recently
+    // Deleted — discarded meetings. Each group has the same header (chevron
+    // · label (n)), remembers its state per device (groupMemory.ts), and
+    // shows no header when it has no rows. Collapsing hides a list, never
+    // the reader or the capture player: those are the reader view.
     const all = tabOrderDocs();
-    const ul = document.createElement('ul');
-    ul.className = 'doc-shelf-list doc-shelf-open';
-    ul.setAttribute('aria-label', 'Open documents');
-    all.forEach((d, i) => ul.appendChild(buildOpenRow(d, i, ctx)));
-    opts.body.appendChild(ul);
-    installListDragReorder(ul, ctx);
+    if (all.length) {
+      const section = document.createElement('div');
+      section.className = 'doc-group doc-group-open';
+      const ul = document.createElement('ul');
+      ul.className = 'doc-shelf-list doc-shelf-open';
+      ul.id = 'doc-group-open-list';
+      ul.hidden = !groupExpanded('open');
+      section.appendChild(buildGroupHeader({
+        label: 'Open', count: all.length, expanded: !ul.hidden, controls: ul.id,
+        chevron: icon('chevronRight', { size: 14 }),
+        onToggle: (on) => { ul.hidden = !on; setGroupExpanded('open', on); },
+      }));
+      all.forEach((d, i) => ul.appendChild(buildOpenRow(d, i, ctx)));
+      section.appendChild(ul);
+      opts.body.appendChild(section);
+      installListDragReorder(ul, ctx);
+    }
 
-    mountRecentlyClosedSection(opts.body, ctx, all.length > 0);
-    // Recently Deleted (B2, 2026-08-18 incident lineage) — discarded
-    // captures' management home, a collapsed self-hiding section at the
-    // foot of the list. Rationale: recentlyDeleted.ts.
+    mountRecentlyClosedSection(opts.body, ctx);
     mountRecentlyDeletedSection(opts.body);
   }
 
@@ -328,31 +337,22 @@ export function createDocModule(opts: {
   // plain rows after a hairline, no longer a collapsed section). A
   // history of what the agent showed and you closed, not a file browser.
   // A click reopens the document in the reader.
-  function mountRecentlyClosedSection(host: HTMLElement, ctx: RightDrawerModuleContext, afterOpen: boolean): void {
+  function mountRecentlyClosedSection(host: HTMLElement, ctx: RightDrawerModuleContext): void {
     const rows = closedDocs();
     if (!rows.length) return;
     const section = document.createElement('div');
     // Own root class: recentlyDeleted's idempotent re-mount removes the
     // first `.recently-deleted` under the host, which must not be us.
-    section.className = 'recently-closed';
-    // ONE separator between the groups (2026-12-25 follow-up: the
-    // section used to inherit Recently Deleted's border-top as well,
-    // which drew a second line 14 px under this one), then a caption so
-    // the split explains itself. Not collapsible: this is the main list.
-    if (afterOpen) {
-      const hair = document.createElement('div');
-      hair.className = 'doc-shelf-hairline';
-      hair.setAttribute('role', 'separator');
-      section.appendChild(hair);
-    }
-    const caption = document.createElement('div');
-    caption.className = 'doc-shelf-caption';
-    caption.id = 'doc-shelf-closed-caption';
-    caption.textContent = 'Recently closed';
-    section.appendChild(caption);
+    section.className = 'doc-group recently-closed';
     const ul = document.createElement('ul');
     ul.className = 'doc-shelf-list doc-shelf-closed-list';
-    ul.setAttribute('aria-labelledby', 'doc-shelf-closed-caption');
+    ul.id = `doc-group-closed-list-${host.id || 'x'}`;
+    ul.hidden = !groupExpanded('closed');
+    section.appendChild(buildGroupHeader({
+      label: 'Recently closed', count: rows.length, expanded: !ul.hidden, controls: ul.id,
+      chevron: icon('chevronRight', { size: 14 }),
+      onToggle: (on) => { ul.hidden = !on; setGroupExpanded('closed', on); },
+    }));
     section.appendChild(ul);
     for (const c of rows) {
       const li = document.createElement('li');
@@ -706,6 +706,9 @@ export function createDocModule(opts: {
     setView: (v: DocView) => { setViewState(v); },
     getView: () => view,
     isEmpty: () => !currentDoc(),
+    // Root = the list (or the empty state); the reader is the sub-view.
+    isAtRoot: () => view === 'list' || !currentDoc(),
+    toRoot: () => { setViewState('list'); },
     render,
     onClear: (ctx) => {
       // Only reachable from list view (the header action is hidden in the

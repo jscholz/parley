@@ -37,6 +37,12 @@ export interface RightDrawerModule {
   count?: () => number;
   onClear?: (ctx: RightDrawerModuleContext) => void;
   onSelect?: (ctx: RightDrawerModuleContext) => void;
+  /** Modules with a sub-view (Documents: the reader over the list) say
+   *  whether they show their root, and return to it. "Go to" on the
+   *  showing tab in a sub-view goes back to the root (tabMemory.ts).
+   *  Absent = no sub-views (Saved, Activity). */
+  isAtRoot?: () => boolean;
+  toRoot?: () => void;
 }
 
 export interface RightDrawerHostOptions {
@@ -122,8 +128,23 @@ export function createRightDrawerHost(opts: RightDrawerHostOptions): RightDrawer
       host.open();
     },
     goTo: (moduleId) => {
-      if (!modules.has(moduleId)) return;
-      if (goToAction({ open: host.isOpen(), activeTab: activeId, target: moduleId }) === 'none') return;
+      const mod = modules.get(moduleId);
+      if (!mod) return;
+      const action = goToAction({ open: host.isOpen(), activeTab: activeId, target: moduleId, atRoot: mod.isAtRoot ? mod.isAtRoot() : true });
+      if (action === 'none') return;
+      if (action === 'root') {
+        mod.toRoot?.();
+        host.render();
+        // The sub-view's controls just left the DOM; if focus went with
+        // them, put it on the tab (never leave it on <body>). Focus that
+        // is elsewhere (the composer) stays where it is.
+        const a = document.activeElement as HTMLElement | null;
+        if (!a || a === document.body || !a.isConnected) {
+          const tab = mod.toggleIds.map((id) => document.getElementById(id)).find(Boolean);
+          tab?.focus();
+        }
+        return;
+      }
       host.select(moduleId, { open: true });
     },
     activeModuleId: () => activeId,
