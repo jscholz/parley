@@ -51,7 +51,6 @@ class VoiceIO(Protocol):
     def closed(self) -> bool: ...
     def touch(self) -> None: ...
     def send_event(self, msg: vp.VoiceEvent) -> bool: ...
-    def condition(self, pcm: bytes) -> None: ...
     def play(self, pcm: bytes, *, item: str, response=None, continuation=False) -> None: ...
     def cut(self, *, response=None, item=None) -> None: ...
     def finish(self) -> None: ...
@@ -123,10 +122,6 @@ class RtcIO:
 
     def hold(self, held):
         pass  # an interrupted track is already silent
-
-    def condition(self, pcm):
-        if self.track is not None:
-            self.track.condition(pcm)
 
     def play(self, pcm, *, item, response=None, continuation=False):
         self.track.feed(pcm, item=item)
@@ -267,9 +262,6 @@ class MeetingSocketIO:
             # Ordered behind the tail, even if the PCM queue is full.
             self.frames.put_nowait((self.reply, self.item, None))
         self.item = None
-
-    def condition(self, pcm):
-        pass  # No far-end conditioning on the phone socket.
 
     def play(self, pcm, *, item, response=None, continuation=False):
         if self.frames.qsize() >= MAX_PLAYBACK_FRAMES:

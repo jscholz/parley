@@ -66,41 +66,31 @@ async def _until(predicate, timeout=15.0):
         await asyncio.sleep(0.02)
 
 
-async def _early_reply(server, heard, scenario, channel=None):
+async def _early_reply(server, heard, scenario):
     await _until(lambda: len(heard) >= 96000)
     await server.say("Early reply", tone(24000, 3, freq=660, amp=3000))
     await _until(lambda: rms(heard[-9600:]) > 1000)
-    if scenario == "route-mix":
-        # First measure the clean reply, then switch while it is playing.
-        await _until(lambda: len(heard) >= 2000 * 96)
-        channel.send(json.dumps(vp.encode(dict(type="live-audio-route", output="speaker"), "dc")))
     if scenario == "cut":
         await server.send("input_audio_buffer.speech_started", item_id="item_u", audio_start_ms=1)
         await _until(lambda: len(heard) >= 3200 * 96)
-        assert 100 < rms(heard[2000*96:2800*96]) < 200
         assert rms(heard[-9600:]) < 20
     else:
         await _until(lambda: len(heard) >= 3600 * 96)
-        # Outside the tone bin only the mixed portion has broadband energy.
-        def residual(ms):
-            block = heard[ms*96:(ms+400)*96]
-            assert 1300 < rms(block) < 2400
-            spectrum = np.fft.rfft(np.frombuffer(block, "<i2") * np.hanning(len(block)//2))
-            spectrum[260:269] = 0
-            return np.std(np.fft.irfft(spectrum))
-        if scenario == "route-mix":
-            assert residual(3100) > 3 * residual(1400)
-        else:
-            assert residual(1800) > 3 * residual(3100)
+        # The reply is the bare tone: outside its bin there is no added noise.
+        block = heard[1800*96:2200*96]
+        assert 1300 < rms(block) < 2400
+        spectrum = np.fft.rfft(np.frombuffer(block, "<i2") * np.hanning(len(block)//2))
+        spectrum[260:269] = 0
+        assert np.std(np.fft.irfft(spectrum)) < 60
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scenario", ["delayed", "mix", "cut", "route", "route-mix"])
+@pytest.mark.parametrize("scenario", ["delayed", "mix", "cut", "route"])
 async def test_live_call_over_a_real_webrtc_peer(monkeypatch, scenario):
     for name in ("_VOICE_CONFIG", "_API_SERVER_REF", "_PROXY_URL", "_BACKEND"):
         monkeypatch.setattr(signaling, name, getattr(signaling, name))
     server = FakeRealtimeServer(sage=True, created_delay=1 if scenario == "delayed" else 0)
-    server.SAGE_CAPABILITIES = ["echo_cancel", "playback_ack"]
+    server.SAGE_CAPABILITIES = ["echo_cancel", "playback_ack", "echo_warmup"]
 
     def bridge_routes(app):
         signaling.register_routes(app, voice_config=VoiceConfig.defaults(), proxy_url="http://127.0.0.1:9")
@@ -146,7 +136,7 @@ async def test_live_call_over_a_real_webrtc_peer(monkeypatch, scenario):
                 if scenario == "delayed":
                     await _until(lambda: len(heard) >= 48000)
                     assert not server.sent("session.update")
-                    assert rms(heard[19200:48000]) > 100
+                    assert rms(heard[19200:48000]) < 20      # nothing is played while the session starts
 
                 # The data channel reports the session and gives the "your turn" cue.
                 await _until(lambda: any(e.get("type") == "listening" for e in events))
@@ -154,40 +144,22 @@ async def test_live_call_over_a_real_webrtc_peer(monkeypatch, scenario):
                 assert server.connections[0]["query"] == {}      # no model configured: none sent
                 assert "Authorization" not in server.connections[0]["headers"]
 
-                assert server.sent("session.update")[0]["session"]["sage"]["input"]["echo"] == "cancelled"
+                assert server.sent("session.update")[0]["session"]["sage"]["input"] == {"echo": "cancelled"}
 
-                if scenario in ("route", "route-mix"):
+                if scenario == "route":
                     await _until(lambda: len(heard) >= 3200 * 96)
-                    assert rms(heard[-9600:]) < 20
-                    heard.clear()
+                    assert rms(heard[-9600:]) < 20           # no conditioning noise
                     channel.send(json.dumps(vp.encode(dict(type="live-audio-route", output="headphones"), "dc")))
-                    if scenario == "route-mix":
-                        await _early_reply(server, heard, scenario, channel)
-                        return
+                    await asyncio.sleep(.3)
+                    assert not server.sent("sage.input.reset")   # the first report only records the route
                     channel.send(json.dumps(vp.encode(dict(type="live-audio-route", output="speaker"), "dc")))
-                    # Allow for queued silence in the jitter buffer and the 150 ms fades.
-                    await _until(lambda: len(heard) >= 3500 * 96)
-                    blocks = [rms(heard[i:i+9600]) for i in range(0, 3500 * 96, 9600)]
-                    assert 27 <= sum(level > 80 for level in blocks) <= 31
-                    assert max(blocks) < 200 and blocks[-1] < 20
-                    assert not any(e["type"] in ("live-reply", "live-playout", "live-transcript") for e in events)
-                    assert not server.sent("sage.playback")
+                    await _until(lambda: server.sent("sage.input.reset"))
+                    await asyncio.sleep(.3)
+                    assert [e["reason"] for e in server.sent("sage.input.reset")] == ["audio-route"]
+                    assert rms(heard[-9600:]) < 20
                     return
 
-                if scenario == "delayed":
-                    await _until(lambda: len(heard) >= 3200 * 96)
-                    samples = np.frombuffer(bytes(heard), "<i2").astype(float) / 32768
-                    power = np.cumsum(samples**2)
-                    levels = np.sqrt((power[2048:] - power[:-2048]) / 2048)
-                    # aiortc converts mono to stereo with -3 dB per channel.
-                    dbfs = 20 * np.log10(np.median(levels) * np.sqrt(2))
-                    assert dbfs == pytest.approx(-45, abs=1)
-                    assert levels.max() < .006
-                    assert np.min(levels[9600:134400]) > .003
-                    assert levels[-1] < .001
-                    assert not any(e["type"] in ("live-reply", "live-playout", "live-transcript") for e in events)
-                    assert not server.sent("sage.playback")
-                else:
+                if scenario != "delayed":
                     await _early_reply(server, heard, scenario)
                     return
 

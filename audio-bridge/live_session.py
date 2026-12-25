@@ -11,7 +11,6 @@ from typing import Any, Deque, Dict, Optional, Set, Tuple
 
 import voice_protocol as vp
 import live_protocol as proto
-from conditioning import conditioning_pcm
 from agent_turn import AgentReply
 from live_assist import AssistPort, BridgeLink, hosted_request, profile, wrap_request
 from live_text import MAX_SPOKEN_RESULT_CHARS, MEETING_PREAMBLE, meeting_public, plain_text, spoken
@@ -190,30 +189,24 @@ class VoiceSession:
         # overlay, independent of provider connection and reconnection.
         self._call_started = time.monotonic()
         self._output_route: str | None = None
-        self._conditioning = b""
-        if context.client_echo_cancelled and not config.meeting and config.condition_ms:
-            self._conditioning = conditioning_pcm(config.condition_ms, config.condition_dbfs, proto.SAMPLE_RATE)
-            self.replay_conditioning()
 
     def on_audio_route(self, output: str) -> None:
+        """The client's output device changed: the acoustic path did, so the
+        server's echo warm-up must start over. The first report of a call
+        only records the route."""
         previous = self._output_route
-        if not self._conditioning or output == previous:
+        if output == previous:
             return
         self._output_route = output
-        replay = output == "speaker" and (previous is not None or time.monotonic() - self._call_started > 5)
-        logger.info("[live] peer %s output=%s -> %s conditioning=%s",
-                    self.context.peer_id, previous or "unknown", output, replay)
-        if replay:
-            self.replay_conditioning()
-            if (self.context.echo_cancelled and self._caps.has("echo_cancel")
-                    and self._caps.has(proto.CAP_ECHO_WARMUP)):
-                # TODO: No-op until Sage specifies a mid-call echo warm-up command.
-                pass
-
-    def replay_conditioning(self) -> None:
-        """For a client audio path restart within this call."""
-        if self._conditioning:
-            self.io.condition(self._conditioning)
+        rearm = (previous is not None and not self.config.meeting and self.context.echo_cancelled
+                 and self._caps.has("echo_cancel") and self._caps.has(proto.CAP_ECHO_WARMUP))
+        logger.info("[live] peer %s output=%s -> %s warmup_reset=%s",
+                    self.context.peer_id, previous or "unknown", output, rearm)
+        if rearm:
+            task = asyncio.get_running_loop().create_task(
+                self.command(proto.C_SAGE_INPUT_RESET, reason="audio-route"))
+            self._tool_tasks.add(task)
+            task.add_done_callback(self._tool_tasks.discard)
 
     # ── outbound helpers ──────────────────────────────────────────────
 
@@ -747,8 +740,6 @@ class VoiceSession:
                 tools=[TOOL] if self.sinks.handover_allowed else [], voice=self.config.voice,
                 transcription_model=None if self.client else self.config.transcribe_model,
                 sage=settings or meeting, echo=mode, cleaned_audio=self._cleaned_audio,
-                echo_warmup_ms=1000 if (mode == "cancelled" and self._conditioning
-                                        and self._caps.has(proto.CAP_ECHO_WARMUP)) else None,
             )
             await ws.send(json.dumps(update))
             if not self.sage2 and not meeting and not mode:

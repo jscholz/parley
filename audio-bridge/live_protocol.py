@@ -53,13 +53,15 @@ C_SAGE_QUIET = "sage.quiet"
 C_SAGE_MUTE = "sage.mute"
 C_SAGE_CANCEL = "sage.cancel"
 C_SAGE_INJECT = "sage.inject"
+# Re-arms the server's echo warm-up; sent only if it advertised CAP_ECHO_WARMUP.
+C_SAGE_INPUT_RESET = "sage.input.reset"
 
 CLIENT_EVENTS = frozenset({
     C_SESSION_UPDATE, C_AUDIO_APPEND, C_ITEM_CREATE, C_ITEM_TRUNCATE,
     C_RESPONSE_CREATE, C_RESPONSE_CANCEL,
     # Sent only to a server that advertised the matching capability.
     "sage.frames.clear", "sage.keepalive",
-    C_SAGE_HANDOVER, C_SAGE_QUIET, C_SAGE_MUTE, C_SAGE_CANCEL, C_SAGE_INJECT,
+    C_SAGE_HANDOVER, C_SAGE_QUIET, C_SAGE_MUTE, C_SAGE_CANCEL, C_SAGE_INJECT, C_SAGE_INPUT_RESET,
 })
 
 # ── Server → client (what the bridge reads) ───────────────────────────

@@ -904,39 +904,18 @@ sending audio. With `playback_ack`, it reports playout against the server
 item ID and the 24 kHz microphone clock. Sage handles echo cancellation and
 Assist filters self-speech from raw microphone transcripts.
 
-### Conditioning the call echo canceller
+### Echo warm-up on cancelled-echo calls
 
-In iPhone speakerphone tests over WebRTC, the first 2–3 seconds of
-far-end audio leaked back at full level. The server treated the echo as
-an interruption and cut the reply, starving the canceller of the audio
-it needed. Short pieces counted toward convergence. Once converged, the
-canceller stayed effective across pauses, further replies and camera
-startup. Tone sweeps failed. Three seconds of speech-shaped noise at
-−45 dBFS before speech eliminated leakage from the first speech frame.
-
-For live WebRTC calls declaring `echoCancelled: true`, the first outgoing
-track frame starts deterministic broadband noise with 150 ms fades. This
-works even when `PARLEY_LIVE_TRUST_CLIENT_ECHO=0` forces raw input at the
-server. Set `PARLEY_LIVE_CONDITION_MS` (default 3000, 0 disables) and
-`PARLEY_LIVE_CONDITION_DBFS` (default −45 RMS, clamped to −60…−30) on
-the bridge. The default controls short-term RMS to stay below the web and
-iOS presence threshold of 0.006. Louder overrides can light the speaking
-indicator through audio level alone.
-
-The track adds the noise under any early reply after recording and
-playback accounting. It generates no reply events. Cutting the reply
-leaves the noise running. Neither provider startup nor reconnection
-controls the overlay. For conditioned calls using `input.echo: cancelled`,
-the bridge requests `session.sage.input.echo_warmup_ms: 1000` only if the
-server advertises `echo_warmup`. Meetings, probe sessions and raw bench
-offers skip conditioning.
-
-The iPhone reports the initial output on the events channel and each
-change of output class after 300 ms of stability. A switch to the built-in
-speaker changes the acoustic path, so the bridge restarts the overlay.
-A first report of speaker only triggers it if the call is over five
-seconds old. Repeated reports have no effect. The Sage protocol currently
-defines no mid-call command to restart the server's echo warm-up.
+The bridge plays no conditioning noise. For calls whose phone cancels echo
+itself (`input.echo: cancelled`), the voice server runs its own warm-up
+(`input.echo_warmup_ms`, server default about 4000, which the bridge does not
+override), and it protects the first seconds of reply audio: the user cannot
+interrupt by voice until about four seconds of reply audio have played in a
+call. The iPhone reports the initial output on the events channel and each
+change of output class after 300 ms of stability. When the output changes
+mid-call, the bridge sends `sage.input.reset` with `reason: "audio-route"` to
+re-arm the warm-up, only if the server advertised `echo_warmup`. The first
+report of a call, a repeated report, meetings and raw-echo sessions send nothing.
 
 ### Private simulated phone bench
 

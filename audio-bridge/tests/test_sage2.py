@@ -108,6 +108,21 @@ async def test_busy_then_hosted_mute(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_audio_route_change_in_meeting_sends_no_reset(monkeypatch):
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "server")
+    server = server_for(TRACES[0])
+    server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "echo_warmup"])
+    server.trace[1]["session"]["sage"].update(assists="server", speak="when_addressed")
+    server.trace[1]["session"]["sage"]["input"] = {"echo": "cancelled"}
+    async with live_call(server, meeting="Atlas", start={"echoCancelled": True}, wait_ready=False) as call:
+        await until(lambda: "ready" in call.states())
+        call.session.on_audio_route("receiver")
+        call.session.on_audio_route("speaker")
+        await asyncio.sleep(.05)
+        assert not server.sent("sage.input.reset")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("raw", [False, True])
 async def test_mic_tee_and_grant_after_early_hold(monkeypatch, raw):
     from config import ProviderSpec

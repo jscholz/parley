@@ -652,48 +652,51 @@ async def test_drain_closing(caplog):
     assert task.done() and not task.cancelled()
 
 
-@pytest.mark.parametrize("declared,trusted,ms,cap", [
-    (True, True, 40, True), (True, True, 40, False),
-    (True, False, 40, True), (False, True, 40, True), (True, True, 0, True),
+@pytest.mark.parametrize("declared,trusted,cap", [
+    (True, True, True), (True, True, False), (True, False, True), (False, True, True),
 ])
-async def test_conditioning_admission_and_reconnect(declared, trusted, ms, cap):
+async def test_start_settings_never_send_echo_warmup(declared, trusted, cap):
     server = FakeRealtimeServer(sage=True)
     server.SAGE_CAPABILITIES = ["echo_cancel"] + (["echo_warmup"] if cap else [])
-    async with live_call(server, start={"echoCancelled": declared}, trust_client_echo=trusted,
-                         condition_ms=ms) as call:
-        expected = {"echo": "cancelled" if declared and trusted else "raw"}
-        if cap and ms and trusted and declared:
-            expected["echo_warmup_ms"] = 1000
-        assert server.sent("session.update")[0]["session"]["sage"]["input"] == expected
-
-        async def next_frame():
-            return (await call.track.recv()).to_ndarray().tobytes()
-
-        first = await next_frame()
-        assert any(first) == bool(declared and ms)
-        await next_frame()
-        assert not any(await next_frame())
-        await server.drop()
-        await until(lambda: call.states().count("ready") == 2)
-        assert not any(await next_frame())
-        call.session.on_audio_route("speaker")
-        assert not any(await next_frame())
-        call.session._call_started -= 6
-        for output in ("speaker", "receiver", "headphones"):
-            call.session.on_audio_route(output)
-            assert not any(await next_frame())
-        call.session.on_audio_route("speaker")
-        assert call.session._output_route == ("speaker" if declared and ms else None)
-        assert await next_frame() == first
-        await next_frame()
-        call.session.on_audio_route("speaker")
-        assert not any(await next_frame())
+    async with live_call(server, start={"echoCancelled": declared}, trust_client_echo=trusted) as call:
+        sent = server.sent("session.update")[0]["session"]["sage"]["input"]
+        assert sent == {"echo": "cancelled" if declared and trusted else "raw"}
 
 
-async def test_late_initial_speaker_report():
-    async with live_call(FakeRealtimeServer(sage=True), start={"echoCancelled": True}, condition_ms=20) as call:
-        first = (await call.track.recv()).to_ndarray().tobytes()
-        assert any(first)
-        call.session._call_started -= 6
+async def _resets(server):
+    await asyncio.sleep(.05)
+    return server.sent("sage.input.reset")
+
+
+@pytest.mark.parametrize("declared,trusted,caps,expected", [
+    (True, True, ["echo_cancel", "echo_warmup"], 1),
+    (True, True, ["echo_cancel"], 0),
+    (True, False, ["echo_cancel", "echo_warmup"], 0),
+    (False, True, ["echo_cancel", "echo_warmup"], 0),
+    (True, True, ["echo_warmup"], 0),
+])
+async def test_audio_route_change_rearms_server_warmup(declared, trusted, caps, expected):
+    server = FakeRealtimeServer(sage=True)
+    server.SAGE_CAPABILITIES = caps
+    async with live_call(server, start={"echoCancelled": declared}, trust_client_echo=trusted) as call:
+        call.session.on_audio_route("receiver")      # first report: nothing to re-arm
+        assert await _resets(server) == []
+        call.session.on_audio_route("receiver")      # unchanged
+        assert await _resets(server) == []
+        call.session.on_audio_route("speaker")       # changed
+        resets = await _resets(server)
+        assert len(resets) == expected
+        if expected:
+            assert resets[0]["reason"] == "audio-route" and resets[0]["event_id"]
+        call.session.on_audio_route("speaker")       # repeated
+        assert len(await _resets(server)) == expected
+
+
+async def test_first_route_report_never_resets_even_late():
+    server = FakeRealtimeServer(sage=True)
+    server.SAGE_CAPABILITIES = ["echo_cancel", "echo_warmup"]
+    async with live_call(server, start={"echoCancelled": True}) as call:
+        call.session._call_started -= 60
         call.session.on_audio_route("speaker")
-        assert (await call.track.recv()).to_ndarray().tobytes() == first
+        assert await _resets(server) == []
+

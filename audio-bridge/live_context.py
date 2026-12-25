@@ -37,8 +37,6 @@ class LiveConfig:
     # False: do not take a client's word that its echo is already cancelled;
     # the voice server cancels echo itself for every call and meeting.
     trust_client_echo: bool = True
-    condition_ms: int = 3000
-    condition_dbfs: float = -45
 
     @classmethod
     def from_env(cls, environ: Optional[Mapping[str, str]] = None, *, save=None, meeting=None) -> "LiveConfig":
@@ -57,19 +55,9 @@ class LiveConfig:
             lead_s = float(get("PARLEY_STT_LEAD_S") or 1.5)
         except ValueError:
             lead_s = 1.5
-        try:
-            condition_ms = min(10000, max(0, int(get("PARLEY_LIVE_CONDITION_MS") or 3000)))
-        except ValueError:
-            condition_ms = 3000
-        try:
-            condition_dbfs = float(get("PARLEY_LIVE_CONDITION_DBFS") or -45)
-        except ValueError:
-            condition_dbfs = -45
         platform = env.get("PARLEY_PLATFORM_URL", "").rstrip("/")
         audit = (get("PARLEY_LIVE_AUDIT") or "separate").lower()
         return cls(
-            condition_ms=condition_ms,
-            condition_dbfs=max(-60, min(-30, condition_dbfs)),
             assists=env.get("PARLEY_LIVE_ASSISTS", ""),
             cleaned=env.get("PARLEY_STT_CLEANED") == "1",
             owner=get("PARLEY_OWNER_LABEL") or "",
