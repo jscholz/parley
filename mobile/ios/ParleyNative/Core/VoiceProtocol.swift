@@ -263,6 +263,11 @@ struct VoiceProtocol: Sendable {
         VoiceProtocol(kind: .playback, fields: ["reply_id": id, "played_ms": played, "at_sample": sample, "queued_ms": queued])
     }
 
+    /// The data channel's form (a Realtime call): the reply id is the bridge's string from `live-playout`.
+    static func playback(reply: String, played: Int, sample: Int, queued: Int) -> VoiceProtocol {
+        VoiceProtocol(kind: .playback, fields: ["reply_id": reply, "played_ms": played, "at_sample": sample, "queued_ms": queued])
+    }
+
     static func start(profile: [String: Any], meeting: String, capture: String, chat: String,
                       muted: Bool, offset: Int64?, echoCancelled: Bool) -> VoiceProtocol {
         var fields = Self.profile(profile).fields.mapValues { $0.json }

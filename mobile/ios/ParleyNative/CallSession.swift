@@ -203,8 +203,18 @@ final class CallSession {
             }
             let remote = level("inbound-rtp")
             let local = max(level("media-source"), level("outbound-rtp"))
+            // The receiver's jitter-buffer delay, for playback reports (CallPlaybackReports).
+            let jitter = report.statistics.values.filter { $0.type == "inbound-rtp" && $0.values["kind"] as? String == "audio" }
+                .compactMap { stat -> Double? in
+                    guard let delay = (stat.values["jitterBufferDelay"] as? NSNumber)?.doubleValue,
+                          let count = (stat.values["jitterBufferEmittedCount"] as? NSNumber)?.doubleValue,
+                          delay.isFinite, delay >= 0, count.isFinite, count > 0 else { return nil }
+                    let ms = 1000 * delay / count
+                    return ms.isFinite ? ms : nil
+                }.first
             Task { @MainActor [weak self] in
                 guard let self, self.generation == run else { return }
+                if let jitter { self.jitterDelayMs = jitter }
                 let now = Date()
                 let elapsed = max(0, now.timeIntervalSince(previous))
                 self.micLevel = self.muted ? 0 : PresenceWaveform.smooth(self.micLevel, sample: local, elapsed: elapsed)
@@ -218,6 +228,45 @@ final class CallSession {
                 self.sampleLevels(since: now)
             }
         }
+    }
+
+    // live-playout markers → live-playback reports, as the web client sends them (src/audio/realtime/playback.ts).
+    private var playbackReports = CallPlaybackReports()
+    private var playbackFollowUp: Task<Void, Never>?
+    private var jitterDelayMs = 0.0
+
+    private func handlePlayback(_ event: VoiceProtocol) {
+        let now = ProcessInfo.processInfo.systemUptime
+        switch event.kind {
+        case .playout:
+            let fields = event.object
+            guard let id = fields["reply_id"] as? String, let sent = fields["sent_ms"] as? Int,
+                  let at = fields["at_sample"] as? Int else { return }
+            playbackFollowUp?.cancel()
+            let (report, retry) = playbackReports.playout(reply: id, sentMs: sent, atSample: at, delayMs: jitterDelayMs, now: now)
+            sendPlayback(report)
+            guard let retry else { return }
+            let run = generation
+            playbackFollowUp = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(retry))
+                guard let self, !Task.isCancelled, self.generation == run else { return }
+                self.sendPlayback(self.playbackReports.drained(reply: id, sentMs: sent, now: ProcessInfo.processInfo.systemUptime))
+            }
+        case .interrupted:
+            playbackFollowUp?.cancel()
+            sendPlayback(playbackReports.stop(interrupted: true, now: now))
+        case .state where event.isReconnecting:
+            playbackFollowUp?.cancel()
+            _ = playbackReports.stop(interrupted: false, now: now)
+        default: break
+        }
+    }
+
+    private func sendPlayback(_ report: CallPlaybackReports.Report?) {
+        guard let report, let channel, channel.readyState == .open,
+              let data = try? VoiceProtocol.playback(reply: report.reply, played: report.played, sample: report.sample,
+                                                     queued: report.queued).encode(transport: .dc) else { return }
+        channel.sendData(RTCDataBuffer(data: data, isBinary: false))
     }
 
     private var peer: RTCPeerConnection?
@@ -529,6 +578,10 @@ final class CallSession {
         channel?.delegate = nil
         channel?.close()
         channel = nil
+        playbackFollowUp?.cancel()
+        playbackFollowUp = nil
+        playbackReports = CallPlaybackReports()
+        jitterDelayMs = 0
         peer?.close()
         peer = nil
         micLevel = 0
@@ -673,6 +726,7 @@ final class CallSession {
         guard run == generation, phase != .idle else { return }
         if transport == .duplex {
             guard let event = try? VoiceProtocol.decode(data, transport: .dc, policy: .receiving) else { return }
+            handlePlayback(event)
             if let reason = live.receive(event) { return fail(reason) }
             poorLink = live.poorLink
             switch live.link {
