@@ -917,6 +917,17 @@ mid-call, the bridge sends `sage.input.reset` with `reason: "audio-route"` to
 re-arm the warm-up, only if the server advertised `echo_warmup`. The first
 report of a call, a repeated report, meetings and raw-echo sessions send nothing.
 
+During warm-up the agent's voice reaches the microphone almost unattenuated,
+and the bridge's own speech-to-text hears it. `live_stt.Transcriber` feeds
+every `sage.unit` to sage_assist's `TranscriptMatcher`, which remembers the
+`evidence.warmup` seconds on the `client_samples` clock (the clock the
+transcriber's line offsets already use, rebased at each speech-to-text stream
+restart); a line with at least half its audio in those seconds is dropped
+before it can join an utterance, logged once as `dropped (warm-up)`, and never
+becomes a user row or decider input. While the warm-up is running, a line is
+judged only after the units covering it have arrived; meetings and raw-echo
+calls skip the gate.
+
 ### Private simulated phone bench
 
 From this checkout, run `scripts/audio-bench.sh` for the five raw meeting

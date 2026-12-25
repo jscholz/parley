@@ -198,15 +198,24 @@ class VoiceSession:
         if output == previous:
             return
         self._output_route = output
-        rearm = (previous is not None and not self.config.meeting and self.context.echo_cancelled
-                 and self._caps.has("echo_cancel") and self._caps.has(proto.CAP_ECHO_WARMUP))
+        rearm = previous is not None and self._echo_warmup
         logger.info("[live] peer %s output=%s -> %s warmup_reset=%s",
                     self.context.peer_id, previous or "unknown", output, rearm)
         if rearm:
+            if self.link:
+                self.link.rearm_warmup()
             task = asyncio.get_running_loop().create_task(
                 self.command(proto.C_SAGE_INPUT_RESET, reason="audio-route"))
             self._tool_tasks.add(task)
             task.add_done_callback(self._tool_tasks.discard)
+
+    @property
+    def _echo_warmup(self) -> bool:
+        """The server runs its echo warm-up on this connection: the phone
+        cancels echo (input.echo cancelled) and the server offers it. Never
+        for meetings."""
+        return (not self.config.meeting and self.context.echo_cancelled
+                and self._caps.has("echo_cancel") and self._caps.has(proto.CAP_ECHO_WARMUP))
 
     # ── outbound helpers ──────────────────────────────────────────────
 
@@ -231,6 +240,7 @@ class VoiceSession:
             seed=tuple(self._seed_lines), scope=self.scope, send=self._assist_send,
             transcript=self._assist_transcript, request_agent=self.request_agent,
             completion=self.sinks.completion, emit=self.io.send_event, record=self.sinks.record,
+            echo_warmup=self._echo_warmup,
         ))
 
     def _state(self, state: str, detail: str = "") -> None:

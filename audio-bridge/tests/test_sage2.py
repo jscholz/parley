@@ -904,3 +904,154 @@ def test_socket_delegation():
     msg = dict(type="live-delegation", state="started")
     track.send_event(msg)
     assert track.controls.get_nowait() == msg
+
+
+# ── Echo warm-up: the agent's own voice in the mic is never a user line ───
+
+RATE = 24000
+
+
+def _stt_call(monkeypatch, echo, path="later_reply"):
+    """A client-assist call whose Deepgram stream only consumes audio; finals are fed by hand."""
+    from config import ProviderSpec
+    import providers
+    server = server_for(ROOT / f"traces/{path}.realtime.jsonl")
+    server.trace[0]["session"]["sage"]["capabilities"].extend(["echo_cancel", "echo_warmup"])
+    server.trace[1]["session"]["sage"]["input"] = {"echo": echo}
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "client")
+    monkeypatch.setenv("TEST_STT", "test")
+    monkeypatch.delenv("PARLEY_PLATFORM_TOKEN", raising=False)
+
+    class Provider:
+        async def stream(self, audio):
+            async for _ in audio:
+                if False:
+                    yield
+
+    monkeypatch.setattr(providers, "get_stt_provider", lambda spec: Provider())
+    return server, ProviderSpec("deepgram", "TEST_STT")
+
+
+async def _units(server, s, seconds, *, protected=(), done=None, seq=3):
+    """One sage.unit per second; `protected` seconds carry evidence.warmup."""
+    for n in seconds:
+        evidence = {"warmup": True} if n in protected else {"warmup": False} if n == done else {}
+        await server.send("sage.unit", seq=seq, input_seq=n + 1, client_samples=[n * RATE, (n + 1) * RATE],
+                          action="listen", admitted=[], reply_id=None, evidence=evidence, user_speaking=False)
+        seq += 1
+    return seq
+
+
+async def _utterance(server, uid, start, end, seq):
+    await server.send("sage.utterance", seq=seq, utterance_id=uid, started_seq=start + 1,
+                      client_samples=[start * RATE, (start + 1) * RATE])
+    await server.send("sage.unit", seq=seq + 1, input_seq=start + 1, client_samples=[start * RATE, (start + 1) * RATE],
+                      action="listen", admitted=[], reply_id=None, evidence={}, user_speaking=True, voice_ms=700,
+                      utterance_id=uid)
+    await server.send("sage.utterance", seq=seq + 2, utterance_id=uid, started_seq=start + 1, ended_seq=end + 1,
+                      client_samples=[end * RATE, (end + 1) * RATE])
+    await server.send("sage.unit", seq=seq + 3, input_seq=end + 1, client_samples=[end * RATE, (end + 1) * RATE],
+                      action="listen", admitted=[], reply_id=None, evidence={}, user_speaking=False, utterance_id=uid)
+    return seq + 4
+
+
+def _heard(link):
+    """Everything handed to the decider path (Assist.transcript), in order."""
+    heard, original = [], link.assist.transcript
+
+    async def record(transcript):
+        heard.append((transcript.utterance_id, transcript.text))
+        await original(transcript)
+
+    link.assist.transcript = record
+    return heard
+
+
+def _user_rows(call):
+    return [e["text"] for e in call.of("live-transcript") if e["role"] == "user" and e["is_final"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("echo", ["cancelled", "raw"])
+async def test_warmup_echo_never_becomes_a_user_line(monkeypatch, caplog, echo):
+    caplog.set_level("INFO")
+    server, spec = _stt_call(monkeypatch, echo)
+    async with live_call(server, start={"echoCancelled": echo == "cancelled"}, spec=spec) as call:
+        s = call.session
+        await s.send_audio(bytes(2 * 6 * RATE))
+        await until(lambda: s.link.stt.appended == 6 * RATE)
+        # The matcher's clock is the samples sent to Sage on this connection.
+        await until(lambda: len(server.audio) == 2 * s.link.stt.appended)
+        assert (s.link.stt.warmup is not None) is (echo == "cancelled")
+        heard = _heard(s.link)
+        # Reply plays over seconds 0-2 plus the hangover: protected. The user speaks at 3 s.
+        seq = await _units(server, s, range(3), protected={0, 1, 2})
+        seq = await _utterance(server, "u4", 3, 4, seq)
+        seq = await _units(server, s, [5], done=5, seq=seq)
+        await until(lambda: s.link.assist.second == 6)
+        s.link.stt.final(Transcript("Let me check the calendar.", True, .9, start=1.2, duration=1.7))
+        s.link.stt.final(Transcript("What about tomorrow?", True, .9, start=3.1, duration=.8))
+        await until(lambda: _user_rows(call))
+        await asyncio.sleep(.05)
+        if echo == "cancelled":
+            assert _user_rows(call) == ["What about tomorrow?"]
+            assert heard == [("u4", "What about tomorrow?")]
+            assert caplog.text.count('dropped (warm-up): "Let me check the calendar."') == 1
+            # The lines every sink (capture, "said:" log, digest, re-seed) receives.
+            assert list(s._lines) == [("user", "What about tomorrow?")]
+            assert s.link.stats.warmup_dropped == 1
+            # A route change re-arms the gate along with the server's warm-up.
+            s.link.stt.warming = False
+            s.on_audio_route("receiver")
+            s.on_audio_route("speaker")
+            assert s.link.stt.warming
+            await until(lambda: server.sent("sage.input.reset"))
+        else:
+            # Raw echo: unchanged, the nearest-within-1 s rule still applies.
+            assert _user_rows(call) == ["Let me check the calendar. What about tomorrow?"]
+            assert "warm-up" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_warmup_gate_after_sage_reconnect(monkeypatch, caplog):
+    """A new Sage connection restarts client_samples at its first append and
+    the server's warm-up at zero: the new link starts a fresh clock and forgets
+    the old protected seconds."""
+    caplog.set_level("INFO")
+    server, spec = _stt_call(monkeypatch, "cancelled")
+    async with live_call(server, start={"echoCancelled": True}, spec=spec) as call:
+        s = call.session
+        await s.send_audio(bytes(2 * 4 * RATE))
+        await until(lambda: s.link.stt.appended == 4 * RATE)
+        await _units(server, s, range(4), protected={0, 1, 2, 3})
+        await until(lambda: s.link.stt.warmup.consumed == 4 * RATE)
+        old = s.link
+        await server.drop()
+        await until(lambda: s.link is not None and s.link is not old and s._ready)
+        stt = s.link.stt
+        assert stt.warmup.protected == [] and stt.warming and stt.appended == 0
+        before = len(server.audio)
+        await s.send_audio(bytes(2 * 5 * RATE))
+        await until(lambda: stt.appended == 5 * RATE)
+        await until(lambda: len(server.audio) - before == 2 * stt.appended)
+        heard = _heard(s.link)
+        seq = await _units(server, s, [0], protected={0})
+        seq = await _units(server, s, [1], done=1, seq=seq)
+        seq = await _utterance(server, "u3", 2, 3, seq)
+        await _units(server, s, [4], seq=seq)
+        await until(lambda: s.link.assist.second == 5)
+        stt.final(Transcript("Let me", True, .9, start=.1, duration=.8))         # new connection's warm-up
+        stt.final(Transcript("Tell me", True, .9, start=1.2, duration=.7))       # protected only on the OLD clock
+        stt.final(Transcript("more.", True, .9, start=2.1, duration=.6))
+        await until(lambda: _user_rows(call))
+        await asyncio.sleep(.05)
+        assert heard == [("u3", "Tell me more.")]
+        assert _user_rows(call) == ["Tell me more."]
+        assert caplog.text.count('dropped (warm-up): "Let me"') == 1
+
+
+@pytest.mark.asyncio
+async def test_meeting_has_no_warmup_gate(monkeypatch):
+    server, spec = _stt_call(monkeypatch, "cancelled", path="granted_call")
+    async with live_call(server, meeting="Atlas", start={"echoCancelled": True}, spec=spec) as call:
+        assert call.session.link.stt.warmup is None and not call.session.link.stt.warming

@@ -266,3 +266,173 @@ def test_a_reply_already_playing_when_the_utterance_began_is_not_its_answer():
     t.answered("u1", round(12.2 * RATE))            # the real answer still registers afterwards
     final(t, "The Roman Empire", 12.5, 13.4, [("The", 12.5, 12.6), ("Roman", 12.6, 13.0), ("Empire", 13.0, 13.4)])
     assert got[-1].text == "Actually, tell me about the Roman Empire instead."
+
+
+# ── Echo warm-up (cancelled-echo calls) ──────────────────────────────────
+# Until the phone's canceller has heard ~4 s of reply, the server silences the
+# mic during reply playback (and one second after) and marks those units
+# evidence.warmup. Our own recogniser still hears the agent there; such lines
+# are dropped by sage_assist's TranscriptMatcher half-overlap rule.
+
+def warm_make(warmup=True):
+    got = []
+    t = Transcriber(SttPort(lambda _: True, lambda *_: None, got.append), None, [], warmup=warmup)
+    return t, got
+
+
+def unit(t, start_s, end_s, warmup=None):
+    evidence = {} if warmup is None else {"warmup": warmup}
+    t.unit({"type": proto.S_SAGE_UNIT, "input_seq": 1, "evidence": evidence,
+            "client_samples": [round(start_s * RATE), round(end_s * RATE)]})
+
+
+def leak_then_user(t):
+    """Seconds 0-3 protected (reply playing + hangover), the user speaks at 3.1 s."""
+    for s in range(3):
+        unit(t, s, s + 1, warmup=True)
+    unit(t, 3, 4, warmup=False)
+    unit(t, 4, 5)
+    utterance(t, "u4", 3.0, 4.0)
+
+
+def test_warmup_line_is_dropped_and_logged_once(caplog):
+    caplog.set_level("INFO")
+    t, got = warm_make()
+    leak_then_user(t)
+    # Ends 0.1 s before the utterance: without the gate the nearest-within-1 s
+    # rule attaches the agent's own words to the user's line.
+    final(t, "Let me check the calendar.", 1.2, 2.9)
+    final(t, "What about tomorrow?", 3.1, 3.9)
+    assert texts(got) == {"u4": "What about tomorrow?"}
+    unit(t, 5, 6)                                   # re-submits; nothing logged again
+    assert caplog.text.count('dropped (warm-up): "Let me check the calendar."') == 1
+    assert t.stats.warmup_dropped == 1 and "What about tomorrow" not in caplog.text
+
+
+def test_without_the_gate_the_same_leak_is_attached():
+    """Raw-echo calls and meetings: protected units (never sent there) change nothing."""
+    t, got = warm_make(warmup=False)
+    leak_then_user(t)
+    final(t, "Let me check the calendar.", 1.2, 2.9)
+    final(t, "What about tomorrow?", 3.1, 3.9)
+    assert texts(got) == {"u4": "Let me check the calendar. What about tomorrow?"}
+    assert t.stats.warmup_dropped == 0
+
+
+def test_line_outside_warmup_behaves_as_before():
+    """Same lines, gate on but nothing protected: identical to the old matcher."""
+    for warmup in (False, True):
+        t, got = warm_make(warmup)
+        for s in range(5):
+            unit(t, s, s + 1)
+        utterance(t, "u1", 1.0, 3.0)
+        final(t, "Who invented it?", 1.2, 2.2)
+        final(t, "Got it.", 3.4, 3.9)                 # nearest-within-1 s still applies
+        assert texts(got) == {"u1": "Who invented it? Got it."}
+
+
+@pytest.mark.parametrize("start_s,end_s,dropped", [
+    (2.0, 4.0, True),     # exactly half inside 2-3 s: the library drops it
+    (2.0, 3.8, True),     # 1.0 of 1.8 s inside: mostly warm-up
+    (2.2, 4.0, False),    # 0.8 of 1.8 s inside: mostly the user, kept whole
+])
+def test_straddling_line_follows_the_half_overlap_rule(start_s, end_s, dropped):
+    t, got = warm_make()
+    unit(t, 2, 3, warmup=True)
+    unit(t, 3, 4, warmup=False)
+    unit(t, 4, 5)
+    utterance(t, "u3", 3.0, 4.0)
+    final(t, "Paris. And Rome?", start_s, end_s)
+    assert texts(got) == ({} if dropped else {"u3": "Paris. And Rome?"})
+
+
+def test_line_waits_for_the_units_that_cover_it_while_warming():
+    """The final can beat the unit that marks its seconds protected: judge it only then."""
+    t, got = warm_make()
+    unit(t, 0, 1, warmup=True)
+    utterance(t, "u2", 1.0, 2.0)
+    final(t, "Let me check.", 1.05, 1.9)            # unit [1, 2) not seen yet
+    assert got == []
+    unit(t, 1, 2, warmup=True)
+    assert got == [] and t.stats.warmup_dropped == 1
+    # The same order with an unprotected second: released, unchanged.
+    t, got = warm_make()
+    unit(t, 0, 1, warmup=True)
+    utterance(t, "u2", 1.0, 2.0)
+    final(t, "Stop.", 1.05, 1.9)
+    assert got == []
+    unit(t, 1, 2)
+    assert texts(got) == {"u2": "Stop."}
+
+
+def test_after_warmup_lines_are_not_held_and_a_reset_rearms():
+    t, got = warm_make()
+    unit(t, 0, 1, warmup=True)
+    unit(t, 1, 2, warmup=False)                      # the server says warm-up is over
+    utterance(t, "u3", 2.0, 3.0)
+    final(t, "Hello there.", 2.1, 2.8)              # no unit for [2, 3) yet: sent at once
+    assert texts(got) == {"u3": "Hello there."}
+    t.rearm()                                        # route change: sage.input.reset
+    utterance(t, "u5", 4.0, 5.0)
+    final(t, "Is it raining?", 4.1, 4.8)
+    assert texts(got) == {"u3": "Hello there."}      # held until its units arrive
+    unit(t, 2, 3)
+    unit(t, 3, 4)
+    unit(t, 4, 5)
+    assert texts(got) == {"u3": "Hello there.", "u5": "Is it raining?"}
+
+
+@pytest.mark.asyncio
+async def test_stt_reconnect_keeps_lines_on_the_sage_clock(monkeypatch):
+    """A provider stream restart rebases at the client sample it resumed from
+    (floor), which is the clock Sage's client_samples and the warm-up spans use.
+    Interims never become lines."""
+    import providers
+    from config import ProviderSpec
+    t, got = warm_make()
+    streams, done = [], asyncio.Event()
+
+    class Provider:
+        async def stream(self, audio):
+            streams.append(t.floor)
+            async for _ in audio:
+                if len(streams) == 1:
+                    raise ConnectionError("provider dropped")
+                # Provider clock restarts at zero: 0.5-1.5 s here is 2.5-3.5 s of call audio.
+                yield Tx(text="Let me", is_final=False, start=.5, duration=.5, speech_span=None, words=[])
+                yield Tx(text="Let me check that.", is_final=True, start=.5, duration=1.0,
+                         speech_span=(.5, 1.5), words=[])
+                yield Tx(text="And tomorrow?", is_final=True, start=3.1, duration=.7,
+                         speech_span=(3.1, 3.8), words=[])
+                done.set()
+                await asyncio.Event().wait()
+
+    monkeypatch.setattr(providers, "get_stt_provider", lambda spec: Provider())
+    t.spec = ProviderSpec("deepgram", options={"sample_rate": RATE})
+    t.task = asyncio.create_task(t.run())
+    try:
+        t.feed(bytes(2 * RATE))                       # 1 s, read by the first stream, which then fails
+        await until_true(lambda: t.down)
+        t.feed(bytes(2 * RATE))                       # 1 s lost while the stream is down
+        await until_true(lambda: len(streams) == 2)
+        assert streams == [0, 2 * RATE]               # resumed at call second 2
+        for s in range(2, 4):
+            unit(t, s, s + 1, warmup=True)            # 2-4 s protected
+        unit(t, 4, 5, warmup=False)
+        unit(t, 5, 6)
+        utterance(t, "u5", 5.0, 6.0)
+        t.feed(bytes(4 * 2 * RATE))
+        await asyncio.wait_for(done.wait(), 2)
+    finally:
+        t.task.cancel()
+        await asyncio.gather(t.task, return_exceptions=True)
+    # "Let me check that." at provider 0.5-1.5 s = call 2.5-3.5 s: protected, dropped.
+    # "And tomorrow?" at provider 3.1-3.8 s = call 5.1-5.8 s: the user's.
+    assert texts(got) == {"u5": "And tomorrow?"} and t.stats.warmup_dropped == 1
+
+
+async def until_true(cond, timeout=2):
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not cond():
+        assert asyncio.get_running_loop().time() < deadline
+        await asyncio.sleep(.01)

@@ -28,6 +28,9 @@ class AssistPort:
     completion: Callable[..., None]
     emit: Callable[[dict], bool]
     record: Callable[[str, bytes], None]
+    # The server warms up the phone's echo canceller on this connection
+    # (cancelled echo, not a meeting): drop speech-to-text lines it protected.
+    echo_warmup: bool = False
 
 
 def hosted_request(meta):
@@ -82,7 +85,7 @@ class BridgeLink:
         if cfg.meeting and not p:
             names = ("Agent",)
         self.stt = Transcriber(SttPort(port.emit, port.record, self.source.submit), port.context.stt_spec,
-                               list(p.names if p else ()), cfg.lead_s)
+                               list(p.names if p else ()), cfg.lead_s, warmup=port.echo_warmup)
         self.assist = Assist(
             self, self.source, self if url and token else None, profile=p, names=names,
             check_options={"parley_check": True}, agent=self.ask if port.handover_allowed else None,
@@ -144,8 +147,13 @@ class BridgeLink:
             self.calls[event["call_id"]] = dict(event.get("sage") or {})
         await self.incoming.put(event)
 
+    def rearm_warmup(self):
+        self.stt.rearm()
+
     async def sync_names(self, event):
-        if event["type"] == "session.updated":
+        if event["type"] == "sage.unit":
+            self.stt.unit(event)
+        elif event["type"] == "session.updated":
             self.assist.wake_enabled = self.assist.speak != "always"
             p = self.assist.profile
             names = list(p.names) if p else []

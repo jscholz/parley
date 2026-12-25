@@ -8,6 +8,7 @@ from typing import Callable
 from dataclasses import dataclass, replace
 
 from sage_assist import Transcript
+from sage_assist.observations import TranscriptMatcher
 
 import voice_protocol as vp
 import live_protocol as proto
@@ -23,6 +24,7 @@ class InputStats:
     overlaps: int = 0
     aec_false: int = 0
     fallback: bool = False
+    warmup_dropped: int = 0
 
 
 @dataclass(frozen=True)
@@ -33,7 +35,7 @@ class SttPort:
 
 
 class Transcriber:
-    def __init__(self, port: SttPort, spec, names, lead_s=1.5):
+    def __init__(self, port: SttPort, spec, names, lead_s=1.5, warmup=False):
         # One final can span the agent's own echo and then the user's words (raw
         # mic, an interruption). Words that ended this long before Sage opened
         # the utterance are not part of it. Sage opens an utterance up to a couple
@@ -52,6 +54,14 @@ class Transcriber:
         self.answers = {}
         self.task = None
         self.down = False
+        # Echo warm-up (cancelled-echo calls): until the phone's canceller has
+        # heard a few seconds of reply, the server silences the mic during reply
+        # playback and marks those units warmup:true. What our recogniser hears
+        # there is the agent's own voice. The library remembers those spans on
+        # the client-sample clock, which is this one, and judges each line.
+        self.warmup = TranscriptMatcher(RATE, overlap=True) if warmup else None
+        # While warming, a line is judged only once the units covering it arrived.
+        self.warming = warmup
         if spec and spec.provider == "deepgram" and spec.get_api_key():
             self.spec = spec
             self.task = asyncio.create_task(self.run())
@@ -212,6 +222,29 @@ class Transcriber:
             self.closed.append((uid, self.windows.pop(uid), boundary))
             self.submit()
 
+    def unit(self, event):
+        """A sage.unit: remember warm-up seconds, release lines they cover."""
+        if self.warmup is None or event.get("type") != proto.S_SAGE_UNIT:
+            return
+        self.warmup.observe(event, [])
+        flag = (event.get("evidence") or {}).get("warmup")
+        if flag is not None:
+            self.warming = bool(flag)
+        self.submit()
+
+    def rearm(self):
+        """sage.input.reset was sent: the server's warm-up starts over."""
+        if self.warmup is not None:
+            self.warming = True
+
+    def warm(self, start, end):
+        """True: drop (mostly warm-up audio). None: wait for its units. False: keep."""
+        if self.warmup is None:
+            return False
+        if self.warming and end > (self.warmup.consumed or 0):
+            return None
+        return self.warmup.warm(dict(start=start / RATE, end=end / RATE))
+
     def owner_of(self, start, end):
         """The utterance a final's words belong to: the one they overlap most,
         else the nearest within NEAR. An utterance still open may be the
@@ -249,12 +282,22 @@ class Transcriber:
     def submit(self):
         # Finals can precede or follow the closing boundary. ExternalTranscripts
         # waits for the last unit and handles revisions under the same id.
-        owned = {}
+        owned, held = {}, set()
         opened = {uid: a for uid, a, _ in self.closed}
         opened.update(self.windows)
         for start, (end, text, words) in sorted(self.segments.items()):
+            warm = self.warm(start, end)
+            if warm:
+                del self.segments[start]
+                self.stats.warmup_dropped += 1
+                logging.info('[live] speech-to-text line dropped (warm-up): "%s"', text)
+                continue
             uid = self.owner_of(start, end)
             if uid is None:
+                continue
+            if warm is None:
+                # Its utterance waits too, so a line is never sent without it.
+                held.add(uid)
                 continue
             answer = self.answers.get(uid)
             if words:
@@ -269,6 +312,6 @@ class Transcriber:
             owned.setdefault(uid, []).append(text)
         for uid, _, _ in self.closed:
             parts = owned.get(uid)
-            if parts and self.sent.get(uid) != parts:
+            if parts and uid not in held and self.sent.get(uid) != parts:
                 self.sent[uid] = parts
                 self.port.submit(Transcript(uid, " ".join(parts)))
