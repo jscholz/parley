@@ -1,8 +1,16 @@
-"""Private aiortc browser for sage_bench. No external signaling or captures."""
+"""Private aiortc browser for sage_bench. No external signaling.
+
+Calls run as normal saved calls (liveCallSave "text": the hand-over tool,
+a capture with its transcript lines, chat rows). Every Parley-bound write
+goes to the in-process StubProxy; a connect guard refuses the live proxy
+and logs every outbound connection (bench/isolation.py), and the call
+refuses to start unless that isolation is proven.
+"""
 import asyncio
 import json
 import os
 import time
+import uuid
 from collections import deque
 from fractions import Fraction
 from unittest.mock import patch
@@ -16,8 +24,12 @@ import live_stt
 import live_voice
 import agent_turn
 import signaling
+from bench import handover, isolation
 from bench.cancelled import AudioRoute, DropLog, summarize
 from bench.parley_transport import FRAME, RATE, MeetingTransport, runner, voice_config_from_env
+from bench.stub_proxy import StubProxy, rows
+from live_assist import BridgeLink
+from live_context import LiveConfig
 from bench.webrtc_dump import WebRTCDump
 from bench.playout import BrowserProgress, Speaker
 
@@ -41,6 +53,33 @@ class Microphone(aiortc.AudioStreamTrack):
             self.dump.capture(frame, source)
         self.pts += 960
         return frame
+
+
+SAVES = ("text", "off")
+
+
+class StubbedAgentTurns(agent_turn.AgentTurns):
+    """The real AgentTurns writes (the hand-over request, chat rows), sent to
+    the call's proxy URL, i.e. the bench stub. The scenario's backend
+    answers instead of a reply stream."""
+
+    def __init__(self, owner, proxy_url, chat_id):
+        super().__init__(proxy_url, chat_id)
+        self.owner = owner
+
+    async def run(self):
+        await asyncio.Future()
+
+    async def ask(self, text, timeout_s=agent_turn.DEFAULT_TIMEOUT_S, attachments=None, origin=agent_turn.ORIGIN,
+                  live_ask=None):
+        if callable(attachments):
+            attachments = attachments()
+        user_message_id = f"umsg_{uuid.uuid4().hex}"
+        live_ask = {} if live_ask is None else live_ask
+        live_ask.update(user_message_id=user_message_id, pictures=len(attachments or []))
+        if error := await self._post(text, user_message_id, attachments, origin, live_ask=live_ask):
+            return agent_turn.AgentReply(False, error=error)
+        return agent_turn.AgentReply(True, await self.owner.asked(live_ask))
 
 
 class WebRTCTransport(MeetingTransport):
@@ -70,6 +109,21 @@ class WebRTCTransport(MeetingTransport):
         self.browser = BrowserProgress()
         self.cut = {}
         self.unmarked = None
+        # A saved call by default; BENCH_CALL_SAVE=off reproduces the old off-the-record runs.
+        self.save = os.getenv("BENCH_CALL_SAVE", "text")
+        if self.save not in SAVES:
+            raise ValueError(f"BENCH_CALL_SAVE must be one of {SAVES}")
+        self.stub = StubProxy()
+        self.destinations = isolation.Destinations()
+        self.destinations.allow(url)
+        self.destinations.allow("http://127.0.0.1:18080")   # the Sage health check
+        # The relay decider, exactly as the bridge will configure it (allowed, as on every route).
+        if decider := LiveConfig.from_env().decider_url:
+            self.destinations.allow(decider)
+        self.isolated = None
+
+    def make_agent(self, proxy_url, chat_id):
+        return StubbedAgentTurns(self, proxy_url, chat_id)
 
     def observe(self, raw):
         super().observe(raw)
@@ -77,15 +131,26 @@ class WebRTCTransport(MeetingTransport):
             self.cut[self.session.playout_item] = raw.get("reason")
         if raw["type"] == "sage.reply.done":
             self.completed.update(self.done)
-        if raw["type"] == "input_audio_buffer.speech_started":
+        if raw["type"] in ("input_audio_buffer.speech_started", "sage.command"):
             self.trace.append(dict(raw, t=time.monotonic()-self.start))
 
     def routes(self, app, path):
         app.router.add_post(path + "/offer", signaling.handle_offer)
         app.router.add_post(path + "/close", signaling.handle_close)
+        self.stub.attach(app)
 
     def instrument(self):
+        # First: nothing below may open a connection the guard has not seen.
+        isolation.install(self.stack, self.destinations)
         super().instrument()
+        log = BridgeLink.log
+
+        def assist(link, event):
+            if event["type"] == "assist.handover_failed":
+                self.trace.append(dict(event, t=round(time.monotonic()-self.start, 4)))
+            log(link, event)
+
+        self.stack.enter_context(patch.object(BridgeLink, "log", assist))
         # Opus can carry a short tail in packets sourced from silence.
         # Include these in the room, without counting silence as reply time.
         if self.dump:
@@ -118,6 +183,9 @@ class WebRTCTransport(MeetingTransport):
             ok = await send(session, event)
             if ok and (event["type"] == "sage.playback" or (self.echo_cancelled and event["type"] == "sage.input.reset")):
                 self.trace.append(dict(event, t=time.monotonic()-self.start))
+            elif event["type"] in ("sage.handover", "sage.inject", "sage.cancel"):
+                # The hand-over commands as sent (conditions included), for the hand-over timelines.
+                self.trace.append(dict(type="command_sent", t=time.monotonic()-self.start, sent=ok, command=event))
             return ok
 
         self.stack.enter_context(patch.object(live_voice.LiveSession, "sent_frame", mark))
@@ -139,6 +207,11 @@ class WebRTCTransport(MeetingTransport):
         self.base = base + path
         self.stack.enter_context(patch.object(signaling, "_PROXY_URL", base))
         self.stack.enter_context(patch.object(signaling, "_VOICE_CONFIG", voice_config_from_env()))
+        # Fail closed: no offer until the proxy URL is the stub and the guard refuses the live proxy.
+        self.destinations.allow(base)
+        await isolation.verify(signaling._PROXY_URL, base, self.destinations, lambda: self.stub.ok(self.client, base))
+        self.isolated = dict(proxy_base=signaling._PROXY_URL, allowed_loopback_ports=sorted(self.destinations.local_ports),
+                             forbidden_ports=sorted(self.destinations.forbidden_ports), probe="refused")
         self.pc = aiortc.RTCPeerConnection(aiortc.RTCConfiguration(iceServers=[]))
         self.pc.addTrack(self.mic)
         self.channel = self.pc.createDataChannel("events")
@@ -152,7 +225,8 @@ class WebRTCTransport(MeetingTransport):
         await self.pc.setLocalDescription(await self.pc.createOffer())
         names = settings.get("names") or ["assistant"]
         offer = dict(type="offer", mode="live", sdp=self.pc.localDescription.sdp,
-                     chat_id="bench", liveCallSave="off", echoCancelled=self.echo_cancelled,
+                     chat_id="bench", liveCallSave=self.save if self.mode == "call" else "off",
+                     echoCancelled=self.echo_cancelled,
                      agentLabel=names[0], agentAliases=names[1:])
         if self.mode == "meeting":
             offer.update(meeting=names[0], capture_id="cap_1_abcdef", recorder_ms=0,
@@ -269,6 +343,9 @@ class WebRTCTransport(MeetingTransport):
             if self.peer_id:
                 async with self.client.post(self.base + "/close", json=dict(peer_id=self.peer_id)) as resp:
                     resp.raise_for_status()
+                # Let the capture finish writing (its last write is /stop) before the stub goes away.
+                self.stub_drained = await self.stub.wait_stopped(12)
+                await asyncio.sleep(0.5)
             if hasattr(self, "pc"):
                 await self.pc.close()
             if self.timer:
@@ -281,8 +358,9 @@ class WebRTCTransport(MeetingTransport):
             if self.dump and self.peer_id and self.dump.played:
                 self.dump.save(self.peer_id, self.session.sinks.diagnostic_start)
 
-    def annotate(self, result):
+    def annotate(self, result, case=None):
         result.update(device_ms=self.speaker.delay*1000, route=self.route)
+        self.annotate_saved(result, case or {})
         for rid in self.generated.keys() | self.completed.keys() | self.done.keys():
             result["reply_completeness"].setdefault(rid, dict(played_seconds=0))
         for rid, reply in result["reply_completeness"].items():
@@ -291,6 +369,29 @@ class WebRTCTransport(MeetingTransport):
             reply.update(cause=done.get("cause"), evidence=done.get("evidence"), reason=done.get("reason"),
                          delays_ms=delays, median_ms=float(np.median(delays)) if delays else None,
                          p95_ms=float(np.percentile(delays, 95)) if delays else None)
+
+    def annotate_saved(self, result, case):
+        """What the saved call wrote (through the stub) and its hand-overs."""
+        received = rows(self.stub.requests)
+        answer = (case.get("agent") or {}).get("answer", "")
+        summary = handover.summarize(self.trace, result, received, answer)
+        failures = []
+        for h in summary["handovers"]:
+            if h["outcome"] != "spoken once":
+                failures.append(f"hand-over {h['call_id']} {h['outcome']}")
+            if not h["answer_reached_chat_once"]:
+                failures.append(f"hand-over {h['call_id']}: full answer in {h['completions_with_full_answer']} chat rows")
+        if self.save == "text" and self.mode == "call" and not self.stub.captures:
+            failures.append("saved call made no capture")
+        if self.stub.captures and not getattr(self, "stub_drained", False):
+            failures.append("capture never stopped before the stub closed")
+        summary["failures"] = failures
+        refused = [e for e in self.destinations.log if e["verdict"] != "allow" and not e.get("probe")]
+        if refused:
+            failures.append(f"{len(refused)} refused connections: {refused}")
+        result.update(call_save=self.save, handover=summary, rows=received, stub_requests=self.stub.requests,
+                      isolation=dict(self.isolated or {}, connections=self.destinations.summary(),
+                                     connection_log=self.destinations.log, refused=refused))
 
     def summarize_cancelled(self, result, *, restarts):
         stats = list(self.session.sinks.stt_stats())

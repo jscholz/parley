@@ -36,6 +36,22 @@ FRAME = RATE // 50
 SAGE = "ws://127.0.0.1:18080/v1/realtime"
 
 
+class ScriptedAgent:
+    """Stands in for AgentTurns: no reply stream and no writes."""
+
+    def __init__(self, owner):
+        self.owner = owner
+
+    async def run(self):
+        await asyncio.Future()
+
+    async def append_spoken(self, *args):
+        pass
+
+    async def ask(self, prompt, timeout, *, attachments, live_ask):
+        return AgentReply(True, await self.owner.asked(live_ask))
+
+
 class MeetingTransport:
     agent_module = agent_turn
     echo = "raw"
@@ -105,24 +121,21 @@ class MeetingTransport:
                 owner.emit(dict(type="assist_error", utterance_id=event.get("utterance_id")))
             log(link, event)
 
-        class Agent:
-            async def run(self):
-                await asyncio.Future()
-
-            async def append_spoken(self, *args):
-                pass
-
-            async def ask(self, prompt, timeout, *, attachments, live_ask):
-                cid = live_ask["call_id"]
-                # A check is answered by the scenario's agent like any other request (an unconditional
-                # "Confirmed" here once approved a fabricated answer and hid the failure).
-                owner.pending[cid] = asyncio.get_running_loop().create_future()
-                owner.emit(dict(type="call", call_id=cid, query=live_ask.get("request")))
-                return AgentReply(True, await owner.pending[cid])
-
         for obj, key, value in [(LiveSession, "on_provider_event", observe), (BridgeLink, "log", assist),
-                                (self.agent_module, "AgentTurns", lambda *_: Agent())]:
+                                (self.agent_module, "AgentTurns", self.make_agent)]:
             self.stack.enter_context(patch.object(obj, key, value))
+
+    def make_agent(self, proxy_url, chat_id):
+        return ScriptedAgent(self)
+
+    async def asked(self, live_ask):
+        """The scenario's backend answers a hand-over (see answer_call)."""
+        cid = live_ask["call_id"]
+        # A check is answered by the scenario's agent like any other request (an unconditional
+        # "Confirmed" here once approved a fabricated answer and hid the failure).
+        self.pending[cid] = asyncio.get_running_loop().create_future()
+        self.emit(dict(type="call", call_id=cid, query=live_ask.get("request"), utterance_id=live_ask.get("utterance_id")))
+        return await self.pending[cid]
 
     async def connect(self, settings):
         if settings["input"]["echo"] != self.echo:
@@ -292,7 +305,7 @@ async def main(name, route="socket"):
     result = await runner.run(case, transport, tts=PiperCommand(cache=root/"tts"))
     if route != "socket":
         root /= route
-        transport.annotate(result)
+        transport.annotate(result, case)
     folder = root / Path(name).stem
     folder.mkdir(exist_ok=True, parents=True)
     for i, (rid, r) in enumerate(result["reply_completeness"].items()):
@@ -306,6 +319,7 @@ async def main(name, route="socket"):
         transport.trace.append(dict(type="stt_input", t=time.monotonic()-transport.start, **asdict(stats)))
     result.update(events=transport.trace, drops=transport.fifo.drops, underruns=transport.fifo.underruns,
                   failures=failures(result, case.get("expect", {})))
+    result["failures"] += result.get("handover", {}).get("failures", [])
     if route == CANCELLED:
         result["cancelled"] = transport.summarize_cancelled(result, restarts=int("restart_at" in case))
         result["failures"] += result["cancelled"]["failures"]
@@ -322,6 +336,14 @@ async def main(name, route="socket"):
         print(name, f"echo={c['echo']}", "warm-up units {warmup_true}/{warmup_false}/{warmup_absent}".format(**c["units"]),
               f"dropped={c['warmup_dropped']}", f"leaked={len(c['leaked_lines'])}", f"resets={len(c['resets'])}",
               sep=" | ", file=sys.stderr, flush=True)
+    if "handover" in result:
+        h = result["handover"]
+        print(name, f"save={result.get('call_save')}", f"handovers={h['count']}", json.dumps(h["outcomes"]),
+              "answer-to-speech " + (", ".join("missing" if x["answer_to_speech_s"] is None else f"{x['answer_to_speech_s']:.2f}"
+                                               for x in h["handovers"]) or "-"),
+              f"rows={len(result['rows'])}", "chat-once " + (", ".join(str(x["answer_reached_chat_once"])
+                                                                        for x in h["handovers"]) or "-"),
+              f"connections={json.dumps(result['isolation']['connections'])}", sep=" | ", file=sys.stderr, flush=True)
     for error in result["failures"]:
         print(name, error, file=sys.stderr)
     return int(bool(result["failures"]))
