@@ -457,20 +457,59 @@ async def test_relay_decides_and_a_completed_call_reply_stands(monkeypatch, cust
             s = call.session
             for event in server.trace[2:9]:
                 await s.on_provider_event(event)
-            s.link.stt.final(Transcript("What's on my calendar?", True, start=0, duration=.8))
+            s.link.stt.final(Transcript("Which river runs through Paris?", True, start=0, duration=.8))
             await until(lambda: requests)
             auth, body = requests[0]
             assert auth == "Bearer test" and body["reasoning_effort"] == "none"
             assert body["model"] == ("bench" if custom else "hermes")
             assert body["timeout"] > 0
             assert body["response_format"]["type"] == "json_schema"
-            await s.on_provider_event(dict(server.trace[16], text="Your calendar has a meeting at noon."))
+            await s.on_provider_event(dict(server.trace[16], text="The Seine runs through Paris."))
             # Calls answer once: the model's completed reply stands. No
             # after-the-fact check goes to the agent and nothing is injected
             # as a correction (sage_assist one-answer rule, 2026-12-24).
             await asyncio.sleep(0.5)
             assert not proxy.posts
             assert [e["query"] for e in server.sent("sage.inject")] == [greeting.QUERY]
+
+
+@pytest.mark.asyncio
+async def test_a_personal_request_in_a_call_is_handed_over_at_once_and_a_reply_cannot_cover_it(monkeypatch):
+    """A question about the user's own data goes to the agent on the transcript,
+    without asking the decider, and the model's own completed reply (which can
+    only be an invention) does not cancel it (sage_assist, 2026-12-25)."""
+    from aiohttp import web
+
+    requests = []
+
+    async def relay(request):
+        requests.append(await request.json())
+        decision = json.dumps(dict(decision="leave", query="", form="short"))
+        return web.json_response(dict(choices=[dict(message=dict(content=decision))]))
+
+    def routes(app):
+        app.router.add_post("/v1/llm/chat/completions", relay)
+
+    proxy = FakeProxy()
+    server = server_for(ROOT / "traces/later_reply.realtime.jsonl")
+    async with serve(routes) as url:
+        monkeypatch.setenv("PARLEY_PLATFORM_URL", url)
+        monkeypatch.setenv("PARLEY_LIVE_DECIDER_URL", "")
+        monkeypatch.setenv("PARLEY_LIVE_DECIDER_MODEL", "")
+        monkeypatch.setenv("PARLEY_PLATFORM_TOKEN", "test")
+        async with live_call(server, proxy) as call:
+            s = call.session
+            for event in server.trace[2:9]:
+                await s.on_provider_event(event)
+            s.link.stt.final(Transcript("What's on my calendar?", True, start=0, duration=.8))
+            await until(lambda: server.sent("sage.handover"))
+            handover = server.sent("sage.handover")[0]
+            assert "calendar" in json.dumps(handover).lower()
+            assert "unless_replied" not in handover and "unless_replied_after" not in handover
+            await s.on_provider_event(dict(server.trace[16], text="Your calendar has a meeting at noon."))
+            await asyncio.sleep(0.5)
+            assert len(server.sent("sage.handover")) == 1
+            assert not requests, "the decider is not asked about a personal request"
 
 
 @pytest.mark.asyncio
