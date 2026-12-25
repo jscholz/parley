@@ -32,6 +32,41 @@ final class ChimeTests: XCTestCase {
         XCTAssertTrue(pcm[3528...].allSatisfy { $0 == 0 })
     }
 
+    // Call cues (feedback.ts callCueNotes / scheduleCallCue): sine notes, 12 ms linear fade in, 35 ms fade out,
+    // peak 0.063 (about −24 dBFS): 0.063 * 32767 = 2064.
+    func testCallCues() {
+        let handover = CallCue.handover.samples(44100)
+        XCTAssertEqual(handover.count, 6615)                      // 150 ms
+        XCTAssertEqual(Double(peak(handover[...])), 2064, accuracy: 2)
+        XCTAssertEqual(handover.first, 0)
+        XCTAssertLessThan(abs(Int(handover.last ?? 0)), 30, "faded out, no click")
+        XCTAssertGreaterThan(power(handover[...], 294), 50 * power(handover[...], 494))
+
+        let answer = CallCue.answer.samples(44100)
+        XCTAssertEqual(answer.count, 7938)                        // 2 × 90 ms
+        let low = answer[0..<3969], high = answer[3969...]
+        XCTAssertEqual(Double(peak(low)), 2064, accuracy: 2)
+        XCTAssertEqual(Double(peak(high)), 2064, accuracy: 2)
+        XCTAssertGreaterThan(power(low, 494), 50 * power(low, 659))
+        XCTAssertGreaterThan(power(high, 659), 50 * power(high, 494))
+        XCTAssertEqual(answer[3969], 0, "the second note starts silent")
+        XCTAssertLessThan(abs(Int(answer[3968])), 30, "the first note ends faded out")
+        // Under −23 dBFS everywhere: well below speech.
+        XCTAssertLessThan(peak(answer[...]), 2320)
+    }
+
+    private func power(_ samples: ArraySlice<Int16>, _ hz: Double) -> Double {
+        let coefficient = 2 * cos(2 * Double.pi * hz / 44100)
+        var a = 0.0
+        var b = 0.0
+        for sample in samples {
+            let next = Double(sample) + coefficient * a - b
+            b = a
+            a = next
+        }
+        return a * a + b * b - coefficient * a * b
+    }
+
     private func peak(_ samples: ArraySlice<Int16>) -> Int {
         samples.reduce(0) { max($0, abs(Int($1))) }
     }

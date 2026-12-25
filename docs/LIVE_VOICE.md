@@ -511,7 +511,13 @@ is the graph the voice plays through, which is the echo canceller's
 reference. Desktop Chromium plays the voice from an `<audio>` element, so
 the cue goes to the shared context on the same output device. Whether
 the browser's canceller includes that output is not verified; headphones
-make it moot.
+make it moot. The iPhone app has no Web Audio graph for the call: WebRTC
+plays the voice itself. It plays the cue with an `AVAudioPlayer` in the
+call's audio session. Unless the output is wired headphones, it holds the
+microphone track silent for the cue plus 150 ms, so the cue cannot reach
+the server whether or not the echo canceller hears it. The app has no
+sound setting; the level is baked in. On a device, it is not yet verified
+whether voice processing ducks the cue, or whether the hold clips speech.
 
 ## 8. Errors and lifetime
 

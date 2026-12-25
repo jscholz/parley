@@ -255,7 +255,8 @@ struct CallSpeech {
 
 struct LiveCallState {
     enum Link: String { case connecting, ready, reconnecting, failed, ended, error }
-    enum Delegation: String { case started, finished, failed }
+    /// `answering`: the hand-over's answer is about to be spoken (the bridge sends it once, before that reply's audio).
+    enum Delegation: String { case started, finished, failed, answering }
     enum Speaker: String { case user, assistant }
     enum Recording: String { case pending, unknown, on, off }
 
@@ -264,6 +265,11 @@ struct LiveCallState {
     private(set) var recordingDetail: String?
     private(set) var captureID: String?
     private(set) var asking = false
+    /// The hand-over cue to sound, set by `receive`; CallSession takes it (takeCue). docs/LIVE_VOICE.md §Hand-over cues:
+    /// `handover` for every hand-over started, `answer` before every spoken hand-over result, at most one per hand-over.
+    private(set) var cue: CallCue?
+    private var asked = 0
+    private var answered = 0
     private(set) var poorLink = false
     private(set) var lines: [CallSpeech] = []
     private var storedItems = Set<String>()
@@ -347,6 +353,12 @@ struct LiveCallState {
         }
     }
 
+    /// The cue the last events asked for, once.
+    mutating func takeCue() -> CallCue? {
+        defer { cue = nil }
+        return cue
+    }
+
     /// Returns a reason to end the call for a terminal bridge state.
     mutating func receive(_ data: Data, now: Date = Date()) -> String? {
         guard let event = try? VoiceProtocol.decode(data, transport: .dc, policy: .receiving) else { return nil }
@@ -377,7 +389,10 @@ struct LiveCallState {
         case .cleared: clearIdleWarning()
         case .delegation:
             guard let step = Delegation(rawValue: state) else { return nil }
-            asking = step == .started
+            // `answering` says nothing about whether another hand-over is out.
+            if step != .answering { asking = step == .started }
+            if step == .started { asked += 1; cue = .handover }
+            if step == .answering, answered < asked { answered += 1; cue = .answer }
             if step == .failed { showNote(detail ?? "The agent did not answer.", now: now) }
         case .transcript:
             guard save != .off else { return nil }

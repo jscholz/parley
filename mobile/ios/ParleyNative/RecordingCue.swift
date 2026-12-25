@@ -7,7 +7,13 @@ final class RecordingCue {
 
     private static func player(_ name: Chime) -> AVAudioPlayer? {
         let rate = 44100
-        let samples = Chime.samples(name, rate)
+        let player = wavPlayer(Chime.samples(name, rate), rate: rate)
+        player?.volume = 0.85 // audioFeedbackVolume default in src/settings.ts
+        return player
+    }
+
+    /// 16-bit mono PCM as an in-memory WAV player.
+    static func wavPlayer(_ samples: [Int16], rate: Int) -> AVAudioPlayer? {
         let byteCount = samples.count * 2
         var data = Data("RIFF".utf8)
         func append<T: FixedWidthInteger>(_ value: T) {
@@ -26,9 +32,7 @@ final class RecordingCue {
         data.append(contentsOf: "data".utf8)
         append(UInt32(byteCount))
         for sample in samples { append(sample) }
-        let player = try? AVAudioPlayer(data: data)
-        player?.volume = 0.85 // audioFeedbackVolume default in src/settings.ts
-        return player
+        return try? AVAudioPlayer(data: data)
     }
 
     func prepare() {
@@ -58,5 +62,35 @@ final class RecordingCue {
             player?.stop()
             player?.currentTime = 0
         }
+    }
+}
+
+/// A live call's hand-over cues (CallCue), played in the call's own audio session: the app's AVAudioSession, which
+/// the WebRTC call holds as play-and-record / voice chat while the call is up. The level is baked into the PCM
+/// (about −24 dBFS); there is no sound setting on this phone to follow.
+// VERIFY-COMPILE: AVAudioPlayer inside an active RTCAudioSession; on a device: audible (voice processing may duck
+// other audio) and whether the call's echo canceller hears it (CallSession holds the microphone silent meanwhile).
+@MainActor
+final class CallCuePlayer {
+    private var players: [CallCue: AVAudioPlayer] = [:]
+
+    func prepare() {
+        for cue in CallCue.allCases where players[cue] == nil {
+            players[cue] = RecordingCue.wavPlayer(cue.samples(44100), rate: 44100)
+            players[cue]?.prepareToPlay()
+        }
+    }
+
+    /// True when it started playing.
+    func play(_ cue: CallCue) -> Bool {
+        prepare()
+        guard let player = players[cue] else { return false }
+        player.stop()
+        player.currentTime = 0
+        return player.play()
+    }
+
+    func stop() {
+        for player in players.values { player.stop() }
     }
 }

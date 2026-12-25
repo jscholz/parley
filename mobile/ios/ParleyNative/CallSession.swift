@@ -351,6 +351,8 @@ final class CallSession {
         reply = RecordedReply()
         reading?.stop()
         reading = nil
+        cues.stop()
+        cueHolds = 0
         Self.current = nil
         let old = peerID
         teardown()
@@ -397,7 +399,30 @@ final class CallSession {
         }
         muted.toggle()
         if muted { micLevel = 0 }
-        mic?.isEnabled = !muted
+        mic?.isEnabled = !muted && cueHolds == 0
+    }
+
+    // MARK: Hand-over cues (docs/LIVE_VOICE.md §Hand-over cues)
+
+    private let cues = CallCuePlayer()
+    /// Cues playing now that hold the microphone silent.
+    private var cueHolds = 0
+
+    /// Play a hand-over cue in the call's audio session. The cue must never reach the server as the user's audio,
+    /// and whether WebRTC's echo canceller hears an AVAudioPlayer is not something this app can check; so unless the
+    /// output is wired headphones, the microphone track sends silence for the cue and a short echo tail. The user's
+    /// own mute is left as it is.
+    private func sound(_ cue: CallCue) {
+        guard transport == .duplex, cues.play(cue), !AudioOwner.shared.headphones, let mic else { return }
+        cueHolds += 1
+        mic.isEnabled = false
+        let hold = Int(cue.duration * 1000) + 150
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(hold))
+            guard let self else { return }
+            self.cueHolds = max(0, self.cueHolds - 1)
+            if self.cueHolds == 0 { self.mic?.isEnabled = !self.muted }
+        }
     }
 
     /// Stop the agent talking (the user tapped, rather than spoke over it).
@@ -513,7 +538,7 @@ final class CallSession {
         ])
         let source = factory.audioSource(with: constraints)
         let track = factory.audioTrack(with: source, trackId: "mic")
-        track.isEnabled = !muted
+        track.isEnabled = !muted && cueHolds == 0
         peer.add(track, streamIds: ["call"])
         mic = track
 
@@ -728,6 +753,7 @@ final class CallSession {
             guard let event = try? VoiceProtocol.decode(data, transport: .dc, policy: .receiving) else { return }
             handlePlayback(event)
             if let reason = live.receive(event) { return fail(reason) }
+            if let cue = live.takeCue() { sound(cue) }
             poorLink = live.poorLink
             switch live.link {
             case .connecting: phase = .connecting

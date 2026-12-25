@@ -209,6 +209,32 @@ final class DuplexEnvelopeTests: XCTestCase {
         XCTAssertNil(state.captureID)
     }
 
+    // docs/LIVE_VOICE.md §Hand-over cues; the same rule as src/audio/realtime/handoverCues.ts.
+    func testHandoverCuesOncePerHandover() {
+        func step(_ name: String) -> CallCue? {
+            receive(#"{"type":"live-delegation","state":"\#(name)"}"#)
+            return state.takeCue()
+        }
+        receive(#"{"type":"listening"}"#)
+        XCTAssertNil(step("answering"), "no answer cue without a hand-over asked")
+        XCTAssertEqual(step("started"), .handover)
+        XCTAssertTrue(state.asking)
+        XCTAssertNil(step("finished"))
+        XCTAssertFalse(state.asking)
+        XCTAssertEqual(step("answering"), .answer)
+        XCTAssertNil(step("answering"), "one answer cue per hand-over")
+        XCTAssertNil(state.takeCue(), "taken once")
+        // A second hand-over out while the first answer arrives: the working state stays on.
+        XCTAssertEqual(step("started"), .handover)
+        XCTAssertEqual(step("started"), .handover)
+        XCTAssertEqual(step("answering"), .answer)
+        XCTAssertTrue(state.asking)
+        XCTAssertNil(step("failed"))
+        XCTAssertEqual(step("answering"), .answer)
+        XCTAssertNil(step("answering"))
+        XCTAssertNil(step("someday"), "an unknown state is ignored")
+    }
+
     func testSpokenYouSurvivesLiveTranscript() {
         receive(#"{"type":"live-transcript","item_id":"u","role":"user","text":"You","is_final":true}"#)
         XCTAssertEqual(state.lines.first?.visible, "You")

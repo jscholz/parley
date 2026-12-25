@@ -344,7 +344,7 @@ final class MeetingAgent {
             control(.mute(muted || !audible))
             NativeRecorder.shared.withRelay(relay) { $0.listen(id) }
         case .delegation:
-            if let state = event.state, let step = LiveCallState.Delegation(rawValue: state) {
+            if let state = event.state, let step = LiveCallState.Delegation(rawValue: state), step != .answering {
                 working = step == .started
             }
         case .state:
