@@ -33,7 +33,12 @@ class Take:
         require_stt_capability(config.stt.provider, STT_LIVE, "needed for live dictation")
         terms = [k for k in start["keyterms"] if isinstance(k, str) and 0 < len(k.encode()) <= 48][:32]
         self.extra = {"keyterms": supported_keyterms(config.stt.provider, terms, "dictation")}
+        # degraded: the live stream missed audio at some point (sticky — the
+        # joined live finals are then incomplete). stt_down: the provider is
+        # down right now (cleared by stt-up) — only then is waiting for queue
+        # room pointless.
         self.degraded = False
+        self.stt_down = False
         self.finals = []
         self.audio = asyncio.Queue(maxsize=500)
         self.events = asyncio.Queue(maxsize=4096)
@@ -42,6 +47,9 @@ class Take:
     def event_sink(self, event):
         if vp.kind(event) == "stt-down":
             self.degraded = True
+            self.stt_down = True
+        elif vp.kind(event) == "stt-up":
+            self.stt_down = False
         if self.overflow:
             return False
         encoded = vp.encode(event, "socket")
@@ -72,7 +80,7 @@ class Take:
             # Give a healthy stream time to drain a burst, but never queue
             # behind a dead provider. Cancellation during sleep commits nothing.
             for _ in range(25):
-                if not self.audio.full() or self.worker.done() or self.degraded:
+                if not self.audio.full() or self.worker.done() or self.stt_down or self.overflow:
                     break
                 await asyncio.sleep(.01)
             # Commit queue, PCM and sequence together without another yield.
@@ -154,6 +162,9 @@ def register(app, config):
         await ws.prepare(request)
         take = sender = None
         terminal = False
+        # This side closed the socket to make the client reconnect: keep the
+        # take whatever close code the client echoes.
+        dropped = False
         lock = asyncio.Lock()
 
         async def send(event, live=False):
@@ -162,13 +173,33 @@ def register(app, config):
                     await asyncio.wait_for(ws.send_json(event), 5)
 
         async def forward():
+            nonlocal dropped
             while not terminal and take.socket is ws:
                 event = await take.events.get()
                 if take.socket is not ws:
                     return
-                await send(event, live=True)
+                try:
+                    await send(event, live=True)
+                except (ConnectionError, asyncio.TimeoutError):
+                    # Live words can no longer reach this socket, though acks
+                    # might: close it (abnormally — the take is kept), so the
+                    # client reconnects instead of reading frozen words.
+                    # The unsent event goes back to the head of the stream.
+                    dropped = True
+                    requeue(event)
+                    with suppress(ConnectionError, asyncio.TimeoutError):
+                        await asyncio.wait_for(ws.close(code=1011), 2)
+                    return
                 if not event.get("is_final"):
                     take.event_bytes -= len(json.dumps(event))
+
+        def requeue(event):
+            pending = [event]
+            while not take.events.empty():
+                pending.append(take.events.get_nowait())
+            for e in pending:
+                with suppress(asyncio.QueueFull):
+                    take.events.put_nowait(e)
 
         async def reject(reason, code):
             nonlocal terminal
@@ -245,7 +276,7 @@ def register(app, config):
                     await sender
             if take is not None and take.socket is ws and key in takes:
                 take.socket = take.owner = take.sender = None
-                if terminal or ws.close_code == 1000:
+                if terminal or (ws.close_code == 1000 and not dropped):
                     await discard(key)
                 else:
                     take.expiry = asyncio.get_running_loop().call_later(

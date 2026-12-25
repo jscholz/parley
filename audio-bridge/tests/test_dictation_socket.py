@@ -348,3 +348,103 @@ async def test_long_take(monkeypatch, minutes):
         await ws.send_json(vp.finish())
         assert await ws.receive_json() == vp.ack(36000)
         assert await ws.receive_json() == vp.dictation_result("t", text="36000")
+
+
+# ── 2026-12-25: live words must survive a reconnect to the SAME bridge ─────
+
+@pytest.mark.asyncio
+async def test_provider_recovered_still_backpressures(monkeypatch):
+    """A transient provider drop (stt-down, then stt-up) must not leave the
+    take refusing to wait for queue room: a burst (a client draining a
+    backlog) would then cancel the live stream for the rest of the take."""
+    monkeypatch.setattr(stt_bridge, "STT_RETRY_BASE_S", 0.01)
+
+    class Flaky(Speech):
+        def __init__(self):
+            super().__init__()
+            self.opened = 0
+
+        async def stream(self, source):
+            self.opened += 1
+            if self.opened == 1:
+                raise RuntimeError("transient")
+            async for pcm in source:
+                await asyncio.sleep(.002)   # slower than the burst
+                self.frames.append(pcm)
+                yield Transcript(str(pcm[0]), True)
+
+    speech = Flaky()
+    async with client(monkeypatch, speech) as http:
+        ws = await connect(http)
+        assert await ws.receive_json() == vp.ack(0)
+        assert await ws.receive_json(timeout=1) == vp.stt_down()
+        def fr(i):
+            return i.to_bytes(4, "big") + bytes([i % 256]) * 640
+        await ws.send_bytes(fr(1))
+        events = []
+        while vp.stt_up() not in events:
+            events.append(await ws.receive_json(timeout=2))
+        for i in range(2, 702):
+            await ws.send_bytes(fr(i))
+        words = []
+        while len(words) < 699:
+            e = await ws.receive_json(timeout=5)
+            if vp.kind(e) == "transcript":
+                words.append(e)
+        for _ in range(100):
+            if len(speech.frames) == 701:
+                break
+            await asyncio.sleep(.01)
+        assert len(speech.frames) == 701, "the burst was queued, not dropped"
+
+
+@pytest.mark.asyncio
+async def test_live_send_failure_closes_socket_keeps_take(monkeypatch):
+    """If live words cannot be sent on a socket, the bridge closes it (the take
+    is kept) instead of acking frames forever with no words."""
+    original = web.WebSocketResponse.send_json
+    failed = []
+
+    async def flaky(self, data, *a, **k):
+        if vp.kind(data) == "transcript" and not failed:
+            failed.append(data)
+            raise asyncio.TimeoutError
+        return await original(self, data, *a, **k)
+
+    monkeypatch.setattr(web.WebSocketResponse, "send_json", flaky)
+    async with client(monkeypatch, Speech()) as http:
+        ws = await connect(http)
+        assert await ws.receive_json() == vp.ack(0)
+        await ws.send_bytes(frame(1))
+        assert (await ws.receive(timeout=2)).type in (web.WSMsgType.CLOSE, web.WSMsgType.CLOSED)
+        ws = await http.ws_connect(PATH)
+        await ws.send_json(vp.dictation_start("c", "t", [], 2))
+        assert await ws.receive_json(timeout=1) == vp.ack(1)
+        # The word that could not be sent arrives on the new socket.
+        assert await ws.receive_json(timeout=1) == vp.stream_words("1", False)
+        await ws.send_bytes(frame(2))
+        assert await ws.receive_json(timeout=1) == vp.stream_words("2", True)
+
+
+@pytest.mark.asyncio
+async def test_provider_clean_close_reconnects(monkeypatch):
+    """A provider that ends its stream cleanly mid-take (no sentinel from the
+    socket) is reopened: live words go on."""
+    monkeypatch.setattr(stt_bridge, "STT_RETRY_BASE_S", 0.01)
+
+    class Closes(Speech):
+        async def stream(self, source):
+            async for pcm in source:
+                self.frames.append(pcm)
+                yield Transcript(str(pcm[0]), True)
+                if pcm[0] == 2:
+                    return            # the provider closed normally
+
+    speech = Closes()
+    async with client(monkeypatch, speech) as http:
+        ws = await connect(http)
+        assert await ws.receive_json() == vp.ack(0)
+        for i in (1, 2, 3):
+            await ws.send_bytes(frame(i))
+        got = [await ws.receive_json(timeout=2) for _ in range(3)]
+        assert got[-1] == vp.stream_words("3", True)

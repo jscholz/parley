@@ -729,12 +729,16 @@ async def _run_stt(
     # echo of our own TTS — kills the iOS Safari feedback loop without
     # disconnecting the WSS or starving Deepgram of paced audio.
     silence_frame = bytes(640)
+    # Socket PCM: the source ended on its None sentinel (not merely the
+    # provider closing its stream cleanly).
+    source_ended = [False]
 
     async def _pcm_iter() -> AsyncIterator[bytes]:
         if pump_task is None:
             # Socket PCM is already framed, with no playback or echo gate.
             while (chunk := await pcm_q.get()) is not None:
                 yield chunk
+            source_ended[0] = True
             return
         tts_track = peer.extra.get("tts_track")
         # Bridge-side BargePolicy — set in attach() if silero-vad is
@@ -1041,8 +1045,12 @@ async def _run_stt(
             else:
                 # Clean completion — _pcm_iter returned on the pump's None
                 # sentinel, so the track is gone and there is nothing left
-                # to reconnect to.
-                break
+                # to reconnect to. A socket source (live dictation) can also
+                # see the PROVIDER end its stream cleanly while audio still
+                # comes: that is a provider close like any other — reconnect,
+                # or live words stop for the rest of the take (2026-12-25).
+                if pump_task is not None or source_ended[0]:
+                    break
             if pump_task is None and peer.extra.get("dictation_finishing"):
                 break
             if pump_task is not None and pump_task.done():
