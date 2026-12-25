@@ -1573,14 +1573,23 @@ export async function installMockBackend(page) {
       const missing = (entry.fields || []).filter((f) => f.required !== false && !(body.env || {})[f.id]).map((f) => f.id);
       if (missing.length) return jsonOk({ error: { message: `missing: ${missing.join(', ')}` } }, 400);
       flowLog.push({ kind: 'install', provider, env: body.env || {}, origin: body.origin });
-      const flow = mkFlow('install', { item_id: `int-mcp-${provider}`, message: 'Installing…' });
+      // The generic "by URL" entry names the server itself (env.name) and, in
+      // the mock, always lands on a server that asks for a sign-in.
+      const byUrl = entry.setup === 'url';
+      const name = byUrl ? String((body.env || {}).name || '') : provider;
+      const needsSignin = byUrl || entry.setup === 'oauth';
+      const flow = mkFlow('install', { item_id: `int-mcp-${name}`, message: 'Installing…' });
       // The mock agent "installs" at once: the item appears on the next list.
-      entry.installed = true;
-      health.push({ id: `int-mcp-${provider}`, name: provider, worst: 'UNKNOWN', last_run_at: null, report: 'installed · not tested yet',
-        can_run: true, counts: { fail: 0, warn: 0, ok: 0 },
-        integration: { kind: 'mcp', provider, connected: entry.setup === 'oauth' ? false : true,
-          actions: entry.setup === 'oauth' ? [{ id: 'connect', label: 'Connect', flow: 'oauth' }] : undefined } });
-      flow.status = 'done'; flow.message = `'${provider}' installed. ${entry.setup === 'oauth' ? 'Press Connect to sign in.' : 'Press Test to check it.'}`;
+      if (!byUrl) entry.installed = true;
+      health.push({ id: `int-mcp-${name}`, name, worst: needsSignin ? 'WARN' : 'UNKNOWN', last_run_at: null,
+        report: needsSignin ? 'no OAuth token — press Connect to sign in' : 'installed · not tested yet',
+        can_run: true, counts: { fail: 0, warn: needsSignin ? 1 : 0, ok: 0 },
+        integration: { kind: 'mcp', provider: name, connected: needsSignin ? false : true,
+          actions: [...(needsSignin ? [{ id: 'connect', label: 'Connect', flow: 'oauth' }] : []),
+            { id: 'remove', label: 'Remove', flow: 'confirm', danger: true, message: 'Remove this MCP server from the agent?' }] } });
+      flow.status = 'done';
+      flow.message = byUrl ? `'${name}' added. It asks for a sign-in: press Connect on its row.`
+        : `'${provider}' installed. ${needsSignin ? 'Press Connect to sign in.' : 'Press Test to check it.'}`;
       return jsonOk(flow, 202);
     }
     if (method === 'POST' && /\/health\/custom$/.test(url.pathname)) {

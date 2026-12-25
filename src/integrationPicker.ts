@@ -26,6 +26,16 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
+/** The tag on a catalog row: how the entry is set up. */
+export function setupLabel(setup: string): string {
+  switch (setup) {
+    case 'oauth': return 'sign-in';
+    case 'api-key': return 'api key';
+    case 'url': return 'by URL';
+    default: return 'no auth';
+  }
+}
+
 export function pickIntegration(entries: CatalogEntry[]): Promise<PickResult | null> {
   return new Promise((resolve) => {
     document.querySelector('.sk-confirm-overlay')?.remove();
@@ -85,6 +95,7 @@ export function pickIntegration(entries: CatalogEntry[]): Promise<PickResult | n
       form.appendChild(head);
       const fields = chosen.fields || [];
       if (chosen.setup === 'oauth') form.appendChild(el('div', 'hint', fields.length ? 'Enter the app credentials, then you will sign in with the provider.' : 'You will sign in with the provider in your browser after adding.'));
+      else if (chosen.setup === 'url') form.appendChild(el('div', 'hint', 'The agent checks the address. If the server asks for a sign-in, its row offers Connect.'));
       for (const f of fields) {
         const row = el('label', 'int-picker-field');
         row.append(el('span', '', f.label || f.id));
@@ -134,7 +145,7 @@ export function pickIntegration(entries: CatalogEntry[]): Promise<PickResult | n
         main.append(el('div', 'int-picker-row-name', e.name + (e.installed ? ' · installed' : '')));
         if (e.description) main.appendChild(el('div', 'int-picker-row-desc', e.description));
         row.appendChild(main);
-        row.appendChild(el('span', 'int-kind', e.setup === 'oauth' ? 'sign-in' : e.setup === 'api-key' ? 'api key' : 'no auth'));
+        row.appendChild(el('span', 'int-kind', setupLabel(e.setup)));
         row.addEventListener('click', () => { customMode = false; chosen = e; renderList(); renderForm(); });
         list.appendChild(row);
       }

@@ -4,7 +4,7 @@
 import { waitForReady, openSettingsSection, assert } from './lib.mjs';
 
 export const NAME = 'integrations-add-from-catalog';
-export const DESCRIPTION = 'Integrations: Add → catalog picker (search, credential form) → install flow → new item listed with Connect; Custom integration… registers a user-made one';
+export const DESCRIPTION = 'Integrations: Add → catalog picker (search, credential form) → install flow → new item listed with Connect; remote MCP server by URL; Custom integration… registers a user-made one';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -13,6 +13,8 @@ export function MOCK_SETUP(mock) {
     { id: 'hermes', name: 'hermes health', worst: 'OK', last_run_at: new Date().toISOString(), report: 'OK   all', can_run: false, counts: { fail: 0, warn: 0, ok: 1 } },
   ]);
   mock.setCatalog([
+    { provider: 'mcp-by-url', name: 'Remote MCP server (by URL)', kind: 'mcp', description: 'Any MCP server reachable over HTTP(S).', setup: 'url', installed: false,
+      fields: [{ id: 'name', label: 'Short name (a-z, 0-9, - or _)', secret: false, required: true }, { id: 'url', label: 'Server URL (https://…)', secret: false, required: true }] },
     { provider: 'linear', name: 'Linear', kind: 'mcp', description: 'Issues, projects, comments', setup: 'oauth', fields: [], installed: false },
     { provider: 'asana', name: 'Asana', kind: 'mcp', description: 'Tasks and projects', setup: 'oauth', installed: false,
       fields: [{ id: 'ASANA_CLIENT_ID', label: 'Asana client id', secret: false, required: true }, { id: 'ASANA_CLIENT_SECRET', label: 'Asana client secret', secret: true, required: true }] },
@@ -41,7 +43,9 @@ export default async function run({ page, log, mock }) {
   await page.click('[data-role="int-add"]');
   await page.waitForSelector('.int-picker', { timeout: 5_000 });
   const rows = await page.$$eval('.int-picker-row:not(.int-picker-custom)', (els) => els.map((e) => ({ p: e.dataset.provider, disabled: e.disabled })));
-  assert(rows.length === 4 && rows.find((r) => r.p === 'notion').disabled === true && rows.find((r) => r.p === 'linear').disabled === false, `rows: ${JSON.stringify(rows)}`);
+  assert(rows.length === 5 && rows.find((r) => r.p === 'notion').disabled === true && rows.find((r) => r.p === 'linear').disabled === false, `rows: ${JSON.stringify(rows)}`);
+  const urlTag = await page.$eval('.int-picker-row[data-provider="mcp-by-url"] .int-kind', (e) => e.textContent);
+  assert(urlTag === 'by URL', `by-URL entry tag: ${urlTag}`);
   await page.fill('.int-picker-search', 'asa');
   const narrowed = await page.$$eval('.int-picker-row:not(.int-picker-custom)', (els) => els.map((e) => e.dataset.provider));
   assert(narrowed.length === 1 && narrowed[0] === 'asana', `search narrows: ${narrowed}`);
@@ -66,6 +70,25 @@ export default async function run({ page, log, mock }) {
   assert(newCard.action === 'Connect' && newCard.connected === 'not connected', `new item: ${JSON.stringify(newCard)}`);
   assert((await page.$('.int-picker')) === null, 'picker closed');
   log('add with credentials → install flow → item listed with Connect ✓');
+
+  // 2b. Any remote MCP server, by URL: two plain text fields; the server asks for a sign-in → row offers Connect.
+  await page.click('[data-role="int-add"]');
+  await page.waitForSelector('.int-picker', { timeout: 5_000 });
+  await page.click('.int-picker-row[data-provider="mcp-by-url"]');
+  await page.waitForSelector('.int-picker-field input[data-field="url"]', { timeout: 3_000 });
+  const urlFields = await page.$$eval('.int-picker-field input', (els) => els.map((i) => [i.dataset.field, i.type]));
+  assert(JSON.stringify(urlFields) === JSON.stringify([['name', 'text'], ['url', 'text']]), `by-URL fields: ${JSON.stringify(urlFields)}`);
+  await page.fill('.int-picker-field input[data-field="name"]', 'crm');
+  await page.fill('.int-picker-field input[data-field="url"]', 'https://mcp.crm.example/mcp');
+  await page.click('[data-role="add"]');
+  await page.waitForSelector('#integrations-host .integration-card[data-health-check="int-mcp-crm"]', { timeout: 8_000 });
+  const urlAdd = mock.getFlowLog().find((f) => f.provider === 'mcp-by-url');
+  assert(urlAdd && urlAdd.env.name === 'crm' && urlAdd.env.url === 'https://mcp.crm.example/mcp', `by-URL add posted: ${JSON.stringify(urlAdd)}`);
+  const urlStatus = await page.$eval('[data-role="int-add-status"]', (e) => e.textContent);
+  assert(/press Connect/.test(urlStatus), `status after by-URL add: ${urlStatus}`);
+  const crm = await page.$eval('#integrations-host .integration-card[data-health-check="int-mcp-crm"]', (e) => [...e.querySelectorAll('[data-role="action"]')].map((b) => b.textContent));
+  assert(JSON.stringify(crm) === JSON.stringify(['Connect', 'Remove']), `by-URL card actions: ${JSON.stringify(crm)}`);
+  log('remote MCP server by URL → added → Connect + Remove ✓');
 
   // 3. "Custom integration…" registers something the user built: a form, then the item appears with Test.
   await page.click('[data-role="int-add"]');
@@ -107,6 +130,6 @@ export default async function run({ page, log, mock }) {
   await page.waitForSelector('.int-picker', { timeout: 5_000 });
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('.int-picker'), null, { timeout: 3_000 });
-  assert(mock.getFlowLog().length === 3, 'Escape adds nothing');
+  assert(mock.getFlowLog().length === 4, 'Escape adds nothing');
   log('Escape cancels the picker ✓');
 }

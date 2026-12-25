@@ -50,7 +50,8 @@ export interface CatalogEntry {
   name: string;
   kind: string;
   description?: string;
-  setup: 'oauth' | 'api-key' | 'none' | string;
+  /** `url`: the generic "remote MCP server by URL" entry (fields name + url). */
+  setup: 'oauth' | 'api-key' | 'url' | 'none' | string;
   fields?: Array<{ id: string; label: string; secret?: boolean; required?: boolean }>;
   installed?: boolean;
   needs_install?: boolean;
