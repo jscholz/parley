@@ -18,7 +18,7 @@
 //
 // Polls, never one-shot samples (feedback_smokes_poll_dont_sample).
 
-import { waitForReady, assert, pollUntil } from './lib.mjs';
+import { waitForReady, assert, pollUntil, waitOpenDocs, openDocRow } from './lib.mjs';
 
 export const NAME = 'doc-reader-head';
 export const DESCRIPTION = 'Doc reader head: one sticky two-line block, close reachable at any scroll, no duplicated title heading, hover-only row controls on desktop';
@@ -40,17 +40,14 @@ export default async function run({ page, log, mock }) {
   // Alpha's body opens with its own title; Bravo's with a different heading.
   mock.pushEnvelope({ type: 'doc_show', chat_id: CHAT, title: 'Alpha brief', content: long('Alpha brief'), format: 'markdown', path: '/w/alpha-brief.md', displayed_at: Date.now() - 2000 });
   mock.pushEnvelope({ type: 'doc_show', chat_id: CHAT, title: 'Bravo memo', content: long('Different heading'), format: 'markdown', path: '/w/bravo-memo.md', displayed_at: Date.now() - 1000 });
-  await pollUntil(page, () => document.querySelectorAll('.doc-rail-tab, .doc-fullscreen-tab').length >= 2 || !!document.querySelector('#doc-drawer-body .doc-drawer-header'), null, { timeout: 5_000, label: 'docs did not arrive' });
+  await waitOpenDocs(page, 2, { label: 'docs did not arrive' });
   // Make sure the reader is showing (desktop: pushes auto-open; phone: open the drawer).
   // On-screen = the head's ✕ sits inside the viewport (on a phone the
   // drawer is an overlay that a push does not open by itself).
   const onScreen = () => page.evaluate(() => { const r = document.querySelector('#doc-drawer-body .doc-drawer-remove')?.getBoundingClientRect(); return !!r && r.left >= 0 && r.right <= window.innerWidth && !document.getElementById('doc-drawer-body')?.hidden; });
-  // Same recipe as doc-close-notice-never-blocks: the newest doc's rail
-  // tab opens the reader (and, on a phone, the overlay drawer).
-  for (let i = 0; i < 3 && !(await onScreen()); i++) {
-    await page.evaluate(() => [...document.querySelectorAll('#doc-rail-tabs .doc-rail-tab')].pop()?.click());
-    await page.waitForTimeout(400);
-  }
+  // Same recipe as doc-close-notice-never-blocks: the newest doc's row in
+  // the Documents list opens the reader (and, on a phone, the sheet).
+  if (!(await onScreen())) await openDocRow(page, -1);
   await pollUntil(page, () => { const r = document.querySelector('#doc-drawer-body .doc-drawer-remove')?.getBoundingClientRect(); return !!r && r.left >= 0 && r.right <= window.innerWidth; }, null, { timeout: 4_000, label: 'reader did not come on screen' });
   await page.waitForTimeout(350);   // drawer slide-in
   // Read Bravo first (newest), switch to Alpha for the title check later.
@@ -129,17 +126,21 @@ export default async function run({ page, log, mock }) {
   log('H3 duplicate title dropped, different heading kept ✓');
 
   // ── H4 — list rows ──────────────────────────────────────────────────
-  await page.evaluate(() => document.getElementById('btn-doc-drawer-rail')?.click());
+  await page.click('#btn-doc-drawer-rail');   // reader → the list
   await pollUntil(page, () => document.querySelectorAll('.doc-shelf-item').length >= 2, null, { timeout: 3_000, label: 'H4: list did not show' });
   const rowState = () => page.evaluate(() => Array.from(document.querySelectorAll('.doc-shelf-item')).map((li) => ({
     active: li.classList.contains('active'),
-    bar: getComputedStyle(li, '::before').width,
+    // Active = the selected-row wash (the mock's .row.sel, 2026-12-25;
+    // it used to be an accent bar shared with the rail's doc tabs).
+    bg: getComputedStyle(li).backgroundColor,
     closeOpacity: Number(getComputedStyle(li.querySelector('.doc-shelf-item-close')).opacity),
   })));
   const rest = await rowState();
   log(`H4 at rest ${JSON.stringify(rest)}`);
   const activeRows = rest.filter((r) => r.active);
-  assert(activeRows.length === 1 && activeRows[0].bar === '3px', `H4: exactly one active row with the accent bar: ${JSON.stringify(rest)}`);
+  const clear = (c) => c === 'rgba(0, 0, 0, 0)' || c === 'transparent';
+  assert(activeRows.length === 1 && !clear(activeRows[0].bg), `H4: exactly one active row with the selected wash: ${JSON.stringify(rest)}`);
+  assert(rest.filter((r) => !r.active).every((r) => clear(r.bg)), `H4: inactive rows carry no wash at rest: ${JSON.stringify(rest)}`);
   if (phone) {
     assert(rest.every((r) => r.closeOpacity === 1), 'H4 phone: row close must be always visible on touch');
   } else {

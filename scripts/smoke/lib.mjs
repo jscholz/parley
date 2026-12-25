@@ -278,6 +278,84 @@ export async function pollUntil(page, fn, arg = undefined, {
     + (lastErr ? ` — last evaluate error: ${lastErr.message}` : ''));
 }
 
+/** Right drawer (2026-12-25, no rail): bring a tab on screen the way a
+ *  user does — the header toggle (#btn-right-drawer) when the drawer is
+ *  closed, then a click on the tab in the panel's tab row. Tabs are
+ *  "go to" (never close); for Documents a click while a reader is in
+ *  front goes back to the list, exactly as before.
+ *  `tab`: 'doc' | 'pins' | 'activity'. */
+export const DRAWER_TAB_IDS = { doc: 'btn-doc-drawer-rail', pins: 'btn-pin-drawer-rail', activity: 'btn-activity-drawer-rail' };
+export async function openDrawerTab(page, tab, { timeout = 4_000 } = {}) {
+  const id = DRAWER_TAB_IDS[tab];
+  if (!id) throw new Error(`openDrawerTab: unknown tab ${tab}`);
+  const closed = await page.evaluate(() => !document.body.classList.contains('pin-drawer-open'));
+  if (closed) {
+    await page.click('#btn-right-drawer');
+    await pollUntil(page, () => document.body.classList.contains('pin-drawer-open')
+      && !document.getElementById('pin-drawer')?.classList.contains('collapsed'), null,
+      { timeout, label: 'openDrawerTab: drawer did not open' });
+  }
+  await page.click(`#${id}`);
+  await pollUntil(page, (i) => document.getElementById(i)?.getAttribute('aria-selected') === 'true', id,
+    { timeout, label: `openDrawerTab: ${tab} tab not selected` });
+}
+
+/** Titles of the OPEN documents in tab order (insertion / drag order —
+ *  what ⌘⇧1…9 and the Documents list's open rows read), from the shelf's
+ *  persisted snapshot. Replaces counting the old rail's per-doc tabs. */
+export function openDocTitles(page) {
+  return page.evaluate(() => {
+    try {
+      const snap = JSON.parse(localStorage.getItem('parley.docs.v2') || 'null');
+      if (!snap || !Array.isArray(snap.docs)) return [];
+      const byId = new Map(snap.docs.map((d) => [d.id, d.title]));
+      return (Array.isArray(snap.order) ? snap.order : []).map((id) => byId.get(id)).filter(Boolean);
+    } catch { return []; }
+  });
+}
+
+/** Poll until `n` documents are open. */
+export async function waitOpenDocs(page, n, { timeout = 6_000, label } = {}) {
+  const start = Date.now();
+  let last = [];
+  while (Date.now() - start < Math.max(timeout, Number(process.env.SMOKE_MIN_WAIT_MS ?? 8000))) {
+    last = await openDocTitles(page);
+    if (last.length === n) return last;
+    await page.waitForTimeout(80);
+  }
+  throw new Error(`${label || `expected ${n} open documents`} — got ${last.length}: ${last.join(' | ')}`);
+}
+
+/** Open the reader on the open document at list position `index`
+ *  (negative counts from the end) the way a user does: the Documents tab
+ *  (its list), then a click on that row. Replaces clicking the old
+ *  rail's per-doc tab. Resolves with the document's title. */
+export async function openDocRow(page, index, { timeout = 4_000 } = {}) {
+  await openDrawerTab(page, 'doc', { timeout });
+  await pollUntil(page, () => document.querySelectorAll('#doc-drawer-body .doc-shelf-open li.doc-shelf-item').length > 0,
+    null, { timeout, label: 'openDocRow: the Documents list did not show' });
+  const title = await page.evaluate((i) => {
+    const rows = Array.from(document.querySelectorAll('#doc-drawer-body .doc-shelf-open li.doc-shelf-item'));
+    const row = rows[i < 0 ? rows.length + i : i];
+    const t = row?.querySelector('.doc-shelf-item-title')?.textContent?.trim() || null;
+    row?.querySelector('.doc-shelf-item-main')?.click();
+    return t;
+  }, index);
+  if (!title) throw new Error(`openDocRow: no open document at ${index}`);
+  await pollUntil(page, (t) => document.querySelector('#doc-drawer-body .doc-drawer-title-text')?.textContent?.trim() === t,
+    title, { timeout, label: `openDocRow: reader did not show ${title}` });
+  return title;
+}
+
+/** Close the right drawer from whatever it shows (header toggle). */
+export async function closeRightDrawer(page, { timeout = 4_000 } = {}) {
+  if (await page.evaluate(() => document.body.classList.contains('pin-drawer-open'))) {
+    await page.click('#btn-right-drawer');
+  }
+  await pollUntil(page, () => !document.body.classList.contains('pin-drawer-open'), null,
+    { timeout, label: 'closeRightDrawer: drawer did not close' });
+}
+
 /** Reset proxy-side yaml-backed settings to known values BEFORE the
  *  page boots. Smokes share the server's parley.config.yaml across
  *  scenarios — per-scenario BrowserContext gives clean localStorage +

@@ -12,8 +12,7 @@
 
 import {
   waitForReady, openSidebar, send, captureNextChatId,
-  clickNewChat, assert,
-} from './lib.mjs';
+  clickNewChat, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'message-mark-unread';
 export const DESCRIPTION = 'caret-menu "Mark unread" writes a New activity row + marks the chat unread, and both survive reload';
@@ -41,7 +40,7 @@ export function MOCK_SETUP(mock) {
 const MSG = 'mark-unread please remember this reply';
 
 async function openActivity(page) {
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector('#activity-drawer-panel:not([hidden])', { timeout: 3_000 });
 }
 

@@ -11,15 +11,31 @@ live under `src/rightDrawer/modules/` and are registered from
 `src/pins/drawer.ts`, which now only bootstraps the historical drawer DOM and
 shared chrome.
 
+- `doc` — `src/rightDrawer/modules/doc.ts`. Documents: one list (open
+  documents first, then recently closed) and the reader. Tab: Documents.
+- `pins` — `src/rightDrawer/modules/pins.ts`. Saved messages across chats.
+  Tab: Saved; stores entries through `src/pins/store.ts`.
 - `activity` — `src/rightDrawer/modules/activity.ts`. Approval, cron, and
-  agent-reply activity. Uses the bell rail button and stores entries through
+  agent-reply activity. Tab: Activity; stores entries through
   `src/notifications/activityStore.ts`.
-- `pins` — `src/rightDrawer/modules/pins.ts`. Pinned messages across chats.
-  Uses the pin rail button and stores entries through `src/pins/store.ts`.
+
+There is no rail (2026-12-25). The drawer has ONE toggle, the chat header's
+`#btn-right-drawer` (a `chromeToggleIds` entry), and a tab row inside the
+panel: each module's `toggleIds` are its tabs. Semantics (pure rules in
+`src/rightDrawer/tabMemory.ts`):
+
+- the toggle closes from any tab; it opens on the remembered tab (persisted
+  per device, `tabPrefKey`), or on the `attention` module while
+  `attention.pending()` (pending approvals → Activity);
+- a tab, ⌘1/⌘2/⌘3 and ⌘⇧P/⌘⇧E are "go to": switch and open, never close;
+- arrow keys move between tabs (roving tabindex, automatic activation).
 
 The module files own their data-specific rendering and actions. The host owns
-panel selection, rail toggle behavior, title updates, shared clear button
-behavior, drawer open/close state, swipe exclusion, and resizing.
+panel selection, tab semantics, title updates and the tabs' inventory counts
+(`count()`, shown muted only in a tab that carries a `.right-drawer-tab-count`
+slot), shared clear button behavior, drawer open/close state, swipe
+exclusion, and resizing. Attention (approvals) is the only mark on the header
+toggle; inventory never is.
 
 ## Module Contract
 
@@ -50,8 +66,8 @@ routing between modules.
 
 ## Adding A First-Party Module
 
-1. Add the module panel markup to the right drawer body and a rail button in the
-   drawer rail.
+1. Add the module panel markup to the right drawer body and a tab
+   (`role="tab"`) in the drawer's tab row (`.right-drawer-rail-buttons`).
 2. Add a module file under `src/rightDrawer/modules/` that exports a
    `createXModule(...)` factory. The renderer should accept
    `RightDrawerModuleContext` and write only inside the module panel.
@@ -89,7 +105,7 @@ drawerHost = createRightDrawerHost({
 
 ## Boundaries
 
-This API is intentionally internal for now. It assumes DOM panels and rail
+This API is intentionally internal for now. It assumes DOM panels and tab
 buttons already exist in `index.html`, and it does not yet expose a lazy-load
 or manifest system for user-installed extensions.
 

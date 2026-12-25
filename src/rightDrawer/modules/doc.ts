@@ -3,18 +3,18 @@
 // research-2026-07-07.md — "list + reader", the Claude/Gemini/Open WebUI
 // consensus; never a tab strip).
 //
-// Views: READER (default — the active doc) and LIST (via the generic
-// Docs rail button / the tab strip's "+N" overflow chip). Tapping a
-// list row activates it and returns to the reader. An agent push
-// adds-or-replaces by path identity and re-activates (docStore.setDoc).
+// Views: READER (default — the active doc) and LIST (the Documents
+// tab's one list: open documents first, then recently closed — see
+// renderList). Tapping a list row activates it and shows the reader. An
+// agent push adds-or-replaces by path identity and re-activates
+// (docStore.setDoc).
 //
-// The reader carries NO list breadcrumb (Regression: the
-// old `‹ All docs (n)` link "goes back to the main docs view, but feels
-// like it's doing that in the current tab since there's no panel tint
-// highlight change" — redundant nav that lied about state). The Docs
-// rail button IS the list entry now; view changes announce themselves
-// via `parley:doc-view-changed` so the rail (docTabs.ts) can keep its
-// tint honest about which view is showing.
+// The reader's head starts with a back chevron to the list (2026-12-25).
+// An earlier "‹ All docs (n)" breadcrumb was removed because it changed
+// the view while no tab tint changed, so it lied about state; with the
+// rail gone, the list IS the Documents tab and that tab stays selected
+// in both views, so the back control is honest again. View changes
+// still announce themselves via `parley:doc-view-changed`.
 //
 // The host's single shared header action button is view-dependent:
 // reader → "Close" (remove active doc), list → "Clear all". Reader adds
@@ -41,10 +41,12 @@ import { buildFrameStrip } from '../captureFrames.ts';
 import { icon, docKindIcon, docKindLabel, type GlyphName } from '../../ui/icons.ts';
 import { miniMarkdown } from '../../util/markdown.ts';
 import { stripLeadingTitleHeading } from '../docTitleDedupe.ts';
-import { currentDoc, tabOrderDocs, selectDoc, removeDocsFor, removeDoc, clearDocs, setTabOrder, snapshotDocs, restoreDocs, type DocState, setDoc, listDocs, listGroup, setListGroup, docCount } from '../docStore.ts';
+import { currentDoc, tabOrderDocs, selectDoc, removeDocsFor, removeDoc, clearDocs, setTabOrder, snapshotDocs, restoreDocs, type DocState, setDoc, listDocs, docCount } from '../docStore.ts';
+import { docTabHint } from '../docTabs.ts';
 import { toggleDocFullscreen, syncExpandButtons } from '../docFullscreen.ts';
 import { loadSortable } from '../sortableLoader.ts';
 import { formatRelativeTime } from './common.ts';
+import { shortAge } from '../../drawerRowMeta.ts';
 import { mountRecentlyDeletedSection } from './recentlyDeleted.ts';
 import { closedDocs, type ClosedDocMeta } from '../docStore.ts';
 import { reopenClosedDoc, resolveDocArtifact } from '../docShelfSync.ts';
@@ -224,7 +226,7 @@ export function createDocModule(opts: {
       // want the thing you just put away back. Re-mounted each render
       // (idempotent), newest first.
       opts.empty.querySelector('.recently-closed')?.remove();
-      mountRecentlyClosedSection(opts.empty, ctx);
+      mountRecentlyClosedSection(opts.empty, ctx, false);
       mountRecentlyDeletedSection(opts.empty);
       return;
     }
@@ -243,170 +245,124 @@ export function createDocModule(opts: {
   const rerender = (ctx: RightDrawerModuleContext) => render(ctx);
 
   function renderList(ctx: RightDrawerModuleContext): void {
-    const back = document.createElement('button');
-    back.className = 'doc-shelf-back';
-    back.textContent = '‹ Back to document';
-    back.onclick = () => { setViewState('reader'); rerender(ctx); };
-
-    // Group by: Kind (Documents / Meetings sections, Arc-sidebar style)
-    // or Recent (one flat list). Design pass 2026-11-07. Per device.
-    const toolbar = document.createElement('div');
-    toolbar.className = 'doc-shelf-toolbar';
-    const seg = document.createElement('div');
-    seg.className = 'doc-shelf-seg';
-    seg.setAttribute('role', 'tablist');
-    seg.setAttribute('aria-label', 'Group documents by');
-    for (const [key, label] of [['kind', 'Kind'], ['recent', 'Recent']] as const) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'doc-shelf-seg-btn' + (listGroup() === key ? ' on' : '');
-      b.setAttribute('role', 'tab');
-      b.setAttribute('aria-selected', listGroup() === key ? 'true' : 'false');
-      b.dataset.group = key;
-      b.textContent = label;
-      b.onclick = () => { setListGroup(key); rerender(ctx); };
-      seg.appendChild(b);
-    }
-    toolbar.appendChild(back);
-    toolbar.appendChild(seg);
-    opts.body.appendChild(toolbar);
-
-    // TAB order, not newest-activity order (doc-tabs 2026-08-26): the
-    // rail tabs, this list, and the ⌘⇧n hotkeys must agree on what
-    // "position n" means, and the list rows drag-commit into the same
-    // order the tabs read. Grouped by kind, that order is the Documents
-    // section followed by the Meetings section; a drag reorders within
-    // its section and the commit reads every section's rows in turn.
-    const buildRow = (d: DocState): HTMLElement => {
-      const li = document.createElement('li');
-      li.className = 'doc-shelf-item' + (d.id === currentDoc()?.id ? ' active' : '');
-      li.dataset.docId = d.id;
-      const main = document.createElement('button');
-      main.className = 'doc-shelf-item-main';
-      const title = document.createElement('span');
-      title.className = 'doc-shelf-item-title';
-      appendKindGlyph(title, d);
-      title.appendChild(document.createTextNode(d.title));
-      const meta = document.createElement('span');
-      meta.className = 'doc-shelf-item-meta';
-      meta.textContent = `${docKindLabel(d)} · ${formatRelativeTime(d.updatedAt)}`;
-      if (d.path) meta.title = d.path;
-      main.appendChild(title);
-      main.appendChild(meta);
-      main.onclick = () => { selectDoc(d.id); setViewState('reader'); rerender(ctx); };
-      // Drag hint (hover-only, CSS): the rows reorder — whole row drags.
-      const grip = document.createElement('span');
-      grip.className = 'doc-shelf-item-grip';
-      grip.setAttribute('aria-hidden', 'true');
-      grip.innerHTML = '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.4"/><circle cx="10.5" cy="3.5" r="1.4"/><circle cx="5.5" cy="8" r="1.4"/><circle cx="10.5" cy="8" r="1.4"/><circle cx="5.5" cy="12.5" r="1.4"/><circle cx="10.5" cy="12.5" r="1.4"/></svg>';
-      li.appendChild(grip);
-      li.appendChild(main);
-
-      const close = document.createElement('button');
-      close.className = 'doc-shelf-item-close';
-      close.type = 'button';
-      close.innerHTML = icon('close', { size: 16 });
-      close.setAttribute('aria-label', `Close "${d.title}"`);
-      close.title = 'Close — file stays on disk';
-      close.onclick = (e) => {
-        e.stopPropagation();
-        const snap = snapshotDocs();
-        removeDoc(d.id);
-        rerender(ctx);
-        undo.show(`Closed "${d.title}"`, () => {
-          restoreDocs(snap);
-          setViewState('list');
-          rerender(ctx);
-        }, { y: e.clientY });
-      };
-      li.appendChild(close);
-      return li;
-    };
-
+    // ONE list (right-drawer redesign 2026-12-25, the approved "Revised
+    // A" mock): the OPEN documents first, in TAB order (insertion order,
+    // drag-reorderable — the order ⌘⇧1…9 reads), each with an "open" dot
+    // and its key hint at the right edge; a hairline; then what was
+    // closed, newest first, by date. This list took over everything the
+    // per-document rail tabs did: open/switch (click), close (× on hover
+    // or focus), reorder (drag). No Kind / Recent switch and no "Back to
+    // document" link any more: the rows ARE the way back.
     const all = tabOrderDocs();
-    const sections: Array<{ label: string | null; docs: DocState[] }> = listGroup() === 'kind'
-      ? [
-          { label: 'Documents', docs: all.filter((d) => d.source !== 'capture') },
-          { label: 'Meetings', docs: all.filter((d) => d.source === 'capture') },
-        ].filter((s) => s.docs.length > 0)
-      : [{ label: null, docs: all }];
-    for (const section of sections) {
-      if (section.label) {
-        const h = document.createElement('div');
-        h.className = 'doc-shelf-group';
-        h.textContent = section.label;
-        opts.body.appendChild(h);
-      }
-      const ul = document.createElement('ul');
-      ul.className = 'doc-shelf-list';
-      for (const d of section.docs) ul.appendChild(buildRow(d));
-      opts.body.appendChild(ul);
-      installListDragReorder(ul, ctx);
-    }
+    const ul = document.createElement('ul');
+    ul.className = 'doc-shelf-list doc-shelf-open';
+    ul.setAttribute('aria-label', 'Open documents');
+    all.forEach((d, i) => ul.appendChild(buildOpenRow(d, i, ctx)));
+    opts.body.appendChild(ul);
+    installListDragReorder(ul, ctx);
 
+    mountRecentlyClosedSection(opts.body, ctx, all.length > 0);
     // Recently Deleted (B2, 2026-08-18 incident lineage) — discarded
-    // captures' management home. The LIST view is where it belongs:
-    // this view is already the shelf's management surface ("Clear all"
-    // lives here), captures are docs-adjacent (their transcripts ARE
-    // shelf docs), and a collapsed bottom section adds no new chrome —
-    // it self-hides when nothing is deleted. Full rationale + the
-    // rejected session-drawer-lens alternative: recentlyDeleted.ts.
-    mountRecentlyClosedSection(opts.body, ctx);
+    // captures' management home, a collapsed self-hiding section at the
+    // foot of the list. Rationale: recentlyDeleted.ts.
     mountRecentlyDeletedSection(opts.body);
+  }
+
+  function buildOpenRow(d: DocState, position: number, ctx: RightDrawerModuleContext): HTMLElement {
+    const li = document.createElement('li');
+    li.className = 'doc-shelf-item' + (d.id === currentDoc()?.id ? ' active' : '');
+    li.dataset.docId = d.id;
+    const main = document.createElement('button');
+    main.type = 'button';
+    main.className = 'doc-shelf-item-main';
+    const dot = document.createElement('span');
+    dot.className = 'doc-shelf-open-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const title = document.createElement('span');
+    title.className = 'doc-shelf-item-title';
+    appendKindGlyph(title, d);
+    title.appendChild(document.createTextNode(d.title));
+    // Kind and age stay available (tooltip + screen readers) without
+    // taking the row: the mock's rows are title + key.
+    const meta = document.createElement('span');
+    meta.className = 'doc-shelf-item-meta';
+    meta.textContent = `${docKindLabel(d)} · ${formatRelativeTime(d.updatedAt)}`;
+    main.title = `${meta.textContent}${d.path ? ` — ${d.path}` : ''}`;
+    main.append(dot, title, meta);
+    const hint = docTabHint(position);
+    if (hint) {
+      const kbd = document.createElement('kbd');
+      kbd.className = 'doc-shelf-item-key';
+      kbd.textContent = hint;
+      kbd.setAttribute('aria-hidden', 'true');
+      main.appendChild(kbd);
+      main.setAttribute('aria-keyshortcuts', hint.replace('⌘', 'Meta+').replace('⇧', 'Shift+').replace('⌥', 'Alt+').replace('⌃', 'Control+'));
+    }
+    main.onclick = () => { selectDoc(d.id); setViewState('reader'); rerender(ctx); };
+    li.appendChild(main);
+
+    const close = document.createElement('button');
+    close.className = 'doc-shelf-item-close';
+    close.type = 'button';
+    close.innerHTML = icon('close', { size: 16 });
+    close.setAttribute('aria-label', `Close "${d.title}"`);
+    close.title = 'Close — file stays on disk';
+    close.onclick = (e) => {
+      e.stopPropagation();
+      const snap = snapshotDocs();
+      removeDoc(d.id);
+      rerender(ctx);
+      undo.show(`Closed "${d.title}"`, () => {
+        restoreDocs(snap);
+        setViewState('list');
+        rerender(ctx);
+      }, { y: e.clientY });
+    };
+    li.appendChild(close);
+    return li;
   }
 
   // Recently closed (2026-11-07): the last ten shelf entries put away,
   // from the proxy's shelf record (docShelfSync mirrors it into the
-  // store). A collapsed section at the foot of the list, same shape as
-  // Recently Deleted — a history of what the agent showed and you
-  // closed, not a file browser (the mainstream apps draw the line
-  // there too: Claude's Artifacts tab, canvas inside its chat).
-  let recentlyClosedExpanded = false;
-  function mountRecentlyClosedSection(host: HTMLElement, ctx: RightDrawerModuleContext): void {
+  // store) — "the rest by date" under the open documents (2026-12-25:
+  // plain rows after a hairline, no longer a collapsed section). A
+  // history of what the agent showed and you closed, not a file browser.
+  // A click reopens the document in the reader.
+  function mountRecentlyClosedSection(host: HTMLElement, ctx: RightDrawerModuleContext, afterOpen: boolean): void {
     const rows = closedDocs();
     if (!rows.length) return;
     const section = document.createElement('div');
     // Own root class: recentlyDeleted's idempotent re-mount removes the
     // first `.recently-deleted` under the host, which must not be us.
     section.className = 'recently-closed';
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'recently-deleted-toggle';
-    toggle.setAttribute('aria-expanded', String(recentlyClosedExpanded));
-    const caret = document.createElement('span');
-    caret.className = 'recently-deleted-caret';
-    caret.innerHTML = icon('chevronRight', { size: 14 });
-    const label = document.createElement('span');
-    label.className = 'recently-deleted-label';
-    label.textContent = `Recently closed (${rows.length})`;
-    toggle.append(caret, label);
-    section.appendChild(toggle);
+    if (afterOpen) {
+      const hair = document.createElement('div');
+      hair.className = 'doc-shelf-hairline';
+      hair.setAttribute('role', 'separator');
+      section.appendChild(hair);
+    }
     const ul = document.createElement('ul');
-    ul.className = 'recently-deleted-list';
-    ul.hidden = !recentlyClosedExpanded;
+    ul.className = 'doc-shelf-list doc-shelf-closed-list';
+    ul.setAttribute('aria-label', 'Recently closed documents');
     section.appendChild(ul);
-    toggle.onclick = () => {
-      recentlyClosedExpanded = !recentlyClosedExpanded;
-      toggle.setAttribute('aria-expanded', String(recentlyClosedExpanded));
-      ul.hidden = !recentlyClosedExpanded;
-    };
     for (const c of rows) {
       const li = document.createElement('li');
-      li.className = 'recently-deleted-item recently-closed-item';
+      li.className = 'recently-closed-item';
       li.dataset.docId = c.id;
       const main = document.createElement('button');
       main.type = 'button';
-      main.className = 'recently-deleted-item-main recently-closed-item-main';
+      main.className = 'doc-shelf-item-main recently-closed-item-main';
       const title = document.createElement('span');
-      title.className = 'recently-deleted-item-title';
+      title.className = 'doc-shelf-item-title';
       appendKindGlyph(title, { source: c.source, format: c.format, title: c.title });
       title.appendChild(document.createTextNode(c.title));
-      const meta = document.createElement('span');
-      meta.className = 'recently-deleted-item-meta';
-      meta.textContent = `${docKindLabel(c)} · closed ${formatRelativeTime(c.closedAt)}`;
-      if (c.path) meta.title = c.path;
-      main.append(title, meta);
-      const reopen = async (ev: Event) => {
+      const date = document.createElement('span');
+      date.className = 'doc-shelf-item-date';
+      date.textContent = shortAge(c.closedAt / 1000);
+      main.title = `${docKindLabel(c)} · closed ${formatRelativeTime(c.closedAt)}${c.path ? ` — ${c.path}` : ''}`;
+      main.setAttribute('aria-label', `Reopen "${c.title}", closed ${formatRelativeTime(c.closedAt)}`);
+      main.append(title, date);
+      main.onclick = async (ev: Event) => {
         ev.stopPropagation();
         li.classList.add('busy');
         const ok = await reopenClosedDoc(c as ClosedDocMeta);
@@ -416,21 +372,15 @@ export function createDocModule(opts: {
           window.dispatchEvent(new CustomEvent('parley:pin-error', { detail: { message: `Could not reopen "${c.title}" — its content is no longer available` } }));
         }
       };
-      main.onclick = reopen;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'recently-deleted-restore';
-      btn.textContent = 'Reopen';
-      btn.setAttribute('aria-label', `Reopen "${c.title}"`);
-      btn.onclick = reopen;
-      li.append(main, btn);
+      li.appendChild(main);
       ul.appendChild(li);
     }
     host.appendChild(section);
   }
 
-  /** Drag-reorder for the list rows — the same order the rail tabs
-   *  show, committed through the same setTabOrder. Unlike the pinned
+  /** Drag-reorder for the OPEN rows — the order ⌘⇧1…9 reads,
+   *  committed through setTabOrder (it used to be shared with the rail's
+   *  per-document tabs, which went with the rail on 2026-12-25). Unlike the pinned
    *  sessions list, this <ul> is REBUILT every render (renderList
    *  recreates it), so the Sortable instance is per-build and the old
    *  one is discarded with its element; the wired-once guard the
@@ -463,8 +413,8 @@ export function createDocModule(opts: {
           // change event repaints the list (and the rail tabs).
           listDragActive = false;
           suppressClickUntil = Date.now() + 350;
-          // Every section's rows in turn — the one tab order.
-          const ids = (Array.from(opts.body.querySelectorAll('.doc-shelf-list li.doc-shelf-item')) as HTMLElement[])
+          // The open rows, top to bottom — the one tab order.
+          const ids = (Array.from(opts.body.querySelectorAll('.doc-shelf-open li.doc-shelf-item')) as HTMLElement[])
             .map((li) => li.dataset.docId || '')
             .filter(Boolean);
           setTabOrder(ids);
@@ -491,6 +441,17 @@ export function createDocModule(opts: {
 
     const titleEl = document.createElement('div');
     titleEl.className = 'doc-drawer-title';
+    // Back to the Documents list (2026-12-25: with the rail gone the list
+    // is the Documents tab itself; this is the reader's way back to it).
+    // Hidden in full screen, where the tab strip switches documents.
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'doc-drawer-back';
+    back.innerHTML = icon('back', { size: 18 });
+    back.setAttribute('aria-label', 'Back to documents');
+    back.title = 'Back to documents';
+    back.onclick = () => { setViewState('list'); rerender(ctx); };
+    titleEl.appendChild(back);
     appendKindGlyph(titleEl, doc);
     const titleText = document.createElement('span');
     titleText.className = 'doc-drawer-title-text';

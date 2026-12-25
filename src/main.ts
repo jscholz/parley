@@ -62,7 +62,7 @@ import * as cmdkPalette from './cmdkPalette.ts';
 import * as reachability from './net/reachability.ts';
 import * as hotkeysHelp from './hotkeysHelp.ts';
 import * as sidebarMenu from './sidebarMenu.ts';
-import { initPinDrawer, openAllDocs } from './pins/drawer.ts';
+import { initPinDrawer, openAllDocs, toggleRightDrawer, goToRightDrawerTab } from './pins/drawer.ts';
 import { initCapturePill, hotkeyToggleMeetingCapture } from './capture/pill.ts';
 import { initMeetingsIndex } from './capture/meetingsIndex.ts';
 import { initTranscriptHighlight } from './transcriptHighlight.ts';
@@ -117,7 +117,7 @@ import * as dictationBinding from './dictationBinding.ts';
 import * as questionPopup from './questionPopup.ts';
 import * as selectToQuote from './selectToQuote.ts';
 import * as docStore from './rightDrawer/docStore.ts';
-import { selectDocTab } from './rightDrawer/docTabs.ts';
+import { selectDocTab, docPrefixIsBareCmd, DRAWER_TAB_DIGITS } from './rightDrawer/docTabs.ts';
 import * as slashCommands from './slashCommands.ts';
 import * as webrtcControls from './audio/realtime/controls.ts';
 import * as webrtcConnection from './audio/realtime/realtime.ts';
@@ -1786,8 +1786,8 @@ async function boot() {
       mount: ambientMount,
       isExpanded: () => document.body.classList.contains('pin-drawer-open'),
       onClick: () => {
-        // Click the rail's pin-toggle to open/close the drawer.
-        document.getElementById('btn-pin-drawer-rail')?.click();
+        // The clock sits in the open drawer's foot: a click toggles it.
+        toggleRightDrawer();
       },
     });
   } else {
@@ -5674,27 +5674,27 @@ async function boot() {
     if (btnNewChatEl) {
       setTooltip(btnNewChatEl, `New chat  ·  ${formatHotkey('Cmd+Shift+O')}`);
     }
-    // Saved-tab toggle tooltips ("Saved", the message-pins tab; ids keep
-    // "pin") — desktop rail variant + mobile
-    // toolbar variant. Hardcoded Cmd+Shift+P, mirrors the matching
-    // branch in the global hotkey handler. Mobile suppresses titles
-    // via util/mobileTooltips.ts anyway so the toolbar setTooltip is
-    // mostly belt-and-suspenders for tablet/landscape edge cases.
+    // Right drawer (2026-12-25): the header toggle carries the
+    // configurable toggle key (hotkeyToggleArtifacts, ⌘⇧A by default);
+    // each tab its fixed go-to key (⌘1 / ⌘2 / ⌘3) plus Saved's and
+    // Activity's configurable ones. Titles only — the toggle's accessible
+    // name is pins/drawer.ts's (it adds the approvals count), and a tab's
+    // name is its visible label (with Saved's inventory).
     const paneHk = (key: string, dflt: string) => String((settings.get() as any)[key] || dflt);
-    const pinHotkeyLabel = `Saved  ·  ${formatHotkey(paneHk('hotkeyTogglePins', 'Cmd+Shift+P'))}`;
-    for (const id of ['btn-pin-drawer-rail', 'btn-pin-drawer']) {
-      const el = document.getElementById(id);
-      if (el) setTooltip(el, pinHotkeyLabel);
-    }
-    const activityHotkeyLabel = 'Activity  ·  ' + formatHotkey(paneHk('hotkeyToggleActivity', 'Cmd+Shift+E'));
-    for (const id of ['btn-activity-drawer-rail', 'btn-activity-drawer']) {
-      const el = document.getElementById(id);
-      if (el) setTooltip(el, activityHotkeyLabel);
-    }
-    const artifactsHotkeyLabel = 'Documents  ·  ' + formatHotkey(paneHk('hotkeyToggleArtifacts', 'Cmd+Shift+A'));
     {
-      const el = document.getElementById('btn-doc-drawer-rail');
-      if (el) setTooltip(el, artifactsHotkeyLabel);
+      const el = document.getElementById('btn-right-drawer');
+      if (el && isHoverDevice) el.setAttribute('title', `Toggle right drawer  ·  ${formatHotkey(paneHk('hotkeyToggleArtifacts', 'Cmd+Shift+A'))}`);
+    }
+    for (const [id, name, digit, extraKey, extraDflt] of [
+      ['btn-doc-drawer-rail', 'Documents', '1', '', ''],
+      ['btn-pin-drawer-rail', 'Saved', '2', 'hotkeyTogglePins', 'Cmd+Shift+P'],
+      ['btn-activity-drawer-rail', 'Activity', '3', 'hotkeyToggleActivity', 'Cmd+Shift+E'],
+    ] as const) {
+      const el = document.getElementById(id);
+      if (!el || !isHoverDevice) continue;
+      const keys = [formatHotkey(`Cmd+${digit}`)];
+      if (extraKey) { const k = formatHotkey(paneHk(extraKey, extraDflt)); if (k) keys.push(k); }
+      el.setAttribute('title', `${name}  ·  ${keys.join(' or ')}`);
     }
     // Sidebar toggle gets its existing Cmd+Shift+S hint here too so
     // we don't have a tooltip-symmetry gap between the two drawers.
@@ -6023,6 +6023,21 @@ async function boot() {
       e.preventDefault();
       e.stopPropagation();
     };
+    // Right drawer tabs: ⌘1 / ⌘2 / ⌘3 (Ctrl elsewhere) GO TO Documents /
+    // Saved / Activity, opening the drawer when closed; with that tab
+    // already on screen they leave it as it is (go-to, not a toggle).
+    // Fixed bindings (2026-12-25, no setting key). Matched on e.code so
+    // the layout never matters; claimed only when handled. In a plain
+    // browser tab the browser keeps ⌘1–8 for its own tabs — accepted; the
+    // installed app window receives them.
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && /^Digit[1-9]$/.test(e.code)) {
+      const n = Number(e.code.slice(5));
+      if (n <= DRAWER_TAB_DIGITS) {
+        const tab = (['doc', 'pins', 'activity'] as const)[n - 1];
+        log('[hotkey] drawerTab', tab);
+        if (goToRightDrawerTab(tab)) { claim(); return; }
+      }
+    }
     // Doc tabs: ⌘⇧1…⌘⇧9 select the Nth rail doc tab (current VISUAL
     // order, 1 = top — browser tab semantics; a drag-reorder renumbers).
     // Matched on e.code, NOT e.key: shift+digit mangles e.key layout-
@@ -6053,7 +6068,10 @@ async function boot() {
           (needCtrl ? (e.ctrlKey || e.metaKey) : (needMeta || !e.ctrlKey)) &&
           (needAlt ? e.altKey : !e.altKey) &&
           (needShift ? e.shiftKey : !e.shiftKey);
-        if (modifierOK && (needMeta || needCtrl)) {
+        // A bare-⌘ prefix (the pre-2026-12-25 default) yields digits 1–3
+        // to the drawer-tab keys above; 4–9 and 0 still select documents.
+        const shadowed = docPrefixIsBareCmd() && /^Digit[1-3]$/.test(e.code);
+        if (modifierOK && (needMeta || needCtrl) && !shadowed) {
           // ⌘0 → All docs (Regression: open the full document list with the keyboard) — completes the browser-tab idiom under the SAME
           // stored prefix as ⌘1…9 (no new setting key; a synced key
           // costs two places — settings.ts + frontend-config). Routes
@@ -6146,31 +6164,23 @@ async function boot() {
       composerInput.focus();
       return;
     }
-    // Right-drawer panes — configurable since 2026-11-07 (Settings ›
-    // Hotkeys); defaults ⌘⇧P Saved, ⌘⇧A Artifacts, ⌘⇧E Activity.
-    if (matches((s as any).hotkeyTogglePins)) {
-      claim();
-      // Toggle the right drawer on its Saved tab. The per-tab header
-      // buttons were removed in the 2026-07-09 consolidation (these
-      // hotkeys no-op'd against the dead ids until the CAP-rail
-      // subagent flagged it) — the rail tab buttons are the stable
-      // click targets on every breakpoint.
-      const btn = document.getElementById('btn-pin-drawer-rail') as HTMLButtonElement | null;
-      btn?.click();
-      return;
-    }
-    // ⌘⇧A = Artifacts (provide a left-hand shortcut). Activity moved to ⌘⇧E: left-hand, and free in Chrome
-    // and Safari (⌘⇧N is a new window, ⌘⇧Z is redo in a field).
+    // Right drawer — configurable since 2026-11-07 (Settings › Hotkeys).
+    // 2026-12-25 (no rail): ⌘⇧A (hotkeyToggleArtifacts — the key name
+    // kept so stored bindings survive) TOGGLES the drawer from any tab or
+    // a document reader; ⌘⇧P / ⌘⇧E GO TO Saved / Activity (never close).
     if (matches((s as any).hotkeyToggleArtifacts)) {
       claim();
-      const btn = document.getElementById('btn-doc-drawer-rail') as HTMLButtonElement | null;
-      btn?.click();
+      toggleRightDrawer();
+      return;
+    }
+    if (matches((s as any).hotkeyTogglePins)) {
+      claim();
+      goToRightDrawerTab('pins');
       return;
     }
     if (matches((s as any).hotkeyToggleActivity)) {
       claim();
-      const btn = document.getElementById('btn-activity-drawer-rail') as HTMLButtonElement | null;
-      btn?.click();
+      goToRightDrawerTab('activity');
       return;
     }
     if (matches('Cmd+Shift+S')) {

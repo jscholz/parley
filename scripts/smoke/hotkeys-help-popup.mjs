@@ -54,17 +54,20 @@ export default async function run({ page, log }) {
       ),
       // 2026-11-07: ⌘⇧A became Artifacts; Activity moved to ⌘⇧E.
       // 2026-12-16: the shelf is "Documents · Saved · Activity" everywhere (Pins → Saved 2026-12-18).
+      // 2026-12-25: no rail — ⌘⇧A toggles the right drawer; ⌘⇧E goes to Activity.
       hasActivityDrawer: !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
         // One configurable binding per row now; "Cmd" prints ⌘ on mac and
         // "Ctrl" elsewhere (headless Linux here), so match the Shift+key tail.
-        r => /Toggle Documents/i.test(r.textContent || '') && /⇧A|Shift\+A/.test(r.textContent || ''),
+        r => /Toggle the right drawer/i.test(r.textContent || '') && /⇧A|Shift\+A/.test(r.textContent || ''),
       ) && !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
-        r => /Toggle Activity/i.test(r.textContent || '') && /⇧E|Shift\+E/.test(r.textContent || ''),
+        r => /Go to Activity/i.test(r.textContent || '') && /⇧E|Shift\+E/.test(r.textContent || '') && /3/.test(r.textContent || ''),
+      ) && !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
+        r => /Go to Documents/i.test(r.textContent || '') && /1/.test(r.textContent || ''),
       ),
       // 2026-12-18: messages are SAVED (chats are pinned) — the shelf tab
       // and the P hotkey say Saved / Save; no shortcut row says "pin".
       hasSaved: !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
-        r => /Toggle Saved/.test(r.textContent || '') && /⇧P|Shift\+P/.test(r.textContent || ''),
+        r => /Go to Saved/.test(r.textContent || '') && /⇧P|Shift\+P/.test(r.textContent || ''),
       ) && !!Array.from(dlg.querySelectorAll('.hotkeys-help-row')).find(
         r => /Save the highlighted message/.test(r.textContent || ''),
       ),
@@ -90,8 +93,8 @@ export default async function run({ page, log }) {
   assert(snapshot.hasComposerEnter, 'expected a row describing the Send message binding');
   assert(snapshot.hasSlashSlash, 'expected a row describing the slash-popover binding');
   assert(snapshot.hasMessageNav, 'expected a row describing the message-navigation entry binding');
-  assert(snapshot.hasActivityDrawer, 'expected rows for the Documents (⌘⇧A) and Activity (⌘⇧E) panel hotkeys');
-  assert(snapshot.hasSaved, 'expected "Toggle Saved" (⌘⇧P) and "Save the highlighted message" (P) rows');
+  assert(snapshot.hasActivityDrawer, 'expected rows for the drawer toggle (⌘⇧A), Go to Documents (⌘1) and Go to Activity (⌘3 / ⌘⇧E)');
+  assert(snapshot.hasSaved, 'expected "Go to Saved" (⌘⇧P) and "Save the highlighted message" (P) rows');
   assert(!snapshot.saysPin, 'messages are saved, not pinned: no shortcut row may say "pin"');
   assert(!snapshot.saysWin, 'H1: the shortcuts dialog must never say "Win"');
   if (!isMac) assert(snapshot.saysCtrlOffMac, 'H1: off a Mac, Cmd bindings must read Ctrl (expected "Ctrl+Shift+A")');

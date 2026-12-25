@@ -16,7 +16,7 @@
 // act on later. We deliberately suppress the banner/badge-bump on replay
 // (no re-alert spam on every reconnect) but the tray row must exist.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-approval-replay-surfaces';
 export const DESCRIPTION = 'an approval delivered only as a replay (never live, never tapped) still surfaces in the Activity tray';
@@ -69,7 +69,7 @@ export default async function run({ page, log, mock }) {
 
   // Open the Activity tray and verify the replayed approval is present
   // and still actionable (the user can find + act on it later).
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForFunction(
     (id) => !!document.querySelector(
       `#activity-drawer-panel .activity-drawer-item[data-activity-id="${id}"]`,

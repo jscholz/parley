@@ -16,7 +16,7 @@
 //      no server round trip and no "…" gap; everything from just above it
 //      to the latest message is mounted in order (a window always runs
 //      through the tail), nothing older.
-import { waitForReady, openSidebar, clickRow, pollUntil, assert, growTranscriptCache } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, pollUntil, assert, growTranscriptCache, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'long-cached-chat-opened-at-message';
 export const DESCRIPTION = 'Opening a long cached chat at a message (Activity row, cross-chat pin) lands on it with a bounded mount, locally, with no gap';
@@ -78,7 +78,7 @@ export default async function run({ page, log, mock }) {
   mock.pushEnvelope({ type: 'reply_delta', chat_id: SOURCE, message_id: REPLY_ID, text: 'FRESH REPLY that arrived while another chat was on screen.' });
   mock.pushEnvelope({ type: 'reply_final', chat_id: SOURCE, message_id: REPLY_ID });
   await page.waitForFunction(() => { const b = document.getElementById('activity-drawer-count-rail'); return !!b && !b.hidden; }, null, { timeout: 5000, polling: 80 });
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector(`#activity-drawer-panel:not([hidden]) .activity-drawer-item[data-activity-id="${REPLY_ID}"]`, { timeout: 4000 });
   await page.locator(`#activity-drawer-panel .activity-drawer-item[data-activity-id="${REPLY_ID}"] .activity-item-body`).first().click();
   await pollUntil(page, (k) => !!document.querySelector(`#transcript [data-key="${k}"]`), REPLY_ID, { timeout: 8000, label: 'the reply the Activity row points at was not rendered' });

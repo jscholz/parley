@@ -125,11 +125,15 @@
   <button id="btn-new-chat-header" class="header-btn" type="button" title="New chat" aria-label="New chat">
     <span data-glyph="newChat"></span>
   </button>
-  <!-- The shelf (Documents · Saved · Activity): opens the existing right
-       drawer at its last tab, on phone and desktop. Its badge counts
-       pending APPROVALS only (the shelf's own blocking alarm). -->
-  <button id="btn-right-drawer" class="header-btn" type="button" title="Documents · Saved · Activity" aria-label="Toggle right panel">
-    <span data-glyph="shelf"></span>
+  <span class="header-sep" aria-hidden="true"></span>
+  <!-- The right drawer's ONE toggle (2026-12-25; phone and desktop): far
+       right, the mirror of the left sidebar's toggle (same glyph,
+       flipped). Opens on the remembered tab — on Activity while an
+       approval waits; pressed (aria-expanded) while open. Its badge is
+       ATTENTION only (pending approvals; a dot on desktop) — never an
+       inventory count. -->
+  <button id="btn-right-drawer" class="header-btn" type="button" title="Toggle right drawer" aria-label="Toggle right drawer" aria-expanded="false">
+    <span data-glyph="drawerToggleRight"></span>
     <span id="right-drawer-count" class="header-badge urgent" hidden>0</span>
   </button>
 </div>
@@ -141,28 +145,52 @@
      visually hidden, not removed. -->
 <div class="status conn-banner" id="status" role="status" aria-live="polite"><span class="dot"></span><span id="status-text">Not connected</span></div>
 
-<!-- Right-side drawer — symmetric mirror of the left sidebar.
-     On desktop: 48px rail always visible (tab buttons + ambient
-     clock mount); expands to 360px when toggled (rail
-     stays, content area becomes visible).
-     On mobile: rail hidden, drawer overlays full-width when opened
-     via the toolbar shelf button. Same playbook the left sidebar uses
-     on mobile (slide-in overlay, no rail). -->
+<!-- Right-side drawer (Documents · Saved · Activity). No rail
+     (2026-12-25): closed, nothing remains on the right edge; the
+     header's #btn-right-drawer (far right of the chat header, the
+     mirror of the left sidebar's toggle) opens and closes it. Desktop:
+     a resizable column the chat makes room for. Phone: a full-screen
+     sheet, as the iPhone app's. -->
 <aside id="pin-drawer" class="pin-drawer collapsed" aria-expanded="false" aria-label="Documents, saved messages and activity">
   <!-- Drag handle on the LEFT edge of the right drawer (mirror of
-       the sidebar's right-edge #sidebar-resizer). Hidden via CSS on
-       the collapsed rail and on mobile (overlay layout). -->
+       the sidebar's right-edge #sidebar-resizer). Hidden via CSS while
+       collapsed and on mobile (overlay layout). -->
   <div id="pin-drawer-resizer" role="separator" aria-orientation="vertical"
        aria-label="Drag to resize the side panel" tabindex="-1"></div>
 
-  <!-- Skeleton mirrors #sidebar exactly: .pin-drawer-top (always
-       visible — title + actions + toggle), .pin-drawer-content
-       (scrollable middle — list), .pin-drawer-bottom (always visible
-       — ambient widget HUD, mirror of .sidebar-bottom's icon-button
-       column).
-       The top section holds the dense header (title + Clear + toggle)
-       while keeping the skeleton-mirror structure (top + content +
-       bottom slots). -->
+  <!-- Tab row (2026-12-25, the approved "Revised A" mock): the shelf's
+       three tabs as a segmented control at the top of the panel, on
+       desktop AND phone (one implementation; it mimics the iPhone's
+       ShelfSheet). One name and order everywhere (spec 2026-12-16, E1):
+       Documents · Saved · Activity. Ids keep their old "-rail" names —
+       the rail itself is gone; the header's #btn-right-drawer opens and
+       closes the drawer. Saved carries its inventory muted in the label;
+       Activity a small red count while something needs the user (dot for
+       unread notices). src/rightDrawer/host.ts owns tab semantics
+       (go-to, never a toggle; arrow keys rove). -->
+  <div class="right-drawer-tabbar">
+    <div class="right-drawer-rail-buttons" role="tablist" aria-label="Documents, saved messages and activity">
+      <button id="btn-doc-drawer-rail" class="right-drawer-rail-btn" type="button" role="tab" aria-selected="false" aria-controls="doc-drawer-panel" data-right-panel="doc" title="Documents">
+        <span class="right-drawer-tab-label">Documents</span>
+        <span id="doc-drawer-dot-rail" class="doc-drawer-dot" hidden></span>
+      </button>
+      <button id="btn-pin-drawer-rail" class="right-drawer-rail-btn" type="button" role="tab" aria-selected="true" aria-controls="pin-drawer-panel" data-right-panel="pins" title="Saved">
+        <span class="right-drawer-tab-label">Saved</span>
+        <span class="right-drawer-tab-count" hidden></span>
+        <span id="pin-drawer-count-rail" class="pin-count-banner" hidden>0</span>
+      </button>
+      <button id="btn-activity-drawer-rail" class="right-drawer-rail-btn" type="button" role="tab" aria-selected="false" aria-controls="activity-drawer-panel" data-right-panel="activity" title="Activity">
+        <span class="right-drawer-tab-label">Activity</span>
+        <span id="activity-drawer-count-rail" class="pin-count-banner activity-count-banner" hidden>0</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Panel head: the active module's title (sr-only on desktop, where
+       the tab names it; shown on the phone sheet) + the shared Clear
+       button (per-module state: host.ts ClearButton facade) + the phone
+       sheet's Done. On desktop the row only takes space while Clear is
+       offered. -->
   <div class="pin-drawer-top">
     <div class="pin-drawer-top-row">
       <h3 id="right-drawer-title" class="pin-drawer-title">Saved</h3>
@@ -172,40 +200,6 @@
       <!-- Phone sheet only: an explicit way out (spec 2026-12-16, E3). -->
       <button id="right-drawer-done" class="right-drawer-done" type="button">Done</button>
     </div>
-  </div>
-
-  <div class="right-drawer-rail-buttons" role="tablist" aria-label="Documents, saved messages and activity">
-    <!-- Shelf tabs, one name and order on every platform (spec
-         2026-12-16, E1; "Pins" became "Saved" 2026-12-18 — messages are
-         saved, chats are pinned): Documents · Saved · Activity. Desktop shows the
-         glyphs as a rail; a phone shows the labels as a segmented control
-         (styles/app.css, max-width 699px). Glyphs: src/ui/icons.ts
-         (kept inline here so the rail paints before any script). -->
-    <button id="btn-doc-drawer-rail" class="sb-icon-btn pin-drawer-toggle right-drawer-rail-btn" type="button" role="tab" aria-selected="false" data-right-panel="doc" title="Documents" aria-label="Documents">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
-      <span class="right-drawer-tab-label">Documents</span>
-      <span id="doc-drawer-dot-rail" class="doc-drawer-dot" hidden></span>
-    </button>
-    <button id="btn-pin-drawer-rail" class="sb-icon-btn pin-drawer-toggle right-drawer-rail-btn" type="button" role="tab" aria-selected="true" data-right-panel="pins" title="Saved" aria-label="Saved">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 3.5h9a1.5 1.5 0 0 1 1.5 1.5v15.2l-6-4.3-6 4.3V5a1.5 1.5 0 0 1 1.5-1.5z"/></svg>
-      <span class="right-drawer-tab-label">Saved</span>
-      <span id="pin-drawer-count-rail" class="pin-count-banner" hidden>0</span>
-    </button>
-    <button id="btn-activity-drawer-rail" class="sb-icon-btn pin-drawer-toggle right-drawer-rail-btn" type="button" role="tab" aria-selected="false" data-right-panel="activity" title="Activity" aria-label="Activity">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg>
-      <span class="right-drawer-tab-label">Activity</span>
-      <span id="activity-drawer-count-rail" class="pin-count-banner activity-count-banner" hidden>0</span>
-    </button>
-    <!-- Doc tabs (2026-08-26): one tab per OPEN document, browser-tab
-         semantics — insertion order, drag-reorderable, ⌘⇧1…9. Hairline
-         + tinted group separate DOCUMENTS (content) from the three
-         VIEW toggles above. Populated by rightDrawer/docTabs.ts. -->
-    <div id="doc-rail-divider" class="doc-rail-divider" hidden></div>
-    <div id="doc-rail-tabs" class="doc-rail-tabs" hidden></div>
-    <!-- NO record button here (regression): these rail
-         buttons are VIEW TOGGLES (tabs); record is a TRIGGER —
-         different semantics, different home. The app-level record
-         button lives in the header toolbar next to lock. -->
   </div>
 
   <div class="pin-drawer-content">
@@ -231,11 +225,10 @@
   </div>
 
   <div class="pin-drawer-bottom">
-    <!-- Ambient clock mounts here. Mirror slot of
-         .sidebar-bottom's icon-button column. ambient.ts reads its
-         expanded state from the parent drawer's body class
-         (pin-drawer-open) so the widget renders compact in rail mode
-         and expanded when the drawer is open. -->
+    <!-- Ambient clock mounts here, at the open drawer's foot (desktop;
+         with no rail it is only on screen while the drawer is open).
+         ambient.ts reads the expanded state from the body class
+         (pin-drawer-open). -->
     <div id="ambient-mount" class="ambient-mount"></div>
   </div>
 </aside>
@@ -871,8 +864,8 @@
          stored prefix, no extra setting key. -->
     <div class="row" data-advanced data-desktop-only>
       <div class="row-text">
-        <label for="set-hotkey-doctabs">Doc tabs 1–9 · 0 = all docs</label>
-        <span class="hint">switch open docs by tab position; 0 opens the all-docs list</span>
+        <label for="set-hotkey-doctabs">Open documents 1–9 · 0 = list</label>
+        <span class="hint">switch open documents by their position in the Documents list; 0 opens the list</span>
       </div>
       <div class="row-control"><input type="text" id="set-hotkey-doctabs" class="hotkey-input" readonly placeholder="click + press keys"></div>
     </div>
@@ -892,22 +885,22 @@
     </div>
     <div class="row" data-advanced data-desktop-only>
       <div class="row-text">
-        <label for="set-hotkey-toggle-artifacts">Toggle Artifacts</label>
-        <span class="hint">open / close the Artifacts pane (documents and meeting transcripts)</span>
+        <label for="set-hotkey-toggle-artifacts">Toggle right drawer</label>
+        <span class="hint">open / close the right drawer (Documents · Saved · Activity) from any tab; ⌘1 / ⌘2 / ⌘3 go to each tab</span>
       </div>
       <div class="row-control"><input type="text" id="set-hotkey-toggle-artifacts" class="hotkey-input" readonly placeholder="click + press keys"></div>
     </div>
     <div class="row" data-advanced data-desktop-only>
       <div class="row-text">
-        <label for="set-hotkey-toggle-activity">Toggle Activity</label>
-        <span class="hint">open / close the Activity pane (notifications, approvals, tool runs)</span>
+        <label for="set-hotkey-toggle-activity">Go to Activity</label>
+        <span class="hint">open the right drawer on Activity (notifications, approvals, tool runs)</span>
       </div>
       <div class="row-control"><input type="text" id="set-hotkey-toggle-activity" class="hotkey-input" readonly placeholder="click + press keys"></div>
     </div>
     <div class="row" data-advanced data-desktop-only>
       <div class="row-text">
-        <label for="set-hotkey-toggle-pins">Toggle Saved</label>
-        <span class="hint">open / close the saved-messages pane</span>
+        <label for="set-hotkey-toggle-pins">Go to Saved</label>
+        <span class="hint">open the right drawer on Saved (saved messages)</span>
       </div>
       <div class="row-control"><input type="text" id="set-hotkey-toggle-pins" class="hotkey-input" readonly placeholder="click + press keys"></div>
     </div>

@@ -17,7 +17,7 @@
 //   1. Tray Approve button → resolved='approved', pill "✓ Approved".
 //   2. Composer /deny           → resolved='denied',   pill "✗ Denied".
 
-import { waitForReady, openSidebar, clickRow, send, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, send, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-approval-resolves-with-outcome';
 export const DESCRIPTION = 'actioning an approval (tray button or composer command) marks it resolved with an outcome pill and keeps the row visible';
@@ -83,7 +83,7 @@ export default async function run({ page, log, mock }) {
   );
 
   // Open the Activity tray once; it stays open for both sub-cases.
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector('#activity-drawer-panel:not([hidden])', { timeout: 3_000 });
 
   // ─── Sub-case 1: tray Approve button → resolved='approved' ───────────

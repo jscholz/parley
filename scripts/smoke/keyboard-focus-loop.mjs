@@ -110,11 +110,11 @@ export default async function run({ page, log }) {
 
   // ── Negative: a focused BUTTON keeps Enter ──
   // Enter on a button must activate it, not get hijacked into "go type".
-  // Asserted via the pin-drawer rail toggle, which has a visible effect.
+  // Asserted via the right drawer's header toggle, which has a visible
+  // effect (the rail's tab it used to use went 2026-12-25).
   await page.evaluate(() => {
     document.activeElement?.blur?.();
-    const btn = document.getElementById('btn-pin-drawer-rail') || document.getElementById('btn-pin-drawer');
-    btn?.focus();
+    document.getElementById('btn-right-drawer')?.focus();
   });
   const btnFocused = await page.evaluate(() => document.activeElement?.id || null);
   assert(btnFocused && btnFocused !== 'composer-input', 'setup: a button should hold focus');

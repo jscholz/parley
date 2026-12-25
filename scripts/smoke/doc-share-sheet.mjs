@@ -11,7 +11,7 @@
 //
 // navigator.share / canShare are stubbed per page (headless Chromium has
 // none); the stub records every call.
-import { waitForReady, pollUntil, assert } from './lib.mjs';
+import { waitForReady, pollUntil, assert, openDocRow } from './lib.mjs';
 
 export const NAME = 'doc-share-sheet';
 export const DESCRIPTION = 'Doc ⋯ Share: hidden without navigator.share; markdown goes as a .txt file when .md is refused; failures copy the document and say so in a toast, a cancelled sheet does not';
@@ -35,12 +35,8 @@ export default async function run({ page, log, mock }) {
   await waitForReady(page);
   mock.pushEnvelope({ type: 'doc_show', chat_id: CHAT, title: 'Contractor note', content: '# Note\n\nHi Dana,', format: 'markdown', path: '/w/contractor-note.md' });
   await pollUntil(page, () => !!document.querySelector('#doc-drawer-body .doc-drawer-more'), null, { timeout: 5_000, label: 'the document did not open' });
-  for (let i = 0; i < 3; i++) {
-    const on = await page.evaluate(() => { const r = document.querySelector('#doc-drawer-body .doc-drawer-more')?.getBoundingClientRect(); return !!r && r.width > 0 && r.right <= innerWidth; });
-    if (on) break;
-    await page.evaluate(() => [...document.querySelectorAll('#doc-rail-tabs .doc-rail-tab')].pop()?.click());
-    await page.waitForTimeout(400);
-  }
+  const onScreen = await page.evaluate(() => { const r = document.querySelector('#doc-drawer-body .doc-drawer-more')?.getBoundingClientRect(); return !!r && r.width > 0 && r.right <= innerWidth; });
+  if (!onScreen) await openDocRow(page, -1);
 
   // ── S1 ──
   const hasShareApi = await page.evaluate(() => typeof navigator.share === 'function');

@@ -383,6 +383,28 @@
    * toggle (with the unread badge) and New chat in the same corner, so
    * the header's copy of the toggle would sit right beside its twin. */
   #sb-toggle-mobile { display: none; }
+  /* The right drawer's ONE toggle (2026-12-25): far right of the header,
+   * the mirror of the left sidebar's toggle. A hairline sets it apart
+   * from the chat's own actions (the mock's .hsep); pressed while open. */
+  .header .header-sep {
+    flex: none; width: 1px; height: 20px; margin: 0 4px;
+    background: var(--border);
+  }
+  @media (max-width: 699px) { .header .header-sep { display: none; } }
+  .header #btn-right-drawer[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--fg) 10%, transparent);
+  }
+  /* Attention while closed: a dot on desktop (the mock), the count on the
+   * phone (as before). Inside the open drawer the Activity tab carries
+   * the count, so the header button drops it. */
+  @media (min-width: 700px) {
+    #btn-right-drawer .header-badge {
+      top: 9px; right: 9px; min-width: 0; width: 9px; height: 9px; padding: 0;
+      font-size: 0; line-height: 0; color: transparent;
+      box-shadow: 0 0 0 2px var(--bg);
+    }
+  }
+  body.pin-drawer-open #btn-right-drawer .header-badge { display: none; }
   /* Badges — a count chip over the icon's upper-right corner. */
   .header-badge {
     position: absolute; top: 4px; right: 2px;
@@ -2436,60 +2458,55 @@
     .transcript-highlight-hint { display: none; }
   }
 
-  /* ── Right-side pin drawer ───────────────────────────────────────
-   * Symmetric mirror of the left sidebar:
+  /* ── Right drawer (Documents · Saved · Activity) ─────────────────
+   * No rail (2026-12-25, the approved "Revised A" mock). The header's
+   * #btn-right-drawer opens and closes it; inside, a segmented tab row,
+   * then the active panel.
    *
-   * Desktop:
-   *   - 48px RAIL always visible on the right edge (pin-toggle btn at
-   *     top + ambient widget mount below). body has padding-right:
-   *     48px to reserve the rail space; chat fills the area between
-   *     the two rails.
-   *   - When expanded: drawer widens to 360px, rail stays in place
-   *     (now on the LEFT side of the drawer's internal flex row),
-   *     content area becomes visible (pin list, header). body shifts
-   *     padding-right to 360px so chat squeezes left to make room.
-   *   - Both sidebars open at once = 3-column layout
-   *     (sessions | chat | pins).
-   *
-   * Mobile:
-   *   - Rail hidden entirely. Drawer slides in as a full overlay,
-   *     mirroring the left sidebar's mobile playbook. No body padding
-   *     shift, no rail strip. Toolbar pin button (.mobile-only) is
-   *     the discoverable toggle here.
+   * Desktop: closed, nothing on the right edge — the drawer collapses to
+   *   zero width (and is hidden from focus) and the body reserves no
+   *   padding, so the chat column reclaims the old 48 px rail. Open, it
+   *   is a resizable column (var --pin-drawer-width) the body makes room
+   *   for (padding-right), so both drawers open = sessions | chat | shelf.
+   * Phone: a full-screen sheet sliding in from the right (below).
    */
-  body { padding-right: 48px; }   /* no transition: see the padding-left note above */
+  body { padding-right: 0; }   /* no transition: see the padding-left note above */
   /* --pin-drawer-width changes on drag release only (see the sidebar note). */
   body.pin-drawer-open { padding-right: var(--pin-drawer-width, var(--drawer-expanded-width)); }
 
   /* When both drawers are open and overlap (mobile), whichever was
    * opened most recently gets `.front` and rises one z-index layer
    * so swipe gestures land on the top drawer and dismiss it cleanly.
-   * Without this, the structurally-later #pin-drawer always wins
-   * z-index ties even when the user JUST opened the sidebar.
    * Invariant: the most-recently-opened panel is on top; swipe
    * gestures always target the top panel. */
   #sidebar.front, #pin-drawer.front { z-index: 51; }
 
-  /* Mirror of #sidebar's structure: same fixed-position rail-at-rest
-   * (48px) → expanded (var --pin-drawer-width) width transition,
-   * same flex-COLUMN with .pin-drawer-top + .pin-drawer-content +
-   * .pin-drawer-bottom children. Mirror-flipped to the right viewport
-   * edge — mirror-image of the left sidebar on the right side. */
   #pin-drawer {
     position: fixed; top: 0; right: 0; bottom: 0;
-    width: 48px;
+    width: var(--pin-drawer-width, var(--drawer-expanded-width));
     background: var(--surface);
     color: var(--fg);
     border-left: 1px solid var(--border);
     display: flex; flex-direction: column;
     z-index: 50;
     overflow: hidden;
-    /* No width transition — same flat slide as #sidebar (Drawer.ts). */
+    /* No width transition — the flat clip-path slide (Drawer.ts, railPx 0). */
   }
-  #pin-drawer:not(.collapsed) { width: var(--pin-drawer-width, var(--drawer-expanded-width)); }
+  @media (min-width: 700px) {
+    /* Closed: nothing on the right edge, nothing in the Tab order. The
+       collapsed class lands after the close slide has covered the panel. */
+    #pin-drawer.collapsed { width: 0; border-left: 0; visibility: hidden; }
+    /* The chat header spans the window in BOTH states (the mock: the
+       header runs on above the panel) — its negative margin cancels the
+       body's padding-right — so the toggle at its far right never moves:
+       a click-click on it opens and closes, and the panel starts under
+       the header. --app-header-h is the header's rendered height. */
+    #pin-drawer { top: var(--app-header-h, 53px); }
+    body.pin-drawer-open .header { margin-right: calc(-1 * var(--pin-drawer-width, var(--drawer-expanded-width))); }
+  }
 
-  /* Resizer on the LEFT edge of the right drawer. Hidden on rail-
-   * collapsed + mobile (mirror of the sidebar-resizer pattern). */
+  /* Resizer on the LEFT edge of the right drawer. Hidden while collapsed
+   * and on mobile (mirror of the sidebar-resizer pattern). */
   #pin-drawer-resizer {
     position: absolute; top: 0; left: -3px; bottom: 0;
     width: 6px;
@@ -2508,27 +2525,63 @@
     cursor: ew-resize !important;
   }
 
-  /* TOP — always visible, mirror of .sidebar-top. Holds title (left),
-   * Clear (center), toggle (right). 3-col grid keeps Clear horizontally
-   * centered regardless of title or toggle widths. In collapsed (rail
-   * 48px) mode, title + Clear hide, leaving just the toggle — symmetric
-   * with .sidebar-top where #sb-search hides in collapsed-rail and
-   * only #sb-toggle remains visible.
-   *
-   * Vertical padding matches `.header` (4px / 4px) so the bottom border
-   * of the pin-drawer's top strip lines up visually with `.header`'s
-   * bottom border across the page (the drawer is position:fixed; top:0
-   * and overlays the right edge of the header). Using 4/4 padding
-   * (matching `.header`) rather than the `.sidebar-top` 10/6 padding,
-   * which would make the strip taller than the header. The collapsed-
-   * rail toggle rule below trims sb-icon-btn's 36px min-height so the
-   * icon fits the strip. */
+  /* TAB ROW — a segmented control at the top of the panel (the mock's
+   * .tabs), right under the chat header. */
+  .right-drawer-tabbar {
+    flex: none;
+    display: flex; align-items: center;
+    padding: 10px 12px 8px;
+  }
+  .right-drawer-rail-buttons {
+    flex: 1; min-width: 0;
+    display: flex; flex-direction: row; align-items: stretch; gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--fg) 4%, transparent);
+    border: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
+  }
+  .right-drawer-rail-btn {
+    position: relative;
+    flex: 1 1 0; min-width: 0;
+    display: flex; align-items: center; justify-content: center; gap: 5px;
+    min-height: 30px; padding: 0 4px;
+    border: 0; border-radius: 7px;
+    background: transparent; color: var(--muted);
+    font: inherit; font-size: 13px; line-height: 1.2; white-space: nowrap;
+    cursor: pointer;
+    transition: background .12s, color .12s;
+  }
+  .right-drawer-tab-label { overflow: hidden; text-overflow: ellipsis; }
+  @media (hover: hover) {
+    .right-drawer-rail-btn:not([aria-selected="true"]):hover {
+      color: var(--fg);
+      background: color-mix(in srgb, var(--fg) 5%, transparent);
+    }
+  }
+  .right-drawer-rail-btn.active,
+  .right-drawer-rail-btn[aria-selected="true"] {
+    color: var(--fg); font-weight: 600;
+    background: color-mix(in srgb, var(--fg) 10%, transparent);
+  }
+  .right-drawer-rail-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  /* Saved's inventory: muted, inline, not a badge (one-number rule). */
+  .right-drawer-tab-count { color: var(--muted); font-weight: 400; opacity: .85; font-variant-numeric: tabular-nums; }
+  .right-drawer-tab-count[hidden] { display: none; }
+  /* Attention marks ride inline after the label (the mock's red count). */
+  .right-drawer-rail-btn .pin-count-banner { position: static; margin: 0; flex: none; }
+  .right-drawer-rail-btn .doc-drawer-dot { position: static; flex: none; }
+  .activity-count-banner.urgent {
+    background: var(--danger);
+    color: var(--on-danger);
+  }
+
+  /* PANEL HEAD — the module title + the shared Clear (+ Done on the
+   * phone). Desktop: the tab already names the panel, so the title is
+   * for screen readers only, and the row takes space only while the
+   * active module offers Clear. */
   .pin-drawer-top {
     display: flex; flex-direction: column;
-    padding: 4px 8px 4px;
-    border-bottom: 1px solid var(--border);
-    /* iOS PWA safe-area top — same pattern as .sidebar-top. */
-    padding-top: max(4px, env(safe-area-inset-top, 0px));
+    padding: 4px 8px 0;
   }
   .pin-drawer-top-row {
     display: grid;
@@ -2542,7 +2595,15 @@
     grid-column: 1; justify-self: start;
     padding-left: 6px;
   }
-  /* Inventory in the title ("Pinned · 2"): muted, not a badge. */
+  @media (min-width: 700px) {
+    .pin-drawer-top:has(#pin-drawer-clear[hidden]) { display: none; }
+    .pin-drawer-title {
+      position: absolute; width: 1px; height: 1px; overflow: hidden;
+      clip-path: inset(50%); white-space: nowrap;
+    }
+    .pin-drawer-clear-btn { grid-column: 2; }
+  }
+  /* Inventory in the title ("Saved · 2"): muted, not a badge. */
   .pin-drawer-title-count { font-weight: 500; color: var(--muted); }
   /* Ghost/text button, not a bordered pill. A 1px-bordered rounded-rect
    * next to a plain panel title is the dated idiom he flagged, and it
@@ -2559,131 +2620,8 @@
     color: var(--fg);
     background: color-mix(in srgb, var(--fg) 8%, transparent);
   }
-  .pin-drawer-toggle {
-    justify-self: end;
-    /* Positioning context for the count banner overlay
-     * (#pin-drawer-count-rail). Without this, the banner's `position:
-     * absolute; top/left:-2px` resolves against the next positioned
-     * ancestor (#pin-drawer), drifting the badge off the pin icon.
-     * justify-self continues to control horizontal placement so the
-     * collapsed-state centering (toggle spans all 3 cols) is
-     * unaffected. */
-    position: relative;
-  }
-  .right-drawer-rail-buttons {
-    position: absolute;
-    top: 0; right: 0; bottom: 0;
-    width: 48px;
-    z-index: 4;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    /* 6px below the drawer's top edge — plus the top safe-area inset
-     * where the page is full-bleed (Cap shell's viewport-fit=cover).
-     * The rail column is absolutely positioned (top:0) so it does NOT
-     * inherit .pin-drawer-top's safe-area padding; without this the
-     * activity bell drew ~6px from the physical screen top in the Cap
-     * shell, under the iOS status-bar clock. Everywhere the viewport
-     * already starts below the status bar (browser tab, iOS PWA
-     * standalone, desktop) env() is 0 and this resolves to the same
-     * 6px as before — same degrade-cleanly pattern as .pin-drawer-top
-     * / .pin-drawer-bottom above and below. The strip's background
-     * still runs to top:0, so the full-bleed shell keeps an unbroken
-     * rail surface behind the status bar (mirror of how .header
-     * paints under it). */
-    padding-top: calc(env(safe-area-inset-top, 0px) + 6px);
-    border-left: 1px solid var(--border);
-    background: var(--surface);
-  }
-  /* One rail look (2026-12-16, his note on the mixed styles): the view
-     tabs and the document tabs share the icon colour (muted at rest, fg
-     on hover / selected) and the one selected fill, the neutral wash the
-     doc tabs and the left drawer's selected row use. */
-  .right-drawer-rail-btn { position: relative; }
-  .right-drawer-rail-btn.active,
-  .right-drawer-rail-btn[aria-selected="true"] {
-    color: var(--fg);
-    background: color-mix(in srgb, var(--fg) 10%, transparent);
-  }
-  @media (min-width: 700px) {
-    .right-drawer-rail-btn { width: 36px; height: 36px; min-height: 36px; padding: 0; justify-content: center; border-radius: 8px; }
-    .right-drawer-rail-btn > svg { width: 20px; height: 20px; color: var(--muted); }
-    .right-drawer-rail-btn:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
-    .right-drawer-rail-btn:hover > svg,
-    .right-drawer-rail-btn.active > svg,
-    .right-drawer-rail-btn[aria-selected="true"] > svg { color: var(--fg); }
-  }
-  /* Desktop: the rail IS the shelf's entry point; the header shelf button
-     is for phone widths, where there is no rail. */
-  @media (min-width: 700px) { #btn-right-drawer { display: none; } }
-  /* ── Rail doc tabs (2026-08-26) ──────────────────────────────────────
-   * Browser-style tabs for the open documents, below the three view
-   * toggles. Hairline + a gently tinted group wrapper mark the boundary
-   * between VIEW chrome above and DOCUMENTS below — the tint is the
-   * pinned-session idiom (3% resting / 6% hover / 10% active fg mixes,
-   * see .sessions-list li.sess-pinned) so "user-curated set" reads the
-   * same on both rails. */
-  .doc-rail-divider {
-    flex: none;
-    width: 26px; height: 1px;
-    background: var(--border);
-  }
-  /* [hidden] loses to the display below (no docs open → an empty tinted
-     pill showed under the bell as a stray dot). */
-  .doc-rail-tabs[hidden], .doc-rail-divider[hidden] { display: none; }
-  .doc-rail-tabs {
-    flex: none;
-    display: flex; flex-direction: column; align-items: center; gap: 2px;
-    padding: 3px;
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--fg) 3%, transparent);
-  }
-  .doc-rail-tab,
-  .doc-rail-more {
-    display: flex; align-items: center; justify-content: center;
-    width: 34px; height: 30px;
-    padding: 0; border: none; border-radius: 8px;
-    background: transparent; color: var(--muted);
-    cursor: pointer;
-    /* Draggable (Sortable, long-press on touch) — suppress selection so
-     * the pickup doesn't highlight neighbouring chrome. */
-    user-select: none;
-    -webkit-user-select: none;
-  }
-  .doc-rail-tab:hover,
-  .doc-rail-more:hover {
-    background: color-mix(in srgb, var(--fg) 6%, transparent);
-    color: var(--fg);
-  }
-  .doc-rail-tab[aria-selected="true"] {
-    background: color-mix(in srgb, var(--fg) 10%, transparent);
-    color: var(--fg);
-  }
-  .doc-rail-tab svg { width: 20px; height: 20px; }
-  .doc-rail-tab, .doc-rail-more { width: 36px; height: 32px; }
-  /* Capture tabs reuse the record glyph (.doc-capture-glyph) — undo its
-   * inline-title spacing and scale it to tab size; its red .live rule
-   * carries over untouched. */
-  .doc-rail-tab .doc-capture-glyph { margin-right: 0; vertical-align: 0; }
-  .doc-rail-tab .doc-capture-glyph svg { width: 17px; height: 17px; }
-  .doc-rail-tab[aria-selected="true"] .doc-capture-glyph:not(.live) svg { color: var(--fg); }
-  .doc-rail-more {
-    font: 700 10px/1 var(--font-sans, inherit);
-    letter-spacing: 0.02em;
-  }
-  /* Sortable drag states — same fallback motif as the pinned-session
-   * rows: the picked tab lifts into a floating clone, the vacated slot
-   * dims to a placeholder. */
-  .doc-rail-tab.doc-rail-tab-drag-ghost { opacity: 0.35; }
-  body > .doc-rail-tab-drag-floating {
-    z-index: 1000;
-    background: var(--surface-2);
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-    transform: scale(1.06);
-    cursor: grabbing;
-  }
-  /* List-view rows share the same reorder gesture (one order everywhere). */
+
+  /* List-view rows reorder by drag (Sortable fallback clone). */
   .doc-shelf-item.doc-shelf-drag-ghost { opacity: 0.35; }
   body > .doc-shelf-drag-floating {
     z-index: 1000;
@@ -2695,37 +2633,6 @@
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
     cursor: grabbing;
     list-style: none;
-  }
-  #pin-drawer:not(.collapsed) .pin-drawer-top,
-  #pin-drawer:not(.collapsed) .pin-drawer-content,
-  #pin-drawer:not(.collapsed) .pin-drawer-bottom {
-    margin-right: 48px;
-  }
-  #pin-drawer.collapsed .pin-drawer-title,
-  #pin-drawer.collapsed .pin-drawer-clear-btn {
-    display: none;
-  }
-  #pin-drawer.collapsed .pin-drawer-top {
-    border-bottom: 0;
-  }
-  /* The rail buttons keep ONE size in both drawer states (2026-11-05).
-     They used to shrink while collapsed (a leftover from when they lived
-     in the header-height strip), which moved the document tabs below by
-     24 px on every open/close — so a double-click on a tab (open, then
-     close) landed its second click on the NEXT tab. */
-  /* Count banner sits at the icon's upper-LEFT corner — mirror of
-   * how the sidebar's icon-buttons would carry a badge in their
-   * upper-right (badge sits on the "outer" corner relative to the
-   * drawer's viewport-anchor edge). */
-  #pin-drawer-count-rail.pin-count-banner {
-    top: -2px; left: -2px; right: auto;
-  }
-  #activity-drawer-count-rail.pin-count-banner {
-    top: -2px; left: -2px; right: auto;
-  }
-  .activity-count-banner.urgent {
-    background: var(--danger);
-    color: var(--on-danger);
   }
 
   /* CONTENT — scrollable middle, mirror of .sidebar-content. Opacity
@@ -2789,11 +2696,11 @@
      Opaque so text scrolls under it. */
   .doc-drawer-header {
     display: grid; align-items: center;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto;
     grid-template-areas:
-      "glyph title actions close"
-      ".     meta  meta    meta"
-      "player player player player";
+      "back glyph title actions close"
+      ".    .     meta  meta    meta"
+      "player player player player player";
     border-bottom: 1px solid var(--border);
     /* Full column width (Regression: "not full width … justified
        against the text … no padding around the word"): bleed across the
@@ -2824,6 +2731,10 @@
   .doc-drawer-title-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .doc-drawer-head-actions { grid-area: actions; display: inline-flex; align-items: center; gap: 2px; min-height: 36px; }
   .doc-drawer-remove { grid-area: close; }
+  /* Back to the Documents list (2026-12-25); full screen switches
+     documents from its own strip, so it has no back. */
+  .doc-drawer-back { grid-area: back; margin: 0 2px 0 -8px; }
+  .doc-fullscreen .doc-drawer-back { display: none; }
   .doc-drawer-header > .doc-player-strip { grid-area: player; }
   /* Meta line: secondary, proportional, one line, under the title text. */
   .doc-drawer-metaline {
@@ -2840,12 +2751,12 @@
   .doc-drawer-body { container-type: inline-size; container-name: docreader; }
   @container docreader (max-width: 440px) {
     .doc-drawer-header {
-      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-columns: auto auto minmax(0, 1fr) auto;
       grid-template-areas:
-        "glyph title close"
-        ".     meta  meta"
-        ".     actions actions"
-        "player player player";
+        "back glyph title close"
+        ".    .     meta  meta"
+        ".    .     actions actions"
+        "player player player player";
     }
     .doc-drawer-head-actions { margin-top: 4px; }
     .doc-player-times { flex-wrap: wrap; row-gap: 0; }
@@ -2856,7 +2767,7 @@
      32 px box (44 on touch), 16–18 px glyph at the shared 1.75 stroke,
      muted → fg on hover with the same tint the session rows use. */
   .doc-drawer-openchat, .doc-drawer-expand, .doc-drawer-more,
-  .doc-drawer-remove, .doc-shelf-item-close {
+  .doc-drawer-remove, .doc-shelf-item-close, .doc-drawer-back {
     flex: none; width: 32px; height: 32px; padding: 0;
     display: inline-flex; align-items: center; justify-content: center;
     background: none; border: none; border-radius: 8px;
@@ -2865,9 +2776,10 @@
   }
   .doc-drawer-openchat svg, .doc-drawer-expand svg,
   .doc-drawer-remove svg, .doc-shelf-item-close svg { width: 16px; height: 16px; }
+  .doc-drawer-back svg { width: 18px; height: 18px; }
   .doc-drawer-more svg { width: 18px; height: 18px; }
   .doc-drawer-openchat:hover, .doc-drawer-expand:hover, .doc-drawer-more:hover, .doc-drawer-more[aria-expanded="true"],
-  .doc-drawer-remove:hover, .doc-shelf-item-close:hover {
+  .doc-drawer-remove:hover, .doc-shelf-item-close:hover, .doc-drawer-back:hover {
     color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent);
   }
   /* "Chat": the one labelled action — bubble + the word, so the way back
@@ -3226,55 +3138,41 @@
     padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
   }
 
-  /* Mobile: drawer overlays full-width on toolbar-pin-button toggle.
-   * Same playbook as the left sidebar's mobile slide-in. No rail-
-   * hidden rule needed — the new structure folds the old rail into
-   * top/bottom sections which transition naturally with the parent. */
+  /* Phone: the shelf is a full-screen SHEET (spec 2026-12-16, E2/E3; the
+   * iPhone's ShelfSheet): the same tab row on top (iOS segmented look),
+   * the panel title with Clear and an explicit Done, then the content.
+   * Every tab is the full width — a document needs it to be read, and
+   * one width means switching tabs never re-flows the sheet. It slides
+   * in from the right, so swipe-to-close (drawerSwipe.ts) keeps working. */
   @media (max-width: 699px) {
     body { padding-right: 0; }
     body.pin-drawer-open { padding-right: 0; }
     #pin-drawer {
-      width: min(85vw, 320px);
       transition: transform 0.18s ease;
       box-shadow: -4px 0 24px rgba(0,0,0,0.35);
+      background: var(--bg);
     }
-    /* The shelf is a full-screen SHEET on a phone (spec 2026-12-16, E2/E3;
-     * the iPhone's ShelfSheet): segmented control on top, the panel title
-     * with Clear and an explicit Done, then the content. Every tab is the
-     * full width — a document needs it to be read, and one width means
-     * switching tabs never re-flows the sheet. It still slides in from the
-     * right, so swipe-to-close (drawerSwipe.ts) keeps working. */
     #pin-drawer.collapsed { transform: translateX(100%); width: 100vw; }
     #pin-drawer:not(.collapsed) { transform: translateX(0); width: 100vw; }
-    #pin-drawer { background: var(--bg); }
-    #pin-drawer:not(.collapsed) .pin-drawer-top,
-    #pin-drawer:not(.collapsed) .pin-drawer-content,
-    #pin-drawer:not(.collapsed) .pin-drawer-bottom { margin-right: 0; }
-    /* Segmented control: the rail's three tabs, labelled. */
-    #pin-drawer .right-drawer-rail-buttons {
-      order: 0; position: static; width: auto; flex: none;
-      flex-direction: row; align-items: stretch; gap: 2px;
-      margin: calc(env(safe-area-inset-top, 0px) + 10px) 12px 2px;
-      padding: 2px; border: 0; border-radius: 10px;
+    .right-drawer-tabbar {
+      min-height: 0; border-bottom: 0;
+      padding: calc(env(safe-area-inset-top, 0px) + 10px) 12px 2px;
+    }
+    .right-drawer-rail-buttons {
+      padding: 2px; border: 0;
       background: color-mix(in srgb, var(--fg) 7%, transparent);
     }
-    #pin-drawer .right-drawer-rail-btn {
-      flex: 1 1 0; min-width: 0; min-height: 36px; padding: 0 6px; gap: 6px;
-      border-radius: 8px; color: var(--fg); background: transparent;
+    .right-drawer-rail-btn {
+      min-height: 36px; padding: 0 6px; gap: 6px;
+      border-radius: 8px; color: var(--fg);
       font-size: 14px; font-weight: 500;
     }
-    #pin-drawer .right-drawer-rail-btn > svg { display: none; }
-    #pin-drawer .right-drawer-tab-label { display: inline; }
-    #pin-drawer .right-drawer-rail-btn.active,
-    #pin-drawer .right-drawer-rail-btn[aria-selected="true"] {
-      color: var(--fg); background: var(--bg);
+    .right-drawer-rail-btn.active,
+    .right-drawer-rail-btn[aria-selected="true"] {
+      color: var(--fg); background: var(--bg); font-weight: 500;
       box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
     }
-    /* Attention marks ride inline after the label (no icon to sit on). */
-    #pin-drawer .right-drawer-rail-btn .pin-count-banner { position: static; margin: 0; }
-    #pin-drawer .right-drawer-rail-btn .doc-drawer-dot { position: static; flex: none; }
-    #pin-drawer .doc-rail-divider, #pin-drawer .doc-rail-tabs { display: none; }
-    .pin-drawer-top { order: 1; border-bottom: 0; padding: 2px 8px 0 14px; }
+    .pin-drawer-top { padding: 2px 8px 0 14px; }
     .pin-drawer-top-row { grid-template-columns: 1fr auto auto; gap: 2px; }
     .pin-drawer-title { font-size: 17px; padding-left: 0; }
     .pin-drawer-clear-btn { font-size: 15px; min-height: 44px; padding: 0 10px; }
@@ -3285,18 +3183,16 @@
       font: inherit; font-size: 16px; font-weight: 600; color: var(--primary);
       -webkit-tap-highlight-color: rgba(0,0,0,0);
     }
-    .pin-drawer-content { order: 2; }
-    /* The ambient clock is desktop rail furniture, not part of the sheet. */
+    /* The ambient clock is desktop furniture, not part of the sheet. */
     .pin-drawer-bottom { display: none; }
   }
-  /* Desktop: the rail is glyph-only and the drawer closes from the rail. */
-  .right-drawer-tab-label, .right-drawer-done { display: none; }
+  /* Done is the phone sheet's; desktop closes from the header toggle. */
+  .right-drawer-done { display: none; }
   /* Touch has no hover: a tapped tab must not keep its hover tint once
      another tab is selected (audit 2026-12-16 — two tabs looked selected
      at once on a phone, a sticky :hover). */
   @media (hover: none) {
     .right-drawer-rail-btn:not(.active):not([aria-selected="true"]):hover { background: transparent; }
-    .right-drawer-rail-btn:not(.active):not([aria-selected="true"]):hover svg { color: var(--muted); }
   }
 
   /* Ambient widget mounts inside .pin-drawer-bottom as a normal flow
@@ -6041,93 +5937,76 @@ body.doc-fullscreen-open { overflow: hidden; }
   height: 100%;
   max-width: none;
 }
-/* Quiet navigation, not a green link (design pass 2026-11-06): muted
-   text that lifts to fg on hover, same voice as the head's identity line. */
-.doc-shelf-back {
-  background: none; border: none; cursor: pointer; font: inherit;
-  font-size: 12px; color: var(--muted); padding: 6px 0 8px;
-  text-align: left;
-}
-.doc-shelf-back:hover { color: var(--fg); }
-/* The rows bleed 6px into the panel gutter (see .doc-shelf-item); the
-   list carries that bleed as its own padding so the scroller's overflow
-   clip never cuts the accent bar or the grip off the row's left edge. */
+/* The Documents tab's ONE list (2026-12-25, the "Revised A" mock): open
+   documents first — a green "open" dot, the kind glyph, the title, the
+   ⌘⇧n key at the right edge (a × replaces it on hover / focus) — then a
+   hairline, then what was closed, by date. Rows bleed 6px into the panel
+   gutter; the list carries that bleed as its own padding so the
+   scroller's overflow clip never cuts a row's tint. Separated by rhythm,
+   not rules (the .pin-drawer-item lesson); the hover / active tints are
+   the session-row values (fg 6% / 10%) so both drawers speak one
+   language. */
 .doc-shelf-list { list-style: none; margin: 0 -6px; padding: 0 6px; flex: none; }   /* the body scrolls; sections stack */
-/* Separated by rhythm, not rules — the .pin-drawer-item lesson applied
-   to the docs shelf (B3). Ten open docs drew ten full-width hairlines
-   down a phone screen, which is the same "visually cluttered" note the
-   pinned panel got, at ten times the count. Rows are already distinct
-   two-line blocks; spacing carries the boundary. The hover/active tints
-   are the session-row values (fg 6% / 10%, see .sessions-list li) so the
-   left drawer and the right drawer speak one language — and they also
-   give the shelf a real ACTIVE state, which the green title alone never
-   was. Negative margin + matching padding so the tint bleeds toward the
-   panel edge while the title stays on the same x as the header. */
-/* Group toggle at the top of the list: Kind | Recent (design pass
-   2026-11-07). A quiet segmented control, muted until chosen. */
-.doc-shelf-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0 4px; }
-.doc-shelf-toolbar .doc-shelf-back { padding: 4px 0; }
-.doc-shelf-seg {
-  display: inline-flex; gap: 2px; padding: 2px;
-  border: 1px solid var(--border); border-radius: 7px;
-}
-.doc-shelf-seg-btn {
-  background: none; border: none; cursor: pointer; font: inherit;
-  font-size: 11px; color: var(--muted); padding: 2px 9px; border-radius: 5px;
-}
-.doc-shelf-seg-btn:hover { color: var(--fg); }
-.doc-shelf-seg-btn.on { color: var(--fg); background: color-mix(in srgb, var(--fg) 10%, transparent); }
-/* Section headers, Arc-sidebar style: small caps, a rule between sections. */
-.doc-shelf-group {
-  font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
-  color: var(--muted); margin: 10px 0 2px;
-}
-.doc-shelf-group ~ .doc-shelf-group { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 8px; }
-.doc-shelf-item {
-  display: flex; align-items: center; gap: 6px;
-  margin: 0 -6px 1px; padding: 0 6px 0 24px;   /* 24 px gutter = the grip's slot */
+.doc-shelf-open { margin-top: 6px; }
+.doc-shelf-item, .recently-closed-item {
+  display: flex; align-items: center; gap: 2px;
+  margin: 0 -6px 1px; padding: 0 4px 0 6px;
+  min-height: 44px;
   border-radius: 8px; position: relative;
   transition: background 0.12s ease;
 }
-.doc-shelf-item:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
-/* Active = the accent bar the rail tabs use, not a grey block (design
-   pass 2026-11-06); the green title stays as the second cue. */
-.doc-shelf-item.active::before {
-  content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px;
-  border-radius: 2px; background: var(--primary);
-}
-.doc-shelf-item.active .doc-shelf-item-title { color: var(--primary); }
-/* Drag grip: a hint that the rows reorder (the whole row drags, as
-   before). Sits in the row's own left padding so titles keep their x;
-   visible only under a hovering pointer. */
-/* 16 px six-dot grip (Atlassian's compact handle size, Notion's hover
-   reveal) in the row's own 24 px gutter, so titles never move. */
-.doc-shelf-item-grip {
-  position: absolute; left: 4px; top: 50%; transform: translateY(-50%);
-  width: 16px; height: 16px; color: var(--muted); opacity: 0; pointer-events: none;
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.doc-shelf-item-grip svg { width: 16px; height: 16px; }
-.doc-shelf-item.active .doc-shelf-item-grip { display: none; }   /* the bar owns that edge */
-@media (hover: hover) {
-  .doc-shelf-item:hover .doc-shelf-item-grip { opacity: .55; }
-  /* Close shows on hover (and on keyboard focus) where a pointer can
-     hover; on touch it is always there — nothing to hover. */
-  .doc-shelf-item-close { opacity: 0; }
-  .doc-shelf-item:hover .doc-shelf-item-close, .doc-shelf-item-close:focus-visible { opacity: 1; }
-}
+.doc-shelf-item:hover, .recently-closed-item:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.doc-shelf-item.active { background: color-mix(in srgb, var(--fg) 10%, transparent); }
 .doc-shelf-item-main {
-  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+  flex: 1; min-width: 0; align-self: stretch;
+  display: flex; align-items: center; gap: 10px;
   background: none; border: none; cursor: pointer; font: inherit;
-  text-align: left; padding: 10px 4px 10px 2px; color: var(--fg);
+  text-align: left; padding: 0 4px; color: var(--fg);
+  border-radius: 8px;
+}
+.doc-shelf-item-main:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.doc-shelf-open-dot {
+  flex: none; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--primary); margin-right: -4px;
 }
 .doc-shelf-item-title {
-  font-size: calc(var(--content-size) - 1px); font-weight: 600;
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 0;
+  font-size: calc(var(--content-size) - 1px); font-weight: 400;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.doc-shelf-item-meta { font-size: 12px; color: var(--muted); }
-/* .doc-shelf-item-close: the reader head's icon-button rule set; a
-   roomier tap target where there is no pointer to aim with. */
+.doc-shelf-item-title .doc-kind-glyph,
+.doc-shelf-item-title .doc-capture-glyph { color: var(--muted); margin-right: 10px; flex: none; }
+.doc-shelf-item-title .doc-kind-glyph svg,
+.doc-shelf-item-title .doc-capture-glyph svg { width: 18px; height: 18px; }
+/* Kind · age: tooltip and screen readers, not a second row. */
+.doc-shelf-open .doc-shelf-item-meta {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.doc-shelf-item-key {
+  flex: none;
+  font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted); background: transparent;
+  border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px;
+  white-space: nowrap;
+}
+/* Key hints are for keyboards: none on a phone or a touch-only device. */
+@media (max-width: 699px), (hover: none) { .doc-shelf-item-key { display: none; } }
+.doc-shelf-item-date { flex: none; font-size: 13px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.doc-shelf-hairline { height: 1px; background: var(--border); margin: 6px 4px; }
+.recently-closed .doc-shelf-item-main { padding-left: 4px; }
+.recently-closed-item.busy { opacity: .55; pointer-events: none; }
+/* Close (open rows only): where a pointer can hover, the × takes the
+   key's place on hover and on keyboard focus; on touch it is always
+   there — nothing to hover. Same icon-button grammar as the reader head. */
+@media (hover: hover) {
+  .doc-shelf-item-close { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); opacity: 0; }
+  .doc-shelf-item:hover .doc-shelf-item-close,
+  .doc-shelf-item:focus-within .doc-shelf-item-close { opacity: 1; }
+  .doc-shelf-item:hover .doc-shelf-item-key,
+  .doc-shelf-item:focus-within .doc-shelf-item-key { visibility: hidden; }
+}
 @media (hover: none) { .doc-shelf-item-close { width: 32px; height: 32px; } }
 /* Unread dot on the Docs rail button — a doc arrived without being
  * shown (replay for another chat / boot). Cleared on tab select. */
@@ -7330,7 +7209,10 @@ a.phone-link { text-decoration: underline dotted; text-underline-offset: 3px; cu
    covers the reader head, the transcript or a panel control. */
 .doc-undo-bar {
   position: fixed; left: 50%; transform: translateX(-50%);
-  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  /* Under the chat header and level with the right drawer's reader head
+     (below its tab row), where the close was clicked — never over it:
+     it is centred in the window, the drawer is at the right edge. */
+  top: calc(env(safe-area-inset-top, 0px) + var(--app-header-h, 53px) + 56px);
   width: max-content; max-width: min(520px, calc(100vw - 32px));
   z-index: 9000;
   display: flex; align-items: center; gap: 6px;

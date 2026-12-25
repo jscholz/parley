@@ -72,8 +72,9 @@ export default async function run({ page, log, mock }) {
   // Reload: doc survives via localStorage, but the drawer must NOT be
   // auto-yanked open by hydrate. (Drawer open-state itself persists via
   // its own pref — collapse it first so the assertion is meaningful.)
-  // From a reader the Docs button goes to the LIST (2026-10-21 nit, see
-  // doc-rail-tabs); the second click on the open list collapses.
+  // From a reader the Documents tab goes to the LIST (2026-10-21 nit,
+  // see doc-list-open-rows); the header toggle collapses (tabs are
+  // go-to since 2026-12-25).
   const clickDocsBtn = () => page.evaluate(() => {
     document.getElementById('btn-doc-drawer-rail')?.dispatchEvent(
       new MouseEvent('click', { bubbles: true }),
@@ -84,7 +85,7 @@ export default async function run({ page, log, mock }) {
     () => document.querySelectorAll('#doc-drawer-body .doc-shelf-item').length === 1,
     null, { timeout: 4_000, polling: 50 },
   );
-  await clickDocsBtn();
+  await page.click('#btn-right-drawer');
   await page.waitForFunction(
     () => document.getElementById('pin-drawer')?.classList.contains('collapsed'),
     null, { timeout: 4_000, polling: 50 },

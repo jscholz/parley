@@ -5,7 +5,7 @@
 // after clearing localStorage must still render it, and dismiss must DELETE
 // it from the server so it stays gone after reload.
 
-import { waitForReady, openSidebar, assert } from './lib.mjs';
+import { waitForReady, openSidebar, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-server-backed-store';
 export const DESCRIPTION = 'Activity tray hydrates from /api/parley/activity and deletes through the server API';
@@ -25,7 +25,7 @@ export function MOCK_SETUP(mock) {
 }
 
 async function openActivity(page) {
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector('#activity-drawer-panel:not([hidden])', { timeout: 3_000 });
 }
 

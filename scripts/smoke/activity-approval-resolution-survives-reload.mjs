@@ -4,7 +4,7 @@
 // persist path: activityStore writes resolution state and the next
 // hydrate reads it back intact.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-approval-resolution-survives-reload';
 export const DESCRIPTION = 'a resolved approval keeps its outcome pill across a PWA reload (persistence)';
@@ -47,7 +47,7 @@ export default async function run({ page, log, mock }) {
     parley_id: approvalId,
     urgent: true,
   });
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector(
     `#activity-drawer-panel .activity-drawer-item[data-activity-id="${approvalId}"] .activity-item-actions button`,
     { timeout: 3_000 },
@@ -75,7 +75,7 @@ export default async function run({ page, log, mock }) {
   await waitForReady(page);
   // Open the activity tray again — it doesn't open by default after a
   // reload; the resolved item must be present once we navigate to it.
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector(
     `#activity-drawer-panel .activity-drawer-item[data-activity-id="${approvalId}"]`,
     { timeout: 5_000 },

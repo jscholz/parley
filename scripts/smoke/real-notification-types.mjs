@@ -12,8 +12,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
   waitForReady, openSidebar, clickNewChat, clickRow, send,
-  captureNextChatId, deleteChat, SEL, assert,
-} from './lib.mjs';
+  captureNextChatId, deleteChat, SEL, assert, openDrawerTab } from './lib.mjs';
 
 const execFileP = promisify(execFile);
 
@@ -85,7 +84,7 @@ async function openActivityAndWaitFor(page, needle, timeout = 30_000) {
     const panel = document.getElementById('activity-drawer-panel');
     return !!panel && !panel.hasAttribute('hidden') && !document.getElementById('pin-drawer')?.classList.contains('collapsed');
   });
-  if (!isVisible) await page.click('#btn-activity-drawer-rail');
+  if (!isVisible) await openDrawerTab(page, 'activity');
   await page.waitForFunction(
     (text) => (document.getElementById('activity-drawer-panel')?.textContent || '').includes(text),
     needle,

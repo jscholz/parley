@@ -84,10 +84,11 @@ export default async function run({ page, log }) {
 
   // ── S3 — the right drawer ───────────────────────────────────────────
   const pdWasOpen = await page.evaluate(() => !document.getElementById('pin-drawer')?.classList.contains('collapsed'));
-  if (pdWasOpen) await toggle('btn-pin-drawer-rail', 'pre: close right');
-  const r1 = await toggle('btn-pin-drawer-rail', 'S3 right drawer open');
+  // The right drawer's one toggle is the header button (no rail, 2026-12-25).
+  if (pdWasOpen) await toggle('btn-right-drawer', 'pre: close right');
+  const r1 = await toggle('btn-right-drawer', 'S3 right drawer open');
   assert(r1.pdOpen && r1.bodyPadR >= 200, `S3: right drawer did not open with the page shifted: ${JSON.stringify(r1)}`);
-  await toggle('btn-pin-drawer-rail', 'S3 right drawer close');
+  await toggle('btn-right-drawer', 'S3 right drawer close');
 
   // ── S4 — a heavy transcript changes nothing ─────────────────────────
   await openSidebar(page);

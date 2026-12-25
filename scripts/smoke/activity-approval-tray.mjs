@@ -6,7 +6,7 @@
 //   - Activity item keeps action buttons
 //   - action sends the exact slash command into the source chat
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-approval-tray';
 export const DESCRIPTION = 'off-screen approval persists in Activity tray and actions send slash commands';
@@ -67,7 +67,7 @@ export default async function run({ page, log, mock }) {
   );
   log('activity rail badge showed approval count ✓');
 
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector('#activity-drawer-panel:not([hidden]) .activity-drawer-item', { timeout: 3_000 });
   const tray = await page.evaluate(() => ({
     title: document.getElementById('right-drawer-title')?.textContent || '',

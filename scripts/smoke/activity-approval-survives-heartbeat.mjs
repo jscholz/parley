@@ -12,7 +12,7 @@
 // taught the push gate to skip heartbeats via `isProgressHeartbeat`; this
 // is the matching guard on the activity-store path.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-approval-survives-heartbeat';
 export const DESCRIPTION = 'a pending approval row survives "Still working…" heartbeat reply_finals (must not be auto-dismissed)';
@@ -72,7 +72,7 @@ export default async function run({ page, log, mock }) {
   log('approval landed in tray (count badge = 1) ✓');
 
   // 2. Open the tray and capture the activity row id.
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector(
     '#activity-drawer-panel:not([hidden]) .activity-drawer-item.activity-approval',
     { timeout: 3_000 },

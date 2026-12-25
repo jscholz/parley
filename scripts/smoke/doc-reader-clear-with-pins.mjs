@@ -5,7 +5,7 @@
 // `hidden = pins.length === 0` straight into it — over whatever panel was
 // on screen. The host now owns the button and applies only the ACTIVE
 // module's wishes.
-import { waitForReady, assert } from './lib.mjs';
+import { waitForReady, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'doc-reader-clear-with-pins';
 export const DESCRIPTION = 'With pinned messages, a Pins re-render while the Docs reader is open must not surface "Clear"';
@@ -54,7 +54,7 @@ export default async function run({ page, log, mock }) {
   log('pins: Clear shows ✓');
 
   // Back to Docs → the reader again → hidden again (no stale state leaks).
-  await page.click('#btn-doc-drawer-rail');
+  await openDrawerTab(page, 'doc');
   await page.waitForFunction(() => !document.getElementById('doc-drawer-panel')?.hidden, null, { timeout: 4000, polling: 50 });
   const inList = await clearBtn();
   assert(!inList.hidden && /document/i.test(inList.label), `docs list: Clear all shows with the docs label: ${JSON.stringify(inList)}`);

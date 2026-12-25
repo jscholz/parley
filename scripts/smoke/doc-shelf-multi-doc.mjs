@@ -12,7 +12,7 @@
 //   4. Per-row ✕ removes a doc; reader falls back to the remaining one.
 //   5. Download button present in the reader header.
 
-import { waitForReady } from './lib.mjs';
+import { waitForReady, openDrawerTab, openDocTitles } from './lib.mjs';
 
 export const NAME = 'doc-shelf-multi-doc';
 export const DESCRIPTION = 'Doc shelf: multi-doc coexistence, path-identity re-push, list switching, per-doc close';
@@ -37,18 +37,13 @@ export default async function run({ page, log, mock }) {
     type: 'doc_show', chat_id: CHAT_ID, title, content, format: 'markdown', path,
   });
 
-  // Shelf size observable: one rail tab per doc (the reader's
-  // `‹ All artifacts (n)` count label was removed with the breadcrumb,
-  // 2026-08-26 — the tab strip is the always-visible count now).
-  const tabCount = () => page.evaluate(
-    () => document.querySelectorAll('#doc-rail-tabs .doc-rail-tab').length,
-  );
-  // List entry: the Docs rail button. With the doc panel already in
-  // front it TOGGLES (close), so a reader-first state needs the
-  // close+reopen dance the doc-rail-tabs smoke documents.
+  // Shelf size observable: the open documents in tab order (the rail's
+  // per-doc tabs went 2026-12-25).
+  const tabCount = async () => (await openDocTitles(page)).length;
+  // List entry: the Documents tab (reader in front → the list).
   const openListView = async () => {
     for (let i = 0; i < 2; i++) {
-      await page.click('#btn-doc-drawer-rail');
+      await openDrawerTab(page, 'doc');
       const showing = await page.evaluate(() => {
         const panel = document.getElementById('doc-drawer-panel');
         return !!panel && !panel.hidden && panel.getClientRects().length > 0
@@ -56,7 +51,7 @@ export default async function run({ page, log, mock }) {
       });
       if (showing) return;
     }
-    throw new Error('Docs rail button did not reach the list view');
+    throw new Error('the Documents tab did not reach the list view');
   };
 
   // 1. Two docs, different paths.
@@ -71,7 +66,7 @@ export default async function run({ page, log, mock }) {
     null, { timeout: 6000, polling: 50 },
   );
   const count1 = await tabCount();
-  if (count1 !== 2) throw new Error(`expected 2 docs on shelf, rail shows ${count1} tabs`);
+  if (count1 !== 2) throw new Error(`expected 2 docs on shelf, got ${count1} open`);
   log('two docs coexist; reader shows the newest');
 
   // 2. Re-push first path → replaces in place, activates, still 2 docs.
@@ -118,8 +113,10 @@ export default async function run({ page, log, mock }) {
   );
   log('per-doc close removed the entry from the list');
 
-  // 5. Back to the reader → fallback doc renders + Download affordance.
-  await page.click('.doc-shelf-back');
+  // 5. The remaining row opens the reader → fallback doc renders +
+  // Download affordance (the list's "Back to document" link went with the
+  // rail, 2026-12-25: the rows are the way back).
+  await page.click('#doc-drawer-body .doc-shelf-open .doc-shelf-item-main');
   await page.waitForFunction(
     () => document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes('DECK-V2-MARK'),
     null, { timeout: 4000, polling: 50 },

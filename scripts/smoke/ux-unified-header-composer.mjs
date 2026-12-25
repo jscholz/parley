@@ -74,11 +74,10 @@ export default async function run({ page, log, mock }) {
   assert(!header.brandText, 'H: no brand / "Agent Portal" text in the header');
   assert(!header.versionInHeader, 'H: the version label belongs in About, not the header');
   assert(header.height <= 64, `H: the header is one row (≤64px), got ${header.height}`);
-  // Desktop keeps the shelf as its rail; the header shelf button is a
-  // phone thing (2026-12-16, his call: the header button beside the rail
-  // was redundant there).
+  // The right drawer's one toggle is in the header on every width since
+  // the rail went (2026-12-25, the approved "Revised A" mock).
   assert(header.newChat, 'H: new chat is in the header');
-  assert(header.shelf === mobile, `H: the header shelf button shows on phone only (rail on desktop); mobile=${mobile} shown=${header.shelf}`);
+  assert(header.shelf, `H: the header shelf toggle shows on every width (no rail); mobile=${mobile} shown=${header.shelf}`);
   assert(header.toggle === mobile, `H: the header drawer toggle shows on phone only (rail on desktop); mobile=${mobile} shown=${header.toggle}`);
   assert(!header.lockInHeader && !header.recordInHeader, 'H: lock and record left the header');
   const statusShown = await page.evaluate(() => {
@@ -88,20 +87,21 @@ export default async function run({ page, log, mock }) {
   assert(!statusShown.shown && statusShown.w <= 1, `S: connected → the status is visually hidden (got ${JSON.stringify(statusShown)})`);
   log('H/S: one header row, no Connected text at rest ✓');
 
-  // Badges: approvals on the shelf (phone: the header button; desktop: the
-  // rail's Activity bell), chat unread on the drawer toggle.
-  await pollUntil(page, (id) => {
-    const b = document.getElementById(id);
-    return b && !b.hidden && b.textContent === '1';
-  }, mobile ? 'right-drawer-count' : 'activity-drawer-count-rail', { timeout: 8_000, label: 'H: the shelf badge should count the 1 pending approval' });
+  // Badges: approvals on the shelf toggle (a count on the phone, a dot on
+  // desktop — the text still carries the count), chat unread on the
+  // drawer toggle.
+  await pollUntil(page, () => {
+    const b = document.getElementById('right-drawer-count');
+    return b && !b.hidden && b.textContent === '1' && b.getBoundingClientRect().width > 0;
+  }, undefined, { timeout: 8_000, label: 'H: the shelf badge should count the 1 pending approval' });
   await pollUntil(page, () => {
     const b = document.getElementById('chat-unread-count');
     return b && !b.hidden && Number(b.textContent) >= 2;
   }, undefined, { timeout: 8_000, label: 'H: the drawer-toggle badge should carry chat unread' });
   log('H: shelf = approvals, drawer toggle = chat unread ✓');
 
-  // Shelf opens the right drawer (phone: the header button; desktop: a rail tab).
-  const shelfBtn = mobile ? '#btn-right-drawer' : '#btn-activity-drawer-rail';
+  // The header toggle opens the right drawer (phone and desktop).
+  const shelfBtn = '#btn-right-drawer';
   await page.click(shelfBtn);
   await pollUntil(page, () => document.getElementById('pin-drawer')?.classList.contains('expanded'), undefined,
     { timeout: 4_000, label: 'H: the shelf button should open the right drawer' });
@@ -114,7 +114,7 @@ export default async function run({ page, log, mock }) {
   if (sheetDone) await page.click('#right-drawer-done');
   else await page.click(shelfBtn).catch(() => {});
   await pollUntil(page, () => !document.getElementById('pin-drawer')?.classList.contains('expanded'), undefined,
-    { timeout: 4_000, label: sheetDone ? 'H: Done should close the phone shelf sheet' : 'H: the rail tab should close the right drawer again' });
+    { timeout: 4_000, label: sheetDone ? 'H: Done should close the phone shelf sheet' : 'H: the header toggle should close the right drawer again' });
   log('H: shelf toggles the right drawer ✓');
 
   // ── E: new chat → empty screen ──

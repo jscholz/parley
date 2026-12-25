@@ -9,7 +9,7 @@
 // `querySelector([data-key="${messageId}"])` to miss; drillScrollTo
 // never ran; user landed in the chat at the bottom.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-approval-row-drills-to-bubble';
 export const DESCRIPTION = 'clicking an approval row in the Activity tray drills to the in-chat approval bubble';
@@ -97,7 +97,7 @@ export default async function run({ page, log, mock }) {
     return !!b && !b.hidden && (b.textContent || '').trim() === '1';
   }, null, { timeout: 4_000, polling: 80 });
 
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector(
     `#activity-drawer-panel:not([hidden]) .activity-drawer-item[data-activity-id="${APPROVAL_NOTIF_ID}"]`,
     { timeout: 3_000 },

@@ -19,7 +19,7 @@
 // refreshFromServer against an EMPTY server snapshot and assert the
 // pending row + inline action buttons SURVIVE.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-approval-survives-server-refresh-race';
 export const DESCRIPTION = 'a pending approval stays visible + actionable when a server refresh races in before the snapshot has it';
@@ -73,7 +73,7 @@ export default async function run({ page, log, mock }) {
 
   // 2. Open the tray and confirm the pending approval is ACTIONABLE
   //    (inline Approve/Session/Deny buttons present, not resolved).
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector(
     `#activity-drawer-panel .activity-drawer-item[data-activity-id="${approvalId}"] .activity-item-actions button`,
     { timeout: 3_000 },

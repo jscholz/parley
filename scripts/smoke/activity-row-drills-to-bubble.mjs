@@ -21,7 +21,7 @@
 // `legacy:NNN`) and downstream consumers had to dual-lookup or
 // body-fallback to recover. That bandage is now removed.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-row-drills-to-bubble';
 export const DESCRIPTION = 'clicking an Activity tray row drills to the originating session bubble (flash highlight)';
@@ -97,7 +97,7 @@ export default async function run({ page, log, mock }) {
     return !!b && !b.hidden;
   }, null, { timeout: 4_000, polling: 80 });
 
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector(
     `#activity-drawer-panel:not([hidden]) .activity-drawer-item[data-activity-id="${REPLY_ID}"]`,
     { timeout: 3_000 },

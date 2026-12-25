@@ -10,7 +10,7 @@
 // PER-EVENT path: as soon as a real reply lands, the approval auto-
 // resolves, no snapshot wait required.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-approval-auto-dismisses-on-real-reply';
 export const DESCRIPTION = 'a pending approval auto-resolves to dismissed when a real (non-heartbeat) reply_final arrives for the same chat';
@@ -62,7 +62,7 @@ export default async function run({ page, log, mock }) {
     return !!b && !b.hidden && (b.textContent || '').trim() === '1';
   }, null, { timeout: 3_000, polling: 50 });
 
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector(
     `#activity-drawer-panel .activity-drawer-item[data-activity-id="${approvalId}"] .activity-item-actions button`,
     { timeout: 3_000 },

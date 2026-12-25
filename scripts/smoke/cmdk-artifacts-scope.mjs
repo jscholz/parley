@@ -37,7 +37,7 @@ export default async function run({ page, log, mock }) {
   for (let i = 0; i < 12; i++) push(`Weekly notes ${i}`, `# Notes\n\nTrajectory mentioned in passing ${i}.`, 1 + i);
   push('Trajectory + continual learning: expert briefing', '# Briefing\n\nA long expert briefing about continual learning.', 18);
   push('Investor FAQ draft', '# FAQ\n\nQ: Who else is in the space?\nA: Trajectory raised a round last spring and competes on fleet learning.', 19);
-  await pollUntil(page, () => document.querySelectorAll('#doc-rail-tabs .doc-rail-tab').length >= 3 || document.querySelectorAll('.doc-rail-tab').length >= 3, null, { timeout: 6_000, label: 'docs did not arrive' });
+  await pollUntil(page, () => { try { return (JSON.parse(localStorage.getItem('parley.docs.v2') || '{}').docs || []).length >= 3; } catch { return false; } }, null, { timeout: 6_000, label: 'docs did not arrive' });
   // Put the shelf away so the reader is not already on an artifact.
   await page.evaluate(() => document.getElementById('pin-drawer-clear')?.click());
   await page.waitForTimeout(300);

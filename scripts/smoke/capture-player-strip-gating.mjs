@@ -6,7 +6,7 @@
 // refreshes the same shelf entry.
 
 import assert from 'node:assert/strict';
-import { waitForReady } from './lib.mjs';
+import { waitForReady, openDocTitles } from './lib.mjs';
 
 export const NAME = 'capture-player-strip-gating';
 export const DESCRIPTION = 'Doc reader: no player strip on live capture docs; strip appears once the capture finishes';
@@ -126,10 +126,10 @@ export default async function run({ page, log, mock }) {
   assert.deepEqual(doneStrip.destructive, ['delete-meeting']);
   assert.equal(doneStrip.recording, 'Download recording');
   if (doneStrip.liveGlyph) throw new Error('glyph must drop the live state once finished');
-  // Shelf-size observable is the rail tab strip now (the reader's
-  // `‹ All artifacts (n)` breadcrumb was removed 2026-08-26).
-  const count = await page.evaluate(() => document.querySelectorAll('#doc-rail-tabs .doc-rail-tab').length);
-  if (count !== 1) throw new Error(`finished push must refresh in place, not duplicate: ${count} rail tabs`);
+  // Shelf-size observable: the open documents in tab order (the rail's
+  // per-doc tabs went 2026-12-25).
+  const count = (await openDocTitles(page)).length;
+  if (count !== 1) throw new Error(`finished push must refresh in place, not duplicate: ${count} open documents`);
   await page.route('**/cap_1_abcdef/discard', route => route.fulfill({ json: {} }));
   await page.click('.doc-drawer-more');
   let confirmation;

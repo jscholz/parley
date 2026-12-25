@@ -14,7 +14,7 @@
 //       answer), so a doc that was shelved before cards existed jumps too
 //   S3  clicking the card it landed on opens the same document again
 
-import { waitForReady, pollUntil, assert, shot } from './lib.mjs';
+import { waitForReady, pollUntil, assert, shot, openDocRow } from './lib.mjs';
 
 export const NAME = 'artifact-card-show-in-chat';
 export const DESCRIPTION = 'Doc reader "Open chat" drills to the document\'s transcript card through ?around=<artifact_id>, staged deeper than one page';
@@ -65,7 +65,7 @@ export default async function run({ page, log }) {
 
   // The shelf sync brought the document in (silently). Put it in the reader.
   await pollUntil(page, async () => (await import('/build/rightDrawer/docStore.mjs')).listDocs().some((d) => d.title === 'Roadmap'), null, { timeout: 8000, label: 'shelf doc never arrived' });
-  await page.evaluate(() => document.querySelector('#doc-rail-tabs .doc-rail-tab')?.click());
+  await openDocRow(page, 0);
   await pollUntil(page, () => document.body.classList.contains('pin-drawer-open')
     && !!document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes('DRILL-DOC-MARK')
     && !!document.querySelector('#doc-drawer-body .doc-drawer-openchat'), null, { timeout: 8000, label: 'reader with the Open-chat button did not come up' });

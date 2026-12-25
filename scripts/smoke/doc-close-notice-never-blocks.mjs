@@ -3,7 +3,7 @@
 // (.doc-undo-bar). It floats near the close click (2026-10-27) but stops
 // short of the right edge, so the next doc's × stays clickable; both its
 // ✕ and a click on its body dismiss it.
-import { waitForReady, assert } from './lib.mjs';
+import { waitForReady, assert, openDocRow } from './lib.mjs';
 
 export const NAME = 'doc-close-notice-never-blocks';
 export const DESCRIPTION = 'After closing a doc, the next doc\'s × is tappable at once; the floating Undo pop-up sits clear of it and its ✕ dismisses it';
@@ -26,13 +26,9 @@ export default async function run({ page, log, mock }) {
   const shows = (mark) => page.waitForFunction((m) => document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes(m), mark, { timeout: 6000, polling: 50 });
   push('First doc', 'FIRST-MARK', '/w/first.md');  await shows('FIRST-MARK');
   push('Second doc', 'SECOND-MARK', '/w/second.md'); await shows('SECOND-MARK');
-  // Put the drawer on screen on the Second doc (its rail tab opens the reader).
-  for (let i = 0; i < 3; i++) {
-    const open = await page.evaluate(() => document.body.classList.contains('pin-drawer-open'));
-    if (open) break;
-    await page.evaluate(() => [...document.querySelectorAll('#doc-rail-tabs .doc-rail-tab')].pop()?.click());
-    await page.waitForTimeout(300);
-  }
+  // Put the drawer on screen on the Second doc (its row in the Documents
+  // list opens the reader).
+  if (!(await page.evaluate(() => document.body.classList.contains('pin-drawer-open')))) await openDocRow(page, -1);
   await page.waitForFunction(() => document.body.classList.contains('pin-drawer-open')
     && document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes('SECOND-MARK'), null, { timeout: 4000 });
   await page.waitForTimeout(350);   // drawer slide-in

@@ -22,7 +22,7 @@
 //   4. the approval row must STILL be pending + actionable after the
 //      snapshot applies — and again after closing + reopening the tray.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-approval-survives-tray-open';
 export const DESCRIPTION = 'opening the Activity tray during heartbeat traffic must not dismiss a pending approval';
@@ -131,7 +131,7 @@ export default async function run({ page, log, mock }) {
 
   // 3. The field action: click the Activity rail button to go action the
   //    approval. This fires render → refreshFromServer → reconcile/prune.
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector('#activity-drawer-panel:not([hidden])', { timeout: 3_000 });
   // Wait for the snapshot (which contains the heartbeat row) to apply —
   // the heartbeat's tray row appearing proves the refresh round-tripped,
@@ -143,11 +143,11 @@ export default async function run({ page, log, mock }) {
   assertPending(await approvalState(page, approvalId), 'after tray open');
   log('approval still pending + actionable after opening the tray ✓');
 
-  // 4. Close + reopen (rail button toggles when the module is active) —
-  //    a second snapshot apply must not dismiss it either.
-  await page.click('#btn-activity-drawer-rail');
-  await page.waitForSelector('#pin-drawer.collapsed', { timeout: 3_000 });
-  await page.click('#btn-activity-drawer-rail');
+  // 4. Close + reopen (the header toggle; with the approval pending it
+  //    reopens on Activity) — a second snapshot apply must not dismiss it.
+  await page.click('#btn-right-drawer');
+  await page.waitForSelector('#pin-drawer.collapsed', { timeout: 3_000, state: 'attached' });
+  await page.click('#btn-right-drawer');
   await page.waitForSelector('#activity-drawer-panel:not([hidden])', { timeout: 3_000 });
   await page.waitForFunction(
     () => /Still working/.test(document.getElementById('activity-drawer-panel')?.textContent || ''),

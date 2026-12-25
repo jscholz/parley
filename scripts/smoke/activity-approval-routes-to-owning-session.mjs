@@ -17,7 +17,7 @@
 // The recorded POST /api/parley/messages body must carry the OWNING
 // chat id.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-approval-routes-to-owning-session';
 export const DESCRIPTION = 'approval action POSTs /approve to the owning chat even when the user switches sessions mid-drill';
@@ -80,7 +80,7 @@ export default async function run({ page, log, mock }) {
     parley_id: 'notif_route_approval_1',
     urgent: true,
   });
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector('#activity-drawer-panel:not([hidden]) .activity-drawer-item', { timeout: 3_000 });
 
   // Make the drill into the owning chat slow — the window where the

@@ -68,6 +68,10 @@ export interface DrawerConfig {
     // without a reload — it's re-read on every clamp.
     maxWidthPx: number | (() => number);
   };
+  /** Desktop width the panel keeps while collapsed — the slide reveals
+   *  and covers only what lies beyond it. 48 = the left sidebar's rail
+   *  (default); 0 = no rail (the right drawer since 2026-12-25). */
+  railPx?: number;
   /** Optional hooks for caller-side side effects (refresh data on
    *  open, repaint adjacent widgets, etc). */
   onOpen?: () => void;
@@ -115,7 +119,7 @@ export function createDrawer(cfg: DrawerConfig): DrawerHandle | null {
   // layout, ONE paint — and the reveal is a composited clip-path
   // animation that uncovers it from the rail, which looks the same and
   // costs the same on every machine. Phones keep their transform overlay.
-  const RAIL_PX = 48;
+  const RAIL_PX = cfg.railPx ?? 48;
   const SLIDE_MS = 180;
   let slideEnd: number | null = null;
   const clearSlide = () => {

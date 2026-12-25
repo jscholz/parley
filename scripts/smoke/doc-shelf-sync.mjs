@@ -8,7 +8,7 @@
 //   (c) the other device closes a doc this device has SEEN on the shelf → it closes here;
 //   (d) closing a doc here → gone from the shelf record (outbound close).
 
-import { waitForReady, assert } from './lib.mjs';
+import { waitForReady, assert, openDocTitles, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'doc-shelf-sync';
 export const DESCRIPTION = 'Docs shelf is shared across devices: local opens/closes update the proxy shelf; remote opens/closes apply here with content from the doc cache';
@@ -30,8 +30,9 @@ async function until(fn, ms, every = 100) {
   while (Date.now() - t0 < ms) { v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, every)); }
   return v;
 }
-const tabTitles = (page) => page.evaluate(() =>
-  Array.from(document.querySelectorAll('#doc-rail-tabs .doc-rail-tab')).map((t) => t.getAttribute('aria-label')));
+// The open documents in tab order (the Documents list's open rows; the
+// rail's per-doc tabs went 2026-12-25).
+const tabTitles = (page) => openDocTitles(page);
 
 export default async function run({ page, log, mock }) {
   await waitForReady(page);
@@ -98,7 +99,9 @@ export default async function run({ page, log, mock }) {
   log('remote close → Undo offered ✓');
 
   // Charlie is closed here before (d) so the empty-shelf assertion holds.
-  await page.evaluate(() => { const t = [...document.querySelectorAll('#doc-rail-tabs .doc-rail-tab')].find((x) => x.getAttribute('aria-label') === 'Charlie doc'); t?.click(); });
+  await openDrawerTab(page, 'doc');
+  await page.waitForFunction(() => document.querySelectorAll('#doc-drawer-body .doc-shelf-open li').length > 0, null, { timeout: 4000 });
+  await page.evaluate(() => { const li = [...document.querySelectorAll('#doc-drawer-body .doc-shelf-open li.doc-shelf-item')].find((x) => x.querySelector('.doc-shelf-item-title')?.textContent.trim() === 'Charlie doc'); li?.querySelector('.doc-shelf-item-main')?.click(); });
   await page.waitForFunction(() => document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes('CHARLIE-MARK'), null, { timeout: 4000, polling: 50 });
   await page.evaluate(() => document.querySelector('#doc-drawer-body .doc-drawer-remove').click());
   await until(() => { const s = mock.getDocShelf(); return !s.docs[charlieId] ? s : null; }, 5000);

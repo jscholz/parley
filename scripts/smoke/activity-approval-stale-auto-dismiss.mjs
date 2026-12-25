@@ -11,7 +11,7 @@
 //     synchronously (the production path runs it on a slow interval).
 // This lets the smoke complete in seconds instead of waiting 30 minutes.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-approval-stale-auto-dismiss';
 export const DESCRIPTION = 'an approval older than the stale window with no chat activity auto-resolves to dismissed (status pill "Stale")';
@@ -67,7 +67,7 @@ export default async function run({ page, log, mock }) {
     urgent: true,
   });
 
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector(
     `#activity-drawer-panel .activity-drawer-item[data-activity-id="${approvalId}"] .activity-item-actions button`,
     { timeout: 3_000 },

@@ -302,13 +302,16 @@ const DEFAULTS = {
   // dictate). hotkeyAutoSend retired with the autoSend menu toggle.
   hotkeyToggleCall: 'Cmd+Shift+C',
   hotkeyToggleMic: 'Cmd+Shift+D',
-  // Doc-tab hotkeys. Stored as ONE example combo (whatever digit the
-  // user pressed while recording); the dispatcher strips the digit and
-  // applies the MODIFIERS to all of 1…9 — configuring the prefix once
-  // rather than nine bindings. Default is bare Cmd/Ctrl: Shift is
-  // unusable (⌘⇧3/4/5 are macOS system screenshot keys the page never
-  // receives). Empty = disabled, like the other hotkeys.
-  hotkeyDocTabs: 'Cmd+1',
+  // Open-document hotkeys. Stored as ONE example combo (whatever digit
+  // the user pressed while recording); the dispatcher strips the digit
+  // and applies the MODIFIERS to all of 1…9 — configuring the prefix
+  // once rather than nine bindings. Default ⌘⇧ since 2026-12-25: bare ⌘1
+  // / ⌘2 / ⌘3 now go to the right drawer's tabs (fixed keys). Caveat:
+  // ⌘⇧3/4/5 are macOS screenshot keys the page never receives, so on a
+  // Mac positions 3–5 need another prefix (e.g. ⌘⌥). A stored bare-⌘
+  // prefix keeps working for 4–9 (1–3 yield to the tab keys). Empty =
+  // disabled, like the other hotkeys.
+  hotkeyDocTabs: 'Cmd+Shift+1',
   // Meeting-polish #25: toggle meeting capture in the CURRENT session
   // (start when idle; stop when one is recording — same start↔stop
   // flip as the header capture button).
@@ -323,9 +326,10 @@ const DEFAULTS = {
   // Cmd+Shift+S is taken (toggle sidebar) — J for "jump to sessions".
   hotkeyFocusComposer: 'Cmd+Shift+Enter',
   hotkeyFocusSessions: 'Cmd+Shift+J',
-  // Right-drawer panes (regression: keep drawer panes discoverable). ⌘⇧A = Artifacts (left hand;
-  // was Activity), Activity moved to ⌘⇧E (free in Chrome and Safari;
-  // ⌘⇧N is a new window, ⌘⇧Z is redo in a field), Saved (was Pins) stays ⌘⇧P.
+  // Right drawer. hotkeyToggleArtifacts (key name kept so stored
+  // bindings survive) = TOGGLE the drawer since 2026-12-25 (⌘⇧A, left
+  // hand, next to ⌘⇧S for the sessions drawer); ⌘⇧E / ⌘⇧P = go to
+  // Activity / Saved. ⌘1/2/3 are fixed go-to-tab keys (no setting).
   hotkeyToggleArtifacts: 'Cmd+Shift+A',
   hotkeyToggleActivity: 'Cmd+Shift+E',
   hotkeyTogglePins: 'Cmd+Shift+P',

@@ -61,6 +61,29 @@ export function openAllDocs(): boolean {
   return true;
 }
 
+/** The header toggle's action (⌘⇧A, main.ts): close from any tab or a
+ *  document reader; open on the remembered tab, or on Activity while an
+ *  approval waits. False before the drawer exists. */
+export function toggleRightDrawer(): boolean {
+  if (!drawerHost) return false;
+  drawerHost.toggle();
+  return true;
+}
+
+/** "Go to tab" (⌘1 / ⌘2 / ⌘3, ⌘⇧P, ⌘⇧E): open the drawer on that tab;
+ *  with the tab already on screen, nothing changes (not a toggle).
+ *  Documents coming from another tab shows its list, as the tab click
+ *  does; a reader already in front stays. */
+export function goToRightDrawerTab(moduleId: 'doc' | 'pins' | 'activity'): boolean {
+  if (!drawerHost) return false;
+  if (moduleId === 'doc') {
+    if (!docModuleRef) return false;
+    if (drawerHost.activeModuleId() !== 'doc') docModuleRef.setView('list');
+  }
+  drawerHost.goTo(moduleId);
+  return true;
+}
+
 /** Put a meeting's transcript in the reader. On the shelf → select it;
  *  closed earlier (Regression: returning to meetings lost context) → rebuild the doc from GET /captures/{id}/transcript,
  *  which carries the path identity, so a later live push refreshes the
@@ -196,7 +219,16 @@ function refreshCombinedBanner(): void {
   setBadge(document.getElementById('sb-toggle-count'), unread);
   const shelf = document.getElementById('right-drawer-count');
   if (shelf) shelf.classList.add('urgent');
-  setBadge(shelf, unresolvedApprovalCount());
+  const approvals = unresolvedApprovalCount();
+  setBadge(shelf, approvals);
+  // The badge is attention only (pending approvals) — say so in the
+  // button's name, since a desktop shows it as a bare dot.
+  const btn = document.getElementById('btn-right-drawer');
+  if (btn) {
+    btn.setAttribute('aria-label', approvals > 0
+      ? `Toggle right drawer — ${approvals} need${approvals === 1 ? 's' : ''} approval`
+      : 'Toggle right drawer');
+  }
 }
 
 function refreshActivityCountBanner(): void {
@@ -370,35 +402,28 @@ export function initPinDrawer(opts: {
     });
   }
 
-  // The generic Docs rail button opens the LIST view (management home —
-  // Clear all lives there): with the rail doc-tabs giving every doc a
-  // direct reader entry point, "Docs" the button means the shelf, not
-  // whichever doc happens to be active. Capture-phase and registered
-  // BEFORE the host wires its own capture listener on the same button,
-  // so the view is aimed by the time host.select renders.
-  //
-  // With a READER in front the click goes to the list instead of the
-  // host's close-toggle (Regression: the Docs tab should return to the list) — the same contract ⌘0
-  // already had (openAllDocs). Toggle parity is kept where it makes
-  // sense: with the LIST in front the click closes the drawer, and a
-  // click on the closed drawer opens it on the list — those two fall
-  // through to the host's generic toggle.
+  // The Documents TAB aims the doc panel at its LIST (the one list:
+  // open documents first, then recently closed). Capture-phase and
+  // registered BEFORE the host wires its own capture listener on the
+  // same button, so the view is aimed by the time the host renders.
+  //   • reading a document on this tab → back to the list (the tab is the
+  //     way home; the host's go-to would otherwise do nothing here)
+  //   • coming from another tab → the list
+  //   • already on the list → nothing (tabs never close the drawer)
+  // An empty shelf has no list (the panel shows its empty state), so the
+  // reader branch is skipped there.
   if (docModule) {
     document.getElementById('btn-doc-drawer-rail')?.addEventListener('click', (e) => {
-      // ONLY when there is a document to step back from. With an empty
-      // shelf the panel forces its view to 'reader' on every render (the
-      // empty state is not a list), so this branch used to win every click
-      // and the drawer could never be collapsed from this button — on a
-      // fresh install, the first thing a new user tries.
       if (drawerHost?.isOpen() && drawerHost.activeModuleId() === 'doc'
           && docModule.getView() === 'reader' && !docModule.isEmpty()) {
         e.preventDefault();
         e.stopImmediatePropagation();
         e.stopPropagation();
-        openAllDocs();
+        docModule.setView('list');
+        drawerHost.render();
         return;
       }
-      docModule.setView('list');
+      if (drawerHost?.activeModuleId() !== 'doc') docModule.setView('list');
     }, true);
   }
 
@@ -429,9 +454,17 @@ export function initPinDrawer(opts: {
     ],
     bodyClass: 'pin-drawer-open',
     prefKey: 'parley.pin-drawer.expanded',
-    // Header drawer-toggle (mobile consolidation 2026-07-09): one button
-    // opens/closes the right drawer at its last-active tab; the per-tab
-    // pin + bell header buttons are gone (tabs live inside the drawer).
+    // The drawer reopens on the tab it was closed on, across reloads.
+    tabPrefKey: 'parley.pin-drawer.tab',
+    // No rail (2026-12-25): collapsed = nothing on the right edge, and
+    // the slide reveals the whole panel.
+    railPx: 0,
+    // The header toggle opens on Activity while an approval waits.
+    attention: { moduleId: 'activity', pending: () => unresolvedApprovalCount() > 0 },
+    // Header drawer-toggle (mobile consolidation 2026-07-09; desktop too
+    // since the rail went, 2026-12-25): one button opens/closes the right
+    // drawer at its remembered tab (or Activity while an approval waits);
+    // the tabs live inside the drawer.
     // Registered as CHROME toggle (not an ad-hoc listener) so Drawer.ts
     // stopPropagation()s the tap and the drawers registry exempts it
     // from click-outside handlers. The ad-hoc listener it replaces had
@@ -459,18 +492,8 @@ export function initPinDrawer(opts: {
     drawerHost?.close();
   });
 
-  // Rail doc tabs — same optional-chrome rule as the module: only when
-  // the app shell carries the elements.
-  const docTabsEl = document.getElementById('doc-rail-tabs');
-  const docDividerEl = document.getElementById('doc-rail-divider');
-  if (docModule && docTabsEl && docDividerEl) {
-    initDocTabs({
-      container: docTabsEl,
-      divider: docDividerEl,
-      host: drawerHost,
-      docModule,
-    });
-  }
+  // Open-document hotkeys (⌘⇧1…9) need the host and the doc module.
+  if (docModule) initDocTabs({ host: drawerHost, docModule });
 
   window.addEventListener('parley:unread-changed', () => refreshCombinedBanner());
   window.addEventListener('parley:pins-changed', () => {

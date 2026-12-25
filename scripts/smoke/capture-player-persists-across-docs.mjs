@@ -11,7 +11,7 @@
 //      same element instance (so buffered bytes / position survive).
 //   3. Attaching a different meeting pauses the previous engine.
 
-import { waitForReady, assert } from './lib.mjs';
+import { waitForReady, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'capture-player-persists-across-docs';
 export const DESCRIPTION = 'Doc reader player strip: manifest duration shown before load, "Not loaded" indicator, and the audio engine survives a doc switch';
@@ -83,11 +83,14 @@ export default async function run({ page, log, mock }) {
   assert(b.src.startsWith(`${CAP_B}/audio`), `engine points at capture B (got "${b.src}")`);
   log(`B: "${b.time}" own engine ✓`);
 
-  // Select A from the rail tab (re-render of an existing doc).
+  // Select A from its row in the Documents list (re-render of an
+  // existing doc).
+  await openDrawerTab(page, 'doc');
+  await page.waitForFunction(() => document.querySelectorAll('#doc-drawer-body .doc-shelf-open li').length > 0, null, { timeout: 4000 });
   await page.evaluate(() => {
-    const tab = Array.from(document.querySelectorAll('#doc-rail-tabs .doc-rail-tab'))
-      .find((t) => (t.getAttribute('title') || t.textContent || '').includes('Meeting A'));
-    tab?.click();
+    const row = Array.from(document.querySelectorAll('#doc-drawer-body .doc-shelf-open li.doc-shelf-item'))
+      .find((li) => (li.querySelector('.doc-shelf-item-title')?.textContent || '').includes('Meeting A'));
+    row?.querySelector('.doc-shelf-item-main')?.click();
   });
   await waitForTitle(page, 'Meeting A');
   a = await strip(page);

@@ -57,6 +57,11 @@ function buildCatalog(): Category[] {
   const hkPins = (s as any).hotkeyTogglePins || 'Cmd+Shift+P';
   const hkArtifacts = (s as any).hotkeyToggleArtifacts || 'Cmd+Shift+A';
   const hkActivity = (s as any).hotkeyToggleActivity || 'Cmd+Shift+E';
+  // Open-document prefix: the stored example combo minus its digit
+  // ("Cmd+Shift+1" → "Cmd+Shift+"); empty = disabled.
+  const docCombo = String((s as any).hotkeyDocTabs ?? 'Cmd+Shift+1');
+  const docMods = docCombo.split('+').map(x => x.trim()).filter(x => x && !/^\d$/.test(x));
+  const hkDocs = docMods.length ? docMods.join('+') + '+' : '';
   return [
     {
       title: 'Composer',
@@ -95,13 +100,26 @@ function buildCatalog(): Category[] {
         { keys: ['Cmd+Shift+S', 'Ctrl+Shift+S'], label: 'Toggle sessions sidebar' },
         { keys: ['Cmd+Shift+O', 'Ctrl+Shift+O'], label: 'New chat' },
         { keys: ['Shift+Cmd+,', 'Ctrl+Shift+,'], label: 'Open Settings' },
-        // The shelf, in its one order (spec 2026-12-16, E1).
-        { keys: [hkArtifacts], label: 'Toggle Documents' },
-        { keys: [hkPins], label: 'Toggle Saved' },
-        { keys: [hkActivity], label: 'Toggle Activity' },
         { keys: ['↑', '↓'], label: 'Move through the search results' },
         { keys: [hkSessions], label: 'Focus the session list (↑/↓ then move between sessions)' },
         { keys: ['Enter'], label: 'From the session list: jump into that session\u2019s composer' },
+      ],
+    },
+    {
+      // The right drawer (2026-12-25): one toggle, three go-to-tab keys
+      // (fixed ⌘1/2/3; in a plain browser tab the browser keeps them —
+      // the installed app receives them), the open-document keys.
+      title: 'Right drawer',
+      bindings: [
+        { keys: [hkArtifacts], label: 'Toggle the right drawer (from any tab)' },
+        { keys: ['Cmd+1', 'Ctrl+1'], label: 'Go to Documents' },
+        { keys: ['Cmd+2', 'Ctrl+2', hkPins], label: 'Go to Saved' },
+        { keys: ['Cmd+3', 'Ctrl+3', hkActivity], label: 'Go to Activity' },
+        ...(hkDocs ? [
+          { keys: [`${hkDocs}1`, `${hkDocs}9`], label: 'Open document 1…9 (its position in the Documents list)' },
+          { keys: [`${hkDocs}0`], label: 'Show the Documents list' },
+        ] : []),
+        { keys: ['←', '→'], label: 'Move between the drawer\u2019s tabs (tab row focused)' },
       ],
     },
     {

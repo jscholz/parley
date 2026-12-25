@@ -208,9 +208,9 @@ export default async function run({ page, log, mock }) {
   const after = await page.evaluate(() => ({
     title: document.querySelector('#doc-drawer-body .doc-drawer-title')?.textContent || '',
     body: document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent || '',
-    railLive: !!document.querySelector('.doc-rail-tab .live, .doc-rail-tab.live'),
+    railLive: !!document.querySelector('#doc-drawer-body .doc-capture-glyph.live, #doc-drawer-body .doc-shelf-open .doc-capture-glyph.live'),
   }));
   assert(after.body.includes('RESUME-HEAL-MARKER'), 'the reader shows the final transcript after resume');
-  assert(!after.railLive, 'no red live dot left on the rail');
+  assert(!after.railLive, 'no red live glyph left on screen (reader head or list)');
   log('resume with the panel open: healed in place ✓');
 }

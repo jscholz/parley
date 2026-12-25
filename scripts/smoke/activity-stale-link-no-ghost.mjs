@@ -5,7 +5,7 @@
 // must validate with a read-only fetch, dismiss the stale row, and avoid
 // hydrating a 0-message sidebar placeholder.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-stale-link-no-ghost';
 export const DESCRIPTION = 'clicking stale Activity item dismisses it without creating a New chat ghost';
@@ -49,7 +49,7 @@ export default async function run({ page, log, mock }) {
     null,
     { timeout: 3_000, polling: 50 },
   );
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector('#activity-drawer-panel:not([hidden]) .activity-drawer-item', { timeout: 3_000 });
 
   await page.locator('#activity-drawer-panel .activity-drawer-item', { hasText: 'STALE_ACTIVITY_MARKER' }).click();

@@ -6,7 +6,7 @@
 //   - cron notification envelope
 // Also pins the dismiss control: x removes the row immediately.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'activity-notifications-tray';
 export const DESCRIPTION = 'off-screen agent replies and cron notifications persist in Activity and can be dismissed';
@@ -98,7 +98,7 @@ export default async function run({ page, log, mock }) {
   assert(readState?.read === true, 'opening reply chat did not mark its Activity item read on the server');
   log('opening a chat clears matching Activity unread across the server store ✓');
 
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector('#activity-drawer-panel:not([hidden]) .activity-drawer-item', { timeout: 3_000 });
   const text = await activityText(page);
   assert(text.includes('Read'), 'read Activity row state missing');

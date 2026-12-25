@@ -56,6 +56,11 @@ function svg(body: string, opts: GlyphOptions = {}): string {
 export const drawerToggle = (o?: GlyphOptions) =>
   svg('<rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="9" y1="4" x2="9" y2="20"/>', o);
 
+/** sidebar.right — the mirror of drawerToggle: the right drawer's one
+ *  toggle in the chat header (2026-12-25). */
+export const drawerToggleRight = (o?: GlyphOptions) =>
+  svg('<rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="15" y1="4" x2="15" y2="20"/>', o);
+
 /** square.and.pencil — open square with a pencil across its corner. */
 export const newChat = (o?: GlyphOptions) =>
   svg('<path d="M11 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V13"/>'
@@ -274,7 +279,7 @@ export const done = (o?: GlyphOptions) => svg('<polyline points="19.5 6.5 9.5 16
 /** Every glyph by concept name — what `mountGlyphs` reads from
  *  `data-glyph="<name>"` placeholders in index.html. */
 export const GLYPHS = {
-  drawerToggle, newChat, shelf, more, copy, pin, bookmark, bookmarkFilled, speak, markUnread, fork, rewind,
+  drawerToggle, drawerToggleRight, newChat, shelf, more, copy, pin, bookmark, bookmarkFilled, speak, markUnread, fork, rewind,
   openInChat, fullScreen, share, download, close, recordMeeting, document: document_,
   meetingDoc, webPage, activity, attach, dictate, inviteAgent, micOff, stop, liveCall, videoCall, cameraSwitch, cameraOff, minimize, send, accept,
   chevronDown, camera, photosAndFiles, endCall,

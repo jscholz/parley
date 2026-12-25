@@ -13,7 +13,7 @@
 //   * The in-app banner for a focused-chat approval is sticky and hides
 //     once the approval resolves.
 
-import { waitForReady, openSidebar, clickRow, assert } from './lib.mjs';
+import { waitForReady, openSidebar, clickRow, assert, openDrawerTab } from './lib.mjs';
 
 export const NAME = 'approval-card-actions';
 export const DESCRIPTION = 'in-chat approval card: compact layout, collapsed command, action buttons, resolves from card or tray, banner retires on resolve';
@@ -129,7 +129,7 @@ export default async function run({ page, log, mock }) {
   const id2 = 'notif_card_tray';
   mock.pushEnvelope(approvalEnvelope(id2, 'tray flips card smoke'));
   await waitForCardState(page, id2, 'pending');
-  await page.click('#btn-activity-drawer-rail');
+  await openDrawerTab(page, 'activity');
   await page.waitForSelector(
     `#activity-drawer-panel .activity-drawer-item[data-activity-id="${id2}"] .activity-item-actions button`,
     { timeout: 3_000 },

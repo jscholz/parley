@@ -37,8 +37,9 @@ Alert pushes carry the same total.
 ## Things that are NOT unread at all
 
 * Open artifacts and pinned messages are inventory, not attention. Their
-  counts live in the panel title ("Pinned · 2", "Artifacts · 10"), never on a
-  rail button and never in any badge. Regression: with ten artifacts
+  counts live in the panel title and, muted, in the Saved tab's label
+  ("Saved 2"), never on an icon and never in any badge (the right drawer's
+  header toggle carries pending approvals only). Regression: with ten artifacts
   open, two messages pinned, and a badge of 12, the rail chips were read as
   the badge's parts. The 12 was ten unread cron digests plus two chats marked
   unread by hand.

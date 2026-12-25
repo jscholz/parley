@@ -6,7 +6,7 @@
 // dismissed by clicking it") — it shifts no content, never covers the
 // doc's title row, and a click on its body dismisses it.
 
-import { waitForReady, assert } from './lib.mjs';
+import { waitForReady, assert, openDrawerTab, openDocTitles, openDocRow } from './lib.mjs';
 
 export const NAME = 'doc-close-undo';
 export const DESCRIPTION = 'Docs panel: Clear all only in the list view; close / clear-all show a floating, click-to-dismiss Undo pop-up that restores the doc(s)';
@@ -26,7 +26,7 @@ export default async function run({ page, log, mock }) {
   await waitForReady(page);
   const push = (title, mark, path) => mock.pushEnvelope({ type: 'doc_show', chat_id: CHAT_ID, title, content: `# ${title}\n\n${mark}`, format: 'markdown', path });
   const shows = (mark) => page.waitForFunction((m) => document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes(m), mark, { timeout: 6000, polling: 50 });
-  const tabs = () => page.evaluate(() => document.querySelectorAll('#doc-rail-tabs .doc-rail-tab').length);
+  const tabs = async () => (await openDocTitles(page)).length;
   const bar = () => page.evaluate(() => {
     const b = document.querySelector('.doc-undo-bar');
     const r = b?.getBoundingClientRect();
@@ -37,13 +37,8 @@ export default async function run({ page, log, mock }) {
   push('Alpha', 'ALPHA-MARK', '/w/alpha.md'); await shows('ALPHA-MARK');
   push('Bravo', 'BRAVO-MARK', '/w/bravo.md'); await shows('BRAVO-MARK');
   // Drawer on screen with Bravo's reader up (the push may already have
-  // auto-opened it — clicking the active tab then would toggle it shut).
-  for (let i = 0; i < 3; i++) {
-    const open = await page.evaluate(() => document.body.classList.contains('pin-drawer-open'));
-    if (open) break;
-    await page.evaluate(() => [...document.querySelectorAll('#doc-rail-tabs .doc-rail-tab')].pop()?.click());
-    await page.waitForTimeout(300);
-  }
+  // auto-opened it; otherwise its row in the Documents list does).
+  if (!(await page.evaluate(() => document.body.classList.contains('pin-drawer-open')))) await openDocRow(page, -1);
   await page.waitForFunction(() => document.body.classList.contains('pin-drawer-open')
     && document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes('BRAVO-MARK'), null, { timeout: 4000 });
   await page.waitForTimeout(350);
@@ -84,12 +79,12 @@ export default async function run({ page, log, mock }) {
   await shows('BRAVO-MARK');
   assert(await tabs() === 2, 'Undo re-shelves Bravo');
   assert((await bar()).hidden, 'Undo hides the bar');
-  const sel = await page.evaluate(() => [...document.querySelectorAll('#doc-rail-tabs .doc-rail-tab')].map((t) => t.getAttribute('aria-selected')));
-  assert(sel[1] === 'true', `restored doc's tab is selected again: ${JSON.stringify(sel)}`);
+  const sel = await page.evaluate(() => import('/build/rightDrawer/docStore.mjs').then((m) => m.tabOrderDocs().map((d) => d.id === m.currentDoc()?.id)));
+  assert(sel[1] === true, `restored doc is the current one again, back in its position: ${JSON.stringify(sel)}`);
   log('reader ×: Undo pop-up by the pointer, × and download clear, content unmoved; Undo restores Bravo ✓');
 
   // 3. List view: Clear all visible; row ✕ → Undo restores into the list.
-  await page.click('#btn-doc-drawer-rail');
+  await openDrawerTab(page, 'doc');
   await page.waitForFunction(() => document.querySelectorAll('#doc-drawer-body .doc-shelf-item').length === 2, null, { timeout: 4000, polling: 50 });
   const inList = await clearBtn();
   assert(!inList.hidden && inList.display !== 'none', `Clear all must show in the list: ${JSON.stringify(inList)}`);
@@ -122,7 +117,7 @@ export default async function run({ page, log, mock }) {
   // clear once more to exercise Undo itself.
   push('Alpha', 'ALPHA-MARK', '/w/alpha.md'); await shows('ALPHA-MARK');
   push('Bravo', 'BRAVO-MARK', '/w/bravo.md'); await shows('BRAVO-MARK');
-  await page.click('#btn-doc-drawer-rail');
+  await openDrawerTab(page, 'doc');
   await page.waitForFunction(() => document.querySelectorAll('#doc-drawer-body .doc-shelf-item').length === 2, null, { timeout: 4000, polling: 50 });
   await page.click('#pin-drawer-clear');
   await page.waitForFunction(() => !document.getElementById('doc-drawer-empty')?.hidden, null, { timeout: 4000, polling: 50 });

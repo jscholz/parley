@@ -4,7 +4,7 @@
 // custom property re-styled every element. Now the panel takes an inline
 // width during the drag and the root variable (body padding → transcript)
 // is written once on release: per-frame cost no longer scales with rows.
-import { waitForReady, assert } from './lib.mjs';
+import { waitForReady, assert, waitOpenDocs } from './lib.mjs';
 
 export const NAME = 'drawer-drag-defers-reflow';
 export const DESCRIPTION = 'Right-panel drag: the panel resizes live, the transcript keeps its width until release, then takes the new width once';
@@ -21,7 +21,7 @@ export function MOCK_SETUP(mock) {
 export default async function run({ page, log, mock }) {
   await waitForReady(page);
   mock.pushEnvelope({ type: 'doc_show', chat_id: CHAT_ID, title: 'Alpha', content: '# Alpha\n\nA', format: 'markdown', path: '/w/a.md' });
-  await page.waitForFunction(() => document.querySelectorAll('#doc-rail-tabs .doc-rail-tab').length === 1, null, { timeout: 5000 });
+  await waitOpenDocs(page, 1);
   await page.waitForTimeout(500);
   const geom = () => page.evaluate(() => ({
     drawer: Math.round(document.getElementById('pin-drawer').getBoundingClientRect().width),

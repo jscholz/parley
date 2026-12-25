@@ -60,10 +60,10 @@ export function MOCK_SETUP(mock) {
 const readerHas = (mark) => !!document.querySelector('#doc-drawer-body .doc-drawer-content')?.textContent?.includes(mark)
   || Array.from(document.querySelectorAll('#doc-drawer-body iframe')).some((f) => (f.getAttribute('srcdoc') || '').includes(mark));
 
-// The reader's own rail tab toggles the drawer shut (doc-rail-tabs).
+// The header toggle closes the drawer from the reader (right-drawer-header-toggle).
 async function closeDrawer(page) {
   await page.evaluate(() => {
-    if (document.body.classList.contains('pin-drawer-open')) document.querySelector('#doc-rail-tabs .doc-rail-tab[aria-selected="true"]')?.click();
+    if (document.body.classList.contains('pin-drawer-open')) document.getElementById('btn-right-drawer')?.click();
   });
   await pollUntil(page, () => !document.body.classList.contains('pin-drawer-open'), null, { timeout: 4000, label: 'right drawer did not close' });
 }
