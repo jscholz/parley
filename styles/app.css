@@ -396,7 +396,10 @@
   .header-badge[hidden] { display: none; }
   /* The rail toggle shows the unread count only while the list is hidden. */
   #sb-toggle { position: relative; }
-  #sb-toggle .header-badge { top: -2px; right: -4px; }
+  /* The toggle's right edge IS the collapsed rail's edge (the rail clips its
+     overflow), so the chip sits just inside it and grows leftwards over the
+     mark: at right:-4px every count lost 4px and a two-digit one was cut. */
+  #sb-toggle .header-badge { top: -2px; right: 2px; }
   #sidebar.expanded #sb-toggle .header-badge { display: none; }
   /* Current-session title: flex-basis 0 + grow 1 so it alone absorbs the
    * squeeze on a phone (min-width:0 is the flexbox ellipsis trap). The
