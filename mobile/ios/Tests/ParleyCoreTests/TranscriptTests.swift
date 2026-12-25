@@ -577,7 +577,7 @@ final class MeetingLedgerTests: XCTestCase {
 
     func testCaptureRetriesAndQuarantine() {
         for status in [401, 403, 408, 429, 503] {
-            for step in [MeetingLedger.Step.activate, .mark(42), .stop] {
+            for step in [MeetingLedger.Step.activate, .stop] {
                 XCTAssertEqual(MeetingLedger.outcome(of: step, status: status), .retry)
             }
             XCTAssertEqual(MeetingLedger.segmentOutcome(status: status, body: nil, rehashes: 0), .retry)
@@ -592,11 +592,21 @@ final class MeetingLedgerTests: XCTestCase {
     func testLedgerSurvivesARestart() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString)/ledger.json")
         XCTAssertEqual(MeetingLedger.load(from: url), [])
-        var entries = [entry(registered: true), entry(registered: true, activated: true, stop: true)]
-        entries[1].marks = [42]
-        XCTAssertEqual(MeetingLedger.nextStep(entries[1], recording: false, pendingSegments: 0), .mark(42))
+        let entries = [entry(registered: true), entry(registered: true, activated: true, stop: true)]
         MeetingLedger.save(entries, to: url)
         XCTAssertEqual(MeetingLedger.load(from: url), entries)
+    }
+
+    /// A ledger written before the mark button was removed can still hold queued marks. It must load (an
+    /// unreadable ledger would lose every meeting it tracks) and the marks must not hold back the stop.
+    func testLegacyLedgerWithMarksStillLoadsAndStops() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString)/ledger.json")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let legacy = #"[{"id":"cap_1_abcdef","title":"T","linkedChat":"parley:x","mintedSession":true,"createdAt":1,"registered":true,"activated":true,"stopRequested":true,"marks":[42]}]"#
+        try Data(legacy.utf8).write(to: url)
+        let loaded = MeetingLedger.load(from: url)
+        XCTAssertEqual(loaded, [entry(registered: true, activated: true, stop: true)])
+        XCTAssertEqual(MeetingLedger.nextStep(loaded[0], recording: false, pendingSegments: 0), .stop)
     }
 
     func testDatesAreBucketedLikeTheChatList() {

@@ -46,9 +46,6 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
     private var frames = MeetingFrames()
     private var drain: Task<Void, Never>?
     private(set) var changingPause = false
-    private(set) var flagStatus: String?
-    private var latestFlag: Int64?
-    var locked = false
 
     private var api: ParleyAPI?
     // VERIFY-COMPILE: a relaunch retries refused commands from the intact ledger.
@@ -181,9 +178,6 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         suspendCamera()
         camera.snapshot = nil
         camera.wanted = false
-        locked = false
-        flagStatus = nil
-        latestFlag = nil
     }
 
     private func enqueue(_ jpeg: Data, taken: Date) {
@@ -215,17 +209,6 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
         } catch {
             self.error = "Couldn’t resume recording: " + NativeRecorder.describe(error)
         }
-    }
-
-    func flag() async {
-        guard phase == .recording, let id = captureID, let startedAt,
-              let i = ledger.firstIndex(where: { $0.id == id }) else { return }
-        let time = MeetingClock.milliseconds(since: startedAt, at: Date())
-        latestFlag = time
-        flagStatus = "Saving flag…"
-        ledger[i].marks = (ledger[i].marks ?? []) + [time]
-        save()
-        await syncOnce()
     }
 
     /// Stop recording. The last audio file is sealed here; the server is told the meeting is over once all of the
@@ -307,15 +290,6 @@ final class MeetingRecorder: NativeRecorderDelegate, SegmentUploaderDelegate {
                 blocked.insert(entry.id)
                 error = "Meeting sync paused (\(reason)). Reopen Parley to retry. Local files are kept."
                 if entry.id == captureID && ledger[i].stopRequested { clearCurrent() }
-            case (.mark(let time), .advance):
-                ledger[i].marks?.removeAll { $0 == time }
-                if entry.id == captureID && latestFlag == time {
-                    flagStatus = "Flag saved"
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(3))
-                        if self.captureID == entry.id && self.latestFlag == time { self.flagStatus = nil }
-                    }
-                }
             case (.activate, .advance):
                 ledger[i].activated = true
                 agent.activate(entry.id)

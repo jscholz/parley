@@ -53,13 +53,13 @@ struct LedgerEntry: Codable, Equatable, Identifiable {
     var registered = false
     var activated = false
     var stopRequested = false
-    var marks: [Int64]? // absent on older ledgers
+    // Ledgers written before the mark button was removed may also hold `marks`; decoding ignores the key.
 }
 
 /// The rules for telling the server about a meeting, apart from any networking: the same order and the same
 /// reading of status codes as the web recorder's uploader (create → activate → audio → stop once all audio is in).
 enum MeetingLedger {
-    enum Step: Equatable { case register, activate, mark(Int64), stop, wait }
+    enum Step: Equatable { case register, activate, stop, wait }
     enum Outcome: Equatable { case advance, retry, terminal(String) }
 
     /// `cap_<ms>_<6 hex>`: the server's own id shape, so it adopts the id as given.
@@ -82,7 +82,6 @@ enum MeetingLedger {
     static func nextStep(_ entry: LedgerEntry, recording: Bool, pendingSegments: Int) -> Step {
         if !entry.registered { return .register }
         if !entry.activated { return .activate }
-        if let time = entry.marks?.first { return .mark(time) }
         if entry.stopRequested, !recording, pendingSegments == 0 { return .stop }
         return .wait
     }
@@ -154,7 +153,6 @@ extension ParleyAPI {
                 "minted_session": entry.mintedSession, "diarize": diarize, "auto_ingest": MeetingDefaults.autoIngest,
             ], headers: headers).status
         case .activate: return await raw("POST", "captures/\(entry.id)/activate", headers: headers).status
-        case .mark(let time): return await raw("POST", "captures/\(entry.id)/marks", json: ["t_ms": time], headers: headers).status
         case .stop: return await raw("POST", "captures/\(entry.id)/stop", headers: headers).status
         case .wait: return 0
         }

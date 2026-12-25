@@ -283,8 +283,6 @@ struct RecordingPill: View {
                 .font(Theme.Fonts.caption.weight(.semibold))
                 if recorder.captureID != nil && recorder.isRecording {
                     HStack(spacing: 0) {
-                        control("Flag", "flag.fill") { Task { await recorder.flag() } }
-                            .disabled(recorder.phase != .recording)
                         let paused = recorder.phase == .paused
                         control(paused ? "Resume" : "Pause", paused ? "play.fill" : "pause.fill") {
                             Task { await recorder.togglePause() }
@@ -293,7 +291,6 @@ struct RecordingPill: View {
                         control(recorder.camera.busy ? "Turn camera off" : "Turn camera on",
                                 recorder.camera.busy ? "video.slash.fill" : "video.fill") { recorder.toggleCamera() }
                             .disabled(recorder.phase != .recording || recorder.changingPause)
-                        control("Pocket lock", "lock.fill") { recorder.locked = true }
                         control("Stop recording", "stop.fill") { Task { await recorder.stop() } }
                             .foregroundStyle(Theme.Colors.danger)
                     }
@@ -301,7 +298,6 @@ struct RecordingPill: View {
                         MeetingVoiceControls(recorder: recorder)
                             .disabled(recorder.changingPause)
                     }
-                    if let flag = recorder.flagStatus { Text(flag).font(.caption) }
                 }
             }
             .buttonStyle(.plain)
@@ -318,30 +314,6 @@ struct RecordingPill: View {
             Image(systemName: symbol).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(label)
-    }
-}
-
-struct PocketLock: View {
-    @Environment(\.dismiss) private var dismiss
-
-    private func unlock() {
-        MeetingRecorder.shared.locked = false
-        dismiss()
-    }
-
-    var body: some View {
-        ZStack {
-            Color.black
-            Label("Swipe up or double-tap to unlock", systemImage: "lock.fill").foregroundStyle(.white)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .ignoresSafeArea()
-        .interactiveDismissDisabled()
-        .gesture(DragGesture().onEnded { if $0.translation.height < -50 { unlock() } })
-        .onTapGesture(count: 2) { unlock() }
-        .accessibilityElement(children: .combine)
-        .accessibilityAction(named: "Unlock") { unlock() }
     }
 }
 
@@ -501,10 +473,6 @@ private struct MeetingVoiceControls: View {
                 MenuSwitchRow(title: "Mute " + name, symbol: "speaker.slash",
                               isOn: Binding(get: { agent.muted }, set: { _ in agent.toggleMute() }))
             }
-            MenuSwitchRow(title: "Pocket lock", symbol: "lock", isOn: Binding(get: { recorder.locked }, set: {
-                showingOptions = false
-                recorder.locked = $0
-            }))
         }
         .refreshMeetingMenu()
         .task { await agent.loadSpeakMode() }
