@@ -1,0 +1,37 @@
+{
+  "settings": {
+    "speak": "always",
+    "input": {
+      "echo": "cancelled"
+    },
+    "interrupt_response": true
+  },
+  "acoustics": {
+    "mode": "none",
+    "gain": 0.6,
+    "delay": 0,
+    "jitter_ms": 100
+  },
+  "active_assist": true,
+  "seconds": 40,
+  "lines": [
+    {
+      "at": 1,
+      "text": "Can you look up the opening hours for the hardware store on Saturday?",
+      "decision": "delegate"
+    },
+    {
+      "at": 7,
+      "text": "Never mind, forget about that.",
+      "decision": "leave"
+    }
+  ],
+  "agent": {
+    "answer": "The hardware store is open from eight to six on Saturday.",
+    "delay": 9
+  },
+  "expect": {
+    "replies_min": 0,
+    "false_interrupts_max": 0
+  }
+}

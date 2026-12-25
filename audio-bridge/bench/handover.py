@@ -25,6 +25,10 @@ spoke it, how long from answer to speech, and the outcome:
                               echo or a line the bridge dropped)        FAIL
     cut                       the result started playing but never
                               completed                                 FAIL
+    cancelled                 the bridge withdrew the call (the user
+                              took it back, or changed it and it was
+                              asked again) and nothing of it played     ok
+    spoken after cancel       withdrawn, yet a result for it played     FAIL
     lost                      answered, nothing played, no agreement    FAIL
                               (whatever Sage did with the command)
     pending                   the backend never answered in the scenario FAIL
@@ -37,6 +41,18 @@ repeat; the bench cannot tell a contradictory answer from a duplicate one.
 Reply times are completion times, so "after the result began" is
 ``t - played_seconds`` of the first result reply.
 
+Withdrawn means, for that call_id: the assist decision ``cancel``; or
+``steer`` followed by ``delegate`` / ``steer_restart`` (the declined steer:
+the call is cancelled and asked again under a new call id, which is its own
+hand-over); or a ``sage.cancel`` command for it that is not the withheld
+path's (``backend_agrees`` also cancels the call). These decisions belong to
+the utterance that withdrew the call, so they are matched by call_id.
+
+A run that ends before an answer could be spoken stays "lost": on the
+recorded runs speech starts a median 0.3 s after the answer, so an answer
+that arrived even a second before the end could have been spoken, and the
+trace cannot tell that apart from a lost one.
+
 It also counts what reached the chat through the stub proxy: completion
 rows carrying the full answer and capture lines that contain it. A spoken
 result must have exactly one such completion row; a withheld one at most one
@@ -44,7 +60,17 @@ result must have exactly one such completion row; a withheld one at most one
 """
 from collections import Counter
 
-OK_OUTCOMES = ("spoken once", "withheld (voice agreed)")
+OK_OUTCOMES = ("spoken once", "withheld (voice agreed)", "cancelled")
+
+
+def withdrawn(cid, decisions, sent):
+    """When the bridge withdrew call ``cid`` (see the module docstring), or None."""
+    times = [d["t"] for d in decisions if d.get("call_id") == cid and d.get("decision") == "cancel"]
+    steered = [d["t"] for d in decisions if d.get("call_id") == cid and d.get("decision") == "steer"]
+    times += [d["t"] for d in decisions if d.get("call_id") == cid and d.get("decision") == "delegate"
+              and d.get("reason") == "steer_restart" and any(t <= d["t"] for t in steered)]
+    times += [c["t"] for c in sent if c.get("type") == "sage.cancel" and c.get("target") == cid]
+    return min(times, default=None)
 
 
 def answer_for(agent, query):
@@ -127,7 +153,11 @@ def summarize(trace, result, rows, answer, classify=None, agent=None):
         mine = [c for c in commands if c.get("call_id") == cid or (uid and c.get("utterance_id") == uid)]
         withheld = [d for d in decisions if d.get("decision") == "confirmed" and d.get("reason") == "backend_agrees"
                     and d.get("call_id") == cid]
-        if len(spoken) > 1:
+        agreed = bool(withheld)
+        cancelled_t = None if agreed else withdrawn(cid, decisions, sent)
+        if spoken and cancelled_t is not None:
+            outcome = "spoken after cancel"
+        elif len(spoken) > 1:
             outcome = "spoken more than once"
         elif spoken and model_answer:
             outcome = "voice repeated the answer"
@@ -137,6 +167,8 @@ def summarize(trace, result, rows, answer, classify=None, agent=None):
             outcome = "cut"
         elif withheld:
             outcome = "withheld (voice agreed)"
+        elif cancelled_t is not None:
+            outcome = "cancelled"
         elif cid not in answered:
             outcome = "pending"
         else:
@@ -147,6 +179,7 @@ def summarize(trace, result, rows, answer, classify=None, agent=None):
             asked_t=round(call["t"], 3), answered_t=round(answered[cid], 3) if cid in answered else None,
             answer_to_speech_s=None if to_spoken.get(cid) is None else round(to_spoken[cid], 3),
             outcome=outcome, withheld=[dict(t=round(d["t"], 3), reason=d.get("reason")) for d in withheld],
+            cancelled_t=None if cancelled_t is None else round(cancelled_t, 3),
             results=results, model_replies=model, unsaid_turn_replies=unsaid,
             result_says_answer=any(full and full in _norm(r["text"]) for r in spoken),
             commands_sent=[c for c in sent if c.get("utterance_id") == uid], commands=mine,
@@ -174,7 +207,8 @@ def summarize(trace, result, rows, answer, classify=None, agent=None):
     for h in handovers:
         h["answer_reached_chat_once"] = h["completions_with_full_answer"] == 1
         n = h["completions_with_full_answer"]
-        h["chat_ok"] = n == 1 or (n == 0 and h["outcome"] == "withheld (voice agreed)")
+        # A withdrawn call's answer may still reach the chat (the agent finished before the stop), never twice.
+        h["chat_ok"] = n == 1 or (n == 0 and h["outcome"] in ("withheld (voice agreed)", "cancelled"))
         h["failed"] = h["outcome"] not in OK_OUTCOMES
     return dict(count=len(handovers), outcomes=dict(Counter(h["outcome"] for h in handovers)),
                 handovers=handovers, decided_not_asked=uncalled, commands=commands, commands_sent=sent,
@@ -184,7 +218,7 @@ def summarize(trace, result, rows, answer, classify=None, agent=None):
 
 def failures(summary):
     """The bench failures for a summary: a hand-over outcome outside OK_OUTCOMES, or the full
-    answer not in the chat the right number of times (exactly once after a spoken result, one row or none after a withheld one, whose answer the voice already said)."""
+    answer not in the chat the right number of times (exactly once after a spoken result, one row or none after a withheld or cancelled one)."""
     out = []
     for h in summary["handovers"]:
         if h["failed"]:

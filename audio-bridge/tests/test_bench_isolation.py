@@ -286,3 +286,59 @@ def test_scripted_answer_is_chosen_per_request():
     s = handover.summarize(trace(done("item_15", 5.0, ANSWER, call_id="c1")), result(dict(item_15=2.0)), CHAT, "", classify,
                            agent=agent)
     assert s["handovers"][0]["completions_with_full_answer"] == 1 and handover.failures(s) == []
+
+
+def cancel_sent(cid="c1", t=5.0):
+    return dict(type="command_sent", t=t, sent=True, command=dict(type="sage.cancel", event_id="x", target=cid))
+
+
+def decision(kind, t, cid="c1", reason="supervisor", uid="utt_12"):
+    # A withdrawal belongs to the utterance that withdrew the call, not the one that asked it.
+    return dict(type="decision", t=t, utterance_id=uid, decision=kind, reason=reason, query="q", call_id=cid)
+
+
+def test_a_call_the_bridge_withdrew_is_cancelled_not_lost():
+    for evidence in ([decision("cancel", 3.5), cancel_sent(t=3.5)],    # cancel decision + sage.cancel
+                     [decision("cancel", 3.5)],                        # the decision alone
+                     [cancel_sent(t=3.5)],                             # the command alone
+                     [decision("steer", 3.5), decision("delegate", 3.5, reason="steer_restart")]):
+        s = handover.summarize(trace(*evidence), result({}, None), CHAT, ANSWER, classify)
+        h = s["handovers"][0]
+        assert (h["outcome"], h["cancelled_t"]) == ("cancelled", 3.5), evidence
+        assert handover.failures(s) == []
+        # The withdrawn answer need not reach the chat, but never twice.
+        assert handover.failures(handover.summarize(trace(*evidence), result({}, None), [], ANSWER, classify)) == []
+        assert handover.failures(handover.summarize(trace(*evidence), result({}, None), CHAT + CHAT, ANSWER, classify)) == [
+            "hand-over c1: full answer in 2 chat rows"]
+
+
+def test_a_withdrawn_call_whose_result_played_fails():
+    for played in (2.0, 0.4):  # played whole, or cut
+        s = handover.summarize(trace(decision("cancel", 3.5), done("item_15", 5.0, ANSWER, call_id="c1")),
+                               result(dict(item_15=played)), CHAT, ANSWER, classify)
+        assert s["handovers"][0]["outcome"] == "spoken after cancel"
+        assert handover.failures(s) == ["hand-over c1 spoken after cancel"]
+
+
+def test_withdrawal_evidence_must_name_this_call():
+    other = [decision("cancel", 3.5, cid="c2"), cancel_sent("c2"),
+             decision("steer", 3.5, cid="c2"), decision("delegate", 3.5, cid="c2", reason="steer_restart"),
+             # A steer alone (no restart: the call finished first) withdraws nothing.
+             decision("steer", 3.6)]
+    s = handover.summarize(trace(*other), result({}, None), CHAT, ANSWER, classify)
+    assert s["handovers"][0]["outcome"] == "lost"
+    # The withheld path also cancels the call: that stays withheld.
+    t = trace(done("item_9", 2.0, "Rome"), agreed(), cancel_sent(t=6.0))
+    assert handover.summarize(t, result(dict(item_9=0.5)), CHAT, ANSWER, classify)["handovers"][0]["outcome"] == \
+        "withheld (voice agreed)"
+
+
+def test_a_steer_restart_is_one_cancelled_call_and_one_spoken_once():
+    t = trace(decision("steer", 3.5), cancel_sent(t=3.5), decision("delegate", 3.5, reason="steer_restart"),
+              dict(type="call", t=4.5, call_id="c2", query="Italy? On Sunday.", utterance_id="utt_12"),
+              dict(type="submitted", t=3.0, utterance_id="utt_12", text="Actually, Sunday."),
+              dict(type="delegation_end", t=6.0, call_id="c2"),
+              dict(done("item_20", 8.0, ANSWER, call_id="c2"), utterance_id="utt_12"))
+    chat = CHAT + [dict(kind="completion", call_id="c2", text=ANSWER)]
+    s = handover.summarize(t, result(dict(item_20=2.0)), chat, ANSWER, classify)
+    assert s["outcomes"] == {"cancelled": 1, "spoken once": 1} and handover.failures(s) == []

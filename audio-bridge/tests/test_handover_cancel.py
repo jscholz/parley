@@ -95,7 +95,7 @@ async def test_cancel_stops_the_running_turn_and_the_next_request_waits_for_its_
         second = asyncio.create_task(agent.ask("Book it. Make it Friday.", 30, live_ask=dict(version=1, call_id="c2")))
         await until(lambda: stops(proxy))
         stop = stops(proxy)[0]
-        assert "origin" not in stop and "live_ask" not in stop and stop["user_message_id"] != umid
+        assert stop["origin"] == "live_cancel" and "live_ask" not in stop and stop["user_message_id"] != umid
         await asyncio.sleep(0.05)
         # The stop is on its way: nothing is posted behind it until the turn ends.
         assert proxy.texts() == ["Book it", "/stop"] and not first.done()

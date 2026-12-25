@@ -436,6 +436,13 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
     # Attachment metadata rides along (2026-10-24): without it a device
     # that painted this bubble from the broadcast showed no trace of the
     # files — he had to check the phone to be sure the PDF was sent.
+    # Who put the message decides whether it is conversation at all
+    # (parley_message_filters): a live call's stop for a hand-over it
+    # withdrew is not — no bubble on any device, no in-flight row, and
+    # the agent's reply to it is dropped in send() (remember_input).
+    from . import parley_message_filters as _mf  # noqa: WPS433
+    hidden = bool(origin) and _mf.classify(text, "user", origin=origin) == "hide"
+    adapter.remember_input(user_message_id, origin)
     _um_env: Dict[str, Any] = {
         "type": "user_message",
         "chat_id": chat_id,
@@ -458,7 +465,8 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
             _um_env["attachments"] = _meta
     except Exception:  # never let metadata break the send
         pass
-    await adapter._safe_send_envelope(_um_env)
+    if not hidden:
+        await adapter._safe_send_envelope(_um_env)
 
     # Register the turn queue. If a queue already exists for this
     # chat_id, replace it — the proxy is expected to serialize per-
@@ -488,7 +496,7 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
     # /v1/conversations/{id}/items between POST receipt and
     # reply_final's link-write — the PWA's mid-flight reload
     # gets the user prompt + tool rows immediately.
-    if adapter._turn_buffer is not None:
+    if adapter._turn_buffer is not None and not hidden:
         adapter._turn_buffer.open_turn(
             chat_id=chat_id, user_message=text,
             user_message_id=user_message_id,

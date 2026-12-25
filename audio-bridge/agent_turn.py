@@ -25,7 +25,8 @@ has arrived for ``QUIET_AFTER_REPLY_S``.
 A request can be withdrawn (``cancel``, by the live call's ``call_id``):
 one still waiting for its turn is never posted; one the agent is working
 on is stopped through the agent's own ``/stop`` command, sent like any
-message, and only when the agent lists ``stop`` in its command catalogue
+message tagged ``origin: "live_cancel"`` (not shown as conversation), and
+only when the agent lists ``stop`` in its command catalogue
 (``GET /api/parley/commands``) — another backend would read it as a
 prompt. The withdrawn request keeps its place until the agent ends that
 turn (at most ``CANCEL_GRACE_S``), so the next request is never posted
@@ -53,6 +54,9 @@ MAX_REPLY_CHARS = 6000
 CANCEL_GRACE_S = 20.0
 #: The agent's own command that stops the turn running in a chat.
 STOP_COMMAND = "stop"
+#: Who put that stop (proxy messages.ts HTTP_ORIGINS): the backend shows
+#: neither it nor the agent's reply to it as conversation.
+CANCEL_ORIGIN = "live_cancel"
 #: Who put the turn: the live call asking the agent (proxy messages.ts).
 ORIGIN = "live_ask"
 
@@ -341,7 +345,7 @@ class AgentTurns:
             logger.info("[agent-turn] chat %s: the agent has no stop command; its answer will reach the chat",
                         self.chat_id[:12])
             return
-        failed = await self._post("/" + STOP_COMMAND, f"umsg_{uuid.uuid4().hex}", origin="")
+        failed = await self._post("/" + STOP_COMMAND, f"umsg_{uuid.uuid4().hex}", origin=CANCEL_ORIGIN)
         if failed:
             logger.warning("[agent-turn] chat %s: stop not delivered: %s", self.chat_id[:12], failed)
 

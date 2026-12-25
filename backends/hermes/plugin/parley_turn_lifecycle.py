@@ -67,6 +67,11 @@ class TurnLifecycle:
         while len(self._umid_by_event) > 500:
             self._umid_by_event.popitem(last=False)
 
+    def user_message_id_for_event_id(self, event_message_id: Any) -> str:
+        """The Parley user_message_id of the event hermes knows by this id
+        (a send's ``reply_to`` is the id of the event it answers)."""
+        return self._umid_by_event.get(str(event_message_id or ""), "")
+
     def user_message_id_for(self, event: Any) -> str:
         meta = getattr(event, "metadata", None) or {}
         umid = meta.get("parley_user_message_id") if isinstance(meta, dict) else None

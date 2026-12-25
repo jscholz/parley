@@ -107,6 +107,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections import OrderedDict
 from contextvars import ContextVar
 import json
 import logging
@@ -2651,11 +2652,13 @@ class ParleyAdapter(BasePlatformAdapter):
         # badge or an in-app banner. 'hide' = it never existed for the
         # user; 'pulse' = the working indicator; 'show' = a reply.
         from . import parley_message_filters as _mf  # noqa: WPS433
-        verdict = _mf.classify(content or "", "assistant", metadata)
+        origin = self.reply_origin(reply_to)
+        verdict = _mf.classify(content or "", "assistant", metadata, origin=origin)
         if verdict == "hide":
             rule = _mf.match(content or "", "assistant")
             logger.info("[parley] filtered send chat=%s rule=%s text=%r", chat_id,
-                        rule.id if rule else "non_conversational", (content or "")[:80])
+                        f"origin:{origin}" if origin in _mf.HIDDEN_ORIGINS
+                        else rule.id if rule else "non_conversational", (content or "")[:80])
             return SendResult(success=True, message_id=self._next_message_id(None))
         if verdict == "pulse":
             status_id = f"status_{chat_id}"
@@ -2712,6 +2715,24 @@ class ParleyAdapter(BasePlatformAdapter):
         if ok and not interim:
             self._lifecycle.note_reply(chat_id)
         return SendResult(success=ok, message_id=message_id)
+
+    def remember_input(self, user_message_id: str, origin: str) -> None:
+        """Who put this message (``metadata.origin``), for the replies to it:
+        hermes sends a command's reply with ``reply_to`` = the id of the event
+        it answers, which the lifecycle maps back to this user_message_id."""
+        if not origin or not user_message_id:
+            return
+        origins = self.__dict__.setdefault("_input_origins", OrderedDict())
+        origins[user_message_id] = origin
+        while len(origins) > 200:
+            origins.popitem(last=False)
+
+    def reply_origin(self, reply_to: Optional[str]) -> Optional[str]:
+        """The origin of the message a send answers, when it is known."""
+        if not reply_to:
+            return None
+        umid = self._lifecycle.user_message_id_for_event_id(reply_to)
+        return (self.__dict__.get("_input_origins") or {}).get(umid) if umid else None
 
     # NOTE: We deliberately DO NOT override edit_message. The base class
     # default returns success=False with "Not supported", which the

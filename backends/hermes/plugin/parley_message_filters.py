@@ -20,6 +20,13 @@ This module owns the rules; every seam asks it:
         read path (state.db rows and parley.db twins alike).
   * ``is_hidden(text, role)`` — the read-path predicate.
 
+A line can also be hidden by WHO put the message it belongs to
+(``origin``, the turn's ``metadata.origin`` on /v1/responses): a
+``live_cancel`` message is the ``/stop`` a live call sends for a hand-over
+it withdrew (audio-bridge agent_turn.py). Neither that message nor the
+agent's reply to it is conversation. A ``/stop`` the user types carries no
+origin and is shown as before.
+
 Rules are BUILT-IN (shipped here, matched as specifically as the real
 lines allow) plus USER rules: regular expressions the user keeps in
 ``parley.message_filters`` (Settings → Notifications → Message filters).
@@ -209,11 +216,18 @@ def match(text: Optional[str], role: Role = "assistant") -> Optional[Rule]:
     return None
 
 
+#: Origins whose messages, and the agent's replies to them, are plumbing.
+HIDDEN_ORIGINS = frozenset({"live_cancel"})
+
+
 def classify(text: Optional[str], role: Role = "assistant",
-             metadata: Optional[Dict[str, Any]] = None) -> Action:
+             metadata: Optional[Dict[str, Any]] = None, origin: Optional[str] = None) -> Action:
     """'show' | 'pulse' | 'hide'. A gateway that marks a send
     ``non_conversational`` (hermes' Discord convention) is hidden
-    without needing a pattern."""
+    without needing a pattern. ``origin``: who put the message the line
+    is (a user line) or answers (an assistant line), when known."""
+    if origin in HIDDEN_ORIGINS:
+        return "hide"
     if metadata and metadata.get("non_conversational") is True:
         return "hide"
     r = match(text, role)
