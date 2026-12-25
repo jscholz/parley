@@ -35,6 +35,8 @@ class AssistPort:
     # spoken_part / truncated / read_stopped, the full answer). The session decides
     # whether the hand-over row needs a write for it.
     shaped: Callable[[dict, str], None] = lambda meta, answer: None
+    # Withdraw the agent turn of a hand-over by its call id (Sinks.cancel): never waits.
+    cancel_agent: Callable[[str], bool] = lambda call_id: False
 
 
 # Said where Assist left part of an answer out; the whole answer is in the chat.
@@ -111,6 +113,8 @@ class BridgeLink:
         self.checks = {}
         self.requests = {}
         self.answers = {}
+        self.asking = {}    # call id -> the row meta of a hand-over the agent is still answering
+        self.restarts = {}  # utterance id -> the user_message_id of the hand-over a steer withdrew
         cfg = port.context.config
         url, model, token = cfg.decider_url, cfg.decider_model, cfg.token
         self.relay = OpenAICompatibleDecider(url, model, token, {"reasoning_effort": "none"})
@@ -123,6 +127,10 @@ class BridgeLink:
         self.assist = Assist(
             self, self.source, self if url and token else None, profile=p, names=names,
             check_options={"parley_check": True}, agent=self.ask if port.handover_allowed else None,
+            # A running hand-over can be withdrawn, or changed by cancelling it and asking again
+            # (steer() always declines: see its docstring). The library offers these in calls only.
+            on_steer=self.steer if port.handover_allowed and not cfg.meeting else None,
+            on_cancel=self.cancel if port.handover_allowed and not cfg.meeting else None,
             result_filter=self.public,
             request_wrapper=self.wrap, on_decision=self.decision, log=self.log,
             on_utterance=self.stt.event, on_event=self.sync_names,
@@ -225,11 +233,19 @@ class BridgeLink:
         if event.get("type") != "assist.decision":
             return
         uid = event["utterance_id"]
-        logging.info("[assist] %s (%s) utterance=%s", event["decision"], event["reason"], uid)
+        logging.info("[assist] %s (%s) utterance=%s%s", event["decision"], event.get("reason"), uid,
+                     f" call={event['call_id']}" if event.get("call_id") else "")
         if event["decision"] == "delegate":
-            self.requests[uid] = event["query"]
+            self.requests[uid] = event.get("query") or ""
             if len(self.requests) > 128:
                 del self.requests[next(iter(self.requests))]
+            if event.get("reason") == "steer_restart":
+                # The new hand-over gets its own row, linked to the one it replaces.
+                withdrawn = self.asking.get(event.get("call_id")) or {}
+                if withdrawn.get("user_message_id"):
+                    self.restarts[uid] = withdrawn["user_message_id"]
+                    if len(self.restarts) > 32:
+                        del self.restarts[next(iter(self.restarts))]
 
     def log(self, event):
         kind = event["type"]
@@ -305,12 +321,41 @@ class BridgeLink:
         meta.update(self.port.scope(), call_id=request.call_id, utterance_id=request.utterance_id)
         if meta.get("origin") == "handover" and request.utterance_id in self.requests:
             meta["request"] = self.requests.pop(request.utterance_id)
-        answer = await self.dispatch(request.query, meta)
+        if request.utterance_id in self.restarts:
+            meta["restart_of"] = self.restarts.pop(request.utterance_id)
+        self.asking[request.call_id] = meta
+        try:
+            answer = await self.dispatch(request.query, meta)
+        finally:
+            self.asking.pop(request.call_id, None)
         # A withheld answer logs no assist.result: the oldest entries go first.
         self.answers[request.call_id] = dict(meta=meta, answer=answer, parts=[])
         while len(self.answers) > MAX_PENDING_RESULTS:
             del self.answers[next(iter(self.answers))]
         return answer
+
+    def steer(self, request, text):
+        """Assist ``on_steer``: always False, so Assist withdraws the running hand-over
+        (``cancel``) and asks again with the change. True would promise that the ONE
+        answer for this call reflects the change, and the bridge cannot know that: the
+        agent folds a mid-turn steer into the running turn only while it still runs
+        tools; one arriving after its last tool batch runs as a separate next turn,
+        whose answer is not attributed to this request, and nothing on the stream says
+        which happened. The change is kept on the withdrawn row (``steered``)."""
+        meta = self.asking.get(request.call_id)
+        if meta is not None:
+            meta.setdefault("steered", []).append(text)
+        logging.info("[assist] steer call=%s: asking again with the change", request.call_id)
+        return False
+
+    def cancel(self, request):
+        """Assist ``on_cancel``: stop the agent's turn for this hand-over and mark its
+        row ``cancelled``. Does not wait; the hand-over's own ask ends once the agent
+        has stopped, and Assist drops whatever it returns."""
+        meta = self.asking.get(request.call_id)
+        if meta is not None:
+            meta["cancelled"] = True
+        self.port.cancel_agent(request.call_id)
 
     async def dispatch(self, query, meta):
         reply = await self.port.request_agent(query, meta, wrapped=True)

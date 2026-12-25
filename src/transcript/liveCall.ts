@@ -63,6 +63,8 @@ export interface LiveAsk {
   answer?: string;
   verdict?: LiveVerdict;
   spoken?: LiveMeta['spoken'];
+  /** Withdrawn on the call (LiveMeta.cancelled). */
+  cancelled?: boolean;
 }
 
 export type LiveVerdict = { kind: 'confirmed' } | { kind: 'corrected'; correction: string };
@@ -115,7 +117,7 @@ export const UNSPOKEN_NOTE: Record<'cut' | 'no', string> = { no: 'not spoken', c
 export function liveAskSummary(ask: LiveAsk): string {
   const name = agentRoleLabel();
   const summary = ask.voicedAnswer ? `${name} checked: ${ask.request}` : `Asked the ${name.toLowerCase()}: ${ask.request}`;
-  const note = ask.spoken === 'no' || ask.spoken === 'cut' ? UNSPOKEN_NOTE[ask.spoken] : '';
+  const note = ask.cancelled ? 'cancelled' : ask.spoken === 'no' || ask.spoken === 'cut' ? UNSPOKEN_NOTE[ask.spoken] : '';
   return note ? `${summary} · ${note}` : summary;
 }
 
@@ -142,7 +144,8 @@ export function liveAskSections(ask: LiveAsk): LiveAskSections {
   const parts: string[] = [];
   if (typeof ask.answeredMs === 'number' && Number.isFinite(ask.answeredMs)) parts.push(`answered in ${fmtSeconds(ask.answeredMs)}`);
   else if (ask.answer?.trim()) parts.push('answered');
-  if (ask.verdict) parts.push(ask.verdict.kind);
+  if (ask.cancelled) parts.push('cancelled');
+  else if (ask.verdict) parts.push(ask.verdict.kind);
   else if (ask.spoken && SPOKEN_OUTCOME[ask.spoken]) parts.push(SPOKEN_OUTCOME[ask.spoken]);
   const outcome = parts.join(' · ');
   return {

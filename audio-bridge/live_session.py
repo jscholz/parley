@@ -261,7 +261,7 @@ class VoiceSession:
             seed=tuple(self._seed_lines), scope=self.scope, send=self._assist_send,
             transcript=self._assist_transcript, request_agent=self.request_agent,
             completion=self.sinks.completion, emit=self.io.send_event, record=self.sinks.record,
-            echo_warmup=self._echo_warmup, shaped=self._assist_shaped,
+            echo_warmup=self._echo_warmup, shaped=self._assist_shaped, cancel_agent=self.sinks.cancel,
         ))
 
     def _assist_shaped(self, meta, answer) -> None:
@@ -1463,7 +1463,13 @@ class VoiceSession:
             if meta and reply.ok:
                 # From the ask to the answer, including any wait behind an earlier request.
                 meta["answered_ms"] = int((time.monotonic() - started) * 1000)
-            if reply.ok and self._tracks(meta):
+            if reply.cancelled:
+                # Withdrawn on the call (Assist on_cancel): never spoken. The row records it,
+                # with an answer only if the agent finished one before the stop.
+                if meta:
+                    meta["cancelled"] = True
+                    self.sinks.completion(meta, reply.text)
+            elif reply.ok and self._tracks(meta):
                 # One completion, once the call knows whether it was spoken.
                 self._await_speech(meta, reply.text)
             elif meta and reply.ok and not (wrapped and meta["kind"] == "check"):
@@ -1473,8 +1479,12 @@ class VoiceSession:
                 self._unspoken(meta)
         except asyncio.CancelledError:
             # Hung up (or the connection that asked went away) while the
-            # agent worked: the answer reaches the chat, never the call.
-            self._unspoken(meta)
+            # agent worked: the answer reaches the chat, never the call. One already
+            # withdrawn (Assist on_cancel) is recorded as that, whatever the server reports.
+            if meta and meta.get("cancelled"):
+                self.sinks.completion(meta, "")
+            else:
+                self._unspoken(meta)
             raise
         except Exception as e:
             logger.exception("[live] peer %s agent request failed", self.context.peer_id)
@@ -1483,7 +1493,8 @@ class VoiceSession:
             "[live] peer %s agent %s after %.1fs (%d chars)", self.context.peer_id,
             "answered" if reply.ok else f"failed: {reply.error}", time.monotonic() - started, len(reply.text),
         )
-        self.io.send_event(vp.delegation("finished") if reply.ok else vp.delegation("failed", detail=reply.error))
+        self.io.send_event(vp.delegation("cancelled") if reply.cancelled else vp.delegation("finished") if reply.ok
+                           else vp.delegation("failed", detail=reply.error))
         return reply
 
 

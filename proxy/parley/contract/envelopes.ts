@@ -215,4 +215,13 @@ export interface LiveMeta {
   answer?: string;
   verdict?: { kind: 'confirmed' } | { kind: 'corrected'; correction: string };
   validated?: boolean;
+  /** Withdrawn on the call (audio-bridge live_assist.py BridgeLink.cancel):
+   *  the user took it back, or changed it and it was asked again. Never
+   *  spoken; `answer` only if the agent finished before it stopped. */
+  cancelled?: boolean;
+  /** The changes the user asked for while it ran; it was withdrawn and
+   *  asked again with them (the new row's `restart_of`). */
+  steered?: string[];
+  /** The user_message_id of the withdrawn hand-over this one replaces. */
+  restart_of?: string;
 }

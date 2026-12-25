@@ -533,6 +533,20 @@ describe('sage.2 hand-overs', () => {
     assert.equal(liveAskSections({ ...parsed, pictures: 1 }).camera, '1 frame');
   });
 
+  it('a hand-over withdrawn on the call says cancelled, whatever else its row carries', () => {
+    const meta = { ...scope, kind: 'delegate' as const, call_id: 'd', request: 'Tomorrow?', user_message_id: 'umsg_1' };
+    const chat = 'parley:cancelled';
+    store.getState(chat).durable = [{ ...ask, live_ask: meta }, target];
+    noteLiveRows(chat, { rows: [], completion: { ...meta, cancelled: true, steered: ['make it Friday'], spoken: 'no' } });
+    const row = project(store.getState(chat)).find(s => s.kind === 'activityRow');
+    assert.ok(row?.kind === 'activityRow' && row.liveAsk);
+    assert.equal(row.liveAsk.cancelled, true);
+    assert.equal(liveAskSummary(row.liveAsk), 'Asked the agent: Tomorrow? · cancelled');
+    assert.equal(liveAskSections(row.liveAsk).outcome, 'Cancelled');
+    // A row without the mark is unchanged.
+    assert.equal(liveAskSummary({ ...row.liveAsk, cancelled: undefined }), 'Asked the agent: Tomorrow? · not spoken');
+  });
+
   it('leaves missing targets unmarked and keeps a validated You', () => {
     const specs = project(state({ durable: [ask,
       { ...target, live_ask: { ...target.live_ask, utterance_id: 'wrong' } },

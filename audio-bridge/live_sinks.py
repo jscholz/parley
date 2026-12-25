@@ -164,6 +164,11 @@ class Sinks:
     async def ask(self, *args, **kwargs):
         return await self.agent.ask(*args, **kwargs)
 
+    def cancel(self, call_id) -> bool:
+        """Withdraw the hand-over asked for ``call_id`` (AgentTurns.cancel)."""
+        cancel = getattr(self.agent, "cancel", None)
+        return bool(cancel(call_id)) if cancel else False
+
     @property
     def diagnostics(self):
         return self.dump.active
