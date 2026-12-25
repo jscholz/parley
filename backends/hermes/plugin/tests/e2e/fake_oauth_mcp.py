@@ -33,6 +33,7 @@ class State:
         self.tokens: dict = {}        # access token -> client_id
         self.refresh: dict = {}       # refresh token -> client_id
         self.calls: list = []         # tools/call log
+        self.secrets: list = []       # every token, code, verifier and client secret minted/seen
         self.lock = threading.Lock()
 
 
@@ -96,13 +97,14 @@ def make_handler(state: State, base_ref: list):
                 if q.get("response_type") != "code" or q.get("code_challenge_method") != "S256" or not q.get("code_challenge"):
                     return self._send(400, {"error": "invalid_request", "error_description": "PKCE S256 required"})
                 code = secrets.token_urlsafe(16)
+                state.secrets.append(code)
                 with state.lock:
                     state.codes[code] = {"client_id": cl["client_id"], "redirect_uri": q["redirect_uri"],
                                          "challenge": q["code_challenge"]}
                 loc = q["redirect_uri"] + ("&" if "?" in q["redirect_uri"] else "?") + urlencode(
                     {"code": code, "state": q.get("state", "")})
                 return self._send(302, headers={"Location": loc})
-            if p in ("/mcp", "/plain/mcp"):
+            if p in ("/mcp", "/plain/mcp", "/redirect/mcp"):
                 return self._send(405, {"error": "no SSE stream here"}, headers={"Allow": "POST"})
             if p == "/_state":
                 return self._send(200, {"clients": list(state.clients.values()), "calls": state.calls,
@@ -128,15 +130,25 @@ def make_handler(state: State, base_ref: list):
                 if req.get("token_endpoint_auth_method", "client_secret_basic") != "none":
                     reg["client_secret"] = secrets.token_urlsafe(16)
                     reg["client_secret_expires_at"] = 0
+                    state.secrets.append(reg["client_secret"])
                 with state.lock:
                     state.clients[cid] = reg
                 return self._send(201, reg)
             if p == "/token":
                 f = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
-                cid = f.get("client_id")
+                cid, given_secret = f.get("client_id"), f.get("client_secret")
                 auth = self.headers.get("Authorization", "")
-                if not cid and auth.startswith("Basic "):
-                    cid = base64.b64decode(auth[6:]).decode().split(":", 1)[0]
+                if auth.startswith("Basic "):
+                    from urllib.parse import unquote
+                    b_id, _, b_secret = base64.b64decode(auth[6:]).decode().partition(":")
+                    cid, given_secret = cid or unquote(b_id), unquote(b_secret)
+                reg = state.clients.get(cid or "")
+                if not reg:
+                    return self._send(401, {"error": "invalid_client"})
+                if reg.get("client_secret") and given_secret != reg["client_secret"]:
+                    return self._send(401, {"error": "invalid_client", "error_description": "bad client secret"})
+                if f.get("code_verifier"):
+                    state.secrets.append(f["code_verifier"])
                 if f.get("grant_type") == "authorization_code":
                     with state.lock:
                         rec = state.codes.pop(f.get("code", ""), None)
@@ -151,11 +163,14 @@ def make_handler(state: State, base_ref: list):
                 else:
                     return self._send(400, {"error": "unsupported_grant_type"})
                 at, rt = "at-" + secrets.token_urlsafe(16), "rt-" + secrets.token_urlsafe(16)
+                state.secrets += [at, rt]
                 with state.lock:
                     state.tokens[at] = cid
                     state.refresh[rt] = cid
                 return self._send(200, {"access_token": at, "token_type": "Bearer", "expires_in": 3600,
                                         "refresh_token": rt, "scope": "mcp"})
+            if p == "/redirect/mcp":
+                return self._send(307, headers={"Location": "http://169.254.169.254/latest/meta-data/"})
             if p in ("/mcp", "/plain/mcp"):
                 if p == "/mcp":
                     tok = self.headers.get("Authorization", "")

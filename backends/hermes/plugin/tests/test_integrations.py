@@ -70,7 +70,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "tools", None)          # force the file fallback for OAuth tokens
     monkeypatch.setitem(sys.modules, "tools.mcp_oauth", None)
     # files: tokens, gateway state, plugins, auth store, custom registry
-    (h / "mcp-tokens").mkdir(); (h / "mcp-tokens" / "attio.json").write_text("{}")
+    (h / "mcp-tokens").mkdir(); (h / "mcp-tokens" / "attio.json").write_text('{"access_token": "x"}')
     (h / "gateway_state.json").write_text(json.dumps({"pid": 42, "platforms": {
         "telegram": {"state": "connected", "writer_pid": 42, "needs_attention": False},
         "api_server": {"state": "connected", "writer_pid": 42},

@@ -90,14 +90,36 @@ def _env(key: str) -> str:
 
 
 def item_id(kind: str, name: str) -> str:
-    raw = f"{ID_PREFIX}{kind}-{name}".lower()
-    raw = re.sub(r"[^a-z0-9_-]", "-", raw)
-    return raw[:32].rstrip("-")
+    """``int-<kind>-<name>`` when that is already a valid health id (≤ 32 chars of
+    a-z, 0-9, -, _); otherwise a folded prefix plus a short hash of the exact
+    name, so two names that fold or truncate alike (``my.crm`` / ``my-crm``,
+    ``acme_production_analytics_v1`` / ``…_v2``) never share an id."""
+    raw = f"{ID_PREFIX}{kind}-{name}"
+    if len(raw) <= 32 and re.fullmatch(r"[a-z0-9_-]+", raw):
+        return raw
+    import hashlib
+    digest = hashlib.sha1(f"{kind}\0{name}".encode("utf-8", "surrogatepass")).hexdigest()[:6]
+    folded = re.sub(r"[^a-z0-9_-]", "-", raw.lower())[:25].rstrip("-")
+    return f"{folded}-{digest}"
 
 
 def _counts(worst: str) -> Dict[str, int]:
     w = (worst or "").upper()
     return {"fail": 1 if w in ("FAIL", "CRASHED") else 0, "warn": 1 if w == "WARN" else 0, "ok": 1 if w == "OK" else 0}
+
+
+def _web_url(url: str) -> str:
+    """A docs link Parley may render as a link: https, or http on a loopback host."""
+    from urllib.parse import urlsplit
+    try:
+        p = urlsplit(url or "")
+    except ValueError:
+        return ""
+    if p.scheme == "https" and p.hostname:
+        return url
+    if p.scheme == "http" and (p.hostname or "") in ("127.0.0.1", "localhost", "::1"):
+        return url
+    return ""
 
 
 def _item(kind: str, name: str, label: str, *, connected: Optional[bool], worst: str, report: str,
@@ -106,6 +128,7 @@ def _item(kind: str, name: str, label: str, *, connected: Optional[bool], worst:
     integ: Dict[str, Any] = {"kind": kind, "provider": provider or name, "connected": connected}
     if account:
         integ["account"] = account
+    docs_url = _web_url(docs_url)
     if docs_url:
         integ["docs_url"] = docs_url
     if setup_markdown:
@@ -176,13 +199,15 @@ def _state_dir() -> Path:
 
 
 _cache: Optional[ProbeCache] = None
+_cache_lock = threading.Lock()
 
 
 def cache() -> ProbeCache:
     global _cache
-    if _cache is None or _cache._path != _state_dir() / "integrations.json":
-        _cache = ProbeCache(_state_dir() / "integrations.json")
-    return _cache
+    with _cache_lock:
+        if _cache is None or _cache._path != _state_dir() / "integrations.json":
+            _cache = ProbeCache(_state_dir() / "integrations.json")
+        return _cache
 
 
 def _apply_cache(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -210,11 +235,15 @@ def _load_config() -> Dict[str, Any]:
 
 
 def _mcp_tokens_present(name: str) -> bool:
+    """Through the version seam (hermes' own token storage); the fallback reads
+    the token file only for a safe name and only counts a real access token."""
+    from . import parley_integration_backends as backends
+    b = backends.current()
     try:
-        from tools.mcp_oauth import HermesTokenStorage  # type: ignore
-        return bool(HermesTokenStorage(name).has_cached_tokens())
+        return bool(b.tokens_present(name))
     except Exception:
-        return (hermes_home() / "mcp-tokens" / f"{name}.json").exists()
+        logger.debug("[parley] integrations: token check for %r failed", name, exc_info=True)
+        return backends.Backend().tokens_present(name)
 
 
 def _env_refs(cfg: Dict[str, Any]) -> List[str]:
@@ -246,7 +275,9 @@ def enumerate_mcp(config: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any
         transport = "http" if cfg.get("url") else ("stdio" if cfg.get("command") else "unknown")
         auth = cfg.get("auth") or ("header" if isinstance(cfg.get("headers"), dict)
                                    and any(str(k).lower() == "authorization" for k in cfg["headers"]) else "")
-        lines = [f"{transport} · {cfg.get('url') or cfg.get('command') or '?'}"]
+        from . import parley_url_guard as _guard
+        where = _guard.display(str(cfg["url"])) if cfg.get("url") else str(cfg.get("command") or "?")
+        lines = [f"{transport} · {where}"]
         connected: Optional[bool]
         worst = "UNKNOWN"
         if not enabled:
@@ -716,11 +747,13 @@ ENUMERATORS: List[Callable[[], List[Dict[str, Any]]]] = [
 
 LIST_TTL_S = 20
 _list_cache: Dict[str, Any] = {"at": 0.0, "items": None}
+_list_lock = threading.Lock()
 
 
 def invalidate_list_cache() -> None:
-    _list_cache["at"] = 0.0
-    _list_cache["items"] = None
+    with _list_lock:
+        _list_cache["at"] = 0.0
+        _list_cache["items"] = None
 
 
 def _with_actions(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -740,12 +773,32 @@ def list_items() -> List[Dict[str, Any]]:
     LIST_TTL_S (Settings loads the list on open AND close); one broken
     enumerator never hides the others."""
     now = time.time()
-    cached = _list_cache.get("items")
-    if cached is not None and now - float(_list_cache.get("at") or 0) < LIST_TTL_S:
-        return [_with_actions(_apply_cache(dict(it))) for it in cached]
+    with _list_lock:
+        cached = _list_cache.get("items")
+        fresh = cached is not None and now - float(_list_cache.get("at") or 0) < LIST_TTL_S
+    if fresh:
+        return [_with_actions(_apply_cache(dict(it))) for it in cached] + _flow_status_items()
     items = _enumerate_all()
-    _list_cache["at"], _list_cache["items"] = now, [dict(it) for it in items]
-    return [_with_actions(it) for it in items]
+    with _list_lock:
+        _list_cache["at"], _list_cache["items"] = now, [dict(it) for it in items]
+    return [_with_actions(it) for it in items] + _flow_status_items()
+
+
+def _flow_status_items() -> List[Dict[str, Any]]:
+    """When hermes' sign-in machinery could not be loaded, say so as a row
+    (never a silently empty Add list)."""
+    try:
+        from . import parley_integration_backends as backends
+        b = backends.current()
+    except Exception as e:
+        reason = f"{type(e).__name__}: {e}"
+    else:
+        if b.available:
+            return []
+        reason = b.reason
+    return [_item("other", "flows", "Connect / Add / Remove", connected=None, worst="WARN",
+                  report=f"unavailable on this Hermes version: {reason}\nStatus and Test still work.",
+                  can_run=False, description="unavailable on this Hermes version")]
 
 
 def _enumerate_all() -> List[Dict[str, Any]]:
@@ -915,6 +968,7 @@ def remove_custom(name: str) -> bool:
         spec = load_custom(f)
         if spec and spec["name"] == name:
             f.unlink()
+            cache().drop(item_id("custom", name))
             invalidate_list_cache()
             return True
     return False

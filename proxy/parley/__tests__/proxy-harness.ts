@@ -19,6 +19,7 @@
  *
  * Replaces the WS-shaped `proxy-harness.ts` deleted in step 6a.
  */
+import { csrfCheck } from '../../http/csrf.ts';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -588,6 +589,14 @@ export async function startRig(opts: { mode?: FakeMode } = {}): Promise<ProxyRig
     const url = new URL(req.url || '/', 'http://x');
     const path = url.pathname;
     const method = req.method || 'GET';
+    // The real proxy's CSRF rule runs before every route (server.ts), so tests
+    // see what a browser would: a foreign Origin on a POST is refused here too.
+    const csrf = csrfCheck(req);
+    if (csrf) {
+      res.writeHead(csrf.status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: csrf.error, message: csrf.message }));
+      return;
+    }
 
     if (method === 'POST' && path === '/api/parley/messages') {
       return parley.handleParleyMessage(req, res);
@@ -632,17 +641,17 @@ export async function startRig(opts: { mode?: FakeMode } = {}): Promise<ProxyRig
     if (method === 'GET' && path === '/api/parley/health/catalog') return parley.handleParleyHealthCatalog(req, res);
     if (method === 'POST' && path === '/api/parley/health/custom') return parley.handleParleyHealthCustomAdd(req, res);
     const catAdd = method === 'POST' && path.match(/^\/api\/parley\/health\/catalog\/([^/]+)\/add$/);
-    if (catAdd) return parley.handleParleyHealthCatalogAdd(req, res, decodeURIComponent(catAdd[1]));
+    if (catAdd) return parley.handleParleyHealthCatalogAdd(req, res, parley.healthSegment(catAdd[1]));
     const flowGet = method === 'GET' && path.match(/^\/api\/parley\/health\/flows\/([^/]+)$/);
-    if (flowGet) return parley.handleParleyHealthFlow(req, res, decodeURIComponent(flowGet[1]), false);
+    if (flowGet) return parley.handleParleyHealthFlow(req, res, parley.healthSegment(flowGet[1]), false);
     const flowCancel = method === 'POST' && path.match(/^\/api\/parley\/health\/flows\/([^/]+)\/cancel$/);
-    if (flowCancel) return parley.handleParleyHealthFlow(req, res, decodeURIComponent(flowCancel[1]), true);
+    if (flowCancel) return parley.handleParleyHealthFlow(req, res, parley.healthSegment(flowCancel[1]), true);
     const healthAction = method === 'POST' && path.match(/^\/api\/parley\/health\/([^/]+)\/actions\/([^/]+)$/);
-    if (healthAction) return parley.handleParleyHealthAction(req, res, decodeURIComponent(healthAction[1]), decodeURIComponent(healthAction[2]));
+    if (healthAction) return parley.handleParleyHealthAction(req, res, parley.healthSegment(healthAction[1]), parley.healthSegment(healthAction[2]));
     const oauthCb = method === 'GET' && path.match(/^\/api\/parley\/integrations\/oauth\/callback\/([^/]+)$/);
-    if (oauthCb) return parley.handleParleyOAuthCallback(req, res, decodeURIComponent(oauthCb[1]));
+    if (oauthCb) return parley.handleParleyOAuthCallback(req, res, parley.healthSegment(oauthCb[1]));
     const healthRun = method === 'POST' && path.match(/^\/api\/parley\/health\/([^/]+)\/run$/);
-    if (healthRun) return parley.handleParleyHealthRun(req, res, decodeURIComponent(healthRun[1]));
+    if (healthRun) return parley.handleParleyHealthRun(req, res, parley.healthSegment(healthRun[1]));
     if (method === 'GET' && path === '/api/parley/usage') return parley.handleParleyUsage(req, res);
     if (method === 'GET' && path === '/api/parley/skills') return parley.handleParleySkills(req, res);
     // Agent text files — mirrors server.ts.

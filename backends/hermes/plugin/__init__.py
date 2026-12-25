@@ -761,7 +761,8 @@ class ParleyAdapter(BasePlatformAdapter):
             "/v1/conversations/search", self._handle_search_conversations
         )
 
-        self._runner = web.AppRunner(self._app)
+        from .parley_access_log import PathOnlyAccessLogger
+        self._runner = web.AppRunner(self._app, access_log_class=PathOnlyAccessLogger)
         await self._runner.setup()
         self._site = web.TCPSite(self._runner, self._host, self._port)
         await self._site.start()
@@ -832,6 +833,12 @@ class ParleyAdapter(BasePlatformAdapter):
         if _active_adapter is self:
             _active_adapter = None
         self._loop = None
+
+        # Integrations: cancel live connect/add flows and let their workers roll
+        # back (bounded) instead of dying mid-commit with the process.
+        with contextlib.suppress(Exception):
+            from . import parley_integration_flows as _iflows
+            await asyncio.get_running_loop().run_in_executor(None, _iflows.shutdown, 5.0)
 
         # Cancel the session poller before tearing down the WS so it can't
         # fire envelopes into a half-closed socket.

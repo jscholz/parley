@@ -1,13 +1,18 @@
-"""Integrations flows behind the version seam: the hermes-1.0 adapter (hermes'
-own OAuth worker, mcp_ops, runtime reload), add-by-URL, Remove, and backend
-selection — hermes stubbed, the flow document and routes real."""
+"""Integrations flows over the version seam, against a stateful fake of each
+hermes line (config, token store, live server set, IdP). Assertions are on
+what a user or the agent would observe: flow documents, config, tokens, the
+live set, the pane's rows — not on which fake function was called.
+
+Every test that is not line-specific runs on both lines (``line`` param)."""
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
+import logging
+import secrets
 import sys
 import threading
+import time
 import types
 
 import pytest
@@ -16,8 +21,11 @@ from .. import parley_integration_backends as backends
 from .. import parley_integration_flows as flows
 from .. import parley_integrations as integ
 from .. import parley_route_health as hr
+from .. import parley_url_guard as guard
 from . import fake_dashboard_oauth as fake
 from .test_integrations import home  # noqa: F401  (fixture: stubbed hermes + tmp home)
+
+ORIGIN = "https://agent.example.ts.net"
 
 
 def _run(c):
@@ -32,38 +40,77 @@ class _AuthRequired(Exception):
     pass
 
 
-@pytest.fixture()
-def h1(home, monkeypatch):
-    """hermes 1.0 surface: tools.mcp.auth.flows, tools.connectors.mcp_oauth
-    (run_worker / cancel_attempt / _ACTIVE), tools.connectors.mcp_ops,
-    tools.mcp.manager / runtime, tools.mcp.auth.storage."""
-    st = {"workers": [], "reloads": [], "plain": [], "saved": [], "removed": [], "tokens_removed": [], "cancelled": []}
-    mods = {n: types.ModuleType(n) for n in (
-        "tools", "tools.mcp", "tools.mcp.auth", "tools.mcp.auth.flows", "tools.mcp.auth.storage", "tools.mcp.manager",
-        "tools.mcp.runtime", "tools.connectors", "tools.connectors.mcp_oauth", "tools.connectors.mcp_ops")}
-    for n in ("tools", "tools.mcp", "tools.mcp.auth", "tools.connectors"):
-        mods[n].__path__ = []  # type: ignore[attr-defined]
-    fl = mods["tools.mcp.auth.flows"]
-    fl.DashboardOAuthFlow, fl.exception_message = fake.DashboardOAuthFlow, fake.exception_message
-    fl.dashboard_oauth_flow, fl.get_dashboard_oauth_flow = fake.dashboard_oauth_flow, fake.get_dashboard_oauth_flow
-    mo = mods["tools.connectors.mcp_oauth"]
+class World:
+    """One fake hermes: what is on disk and what is live."""
+
+    def __init__(self, line: str):
+        self.line = line
+        self.tokens: dict = {}             # server -> {"access_token", "refresh_token", "client_id"}
+        self.live: set = set()             # servers the running gateway serves
+        self.registrations: list = []      # redirect_uris the IdP saw registered (DCR), in order
+        self.codes: dict = {}              # code -> verifier the IdP expects
+        self.secrets_seen: list = []       # every token / code / verifier value minted
+        self.reject_save: set = set()
+        self.publish_url = "https://idp.example/authorize?client_id={cid}&redirect_uri={ru}&state={state}&code_challenge=c"
+        self.token_cleanup_fails = False
+        self.plain_registered = True
+        self.never_publish = False
+
+    @property
+    def servers(self) -> dict:
+        return _cfg()["mcp_servers"]
+
+
+def _install_world(monkeypatch, w: World) -> None:
+    from urllib.parse import quote
+    mods: dict = {}
+
+    def mod(name: str, pkg: bool = False):
+        m = types.ModuleType(name)
+        if pkg:
+            m.__path__ = []  # type: ignore[attr-defined]
+        mods[name] = m
+        return m
+    tools = mod("tools", True)
+    conn = mod("tools.connectors", True)
+    mo = mod("tools.connectors.mcp_oauth")
     mo._COMMIT_GUARD, mo._ACTIVE = threading.Lock(), {}
 
-    def run_worker(hermes_home, server_name, cfg, reconnect_live, *, flow, on_done=None, env=None,
-                   on_commit=None, reuse_saved=False, origin="user"):
-        st["workers"].append({"home": hermes_home, "server": server_name, "cfg": dict(cfg), "reconnect_live": reconnect_live,
-                              "redirect_uri": flow.redirect_uri, "origin": origin, "reuse_saved": reuse_saved,
-                              "active": mo._ACTIVE.get((hermes_home, server_name)) is flow})
+    def run_worker(hermes_home, server_name, cfg, reconnect_live, *, flow, on_done=None, env=None, on_commit=None,
+                   reuse_saved=False, **kw):
+        """hermes' worker, as far as Parley can observe it: drop the old grant
+        and client registration, DCR with the flow's redirect URI, wait for the
+        browser, commit (unless cancelled), reconnect a server already live."""
+        backup = dict(w.tokens.get(server_name) or {})
+        w.tokens.pop(server_name, None)
+        committed = False
         try:
-            with fake.dashboard_oauth_flow(flow):
-                asyncio.run(flow.publish_authorization_url("https://idp.example/authorize?client_id=dcr-1&state=S1"))
-                code, _s, _i = asyncio.run(flow.wait_for_callback(timeout=5))
-                if code == "bad":
-                    raise RuntimeError("token exchange failed: invalid_grant")
-                st["saved"].append((server_name, dict(cfg)))
-                flow.tools = [{"name": "lookup", "description": "Look up"}]
-                flow.mark_approved()
+            if w.never_publish:
+                time.sleep(3)
+                raise RuntimeError("no authorization URL")
+            cid = "dcr-" + secrets.token_hex(3)
+            w.registrations.append(flow.redirect_uri)
+            state = secrets.token_urlsafe(16)
+            asyncio.run(flow.publish_authorization_url(w.publish_url.format(cid=cid, ru=quote(flow.redirect_uri, safe=""), state=state)))
+            code, _s, _i = asyncio.run(flow.wait_for_callback(timeout=5))
+            if code not in w.codes:
+                raise RuntimeError("token exchange failed: invalid_grant")
+            with mo._COMMIT_GUARD:
+                if flow.cancelled:
+                    raise RuntimeError("canceled")
+                if server_name in w.reject_save:
+                    raise RuntimeError(f"'{server_name}' was rejected: suspicious command/args configuration")
+                at, rt = "at-" + secrets.token_urlsafe(8), "rt-" + secrets.token_urlsafe(8)
+                w.secrets_seen += [at, rt]
+                w.tokens[server_name] = {"access_token": at, "refresh_token": rt, "client_id": cid}
+                w.servers[server_name] = dict(cfg)
+                flow.committed = committed = True
+            flow.tools = [{"name": "lookup", "description": "Look up"}]
+            flow.mark_approved()
         except Exception as exc:
+            if not committed:
+                if backup:
+                    w.tokens[server_name] = backup
             flow.mark_error(fake.exception_message(exc))
         finally:
             flow.mark_worker_done()
@@ -73,180 +120,575 @@ def h1(home, monkeypatch):
     mo.run_worker = run_worker
 
     def cancel_attempt(flow):
-        st["cancelled"].append(flow.flow_id)
+        with mo._COMMIT_GUARD:
+            if getattr(flow, "committed", False):
+                return True
+            flow.cancelled = True
         flow.mark_error("canceled", cancelled=True)
         return False
     mo.cancel_attempt = cancel_attempt
-    mods["tools.mcp.manager"].retry_mcp_connections_now = lambda: st["reloads"].append("retry")
-    ops = mods["tools.connectors.mcp_ops"]
-    ops.reconcile_and_register_server = lambda name: st["reloads"].append(name) or True
-
-    def plain(name, cfg, env):
-        st["plain"].append((name, dict(cfg), dict(env)))
-        if "needs-signin" in cfg["url"] or "late-auth" in cfg["url"]:
-            raise _AuthRequired("401 Unauthorized")
-        if "broken" in cfg["url"]:
-            raise RuntimeError("Not Found")
-        _cfg()["mcp_servers"][name] = dict(cfg)
-        return types.SimpleNamespace(probed_tools=("ping", "echo"), registered=True, registration_error="")
-    ops.probe_and_commit_plain_install = plain
-
-    def remove_plain(name):
-        _cfg()["mcp_servers"].pop(name)
-        st["removed"].append(name)
-    ops.remove_plain_server = remove_plain
-    mods["tools.mcp.auth.storage"].remove_oauth_tokens = lambda name: st["tokens_removed"].append(name)
-    for n, m in mods.items():
-        monkeypatch.setitem(sys.modules, n, m)
-    mods["tools"].mcp, mods["tools"].connectors = mods["tools.mcp"], mods["tools.connectors"]
+    tools.connectors, conn.mcp_oauth = conn, mo
     mc = sys.modules["hermes_cli.mcp_config"]
-    mc._get_mcp_servers = lambda: dict(_cfg()["mcp_servers"])
-    mc.probe_failure_class = lambda exc: "auth_required" if isinstance(exc, _AuthRequired) else "connect_failed"
+    mc._get_mcp_servers = lambda: dict(w.servers)
 
     def save(name, cfg):
-        st["saved"].append((name, dict(cfg)))
-        _cfg()["mcp_servers"][name] = dict(cfg)
+        if name in w.reject_save:
+            return False
+        w.servers[name] = dict(cfg)
         return True
     mc._save_mcp_server = save
-    probed: list = []
-    st["asked"] = probed
-    monkeypatch.setattr(flows, "asks_for_oauth", lambda url: probed.append(url) or "needs-signin" in url)
+    mc._remove_mcp_server = lambda name: w.servers.pop(name, None) is not None
+    mc.probe_failure_class = lambda exc: "auth_required" if isinstance(exc, _AuthRequired) else "connect_failed"
+
+    def probe_single(name, cfg, connect_timeout=None, details=None):
+        if "needs-signin" in cfg["url"] or "late-auth" in cfg["url"]:
+            raise _AuthRequired("401")
+        if "broken" in cfg["url"]:
+            raise RuntimeError("Not Found: internal stack detail at 10.1.2.3:8080")
+        return [("ping", "Ping"), ("echo", "Echo")]
+    mc._probe_single_server = probe_single
+
+    def reconcile():
+        added = sorted(n for n, c in w.servers.items() if n not in w.live and c.get("enabled", True) is not False
+                       and (c.get("auth") != "oauth" or n in w.tokens))
+        removed = sorted(n for n in w.live if n not in w.servers)
+        w.live = (w.live - set(removed)) | set(added)
+        return {"added": added, "removed": removed, "pending": []}
+
+    def remove_tokens(name):
+        if w.token_cleanup_fails:
+            raise PermissionError("EACCES on mcp-tokens")
+        w.tokens.pop(name, None)
+
+    if w.line == "1.0":
+        mcp = mod("tools.mcp", True)
+        auth = mod("tools.mcp.auth", True)
+        fl = mod("tools.mcp.auth.flows")
+        fl.DashboardOAuthFlow, fl.exception_message = fake.DashboardOAuthFlow, fake.exception_message
+        fl.dashboard_oauth_flow, fl.get_dashboard_oauth_flow = fake.dashboard_oauth_flow, fake.get_dashboard_oauth_flow
+        stg = mod("tools.mcp.auth.storage")
+        stg.HermesTokenStorage = lambda name, **kw: types.SimpleNamespace(has_cached_tokens=lambda: name in w.tokens)
+        stg.remove_oauth_tokens = remove_tokens
+        ops = mod("tools.connectors.mcp_ops")
+
+        def plain(name, cfg, env):
+            tools_ = probe_single(name, cfg)
+            w.servers[name] = dict(cfg)
+            if w.plain_registered:
+                w.live.add(name)
+            return types.SimpleNamespace(probed_tools=tuple(t for t, _ in tools_), registered=w.plain_registered,
+                                         registration_error="" if w.plain_registered else "connect timed out")
+        ops.probe_and_commit_plain_install = plain
+
+        def remove_plain(name):
+            with mo._COMMIT_GUARD:                   # hermes' fence_server_mutation
+                stale = mo._ACTIVE.pop((str(integ.hermes_home()), name), None)
+                if stale is not None:
+                    stale.cancelled = True
+                w.servers.pop(name)
+            if stale is not None:
+                stale.mark_error("canceled", cancelled=True)
+            try:
+                remove_tokens(name)
+            except Exception:
+                pass                                 # hermes swallows token-cleanup errors here
+            reconcile()
+        ops.remove_plain_server = remove_plain
+
+        def reg(name):
+            reconcile()
+            if name in w.servers and w.servers[name].get("enabled", True) is not False:
+                w.live.add(name)
+                return True
+            return False
+        ops.reconcile_and_register_server = reg
+        tools.mcp, mcp.auth, auth.flows, auth.storage, conn.mcp_ops = mcp, auth, fl, stg, ops
+    else:
+        dash = mod("tools.mcp_dashboard_oauth")
+        dash.DashboardOAuthFlow, dash.exception_message = fake.DashboardOAuthFlow, fake.exception_message
+        dash.dashboard_oauth_flow, dash.get_dashboard_oauth_flow = fake.dashboard_oauth_flow, fake.get_dashboard_oauth_flow
+        mo_ = mod("tools.mcp_oauth")
+        mo_.HermesTokenStorage = lambda name, **kw: types.SimpleNamespace(has_cached_tokens=lambda: name in w.tokens)
+        mo_.login_connect_timeout = lambda cfg: 5.0
+        import contextlib
+        mo_.suppress_interactive_oauth = lambda: contextlib.nullcontext()
+        mgr = mod("tools.mcp_oauth_manager")
+        mgr.get_manager = lambda: types.SimpleNamespace(remove=remove_tokens)
+        disc = mod("tools.mcp_tool_discovery")
+        disc.reconcile_mcp_servers_with_config = reconcile
+        disc.register_mcp_servers = lambda servers: w.live.update(servers)
+        disc._clear_connect_failure = lambda name: None
+        tools.mcp_dashboard_oauth, tools.mcp_oauth, tools.mcp_oauth_manager, tools.mcp_tool_discovery = dash, mo_, mgr, disc
+    # Only this fake hermes is importable: a real hermes' tools.* (the gateway's own
+    # hermes, already imported by other tests) must not leak into the fake line.
+    for k in [k for k in sys.modules if (k == "tools" or k.startswith("tools.")) and k not in mods]:
+        monkeypatch.delitem(sys.modules, k, raising=False)
+    if w.line == "0.23":
+        monkeypatch.setitem(sys.modules, "tools.mcp", None)
+    for n, m in mods.items():
+        monkeypatch.setitem(sys.modules, n, m)
+
+
+def _browser_code(w: World) -> str:
+    code = "code-" + secrets.token_urlsafe(8)
+    w.codes[code] = "verifier-" + secrets.token_urlsafe(8)
+    w.secrets_seen += [code, w.codes[code]]
+    return code
+
+
+def _state(view: dict) -> str:
+    from urllib.parse import parse_qs, urlparse
+    return parse_qs(urlparse(view["authorization_url"]).query)["state"][0]
+
+
+@pytest.fixture(params=["0.23", "1.0"])
+def world(request, home, monkeypatch):
+    w = World(request.param)
+    _install_world(monkeypatch, w)
+    monkeypatch.delenv("PARLEY_PUBLIC_ORIGIN", raising=False)
+    # Hermetic: the one pinned probe Parley makes is faked per URL; names resolve to fixed addresses.
+    hosts = {"mcp.tickets.example": "93.184.216.34", "needs-signin.example": "93.184.216.35", "late-auth.example": "93.184.216.36",
+             "broken.example": "93.184.216.37", "redirector.example": "93.184.216.38", "rebind.example": "93.184.216.39",
+             "nas.lan": "192.168.1.20", "mcp.attio.com": "93.184.216.40"}
+    monkeypatch.setattr(guard, "_resolve", lambda host, port: [hosts[host]] if host in hosts else (_ for _ in ()).throw(guard.UrlRefused(f"cannot resolve {host}")))
+    w.probe_gate = None
+
+    def probe(target, **kw):
+        if w.probe_gate is not None:
+            w.probe_gate.wait(10)
+        if "needs-signin" in target.host:
+            return guard.ProbeResult(401, 'Bearer resource_metadata="https://needs-signin.example/.well-known/x"', "")
+        if "redirector" in target.host:
+            return guard.ProbeResult(307, "", "http://169.254.169.254/latest/meta-data/")
+        return guard.ProbeResult(405, "", "")
+    monkeypatch.setattr(guard, "probe", probe)
     flows._flows.clear()
-    backends.use(backends.Hermes1())
-    yield st
+    backends.use(None)
+    yield w
+    for f in list(flows._flows.values()):
+        if hasattr(f, "cancel_requested"):
+            f.cancel_requested.set()
+        if f.dashboard is not None:
+            f.dashboard.mark_error("teardown", cancelled=True)
+        if getattr(f, "thread", None) is not None:
+            f.thread.join(5)
+        else:
+            f.worker_done.wait(5)
     backends.use(None)
 
 
-def test_hermes1_oauth_redirects_through_the_proxy_and_hot_loads(h1):
-    view = _run(flows.start_oauth("int-mcp-attio", "https://agent.example.ts.net:3001"))
-    assert view["status"] == "waiting" and view["authorization_url"].startswith("https://idp.example/authorize")
-    w = h1["workers"][0]
-    assert w["redirect_uri"] == "https://agent.example.ts.net:3001/api/parley/integrations/oauth/callback/attio"
-    assert w["reconnect_live"] is True and w["origin"] == "user" and w["reuse_saved"] is False
-    assert w["active"] is True                       # registered like hermes' own start(): remove/newer attempts fence it
-    assert w["cfg"]["auth"] == "oauth" and w["home"] == str(integ.hermes_home())
-    r = flows.deliver_callback("attio", code="abc", state="S1", error=None)
-    assert r["ok"] is True
-    fid = view["flow_id"]
-    flows.get_flow(fid).worker_done.wait(5)
-    assert flows.get_flow(fid).view()["status"] == "done"
-    assert h1["reloads"] == ["retry", "attio"]       # backoff cleared, then reconciled + registered
-    integ.invalidate_list_cache()
-    it = {i["id"]: i for i in integ.list_items()}["int-mcp-attio"]
-    assert it["worst"] == "OK" and "lookup" in it["report"]
-
-
-def test_hermes1_oauth_failure_and_cancel(h1):
-    view = _run(flows.start_oauth("int-mcp-attio", None))
-    flows.deliver_callback("attio", code="bad", state="S1", error=None)
-    flows.get_flow(view["flow_id"]).worker_done.wait(5)
-    final = flows.get_flow(view["flow_id"]).view()
-    assert final["status"] == "error" and "invalid_grant" in final["error"]
-    assert h1["reloads"] == []                       # nothing to load after a failed sign-in
-    view = _run(flows.start_oauth("int-mcp-attio", None))
-    assert flows.cancel_flow(view["flow_id"])["status"] == "cancelled"
-    assert h1["cancelled"] == [view["flow_id"]]      # hermes' cancel_attempt (commit fence), not a bare mark_error
-    flows.get_flow(view["flow_id"]).worker_done.wait(5)
-    assert flows.get_flow(view["flow_id"]).view()["status"] == "cancelled"
-
-
-def _settle(view):
-    flows.get_flow(view["flow_id"]).worker_done.wait(5)
+def _settle(view, timeout=10):
+    flows.get_flow(view["flow_id"]).worker_done.wait(timeout)
     return flows.get_flow(view["flow_id"]).view()
 
 
-def test_add_by_url_is_in_every_catalog_and_hermes1_has_nothing_else(h1):
-    cat = flows.catalog()
-    assert [c["provider"] for c in cat] == [flows.ADD_BY_URL]
-    assert [f["id"] for f in cat[0]["fields"]] == ["name", "url"] and all(f["secret"] is False for f in cat[0]["fields"])
-
-
-def test_add_by_url_plain_server_is_saved_and_loaded(h1):
-    view = flows.start_add(flows.ADD_BY_URL, {"name": "Tickets", "url": "https://mcp.tickets.example/mcp"})
-    assert view["kind"] == "install" and view["item_id"] == "int-mcp-tickets" and view["status"] == "waiting"
-    final = _settle(view)
-    assert final["status"] == "done" and "2 tool(s)" in final["message"]
-    assert h1["plain"] == [("tickets", {"url": "https://mcp.tickets.example/mcp"}, {})]
+def _items():
     integ.invalidate_list_cache()
-    it = {i["id"]: i for i in integ.list_items()}["int-mcp-tickets"]
-    assert it["worst"] == "OK" and "echo" in it["report"]
-    assert [a["id"] for a in it["integration"]["actions"]] == ["connect", "remove"]
+    return {i["id"]: i for i in integ.list_items()}
 
 
-def test_add_by_url_server_that_asks_for_signin_is_saved_as_oauth(h1):
+def _connect(origin=ORIGIN, item="int-mcp-attio"):
+    return _run(flows.run_action(item, "connect", {"origin": origin}))
+
+
+# ── detection ─────────────────────────────────────────────────────────────
+
+def test_the_right_line_is_detected(world):
+    b = backends.current()
+    assert b.available and b.name == ("hermes-1.0" if world.line == "1.0" else "hermes-0.23")
+
+
+def test_a_broken_line_is_reported_on_the_pane_not_hidden(world, monkeypatch):
+    victim = "tools.connectors.mcp_oauth"
+    monkeypatch.delattr(sys.modules[victim], "cancel_attempt")
+    backends.use(None)
+    b = backends.current()
+    assert not b.available and "cancel_attempt" in b.reason
+    row = _items()["int-other-flows"]
+    assert row["worst"] == "WARN" and "unavailable on this Hermes version" in row["report"] and "cancel_attempt" in row["report"]
+    assert flows.catalog() == []
+    with pytest.raises(flows.FlowError) as ei:
+        flows.start_add(flows.ADD_BY_URL, {"name": "x1", "url": "https://mcp.tickets.example/mcp"})
+    assert ei.value.status == 501 and "cancel_attempt" in str(ei.value)
+    with pytest.raises(flows.FlowError) as ei:
+        _connect()
+    assert ei.value.status == 501
+
+
+# ── Connect ───────────────────────────────────────────────────────────────
+
+def test_connect_signs_in_through_the_proxy_origin_and_loads_the_server(world):
+    view = _connect()
+    assert view["status"] == "waiting" and view["authorization_url"].startswith("https://idp.example/authorize")
+    assert world.registrations == [f"{ORIGIN}/api/parley/integrations/oauth/callback/attio"]
+    r = flows.deliver_callback("attio", code=_browser_code(world), state=_state(view), error=None)
+    assert r["ok"] is True
+    final = _settle(view)
+    assert final["status"] == "done"
+    assert "attio" in world.tokens and "attio" in world.live
+    it = _items()["int-mcp-attio"]
+    assert it["worst"] == "OK" and it["integration"]["connected"] is True and "lookup" in it["report"]
+
+
+def test_callback_completes_only_the_waiting_flow_for_that_server_once(world, monkeypatch):
+    view = _connect()
+    st = _state(view)
+    assert flows.deliver_callback("attio", code="x", state="forged", error=None)["status"] == "expired"
+    assert flows.deliver_callback("linear", code="x", state=st, error=None)["status"] == "expired"   # wrong server
+    assert flows.deliver_callback("attio", code=_browser_code(world), state=st, error=None)["ok"] is True
+    assert _settle(view)["status"] == "done"
+    assert flows.deliver_callback("attio", code=_browser_code(world), state=st, error=None)["ok"] is False   # replay
+    # a callback after the short lifetime is refused even with the right state
+    view = _connect()
+    monkeypatch.setattr(flows, "CALLBACK_TTL_S", -1)
+    assert flows.deliver_callback("attio", code=_browser_code(world), state=_state(view), error=None)["status"] == "expired"
+    flows.cancel_flow(view["flow_id"])
+    assert _settle(view)["status"] == "cancelled"
+
+
+def test_provider_refusal_ends_the_flow_without_touching_the_old_grant(world):
+    world.tokens["attio"] = {"access_token": "old-at", "refresh_token": "old-rt", "client_id": "c0"}
+    view = _connect()
+    r = flows.deliver_callback("attio", code=None, state=_state(view), error="access_denied<script>")
+    assert r["ok"] is False and "<script>" not in r["message"]
+    final = _settle(view)
+    assert final["status"] == "error"
+    assert world.tokens["attio"]["access_token"] == "old-at"        # rolled back
+
+
+@pytest.mark.parametrize("origin,why", [
+    ("http://agent.example.ts.net", "https"),
+    ("https://agent.example.ts.net/evil/path", "not a valid origin"),
+    ("javascript:alert(1)", "not a valid origin"),
+    (None, "no Parley address"),
+])
+def test_connect_refuses_a_redirect_origin_that_is_not_a_bare_https_origin(world, origin, why):
+    with pytest.raises(flows.FlowError, match=why):
+        _connect(origin=origin)
+    assert world.registrations == []
+
+
+def test_loopback_http_origin_is_allowed(world):
+    view = _connect(origin="http://127.0.0.1:3001")
+    assert world.registrations == ["http://127.0.0.1:3001/api/parley/integrations/oauth/callback/attio"]
+    flows.cancel_flow(view["flow_id"])
+    _settle(view)
+
+
+def test_moving_to_another_allowed_origin_re_registers(world):
+    view = _connect()
+    flows.deliver_callback("attio", code=_browser_code(world), state=_state(view), error=None)
+    assert _settle(view)["status"] == "done"
+    view = _connect(origin="https://parley.example.com")
+    flows.deliver_callback("attio", code=_browser_code(world), state=_state(view), error=None)
+    assert _settle(view)["status"] == "done"
+    assert world.registrations == [f"{ORIGIN}/api/parley/integrations/oauth/callback/attio",
+                                   "https://parley.example.com/api/parley/integrations/oauth/callback/attio"]
+
+
+def test_a_non_https_authorization_page_is_never_handed_to_the_browser(world):
+    world.publish_url = "javascript:alert(document.domain)//?client_id={cid}&redirect_uri={ru}&state={state}"
+    view = _connect()
+    assert view["status"] in ("error", "cancelled") and "authorization_url" not in view
+    final = _settle(view)
+    assert "authorization_url" not in final and "attio" not in world.tokens
+
+
+def test_connect_rechecks_the_saved_address(world):
+    world.servers["meta"] = {"url": "http://169.254.169.254/latest/", "auth": "oauth"}
+    with pytest.raises(flows.FlowError, match="not allowed"):
+        _connect(item="int-mcp-meta")
+    assert world.registrations == []
+
+
+def test_a_stuck_start_is_cancelled_and_frees_the_server(world):
+    world.never_publish = True
+
+    async def quick(self, timeout=30.0):
+        raise TimeoutError("Timed out waiting for MCP authorization URL")
+    orig = fake.DashboardOAuthFlow.wait_for_authorization_url
+    fake.DashboardOAuthFlow.wait_for_authorization_url = quick
+    try:
+        view = _connect()
+    finally:
+        fake.DashboardOAuthFlow.wait_for_authorization_url = orig
+    assert view["status"] in ("error", "cancelled")
+    assert flows.get_flow(view["flow_id"]).dashboard.cancelled is True     # hermes' cancel, not a bare mark_error
+    _settle(view)
+    world.never_publish = False
+    view = _connect()                       # the server is free again
+    flows.cancel_flow(view["flow_id"])
+    _settle(view)
+
+
+def test_cancel_after_commit_keeps_the_sign_in(world):
+    view = _connect()
+    flows.deliver_callback("attio", code=_browser_code(world), state=_state(view), error=None)
+    flows.get_flow(view["flow_id"]).dashboard._done.wait(5)
+    flows.cancel_flow(view["flow_id"])
+    assert _settle(view)["status"] == "done" and "attio" in world.tokens
+
+
+# ── races ─────────────────────────────────────────────────────────────────
+
+def test_remove_during_a_sign_in_wins_and_stays_removed(world):
+    world.tokens["attio"] = {"access_token": "old-at", "refresh_token": "old-rt", "client_id": "c0"}
+    view = _connect()
+    st = _state(view)
+    out = _run(flows.run_action("int-mcp-attio", "remove", {}))
+    assert out["status"] == "done"
+    # the late browser redirect finds nothing to complete
+    assert flows.deliver_callback("attio", code=_browser_code(world), state=st, error=None)["ok"] is False
+    assert flows.get_flow(view["flow_id"]).view()["status"] == "cancelled"
+    assert "attio" not in world.servers and "attio" not in world.tokens and "attio" not in world.live
+    assert integ.cache().get("int-mcp-attio") is None
+    assert "int-mcp-attio" not in _items()
+
+
+def test_remove_during_an_add_waits_for_it_and_nothing_comes_back(world):
+    world.probe_gate = threading.Event()
+    view = flows.start_add(flows.ADD_BY_URL, {"name": "tickets", "url": "https://mcp.tickets.example/mcp"})
+    threading.Timer(0.3, world.probe_gate.set).start()
+    # the row does not exist yet, so remove it the way the pane can't — directly
+    with pytest.raises(flows.FlowError) as ei:
+        flows._remove_mcp("tickets", "int-mcp-tickets")
+    assert ei.value.status == 404                  # the add was cancelled before it saved anything
+    final = _settle(view)
+    assert final["status"] == "cancelled"
+    assert "tickets" not in world.servers and "tickets" not in world.live
+
+
+def test_cancelled_add_is_really_stopped(world):
+    world.probe_gate = threading.Event()
+    view = flows.start_add(flows.ADD_BY_URL, {"name": "tickets", "url": "https://mcp.tickets.example/mcp"})
+    r = flows.cancel_flow(view["flow_id"])
+    assert r["status"] == "waiting"                # still unwinding: no second flow may start yet
+    with pytest.raises(flows.FlowError) as ei:
+        flows.start_add(flows.ADD_BY_URL, {"name": "tickets", "url": "https://mcp.tickets.example/mcp"})
+    assert ei.value.status == 409
+    world.probe_gate.set()
+    assert _settle(view)["status"] == "cancelled"
+    assert "tickets" not in world.servers
+
+
+def test_flow_slots_cannot_be_exhausted_for_ever(world):
+    world.probe_gate = threading.Event()
+    views = [flows.start_add(flows.ADD_BY_URL, {"name": f"s{i}", "url": "https://mcp.tickets.example/mcp"}) for i in range(flows.MAX_LIVE_FLOWS)]
+    with pytest.raises(flows.FlowError) as ei:
+        flows.start_add(flows.ADD_BY_URL, {"name": "one-more", "url": "https://mcp.tickets.example/mcp"})
+    assert ei.value.status == 429
+    world.probe_gate.set()
+    for v in views:
+        _settle(v)
+    flows.start_add(flows.ADD_BY_URL, {"name": "one-more", "url": "https://mcp.tickets.example/mcp"})
+
+
+def test_the_probe_has_a_wall_clock_deadline():
+    """A server that drips one header byte at a time cannot hold the worker."""
+    import socket as s_
+    srv = s_.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    stop = threading.Event()
+
+    def drip():
+        c, _ = srv.accept()
+        c.recv(65536)
+        c.sendall(b"HTTP/1.1 200 OK\r\n")
+        while not stop.is_set():
+            try:
+                c.sendall(b"X")
+            except OSError:
+                return
+            time.sleep(0.2)
+    threading.Thread(target=drip, daemon=True).start()
+    t = guard.check(f"http://127.0.0.1:{srv.getsockname()[1]}/mcp")
+    t0 = time.monotonic()
+    res = guard.probe(t, deadline_s=1.0)
+    stop.set()
+    assert res.status == 0 and time.monotonic() - t0 < 3
+
+
+# ── Add by URL ────────────────────────────────────────────────────────────
+
+def test_add_by_url_plain_server_is_saved_and_loaded(world):
+    final = _settle(flows.start_add(flows.ADD_BY_URL, {"name": "Tickets", "url": "https://mcp.tickets.example/mcp"}))
+    assert final["status"] == "done" and "2 tool(s)" in final["message"]
+    assert world.servers["tickets"] == {"url": "https://mcp.tickets.example/mcp"} and "tickets" in world.live
+    it = _items()["int-mcp-tickets"]
+    assert it["worst"] == "OK" and [a["id"] for a in it["integration"]["actions"]] == ["connect", "remove"]
+
+
+def test_add_by_url_reports_a_server_the_agent_did_not_load(world):
+    if world.line == "0.23":
+        pytest.skip("0.23 has no registration report")
+    world.plain_registered = False
+    sys.modules["tools.connectors.mcp_ops"].reconcile_and_register_server = lambda name: False
+    final = _settle(flows.start_add(flows.ADD_BY_URL, {"name": "tickets", "url": "https://mcp.tickets.example/mcp"}))
+    assert final["status"] == "done" and "not loaded it yet" in final["message"]
+    assert _items()["int-mcp-tickets"]["worst"] == "WARN"
+
+
+def test_add_by_url_server_that_asks_for_signin_is_saved_as_oauth(world):
     final = _settle(flows.start_add(flows.ADD_BY_URL, {"name": "crm", "url": "https://needs-signin.example/mcp"}))
     assert final["status"] == "done" and "press Connect" in final["message"]
-    assert ("crm", {"url": "https://needs-signin.example/mcp", "auth": "oauth"}) in h1["saved"]
-    assert h1["plain"] == []          # the 401 + Bearer answer short-cuts hermes' slow plain probe
-    integ.invalidate_list_cache()
-    it = {i["id"]: i for i in integ.list_items()}["int-mcp-crm"]
+    assert world.servers["crm"] == {"url": "https://needs-signin.example/mcp", "auth": "oauth"}
+    it = _items()["int-mcp-crm"]
     assert it["worst"] == "WARN" and it["integration"]["connected"] is False
     assert it["integration"]["actions"][0] == {"id": "connect", "label": "Connect", "flow": "oauth"}
 
 
-def test_add_by_url_falls_back_to_hermes_auth_classification(h1):
-    final = _settle(flows.start_add(flows.ADD_BY_URL, {"name": "late", "url": "https://late-auth.example/mcp"}))
-    assert final["status"] == "done" and "press Connect" in final["message"]
-    assert _cfg()["mcp_servers"]["late"] == {"url": "https://late-auth.example/mcp", "auth": "oauth"}
-
-
-def test_add_by_url_unreachable_server_saves_nothing(h1):
+def test_add_by_url_failure_does_not_echo_the_servers_words(world):
     final = _settle(flows.start_add(flows.ADD_BY_URL, {"name": "nope", "url": "https://broken.example/mcp"}))
-    assert final["status"] == "error" and "Not Found" in final["error"]
-    assert "nope" not in _cfg()["mcp_servers"] and not h1["saved"]
+    assert final["status"] == "error" and "did not answer as an MCP server" in final["error"]
+    assert "10.1.2.3" not in final["error"] and "nope" not in world.servers
+
+
+def test_add_by_url_refuses_a_redirecting_server(world):
+    final = _settle(flows.start_add(flows.ADD_BY_URL, {"name": "redir", "url": "https://redirector.example/mcp"}))
+    assert final["status"] == "error" and "redirect" in final["error"] and "redir" not in world.servers
+
+
+@pytest.mark.parametrize("url,ok", [
+    ("http://169.254.169.254/latest/meta-data/", False),
+    ("https://169.254.169.254/", False),
+    ("http://[fe80::1]/mcp", False),
+    ("http://[::ffff:169.254.169.254]/", False),
+    ("https://metadata.google.internal/", False),
+    ("http://mcp.tickets.example/mcp", False),      # public name over plain http
+    ("http://93.184.216.34/mcp", False),
+    ("https://user:pw@mcp.tickets.example/mcp", False),
+    ("ftp://mcp.tickets.example/", False),
+    ("http://nas.lan:8080/mcp", True),              # private address over http: a local MCP server
+    ("http://127.0.0.1:9000/mcp", True),
+    ("http://localhost:9000/mcp", True),
+    ("http://100.64.3.4/mcp", True),
+    ("https://mcp.tickets.example/mcp", True),
+])
+def test_add_by_url_address_policy(world, url, ok):
+    if ok:
+        flows.start_add(flows.ADD_BY_URL, {"name": "srv", "url": url})
+    else:
+        with pytest.raises(flows.FlowError) as ei:
+            flows.start_add(flows.ADD_BY_URL, {"name": "srv", "url": url})
+        assert ei.value.status == 400
 
 
 @pytest.mark.parametrize("env,status,msg", [
-    ({"name": "Bad Name", "url": "https://x.example"}, 400, "name"),
-    ({"name": "x" * 25, "url": "https://x.example"}, 400, "name"),
-    ({"name": "ok", "url": "ftp://x.example"}, 400, "https://"),
-    ({"name": "ok", "url": "https://user:pw@x.example/mcp"}, 400, "credentials"),
-    ({"name": "ok", "url": "https://x.example", "TOKEN": "s"}, 400, "does not declare"),
-    ({"name": "attio", "url": "https://x.example"}, 409, "already configured"),
+    ({"name": "Bad Name", "url": "https://mcp.tickets.example"}, 400, "name"),
+    ({"name": "x" * 25, "url": "https://mcp.tickets.example"}, 400, "name"),
+    ({"name": "ok", "url": "https://mcp.tickets.example", "TOKEN": "s"}, 400, "does not declare"),
+    ({"name": "attio", "url": "https://mcp.tickets.example"}, 409, "already configured"),
 ])
-def test_add_by_url_validates(h1, env, status, msg):
+def test_add_by_url_validates(world, env, status, msg):
     with pytest.raises(flows.FlowError, match=msg) as ei:
         flows.start_add(flows.ADD_BY_URL, env)
     assert ei.value.status == status
 
 
-def test_hermes1_remove_deletes_config_tokens_and_cached_result(h1):
+# ── Remove ────────────────────────────────────────────────────────────────
+
+def test_remove_deletes_config_tokens_live_and_cached_result(world):
+    world.tokens["attio"] = {"access_token": "a", "refresh_token": "r", "client_id": "c"}
+    world.live.add("attio")
     integ.cache().put("int-mcp-attio", "OK", "connected · 1 tool(s)")
     out = _run(flows.run_action("int-mcp-attio", "remove", {}))
     assert out == {"flow_id": None, "kind": "confirm", "status": "done", "message": "'attio' removed."}
-    assert h1["removed"] == ["attio"] and h1["tokens_removed"] == ["attio"]
-    assert integ.cache().get("int-mcp-attio") is None
-    integ.invalidate_list_cache()
-    assert "int-mcp-attio" not in {i["id"] for i in integ.list_items()}
+    assert "attio" not in world.servers and "attio" not in world.tokens and "attio" not in world.live
+    assert integ.cache().get("int-mcp-attio") is None and "int-mcp-attio" not in _items()
 
 
-def test_legacy_remove_tears_down_live_before_deleting_tokens(home, monkeypatch):
-    order: list = []
-    mc = sys.modules["hermes_cli.mcp_config"]
-    mc._remove_mcp_server = lambda name: order.append(("config", name)) or _cfg()["mcp_servers"].pop(name, None) is not None
-    mgr = types.ModuleType("tools.mcp_oauth_manager")
-    mgr.get_manager = lambda: types.SimpleNamespace(remove=lambda name: order.append(("tokens", name)))
-    disc = types.ModuleType("tools.mcp_tool_discovery")
-    disc.reconcile_mcp_servers_with_config = lambda: order.append(("reconcile",)) or {}
-    loop = types.ModuleType("tools.mcp_tool_loop")
-    loop.reconnect_mcp_server = lambda name: order.append(("reconnect", name))    # must NOT run for a removal
-    tools_pkg = types.ModuleType("tools"); tools_pkg.__path__ = []  # type: ignore[attr-defined]
-    tools_pkg.mcp_tool_discovery = disc
-    for n, m in (("tools", tools_pkg), ("tools.mcp_oauth_manager", mgr), ("tools.mcp_tool_discovery", disc),
-                 ("tools.mcp_tool_loop", loop)):
-        monkeypatch.setitem(sys.modules, n, m)
-    backends.use(backends.LegacyHermes())
+def test_remove_says_so_when_the_sign_in_could_not_be_deleted(world):
+    world.tokens["attio"] = {"access_token": "a", "refresh_token": "r", "client_id": "c"}
+    world.token_cleanup_fails = True
+    out = _run(flows.run_action("int-mcp-attio", "remove", {}))
+    assert out["status"] == "error" and "still on disk" in out["error"]
+    assert "attio" not in world.servers
+
+
+# ── ids, tokens, secrets ──────────────────────────────────────────────────
+
+def test_names_that_fold_alike_get_distinct_rows_and_connect_the_right_server(world):
+    world.servers["my.crm"] = {"url": "https://mcp.attio.com/mcp", "auth": "oauth"}
+    world.servers["my-crm"] = {"url": "https://mcp.attio.com/mcp", "auth": "oauth"}
+    world.servers["MyCRM"] = {"url": "https://mcp.attio.com/mcp", "auth": "oauth"}
+    items = _items()
+    ids = {i["integration"]["provider"]: iid for iid, i in items.items() if i["integration"]["kind"] == "mcp"}
+    assert len({ids["my.crm"], ids["my-crm"], ids["MyCRM"]}) == 3 and all(len(x) <= 32 for x in ids.values())
+    view = _connect(item=ids["MyCRM"])
+    assert flows.get_flow(view["flow_id"]).server == "MyCRM"
+    flows.cancel_flow(view["flow_id"])
+    _settle(view)
+
+
+def test_unsafe_config_keys_are_not_managed(world):
+    world.servers["../auth"] = {"url": "https://mcp.attio.com/mcp", "auth": "oauth"}
+    row = next(i for i in _items().values() if i["integration"].get("provider") == "../auth")
+    assert "actions" not in row["integration"] and row["integration"]["connected"] is False
+    with pytest.raises(flows.FlowError):
+        flows._remove_mcp("../auth", row["id"])
+
+
+def test_token_presence_comes_from_hermes_storage_not_a_file(world):
+    (integ.hermes_home() / "mcp-tokens" / "attio.json").write_text("{}")
+    assert _items()["int-mcp-attio"]["integration"]["connected"] is False
+    world.tokens["attio"] = {"access_token": "a"}
+    assert _items()["int-mcp-attio"]["integration"]["connected"] is True
+
+
+def test_no_token_code_or_verifier_reaches_a_flow_document_or_log(world, caplog):
+    caplog.set_level(logging.DEBUG)
+    docs = []
+    view = _connect()
+    docs.append(view)
+    flows.deliver_callback("attio", code=_browser_code(world), state=_state(view), error=None)
+    docs.append(_settle(view))
+    docs.append(_settle(flows.start_add(flows.ADD_BY_URL, {"name": "nope", "url": "https://broken.example/mcp"})))
+    docs.append(_items())
+    blob = json.dumps(docs) + "\n".join(r.getMessage() for r in caplog.records)
+    blob += (integ._state_dir() / "integrations.json").read_text() if (integ._state_dir() / "integrations.json").exists() else ""
+    leaked = [s for s in world.secrets_seen if s in blob]
+    assert world.secrets_seen and not leaked
+
+
+def test_redact_strips_credentials_from_free_text():
+    t = guard.redact('POST https://idp/token?code=abc123&state=s failed: {"access_token": "at-1", "client_secret": "cs"} Bearer abcdefghij')
+    for s in ("abc123", "at-1", "\"cs\"", "abcdefghij"):
+        assert s not in t
+
+
+def test_mcp_urls_are_shown_without_query_or_credentials(world):
+    world.servers["q"] = {"url": "https://mcp.tickets.example/mcp?api_key=SECRET123"}
+    assert "SECRET123" not in _items()["int-mcp-q"]["report"]
+
+
+def test_catalog_secrets_are_written_only_after_the_flow_is_accepted(home, monkeypatch):
+    saved = {}
+    cfg = sys.modules["hermes_cli.config"]
+    cfg.save_env_value = lambda k, v: saved.__setitem__(k, v)
+    cfg.validate_env_var_name_for_write = lambda k: None
+    D = types.SimpleNamespace
+    entry = D(name="asana", description="", source="", auth=D(type="oauth", env=[D(name="ASANA_SECRET", prompt="", secret=True, required=True)]),
+              transport=D(type="http"), install=None)
+    gate = threading.Event()
+
+    class B(backends.LegacyHermes):
+        def catalog_entry(self, name): return entry
+        def install_catalog(self, e, env): gate.wait(5)
+    backends.use(B())
+    flows._flows.clear()
     try:
-        _run(flows.run_action("int-mcp-linear", "remove", {}))
-        assert order == [("config", "linear"), ("reconcile",), ("tokens", "linear")]
+        v = flows.start_add("asana", {"ASANA_SECRET": "s1"})
         with pytest.raises(flows.FlowError) as ei:
-            _run(flows.run_action("int-mcp-linear", "remove", {}))
-        assert ei.value.status == 404
+            flows.start_add("asana", {"ASANA_SECRET": "s2"})
+        assert ei.value.status == 409 and saved.get("ASANA_SECRET") != "s2"
+        gate.set()
+        assert _settle(v)["status"] == "done" and saved == {"ASANA_SECRET": "s1"}
     finally:
         backends.use(None)
 
 
-def test_routes_add_by_url_and_remove(h1):
+def test_routes_add_by_url_and_remove(world):
     class _A:
         def _check_http_auth(self, r): return True
 
@@ -255,69 +697,9 @@ def test_routes_add_by_url_and_remove(h1):
             self.match_info, self.query, self._b = match or {}, {}, body
         async def json(self): return self._b
     r = _run(hr.handle_catalog(_A(), _R()))
-    assert [c["provider"] for c in json.loads(r.text)["data"]] == [flows.ADD_BY_URL]
-    r = _run(hr.handle_catalog_add(_A(), _R({"provider": flows.ADD_BY_URL},
-                                            {"env": {"name": "docs", "url": "https://docs.example/mcp"}, "origin": "https://h"})))
+    assert json.loads(r.text)["data"][0]["provider"] == flows.ADD_BY_URL
+    r = _run(hr.handle_catalog_add(_A(), _R({"provider": flows.ADD_BY_URL}, {"env": {"name": "docs", "url": "https://mcp.tickets.example/mcp"}})))
     assert r.status == 202
-    final = _settle(json.loads(r.text))
-    assert final["status"] == "done"
+    assert _settle(json.loads(r.text))["status"] == "done"
     r = _run(hr.handle_item_action(_A(), _R({"check_id": "int-mcp-docs", "action": "remove"}, {})))
     assert r.status == 200 and json.loads(r.text)["status"] == "done"
-
-
-def test_asks_for_oauth_reads_401_bearer(monkeypatch):
-    import io
-    import urllib.error
-    import urllib.request
-    answers = {}
-
-    def fake_open(req, timeout=None):
-        code, hdrs = answers[req.full_url]
-        if code == 200:
-            return contextlib.nullcontext(io.BytesIO(b"{}"))
-        raise urllib.error.HTTPError(req.full_url, code, "x", hdrs, io.BytesIO(b""))
-    monkeypatch.setattr(urllib.request, "urlopen", fake_open)
-    answers["https://a/mcp"] = (401, {"WWW-Authenticate": 'Bearer resource_metadata="https://a/.well-known/x"'})
-    answers["https://b/mcp"] = (401, {"WWW-Authenticate": "Basic realm=x"})
-    answers["https://c/mcp"] = (200, {})
-    answers["https://d/mcp"] = (404, {})
-    assert flows.asks_for_oauth("https://a/mcp") is True
-    assert flows.asks_for_oauth("https://b/mcp") is False      # header/basic auth: not a browser sign-in
-    assert flows.asks_for_oauth("https://c/mcp") is False
-    assert flows.asks_for_oauth("https://d/mcp") is False
-
-
-def test_select_by_capability(monkeypatch):
-    def stub(*names):
-        for n in list(sys.modules):
-            if n == "tools" or n.startswith("tools."):
-                monkeypatch.delitem(sys.modules, n, raising=False)
-        pkgs = {"tools"} | {n.rsplit(".", 1)[0] for n in names} | {n.rsplit(".", 2)[0] for n in names if n.count(".") > 1}
-        for n in sorted(pkgs | set(names)):
-            m = types.ModuleType(n)
-            if n in pkgs:
-                m.__path__ = []  # type: ignore[attr-defined]
-            monkeypatch.setitem(sys.modules, n, m)
-    stub("tools.mcp.auth.flows", "tools.connectors.mcp_oauth")
-    assert isinstance(backends.select(), backends.Hermes1)
-    stub("tools.mcp_dashboard_oauth")
-    monkeypatch.setitem(sys.modules, "tools.mcp", None)          # 0.23: no tools/mcp package
-    assert isinstance(backends.select(), backends.LegacyHermes)
-    stub()
-    monkeypatch.setitem(sys.modules, "tools.mcp", None)
-    monkeypatch.setitem(sys.modules, "tools.mcp_dashboard_oauth", None)
-    assert type(backends.select()) is backends.Backend
-
-
-def test_no_backend_answers_501_but_add_by_url_is_listed(home, monkeypatch):
-    monkeypatch.setattr(flows, "asks_for_oauth", lambda url: False)
-    backends.use(backends.Backend())
-    try:
-        with pytest.raises(flows.FlowError) as ei:
-            _run(flows.start_oauth("int-mcp-attio", None))
-        assert ei.value.status == 501
-        assert [c["provider"] for c in flows.catalog()] == [flows.ADD_BY_URL]
-        final = _settle(flows.start_add(flows.ADD_BY_URL, {"name": "x1", "url": "https://x.example/mcp"}))
-        assert final["status"] == "error" and "cannot add" in final["error"]
-    finally:
-        backends.use(None)

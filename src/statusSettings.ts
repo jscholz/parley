@@ -18,6 +18,7 @@ import {
 } from './healthModel.ts';
 import { runItemAction, runCatalogAdd } from './integrationFlows.ts';
 import { pickIntegration } from './integrationPicker.ts';
+import { safeBrowserUrl } from './util/safeUrl.ts';
 import { confirmDialog } from './confirmDialog.ts';
 
 let checks: HealthCheck[] = [];
@@ -155,10 +156,16 @@ function renderIntegrationCard(c: HealthCheck, card: HTMLElement, notice?: strin
     test.onclick = () => { void runCheck(c, card, test, 'Testing…'); };
     controls.appendChild(test);
   }
-  if (integ.docs_url) {
+  const docs = safeBrowserUrl(integ.docs_url);
+  if (docs) {
     const a = el('a', 'cron-btn', 'Docs');
-    a.href = integ.docs_url; a.target = '_blank'; a.rel = 'noopener'; a.dataset.role = 'docs';
+    a.href = docs; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.dataset.role = 'docs';
     controls.appendChild(a);
+  } else if (integ.docs_url) {
+    // Not a link we open (javascript:, file:, a custom scheme …): shown as inert text.
+    const t = el('span', 'hint int-docs-text', `Docs: ${integ.docs_url}`);
+    t.dataset.role = 'docs-text';
+    controls.appendChild(t);
   }
 
   const toggles = el('span', 'status-row-toggles');

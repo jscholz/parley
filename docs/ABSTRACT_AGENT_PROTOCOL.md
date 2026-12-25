@@ -921,11 +921,17 @@ the web, OS browser in the native shell) and polls `flows/{id}` every 2 s;
 the provider redirects the browser to
 `<origin>/api/parley/integrations/oauth/callback/<server>` on the proxy,
 which forwards the query to the callback route above and renders a small
-"you can close this tab" page. `origin` is the origin the client reached
-the proxy on (stamped by the proxy from the request), so each tenant and
-device gets a redirect URI its browser can follow; the agent falls back to
-`PARLEY_PUBLIC_ORIGIN` / `PARLEY_PROXY_ORIGIN`. The callback is bound by
-the provider's `state`; no Parley session is needed to reach it.
+script-free "you can close this tab" page (no-referrer, not frameable; the
+pane's poll wakes when the user returns to it). `origin` is derived by the
+proxy from the request it received — its Host (https when it terminates TLS),
+or X-Forwarded-Host/-Proto only from a loopback TLS front, with a browser
+Origin required to match exactly or be in PARLEY_TRUSTED_ORIGINS — never
+taken from the client; https only except a loopback host; the agent refuses
+anything else (fallback: `PARLEY_PUBLIC_ORIGIN`). The callback completes only
+a flow waiting for exactly that server, by the state the flow's OAuth client
+minted, once, within 10 minutes. There is no browser-session binding (no
+login on this deployment): the state stops forged, stale or replayed
+callbacks, not someone who can already read the flow.
 
 Per-item `actions` with `flow: confirm` (e.g. `remove`) answer
 `{flow_id: null, kind: "confirm", status: "done", message}` directly.

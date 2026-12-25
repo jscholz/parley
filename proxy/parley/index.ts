@@ -97,7 +97,7 @@ export {
   handleParleyMemoryList, handleParleyMemoryRead, handleParleyMemoryWrite,
   handleParleySkillFileRead, handleParleySkillFileWrite,
 } from './agentFiles.ts';
-export { handleParleyHealthList, handleParleyHealthRun, handleParleyHealthCatalog, handleParleyHealthCatalogAdd, handleParleyHealthCustomAdd, handleParleyHealthAction, handleParleyHealthFlow, handleParleyOAuthCallback } from './health.ts';
+export { handleParleyHealthList, handleParleyHealthRun, handleParleyHealthCatalog, handleParleyHealthCatalogAdd, handleParleyHealthCustomAdd, handleParleyHealthAction, handleParleyHealthFlow, handleParleyOAuthCallback, healthSegment, oauthRedirectOrigin } from './health.ts';
 export { handleParleyCommands } from './commands.ts';
 export { handleParleySearch } from './search.ts';
 export {

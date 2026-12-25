@@ -1496,33 +1496,33 @@ const requestHandler: http.RequestListener = async (req, res) => {
     }
     const catalogAdd = req.method === 'POST' && req.url.match(/^\/api\/parley\/health\/catalog\/([^/?]+)\/add(?:\?.*)?$/);
     if (catalogAdd) {
-      return parley.handleParleyHealthCatalogAdd(req, res, decodeURIComponent(catalogAdd[1]));
+      return parley.handleParleyHealthCatalogAdd(req, res, parley.healthSegment(catalogAdd[1]));
     }
     if (req.method === 'POST' && /^\/api\/parley\/health\/custom(?:\?.*)?$/.test(req.url)) {
       return parley.handleParleyHealthCustomAdd(req, res);
     }
     const flowGet = req.method === 'GET' && req.url.match(/^\/api\/parley\/health\/flows\/([^/?]+)(?:\?.*)?$/);
     if (flowGet) {
-      return parley.handleParleyHealthFlow(req, res, decodeURIComponent(flowGet[1]), false);
+      return parley.handleParleyHealthFlow(req, res, parley.healthSegment(flowGet[1]), false);
     }
     const flowCancel = req.method === 'POST' && req.url.match(/^\/api\/parley\/health\/flows\/([^/?]+)\/cancel(?:\?.*)?$/);
     if (flowCancel) {
-      return parley.handleParleyHealthFlow(req, res, decodeURIComponent(flowCancel[1]), true);
+      return parley.handleParleyHealthFlow(req, res, parley.healthSegment(flowCancel[1]), true);
     }
     const healthRun = req.method === 'POST' && req.url.match(/^\/api\/parley\/health\/([^/?]+)\/run(?:\?.*)?$/);
     if (healthRun) {
-      return parley.handleParleyHealthRun(req, res, decodeURIComponent(healthRun[1]));
+      return parley.handleParleyHealthRun(req, res, parley.healthSegment(healthRun[1]));
     }
     const healthAction = req.method === 'POST' && req.url.match(/^\/api\/parley\/health\/([^/?]+)\/actions\/([^/?]+)(?:\?.*)?$/);
     if (healthAction) {
-      return parley.handleParleyHealthAction(req, res, decodeURIComponent(healthAction[1]), decodeURIComponent(healthAction[2]));
+      return parley.handleParleyHealthAction(req, res, parley.healthSegment(healthAction[1]), parley.healthSegment(healthAction[2]));
     }
     // OAuth redirect target for integration connect flows: the PROVIDER sends
     // the user's browser here; no pairing cookie is required because the
     // callback is bound by the provider's `state` (validated by the agent).
     const oauthCb = req.method === 'GET' && req.url.match(/^\/api\/parley\/integrations\/oauth\/callback\/([^/?]+)(?:\?.*)?$/);
     if (oauthCb) {
-      return parley.handleParleyOAuthCallback(req, res, decodeURIComponent(oauthCb[1]));
+      return parley.handleParleyOAuthCallback(req, res, parley.healthSegment(oauthCb[1]));
     }
     if (req.method === 'GET' && /^\/api\/parley\/usage(?:\?.*)?$/.test(req.url)) {
       return parley.handleParleyUsage(req, res);

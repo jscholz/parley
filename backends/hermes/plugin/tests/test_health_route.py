@@ -30,7 +30,15 @@ def state(tmp_path, monkeypatch):
     runner.chmod(runner.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PARLEY_HEALTH_STATE_DIR", str(d))
     monkeypatch.setenv("PARLEY_HEALTH_RUNNERS", f"hermes={runner};bogus name=ignored")
-    return {"dir": d, "tmp": tmp_path}
+    # These tests are about the system checks: keep whatever hermes the suite runs
+    # on out of the integrations half (its sign-in machinery may not import here).
+    from .. import parley_integration_backends as backends
+
+    class _Ready(backends.Backend):
+        available = True
+    backends.use(_Ready())
+    yield {"dir": d, "tmp": tmp_path}
+    backends.use(None)
 
 
 def test_list_reads_state_and_counts(state):

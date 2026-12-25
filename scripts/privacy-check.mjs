@@ -19,6 +19,10 @@ const mockIPs = {
   'proxy/parley/__tests__/setup.test.ts': ['192.168.1.20'], // mock voice server
   'scripts/smoke/settings-follow-voice-service.mjs': ['192.168.1.20'], // mock voice server
   'scripts/smoke/setup-wizard-voice-providers.mjs': ['192.168.1.20'], // mock voice server
+  'backends/hermes/plugin/parley_url_guard.py': ['10.0.0.0', '172.16.0.0', '192.168.0.0', '100.64.0.0'], // allowed private bases
+  'backends/hermes/plugin/tests/test_integration_backends.py': ['10.1.2.3', '192.168.1.20', '100.64.3.4'], // address policy cases
+  'proxy/parley/__tests__/health.test.ts': ['100.64.0.7', '100.64.0.1'], // a tailnet peer / address
+  'src/util/safeUrl.test.ts': ['10.0.0.1'], // plain http to a LAN host is refused
 };
 
 // Exact synthetic sentinels used to exercise credential handling and redaction.

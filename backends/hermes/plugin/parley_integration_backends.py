@@ -6,36 +6,41 @@ line that names a hermes module lives here instead, one class per hermes
 line, all with the same small surface:
 
     new_oauth_flow(flow_id, server, home, redirect_uri) -> DashboardOAuthFlow
-    run_oauth(dflow, server, cfg)      # blocking (worker thread); settles dflow
-    cancel_oauth(dflow)
+    prepare_oauth(dflow, server)       # synchronous: claim the server in hermes' attempt table
+    run_oauth(dflow, server, cfg)      # blocking (worker thread); settles dflow, never raises
+    cancel_oauth(dflow) -> bool        # True = it had already committed (the sign-in stays)
     exception_message(exc) -> str
+    tokens_present(server) -> bool
     reload_live(server) -> bool        # running gateway in step with config
-    add_plain(server, cfg) -> tools    # probe without sign-in, save, reload
+    add_plain(server, cfg) -> (tools, warning)
     failure_class(exc) -> str          # "auth_required" | "connect_failed" | …
     save_server(server, cfg) -> bool
-    remove_server(server)              # config + tokens + live connection
+    remove_server(server)              # config + tokens + live connection; raises CleanupIncomplete
     catalog() / catalog_entry(name) / install_catalog(entry, env)
 
-``LegacyHermes`` — hermes ≤ 0.23.x: ``tools.mcp_dashboard_oauth`` (the
-dashboard's callback bridge), ``tools.mcp_oauth`` / ``tools.mcp_oauth_manager``,
-``tools.mcp_tool_loop`` / ``tools.mcp_tool_discovery``, ``hermes_cli.mcp_catalog``.
-The OAuth worker is Parley's mirror of the 0.23 dashboard worker (proven
-on the live box since 2026-10-26).
+Both lines drive the sign-in with hermes' OWN worker,
+``tools.connectors.mcp_oauth.run_worker`` (present since 0.23): snapshot +
+rollback, the commit fence against a concurrent cancel, the config save
+check, the live reconnect of a server hermes already runs. What differs:
 
-``Hermes1`` — hermes 1.0.x: ``tools.mcp.auth.flows.DashboardOAuthFlow`` and
-hermes' own worker ``tools.connectors.mcp_oauth.run_worker`` (rollback,
-commit fence, live reconnect), ``tools.connectors.mcp_ops`` for plain
-installs and removal, ``tools.mcp.runtime`` / ``tools.mcp.manager`` for the
-live reload. The redirect URI is ours: a ``DashboardOAuthFlow`` bound in
-context makes hermes skip CIMD and its loopback listener and register the
-client (DCR) with exactly this URI (tools/mcp/auth/flows.py
-``_configure_callback_port``). The 1.0 MCP catalog is gone; there is no
-replacement catalog of MCP servers (the plugin catalog installs code,
-with a consent card) — ``catalog()`` is empty and Add offers the generic
-"remote MCP server by URL" entry instead.
+``LegacyHermes`` — 0.23.x: the bridge is ``tools.mcp_dashboard_oauth``,
+tokens ``tools.mcp_oauth``, live set ``tools.mcp_tool_discovery``, catalog
+``hermes_cli.mcp_catalog``.
 
-``current()`` picks by capability (which modules import), never by a
-version string, and caches the answer; tests call ``use()``.
+``Hermes1`` — 1.0.x: the bridge is ``tools.mcp.auth.flows``, tokens
+``tools.mcp.auth.storage``, plain installs / removal / live registration
+``tools.connectors.mcp_ops``. No MCP catalog (the 1.0 plugin catalog installs
+third-party code behind a consent card; not offered here).
+
+A bound ``DashboardOAuthFlow`` makes hermes skip its loopback listener and
+CIMD and register the client (DCR) with exactly our redirect URI
+(1.0: tools/mcp/auth/flows.py ``_configure_callback_port``).
+
+``current()`` picks by capability: every module AND attribute an adapter
+needs must import. A line whose marker module is present but whose other
+pieces fail becomes ``Unavailable(reason)`` — the pane says so — and is
+re-probed after a minute instead of being cached for the life of the
+process.
 """
 from __future__ import annotations
 
@@ -43,7 +48,10 @@ import importlib
 import inspect
 import logging
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+import time
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from . import parley_url_guard as guard
 
 logger = logging.getLogger(__name__)
 
@@ -52,50 +60,76 @@ class Unsupported(RuntimeError):
     """This hermes build has no machinery for the requested operation."""
 
 
-def _imports(name: str) -> bool:
-    try:
-        importlib.import_module(name)
-        return True
-    except Exception:
-        return False
+class CleanupIncomplete(RuntimeError):
+    """Remove took the server out of config, but something was left behind."""
+
+
+def _safe_name(server: str) -> bool:
+    return bool(server) and server not in (".", "..") and not any(c in server for c in "/\\\0")
 
 
 class Backend:
     """No usable hermes machinery: every flow answers 501, status/Test still work."""
 
     name = "none"
+    reason = "this hermes build has no MCP sign-in machinery Parley knows"
+
+    @property
+    def available(self) -> bool:
+        return False
+
+    def _unsupported(self) -> Unsupported:
+        return Unsupported(f"unavailable on this Hermes version: {self.reason}")
 
     def new_oauth_flow(self, *, flow_id: str, server: str, home: str, redirect_uri: str) -> Any:
-        raise Unsupported("this hermes build has no MCP OAuth bridge")
+        raise self._unsupported()
+
+    def prepare_oauth(self, dflow: Any, server: str) -> None:
+        return None
 
     def run_oauth(self, dflow: Any, server: str, cfg: Dict[str, Any]) -> None:
-        raise Unsupported("this hermes build has no MCP OAuth bridge")
+        dflow.mark_error(str(self._unsupported()))
 
-    def cancel_oauth(self, dflow: Any) -> None:
+    def cancel_oauth(self, dflow: Any) -> bool:
         dflow.mark_error("Cancelled by user", cancelled=True)
+        return False
 
     def exception_message(self, exc: BaseException) -> str:
         return str(exc) or type(exc).__name__
 
+    def tokens_present(self, server: str) -> bool:
+        """Fallback: a token file holding an access token (safe names only)."""
+        import json
+        from . import parley_integrations as integ
+        if not _safe_name(server):
+            return False
+        try:
+            data = json.loads((integ.hermes_home() / "mcp-tokens" / f"{server}.json").read_text())
+            return isinstance(data, dict) and bool(data.get("access_token"))
+        except Exception:
+            return False
+
     def reload_live(self, server: str) -> bool:
         return False
 
-    def add_plain(self, server: str, cfg: Dict[str, Any]) -> List[Tuple[str, str]]:
-        raise Unsupported("this hermes build cannot add MCP servers")
+    def add_plain(self, server: str, cfg: Dict[str, Any]) -> Tuple[List[Tuple[str, str]], str]:
+        raise self._unsupported()
 
     def failure_class(self, exc: BaseException) -> str:
         try:
             from hermes_cli.mcp_config import probe_failure_class  # type: ignore
             return str(probe_failure_class(exc))
         except Exception:
-            status = getattr(getattr(exc, "response", None), "status_code", None)
-            return "auth_required" if status in (401, 403) else "connect_failed"
+            resp = getattr(exc, "response", None)
+            status = getattr(resp, "status_code", None)
+            www = str(getattr(resp, "headers", {}).get("WWW-Authenticate", "") if resp is not None else "")
+            return "auth_required" if status in (401, 403) and www.lower().startswith("bearer") else "connect_failed"
 
     def save_server(self, server: str, cfg: Dict[str, Any]) -> bool:
-        raise Unsupported("this hermes build cannot add MCP servers")
+        raise self._unsupported()
 
     def remove_server(self, server: str) -> None:
-        raise Unsupported("this hermes build cannot remove MCP servers")
+        raise self._unsupported()
 
     def catalog(self) -> Tuple[List[Any], Dict[str, Any]]:
         return [], {}
@@ -107,105 +141,146 @@ class Backend:
         raise Unsupported("this hermes build has no MCP catalog")
 
 
-# ── hermes ≤ 0.23 ─────────────────────────────────────────────────────────
+class Unavailable(Backend):
+    """A hermes line was recognised but a piece Parley needs did not import."""
+
+    name = "unavailable"
+
+    def __init__(self, line: str, reason: str):
+        self.line = line
+        self.reason = f"{line}: {reason}"
+
 
 def _save_mcp_server(server: str, cfg: Dict[str, Any]) -> bool:
-    # Same name and contract on both lines (1.0 returns False for a rejected entry).
+    # Same name and contract on both lines (False = hermes rejected the entry).
     from hermes_cli.mcp_config import _save_mcp_server as save  # type: ignore
     return save(server, cfg) is not False
 
 
-class LegacyHermes(Backend):
-    name = "hermes-0.23"
+class _HermesWorker(Backend):
+    """What both lines share: hermes' own OAuth worker and attempt table."""
+
+    flows_module = ""
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    def _flows(self) -> Any:
+        return importlib.import_module(self.flows_module)
+
+    def new_oauth_flow(self, *, flow_id: str, server: str, home: str, redirect_uri: str) -> Any:
+        return self._flows().DashboardOAuthFlow(flow_id=flow_id, server_name=server, hermes_home=home,
+                                                redirect_uri=redirect_uri, reconnect_live=True)
+
+    def exception_message(self, exc: BaseException) -> str:
+        try:
+            return self._flows().exception_message(exc)
+        except Exception:
+            return super().exception_message(exc)
 
     def save_server(self, server: str, cfg: Dict[str, Any]) -> bool:
         return _save_mcp_server(server, cfg)
 
-    def new_oauth_flow(self, *, flow_id: str, server: str, home: str, redirect_uri: str) -> Any:
-        import dataclasses
-        from tools.mcp_dashboard_oauth import DashboardOAuthFlow  # type: ignore
-        kwargs: Dict[str, Any] = dict(flow_id=flow_id, server_name=server, hermes_home=home,
-                                      redirect_uri=redirect_uri, reconnect_live=True)
-        # hermes dropped the required `profile` field in 2026-11; older builds
-        # refuse to construct without it. Pass it only where it exists.
-        if "profile" in {f.name for f in dataclasses.fields(DashboardOAuthFlow)}:
-            kwargs["profile"] = None
-        return DashboardOAuthFlow(**kwargs)
+    def prepare_oauth(self, dflow: Any, server: str) -> None:
+        """Claim (home, server) in hermes' attempt table BEFORE the worker thread
+        starts, as hermes' own ``start()`` does: a Remove (1.0's
+        fence_server_mutation) or a newer attempt from any surface then cancels
+        this one instead of racing it."""
+        from tools.connectors import mcp_oauth as mo  # type: ignore
+        guard_lock, active = getattr(mo, "_COMMIT_GUARD", None), getattr(mo, "_ACTIVE", None)
+        if guard_lock is None or not isinstance(active, dict):
+            logger.warning("[parley] integrations: hermes' OAuth attempt table is gone (_COMMIT_GUARD/_ACTIVE); "
+                           "a concurrent remove cannot fence this sign-in")
+            return
+        key = (dflow.hermes_home, server)
+        with guard_lock:
+            older = active.get(key)
+            active[key] = dflow
+        if older is not None and older is not dflow and not getattr(older, "worker_done", True):
+            dflow.inherited_backup = getattr(older, "backup", None)
+            mo.cancel_attempt(older)
 
-    def exception_message(self, exc: BaseException) -> str:
-        try:
-            from tools.mcp_dashboard_oauth import exception_message  # type: ignore
-            return exception_message(exc)
-        except Exception:
-            return super().exception_message(exc)
+    def _release(self, dflow: Any, server: str) -> None:
+        from tools.connectors import mcp_oauth as mo  # type: ignore
+        guard_lock, active = getattr(mo, "_COMMIT_GUARD", None), getattr(mo, "_ACTIVE", None)
+        if guard_lock is not None and isinstance(active, dict):
+            with guard_lock:
+                if active.get((dflow.hermes_home, server)) is dflow:
+                    active.pop((dflow.hermes_home, server), None)
 
     def run_oauth(self, dflow: Any, server: str, cfg: Dict[str, Any]) -> None:
-        """Mirror of hermes' 0.23 dashboard worker (hermes_cli.web_server_mcp
-        _run_dashboard_mcp_oauth) without profile/home overrides: we run inside
-        the gateway, in its home. Tokens are backed up and restored on failure.
-        Never raises; leaves ``dflow`` approved or in error."""
         try:
-            from hermes_cli.mcp_config import _oauth_tokens_present, _probe_single_server, _save_mcp_server  # type: ignore
-            from tools.mcp_dashboard_oauth import dashboard_oauth_flow  # type: ignore
-            from tools.mcp_oauth import HermesTokenStorage, force_interactive_oauth, login_connect_timeout  # type: ignore
-            from tools.mcp_oauth_manager import get_manager  # type: ignore
-            with force_interactive_oauth(), dashboard_oauth_flow(dflow):
-                manager = get_manager()
-                storage = HermesTokenStorage(server)
-                backup = storage.snapshot()
-                previous = None
-                try:
-                    previous = manager.remove(server)
-                    tools = _probe_single_server(server, cfg, connect_timeout=login_connect_timeout(cfg))
-                    if not _oauth_tokens_present(server):
-                        raise RuntimeError("The server responded, but no OAuth token was obtained — "
-                                           "this provider may require a manually-registered OAuth client.")
-                    _save_mcp_server(server, cfg)
-                    dflow.tools = [{"name": t, "description": d} for t, d in tools]
-                    dflow.mark_approved()
-                except Exception:
-                    storage.restore(backup, only_if_absent=True)
-                    manager.restore_entry(server, previous)
-                    raise
-        except Exception as exc:
-            msg = self.exception_message(exc)
-            try:
-                from tools.mcp_oauth import humanize_oauth_registration_error  # type: ignore
-                msg = humanize_oauth_registration_error(server, exc, server_url=cfg.get("url")) or msg
-            except Exception:
-                pass
-            dflow.mark_error(msg)
+            from tools.connectors import mcp_oauth as mo  # type: ignore
+            kwargs: Dict[str, Any] = {"flow": dflow}
+            if "origin" in inspect.signature(mo.run_worker).parameters:
+                kwargs["origin"] = "user"
+            # reconnect_live=True: hermes reconnects a server it ALREADY runs (new token);
+            # a server it has never run is registered afterwards by reload_live().
+            mo.run_worker(dflow.hermes_home, server, cfg, True, **kwargs)
+        except Exception as exc:   # failed before run_worker's own try/finally
+            logger.exception("[parley] integrations: hermes' OAuth worker failed to start for '%s'", server)
+            dflow.mark_error(guard.redact(self.exception_message(exc)))
+        finally:
+            self._release(dflow, server)
+            if not getattr(dflow, "worker_done", True):
+                dflow.mark_worker_done()
+
+    def cancel_oauth(self, dflow: Any) -> bool:
+        if getattr(dflow, "cancelled", False):
+            return getattr(dflow, "committed", False)
+        from tools.connectors.mcp_oauth import cancel_attempt  # type: ignore
+        return bool(cancel_attempt(dflow))
+
+
+# ── hermes ≤ 0.23 ─────────────────────────────────────────────────────────
+
+class LegacyHermes(_HermesWorker):
+    name = "hermes-0.23"
+    flows_module = "tools.mcp_dashboard_oauth"
+    REQUIRED: Sequence[Tuple[str, Sequence[str]]] = (
+        ("tools.mcp_dashboard_oauth", ("DashboardOAuthFlow", "exception_message")),
+        ("tools.connectors.mcp_oauth", ("run_worker", "cancel_attempt")),
+        ("tools.mcp_oauth", ("HermesTokenStorage",)),
+        ("tools.mcp_oauth_manager", ("get_manager",)),
+        ("tools.mcp_tool_discovery", ("reconcile_mcp_servers_with_config", "register_mcp_servers")),
+        ("hermes_cli.mcp_config", ("_save_mcp_server", "_remove_mcp_server", "_probe_single_server", "_get_mcp_servers")),
+    )
+
+    def tokens_present(self, server: str) -> bool:
+        from tools.mcp_oauth import HermesTokenStorage  # type: ignore
+        return bool(HermesTokenStorage(server).has_cached_tokens())
 
     def reload_live(self, server: str) -> bool:
-        """Reconnect a live server (new token) or connect one the gateway has
-        never seen (a fresh add) — `reconnect_mcp_server` alone is a no-op
-        for the latter."""
-        ok = False
+        """Connect a server the gateway has never run (a fresh add or first
+        sign-in); hermes' worker already reconnected one it runs."""
         try:
-            from tools.mcp_tool_loop import reconnect_mcp_server  # type: ignore
-            ok = bool(reconnect_mcp_server(server))
-        except Exception:
-            logger.info("[parley] integrations: live reconnect of '%s' skipped", server, exc_info=True)
-        try:
+            from hermes_cli.mcp_config import _get_mcp_servers  # type: ignore
             from tools import mcp_tool_discovery as disc  # type: ignore
             clear = getattr(disc, "_clear_connect_failure", None)
             if callable(clear):
-                clear(server)      # an explicit user action skips the connect backoff
+                clear(server)      # an explicit user action skips this server's connect backoff
             diff = disc.reconcile_mcp_servers_with_config() or {}
-            ok = ok or server in (diff.get("added") or [])
+            if server in (diff.get("added") or []):
+                return True
+            cfg = (_get_mcp_servers() or {}).get(server)
+            if not isinstance(cfg, dict) or cfg.get("enabled", True) is False:
+                return False
+            disc.register_mcp_servers({server: cfg})
+            return True
         except Exception:
-            logger.info("[parley] integrations: live reconcile for '%s' skipped", server, exc_info=True)
-        return ok
+            logger.warning("[parley] integrations: live registration of '%s' failed", server, exc_info=True)
+            return False
 
-    def add_plain(self, server: str, cfg: Dict[str, Any]) -> List[Tuple[str, str]]:
+    def add_plain(self, server: str, cfg: Dict[str, Any]) -> Tuple[List[Tuple[str, str]], str]:
         from hermes_cli.mcp_config import _probe_single_server  # type: ignore
         from tools.mcp_oauth import login_connect_timeout, suppress_interactive_oauth  # type: ignore
         with suppress_interactive_oauth():
             tools = list(_probe_single_server(server, dict(cfg), connect_timeout=login_connect_timeout(cfg)))
         if not self.save_server(server, cfg):
             raise RuntimeError(f"'{server}' was rejected by hermes (suspicious configuration)")
-        self.reload_live(server)
-        return tools
+        warning = "" if self.reload_live(server) else "saved, but the running agent has not loaded it yet (it retries on its own)"
+        return tools, warning
 
     def remove_server(self, server: str) -> None:
         from hermes_cli.mcp_config import _remove_mcp_server  # type: ignore
@@ -217,25 +292,29 @@ class LegacyHermes(Backend):
             from tools import mcp_tool_discovery as disc  # type: ignore
             disc.reconcile_mcp_servers_with_config()
         except Exception:
-            logger.info("[parley] integrations: live teardown of '%s' skipped", server, exc_info=True)
+            logger.warning("[parley] integrations: live teardown of '%s' failed", server, exc_info=True)
+        problem = ""
         try:   # the manager evicts any cached provider AND deletes the token files
             from tools.mcp_oauth_manager import get_manager  # type: ignore
             get_manager().remove(server)
-        except Exception:
-            logger.info("[parley] integrations: token cleanup for '%s' failed", server, exc_info=True)
+        except Exception as exc:
+            logger.warning("[parley] integrations: token cleanup for '%s' failed", server, exc_info=True)
+            problem = guard.redact(self.exception_message(exc))
+        if self.tokens_present(server):
+            raise CleanupIncomplete(f"its saved sign-in is still on disk ({problem or 'hermes did not delete it'})")
 
     def catalog(self) -> Tuple[List[Any], Dict[str, Any]]:
         try:
             from hermes_cli import mcp_catalog  # type: ignore
-            return list(mcp_catalog.list_catalog()), dict(mcp_catalog.installed_servers() or {})
-        except Exception as e:
-            logger.debug("[parley] mcp catalog unavailable: %s", e)
+        except ImportError:
+            logger.info("[parley] integrations: this hermes has no MCP catalog")
             return [], {}
+        return list(mcp_catalog.list_catalog()), dict(mcp_catalog.installed_servers() or {})
 
     def catalog_entry(self, name: str) -> Any:
         try:
             from hermes_cli import mcp_catalog  # type: ignore
-        except Exception as e:
+        except ImportError as e:
             raise Unsupported(f"this hermes build has no MCP catalog: {e}")
         return mcp_catalog.get_entry(name)
 
@@ -247,128 +326,116 @@ class LegacyHermes(Backend):
 
 # ── hermes 1.0 ────────────────────────────────────────────────────────────
 
-class Hermes1(Backend):
+class Hermes1(_HermesWorker):
     name = "hermes-1.0"
+    flows_module = "tools.mcp.auth.flows"
+    REQUIRED: Sequence[Tuple[str, Sequence[str]]] = (
+        ("tools.mcp.auth.flows", ("DashboardOAuthFlow", "exception_message")),
+        ("tools.connectors.mcp_oauth", ("run_worker", "cancel_attempt")),
+        ("tools.connectors.mcp_ops", ("probe_and_commit_plain_install", "remove_plain_server", "reconcile_and_register_server")),
+        ("tools.mcp.auth.storage", ("HermesTokenStorage", "remove_oauth_tokens")),
+        ("hermes_cli.mcp_config", ("_save_mcp_server", "_get_mcp_servers")),
+    )
 
-    def save_server(self, server: str, cfg: Dict[str, Any]) -> bool:
-        return _save_mcp_server(server, cfg)
-
-    def new_oauth_flow(self, *, flow_id: str, server: str, home: str, redirect_uri: str) -> Any:
-        from tools.mcp.auth.flows import DashboardOAuthFlow  # type: ignore
-        return DashboardOAuthFlow(flow_id=flow_id, server_name=server, hermes_home=home,
-                                  redirect_uri=redirect_uri, reconnect_live=True)
-
-    def exception_message(self, exc: BaseException) -> str:
-        try:
-            from tools.mcp.auth.flows import exception_message  # type: ignore
-            return exception_message(exc)
-        except Exception:
-            return super().exception_message(exc)
-
-    def run_oauth(self, dflow: Any, server: str, cfg: Dict[str, Any]) -> None:
-        """hermes' own worker: snapshot + rollback through initialize, commit
-        fence against a concurrent cancel/remove, live reconnect of a server
-        the gateway already runs. It never raises and settles ``dflow``."""
-        from tools.connectors import mcp_oauth as mo  # type: ignore
-        key = (dflow.hermes_home, server)
-        guard, active = getattr(mo, "_COMMIT_GUARD", None), getattr(mo, "_ACTIVE", None)
-        if guard is not None and isinstance(active, dict):
-            # Register like hermes' own `start()` does, so a remove (fence_server_mutation)
-            # or a newer attempt from another surface cancels this one instead of racing it.
-            with guard:
-                older = active.get(key)
-                active[key] = dflow
-            if older is not None and older is not dflow and not getattr(older, "worker_done", True):
-                dflow.inherited_backup = getattr(older, "backup", None)
-                mo.cancel_attempt(older)
-        kwargs: Dict[str, Any] = {"flow": dflow}
-        if "origin" in inspect.signature(mo.run_worker).parameters:
-            kwargs["origin"] = "user"
-        try:
-            mo.run_worker(dflow.hermes_home, server, cfg, True, **kwargs)
-        except Exception as exc:   # run_worker catches its own; belt and braces
-            dflow.mark_error(self.exception_message(exc))
-
-    def cancel_oauth(self, dflow: Any) -> None:
-        try:
-            from tools.connectors.mcp_oauth import cancel_attempt  # type: ignore
-        except Exception:
-            return super().cancel_oauth(dflow)
-        if not getattr(dflow, "cancelled", False):
-            cancel_attempt(dflow)   # True = it had already committed; the sign-in stays
+    def tokens_present(self, server: str) -> bool:
+        from tools.mcp.auth.storage import HermesTokenStorage  # type: ignore
+        return bool(HermesTokenStorage(server).has_cached_tokens())
 
     def reload_live(self, server: str) -> bool:
-        """Clear the connect backoff (an explicit user action), reconcile the
-        live set with config and register ``server`` if reconcile did not."""
-        try:
-            from tools.mcp.manager import retry_mcp_connections_now  # type: ignore
-            retry_mcp_connections_now()
-        except Exception:
-            logger.debug("[parley] integrations: retry_mcp_connections_now unavailable", exc_info=True)
+        """Reconcile the live set with config and register ``server`` if
+        reconcile did not (hermes' worker already reconnected one it runs)."""
         try:
             from tools.connectors.mcp_ops import reconcile_and_register_server  # type: ignore
             return bool(reconcile_and_register_server(server))
-        except ImportError:
-            pass
         except Exception:
-            logger.info("[parley] integrations: live registration of '%s' failed", server, exc_info=True)
-            return False
-        try:
-            from tools.mcp.runtime import reconcile_mcp_servers_with_config  # type: ignore
-            diff = reconcile_mcp_servers_with_config() or {}
-            return server in (diff.get("added") or [])
-        except Exception:
-            logger.info("[parley] integrations: live reconcile for '%s' skipped", server, exc_info=True)
+            logger.warning("[parley] integrations: live registration of '%s' failed", server, exc_info=True)
             return False
 
-    def add_plain(self, server: str, cfg: Dict[str, Any]) -> List[Tuple[str, str]]:
+    def add_plain(self, server: str, cfg: Dict[str, Any]) -> Tuple[List[Tuple[str, str]], str]:
         from tools.connectors.mcp_ops import probe_and_commit_plain_install  # type: ignore
         out = probe_and_commit_plain_install(server, dict(cfg), {})
-        if not out.registered:
-            # Saved, but the live gateway did not pick it up yet; the housekeeping
-            # reconcile retries. Try once more now.
-            self.reload_live(server)
-        return [(t, "") for t in out.probed_tools]
+        warning = ""
+        if not out.registered and not self.reload_live(server):
+            warning = "saved, but the running agent has not loaded it yet: " + guard.redact(out.registration_error or "no reason given")
+        return [(t, "") for t in out.probed_tools], warning
 
     def remove_server(self, server: str) -> None:
         from hermes_cli.mcp_config import _get_mcp_servers  # type: ignore
         if server not in (_get_mcp_servers() or {}):
             raise KeyError(server)
         from tools.connectors.mcp_ops import remove_plain_server  # type: ignore
-        remove_plain_server(server)
-        # hermes 1.0.7's remove_plain_server calls HermesTokenStorage.clear(), which
-        # does not exist (its own try/except swallows it); the coordinator's remove()
-        # it calls next deletes the token files. Make sure nothing is left behind.
+        from tools.mcp.auth.storage import remove_oauth_tokens  # type: ignore
+        remove_plain_server(server)    # fences any attempt, removes config, clears tokens, reconciles
+        problem = ""
         try:
-            from tools.mcp.auth.storage import remove_oauth_tokens  # type: ignore
+            # 1.0.7's remove_plain_server calls HermesTokenStorage.clear(), which does not
+            # exist (its own try/except swallows that); the coordinator's remove() it calls
+            # next deletes the files. Belt and braces, then verify.
             remove_oauth_tokens(server)
-        except Exception:
-            logger.debug("[parley] integrations: token cleanup for '%s'", server, exc_info=True)
+        except Exception as exc:
+            logger.warning("[parley] integrations: token cleanup for '%s' failed", server, exc_info=True)
+            problem = guard.redact(self.exception_message(exc))
+        if self.tokens_present(server):
+            raise CleanupIncomplete(f"its saved sign-in is still on disk ({problem or 'hermes did not delete it'})")
+
+
+# ── selection ─────────────────────────────────────────────────────────────
+
+def _probe_module(name: str, attrs: Sequence[str]) -> Optional[str]:
+    """None when ``name`` imports and has ``attrs``; otherwise why not.
+    'absent' when the module itself does not exist (that line is not installed)."""
+    try:
+        mod = importlib.import_module(name)
+    except ModuleNotFoundError as e:
+        if e.name and (name == e.name or name.startswith(e.name + ".")):
+            return "absent"
+        logger.warning("[parley] integrations: %s failed to import", name, exc_info=True)
+        return f"{name} failed to import ({e})"
+    except Exception as e:
+        logger.warning("[parley] integrations: %s failed to import", name, exc_info=True)
+        return f"{name} failed to import ({type(e).__name__}: {e})"
+    missing = [a for a in attrs if not hasattr(mod, a)]
+    if missing:
+        return f"{name} has no {', '.join(missing)}"
+    return None
+
+
+def select() -> Backend:
+    for cls, line in ((Hermes1, "hermes 1.0"), (LegacyHermes, "hermes 0.23")):
+        marker, marker_attrs = cls.REQUIRED[0]
+        why = _probe_module(marker, marker_attrs)
+        if why == "absent":
+            continue
+        problems = [w for w in [why] + [_probe_module(m, a) for m, a in cls.REQUIRED[1:]] if w]
+        problems = [p if p != "absent" else "a required module is missing" for p in problems]
+        if problems:
+            return Unavailable(line, "; ".join(problems))
+        return cls()
+    return Backend()
 
 
 _lock = threading.Lock()
 _selected: Optional[Backend] = None
-
-
-def select() -> Backend:
-    if _imports("tools.mcp.auth.flows") and _imports("tools.connectors.mcp_oauth"):
-        return Hermes1()
-    if _imports("tools.mcp_dashboard_oauth"):
-        return LegacyHermes()
-    return Backend()
+_selected_at = 0.0
+_pinned = False
+REPROBE_S = 60.0
 
 
 def current() -> Backend:
-    global _selected
+    global _selected, _selected_at
     with _lock:
-        if _selected is None:
-            _selected = select()
-            logger.info("[parley] integrations: flow backend %s", _selected.name)
+        stale = _selected is not None and not _pinned and not _selected.available and time.time() - _selected_at > REPROBE_S
+        if _selected is None or stale:
+            _selected, _selected_at = select(), time.time()
+            if _selected.available:
+                logger.info("[parley] integrations: flow backend %s", _selected.name)
+            else:
+                logger.warning("[parley] integrations: sign-in flows unavailable — %s", _selected.reason)
         return _selected
 
 
 def use(backend: Optional[Backend]) -> None:
     """Pin the backend (tests); None re-detects on next use."""
-    global _selected
+    global _selected, _pinned, _selected_at
     with _lock:
-        _selected = backend
+        _selected, _pinned, _selected_at = backend, backend is not None, time.time()

@@ -71,7 +71,7 @@ test('jobs — 404 when the agent has no scheduler; bad ids rejected at the prox
   try {
     rig.fakeAgent.setJobs(null);
     assert.equal((await fetch(`${rig.proxyUrl}/api/parley/jobs`)).status, 404);
-    const r = await fetch(`${rig.proxyUrl}/api/parley/jobs/${encodeURIComponent('../x')}`, { method: 'POST', body: '{}' });
+    const r = await fetch(`${rig.proxyUrl}/api/parley/jobs/${encodeURIComponent('../x')}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     assert.equal(r.status, 400);
     assert.equal(rig.fakeAgent.lastJobPost, null);
   } finally { await rig.stop(); }
