@@ -33,6 +33,7 @@ import * as uploads from './proxy/parley/uploads.ts';
 import * as storage from './proxy/parley/storage.ts';
 import { routeBackup } from './proxy/parley/backup.ts';
 import { csrfCheck, originAllowed, requestOrigin, NATIVE_SHELL_ORIGINS } from './proxy/http/csrf.ts';
+import { guarded } from './proxy/http/guard.ts';
 import { routeMemoryEmbeddings } from './proxy/parley/memoryEmbeddings.ts';
 import * as docShelf from './proxy/parley/docShelf.ts';
 import * as drafts from './proxy/parley/drafts.ts';
@@ -1779,7 +1780,10 @@ const requestHandler: http.RequestListener = async (req, res) => {
   res.writeHead(405); res.end('method not allowed');
 };
 
-const server = createHttpServer(requestHandler);
+// One bad request costs one response, never the process (proxy/http/guard.ts).
+const server = createHttpServer(guarded(requestHandler, (err, req) => {
+  console.error(`[parley] request failed: ${req.method} ${String(req.url || '').split('?')[0]}:`, err instanceof Error ? err.message : err);
+}));
 
 // ── WebSocket servers ──────────────────────────────────────────────────────
 // (Legacy /ws/deepgram STT proxy removed when classic pipeline was gut-cut;
