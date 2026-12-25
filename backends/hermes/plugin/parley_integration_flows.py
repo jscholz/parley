@@ -155,7 +155,7 @@ class Flow:
                 self.status = "error"
             else:
                 self.status = "starting"
-            self.error = self.refusal or guard.redact(snap.get("error") or "") or None
+            self.error = None if ds == "approved" else (self.refusal or guard.redact(snap.get("error") or "") or None)
             if url and not self.authorization_url and self.status == "waiting":
                 self.status, self.error = "error", "the server's sign-in page is not an https:// address"
         elif self.cancel_requested.is_set() and not self.worker_done.is_set():
@@ -295,20 +295,29 @@ def redirect_origin(requested: Optional[str]) -> str:
 
 
 def _bare_origin(value: str) -> Optional[str]:
-    """``scheme://host[:port]`` lower-cased, or None when the value carries
-    anything else (path, query, fragment, userinfo — even empty — or a zone id)."""
+    """The CANONICAL ``scheme://host[:port]`` (lower-case, default port dropped,
+    IPv6 compressed), or None when the value carries anything else (path,
+    query, fragment, userinfo — even empty — a zone id, an empty or zero port)."""
+    import ipaddress
     v = (value or "").strip().rstrip("/")
-    if not v or any(not (0x21 <= ord(c) <= 0x7E) or c == "\\" for c in v):
+    if not v or v.endswith(":") or any(not (0x21 <= ord(c) <= 0x7E) or c == "\\" for c in v):
         return None
     try:
         p = urlsplit(v)
-        p.port
+        port = p.port
     except ValueError:
         return None
     if p.scheme not in ("https", "http") or not p.hostname or p.path or p.query or p.fragment \
-            or "@" in p.netloc or "%" in p.netloc or p.port == 0:
+            or "@" in p.netloc or "%" in p.netloc or port == 0:
         return None
-    return f"{p.scheme}://{p.netloc.lower()}"
+    host = p.hostname.lower()
+    try:
+        ip = ipaddress.ip_address(host)
+        host = f"[{ip.compressed}]" if ip.version == 6 else ip.compressed
+    except ValueError:
+        pass
+    default = 443 if p.scheme == "https" else 80
+    return f"{p.scheme}://{host}" + (f":{port}" if port and port != default else "")
 
 
 def redirect_uri(server: str, requested_origin: Optional[str]) -> str:
@@ -374,27 +383,37 @@ def _run_oauth_worker(flow: Flow, cfg: Dict[str, Any]) -> None:
         _record(flow, "FAIL", "FAIL connect — " + str(snap.get("error") or "sign-in did not finish"))
 
 
+def _connect_cfg(name: str) -> Dict[str, Any]:
+    cfg = _mcp_server_cfg(name)
+    if not cfg.get("url"):
+        raise FlowError("stdio servers authenticate via env keys, not OAuth", 400)
+    if cfg.get("headers") and cfg.get("auth") != "oauth":
+        raise FlowError("this server uses header/API-key auth, not OAuth", 400)
+    return cfg
+
+
 def _begin_oauth(name: str, item_id: str, requested_origin: Optional[str]) -> Flow:
-    """Synchronous half of Connect, under the server's lock: read the config,
-    validate it (address policy, DNS included), register the flow, claim
-    hermes' attempt slot and start the worker. A Remove holding the same lock
-    either finishes first (the config read 404s) or waits for this flow."""
+    """Synchronous half of Connect. The address check (DNS included) runs
+    BEFORE the server's lock; under the lock the config is read again and must
+    still hold the same address, then the flow is registered, hermes' attempt
+    slot claimed and the worker started — no network I/O while the lock is
+    held. A Remove therefore never waits on DNS: it waits only for this short
+    critical section, then at most REMOVE_WAIT_S (15 s) for flows to unwind."""
     _check_server_name(name)
     b = backend()
     if not b.available:
         raise FlowError(f"Connect is unavailable on this Hermes version: {b.reason}", 501)
+    checked_url = str(_connect_cfg(name)["url"])
+    try:
+        guard.check(checked_url)
+    except guard.Unresolvable as e:
+        raise FlowError(f"{e}; check the server's address", 400)
+    except guard.UrlRefused as e:
+        raise FlowError(f"this server's address is not allowed: {e}", 400)
     with _server_lock(name):
-        cfg = _mcp_server_cfg(name)
-        if not cfg.get("url"):
-            raise FlowError("stdio servers authenticate via env keys, not OAuth", 400)
-        if cfg.get("headers") and cfg.get("auth") != "oauth":
-            raise FlowError("this server uses header/API-key auth, not OAuth", 400)
-        try:
-            guard.check(str(cfg["url"]))
-        except guard.Unresolvable as e:
-            raise FlowError(f"{e}; check the server's address", 400)
-        except guard.UrlRefused as e:
-            raise FlowError(f"this server's address is not allowed: {e}", 400)
+        cfg = _connect_cfg(name)            # removed meanwhile → 404
+        if str(cfg["url"]) != checked_url:
+            raise FlowError("this server's address changed while connecting; try again", 409)
         cfg["auth"] = "oauth"
         pinned = (cfg.get("oauth") or {}).get("redirect_uri")   # an operator-pinned redirect (pre-registered client)
         uri = str(pinned) if pinned else redirect_uri(name, requested_origin)
@@ -424,13 +443,17 @@ async def start_oauth(name: str, item_id: str, requested_origin: Optional[str]) 
     Returns the flow view with `authorization_url` (or an error status)."""
     b = backend()
     flow = await asyncio.get_running_loop().run_in_executor(None, _begin_oauth, name, item_id, requested_origin)
+    def cancelled() -> bool:
+        return flow.cancel_requested.is_set() or bool(getattr(flow.dashboard, "cancelled", False))
     try:
         await flow.dashboard.wait_for_authorization_url(timeout=30)
     except Exception as exc:
-        flow.refusal = "the server did not offer a sign-in page in time (" + guard.redact(b.exception_message(exc))[:200] + ")"
-        b.cancel_oauth(flow.dashboard)
+        if not cancelled():                 # a Cancel / Remove meanwhile stays "cancelled"
+            why = "in time" if isinstance(exc, TimeoutError) else "(" + guard.redact(b.exception_message(exc))[:200] + ")"
+            flow.refusal = f"the server did not offer a sign-in page {why}"
+            b.cancel_oauth(flow.dashboard)
     url = flow.dashboard.snapshot().get("authorization_url")
-    if url and not safe_browser_url(url):
+    if url and not safe_browser_url(url) and not cancelled():
         logger.warning("[parley] integrations: '%s' advertised a non-https sign-in page; refused", name)
         flow.refusal = "the server's sign-in page is not an https:// address, so Parley did not use it"
         b.cancel_oauth(flow.dashboard)

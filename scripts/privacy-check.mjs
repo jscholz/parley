@@ -21,7 +21,7 @@ const mockIPs = {
   'scripts/smoke/setup-wizard-voice-providers.mjs': ['192.168.1.20'], // mock voice server
   'backends/hermes/plugin/parley_url_guard.py': ['10.0.0.0', '172.16.0.0', '192.168.0.0', '100.64.0.0', '100.100.100.200'], // private bases, a metadata address
   'backends/hermes/plugin/tests/test_integration_backends.py': ['10.1.2.3', '192.168.1.20', '100.64.3.4', '100.100.100.200'], // address policy cases
-  'backends/hermes/plugin/tests/test_url_guard.py': ['10.1.2.3', '192.168.1.20', '100.64.3.4', '100.100.100.200'], // address policy table
+  'backends/hermes/plugin/tests/test_url_guard.py': ['10.1.2.3', '192.168.1.20', '100.64.3.4', '100.100.100.200', '10.0.0.1'], // address policy table
   'proxy/parley/__tests__/health.test.ts': ['100.64.0.7', '100.64.0.1'], // a tailnet peer / address
   'src/util/safeUrl.test.ts': ['10.0.0.1'], // plain http to a LAN host is refused
 };

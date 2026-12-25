@@ -91,15 +91,16 @@ function isLoopbackHost(hostname: string): boolean {
 }
 
 /** A bare http(s) origin — nothing else: no path, query, fragment, userinfo
- *  (even empty), zone id or odd characters; the value must BE its origin. */
+ *  (even empty), zone id, empty port or odd characters. Returned as a URL whose
+ *  `.origin` is the CANONICAL form (default port dropped, IPv6 compressed), so
+ *  `https://h:443` and `https://h` compare equal everywhere. */
 function originOf(value: string): URL | null {
   const v = value.trim().replace(/\/+$/, '');
-  if (!v || /[^\x21-\x7e]|\\|@|%/.test(v)) return null;
+  if (!v || /[^\x21-\x7e]|\\|@|%/.test(v) || !/^https?:\/\/[^/?#]+$/i.test(v) || /:$/.test(v)) return null;
   try {
     const u = new URL(v);
     if ((u.protocol !== 'https:' && u.protocol !== 'http:') || !u.host || u.username || u.password || u.search || u.hash) return null;
-    if (u.pathname !== '/' && u.pathname !== '') return null;
-    return u.origin.toLowerCase() === v.toLowerCase() ? u : null;
+    return u;
   } catch { return null; }
 }
 

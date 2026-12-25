@@ -46,7 +46,7 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 _N = ipaddress.ip_network
 PRIVATE_NETS = [_N(n) for n in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
@@ -55,7 +55,17 @@ PRIVATE_NETS = [_N(n) for n in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "1
 FORBIDDEN_NETS = [_N(n) for n in ("100.100.100.200/32", "fd00:ec2::254/128", "169.254.0.0/16", "fe80::/10", "fec0::/10")]
 # IPv6 forms that embed an IPv4 address: judged by what they carry and never "public".
 _EMBEDS_V4 = [_N(n) for n in ("::/96", "::ffff:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "2001::/32")]
+# "Public" is defined HERE, not by the interpreter's ipaddress flags (is_global &c.
+# changed between Python patch releases, e.g. 3fff::/20 and 2001:20::/28 in 3.12.3).
+# Public IPv4 = everything outside these special-purpose ranges (IANA registry):
+_NOT_PUBLIC_V4 = [_N(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+    "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",
+    "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4")]
+# Public IPv6 = global unicast 2000::/3 minus these (IETF protocol assignments incl.
+# Teredo and ORCHID, documentation, 6to4, the 3fff::/20 documentation block):
 _GLOBAL_V6 = _N("2000::/3")
+_NOT_PUBLIC_V6 = [_N(n) for n in ("2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20")]
 FORBIDDEN_NAMES = ("metadata.google.internal", "metadata", "metadata.goog", "instance-data", "instance-data.ec2.internal")
 _DOTTED_QUAD = re.compile(r"^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$")
 _NUMERICISH = re.compile(r"^(0x[0-9a-f]*|\d+)(\.(0x[0-9a-f]*|\d+)){0,3}\.?$", re.I)
@@ -82,25 +92,25 @@ class Target:
 
 
 def classify(ip: "ipaddress._BaseAddress") -> str:
-    """'private' | 'public' | 'forbidden' — public by an explicit allow rule."""
+    """'private' | 'public' | 'forbidden'. Uses only the tables above — no
+    interpreter flags — so every Python version gives the same answer."""
     if any(ip in n for n in FORBIDDEN_NETS if n.version == ip.version):
         return "forbidden"
     if isinstance(ip, ipaddress.IPv6Address):
         if ip == ipaddress.IPv6Address("::1"):
             return "private"
         if any(ip in n for n in _EMBEDS_V4):
-            carried = ip.ipv4_mapped or ip.sixtofour or (ip.teredo[1] if ip.teredo else None) \
-                or ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
-            inner = classify(carried) if carried is not None and int(carried) else "forbidden"
-            return "private" if inner == "private" and ip.ipv4_mapped is not None else "forbidden"
+            mapped = ip in _N("::ffff:0:0/96")
+            inner = classify(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)) if mapped else "forbidden"
+            return "private" if inner == "private" else "forbidden"
         if ip in _N("fc00::/7"):
             return "private"
-        if ip in _GLOBAL_V6 and ip.is_global and not ip.is_multicast:
+        if ip in _GLOBAL_V6 and not any(ip in n for n in _NOT_PUBLIC_V6):
             return "public"
         return "forbidden"
     if any(ip in n for n in PRIVATE_NETS if n.version == 4):
         return "private"
-    if ip.is_global and not ip.is_multicast and not ip.is_reserved:
+    if not any(ip in n for n in _NOT_PUBLIC_V4):
         return "public"
     return "forbidden"
 
@@ -122,36 +132,74 @@ def _resolve(host: str, port: int) -> List[str]:
     return out
 
 
+_LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def _bad_char(c: str) -> bool:
+    import unicodedata
+    return c == "\\" or unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zs", "Zl", "Zp")
+
+
+def normalize_host(raw: str):
+    """(ascii_host, ip_literal_or_None). One trailing dot is dropped from a NAME
+    (never from an IP address); the rest is IDNA-encoded and lower-cased and
+    must be a valid hostname (labels 1–63 of a-z0-9-, total ≤ 253)."""
+    h = (raw or "").strip("[]")
+    if not h:
+        raise UrlRefused("that does not look like a URL")
+    try:
+        return str(ipaddress.ip_address(h)), ipaddress.ip_address(h)
+    except ValueError:
+        pass
+    trailing = h.endswith(".")
+    if trailing:
+        h = h[:-1]
+    try:
+        ascii_host = h.encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError):
+        raise UrlRefused("that host name is not valid")
+    try:
+        ipaddress.ip_address(ascii_host)
+        is_ip = True
+    except ValueError:
+        is_ip = False
+    if is_ip or _NUMERICISH.match(ascii_host):
+        raise UrlRefused("write an IP address as a dotted quad, without a trailing dot")
+    labels = ascii_host.split(".")
+    if not ascii_host or len(ascii_host) > 253 or any(not _LABEL.match(x) for x in labels):
+        raise UrlRefused("that host name is not valid")
+    return ascii_host, None
+
+
 def _parse(url: str):
     url = (url or "").strip(" ")
-    if not url or len(url) > MAX_URL or any(c.isspace() or ord(c) < 32 or c == "\\" for c in url):
+    if not url or len(url) > MAX_URL or any(_bad_char(c) for c in url):
         raise UrlRefused("that does not look like a URL")
     try:
         p = urlsplit(url)
         port = p.port
     except ValueError:
         raise UrlRefused("that does not look like a URL")
-    if p.scheme not in ("https", "http") or not p.hostname:
+    if p.scheme not in ("https", "http") or not p.netloc:
         raise UrlRefused("the URL must start with https://")
     if p.username is not None or p.password is not None or "@" in p.netloc:
         raise UrlRefused("put credentials in a sign-in, not in the URL")
     if "%" in p.netloc:
         raise UrlRefused("an address with a zone id is not allowed")
-    if port == 0:
-        raise UrlRefused("port 0 is not allowed")
-    host = p.hostname.lower().rstrip(".")
+    if port == 0 or p.netloc.endswith(":"):
+        raise UrlRefused("that port is not allowed")
+    raw_host = p.netloc.rsplit("@", 1)[-1]
+    raw_host = raw_host[1:raw_host.index("]")] if raw_host.startswith("[") and "]" in raw_host \
+        else raw_host.rsplit(":", 1)[0] if p.port is not None else raw_host
+    host, literal = normalize_host(raw_host)
+    if isinstance(literal, ipaddress.IPv4Address) and not _DOTTED_QUAD.match(raw_host):
+        raise UrlRefused("write an IP address as a dotted quad (numeric forms are not allowed)")
     if host in FORBIDDEN_NAMES or host.endswith(".metadata.google.internal"):
         raise UrlRefused("cloud metadata addresses are not allowed")
-    literal = None
-    try:
-        literal = ipaddress.ip_address(host)
-    except ValueError:
-        if _NUMERICISH.match(host):
-            raise UrlRefused("write an IP address as a dotted quad (numeric forms are not allowed)")
-    if isinstance(literal, ipaddress.IPv4Address) and not _DOTTED_QUAD.match(host):
-        raise UrlRefused("write an IP address as a dotted quad (numeric forms are not allowed)")
-    local_name = host == "localhost" or host.endswith(".localhost")
-    return url, p, host, port or (443 if p.scheme == "https" else 80), literal, local_name
+    local_name = literal is None and (host == "localhost" or host.endswith(".localhost"))
+    netloc = (f"[{host}]" if isinstance(literal, ipaddress.IPv6Address) else host) + (f":{port}" if port else "")
+    canonical = urlunsplit((p.scheme, netloc, p.path, p.query, ""))
+    return canonical, p, host, port or (443 if p.scheme == "https" else 80), literal, local_name
 
 
 def check_static(url: str) -> None:
@@ -205,8 +253,10 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
 
     def connect(self) -> None:
         sock = socket.create_connection((self._address, self.port), self.timeout)
-        self.sock = sock          # visible to the watchdog during the TLS handshake too
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        # Wrap without handshaking, expose the TLS socket, THEN handshake: the
+        # watchdog (deadline / abort) can close it while the handshake hangs.
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host, do_handshake_on_connect=False)
+        self.sock.do_handshake()
 
 
 class _PinnedHTTP(http.client.HTTPConnection):
@@ -298,6 +348,7 @@ _REDACT = [
     (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}"), r"\1 [redacted]"),
     (re.compile(r"(?i)([\"']?(?:access_token|refresh_token|id_token|client_secret|code_verifier|password|api[_-]?key)[\"']?\s*[:=]\s*[\"']?)[^\"'&\s,}]+"), r"\1[redacted]"),
     (re.compile(r"(?i)\b((?:code|state|token|key|secret|sig|signature)=)[^&\s\"'#]+"), r"\1[redacted]"),
+    (re.compile(r"(?i)\b(https?://)[^/\s@?#\"'<>]+@"), r"\1[redacted]@"),
     (re.compile(r"(https?://[^\s?#\"'<>]+)\?[^\s\"'<>]*"), r"\1?[redacted]"),
 ]
 

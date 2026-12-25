@@ -53,6 +53,14 @@ def test_redirect_origin_is_a_bare_https_origin(home, monkeypatch):
         flows.redirect_origin("https://attacker.example")
     monkeypatch.setenv("PARLEY_TRUSTED_ORIGINS", "https://other.example")
     assert flows.redirect_origin("https://other.example") == "https://other.example"
+    # NEW-3: an explicit default port is the same origin, on either side.
+    monkeypatch.setenv("PARLEY_PUBLIC_ORIGIN", "https://pub.example:443")
+    assert flows.redirect_origin("https://pub.example") == "https://pub.example"
+    assert flows.redirect_origin("https://pub.example:443") == "https://pub.example"
+    assert flows.redirect_origin("http://127.0.0.1:80") == "http://127.0.0.1"
+    assert flows.redirect_origin("http://[0:0:0:0:0:0:0:1]:3001") == "http://[::1]:3001"
+    with pytest.raises(flows.FlowError):
+        flows.redirect_origin("https://pub.example:")
 
 
 @pytest.fixture()

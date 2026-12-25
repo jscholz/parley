@@ -159,6 +159,18 @@ test('health — oauthRedirectOrigin ignores X-Forwarded-* from a non-loopback p
     assert.ok('error' in oauthRedirectOrigin(req('127.0.0.1', { host: 'parley.example.ts.net', 'x-forwarded-proto': 'https', origin: bad })), bad);
   }
   assert.ok('error' in oauthRedirectOrigin(req('127.0.0.1', { host: 'parley.example.ts.net?x', 'x-forwarded-proto': 'https' })));
+  // NEW-3: an explicit default port is the same origin (canonical compare), and IPv6 is canonicalised.
+  assert.deepEqual(oauthRedirectOrigin(req('127.0.0.1', { host: '127.0.0.1:3001', 'x-forwarded-host': 'parley.example.ts.net:443', 'x-forwarded-proto': 'https', origin: 'https://parley.example.ts.net' })),
+    { origin: 'https://parley.example.ts.net' });
+  assert.deepEqual(oauthRedirectOrigin(req('100.64.0.7', { host: 'parley.example.ts.net:443', origin: 'https://parley.example.ts.net' }, true)),
+    { origin: 'https://parley.example.ts.net' });
+  assert.deepEqual(oauthRedirectOrigin(req('127.0.0.1', { host: '127.0.0.1:80', origin: 'http://127.0.0.1' })), { origin: 'http://127.0.0.1' });
+  assert.deepEqual(oauthRedirectOrigin(req('127.0.0.1', { host: '[0:0:0:0:0:0:0:1]:3001', origin: 'http://[::1]:3001' })), { origin: 'http://[::1]:3001' });
+  assert.ok('error' in oauthRedirectOrigin(req('127.0.0.1', { host: 'parley.example.ts.net:', 'x-forwarded-proto': 'https' })));
+  process.env.PARLEY_TRUSTED_ORIGINS = 'https://parley.example.com:443';
+  try {
+    assert.deepEqual(oauthRedirectOrigin(req('100.64.0.7', { host: 'internal:3001', origin: 'https://parley.example.com' }, true)), { origin: 'https://parley.example.com' });
+  } finally { delete process.env.PARLEY_TRUSTED_ORIGINS; }
   process.env.PARLEY_TRUSTED_ORIGINS = 'https://:pw' + '@evil.example,https://evil.example?x';
   try {
     assert.ok('error' in oauthRedirectOrigin(req('100.64.0.7', { host: 'internal:3001', origin: 'https://evil.example' }, true)));

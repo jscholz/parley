@@ -217,6 +217,8 @@ def cache() -> ProbeCache:
 
 
 def _apply_cache(item: Dict[str, Any]) -> Dict[str, Any]:
+    if item.get("_policy"):
+        return item
     rec = cache().get(item["id"])
     if rec:
         item["worst"] = rec.get("worst") or item["worst"]
@@ -297,8 +299,10 @@ def enumerate_mcp(config: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any
         if blocked:
             connected, worst = False, "WARN"
             lines.append(f"address not allowed: use https or an IP address ({blocked}) — fix it with `hermes mcp` or Remove it")
-            out.append(_item("mcp", str(name), str(name), connected=connected, worst=worst,
-                             report="\n".join(lines), can_run=False, provider=str(name)))
+            blocked_item = _item("mcp", str(name), str(name), connected=connected, worst=worst,
+                                 report="\n".join(lines), can_run=False, provider=str(name))
+            blocked_item["_policy"] = True      # the policy verdict wins over any cached result
+            out.append(blocked_item)
             continue
         if not enabled:
             connected, worst = False, "UNKNOWN"
@@ -797,11 +801,16 @@ def list_items() -> List[Dict[str, Any]]:
         cached = _list_cache.get("items")
         fresh = cached is not None and now - float(_list_cache.get("at") or 0) < LIST_TTL_S
     if fresh:
-        return [_with_actions(_apply_cache(dict(it))) for it in cached] + _flow_status_items()
+        return [_public(_with_actions(_apply_cache(dict(it)))) for it in cached] + _flow_status_items()
     items = _enumerate_all()
     with _list_lock:
         _list_cache["at"], _list_cache["items"] = now, [dict(it) for it in items]
-    return [_with_actions(it) for it in items] + _flow_status_items()
+    return [_public(_with_actions(dict(it))) for it in items] + _flow_status_items()
+
+
+def _public(item: Dict[str, Any]) -> Dict[str, Any]:
+    item.pop("_policy", None)
+    return item
 
 
 def _flow_status_items() -> List[Dict[str, Any]]:

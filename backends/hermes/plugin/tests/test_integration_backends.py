@@ -749,8 +749,9 @@ def test_routes_add_by_url_and_remove(world):
 # ── second review (N1–N13 and the remaining parts) ────────────────────────
 
 def test_connect_and_remove_cannot_interleave(world, monkeypatch):
-    """N2: Connect holds the server's lock across read config → address check (DNS)
-    → register; a Remove arriving meanwhile waits, then cancels the new flow."""
+    """N2 + NEW-7: Connect's DNS runs OUTSIDE the server's lock, so a Remove
+    arriving meanwhile does not wait on it; Connect then re-reads the config
+    under the lock, finds the server gone and answers 404 — nothing comes back."""
     dns_entered, dns_go = threading.Event(), threading.Event()
     real = guard._resolve
 
@@ -760,20 +761,48 @@ def test_connect_and_remove_cannot_interleave(world, monkeypatch):
         return real(host, port)
     monkeypatch.setattr(guard, "_resolve", slow)
     out: dict = {}
-    t1 = threading.Thread(target=lambda: out.__setitem__("connect", _connect()))
+
+    def connect():
+        try:
+            out["connect"] = _connect()
+        except flows.FlowError as e:
+            out["connect_status"] = e.status
+    t1 = threading.Thread(target=connect)
     t1.start()
     assert dns_entered.wait(5)
-    t2 = threading.Thread(target=lambda: out.__setitem__("remove", flows._remove_mcp("attio", "int-mcp-attio")))
-    t2.start()
-    time.sleep(0.3)
-    assert "remove" not in out                     # waiting for Connect's critical section
+    t0 = time.monotonic()
+    out["remove"] = flows._remove_mcp("attio", "int-mcp-attio")
+    assert time.monotonic() - t0 < 2                # did not wait for the stalled DNS
     dns_go.set()
-    t1.join(5); t2.join(20)
-    assert out["remove"]["status"] == "done"
-    view = out["connect"]
-    st = _state(view) if view.get("authorization_url") else "x"
-    assert flows.deliver_callback("attio", code=_browser_code(world), state=st, error=None)["ok"] is False
+    t1.join(5)
+    assert out["remove"]["status"] == "done" and out.get("connect_status") == 404
     assert "attio" not in world.servers and "attio" not in world.tokens and "attio" not in world.live
+    assert world.registrations == []
+
+
+def test_an_address_changed_during_connects_dns_is_refused(world, monkeypatch):
+    dns_entered, dns_go = threading.Event(), threading.Event()
+    real = guard._resolve
+
+    def slow(host, port):
+        dns_entered.set()
+        dns_go.wait(5)
+        return real(host, port)
+    monkeypatch.setattr(guard, "_resolve", slow)
+    res: dict = {}
+
+    def connect():
+        try:
+            _connect()
+        except flows.FlowError as e:
+            res["status"] = e.status
+    t = threading.Thread(target=connect)
+    t.start()
+    assert dns_entered.wait(5)
+    world.servers["attio"] = {"url": "https://mcp.tickets.example/mcp", "auth": "oauth"}
+    dns_go.set()
+    t.join(5)
+    assert res.get("status") == 409 and world.registrations == []
 
 
 def test_remove_first_then_connect_finds_nothing(world, monkeypatch):
@@ -979,3 +1008,44 @@ def test_ids_that_change_carry_their_last_result_over(world):
     row = next(i for i in _items().values() if i["integration"].get("provider") == "MyCRM")
     assert row["id"] != old and row["worst"] == "OK" and "3 tool(s)" in row["report"]
     assert _items()["int-mcp-attio"]["id"] == integ.legacy_item_id("mcp", "attio") == "int-mcp-attio"
+
+
+# ── third review ──────────────────────────────────────────────────────────
+
+def test_a_policy_verdict_wins_over_a_stale_cached_ok(world):
+    """NEW-6: an upgraded server now outside the policy must not show its old OK."""
+    world.servers["nas"] = {"url": "http://nas.lan/mcp"}
+    integ.cache().put("int-mcp-nas", "OK", "connected · 5 tool(s)")
+    row = _items()["int-mcp-nas"]
+    assert row["worst"] == "WARN" and "address not allowed" in row["report"] and "5 tool(s)" not in row["report"]
+    assert "_policy" not in row
+    row = _items()["int-mcp-nas"]                  # the memoised list too
+    assert row["worst"] == "WARN" and "_policy" not in row
+
+
+def test_cancel_while_waiting_for_the_sign_in_page_is_a_cancel(world):
+    """NEW-8: Cancel/Remove during the wait for the sign-in page ends as cancelled."""
+    world.never_publish = True
+    out: dict = {}
+    t = threading.Thread(target=lambda: out.__setitem__("view", _connect()))
+    t.start()
+    deadline = time.monotonic() + 5
+    while not flows._flows and time.monotonic() < deadline:
+        time.sleep(0.02)
+    fid = next(iter(flows._flows))
+    flows.cancel_flow(fid)
+    t.join(10)
+    assert out["view"]["status"] == "cancelled" and "cancel" in out["view"].get("error", "cancel").lower()
+    assert "sign-in page" not in out["view"].get("error", "")       # not reported as a refusal
+    _settle(out["view"])
+    world.never_publish = False
+
+
+def test_a_done_flow_never_carries_an_error(world):
+    view = _connect()
+    flows.deliver_callback("attio", code=_browser_code(world), state=_state(view), error=None)
+    f = flows.get_flow(view["flow_id"])
+    f.worker_done.wait(5)
+    f.refusal = "late refusal that must not show"
+    final = f.view()
+    assert final["status"] == "done" and "error" not in final

@@ -8,8 +8,9 @@
   percent-encoded, so ``%0a`` stays ``%0a``) without the query, with any
   remaining control character escaped.
 - ``install_log_redaction()``: the MCP SDK's httpx logs every outbound request
-  URL at INFO ("HTTP Request: POST https://…?api_key=…"); a filter on the
-  httpx/httpcore loggers strips query strings and credentials from those lines.
+  URL at INFO ("HTTP Request: POST https://…?api_key=…"); records from the
+  httpx / httpcore / mcp.client / aiohttp.client loggers AND their children are
+  cleaned of query strings and credentials where they are created.
 """
 from __future__ import annotations
 
@@ -37,27 +38,36 @@ class PathOnlyAccessLogger(AbstractAccessLogger):
             pass
 
 
-class _RedactFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        try:
-            from . import parley_url_guard as guard
-            msg = record.getMessage()
-            clean = guard.redact(msg)
-            if clean != msg:
-                record.msg, record.args = clean, ()
-        except Exception:
-            pass
-        return True
-
-
+_PREFIXES = ("httpx", "httpcore", "mcp.client", "aiohttp.client")
 _installed = False
 
 
+def _covered(name: str) -> bool:
+    return any(name == p or name.startswith(p + ".") for p in _PREFIXES)
+
+
 def install_log_redaction() -> None:
+    """Redact credentials in every record from the HTTP-client loggers and their
+    children (``httpcore.http11``, ``mcp.client.streamable_http`` …). A logger
+    filter would only see records emitted by that exact logger, so this wraps
+    the record factory: the message is cleaned where the record is created,
+    whichever handler later writes it."""
     global _installed
     if _installed:
         return
     _installed = True
-    f = _RedactFilter()
-    for name in ("httpx", "httpcore", "mcp.client", "aiohttp.client"):
-        logging.getLogger(name).addFilter(f)
+    previous = logging.getLogRecordFactory()
+
+    def factory(*args, **kwargs):
+        record = previous(*args, **kwargs)
+        try:
+            if _covered(record.name):
+                from . import parley_url_guard as guard
+                msg = record.getMessage()
+                clean = guard.redact(msg)
+                if clean != msg:
+                    record.msg, record.args = clean, ()
+        except Exception:
+            pass
+        return record
+    logging.setLogRecordFactory(factory)

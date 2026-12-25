@@ -45,6 +45,20 @@ TABLE = [
     ("https://u:p@x.example/", DENY), ("https://" + "@x.example/", DENY), ("https://:p" + "@x.example/", DENY),
     ("http://evil.example\\@127.0.0.1/", DENY), ("ftp://x.example/", DENY), ("javascript:alert(1)", DENY),
     ("https://x.example/a b", DENY), ("https://x.example/\r\n", DENY), ("", DENY),
+    # third review: trailing dots, malformed hosts, look-alikes, control / format characters, sizes
+    ("http://10.0.0.1./mcp", DENY), ("http://127.0.0.1./mcp", DENY), ("http://127.0.0.1../mcp", DENY),
+    ("https://8.8.8.8./mcp", DENY), ("https://./mcp", DENY), ("https://../mcp", DENY), ("https://.../mcp", DENY),
+    ("http://localhost../mcp", DENY), ("http://.localhost/mcp", DENY), ("http://a..localhost/mcp", DENY),
+    ("https://\uff4d\uff45\uff54\uff41\uff44\uff41\uff54\uff41.google.internal/mcp", DENY),
+    ("https://metadata\u3002google\u3002internal/mcp", DENY), ("https://METADATA.google.internal/mcp", DENY),
+    ("https://x\x7f.example/", DENY), ("https://x\x85.example/", DENY), ("https://x\u200b.example/", DENY),
+    ("https://x\u202e.example/", DENY), ("https://x.example/\u2028", DENY), ("https://x.example/\t", DENY),
+    ("https://" + "a" * 64 + ".example/", DENY), ("https://" + "a." * 127 + "com/", DENY),
+    ("https://-x.example/", DENY), ("https://x_y.example/", DENY), ("https://x.example:/", DENY),
+    ("http://3fff::1/", DENY), ("https://[3fff::1]/", DENY), ("https://192.88.99.1/", DENY), ("https://[2001:20::1]/", DENY),
+    # …and what stays allowed
+    ("http://localhost./m", ALLOW), ("https://x.example./m", ALLOW), ("https://b\u00fccher.example/m", ALLOW),
+    ("https://[2001:4860:4860::8888]/", ALLOW), ("https://1.1.1.1/", ALLOW),
 ]
 
 
@@ -65,11 +79,32 @@ def test_names_are_resolved_and_every_address_judged():
             guard.check("https://mcp.example/mcp", resolve=lambda h, p, a=answer: a)
 
 
-def test_public_is_an_allow_rule():
-    assert guard.classify(ipaddress.ip_address("93.184.216.34")) == "public"
-    assert guard.classify(ipaddress.ip_address("2606:4700::1111")) == "public"
-    for x in ("fec0::1", "3fff::1", "4000::1", "100::1", "2001:10::1"):     # outside 2000::/3 or not global
-        assert guard.classify(ipaddress.ip_address(x)) == "forbidden", x
+CLASSIFY = [
+    ("93.184.216.34", "public"), ("8.8.8.8", "public"), ("1.1.1.1", "public"), ("2606:4700::1111", "public"),
+    ("2001:4860:4860::8888", "public"), ("10.1.2.3", "private"), ("100.64.3.4", "private"), ("127.0.0.1", "private"),
+    ("::1", "private"), ("fd12::1", "private"), ("::ffff:10.1.2.3", "private"),
+    ("fec0::1", "forbidden"), ("3fff::1", "forbidden"), ("3fff:fff::1", "forbidden"), ("4000::1", "forbidden"),
+    ("100::1", "forbidden"), ("2001:10::1", "forbidden"), ("2001:20::1", "forbidden"), ("2001::1", "forbidden"),
+    ("2001:db8::1", "forbidden"), ("2002:808:808::1", "forbidden"), ("192.88.99.1", "forbidden"),
+    ("192.0.2.1", "forbidden"), ("198.51.100.1", "forbidden"), ("203.0.113.1", "forbidden"), ("198.18.0.1", "forbidden"),
+    ("192.0.0.8", "forbidden"), ("0.1.2.3", "forbidden"), ("240.0.0.1", "forbidden"), ("255.255.255.255", "forbidden"),
+    ("224.0.0.1", "forbidden"), ("ff02::1", "forbidden"), ("169.254.169.254", "forbidden"), ("fe80::1", "forbidden"),
+    ("100.100.100.200", "forbidden"), ("fd00:ec2::254", "forbidden"), ("::ffff:8.8.8.8", "forbidden"),
+    ("::8.8.8.8", "forbidden"), ("64:ff9b::808:808", "forbidden"), ("::", "forbidden"),
+]
+
+
+@pytest.mark.parametrize("addr,kind", CLASSIFY)
+def test_public_is_an_allow_rule(addr, kind):
+    """Defined by the module's own tables: the same on every Python version."""
+    assert guard.classify(ipaddress.ip_address(addr)) == kind
+
+
+def test_the_checked_url_is_the_normalised_one():
+    assert guard.check("https://x.example./m", resolve=lambda h, p: ["93.184.216.34"]).url == "https://x.example/m"
+    t = guard.check("https://B\u00fccher.example:8443/m?q=1", resolve=lambda h, p: ["93.184.216.34"])
+    assert t.url == "https://xn--bcher-kva.example:8443/m?q=1" and t.host == "xn--bcher-kva.example"
+    assert guard.check("http://localhost./m").url == "http://localhost/m"
 
 
 def test_browser_url():
@@ -78,6 +113,11 @@ def test_browser_url():
     for bad in ("http://evil.example\\@127.0.0.1/", "http://u@127.0.0.1/", "http://intranet.example/", "javascript:alert(1)",
                 "https://x/\r\nSet-Cookie: a", "https://x/ y", "data:text/html,x", "https://[fe80::1%25eth0]/"):
         assert guard.browser_url(bad) is None, bad
+
+
+def test_redact_masks_credentials_in_urls_without_a_query():
+    t = guard.redact("connect https://user:SUPERSECRET" + "@mcp.example/mcp failed; also http://tok3n" + "@h.example/")
+    assert "SUPERSECRET" not in t and "tok3n" not in t and "mcp.example/mcp" in t
 
 
 def test_redact_handles_both_quote_styles_and_queries():
@@ -105,7 +145,9 @@ def test_access_log_writes_the_raw_path_without_query_and_no_control_characters(
     assert "SECRETCODE" not in lines[0] and "\n" not in lines[0] and "%0a" in lines[0]
 
 
-def test_client_request_logs_are_redacted():
+@pytest.mark.parametrize("name", ["httpx", "httpcore.http11", "httpcore.connection", "mcp.client.streamable_http",
+                                  "mcp.client.auth", "aiohttp.client"])
+def test_client_request_logs_are_redacted_on_child_loggers_too(name):
     from .. import parley_access_log as al
     al.install_log_redaction()
     seen = []
@@ -113,11 +155,68 @@ def test_client_request_logs_are_redacted():
     class H(logging.Handler):
         def emit(self, r): seen.append(r.getMessage())
     h = H()
-    lg = logging.getLogger("httpx")
-    lg.addHandler(h)
+    root = logging.getLogger()
+    root.addHandler(h)                     # a handler where the gateway has one: on the root
+    lg = logging.getLogger(name)
+    old = lg.level
     lg.setLevel(logging.INFO)
     try:
-        lg.info('HTTP Request: %s %s "%s"', "POST", "https://mcp.example/mcp?api_key=SECRET123", "HTTP/1.1 200 OK")
+        lg.info('HTTP Request: %s %s "%s"', "POST", "https://u:PW99@mcp.example/mcp?api_key=SECRET123", "HTTP/1.1 200 OK")
     finally:
-        lg.removeHandler(h)
-    assert seen and "SECRET123" not in seen[0]
+        root.removeHandler(h)
+        lg.setLevel(old)
+    assert seen and "SECRET123" not in seen[0] and "PW99" not in seen[0]
+    logging.getLogger("unrelated").warning("keep ?this=1 as is")   # other loggers untouched
+
+
+def _silent_tls_server():
+    """Accepts TCP and never answers: a TLS handshake against it hangs."""
+    import socket as s_
+    import threading as t_
+    srv = s_.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    held = []
+
+    def run():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            held.append(c)
+    t_.Thread(target=run, daemon=True).start()
+    return srv, held
+
+
+def test_a_hanging_tls_handshake_ends_at_the_deadline():
+    import time as t
+    srv, held = _silent_tls_server()
+    try:
+        target = guard.check(f"https://127.0.0.1:{srv.getsockname()[1]}/mcp")
+        t0 = t.monotonic()
+        res = guard.probe(target, deadline_s=1.0)
+        took = t.monotonic() - t0
+        assert res.status == 0 and took < 1.6, took
+    finally:
+        srv.close()
+        for c in held:
+            c.close()
+
+
+def test_abort_ends_a_hanging_tls_handshake_at_once():
+    import threading as t_
+    import time as t
+    srv, held = _silent_tls_server()
+    abort = t_.Event()
+    try:
+        target = guard.check(f"https://127.0.0.1:{srv.getsockname()[1]}/mcp")
+        t_.Timer(0.2, abort.set).start()
+        t0 = t.monotonic()
+        res = guard.probe(target, deadline_s=10.0, abort=abort)
+        took = t.monotonic() - t0
+        assert res.status == 0 and res.error == "cancelled" and took < 0.8, took
+    finally:
+        srv.close()
+        for c in held:
+            c.close()
