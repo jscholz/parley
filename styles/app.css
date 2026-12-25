@@ -5973,12 +5973,14 @@ body.doc-fullscreen-open { overflow: hidden; }
 }
 .doc-shelf-item-title {
   flex: 1; min-width: 0;
-  display: flex; align-items: center; gap: 0;
+  /* Block, not flex: text-overflow only ellipsizes a block's inline
+     content (as flex, a long title was cut mid-letter). */
+  display: block; line-height: 22px;
   font-size: calc(var(--content-size) - 1px); font-weight: 400;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .doc-shelf-item-title .doc-kind-glyph,
-.doc-shelf-item-title .doc-capture-glyph { color: var(--muted); margin-right: 10px; flex: none; }
+.doc-shelf-item-title .doc-capture-glyph { color: var(--muted); margin-right: 10px; display: inline-block; height: 18px; line-height: 0; vertical-align: -4px; }
 .doc-shelf-item-title .doc-kind-glyph svg,
 .doc-shelf-item-title .doc-capture-glyph svg { width: 18px; height: 18px; }
 /* Kind · age: tooltip and screen readers, not a second row. */
@@ -5997,6 +5999,12 @@ body.doc-fullscreen-open { overflow: hidden; }
 @media (max-width: 699px), (hover: none) { .doc-shelf-item-key { display: none; } }
 .doc-shelf-item-date { flex: none; font-size: 13px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .doc-shelf-hairline { height: 1px; background: var(--border); margin: 6px 4px; }
+/* The closed group's caption: the Recently Deleted toggle's label voice
+   (12 px, 600, muted), but static — the closed rows are the main list. */
+.doc-shelf-caption {
+  font-size: 12px; font-weight: 600; color: var(--muted);
+  padding: 8px 2px 4px;
+}
 .recently-closed .doc-shelf-item-main { padding-left: 4px; }
 .recently-closed-item.busy { opacity: .55; pointer-events: none; }
 /* Close (open rows only): where a pointer can hover, the × takes the
@@ -6029,7 +6037,10 @@ body.doc-fullscreen-open { overflow: hidden; }
    bottom of the Docs LIST view (and under the empty state): quiet,
    muted chrome — a trash drawer, not a feature — that self-hides when
    nothing is deleted. */
-.recently-deleted, .recently-closed {
+/* (.recently-closed used to share this rule — its border-top drew a
+   second line under the open/closed hairline; it has its own rule now.) */
+.recently-closed { flex: none; text-align: left; }
+.recently-deleted {
   flex: none;
   border-top: 1px solid var(--border);
   margin-top: 10px; padding-top: 4px;

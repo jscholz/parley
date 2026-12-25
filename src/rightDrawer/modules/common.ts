@@ -21,3 +21,17 @@ export function formatRelativeTime(ts: number): string {
   const day = Math.floor(hr / 24);
   return String(day) + 'd ago';
 }
+
+/** A document row's tooltip: kind · state · relative time, plus the full
+ *  title when the row truncates it — never a filesystem path. Truncation
+ *  is measured when the tooltip is about to show (pointer or focus), since
+ *  the panel's width changes with the resizer. */
+export function rowTooltip(target: HTMLElement, titleEl: HTMLElement, fullTitle: string, summary: string): void {
+  const apply = () => {
+    const truncated = titleEl.scrollWidth > titleEl.clientWidth + 1;
+    target.title = truncated ? `${fullTitle}\n${summary}` : summary;
+  };
+  target.title = summary;
+  target.addEventListener('pointerenter', apply);
+  target.addEventListener('focus', apply);
+}

@@ -9,6 +9,13 @@
 //   K1  ⌘⇧A toggles the right drawer (from Documents too); ⌘⇧E goes to
 //       Activity and a second ⌘⇧E leaves it there; the Documents tab is
 //       named Documents
+//   S1  exactly ONE separator between the open rows and the closed rows
+//       (the closed section once also drew Recently Deleted's border, a
+//       second line 14 px lower); a "Recently closed" caption only while
+//       closed rows exist; no stray line with no open rows, no closed rows,
+//       or neither
+//   T1  no row's title, tooltip or label carries a filesystem path
+//       (/home/…, a .md path, a cap_ id) — open, closed and deleted rows
 
 import { waitForReady, assert, pollUntil, waitOpenDocs, openDrawerTab } from './lib.mjs';
 
@@ -21,6 +28,61 @@ const CHAT = 'parley:documents-one-list';
 
 export function MOCK_SETUP(mock) {
   mock.addChat(CHAT, { title: 'One list', messages: [{ role: 'user', content: 'seed', parley_id: 'umsg_ol', timestamp: Date.now() / 1000 - 60 }], lastActiveAt: Date.now() });
+  // One deleted meeting, so the Recently Deleted section (with its own
+  // border) sits under the closed rows as in the field.
+  mock.addCapture(CHAT, { id: 'cap_ol_deleted', title: 'Hallway note', status: 'discarded', preDiscardStatus: 'complete', discardedAt: Date.now() - 3_600_000, segments: [{ seq: 0, bytes: 512_000 }] });
+}
+
+/** Horizontal lines drawn between the open list and the first closed row:
+ *  elements in that band that are thin filled bars or carry a visible
+ *  top/bottom border. Also reports the caption and what sits above the
+ *  closed rows when no open rows exist. */
+const separators = (page) => page.evaluate(() => {
+  const root = document.getElementById('doc-drawer-panel');
+  const open = root.querySelector('.doc-shelf-open li.doc-shelf-item:last-child');
+  const closed = root.querySelector('.recently-closed-item');
+  const top = open ? open.getBoundingClientRect().bottom : (root.querySelector('.recently-closed')?.getBoundingClientRect().top ?? 0) - 1;
+  const bottom = closed ? closed.getBoundingClientRect().top : top;
+  const lines = [];
+  for (const el of root.querySelectorAll('*')) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0) continue;
+    const cs = getComputedStyle(el);
+    const filledBar = r.height > 0 && r.height <= 2 && cs.backgroundColor !== 'rgba(0, 0, 0, 0)';
+    const bt = parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none';
+    const bb = parseFloat(cs.borderBottomWidth) > 0 && cs.borderBottomStyle !== 'none';
+    const ys = [];
+    if (filledBar) ys.push(r.top);
+    if (bt) ys.push(r.top);
+    if (bb) ys.push(r.bottom);
+    for (const y of ys) if (y >= top - 0.5 && y <= bottom + 0.5) lines.push(`${el.className || el.tagName}@${Math.round(y)}`);
+  }
+  return {
+    lines,
+    caption: root.querySelector('.doc-shelf-caption')?.textContent?.trim() || null,
+    openRows: root.querySelectorAll('.doc-shelf-open li.doc-shelf-item').length,
+    closedRows: root.querySelectorAll('.recently-closed-item').length,
+  };
+});
+
+/** Every title / tooltip / label on a document row in the panel, after
+ *  hovering each row (the tooltip adds the full title when truncated). */
+const PATHISH = /\/(?:home|srv|Users)\/|\/[\w.-]+\.md\b|cap_/;
+async function pathLeaks(page) {
+  for (const sel of ['.doc-shelf-open .doc-shelf-item-main', '.recently-closed-item-main', '.recently-deleted-item-main']) {
+    for (const el of await page.$$(`#doc-drawer-panel ${sel}`)) { if (await el.isVisible()) await el.hover().catch(() => {}); }
+  }
+  return page.evaluate((src) => {
+    const re = new RegExp(src);
+    const out = [];
+    for (const el of document.querySelectorAll('#doc-drawer-panel .doc-shelf-item, #doc-drawer-panel .recently-closed-item, #doc-drawer-panel .recently-deleted-item')) {
+      for (const n of [el, ...el.querySelectorAll('*')]) {
+        for (const attr of ['title', 'aria-label']) { const v = n.getAttribute(attr); if (v && re.test(v)) out.push(`${attr}="${v}"`); }
+      }
+      if (re.test(el.textContent || '')) out.push(`text="${el.textContent.trim()}"`);
+    }
+    return out;
+  }, PATHISH.source);
 }
 
 const listState = (page) => page.evaluate(() => ({
@@ -41,7 +103,7 @@ export default async function run({ page, log, mock }) {
   await page.evaluate(() => { try { localStorage.setItem('parley.artifacts.listGroup', 'kind'); } catch {} });
   const push = (title, extra = {}) => mock.pushEnvelope({ type: 'doc_show', chat_id: CHAT, title, content: `# ${title}\n\nbody`, format: 'markdown', path: `/w/${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`, displayed_at: Date.now(), ...extra });
   push('Alpha plan');
-  push('Standup, 4 Nov', { source: 'capture', capture_id: 'cap-ol-1' });
+  push('Standup, 4 Nov', { source: 'capture', capture_id: 'cap_ol_1', path: '/srv/agent/.parley/captures/cap_ol_1/transcript.md' });
   push('Bravo brief');
   await waitOpenDocs(page, 3);
   await toList(page);
@@ -85,4 +147,35 @@ export default async function run({ page, log, mock }) {
   const name = await page.evaluate(() => document.querySelector('#btn-doc-drawer-rail .right-drawer-tab-label')?.textContent?.trim());
   assert(name === 'Documents', `the Documents tab should be named Documents, got ${name}`);
   log('K1 ⌘⇧A toggles, ⌘⇧E goes to Activity ✓');
+
+  // ── S1 + T1 ─────────────────────────────────────────────────────────
+  await toList(page);
+  const none = await separators(page);
+  assert(none.closedRows === 0 && none.caption === null && none.lines.length === 0, `S1: open rows only — no caption, no line: ${JSON.stringify(none)}`);
+  // The proxy only records a close for a doc it knew was open.
+  await pollUntil(page, () => fetch('/api/parley/docs/shelf').then((r) => r.json()).then((x) => Object.keys(x.docs || {}).length === 3), null, { timeout: 8_000, label: 'S1: the shelf push did not land' });
+  const row = page.locator('#doc-drawer-body .doc-shelf-open li.doc-shelf-item').first();
+  await row.hover();
+  await row.locator('.doc-shelf-item-close').click();
+  await pollUntil(page, () => document.querySelectorAll('#doc-drawer-panel .recently-closed-item').length === 1, null, { timeout: 8_000, label: 'S1: the closed row did not appear' });
+  const both = await separators(page);
+  log(`S1 both groups ${JSON.stringify(both)}`);
+  assert(both.lines.length === 1, `S1: exactly one line between the open and the closed rows, got ${JSON.stringify(both.lines)}`);
+  assert(both.caption === 'Recently closed', `S1: the closed group is captioned, got ${both.caption}`);
+  const leaks = await pathLeaks(page);
+  assert(leaks.length === 0, `T1: rows must not carry filesystem paths: ${JSON.stringify(leaks)}`);
+  // Closed only: clear the shelf.
+  await page.click('#pin-drawer-clear');
+  await pollUntil(page, () => document.querySelectorAll('#doc-drawer-panel .recently-closed-item').length === 3, null, { timeout: 8_000, label: 'S1: clear-all should close all three' });
+  const closedOnly = await separators(page);
+  log(`S1 closed only ${JSON.stringify(closedOnly)}`);
+  assert(closedOnly.openRows === 0 && closedOnly.caption === 'Recently closed', `S1: closed only keeps the caption: ${JSON.stringify(closedOnly)}`);
+  const strayAbove = await page.evaluate(() => {
+    const sec = document.querySelector('#doc-drawer-panel .recently-closed');
+    const cs = getComputedStyle(sec);
+    return { hair: !!sec.querySelector('.doc-shelf-hairline'), border: parseFloat(cs.borderTopWidth) };
+  });
+  assert(!strayAbove.hair && strayAbove.border === 0, `S1: no line above the closed rows when nothing is open: ${JSON.stringify(strayAbove)}`);
+  assert((await pathLeaks(page)).length === 0, 'T1: closed rows carry no path');
+  log('S1 one separator, caption only with closed rows, no stray line; T1 no paths in rows ✓');
 }

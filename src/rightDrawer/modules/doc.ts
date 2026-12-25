@@ -45,7 +45,7 @@ import { currentDoc, tabOrderDocs, selectDoc, removeDocsFor, removeDoc, clearDoc
 import { docTabHint } from '../docTabs.ts';
 import { toggleDocFullscreen, syncExpandButtons } from '../docFullscreen.ts';
 import { loadSortable } from '../sortableLoader.ts';
-import { formatRelativeTime } from './common.ts';
+import { formatRelativeTime, rowTooltip } from './common.ts';
 import { shortAge } from '../../drawerRowMeta.ts';
 import { mountRecentlyDeletedSection } from './recentlyDeleted.ts';
 import { closedDocs, type ClosedDocMeta } from '../docStore.ts';
@@ -287,7 +287,7 @@ export function createDocModule(opts: {
     const meta = document.createElement('span');
     meta.className = 'doc-shelf-item-meta';
     meta.textContent = `${docKindLabel(d)} · ${formatRelativeTime(d.updatedAt)}`;
-    main.title = `${meta.textContent}${d.path ? ` — ${d.path}` : ''}`;
+    rowTooltip(main, title, d.title, `${docKindLabel(d)} · open · ${formatRelativeTime(d.updatedAt)}`);
     main.append(dot, title, meta);
     const hint = docTabHint(position);
     if (hint) {
@@ -335,15 +335,24 @@ export function createDocModule(opts: {
     // Own root class: recentlyDeleted's idempotent re-mount removes the
     // first `.recently-deleted` under the host, which must not be us.
     section.className = 'recently-closed';
+    // ONE separator between the groups (2026-12-25 follow-up: the
+    // section used to inherit Recently Deleted's border-top as well,
+    // which drew a second line 14 px under this one), then a caption so
+    // the split explains itself. Not collapsible: this is the main list.
     if (afterOpen) {
       const hair = document.createElement('div');
       hair.className = 'doc-shelf-hairline';
       hair.setAttribute('role', 'separator');
       section.appendChild(hair);
     }
+    const caption = document.createElement('div');
+    caption.className = 'doc-shelf-caption';
+    caption.id = 'doc-shelf-closed-caption';
+    caption.textContent = 'Recently closed';
+    section.appendChild(caption);
     const ul = document.createElement('ul');
     ul.className = 'doc-shelf-list doc-shelf-closed-list';
-    ul.setAttribute('aria-label', 'Recently closed documents');
+    ul.setAttribute('aria-labelledby', 'doc-shelf-closed-caption');
     section.appendChild(ul);
     for (const c of rows) {
       const li = document.createElement('li');
@@ -359,7 +368,7 @@ export function createDocModule(opts: {
       const date = document.createElement('span');
       date.className = 'doc-shelf-item-date';
       date.textContent = shortAge(c.closedAt / 1000);
-      main.title = `${docKindLabel(c)} · closed ${formatRelativeTime(c.closedAt)}${c.path ? ` — ${c.path}` : ''}`;
+      rowTooltip(main, title, c.title, `${docKindLabel(c)} · closed ${formatRelativeTime(c.closedAt)}`);
       main.setAttribute('aria-label', `Reopen "${c.title}", closed ${formatRelativeTime(c.closedAt)}`);
       main.append(title, date);
       main.onclick = async (ev: Event) => {
@@ -1327,7 +1336,8 @@ export function renderMetaLine(
   age.className = 'doc-drawer-meta';
   age.textContent = formatRelativeTime(doc.updatedAt);
   el.appendChild(age);
-  if (doc.path) el.title = doc.path;
+  // No filesystem path in a tooltip (2026-12-25): server paths are not
+  // the user's vocabulary, and the meta line already says kind · age.
 }
 
 /** Date, length and speaker count for a meeting's meta line, from the

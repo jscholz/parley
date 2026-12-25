@@ -38,7 +38,7 @@ import { confirmDialog } from '../../confirmDialog.ts';
 import { toast } from '../../toast.ts';
 import { listDocs, setDoc, removeDocsFor } from '../docStore.ts';
 import { refreshMeetingsIndex } from '../../capture/meetingsIndex.ts';
-import { formatRelativeTime } from './common.ts';
+import { formatRelativeTime, rowTooltip } from './common.ts';
 
 export interface DiscardedCapture {
   id: string;
@@ -192,6 +192,9 @@ function paint(section: HTMLElement, rows: DiscardedCapture[]): void {
       fmtBytes(row.totalBytes),
     ].filter(Boolean).join(' · ');
     main.append(title, meta);
+    // Same tooltip rule as the shelf rows: kind · state · age (+ the full
+    // title when truncated), never a filesystem path.
+    rowTooltip(main, title, row.title, `Meeting · deleted${row.discardedAt ? ` ${formatRelativeTime(row.discardedAt)}` : ''}`);
     li.appendChild(main);
 
     // Restore — the safe verb, so a plain labelled button, one tap.
