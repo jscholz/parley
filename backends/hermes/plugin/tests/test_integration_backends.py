@@ -55,6 +55,9 @@ class World:
         self.token_cleanup_fails = False
         self.plain_registered = True
         self.never_publish = False
+        self.save_gate = None              # an Event: hermes' plain probe blocks on it (simulates a slow probe)
+        self.discovery_error = ""
+        self.registers: list = []          # 0.23 register_mcp_servers calls
 
     @property
     def servers(self) -> dict:
@@ -105,7 +108,8 @@ def _install_world(monkeypatch, w: World) -> None:
                 w.tokens[server_name] = {"access_token": at, "refresh_token": rt, "client_id": cid}
                 w.servers[server_name] = dict(cfg)
                 flow.committed = committed = True
-            flow.tools = [{"name": "lookup", "description": "Look up"}]
+            flow.tools = [] if w.discovery_error else [{"name": "lookup", "description": "Look up"}]
+            flow.discovery_error = w.discovery_error
             flow.mark_approved()
         except Exception as exc:
             if not committed:
@@ -141,6 +145,10 @@ def _install_world(monkeypatch, w: World) -> None:
     mc.probe_failure_class = lambda exc: "auth_required" if isinstance(exc, _AuthRequired) else "connect_failed"
 
     def probe_single(name, cfg, connect_timeout=None, details=None):
+        if w.save_gate is not None:
+            w.save_gate.wait(10)
+        if "basic-auth" in cfg["url"]:
+            raise _AuthRequired("401 Basic")
         if "needs-signin" in cfg["url"] or "late-auth" in cfg["url"]:
             raise _AuthRequired("401")
         if "broken" in cfg["url"]:
@@ -216,7 +224,8 @@ def _install_world(monkeypatch, w: World) -> None:
         mgr.get_manager = lambda: types.SimpleNamespace(remove=remove_tokens)
         disc = mod("tools.mcp_tool_discovery")
         disc.reconcile_mcp_servers_with_config = reconcile
-        disc.register_mcp_servers = lambda servers: w.live.update(servers)
+        disc.register_mcp_servers = lambda servers: (w.registers.append(sorted(servers)), w.live.update(servers))
+        disc.mcp_servers_ready = lambda: sorted(w.live)
         disc._clear_connect_failure = lambda name: None
         tools.mcp_dashboard_oauth, tools.mcp_oauth, tools.mcp_oauth_manager, tools.mcp_tool_discovery = dash, mo_, mgr, disc
     # Only this fake hermes is importable: a real hermes' tools.* (the gateway's own
@@ -249,7 +258,7 @@ def world(request, home, monkeypatch):
     # Hermetic: the one pinned probe Parley makes is faked per URL; names resolve to fixed addresses.
     hosts = {"mcp.tickets.example": "93.184.216.34", "needs-signin.example": "93.184.216.35", "late-auth.example": "93.184.216.36",
              "broken.example": "93.184.216.37", "redirector.example": "93.184.216.38", "rebind.example": "93.184.216.39",
-             "nas.lan": "192.168.1.20", "mcp.attio.com": "93.184.216.40"}
+             "nas.lan": "192.168.1.20", "mcp.attio.com": "93.184.216.40", "basic-auth.example": "93.184.216.41"}
     monkeypatch.setattr(guard, "_resolve", lambda host, port: [hosts[host]] if host in hosts else (_ for _ in ()).throw(guard.UrlRefused(f"cannot resolve {host}")))
     w.probe_gate = None
 
@@ -258,6 +267,8 @@ def world(request, home, monkeypatch):
             w.probe_gate.wait(10)
         if "needs-signin" in target.host:
             return guard.ProbeResult(401, 'Bearer resource_metadata="https://needs-signin.example/.well-known/x"', "")
+        if "basic-auth" in target.host:
+            return guard.ProbeResult(401, 'Basic realm="x"', "")
         if "redirector" in target.host:
             return guard.ProbeResult(307, "", "http://169.254.169.254/latest/meta-data/")
         return guard.ProbeResult(405, "", "")
@@ -394,10 +405,29 @@ def test_a_non_https_authorization_page_is_never_handed_to_the_browser(world):
     assert "authorization_url" not in final and "attio" not in world.tokens
 
 
-def test_connect_rechecks_the_saved_address(world):
+def test_a_saved_server_that_breaks_the_address_policy_is_shown_not_rewritten(world):
+    """Saved before the policy (or by hand): shown as "address not allowed", only
+    Remove offered, Test refuses, nothing rewritten or deleted."""
     world.servers["meta"] = {"url": "http://169.254.169.254/latest/", "auth": "oauth"}
+    world.servers["oldhttp"] = {"url": "http://mcp.tickets.example/mcp", "auth": "oauth"}
+    items = _items()
+    for key in ("int-mcp-meta", "int-mcp-oldhttp"):
+        row = items[key]
+        assert row["worst"] == "WARN" and "address not allowed: use https or an IP address" in row["report"]
+        assert [a["id"] for a in row["integration"]["actions"]] == ["remove"] and row["can_run"] is False
+        with pytest.raises(flows.FlowError):
+            _connect(item=key)
+        with pytest.raises(ValueError, match="address not allowed"):
+            integ.run_item(key)
+    assert world.servers["oldhttp"] == {"url": "http://mcp.tickets.example/mcp", "auth": "oauth"}
+    assert world.registrations == []
+
+
+def test_connect_rechecks_the_address_with_dns(world, monkeypatch):
+    world.servers["attio"] = {"url": "https://mcp.attio.com/mcp", "auth": "oauth"}
+    monkeypatch.setattr(guard, "_resolve", lambda host, port: ["169.254.169.254"])     # the name now points at metadata
     with pytest.raises(flows.FlowError, match="not allowed"):
-        _connect(item="int-mcp-meta")
+        _connect()
     assert world.registrations == []
 
 
@@ -559,7 +589,18 @@ def test_add_by_url_refuses_a_redirecting_server(world):
     ("http://93.184.216.34/mcp", False),
     ("https://user:pw@mcp.tickets.example/mcp", False),
     ("ftp://mcp.tickets.example/", False),
-    ("http://nas.lan:8080/mcp", True),              # private address over http: a local MCP server
+    ("http://nas.lan:8080/mcp", False),             # a NAME over plain http: never (DNS could point it anywhere)
+    ("https://nas.lan:8443/mcp", True),             # …over https it may resolve to a private address
+    ("http://192.168.1.20:8080/mcp", True),         # private IP literal over http: a local MCP server
+    ("http://[fd00:ec2::254]/latest/meta-data/", False),
+    ("http://100.100.100.200/latest/meta-data/", False),
+    ("https://[fec0::1]/mcp", False),
+    ("http://[::1%25eth0]:8080/mcp", False),
+    ("http://127.0.0.1:0/mcp", False),
+    ("https://2852039166/", False),
+    ("https://0xa9fea9fe/", False),
+    ("https://0251.0376.0251.0376/", False),
+    ("https://rebind.example/mcp", True),           # https name: allowed, it is re-checked at every use
     ("http://127.0.0.1:9000/mcp", True),
     ("http://localhost:9000/mcp", True),
     ("http://100.64.3.4/mcp", True),
@@ -703,3 +744,238 @@ def test_routes_add_by_url_and_remove(world):
     assert _settle(json.loads(r.text))["status"] == "done"
     r = _run(hr.handle_item_action(_A(), _R({"check_id": "int-mcp-docs", "action": "remove"}, {})))
     assert r.status == 200 and json.loads(r.text)["status"] == "done"
+
+
+# ── second review (N1–N13 and the remaining parts) ────────────────────────
+
+def test_connect_and_remove_cannot_interleave(world, monkeypatch):
+    """N2: Connect holds the server's lock across read config → address check (DNS)
+    → register; a Remove arriving meanwhile waits, then cancels the new flow."""
+    dns_entered, dns_go = threading.Event(), threading.Event()
+    real = guard._resolve
+
+    def slow(host, port):
+        dns_entered.set()
+        dns_go.wait(5)
+        return real(host, port)
+    monkeypatch.setattr(guard, "_resolve", slow)
+    out: dict = {}
+    t1 = threading.Thread(target=lambda: out.__setitem__("connect", _connect()))
+    t1.start()
+    assert dns_entered.wait(5)
+    t2 = threading.Thread(target=lambda: out.__setitem__("remove", flows._remove_mcp("attio", "int-mcp-attio")))
+    t2.start()
+    time.sleep(0.3)
+    assert "remove" not in out                     # waiting for Connect's critical section
+    dns_go.set()
+    t1.join(5); t2.join(20)
+    assert out["remove"]["status"] == "done"
+    view = out["connect"]
+    st = _state(view) if view.get("authorization_url") else "x"
+    assert flows.deliver_callback("attio", code=_browser_code(world), state=st, error=None)["ok"] is False
+    assert "attio" not in world.servers and "attio" not in world.tokens and "attio" not in world.live
+
+
+def test_remove_first_then_connect_finds_nothing(world, monkeypatch):
+    """N2, other order: a Connect that starts while Remove holds the lock reads the
+    config only after the removal, and answers 404."""
+    gate = threading.Event()
+    b = backends.current()
+    real_remove = b.remove_server
+
+    def slow_remove(name):
+        gate.wait(5)
+        real_remove(name)
+    monkeypatch.setattr(b, "remove_server", slow_remove)
+    t = threading.Thread(target=lambda: flows._remove_mcp("attio", "int-mcp-attio"))
+    t.start()
+    time.sleep(0.2)
+    res: dict = {}
+
+    def connect():
+        try:
+            _connect()
+        except flows.FlowError as e:
+            res["status"] = e.status
+    t2 = threading.Thread(target=connect)
+    t2.start()
+    time.sleep(0.2)
+    gate.set()
+    t.join(10); t2.join(10)
+    assert res.get("status") == 404 and world.registrations == []
+
+
+def test_a_failed_start_does_not_leak_the_flow_slot(world, monkeypatch):
+    """N4: prepare_oauth raising → a clean 500 and the server is free again."""
+    b = backends.current()
+
+    def boom(dflow, server):
+        raise RuntimeError("attempt table gone")
+    with monkeypatch.context() as m:
+        m.setattr(b, "prepare_oauth", boom)
+        with pytest.raises(flows.FlowError) as ei:
+            _connect()
+    assert ei.value.status == 500
+    assert not [f for f in flows._flows.values() if not f.worker_done.is_set()]
+    view = _connect()
+    assert view["status"] == "waiting"
+    flows.cancel_flow(view["flow_id"])
+    _settle(view)
+
+
+def test_refusals_are_errors_with_their_reason_not_cancellations(world):
+    """N7: a non-https sign-in page or a start timeout ends the flow as an ERROR."""
+    world.publish_url = "javascript:alert(document.domain)//?client_id={cid}&redirect_uri={ru}&state={state}"
+    view = _connect()
+    assert view["status"] == "error" and "https" in view["error"]
+    final = _settle(view)
+    assert final["status"] == "error" and "https" in final["error"] and "authorization_url" not in final
+
+
+def test_a_stuck_start_reports_an_error(world):
+    world.never_publish = True
+
+    async def quick(self, timeout=30.0):
+        raise TimeoutError("Timed out waiting for MCP authorization URL")
+    orig = fake.DashboardOAuthFlow.wait_for_authorization_url
+    fake.DashboardOAuthFlow.wait_for_authorization_url = quick
+    try:
+        view = _connect()
+    finally:
+        fake.DashboardOAuthFlow.wait_for_authorization_url = orig
+    assert view["status"] == "error" and "in time" in view["error"]
+    _settle(view)
+
+
+def test_a_callback_without_code_or_error_is_refused_and_the_flow_keeps_waiting(world):
+    """N9."""
+    view = _connect()
+    st = _state(view)
+    r = flows.deliver_callback("attio", code=None, state=st, error=None)
+    assert r["ok"] is False
+    assert flows.get_flow(view["flow_id"]).view()["status"] == "waiting"
+    assert flows.deliver_callback("attio", code=_browser_code(world), state=st, error=None)["ok"] is True
+    assert _settle(view)["status"] == "done"
+
+
+def test_oauth_servers_without_a_bearer_challenge_are_still_saved_for_sign_in(world):
+    """N6.1: hermes says auth_required and the server named no other scheme
+    (no challenge on POST, or an SSE server answering 405) → saved as oauth."""
+    final = _settle(flows.start_add(flows.ADD_BY_URL, {"name": "late", "url": "https://late-auth.example/mcp"}))
+    assert final["status"] == "done" and "press Connect" in final["message"]
+    assert world.servers["late"] == {"url": "https://late-auth.example/mcp", "auth": "oauth"}
+
+
+def test_a_basic_auth_server_is_not_saved_as_oauth(world):
+    final = _settle(flows.start_add(flows.ADD_BY_URL, {"name": "basic", "url": "https://basic-auth.example/mcp"}))
+    assert final["status"] == "error" and "basic" not in world.servers
+
+
+def test_cancel_during_hermes_save_rolls_back(world):
+    """N8 / 4(c): a cancel arriving while hermes is already probing + saving is
+    honoured afterwards: what was saved is removed again."""
+    world.save_gate = threading.Event()
+    view = flows.start_add(flows.ADD_BY_URL, {"name": "tickets", "url": "https://mcp.tickets.example/mcp"})
+    time.sleep(0.3)                                 # past Parley's own probe, inside hermes' probe
+    flows.cancel_flow(view["flow_id"])
+    world.save_gate.set()
+    final = _settle(view)
+    assert final["status"] == "cancelled"
+    assert "tickets" not in world.servers and "tickets" not in world.live
+    assert "int-mcp-tickets" not in _items()
+
+
+def test_a_signed_in_server_whose_tool_listing_failed_shows_warn(world):
+    world.discovery_error = "tools/list timed out"
+    view = _connect()
+    flows.deliver_callback("attio", code=_browser_code(world), state=_state(view), error=None)
+    assert _settle(view)["status"] == "done"
+    it = _items()["int-mcp-attio"]
+    assert it["worst"] == "WARN" and "tool discovery failed" in it["report"]
+
+
+def test_an_attempt_from_another_surface_is_superseded_and_its_backup_inherited(world):
+    """11: hermes' own agent tool may hold an attempt for the same server."""
+    mo = sys.modules["tools.connectors.mcp_oauth"]
+    older = fake.DashboardOAuthFlow(flow_id="o", server_name="attio", hermes_home=str(integ.hermes_home()), redirect_uri="x")
+    older.backup = {"attio.json": b"old"}
+    mo._ACTIVE[(str(integ.hermes_home()), "attio")] = older
+    view = _connect()
+    dflow = flows.get_flow(view["flow_id"]).dashboard
+    assert older.cancelled is True and dflow.inherited_backup == {"attio.json": b"old"}
+    flows.cancel_flow(view["flow_id"])
+    _settle(view)
+
+
+def test_legacy_reconnect_does_not_re_register_a_live_server(world):
+    if world.line != "0.23":
+        pytest.skip("0.23 behaviour")
+    world.tokens["attio"] = {"access_token": "a"}
+    world.live.add("attio")
+    view = _connect()
+    flows.deliver_callback("attio", code=_browser_code(world), state=_state(view), error=None)
+    assert _settle(view)["status"] == "done"
+    assert world.registers == []
+
+
+def test_an_old_0_23_bridge_that_requires_profile_still_constructs(world):
+    import dataclasses
+
+    @dataclasses.dataclass
+    class Old(fake.DashboardOAuthFlow):
+        profile: object = dataclasses.field(kw_only=True)  # required, as in pre-2026-11 0.23 builds
+    b = backends.LegacyHermes()
+    mod = types.ModuleType("tools.mcp_dashboard_oauth")
+    mod.DashboardOAuthFlow, mod.exception_message = Old, fake.exception_message
+    sys.modules["tools.mcp_dashboard_oauth"] = mod
+    try:
+        d = b.new_oauth_flow(flow_id="f", server="s", home="/h", redirect_uri="https://x/cb")
+        assert d.profile is None
+    finally:
+        del sys.modules["tools.mcp_dashboard_oauth"]
+
+
+def test_unsafe_names_never_reach_hermes_token_storage(world, monkeypatch):
+    seen = []
+    b = backends.current()
+    mod = "tools.mcp.auth.storage" if world.line == "1.0" else "tools.mcp_oauth"
+    monkeypatch.setattr(sys.modules[mod], "HermesTokenStorage",
+                        lambda name, **kw: seen.append(name) or types.SimpleNamespace(has_cached_tokens=lambda: False))
+    world.servers["../auth"] = {"url": "https://mcp.attio.com/mcp", "auth": "oauth"}
+    _items()
+    assert "../auth" not in seen and b.tokens_present("../auth") is False
+    with pytest.raises(ValueError):
+        integ.run_item(next(i for i in _items().values() if i["integration"].get("provider") == "../auth")["id"])
+
+
+def test_test_failures_are_redacted(world):
+    sys.modules["hermes_cli.mcp_config"]._probe_single_server = lambda *a, **k: (_ for _ in ()).throw(
+        RuntimeError("401 at https://mcp.attio.com/mcp?api_key=SECRET1 body {'access_token': 'SECRET2'}"))
+    rep = integ.run_item("int-mcp-attio")["report"]
+    assert "SECRET1" not in rep and "SECRET2" not in rep
+
+
+def test_server_errors_do_not_echo_exception_text(world, monkeypatch, caplog):
+    async def boom(*a, **k):
+        raise RuntimeError("upstream said access_token=SECRET3")
+    monkeypatch.setattr(flows, "run_action", boom)
+
+    class _A:
+        def _check_http_auth(self, r): return True
+
+    class _R:
+        match_info, query = {"check_id": "int-mcp-attio", "action": "connect"}, {}
+        async def json(self): return {}
+    r = _run(hr.handle_item_action(_A(), _R()))
+    assert r.status == 500 and "SECRET3" not in r.text
+    assert "SECRET3" not in "\n".join(x.getMessage() for x in caplog.records)
+
+
+def test_ids_that_change_carry_their_last_result_over(world):
+    """N11: ids changed only for folded/truncated names; their cached result moves."""
+    world.servers["MyCRM"] = {"url": "https://mcp.attio.com/mcp", "auth": "oauth"}
+    old = integ.legacy_item_id("mcp", "MyCRM")
+    integ.cache().put(old, "OK", "connected · 3 tool(s)")
+    row = next(i for i in _items().values() if i["integration"].get("provider") == "MyCRM")
+    assert row["id"] != old and row["worst"] == "OK" and "3 tool(s)" in row["report"]
+    assert _items()["int-mcp-attio"]["id"] == integ.legacy_item_id("mcp", "attio") == "int-mcp-attio"

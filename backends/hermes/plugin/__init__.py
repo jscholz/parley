@@ -761,7 +761,8 @@ class ParleyAdapter(BasePlatformAdapter):
             "/v1/conversations/search", self._handle_search_conversations
         )
 
-        from .parley_access_log import PathOnlyAccessLogger
+        from .parley_access_log import PathOnlyAccessLogger, install_log_redaction
+        install_log_redaction()
         self._runner = web.AppRunner(self._app, access_log_class=PathOnlyAccessLogger)
         await self._runner.setup()
         self._site = web.TCPSite(self._runner, self._host, self._port)

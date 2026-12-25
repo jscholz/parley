@@ -78,15 +78,28 @@ function firstHeader(v: unknown): string {
   return String(Array.isArray(v) ? v[0] : v || '').split(',')[0].trim();
 }
 
+/** The value the NEAREST proxy added (rightmost): a front that appends to a
+ *  client-sent X-Forwarded-* leaves the client's guess on the left. */
+function nearestHeader(v: unknown): string {
+  const parts = String(Array.isArray(v) ? v[v.length - 1] : v || '').split(',');
+  return parts[parts.length - 1].trim();
+}
+
 function isLoopbackHost(hostname: string): boolean {
   const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
   return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
 }
 
+/** A bare http(s) origin — nothing else: no path, query, fragment, userinfo
+ *  (even empty), zone id or odd characters; the value must BE its origin. */
 function originOf(value: string): URL | null {
+  const v = value.trim().replace(/\/+$/, '');
+  if (!v || /[^\x21-\x7e]|\\|@|%/.test(v)) return null;
   try {
-    const u = new URL(value);
-    return (u.protocol === 'https:' || u.protocol === 'http:') && u.host && (u.pathname === '/' || u.pathname === '') && !u.username ? u : null;
+    const u = new URL(v);
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || !u.host || u.username || u.password || u.search || u.hash) return null;
+    if (u.pathname !== '/' && u.pathname !== '') return null;
+    return u.origin.toLowerCase() === v.toLowerCase() ? u : null;
   } catch { return null; }
 }
 
@@ -110,8 +123,8 @@ function trustedOrigins(): Set<string> {
 export function oauthRedirectOrigin(req: any): { origin: string } | { error: string } {
   const peer = String(req.socket?.remoteAddress || '');
   const loopbackPeer = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
-  const fwdHost = loopbackPeer ? firstHeader(req.headers?.['x-forwarded-host']) : '';
-  const fwdProto = loopbackPeer ? firstHeader(req.headers?.['x-forwarded-proto']).toLowerCase() : '';
+  const fwdHost = loopbackPeer ? nearestHeader(req.headers?.['x-forwarded-host']) : '';
+  const fwdProto = loopbackPeer ? nearestHeader(req.headers?.['x-forwarded-proto']).toLowerCase() : '';
   const host = fwdHost || firstHeader(req.headers?.host);
   if (!host) return { error: 'no Host header' };
   const proto = fwdProto === 'https' || fwdProto === 'http' ? fwdProto : (req.socket?.encrypted ? 'https' : 'http');
@@ -126,7 +139,7 @@ export function oauthRedirectOrigin(req: any): { origin: string } | { error: str
     // https Origin for the very same host stands in for it.
     const sameHostViaFront = loopbackPeer && !fwdProto && derived && sent.host === derived.host && sent.protocol === 'https:';
     if (!trusted && !sameHostViaFront && (!derived || sent.origin !== derived.origin)) {
-      return { error: `this page (${sent.origin}) is not this Parley's own address` };
+      return { error: `this page (${sent.origin}) is not this Parley's own address (behind a reverse proxy on another machine? list its https address in PARLEY_TRUSTED_ORIGINS)` };
     }
     chosen = sent;
   }

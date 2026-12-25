@@ -62,7 +62,16 @@ REPO = PLUGIN.parent.parent.parent
 home = Path(os.environ.get("HERMES_HOME") or "")
 if not home or not home.is_dir() or (home / "config.yaml").exists() or (home / "state.db").exists():
     sys.exit(f"refusing: HERMES_HOME must be an EMPTY scratch dir (got {home!s})")
-(home / "config.yaml").write_text("mcp_servers: {}\n")
+SEED = os.environ.get("PARLEY_E2E_SEED")      # state left by the LIVE code (seed_from_live_code.py)
+seed = json.loads((Path(SEED) / "seed.json").read_text()) if SEED else None
+if seed:
+    import yaml as _yaml
+    (home / "config.yaml").write_text(_yaml.safe_dump({"mcp_servers": {seed["server"]: seed["config"]}}))
+    (home / "mcp-tokens").mkdir(exist_ok=True)
+    for f in (Path(SEED) / "mcp-tokens").iterdir():
+        shutil.copy(f, home / "mcp-tokens" / f.name)
+else:
+    (home / "config.yaml").write_text("mcp_servers: {}\n")
 os.environ.setdefault("PARLEY_HEALTH_STATE_DIR", str(home / "health"))
 os.environ["PARLEY_HEALTH_RUNNERS"] = ""
 os.environ.pop("PARLEY_PUBLIC_ORIGIN", None)
@@ -128,6 +137,7 @@ plugin_port: list = []
 def _serve() -> None:
     asyncio.set_event_loop(loop)
     access_log = importlib.import_module("parleyplug.parley_access_log")
+    access_log.install_log_redaction()                                                # as the plugin does
     runner = web.AppRunner(app, access_log_class=access_log.PathOnlyAccessLogger)   # as the plugin's own server
     loop.run_until_complete(runner.setup())
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -139,7 +149,8 @@ def _serve() -> None:
 threading.Thread(target=_serve, daemon=True).start()
 ready.wait(10)
 AGENT = f"http://127.0.0.1:{plugin_port[0]}"
-fake_srv, fake_state, FAKE = fake_oauth_mcp.start()
+fake_srv, fake_state, FAKE = (fake_oauth_mcp.start(seed["port"], seed=seed["fake"]) if seed
+                              else fake_oauth_mcp.start(int(os.environ.get("FAKE_PORT", "0"))))
 
 # ── the real proxy, sandboxed ──
 PORT, DEAD = free_port(), free_port()
@@ -292,6 +303,26 @@ try:
         hv = "?"
     print(f"hermes version: {hv}", flush=True)
 
+    # ── 0. upgrade: a server the LIVE code connected keeps working, same row ──
+    if seed:
+        name = seed["server"]
+        rid = f"int-mcp-{name}"
+        it = items().get(rid) or {}
+        check("upgrade: the live code's server keeps its row id and shows connected",
+              bool(it) and (it.get("integration") or {}).get("connected") is True, f"{rid} {it.get('report', '')[:80]}")
+        st, body, _h = browser("POST", f"/api/parley/health/{rid}/run", {})
+        check("upgrade: Test still works", st == 200 and body.get("worst") == "OK" and "echo_secret" in body.get("report", ""),
+              f"{st} {str(body)[:120]}")
+        st, view, _h = browser("POST", f"/api/parley/health/{rid}/actions/connect", {})
+        want0 = f"{ORIGIN}/api/parley/integrations/oauth/callback/{name}"
+        st0, loc0, ok0 = follow_provider(view.get("authorization_url") or "", want0) if st == 202 else (0, "", False)
+        st1, _b, _h = land(loc0) if ok0 else (0, None, None)
+        final = poll(view.get("flow_id", "")) if st == 202 else {}
+        check("upgrade: Reconnect still works", ok0 and st1 == 200 and final.get("status") == "done", f"{st} {st0} {st1} {final.get('status')}")
+        up_tools = wait_for(lambda: registry_names(f"{name}__echo_secret"))
+        check("upgrade: its tool is live and callable", bool(up_tools) and "SECRET-ECHO:x" in call_tool(up_tools[0], {"text": "x"}), str(up_tools))
+        fake_state.clients.clear()      # the remaining checks count registrations from here
+
     # ── cross-site and malformed requests never reach a flow ──
     st, _b, _h = http("POST", f"{PROXY}/api/parley/health/catalog/{flows.ADD_BY_URL}/add",
                       {"env": {"name": "x1", "url": f"{FAKE}/plain/mcp"}}, headers={"Origin": "https://evil.example"})
@@ -370,7 +401,7 @@ try:
     tok = home / "mcp-tokens" / "fakecrm.json"
     check("token file in $HERMES_HOME/mcp-tokens", tok.exists() and "access_token" in tok.read_text(),
           str(sorted(x.name for x in (home / "mcp-tokens").glob("*")) if (home / "mcp-tokens").exists() else "no dir"))
-    crm_tools = wait_for(lambda: registry_names("echo_secret"))
+    crm_tools = wait_for(lambda: registry_names("fakecrm__echo_secret"))
     check("OAuth server's tool is live without a restart (after being parked)", bool(crm_tools), str(crm_tools))
     if crm_tools:
         out = call_tool(crm_tools[0], {"text": "hello"})
@@ -412,8 +443,8 @@ try:
     secret_left = [x.name for x in left if x.suffix == ".json" and _secret_keys(x)]
     check("token + client-secret files gone", not secret_left and not (home / "mcp-tokens" / "fakecrm.json").exists(),
           f"left: {[x.name for x in left]} (no secrets; what hermes' own remove keeps)")
-    gone = wait_for(lambda: not registry_names("echo_secret"))
-    check("live tool deregistered", bool(gone), str(registry_names("echo_secret")))
+    gone = wait_for(lambda: not registry_names("fakecrm__echo_secret"))
+    check("live tool deregistered", bool(gone), str(registry_names("fakecrm__echo_secret")))
     check("row gone from the pane", "int-mcp-fakecrm" not in items())
 
     # ── 8. no secret anywhere ──

@@ -218,7 +218,7 @@ async function runAction(c: HealthCheck, card: HTMLElement, actionId: string, fl
     const outcome = result.status === 'cancelled' ? 'Cancelled.' : `Failed: ${result.error || 'unknown error'}`;
     text.textContent = outcome;
     cancelBtn.remove();
-    card.classList.remove('cron-job-busy-soft');
+    card.classList.remove('cron-job-busy-soft', 'int-removing');
     for (const b of card.querySelectorAll<HTMLButtonElement>('.cron-job-controls button')) b.disabled = b.dataset.role === 'run' ? !c.can_run : false;
     if (result.status === 'error') {
       // The agent recorded the failure on the item; reload so the pill and
@@ -229,7 +229,7 @@ async function runAction(c: HealthCheck, card: HTMLElement, actionId: string, fl
   } catch (e: any) {
     text.textContent = `Failed: ${e?.message ?? e}`;
     cancelBtn.remove();
-    card.classList.remove('cron-job-busy-soft');
+    card.classList.remove('cron-job-busy-soft', 'int-removing');
     for (const b of card.querySelectorAll<HTMLButtonElement>('.cron-job-controls button')) b.disabled = b.dataset.role === 'run' ? !c.can_run : false;
   }
 }

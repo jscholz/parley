@@ -67,6 +67,11 @@ def home(tmp_path, monkeypatch):
     for name, mod in (("hermes_cli", hermes_cli), ("hermes_cli.config", m_cfg), ("hermes_cli.auth", m_auth),
                       ("hermes_cli.provider_catalog", m_cat), ("hermes_cli.mcp_config", m_mcp)):
         monkeypatch.setitem(sys.modules, name, mod)
+    # Hermetic DNS for the address checks (the suite also runs with --network none).
+    from .. import parley_url_guard as _guard
+    _known = {"mcp.attio.com": "93.184.216.40", "mcp.linear.app": "93.184.216.42"}
+    monkeypatch.setattr(_guard, "_resolve", lambda host, port: [_known[host]] if host in _known
+                        else (_ for _ in ()).throw(_guard.Unresolvable(f"cannot resolve {host}")))
     monkeypatch.setitem(sys.modules, "tools", None)          # force the file fallback for OAuth tokens
     monkeypatch.setitem(sys.modules, "tools.mcp_oauth", None)
     # files: tokens, gateway state, plugins, auth store, custom registry

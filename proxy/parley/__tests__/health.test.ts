@@ -149,9 +149,20 @@ test('health — oauthRedirectOrigin ignores X-Forwarded-* from a non-loopback p
   assert.ok('error' in oauthRedirectOrigin(req('100.64.0.7', { host: '100.64.0.1:3001' })));
   // Loopback over http: allowed (this machine).
   assert.deepEqual(oauthRedirectOrigin(req('127.0.0.1', { host: '127.0.0.1:3001', origin: 'http://127.0.0.1:3001' })), { origin: 'http://127.0.0.1:3001' });
-  // Multi-hop forwarded headers: first value only.
-  assert.deepEqual(oauthRedirectOrigin(req('127.0.0.1', { host: '127.0.0.1:3001', 'x-forwarded-host': 'parley.example.ts.net, inner', 'x-forwarded-proto': 'https, http' })),
+  // Multi-hop forwarded headers: the value the NEAREST front added (rightmost) — a
+  // client-sent guess that an appending front kept on the left is ignored.
+  assert.deepEqual(oauthRedirectOrigin(req('127.0.0.1', { host: '127.0.0.1:3001', 'x-forwarded-host': 'attacker.example, parley.example.ts.net', 'x-forwarded-proto': 'http, https' })),
     { origin: 'https://parley.example.ts.net' });
+  // Only a bare origin counts: query, fragment, userinfo (even empty), path, odd characters.
+  for (const bad of ['https://parley.example.ts.net?x=1', 'https://parley.example.ts.net#h', 'https://:pw' + '@parley.example.ts.net',
+    'https://' + '@parley.example.ts.net', 'https://parley.example.ts.net/p', 'https://parley.example.ts.net\\@evil.example']) {
+    assert.ok('error' in oauthRedirectOrigin(req('127.0.0.1', { host: 'parley.example.ts.net', 'x-forwarded-proto': 'https', origin: bad })), bad);
+  }
+  assert.ok('error' in oauthRedirectOrigin(req('127.0.0.1', { host: 'parley.example.ts.net?x', 'x-forwarded-proto': 'https' })));
+  process.env.PARLEY_TRUSTED_ORIGINS = 'https://:pw' + '@evil.example,https://evil.example?x';
+  try {
+    assert.ok('error' in oauthRedirectOrigin(req('100.64.0.7', { host: 'internal:3001', origin: 'https://evil.example' }, true)));
+  } finally { delete process.env.PARLEY_TRUSTED_ORIGINS; }
   // A front that rewrites Host: PARLEY_TRUSTED_ORIGINS names the browser's origin.
   process.env.PARLEY_TRUSTED_ORIGINS = 'https://parley.example.com';
   try {

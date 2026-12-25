@@ -89,6 +89,12 @@ def _env(key: str) -> str:
     return os.environ.get(key, "") or ""
 
 
+def legacy_item_id(kind: str, name: str) -> str:
+    """The id before 2026-12-25 (folded + truncated; could collide)."""
+    raw = re.sub(r"[^a-z0-9_-]", "-", f"{ID_PREFIX}{kind}-{name}".lower())
+    return raw[:32].rstrip("-")
+
+
 def item_id(kind: str, name: str) -> str:
     """``int-<kind>-<name>`` when that is already a valid health id (≤ 32 chars of
     a-z, 0-9, -, _); otherwise a folded prefix plus a short hash of the exact
@@ -109,17 +115,9 @@ def _counts(worst: str) -> Dict[str, int]:
 
 
 def _web_url(url: str) -> str:
-    """A docs link Parley may render as a link: https, or http on a loopback host."""
-    from urllib.parse import urlsplit
-    try:
-        p = urlsplit(url or "")
-    except ValueError:
-        return ""
-    if p.scheme == "https" and p.hostname:
-        return url
-    if p.scheme == "http" and (p.hostname or "") in ("127.0.0.1", "localhost", "::1"):
-        return url
-    return ""
+    """A docs link Parley may render as a link (parley_url_guard.browser_url)."""
+    from . import parley_url_guard as _guard
+    return _guard.browser_url(url) or ""
 
 
 def _item(kind: str, name: str, label: str, *, connected: Optional[bool], worst: str, report: str,
@@ -174,6 +172,14 @@ class ProbeCache:
             self._mem[item] = rec
             self._persist()
         return dict(rec)
+
+    def migrate(self, old: str, new: str) -> None:
+        """Carry a probe result over to an item's new id (only if the new id has none)."""
+        with self._lock:
+            self._load()
+            if old in self._mem and new not in self._mem:
+                self._mem[new] = self._mem.pop(old)
+                self._persist()
 
     def drop(self, item: str) -> None:
         """Forget an item's last result (it was removed, or re-added fresh)."""
@@ -238,6 +244,8 @@ def _mcp_tokens_present(name: str) -> bool:
     """Through the version seam (hermes' own token storage); the fallback reads
     the token file only for a safe name and only counts a real access token."""
     from . import parley_integration_backends as backends
+    if not backends._safe_name(name):
+        return False        # a config key like "../auth" never reaches a token path
     b = backends.current()
     try:
         return bool(b.tokens_present(name))
@@ -280,6 +288,18 @@ def enumerate_mcp(config: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any
         lines = [f"{transport} · {where}"]
         connected: Optional[bool]
         worst = "UNKNOWN"
+        blocked = ""
+        if cfg.get("url"):
+            try:
+                _guard.check_static(str(cfg["url"]))
+            except _guard.UrlRefused as e:
+                blocked = str(e)
+        if blocked:
+            connected, worst = False, "WARN"
+            lines.append(f"address not allowed: use https or an IP address ({blocked}) — fix it with `hermes mcp` or Remove it")
+            out.append(_item("mcp", str(name), str(name), connected=connected, worst=worst,
+                             report="\n".join(lines), can_run=False, provider=str(name)))
+            continue
         if not enabled:
             connected, worst = False, "UNKNOWN"
             lines.append("disabled in config")
@@ -815,8 +835,20 @@ def _enumerate_all() -> List[Dict[str, Any]]:
             if it["id"] in seen:
                 continue
             seen.add(it["id"])
-            out.append(_apply_cache(it))
-    return out
+            out.append(it)
+    # Ids changed (2026-12-25) only for names that were folded or truncated. Carry
+    # their last result over, when exactly one current item had that old id.
+    by_legacy: Dict[str, List[Dict[str, Any]]] = {}
+    for it in out:
+        meta = it.get("integration") or {}
+        old = legacy_item_id(str(meta.get("kind") or ""), str(meta.get("provider") or ""))
+        if old != it["id"]:
+            by_legacy.setdefault(old, []).append(it)
+    current = {it["id"] for it in out}
+    for old, its in by_legacy.items():
+        if len(its) == 1 and old not in current:
+            cache().migrate(old, its[0]["id"])
+    return [_apply_cache(it) for it in out]
 
 
 # ── probes ("Test") ──────────────────────────────────────────────────────
@@ -842,8 +874,9 @@ def probe_mcp(name: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
             report += f"\n… and {len(tools) - 40} more"
         return {"worst": "OK", "report": report}
     except Exception as e:
+        from . import parley_url_guard as _guard
         ms = int((time.time() - t0) * 1000)
-        msg = str(e) or e.__class__.__name__
+        msg = _guard.redact(str(e) or e.__class__.__name__)
         return {"worst": "FAIL", "report": f"FAIL connect — {msg} ({ms} ms)"}
 
 
@@ -991,6 +1024,17 @@ def run_item(item: str) -> Optional[Dict[str, Any]]:
         cfg = servers.get(name) if isinstance(servers, dict) else None
         if not isinstance(cfg, dict):
             raise ValueError(f"MCP server '{name}' is no longer configured")
+        from . import parley_integration_backends as _backends
+        from . import parley_url_guard as _guard
+        if not _backends._safe_name(name):
+            raise ValueError(f"'{name}' cannot be tested from Parley (use `hermes mcp test` on the agent)")
+        if cfg.get("url"):
+            try:
+                _guard.check(str(cfg["url"]))
+            except _guard.Unresolvable:
+                pass                    # not a policy verdict: the probe reports the failure
+            except _guard.UrlRefused as e:
+                raise ValueError(f"address not allowed: {e}")
         res = probe_mcp(name, cfg)
     elif kind == "platform":
         if name not in PLATFORM_PROBES:

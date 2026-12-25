@@ -106,6 +106,8 @@ def make_handler(state: State, base_ref: list):
                 return self._send(302, headers={"Location": loc})
             if p in ("/mcp", "/plain/mcp", "/redirect/mcp"):
                 return self._send(405, {"error": "no SSE stream here"}, headers={"Allow": "POST"})
+            if p == "/_dump":
+                return self._send(200, {"clients": state.clients, "tokens": state.tokens, "refresh": state.refresh})
             if p == "/_state":
                 return self._send(200, {"clients": list(state.clients.values()), "calls": state.calls,
                                         "tokens": len(state.tokens)})
@@ -205,8 +207,12 @@ def make_handler(state: State, base_ref: list):
     return H
 
 
-def start(port: int = 0, host: str = "127.0.0.1"):
+def start(port: int = 0, host: str = "127.0.0.1", seed: dict = None):
+    """``seed``: clients / tokens / refresh tokens from an earlier run (an upgrade test
+    starts from a sign-in made by older code)."""
     state = State()
+    for k in ("clients", "tokens", "refresh"):
+        getattr(state, k).update((seed or {}).get(k) or {})
     base_ref = [""]
     srv = ThreadingHTTPServer((host, port), make_handler(state, base_ref))
     srv.daemon_threads = True

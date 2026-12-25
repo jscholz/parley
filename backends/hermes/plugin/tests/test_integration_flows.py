@@ -39,9 +39,20 @@ def test_redirect_origin_is_a_bare_https_origin(home, monkeypatch):
     for bad in ("javascript:alert(1)", "https://x.example/path", "http://server.example.ts.net", "https://u:p@x.example", "", None):
         with pytest.raises(flows.FlowError):
             flows.redirect_origin(bad)
+    for bad in ("https://:secret" + "@evil.example", "https://" + "@evil.example", "https://evil.example?x", "https://evil.example#h",
+                "https://[::1%25eth0]", "https://evil.example\\@good.example"):
+        with pytest.raises(flows.FlowError):
+            flows.redirect_origin(bad)
+    assert flows.redirect_uri("att io", "https://h.example") == "https://h.example/api/parley/integrations/oauth/callback/att%20io"
+    # When the agent knows its public address(es), nothing else is accepted (loopback still is).
     monkeypatch.setenv("PARLEY_PUBLIC_ORIGIN", "https://pub.example")
     assert flows.redirect_origin(None) == "https://pub.example"
-    assert flows.redirect_uri("att io", "https://h.example") == "https://h.example/api/parley/integrations/oauth/callback/att%20io"
+    assert flows.redirect_origin("https://PUB.example/") == "https://pub.example"
+    assert flows.redirect_origin("http://127.0.0.1:3001") == "http://127.0.0.1:3001"
+    with pytest.raises(flows.FlowError, match="configured addresses"):
+        flows.redirect_origin("https://attacker.example")
+    monkeypatch.setenv("PARLEY_TRUSTED_ORIGINS", "https://other.example")
+    assert flows.redirect_origin("https://other.example") == "https://other.example"
 
 
 @pytest.fixture()

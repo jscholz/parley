@@ -184,6 +184,18 @@ def _err(web, status: int, err_type: str, message: str):
     return web.json_response({"error": {"type": err_type, "message": message}}, status=status)
 
 
+def _server_error(web, what: str, e: BaseException):
+    """500 without the exception's words (they can carry a token or a query
+    string); the agent log gets the traceback, redacted."""
+    import traceback
+    try:
+        from . import parley_url_guard as _guard
+    except ImportError:  # pragma: no cover
+        import parley_url_guard as _guard  # type: ignore
+    logger.error("%s: %s", what, _guard.redact("".join(traceback.format_exception(type(e), e, e.__traceback__))))
+    return _err(web, 500, "server_error", f"internal error ({type(e).__name__}; see the agent log)")
+
+
 def _unauthorized(ctx, request) -> bool:
     check = getattr(ctx, "check_http_auth", None) or getattr(ctx, "_check_http_auth", None)
     return bool(check) and not check(request)
@@ -201,8 +213,7 @@ async def handle_health_list(adapter, request):
     try:
         data = await _in_executor(list_all)
     except Exception as e:
-        logger.exception("[parley] health list failed")
-        return _err(web, 500, "server_error", str(e))
+        return _server_error(web, "[parley] health list failed", e)
     return web.json_response({"object": "list", "data": data})
 
 
@@ -216,8 +227,7 @@ async def handle_health_run(adapter, request):
     except HealthValidationError as e:
         return _err(web, 400, "invalid_request_error", str(e))
     except Exception as e:
-        logger.exception("[parley] health run failed")
-        return _err(web, 500, "server_error", str(e))
+        return _server_error(web, "[parley] health run failed", e)
     if view is None:
         return _err(web, 404, "not_found", "no such check")
     return web.json_response(view)
@@ -248,8 +258,7 @@ async def handle_catalog(adapter, request):
     try:
         data = await _in_executor(_flows().catalog)
     except Exception as e:
-        logger.exception("[parley] integrations catalog failed")
-        return _err(web, 500, "server_error", str(e))
+        return _server_error(web, "[parley] integrations catalog failed", e)
     return web.json_response({"object": "list", "data": data})
 
 
@@ -264,8 +273,7 @@ async def handle_catalog_add(adapter, request):
     except _flows().FlowError as e:
         return _err(web, e.status, "invalid_request_error", str(e))
     except Exception as e:
-        logger.exception("[parley] integrations add failed")
-        return _err(web, 500, "server_error", str(e))
+        return _server_error(web, "[parley] integrations add failed", e)
     return web.json_response(view, status=202)
 
 
@@ -285,8 +293,7 @@ async def handle_item_action(adapter, request):
     except HealthValidationError as e:
         return _err(web, 400, "invalid_request_error", str(e))
     except Exception as e:
-        logger.exception("[parley] integrations action failed")
-        return _err(web, 500, "server_error", str(e))
+        return _server_error(web, "[parley] integrations action failed", e)
     return web.json_response(view, status=202 if view.get("flow_id") else 200)
 
 
@@ -305,8 +312,7 @@ async def handle_custom_add(adapter, request):
     except ValueError as e:
         return _err(web, 400, "invalid_request_error", str(e))
     except Exception as e:
-        logger.exception("[parley] custom integration write failed")
-        return _err(web, 500, "server_error", str(e))
+        return _server_error(web, "[parley] custom integration write failed", e)
     return web.json_response(view, status=201)
 
 

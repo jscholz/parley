@@ -170,8 +170,17 @@ class _HermesWorker(Backend):
         return importlib.import_module(self.flows_module)
 
     def new_oauth_flow(self, *, flow_id: str, server: str, home: str, redirect_uri: str) -> Any:
-        return self._flows().DashboardOAuthFlow(flow_id=flow_id, server_name=server, hermes_home=home,
-                                                redirect_uri=redirect_uri, reconnect_live=True)
+        import dataclasses
+        cls = self._flows().DashboardOAuthFlow
+        kwargs: Dict[str, Any] = dict(flow_id=flow_id, server_name=server, hermes_home=home,
+                                      redirect_uri=redirect_uri, reconnect_live=True)
+        # 0.23 builds before 2026-11 require a `profile` field; pass it only where it exists.
+        try:
+            if "profile" in {f.name for f in dataclasses.fields(cls)}:
+                kwargs["profile"] = None
+        except TypeError:
+            pass
+        return cls(**kwargs)
 
     def exception_message(self, exc: BaseException) -> str:
         try:
@@ -248,6 +257,8 @@ class LegacyHermes(_HermesWorker):
     )
 
     def tokens_present(self, server: str) -> bool:
+        if not _safe_name(server):
+            return False
         from tools.mcp_oauth import HermesTokenStorage  # type: ignore
         return bool(HermesTokenStorage(server).has_cached_tokens())
 
@@ -263,6 +274,9 @@ class LegacyHermes(_HermesWorker):
             diff = disc.reconcile_mcp_servers_with_config() or {}
             if server in (diff.get("added") or []):
                 return True
+            ready = getattr(disc, "mcp_servers_ready", None)
+            if callable(ready) and server in (ready() or []):
+                return True     # already live: hermes' worker reconnected it
             cfg = (_get_mcp_servers() or {}).get(server)
             if not isinstance(cfg, dict) or cfg.get("enabled", True) is False:
                 return False
@@ -338,6 +352,8 @@ class Hermes1(_HermesWorker):
     )
 
     def tokens_present(self, server: str) -> bool:
+        if not _safe_name(server):
+            return False
         from tools.mcp.auth.storage import HermesTokenStorage  # type: ignore
         return bool(HermesTokenStorage(server).has_cached_tokens())
 

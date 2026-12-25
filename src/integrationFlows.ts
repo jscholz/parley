@@ -35,7 +35,11 @@ export async function openAuthorization(raw: string): Promise<void> {
   const url = safeBrowserUrl(raw);
   if (!url) throw new Error('the sign-in address is not an https:// link; not opened');
   if (isNativeShell()) { await openExternal(url); return; }
-  const w = window.open(url, 'parley-oauth', 'popup,width=520,height=720,noopener');
+  // Not the `noopener` feature: with it window.open() always returns null, so the
+  // fallback below opened a second tab every time. Cut the opener link by hand
+  // instead (synchronously, before the provider's page can load).
+  const w = window.open(url, 'parley-oauth', 'popup,width=520,height=720');
+  if (w) { try { w.opener = null; } catch { /* cross-origin already: fine */ } }
   if (!w) {
     // Popup blocked: a plain new window is the fallback (never navigate the app).
     const a = document.createElement('a');
@@ -70,14 +74,25 @@ export async function waitForFlow(flow: IntegrationFlow, opts: FlowRunOpts = {},
   }
   // Coming back to this page (closing the popup, returning from the OS browser)
   // checks at once instead of waiting out the poll interval.
-  const onBack = () => { if (typeof document === 'undefined' || document.visibilityState !== 'hidden') c.wake?.(); };
+  // Throttled: focus and visibilitychange both fire on one return.
+  let lastWake = 0;
+  const onBack = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    if (now - lastWake < 1_000) return;
+    lastWake = now;
+    c.wake?.();
+  };
   window.addEventListener('focus', onBack);
   document.addEventListener?.('visibilitychange', onBack);
   const started = Date.now();
   let cur = flow;
   try {
     while (!c.cancelled && !isSettled(cur) && Date.now() - started < MAX_WAIT_MS) {
-      await new Promise<void>((r) => { c.wake = r; setTimeout(r, POLL_MS); });
+      await new Promise<void>((r) => {
+        const t = setTimeout(r, POLL_MS);
+        c.wake = () => { clearTimeout(t); r(); };
+      });
       c.wake = null;
       if (c.cancelled) break;
       try {

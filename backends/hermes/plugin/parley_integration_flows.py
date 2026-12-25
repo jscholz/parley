@@ -37,10 +37,15 @@ Security model (2026-12-25 review):
   authorization URL; it does NOT protect against someone who can already read
   the flow (they can reach the proxy, so they are the owner by design) and
   completes it with an authorization code for an account of their own.
-- *Addresses.* ``parley_url_guard``: https for public servers, plain http only
-  for loopback/private ranges, never link-local/metadata; the one probe
-  Parley makes is pinned to the checked address, never follows a redirect,
-  and is bounded in time. The same check runs on every later Connect.
+- *Addresses.* ``parley_url_guard``: https for every host name; plain http only
+  for a loopback/private IP literal or localhost (no DNS answer can steer a
+  plain-http request); never link-local/metadata. The one probe Parley makes
+  is pinned to the checked address, never follows a redirect and is bounded in
+  time. The same check runs on every Connect and Test; a saved server that
+  breaks it is shown as "address not allowed" with only Remove offered.
+- *Races.* See the lock order above ``_flows``: Connect, Add and Remove of
+  one server are serialised; a cancel that lands while hermes is saving is
+  rolled back.
 - *Secrets.* Flow documents, probe reports and log lines carry no token,
   code, verifier or client secret: error text is redacted and add failures
   are reported by class, not by the server's own words.
@@ -108,18 +113,8 @@ def _is_loopback_host(host: str) -> bool:
 
 
 def safe_browser_url(url: Optional[str]) -> Optional[str]:
-    """A URL the user's browser may be sent to: https, or http on a loopback host."""
-    if not url or len(url) > 8000:
-        return None
-    try:
-        p = urlsplit(url)
-    except ValueError:
-        return None
-    if p.scheme == "https" and p.hostname:
-        return url
-    if p.scheme == "http" and p.hostname and _is_loopback_host(p.hostname):
-        return url
-    return None
+    """A URL the user's browser may be sent to (parley_url_guard.browser_url)."""
+    return guard.browser_url(url)
 
 
 class Flow:
@@ -138,6 +133,7 @@ class Flow:
         self.worker_done = threading.Event()  # set only when the worker thread has exited
         self.cancel_requested = threading.Event()
         self.removed = False                # a Remove superseded this flow: record nothing
+        self.refusal: Optional[str] = None  # Parley ended it (timeout / unsafe page): an error, not a cancel
         self.thread: Optional[threading.Thread] = None
 
     def view(self) -> Dict[str, Any]:
@@ -146,7 +142,9 @@ class Flow:
             url = snap.get("authorization_url")
             self.authorization_url = safe_browser_url(url)
             ds = snap.get("status")
-            if getattr(self.dashboard, "cancelled", False) and ds != "approved":
+            if self.refusal and ds != "approved":
+                self.status, self.authorization_url = "error", None
+            elif getattr(self.dashboard, "cancelled", False) and ds != "approved":
                 self.status = "cancelled"
             elif ds == "authorization_required":
                 self.status = "waiting"
@@ -157,7 +155,7 @@ class Flow:
                 self.status = "error"
             else:
                 self.status = "starting"
-            self.error = guard.redact(snap.get("error") or "") or None
+            self.error = self.refusal or guard.redact(snap.get("error") or "") or None
             if url and not self.authorization_url and self.status == "waiting":
                 self.status, self.error = "error", "the server's sign-in page is not an https:// address"
         elif self.cancel_requested.is_set() and not self.worker_done.is_set():
@@ -180,6 +178,12 @@ class Flow:
         self.updated_at = _now()
 
 
+# Lock order: _server_lock(name) BEFORE _lock, never the other way round.
+#   _server_lock(name) — held across "read config → validate → register the flow
+#                        (→ claim hermes' attempt slot → start the worker)" by
+#                        Connect and Add, and across "cancel + wait for flows →
+#                        remove" by Remove, so neither can interleave with the other.
+#   _lock              — guards the _flows dict and _server_locks only; held briefly.
 _flows: Dict[str, Flow] = {}
 _lock = threading.Lock()
 _server_locks: Dict[str, threading.Lock] = {}
@@ -228,6 +232,13 @@ def _spawn(flow: Flow, target, *args) -> None:
     flow.thread.start()
 
 
+def _unregister(flow: Flow) -> None:
+    """Undo _register for a flow whose worker never started (no slot leak)."""
+    with _lock:
+        _flows.pop(flow.flow_id, None)
+    flow.worker_done.set()
+
+
 def cancel_flow(flow_id: str) -> Dict[str, Any]:
     flow = get_flow(flow_id)
     if flow is None:
@@ -263,22 +274,41 @@ def redirect_origin(requested: Optional[str]) -> str:
     derives it from the request it received and refuses anything else; here
     it must still be a bare https origin (http only for a loopback host).
     PARLEY_PUBLIC_ORIGIN is the fallback for a client that sent none."""
+    allowed = {o for o in (_bare_origin(x) for x in
+               f"{integ._env('PARLEY_PUBLIC_ORIGIN')},{integ._env('PARLEY_TRUSTED_ORIGINS')}".split(",")) if o}
     for cand in (requested, integ._env("PARLEY_PUBLIC_ORIGIN")):
         c = (cand or "").strip().rstrip("/")
         if not c:
             continue
-        try:
-            p = urlsplit(c)
-            p.port
-        except ValueError:
+        o = _bare_origin(c)
+        if o is None:
             raise FlowError("the Parley address this request came from is not a valid origin", 400)
-        if p.path or p.query or p.fragment or p.username or not p.hostname:
-            raise FlowError("the Parley address this request came from is not a valid origin", 400)
-        if p.scheme == "https" or (p.scheme == "http" and _is_loopback_host(p.hostname)):
-            return f"{p.scheme}://{p.netloc.lower()}"
-        raise FlowError("sign-in needs Parley opened over https:// (plain http:// only on this machine itself)", 400)
+        if not (o.startswith("https://") or _is_loopback_host(urlsplit(o).hostname or "")):
+            raise FlowError("sign-in needs Parley opened over https:// (plain http:// only on this machine itself)", 400)
+        # When the agent is told its public address(es), nothing else is accepted
+        # (loopback stays usable on the box itself).
+        if allowed and o not in allowed and not _is_loopback_host(urlsplit(o).hostname or ""):
+            raise FlowError(f"{o} is not one of this Parley's configured addresses (PARLEY_PUBLIC_ORIGIN / PARLEY_TRUSTED_ORIGINS)", 400)
+        return o
     raise FlowError("no Parley address to send the sign-in back to (open Parley over https://, "
                     "or set PARLEY_PUBLIC_ORIGIN)", 400)
+
+
+def _bare_origin(value: str) -> Optional[str]:
+    """``scheme://host[:port]`` lower-cased, or None when the value carries
+    anything else (path, query, fragment, userinfo — even empty — or a zone id)."""
+    v = (value or "").strip().rstrip("/")
+    if not v or any(not (0x21 <= ord(c) <= 0x7E) or c == "\\" for c in v):
+        return None
+    try:
+        p = urlsplit(v)
+        p.port
+    except ValueError:
+        return None
+    if p.scheme not in ("https", "http") or not p.hostname or p.path or p.query or p.fragment \
+            or "@" in p.netloc or "%" in p.netloc or p.port == 0:
+        return None
+    return f"{p.scheme}://{p.netloc.lower()}"
 
 
 def redirect_uri(server: str, requested_origin: Optional[str]) -> str:
@@ -344,42 +374,65 @@ def _run_oauth_worker(flow: Flow, cfg: Dict[str, Any]) -> None:
         _record(flow, "FAIL", "FAIL connect — " + str(snap.get("error") or "sign-in did not finish"))
 
 
-async def start_oauth(name: str, item_id: str, requested_origin: Optional[str]) -> Dict[str, Any]:
-    """Begin a browser OAuth flow for the configured MCP server ``name``.
-    Returns the flow view with `authorization_url` (or an error status)."""
+def _begin_oauth(name: str, item_id: str, requested_origin: Optional[str]) -> Flow:
+    """Synchronous half of Connect, under the server's lock: read the config,
+    validate it (address policy, DNS included), register the flow, claim
+    hermes' attempt slot and start the worker. A Remove holding the same lock
+    either finishes first (the config read 404s) or waits for this flow."""
     _check_server_name(name)
-    cfg = _mcp_server_cfg(name)
-    if not cfg.get("url"):
-        raise FlowError("stdio servers authenticate via env keys, not OAuth", 400)
-    if cfg.get("headers") and cfg.get("auth") != "oauth":
-        raise FlowError("this server uses header/API-key auth, not OAuth", 400)
-    try:
-        await asyncio.get_running_loop().run_in_executor(None, guard.check, str(cfg["url"]))
-    except guard.UrlRefused as e:
-        raise FlowError(f"this server's address is not allowed: {e}", 400)
-    cfg["auth"] = "oauth"
-    pinned = (cfg.get("oauth") or {}).get("redirect_uri")   # an operator-pinned redirect (pre-registered client)
-    uri = str(pinned) if pinned else redirect_uri(name, requested_origin)
     b = backend()
     if not b.available:
         raise FlowError(f"Connect is unavailable on this Hermes version: {b.reason}", 501)
-    flow = Flow("oauth", item_id, server=name)
-    try:
-        flow.dashboard = b.new_oauth_flow(flow_id=flow.flow_id, server=name, home=str(integ.hermes_home()), redirect_uri=uri)
-    except Exception as e:
-        logger.exception("[parley] integrations: cannot create the OAuth bridge for '%s'", name)
-        raise FlowError(f"Connect is unavailable on this Hermes version: {type(e).__name__}", 501)
-    _register(flow)
-    b.prepare_oauth(flow.dashboard, name)
-    _spawn(flow, _run_oauth_worker, cfg)
+    with _server_lock(name):
+        cfg = _mcp_server_cfg(name)
+        if not cfg.get("url"):
+            raise FlowError("stdio servers authenticate via env keys, not OAuth", 400)
+        if cfg.get("headers") and cfg.get("auth") != "oauth":
+            raise FlowError("this server uses header/API-key auth, not OAuth", 400)
+        try:
+            guard.check(str(cfg["url"]))
+        except guard.Unresolvable as e:
+            raise FlowError(f"{e}; check the server's address", 400)
+        except guard.UrlRefused as e:
+            raise FlowError(f"this server's address is not allowed: {e}", 400)
+        cfg["auth"] = "oauth"
+        pinned = (cfg.get("oauth") or {}).get("redirect_uri")   # an operator-pinned redirect (pre-registered client)
+        uri = str(pinned) if pinned else redirect_uri(name, requested_origin)
+        flow = Flow("oauth", item_id, server=name)
+        try:
+            flow.dashboard = b.new_oauth_flow(flow_id=flow.flow_id, server=name, home=str(integ.hermes_home()), redirect_uri=uri)
+        except Exception as e:
+            logger.exception("[parley] integrations: cannot create the OAuth bridge for '%s'", name)
+            raise FlowError(f"Connect is unavailable on this Hermes version: {type(e).__name__}", 501)
+        _register(flow)
+        try:
+            b.prepare_oauth(flow.dashboard, name)
+            _spawn(flow, _run_oauth_worker, cfg)
+        except Exception as e:
+            logger.exception("[parley] integrations: could not start the sign-in for '%s'", name)
+            try:
+                b.cancel_oauth(flow.dashboard)
+            except Exception:
+                pass
+            _unregister(flow)
+            raise FlowError(f"could not start the sign-in: {type(e).__name__}", 500)
+    return flow
+
+
+async def start_oauth(name: str, item_id: str, requested_origin: Optional[str]) -> Dict[str, Any]:
+    """Begin a browser OAuth flow for the configured MCP server ``name``.
+    Returns the flow view with `authorization_url` (or an error status)."""
+    b = backend()
+    flow = await asyncio.get_running_loop().run_in_executor(None, _begin_oauth, name, item_id, requested_origin)
     try:
         await flow.dashboard.wait_for_authorization_url(timeout=30)
     except Exception as exc:
+        flow.refusal = "the server did not offer a sign-in page in time (" + guard.redact(b.exception_message(exc))[:200] + ")"
         b.cancel_oauth(flow.dashboard)
-        flow.dashboard.mark_error(guard.redact(b.exception_message(exc)))
     url = flow.dashboard.snapshot().get("authorization_url")
     if url and not safe_browser_url(url):
         logger.warning("[parley] integrations: '%s' advertised a non-https sign-in page; refused", name)
+        flow.refusal = "the server's sign-in page is not an https:// address, so Parley did not use it"
         b.cancel_oauth(flow.dashboard)
     return flow.view()
 
@@ -400,6 +453,9 @@ def deliver_callback(server: str, *, code: Optional[str], state: Optional[str], 
                  and secrets.compare_digest(str(f.dashboard.expected_state), str(state))), None)
     if flow is None:
         return {"ok": False, "status": "expired", "message": "This sign-in has expired or was already used. Go back to Parley and try again."}
+    if not code and not error:
+        # Not delivered: the flow keeps waiting for a real answer from the provider.
+        return {"ok": False, "status": "rejected", "message": "This sign-in link is not valid (no code)."}
     try:
         flow.dashboard.deliver_callback(code=code, state=state, error=error, iss=iss)
     except ValueError as exc:
@@ -416,7 +472,7 @@ def deliver_callback(server: str, *, code: Optional[str], state: Optional[str], 
 def _by_url_entry() -> Dict[str, Any]:
     return {
         "provider": ADD_BY_URL, "name": "Remote MCP server (by URL)", "kind": "mcp",
-        "description": "Any MCP server: https:// for public servers, http:// only on this machine or a private network. "
+        "description": "Any MCP server: https:// for any host name; http:// only for localhost or a private-network IP address. "
                        "If it asks for a sign-in, press Connect on its row afterwards.",
         "setup": "url", "installed": False, "needs_install": False, "docs_url": "", "transport": "http",
         "fields": [
@@ -458,6 +514,9 @@ def _run_install_worker(flow: Flow, entry: Any, env: Dict[str, str], secret_env:
         for k, v in secret_env.items():
             save_env_value(k, v)
         backend().install_catalog(entry, env)
+        if flow.cancel_requested.is_set():
+            _roll_back(flow, entry.name)
+            return
         flow.finish("done", message=f"'{entry.name}' installed. " + ("Press Connect to sign in." if str(getattr(entry.auth, 'type', '')) == "oauth" else "Press Test to check it."))
     except Exception as exc:
         logger.warning("[parley] catalog install failed: %s: %s", entry.name, guard.redact(str(exc)))
@@ -472,6 +531,19 @@ _ADD_FAILURES = {
     "config_invalid": "hermes did not accept that address",
     "config_rejected": "hermes rejected the configuration",
 }
+
+
+def _roll_back(flow: Flow, name: str) -> None:
+    """A cancel arrived while hermes was already saving: take it out again."""
+    try:
+        backend().remove_server(name)
+        flow.finish("cancelled", error="Cancelled by user (what was saved has been removed again)")
+    except KeyError:
+        flow.finish("cancelled", error="Cancelled by user")
+    except Exception as exc:
+        logger.warning("[parley] integrations: rollback of '%s' failed: %s", name, guard.redact(str(exc)))
+        flow.finish("error", error=f"Cancelled, but '{name}' could not be removed again; remove it from its row")
+    integ.cache().drop(flow.item_id)
 
 
 def _save_needs_signin(flow: Flow, b: backends.Backend, name: str, url: str) -> None:
@@ -492,7 +564,7 @@ def _run_add_url_worker(flow: Flow, name: str, target: guard.Target) -> None:
     b = backend()
     host = target.host
     try:
-        res = guard.probe(target)
+        res = guard.probe(target, abort=flow.cancel_requested)
         if flow.cancel_requested.is_set():
             flow.finish("cancelled", error="Cancelled by user")
             return
@@ -513,10 +585,17 @@ def _run_add_url_worker(flow: Flow, name: str, target: guard.Target) -> None:
         except Exception as exc:
             cls = b.failure_class(exc)
             logger.info("[parley] add by URL failed: %s (%s): %s", name, cls, guard.redact(b.exception_message(exc)))
-            if cls == "auth_required" and "bearer" in res.www_authenticate.lower():
+            # hermes says it needs credentials. Unless the server named a NON-Bearer
+            # scheme (Basic, an API key …), that is an OAuth server — incl. ones that
+            # send no challenge on POST, or SSE servers that answer 405 to POST.
+            www = res.www_authenticate.strip().lower()
+            if cls == "auth_required" and (not www or www.startswith("bearer")):
                 _save_needs_signin(flow, b, name, target.url)
                 return
             flow.finish("error", error=f"Could not add '{name}': {_ADD_FAILURES.get(cls, 'it did not answer as an MCP server')}")
+            return
+        if flow.cancel_requested.is_set():
+            _roll_back(flow, name)
             return
         _record(flow, "WARN" if warning else "OK", _tools_report(tools) + (f"\n{warning}" if warning else ""))
         flow.finish("done", message=f"'{name}' added · {len(tools)} tool(s)." + (f" Note: {warning}" if warning else ""))
@@ -535,13 +614,18 @@ def start_add_url(name: str, url: str) -> Dict[str, Any]:
         target = guard.check(url)
     except guard.UrlRefused as e:
         raise FlowError(str(e), 400)
-    if name in _mcp_servers():
-        raise FlowError(f"an MCP server called '{name}' is already configured", 409)
-    flow = Flow("install", integ.item_id("mcp", name), server=name)
-    flow.status = "waiting"
-    flow.message = f"Checking {target.host}…"
-    _register(flow)
-    _spawn(flow, _run_add_url_worker, name, target)
+    with _server_lock(name):
+        if name in _mcp_servers():
+            raise FlowError(f"an MCP server called '{name}' is already configured", 409)
+        flow = Flow("install", integ.item_id("mcp", name), server=name)
+        flow.status = "waiting"
+        flow.message = f"Checking {target.host}…"
+        _register(flow)
+        try:
+            _spawn(flow, _run_add_url_worker, name, target)
+        except Exception:
+            _unregister(flow)
+            raise
     return flow.view()
 
 
@@ -579,10 +663,15 @@ def start_add(provider: str, env: Dict[str, str]) -> Dict[str, Any]:
         raise FlowError(str(exc), 400)
     flow = Flow("install", integ.item_id("mcp", entry.name), server=entry.name)
     flow.status = "waiting"
-    _register(flow)     # 409/429 BEFORE anything is written
     # Secrets go to .env in the worker, just before install_entry keeps ${VAR} refs in config.yaml.
     secret_env = {s.name: env[s.name] for s in specs if s.secret and env.get(s.name)}
-    _spawn(flow, _run_install_worker, entry, env, secret_env)
+    with _server_lock(entry.name):
+        _register(flow)     # 409/429 BEFORE anything is written
+        try:
+            _spawn(flow, _run_install_worker, entry, env, secret_env)
+        except Exception:
+            _unregister(flow)
+            raise
     return flow.view()
 
 
@@ -591,6 +680,14 @@ def start_add(provider: str, env: Dict[str, str]) -> Dict[str, Any]:
 _REMOVE_MCP = {"id": "remove", "label": "Remove", "flow": "confirm", "danger": True,
                "message": "Remove this MCP server from the agent? Its config entry and any saved sign-in are deleted; "
                           "its tools disappear from the running agent."}
+
+
+def address_allowed(url: str) -> bool:
+    try:
+        guard.check_static(url)
+        return True
+    except guard.UrlRefused:
+        return False
 
 
 def actions_for(item: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -605,6 +702,8 @@ def actions_for(item: Dict[str, Any]) -> List[Dict[str, Any]]:
         except FlowError:
             return []
         out: List[Dict[str, Any]] = []
+        if cfg.get("url") and not address_allowed(str(cfg["url"])):
+            return [dict(_REMOVE_MCP)]       # "address not allowed": fix it with hermes, or remove it
         if cfg.get("url") and (cfg.get("auth") == "oauth" or (not cfg.get("headers") and cfg.get("auth") in (None, "", "oauth"))):
             connected = integ_meta.get("connected") is True
             out.append({"id": "connect", "label": "Reconnect" if connected else "Connect", "flow": "oauth"})
