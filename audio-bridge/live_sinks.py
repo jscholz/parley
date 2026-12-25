@@ -3,7 +3,7 @@ import asyncio
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 import voice_protocol as vp
@@ -42,7 +42,10 @@ class ClosingTasks:
             await asyncio.wait(pending, timeout=remaining)
 
 
-async def complete(agent, meta, answer, verdict=None, correction=""):
+async def complete(agent, meta, answer, verdict=None, correction="", spoken=None):
+    """Update the hand-over's chat row (``live_ask``): the answer, a check's
+    verdict, and for a delegation whether the call spoke the answer
+    (``spoken``: yes / cut / no; set once the call knows)."""
     if not meta.get("user_message_id"):
         return
     if meta["kind"] == "check" and verdict is None:
@@ -53,9 +56,11 @@ async def complete(agent, meta, answer, verdict=None, correction=""):
             verdict, correction = "corrected", last.strip()
         if verdict:
             answer = answer_body.strip()
-    update = dict(meta, answer=answer)
+    update = dict(meta, answer=answer) if answer else dict(meta)
     if verdict in ("confirmed", "corrected"):
         update["verdict"] = dict(kind=verdict, correction=correction)
+    if spoken in ("yes", "cut", "no"):
+        update["spoken"] = spoken
     await agent.append_spoken({"completion": update})
 
 
@@ -147,6 +152,7 @@ class Sinks:
     keep_frames: bool = False
     keep_audio: bool = False
     lines: tuple[Callable[[SpokenLine], None], ...] = ()
+    _completions: dict = field(default_factory=dict)
 
     @property
     def can_ask(self):
@@ -196,9 +202,24 @@ class Sinks:
         for write in self.lines:
             write(line)
 
-    def completion(self, meta, answer, verdict=None, correction=""):
-        if self.agent:
-            self.background(complete(self.agent, meta, answer, verdict, correction))
+    def completion(self, meta, answer, verdict=None, correction="", spoken=None):
+        """Each write replaces the row's ``live_ask``, so writes for one
+        hand-over go out one after another, in the order they were made."""
+        if not self.agent:
+            return
+        uid = meta.get("user_message_id")
+        previous = self._completions.get(uid)
+
+        async def write():
+            if previous is not None:
+                await asyncio.gather(previous, return_exceptions=True)
+            await complete(self.agent, meta, answer, verdict, correction, spoken)
+
+        task = asyncio.ensure_future(write())
+        if uid:
+            self._completions[uid] = task
+            task.add_done_callback(lambda t: self._completions.get(uid) is t and self._completions.pop(uid, None))
+        self.background(task)
 
     def audio(self, pcm: bytes):
         if self.recorder and pcm:

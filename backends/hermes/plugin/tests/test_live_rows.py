@@ -320,3 +320,21 @@ def test_roles_and_interruption(db):
     state.attach_origins(db, items, chat_id=CHAT)
     assert all(it["interrupted"] for it in items)
     assert all(not r["created"] for r in live.append_rows(db, chat_id=CHAT, rows=rows))
+
+
+def test_a_completion_that_arrives_before_its_hand_over_row_is_applied_when_the_row_lands(db):
+    """A call hung up right after asking: the bridge's "not spoken" completion
+    can reach the plugin before the hand-over turn's own row exists."""
+    meta = dict(version=1, kind="delegate", user_message_id="umsg_early", live_call="peer", generation=1,
+                call_id="c", request="Tomorrow?")
+    update = dict(meta, spoken="no")
+    live.append_rows(db, chat_id=CHAT, rows=[dict(completion=update)])
+    state.record_envelope(db, dict(type="user_message", chat_id=CHAT, message_id="umsg_early",
+                                   origin="live_ask", live_ask=meta, text="[Request from the live call]\nTomorrow?"))
+    reply = dict(type="reply_final", chat_id=CHAT, message_id="answer_early", text="Dentist at nine.")
+    state.record_envelope(db, reply, user_message_id="umsg_early")
+    items = [dict(parley_id=mid) for mid in ("umsg_early", "answer_early")]
+    state.attach_origins(db, items, chat_id=CHAT)
+    assert [i["live_ask"] for i in items] == [update, update]
+    # Applied once, then forgotten.
+    assert live.take_early(CHAT, "umsg_early") is None

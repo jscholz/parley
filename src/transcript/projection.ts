@@ -914,7 +914,7 @@ function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): Bu
       tools: activity?.tools ?? [], complete: activity?.complete ?? true,
       liveAsk: { request: m.request ?? '', context: m.context ?? [], pictures: m.pictures,
         voicedAnswer: check ? m.voicedAnswer : undefined, answer: m.answer ?? replies[replies.length - 1]?.text,
-        verdict: check ? m.verdict : undefined } });
+        verdict: check ? m.verdict : undefined, spoken: check ? undefined : m.spoken } });
     anchored.set(line ?? spec, rows);
   }
   const voiceKey = (s: LiveLineSpec) => spokenTextKey(fullText.get(s.key) ?? s.text);

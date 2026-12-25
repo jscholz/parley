@@ -451,6 +451,25 @@ after the check. Delegations without a source reply attach to the
 user's `utterance_id`. A missing target or unknown verdict stays unmarked.
 No command receipt creates an activity row.
 
+**Spoken or not.** A delegation's answer is always in the chat once, as
+the agent's written reply (its turn is an ordinary agent turn; the call
+ending does not stop it). For a call's delegation the bridge writes ONE
+completion to the hand-over row, with the answer and `spoken`, once it
+knows: Sage 2.1 says which reply spoke a result (`sage.reply.done.source`:
+`result` + `call_id`, or `inject` + `command_id` for an answer re-sent
+after a reconnect; `sage.unit.admitted` names the reply that carries it).
+`yes` when such a reply completes; at hang-up `cut` (some of its audio
+went to the phone: cut off, or hung up mid-sentence, and never resumed)
+or `no` (nothing of it played: the call ended first, the server dropped,
+expired or cancelled it before any audio, the agent finished after the
+call or after `PARLEY_LIVE_AGENT_TIMEOUT_S`). A server that never sends a
+structured `source` gets the completion with no `spoken` at all. Writes
+for one hand-over go out in order (each replaces the row's `live_ask`); a
+completion that reaches the plugin before its row exists is applied when
+the row is recorded. Clients add "not spoken" / "cut off" to the
+hand-over row. Checks and meeting hand-overs (whose written answer is
+folded into the row) carry no `spoken`.
+
 The hosted verifier still communicates check intent in its request
 and a verdict on the last line of the agent answer. The bridge converts
 that convention once at ingestion. The clients use quote matching,

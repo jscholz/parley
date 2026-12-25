@@ -146,6 +146,18 @@ class VoiceSession:
         self._user_partial: Dict[str, str] = {}
         self._assistant_partial: Dict[str, str] = {}
         self._interrupted_items: Set[str] = set()
+        # Hand-over answers the call has not finished speaking (Sage 2.1):
+        # user_message_id -> the completion row, and what speaks each one
+        # (("result", generation, call_id) / ("inject", command_id) -> id).
+        # Settled at hang-up so the chat row says "not spoken" (§7).
+        self._unsaid: Dict[str, Dict[str, Any]] = {}
+        self._unsaid_by: Dict[tuple, str] = {}
+        # Reply items whose audio went to the client (a cut answer was heard
+        # in part), and whether this call's server says which reply spoke
+        # what (a structured reply.done source; older servers never do, and
+        # then no mark is written). Call-wide: they outlive reconnects.
+        self._voiced: Dict[str, None] = {}
+        self._provenance = False
         self._last_touch = 0.0
         self._last_state: Optional[Dict[str, Any]] = None
         self._unannounced = False
@@ -286,9 +298,9 @@ class VoiceSession:
     def scope(self):
         return dict(version=1, live_call=self.context.peer_id, generation=self._generation)
 
-    async def command(self, kind, **fields):
+    async def command(self, kind, *, event_id=None, **fields):
         import uuid
-        event = dict(type=kind, event_id=uuid.uuid4().hex, **fields)
+        event = dict(type=kind, event_id=event_id or uuid.uuid4().hex, **fields)
         self.commands[event["event_id"]] = (event, {})
         await self.send_provider(event)
         return event["event_id"]
@@ -455,9 +467,14 @@ class VoiceSession:
         finally:
             self._flush_meeting_transcripts()
             self.sinks.close_diagnostics()
-            for task in list(self._tool_tasks):
+            tools = list(self._tool_tasks)
+            for task in tools:
                 task.cancel()
+            if tools:
+                # Let a cancelled hand-over record that it was never spoken.
+                await asyncio.wait(tools, timeout=2)
             await self._close_ws()
+            self._settle_unsaid()
             self._finish_recording()
             if not self.io.ends_with_client and not self.io.closed and (self._last_state or {}).get("state") in ("failed", "ended"):
                 self._end_peer_later()
@@ -869,11 +886,13 @@ class VoiceSession:
                 self._note_unit(event)
                 for entry in event.get("admitted") or []:
                     self.admissions[entry["id"]] = (entry["kind"], event["input_seq"])
+                    self._admitted(entry, event.get("reply_id"))
                 if event.get("reply_id"):
                     self.reply_utterances[event["reply_id"]] = event.get("utterance_id")
                     self._mark_answered(event["reply_id"])
-            elif kind == proto.S_SAGE_REPLY_DONE and event.get("reply_id"):
+            elif kind == proto.S_SAGE_REPLY_DONE and isinstance(event.get("reply_id"), str) and event["reply_id"]:
                 self.replies[event["reply_id"]] = event
+                self._heard(event)
         if kind == proto.S_SAGE_FRAMES_CLEARED:
             dropped = event.get("dropped")
             if isinstance(dropped, int) and dropped > 0:
@@ -1144,6 +1163,10 @@ class VoiceSession:
                 self._end_audio_item()
             self._audio_item = item_id
             self._audio_item_frames = 0
+        if item_id:
+            self._voiced[item_id] = None
+            if len(self._voiced) > 256:
+                del self._voiced[next(iter(self._voiced))]
         self._tail.extend(pcm)
         while len(self._tail) >= FRAME_BYTES:
             self.io.play(bytes(self._tail[:FRAME_BYTES]), item=item_id, response=response_id)
@@ -1292,7 +1315,12 @@ class VoiceSession:
             if call.get("sage") and generation != original:
                 # Call IDs can be reused. Never satisfy a different session's call.
                 if self.sage2 and reply.ok and not self.config.meeting and call["sage"].get("kind") == "delegate":
-                    await self.command(proto.C_SAGE_INJECT, query=call["sage"]["request"],
+                    import uuid
+                    command = uuid.uuid4().hex
+                    # Known before it is sent: its reply may be handled while the send is awaited.
+                    if (uid := call["sage"].get("user_message_id")) in self._unsaid:
+                        self._unsaid_by[("inject", command)] = uid
+                    await self.command(proto.C_SAGE_INJECT, event_id=command, query=call["sage"]["request"],
                                        content=spoken(reply.text), expires_ms=12000)
                 return
             if not await self.send_provider(output):
@@ -1374,9 +1402,18 @@ class VoiceSession:
                 prompt, self.config.agent_timeout_s,
                 attachments=attachments, **({"live_ask": meta} if meta else {}),
             )
-            if meta and reply.ok and not (wrapped and meta["kind"] == "check"):
+            if reply.ok and self._tracks(meta):
+                # One completion, once the call knows whether it was spoken.
+                self._await_speech(meta, reply.text)
+            elif meta and reply.ok and not (wrapped and meta["kind"] == "check"):
                 self.sinks.completion(meta, reply.text)
+            elif reply.pending:
+                # The agent is still working; its answer reaches the chat later, unspoken.
+                self._unspoken(meta)
         except asyncio.CancelledError:
+            # Hung up (or the connection that asked went away) while the
+            # agent worked: the answer reaches the chat, never the call.
+            self._unspoken(meta)
             raise
         except Exception as e:
             logger.exception("[live] peer %s agent request failed", self.context.peer_id)
@@ -1387,6 +1424,95 @@ class VoiceSession:
         )
         self.io.send_event(vp.delegation("finished") if reply.ok else vp.delegation("failed", detail=reply.error))
         return reply
+
+
+    # ── was the answer spoken? (docs/LIVE_VOICE.md §7) ─────────────────
+
+    def _tracks(self, meta) -> bool:
+        """A call's delegation whose turn is in the chat. Not a check (not an
+        answer to speak) and not a meeting (its written answer is folded into
+        the hand-over row, so "not spoken" would point at nothing visible).
+        Only Sage 2.1 metadata carries a call id."""
+        return bool(meta and not self.config.meeting and not meta.get("meeting")
+                    and meta.get("kind") == "delegate" and isinstance(meta.get("user_message_id"), str)
+                    and isinstance(meta.get("call_id"), str))
+
+    def _await_speech(self, meta, answer: str) -> None:
+        uid = meta["user_message_id"]
+        self._unsaid[uid] = {"meta": meta, "answer": answer, "spoken": "no", "replies": set()}
+        generation = meta.get("generation") if isinstance(meta.get("generation"), int) else self._generation
+        self._unsaid_by[("result", generation, meta["call_id"])] = uid
+
+    def _unspoken(self, meta) -> None:
+        """Hung up, or the agent ran out of time: nothing of it was said."""
+        if self._tracks(meta) and meta["user_message_id"] not in self._unsaid:
+            self._unsaid[meta["user_message_id"]] = {"meta": meta, "answer": "", "spoken": "no", "replies": set()}
+
+    def _source_key(self, source):
+        """What a reply spoke, from ``sage.reply.done.source`` /
+        ``sage.unit.admitted``: never raises, whatever the shape."""
+        if not isinstance(source, dict):
+            return None
+        kind = source.get("kind")
+        if not isinstance(kind, str):
+            return None
+        if kind == "model":
+            return "model"
+        ident = source.get("call_id" if kind == "result" else "command_id" if kind == "inject" else "id")
+        if not isinstance(ident, str) or not ident:
+            ident = source.get("id")
+        if not isinstance(ident, str) or not ident:
+            return None
+        if kind == "result":
+            return ("result", self._generation, ident)
+        if kind == "inject":
+            return ("inject", ident)
+        return None
+
+    def _admitted(self, entry, reply_id) -> None:
+        """A unit admitted a result into a reply: its audio is that answer."""
+        key = self._source_key(entry)
+        uid = self._unsaid_by.get(key) if isinstance(key, tuple) else None
+        if uid in self._unsaid and isinstance(reply_id, str):
+            self._unsaid[uid]["replies"].add(reply_id)
+
+    def _heard(self, event: Dict[str, Any]) -> None:
+        """A reply finished. Completed and speaking a hand-over result
+        (directly, or re-sent as an inject after a reconnect) = spoken; cut
+        after some of its audio went out = cut (a later reply may still say
+        it); cut before any audio = still not spoken."""
+        key = self._source_key(event.get("source"))
+        if key is None:
+            return  # an older server's plain-word source, or none
+        self._provenance = True
+        uid = self._unsaid_by.get(key) if isinstance(key, tuple) else None
+        entry = self._unsaid.get(uid) if uid else None
+        if entry is None:
+            return
+        entry["replies"].add(event["reply_id"])
+        if event.get("reason") == "completed":
+            self._forget_unsaid(uid)
+            self.sinks.completion(entry["meta"], entry["answer"], spoken="yes")
+        elif event["reply_id"] in self._voiced:
+            entry["spoken"] = "cut"
+
+    def _forget_unsaid(self, uid: str) -> None:
+        self._unsaid.pop(uid, None)
+        for key in [k for k, v in self._unsaid_by.items() if v == uid]:
+            del self._unsaid_by[key]
+
+    def _settle_unsaid(self) -> None:
+        """The call is over. Every answer not already marked spoken gets its
+        one completion: cut when some of its audio went out, else not spoken
+        — or, from a server that never said which reply spoke what, no mark
+        at all (the answer itself is the agent's written reply in the chat)."""
+        for entry in list(self._unsaid.values()):
+            voiced = entry["spoken"] == "cut" or any(r in self._voiced for r in entry["replies"])
+            spoken = ("cut" if voiced else "no") if self._provenance else None
+            if entry["answer"] or spoken:
+                self.sinks.completion(entry["meta"], entry["answer"], spoken=spoken)
+        self._unsaid.clear()
+        self._unsaid_by.clear()
 
 
 def spoken_tool_output(reply: AgentReply, *, meeting=False) -> Dict[str, Any]:

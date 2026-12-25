@@ -48,6 +48,8 @@ class AgentReply:
     ok: bool
     text: str = ""
     error: str = ""
+    # Not finished when the wait ran out: the answer will still reach the chat.
+    pending: bool = False
 
     def as_tool_output(self) -> Dict[str, Any]:
         if self.ok:
@@ -273,7 +275,7 @@ class AgentTurns:
                 break
             if now >= deadline:
                 return AgentReply(
-                    False, text=turn.reply_text()[:MAX_REPLY_CHARS],
+                    False, pending=True, text=turn.reply_text()[:MAX_REPLY_CHARS],
                     error=f"the agent has not finished after {int(timeout_s)} seconds; "
                           "its answer will appear in the chat when it does",
                 )

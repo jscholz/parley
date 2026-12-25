@@ -57,6 +57,7 @@ export interface LiveAsk {
   voicedAnswer?: string;
   answer?: string;
   verdict?: LiveVerdict;
+  spoken?: LiveMeta['spoken'];
 }
 
 export type LiveVerdict = { kind: 'confirmed' } | { kind: 'corrected'; correction: string };
@@ -103,9 +104,14 @@ export function spokenTextKey(text: string): string {
   return text.replace(/[“”"]/g, '').replace(/[‘’]/g, "'").replace(/^'|'$/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+/** How a hand-over row says its answer was not (fully) heard on the call. */
+export const UNSPOKEN_NOTE: Record<'cut' | 'no', string> = { no: 'not spoken', cut: 'cut off' };
+
 export function liveAskSummary(ask: LiveAsk): string {
   const name = agentRoleLabel();
-  return ask.voicedAnswer ? `${name} checked: ${ask.request}` : `Asked the ${name.toLowerCase()}: ${ask.request}`;
+  const summary = ask.voicedAnswer ? `${name} checked: ${ask.request}` : `Asked the ${name.toLowerCase()}: ${ask.request}`;
+  const note = ask.spoken === 'no' || ask.spoken === 'cut' ? UNSPOKEN_NOTE[ask.spoken] : '';
+  return note ? `${summary} · ${note}` : summary;
 }
 
 /** WebRTC supplies a continuous track with no item timestamps. Start at

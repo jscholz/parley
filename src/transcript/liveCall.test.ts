@@ -479,6 +479,25 @@ describe('sage.2 hand-overs', () => {
     assert.equal(specs[1].liveAsk?.answer, 'Paris. PRIVATE: hotel');
   });
 
+  it('a delegation the call did not speak keeps its written answer once; the live completion marks its row', () => {
+    const meta = { ...scope, kind: 'delegate' as const, call_id: 'd', request: 'Tomorrow?', user_message_id: 'umsg_1' };
+    let n = 0;
+    for (const spoken of ['no', 'cut', 'yes', undefined] as const) {
+      const chat = `parley:spoken-${++n}`;
+      store.getState(chat).durable = [{ ...ask, live_ask: meta }, { ...a('msg_d', 'Dentist at nine.', T0 + 1000), live_ask: meta }, target];
+      // What the bridge's completion does on a client: the proxy's live_rows envelope.
+      noteLiveRows(chat, { rows: [], completion: spoken ? { ...meta, answer: 'Dentist at nine.', spoken } : { ...meta, answer: 'Dentist at nine.' } });
+      const specs = project(store.getState(chat));
+      // The written answer is the chat's one copy whatever happened on the call.
+      assert.deepEqual(specs.filter(s => s.kind === 'assistant').map(s => s.kind === 'assistant' && s.text), ['Dentist at nine.']);
+      const row = specs.find(s => s.kind === 'activityRow');
+      assert.ok(row?.kind === 'activityRow' && row.liveAsk);
+      assert.equal(row.liveAsk.spoken, spoken);
+      assert.equal(liveAskSummary(row.liveAsk),
+        'Asked the agent: Tomorrow?' + (spoken === 'no' ? ' · not spoken' : spoken === 'cut' ? ' · cut off' : ''));
+    }
+  });
+
   it('leaves missing targets unmarked and keeps a validated You', () => {
     const specs = project(state({ durable: [ask,
       { ...target, live_ask: { ...target.live_ask, utterance_id: 'wrong' } },

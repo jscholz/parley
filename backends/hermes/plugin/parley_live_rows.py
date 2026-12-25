@@ -79,6 +79,31 @@ def _clean(raw: Any) -> Optional[Dict[str, Any]]:
     }
 
 
+# Completions that arrived before their hand-over row: (chat, user_message_id)
+# -> (update, received). In memory and short-lived: the row follows within
+# seconds of the bridge's POST, or never.
+_EARLY: Dict[tuple, tuple] = {}
+_EARLY_TTL_S = 600.0
+_EARLY_MAX = 256
+
+
+def _hold_early(chat_id: str, uid: str, update: Dict[str, Any], now: float) -> None:
+    for key in [k for k, (_, t) in _EARLY.items() if now - t > _EARLY_TTL_S]:
+        del _EARLY[key]
+    _EARLY[(chat_id, uid)] = (update, now)
+    while len(_EARLY) > _EARLY_MAX:
+        del _EARLY[next(iter(_EARLY))]
+
+
+def take_early(chat_id: str, uid: str, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    """The completion that arrived before this hand-over row, once."""
+    held = _EARLY.pop((chat_id, uid), None)
+    now = time.time() if now is None else now
+    if held is None or now - held[1] > _EARLY_TTL_S:
+        return None
+    return held[0]
+
+
 def append_rows(db, *, chat_id: str, rows: List[Any], now: Optional[float] = None) -> List[Dict[str, Any]]:
     """Append live-call lines to ``chat_id``. Returns one entry per valid
     input row: ``{item_id, parley_id, created, created_at}`` (created =
@@ -91,9 +116,13 @@ def append_rows(db, *, chat_id: str, rows: List[Any], now: Optional[float] = Non
             continue
         uid = update["user_message_id"]
         # Match both halves of this specific turn, including late completions.
-        db.exec("UPDATE msg_links SET live_ask = ? WHERE chat_id = ? AND kind IS NOT 'live' AND live_ask IS NOT NULL "
-                "AND json_extract(live_ask, '$.user_message_id') = ?",
-                (json.dumps(update), chat_id, uid))
+        cur = db.exec("UPDATE msg_links SET live_ask = ? WHERE chat_id = ? AND kind IS NOT 'live' AND live_ask IS NOT NULL "
+                      "AND json_extract(live_ask, '$.user_message_id') = ?",
+                      (json.dumps(update), chat_id, uid))
+        if not cur.rowcount:
+            # Ahead of its turn's own row (a call hung up right after asking):
+            # applied when that row is recorded (take_early).
+            _hold_early(chat_id, uid, update, now)
     clean = [c for c in (_clean(r) for r in (rows or [])[:MAX_ROWS]) if c]
     clean.sort(key=lambda c: c["at"])
     for c in clean:

@@ -2850,6 +2850,11 @@ def record_envelope(db, env: Dict[str, Any], *, user_message_id: str = "") -> Op
         if origin == "live_ask" and env.get("live_ask"):
             db.exec("UPDATE msg_links SET live_ask = COALESCE(live_ask, ?) WHERE chat_id = ? AND id = ?",
                     (json.dumps(env["live_ask"]), chat_id, row_id))
+            from .parley_live_rows import take_early
+            early = take_early(chat_id, row_id)
+            if early is not None:
+                db.exec("UPDATE msg_links SET live_ask = ? WHERE chat_id = ? AND id = ?",
+                        (json.dumps(early), chat_id, row_id))
         return row_id
 
     if etype == "reply_delta":

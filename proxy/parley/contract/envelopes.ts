@@ -198,6 +198,12 @@ export interface LiveMeta {
   request?: string;
   context?: string[];
   pictures?: number;
+  /** A delegation's answer and the call (audio-bridge live_session.py):
+   *  yes = spoken to the end, cut = cut off and not resumed, no = never
+   *  spoken (the call ended, the server dropped it, the agent finished
+   *  late). Absent until the call knows. The full answer is always the
+   *  agent's written reply in the chat. */
+  spoken?: 'yes' | 'cut' | 'no';
   voicedAnswer?: string;
   answer?: string;
   verdict?: { kind: 'confirmed' } | { kind: 'corrected'; correction: string };
