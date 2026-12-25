@@ -71,7 +71,7 @@ export default async function run({ page, log, mock }) {
   await page.click('.settings-nav-btn[data-target="display"]');
   const basic = await probe(page);
   assert(!basic.advanced && basic.toggleChecked === false, `basic mode by default: ${JSON.stringify(basic)}`);
-  assert(!basic.navHotkeys && !basic.navMeetings, `sections with nothing basic are hidden from the nav: ${JSON.stringify(basic)}`);
+  assert(!basic.navHotkeys && basic.navMeetings, `sections with nothing basic are hidden from the nav (Meetings stays: Agent speaks is a basic row): ${JSON.stringify(basic)}`);
   assert(basic.navNotifications && basic.navAgent && basic.navIntegrations && basic.navStorage && basic.navVoice, `Notifications, Display, Agent, Integrations, Storage and Voice stay: ${JSON.stringify(basic)}`);
   assert(!basic.navTasks && !basic.navUsage && !basic.navSkills && !basic.navMemoryFiles && !basic.navSep, `Tasks / Usage / Skills / Memory files and their separator are hidden in basic mode: ${JSON.stringify(basic)}`);
   assert(basic.memoryFilesLabel === 'Memory files', `the memory section is labelled "Memory files": ${JSON.stringify(basic.memoryFilesLabel)}`);

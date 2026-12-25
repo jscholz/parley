@@ -36,7 +36,7 @@ export default async function run({ page, log }) {
   const basic = root.rows.map((r) => r.t);
   log(`root rows: ${basic.join(' · ')}`);
   assert(!root.drilled && root.title === 'Settings' && !root.back, `root screen: ${JSON.stringify(root)}`);
-  assert(basic.join() === 'notifications,display,agent,integrations,storage,voice', `basic rows in the desktop order, got ${basic.join(',')}`);
+  assert(basic.join() === 'notifications,display,agent,integrations,storage,voice,meetings', `basic rows in the desktop order, got ${basic.join(',')}`);
   assert(root.rows.every((r) => r.icon && r.chev && r.h >= 44), `every row: icon, chevron, ≥44 px: ${JSON.stringify(root.rows)}`);
   assert(root.groups.length === 0, `the root shows no section content, got ${root.groups.join(',')}`);
 

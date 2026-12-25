@@ -583,7 +583,7 @@
     <div class="group-label">Agent profile</div>
     <div class="row row-wide">
       <div class="row-text"><label for="set-agent-name">Name</label>
-        <span class="hint">Leave blank to display “Agent” with no wake name. In When addressed mode, include the agent and address it generically.</span></div>
+        <span class="hint">Leave blank to display “Agent” with no wake name.</span></div>
       <div class="row-control"><input id="set-agent-name" type="text" maxlength="64"></div>
     </div>
     <div class="row row-wide">
@@ -596,18 +596,6 @@
     <div class="row row-wide">
       <div class="row-text"><label for="set-agent-about">About the agent</label></div>
       <div class="row-control"><textarea id="set-agent-about" maxlength="1000" rows="3" placeholder="What can the agent help with?"></textarea></div>
-    </div>
-    <div class="row">
-      <div class="row-text"><label for="set-meeting-agent-speak">Agent speaks</label>
-        <span class="hint">In meetings, Freely lets the agent decide when to join the discussion.</span></div>
-      <div class="row-control"><select id="set-meeting-agent-speak"><option value="addressed">When addressed</option><option value="free">Freely</option></select></div>
-    </div>
-    <div class="row" data-advanced>
-      <div class="row-text"><label for="set-meeting-agent-echo">Agent echo handling</label></div>
-      <div class="row-control"><select id="set-meeting-agent-echo">
-        <option value="browser">Browser (default)</option>
-        <option value="server">Server</option>
-      </select></div>
     </div>
     <div class="group-label">Voice input</div>
     <div class="row">
@@ -785,6 +773,17 @@
        its PATCH surface. -->
   <div class="settings-group" data-section="meetings" hidden>
     <div class="group-label">Meetings</div>
+    <!-- Agent speaks: a choice row (src/settings.ts builds it with ui/menuRows.ts
+         choiceRow; the same synced meetingAgentSpeak the meeting start menu edits). -->
+    <div class="row row-wide" id="row-meeting-agent-speak"></div>
+    <div class="row row-note"><span class="hint">Choose when the agent talks during a meeting. Freely lets it decide for itself when to join the discussion.</span></div>
+    <div class="row" data-advanced>
+      <div class="row-text"><label for="set-meeting-agent-echo">Agent echo handling</label></div>
+      <div class="row-control"><select id="set-meeting-agent-echo">
+        <option value="browser">Browser (default)</option>
+        <option value="server">Server</option>
+      </select></div>
+    </div>
     <div class="row" data-advanced data-speech-needs="diarize">
       <div class="row-text">
         <label for="set-capture-diarize">Speaker labels</label>

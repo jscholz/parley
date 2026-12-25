@@ -4,6 +4,7 @@
 
 import { bindAgentProfile } from './config.ts';
 import { icon } from './ui/icons.ts';
+import { choiceRow } from './ui/menuRows.ts';
 import { applySearch } from './settings/search.ts';
 import { vocabularySummary } from './settings/voiceSummary.ts';
 import * as backend from './backend.ts';
@@ -902,12 +903,16 @@ export function hydrate(handlers: {
   const name = $inp('set-agent-name');
   const echo = $sel('set-meeting-agent-echo');
   if (echo) echo.onchange = () => set('meetingAgentEcho', echo.value);
-  const speak = $sel('set-meeting-agent-speak');
+  // Settings › Meetings › Agent speaks: a choice row writing the same synced
+  // meetingAgentSpeak the meeting start menu edits (one write path: set()).
+  const speakHost = document.getElementById('row-meeting-agent-speak');
+  const speak = speakHost && choiceRow(speakHost, 'agent', 'Agent speaks', [
+    { value: 'addressed', label: 'When addressed', description: 'Speaks only when someone says its name or asks it directly.' },
+    { value: 'free', label: 'Freely', description: 'May speak whenever it has something useful.' },
+  ], value => set('meetingAgentSpeak', value));
+  if (speak) window.addEventListener('parley:settings-closed', speak.close);
   if (name) name.onchange = () => set('agentName', name.value.trim());
-  if (speak) {
-    speak.onchange = () => set('meetingAgentSpeak', speak.value);
-    window.addEventListener('parley:agent-profile', () => { speak.value = current.meetingAgentSpeak; });
-  }
+  if (speak) window.addEventListener('parley:agent-profile', () => speak.paint(current.meetingAgentSpeak));
   const aliases = $inp('set-agent-aliases');
   const about = $inp('set-agent-about');
   if (aliases) aliases.onchange = () => {
@@ -994,7 +999,7 @@ export function hydrate(handlers: {
     }
     if (name) name.value = current.agentName;
     if (echo) echo.value = current.meetingAgentEcho;
-    if (speak) speak.value = current.meetingAgentSpeak;
+    if (speak) speak.paint(current.meetingAgentSpeak);
     if (aliases) aliases.value = current.agentAliases.join(', ');
     if (about) about.value = current.agentAbout;
     if (setCommitPhrase) setCommitPhrase.value = current.commitPhrase;

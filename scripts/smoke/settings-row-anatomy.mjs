@@ -33,7 +33,8 @@ export function MOCK_SETUP(mock) {
 const measure = (page) => page.evaluate(() => {
   const out = [];
   for (const row of document.querySelectorAll('#settings .settings-group:not([hidden]) .row')) {
-    if (row.offsetParent === null || row.classList.contains('row-note')) continue;
+    // Menu-grammar choice rows (icon, label, value, chevron) have their own anatomy.
+    if (row.offsetParent === null || row.classList.contains('row-note') || row.querySelector(':scope > .menu-row')) continue;
     const text = row.querySelector(':scope > .row-text');
     const control = row.querySelector(':scope > .row-control');
     const label = row.matches("button.settings-link") ? text : text?.querySelector('label');

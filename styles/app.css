@@ -4618,6 +4618,8 @@
   .menu-value { color: var(--muted); font-size: 14px; white-space: nowrap; }
   .menu-label small { display: block; color: var(--muted); font-size: 12px; }
   .menu-options .menu-row { padding: 6px 10px; gap: 4px; }
+  /* An option's one-line description may need two lines on a phone. */
+  .menu-options .menu-label:has(small) { white-space: normal; }
   .menu-switch {
     width: 40px; height: 24px; border-radius: 12px; flex: none;
     background: color-mix(in srgb, var(--fg) 22%, var(--surface));
