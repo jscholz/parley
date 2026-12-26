@@ -547,6 +547,75 @@ describe('sage.2 hand-overs', () => {
     assert.equal(liveAskSummary({ ...row.liveAsk, cancelled: undefined }), 'Asked the agent: Tomorrow? · not spoken');
   });
 
+  describe('reading marks: spoken_part, truncated, read_stopped, steered, restart_of', () => {
+    const meta = { ...scope, kind: 'delegate' as const, call_id: 'd', request: 'Tomorrow?', user_message_id: 'umsg_1' };
+    let n = 0;
+    const rowFor = (completion: Record<string, unknown>) => {
+      const chat = `parley:reading-${++n}`;
+      store.getState(chat).durable = [{ ...ask, live_ask: meta }, { ...a('msg_d', 'Dentist at nine. Bring the card.', T0 + 1000), live_ask: meta }, target];
+      noteLiveRows(chat, { rows: [], completion: { ...meta, answer: 'Dentist at nine. Bring the card.', ...completion } as any });
+      const row = project(store.getState(chat)).find(s => s.kind === 'activityRow');
+      assert.ok(row?.kind === 'activityRow' && row.liveAsk);
+      return row.liveAsk;
+    };
+
+    it('truncated alone: spoke the first part, and the Spoken section shows what was read', () => {
+      const r = rowFor({ spoken: 'yes', truncated: true, spoken_part: 'Dentist at nine. The rest is in the chat.', answered_ms: 3000 });
+      assert.equal(liveAskSummary(r), 'Asked the agent: Tomorrow? · spoke the first part');
+      assert.deepEqual(liveAskSections(r), { request: 'Tomorrow?', context: [], camera: 'None',
+        outcome: 'Answered in 3.0 s · spoke the first part', spoken: 'Dentist at nine. The rest is in the chat.' });
+    });
+
+    it('read_stopped: reading stopped, with the reason in words; an unknown reason shows raw', () => {
+      const words: [string, string][] = [['interrupted', 'you spoke over it'], ['new_utterance', 'you said something new'],
+        ['muted', 'muted'], ['quiet', 'agent set to quiet'], ['server_gone', 'server_gone']];
+      for (const [reason, said] of words) {
+        const r = rowFor({ spoken: 'cut', truncated: true, read_stopped: reason, spoken_part: 'Dentist at nine.' });
+        assert.equal(liveAskSummary(r), 'Asked the agent: Tomorrow? · reading stopped');
+        const sec = liveAskSections(r);
+        assert.equal(sec.outcome, 'Answered · reading stopped');
+        assert.deepEqual(sec.notes, [`Reading stopped: ${said}`]);
+        assert.equal(sec.spoken, 'Dentist at nine.');
+      }
+      // Stopped without the truncated flag still says it stopped.
+      assert.equal(liveAskSummary(rowFor({ read_stopped: 'muted' })), 'Asked the agent: Tomorrow? · reading stopped');
+    });
+
+    it('nothing spoken stays not spoken; cancelled wins over every reading mark', () => {
+      assert.equal(liveAskSummary(rowFor({ spoken: 'no', truncated: true })), 'Asked the agent: Tomorrow? · not spoken');
+      const r = rowFor({ cancelled: true, truncated: true, read_stopped: 'interrupted', steered: ['make it Friday', 'make it Monday'] });
+      assert.equal(liveAskSummary(r), 'Asked the agent: Tomorrow? · cancelled');
+      const sec = liveAskSections(r);
+      assert.equal(sec.outcome, 'Answered · cancelled');
+      assert.deepEqual(sec.notes, ['Reading stopped: you spoke over it', 'Changed to: make it Monday']);
+    });
+
+    it('steered and restart_of: plain lines under the outcome', () => {
+      const steered = liveAskSections(rowFor({ cancelled: true, steered: ['make it Friday'] }));
+      assert.deepEqual(steered.notes, ['Changed to: make it Friday']);
+      const restart = rowFor({ restart_of: 'umsg_0', spoken: 'yes' });
+      assert.equal(liveAskSummary(restart), 'Asked the agent: Tomorrow?');
+      assert.deepEqual(liveAskSections(restart).notes, ['Replaces a cancelled request']);
+    });
+
+    it('missing or malformed fields render exactly as before', () => {
+      const plain = rowFor({ spoken: 'cut' });
+      const odd = rowFor({ spoken: 'cut', truncated: 'yes', read_stopped: '  ', spoken_part: 7, steered: 'x', restart_of: '' });
+      for (const r of [plain, odd]) {
+        assert.equal(liveAskSummary(r), 'Asked the agent: Tomorrow? · cut off');
+        assert.deepEqual(liveAskSections(r), { request: 'Tomorrow?', context: [], camera: 'None', outcome: 'Answered · cut off' });
+      }
+    });
+
+    it('a verification takes no reading marks', () => {
+      const r = rowFor({ kind: 'check', truncated: true, read_stopped: 'muted', spoken_part: 'x' });
+      assert.equal(r.truncated, undefined);
+      assert.equal(r.readStopped, undefined);
+      assert.equal(liveAskSections(r).spoken, undefined);
+      assert.equal(liveAskSections(r).notes, undefined);
+    });
+  });
+
   it('leaves missing targets unmarked and keeps a validated You', () => {
     const specs = project(state({ durable: [ask,
       { ...target, live_ask: { ...target.live_ask, utterance_id: 'wrong' } },

@@ -1138,10 +1138,11 @@ const ICON_CHECK = `<svg class="ar-icon" viewBox="0 0 24 24" fill="none" stroke=
 const ICON_TOOL = `<svg class="ar-icon ar-icon-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>`;
 
 /** The expanded hand-over: what the agent was given (Request, Context from
- *  the call, Camera), how it went (Outcome), then its tool steps and answer.
+ *  the call, Camera), how it went (Outcome, plus what was read aloud when
+ *  only part was: Spoken), then its tool steps and answer.
  *  Mounted once and patched, so an open row survives the answer streaming. */
 const LIVE_ASK_SECTIONS: [string, string][] = [
-  ['request', 'Request'], ['context', 'Context from the call'], ['camera', 'Camera'], ['outcome', 'Outcome'],
+  ['request', 'Request'], ['context', 'Context from the call'], ['camera', 'Camera'], ['outcome', 'Outcome'], ['spoken', 'Spoken'],
 ];
 
 function renderLiveAsk(summary: HTMLElement, full: HTMLElement, ask: LiveAsk, steps: ActivityTool[]): void {
@@ -1178,7 +1179,10 @@ function renderLiveAsk(summary: HTMLElement, full: HTMLElement, ask: LiveAsk, st
     camera.querySelector(':scope > .line-attachments')?.remove();
     if (frames.length) camera.appendChild(chat.renderAttachments(frames));
   }
-  setText(value('outcome'), sections.outcome);
+  setText(value('outcome'), [sections.outcome, ...(sections.notes ?? [])].join('\n'));
+  const spoken = value('spoken');
+  setText(spoken, sections.spoken ?? '');
+  spoken.parentElement!.hidden = !sections.spoken;
   const tools = full.querySelector<HTMLElement>(':scope > .live-ask-tools')!;
   reconcileTools(tools, steps);
   tools.hidden = !steps.length;

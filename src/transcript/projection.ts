@@ -54,6 +54,7 @@ import type {
   UserBubbleSpec,
 } from './types.ts';
 import { sameCall, provisional, hasSpokenText, LIVE_ASK_ORIGIN, liveAskView, liveReplyView, spokenTextKey } from './liveCall.ts';
+import type { LiveAsk, LiveMeta } from './liveCall.ts';
 import { normalizeTool } from './normalizeTool.ts';
 import { formatTurnStatus } from '../util/progressHeartbeat.ts';
 
@@ -879,6 +880,22 @@ export function project(state: ChatState): BubbleSpec[] {
   return projectLiveAsks(specs, new Map(state.speech?.map(line => [line.key, line.text])));
 }
 
+/** The bridge's reading marks and change-of-mind fields, copied onto the
+ *  row only when well-formed (an unknown shape renders as before). A
+ *  verification is never read aloud by the agent, so it takes no reading marks. */
+function liveAskSpeech(m: LiveMeta, check: boolean): Partial<LiveAsk> {
+  const out: Partial<LiveAsk> = {};
+  if (!check && typeof m.spoken_part === 'string' && m.spoken_part.trim()) out.spokenPart = m.spoken_part;
+  if (!check && m.truncated === true) out.truncated = true;
+  if (!check && typeof m.read_stopped === 'string' && m.read_stopped.trim()) out.readStopped = m.read_stopped.trim();
+  if (Array.isArray(m.steered)) {
+    const steered = m.steered.filter((s): s is string => typeof s === 'string' && !!s.trim());
+    if (steered.length) out.steered = steered;
+  }
+  if (typeof m.restart_of === 'string' && m.restart_of) out.restartOf = m.restart_of;
+  return out;
+}
+
 // Pair after sorting and deduplication so history and SSE share the same
 // rules. Only a verification consumes its turn's first assistant reply.
 function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): BubbleSpec[] {
@@ -918,7 +935,8 @@ function projectLiveAsks(specs: BubbleSpec[], fullText: Map<string, string>): Bu
         ...(cameraFrames(spec) ? { frames: cameraFrames(spec) } : {}),
         voicedAnswer: check ? m.voicedAnswer : undefined, answer: m.answer ?? replies[replies.length - 1]?.text,
         verdict: check ? m.verdict : undefined, spoken: check ? undefined : m.spoken,
-        ...(m.cancelled === true ? { cancelled: true } : {}) } });
+        ...(m.cancelled === true ? { cancelled: true } : {}),
+        ...liveAskSpeech(m, check) } });
     anchored.set(line ?? spec, rows);
   }
   const voiceKey = (s: LiveLineSpec) => spokenTextKey(fullText.get(s.key) ?? s.text);

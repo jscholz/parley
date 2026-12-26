@@ -224,4 +224,13 @@ export interface LiveMeta {
   steered?: string[];
   /** The user_message_id of the withdrawn hand-over this one replaces. */
   restart_of?: string;
+  /** Exactly what was read aloud when the answer was longer than what was
+   *  spoken (audio-bridge): accumulates across parts of a read-aloud, and
+   *  includes the closing "The rest is in the chat." sentence when said. */
+  spoken_part?: string;
+  /** True while/if part of the answer was not spoken. */
+  truncated?: boolean;
+  /** Why a part-by-part reading stopped early: interrupted, new_utterance,
+   *  muted, quiet, or a server reason. */
+  read_stopped?: string;
 }

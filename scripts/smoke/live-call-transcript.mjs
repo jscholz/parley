@@ -7,6 +7,9 @@
 //   T4  a delegation's reply stays a normal agent bubble
 //   T5  expanding a hand-over shows what the agent was given, in order:
 //       Request (exactly as sent), Context from the call, Camera (frames), Outcome
+//   T6  a hand-over read aloud only in part: the collapsed mark says reading
+//       stopped; expanded, Outcome carries the reason, the changed request and
+//       what it replaces, and a Spoken section shows what was read aloud
 
 import { waitForReady, pollUntil, assert, openSidebar, clickRow } from './lib.mjs';
 
@@ -25,6 +28,14 @@ const SECTIONS_META = {
   request: 'Read the dentist letter on camera', sent_request: SENT,
   context: ['User: What does the dentist letter say?', 'Voice: Let me look.'], pictures: 3,
   answer: 'SECTIONS-ANSWER: Tuesday at nine.', spoken: 'cut', answered_ms: 6400,
+};
+
+const READ_META = {
+  version: 1, live_call: 'peer-1', generation: 1, kind: 'delegate', call_id: 'call_r1', user_message_id: 'umsg_r1',
+  request: 'Read the school email', context: ['User: Read me the school email.'],
+  answer: 'READ-ANSWER: Trip on Friday. Bring a packed lunch. Pick-up at four.', spoken: 'cut', answered_ms: 2100,
+  truncated: true, read_stopped: 'interrupted', spoken_part: 'Trip on Friday. Bring a packed lunch.',
+  steered: ['Read the school email', 'Read the school email from today'], restart_of: 'umsg_r0',
 };
 
 export function MOCK_SETUP(mock) {
@@ -52,6 +63,8 @@ export function MOCK_SETUP(mock) {
       { role: 'user', origin: 'live_ask', content: `${DIGEST}${SENT}`, parley_id: 'umsg_s1', timestamp: t + 13, live_ask: SECTIONS_META,
         attachments: [1, 2, 3].map(i => ({ url: `/api/parley/uploads/umsg_s1/${i}`, mimeType: 'image/jpeg', fileName: `frame-${i}.jpg`, size: 900 })) },
       { role: 'assistant', content: 'SECTIONS-ANSWER: Tuesday at nine.', parley_id: 'msg_s1', timestamp: t + 14, live_ask: SECTIONS_META },
+      { role: 'user', origin: 'live_ask', content: `${DIGEST}Read the school email`, parley_id: 'umsg_r1', timestamp: t + 15, live_ask: READ_META },
+      { role: 'assistant', content: READ_META.answer, parley_id: 'msg_r1', timestamp: t + 16, live_ask: READ_META },
     ],
   });
 }
@@ -85,7 +98,7 @@ export default async function run({ page, log }) {
   assert(/s0|user/.test(s.user1) && !/live-ask/.test(s.user1), `T1: user line not a user bubble (${s.user1})`);
   assert(s.wave && /voice-bubble/.test(s.voice1) && s.plain, 'T1: voice alone has a tinted waveform bubble');
   assert(/agent|assistant|s1/.test(s.voice1), `T1: voice line not an agent bubble (${s.voice1})`);
-  assert(s.handovers === 4, `T2: expected 4 hand-over rows, got ${s.handovers}`);
+  assert(s.handovers === 5, `T2: expected 5 hand-over rows, got ${s.handovers}`);
   assert(!s.prompt, 'T2: supervisor prompt / image paths visible while collapsed');
   assert(!s.confirmedBubble, 'T2: CONFIRMED reply shown as a bubble');
   assert(s.v1 === 'confirmed', `T3: first voice line verdict ${s.v1}`);
@@ -112,5 +125,24 @@ export default async function run({ page, log }) {
   assert(sections[1].value.includes('User: What does the dentist letter say?') && sections[1].value.includes('Voice: Let me look.'), `T5: context ${sections[1].value}`);
   assert(sections[2].value.startsWith('3 frames') && sections[2].images === 3, `T5: camera ${JSON.stringify(sections[2])}`);
   assert(sections[3].value === 'Answered in 6.4 s · cut off', `T5: outcome ${sections[3].value}`);
+  // T6: read aloud only in part.
+  const readRow = page.locator('#transcript .live-ask').filter({ hasText: 'Read the school email' });
+  const collapsed = await pollUntil(page, () => {
+    const el = Array.from(document.querySelectorAll('#transcript .live-ask')).find(r => /Read the school email/.test(r.textContent || ''));
+    return el?.querySelector('.ar-summary-label')?.textContent?.trim() || null;
+  }, null, { timeout: 5000, label: 'T6: read-aloud row did not render' });
+  assert(collapsed === 'Asked the agent: Read the school email · reading stopped', `T6: collapsed ${JSON.stringify(collapsed)}`);
+  await readRow.locator('.activity-row-summary').click();
+  const read = await pollUntil(page, () => {
+    const el = Array.from(document.querySelectorAll('#transcript .live-ask')).find(r => /Read the school email/.test(r.textContent || ''));
+    const shown = el && Array.from(el.querySelectorAll('.live-ask-section')).filter(x => x.getClientRects().length);
+    if (!shown || shown.length !== 5) return null;
+    return shown.map(x => ({ label: x.querySelector('.live-ask-label').innerText.trim(), value: x.querySelector('.live-ask-value').innerText.trim() }));
+  }, null, { timeout: 5000, label: 'T6: expanded read-aloud row did not show five sections' });
+  log(JSON.stringify(read));
+  assert(read.map(x => x.label.toLowerCase()).join('|') === 'request|context from the call|camera|outcome|spoken', `T6: section order ${read.map(x => x.label)}`);
+  assert(read[3].value === 'Answered in 2.1 s · reading stopped\nReading stopped: you spoke over it\nChanged to: Read the school email from today\nReplaces a cancelled request',
+    `T6: outcome ${JSON.stringify(read[3].value)}`);
+  assert(read[4].value === 'Trip on Friday. Bring a packed lunch.', `T6: spoken ${JSON.stringify(read[4].value)}`);
   await page.screenshot({ path: process.env.SMOKE_SHOT || '/tmp/live-call-transcript.png' });
 }
