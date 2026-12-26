@@ -123,9 +123,13 @@ async def _handle_blocking(
                 break
             elif t == "turn_end" and env.get("user_message_id") == user_message_id:
                 # hermes finished this message without a reply_final
-                # (silent turn, failure, /stop). Another message's end is
-                # not ours — keep waiting.
-                break
+                # (silent turn, failure, /stop, superseded, absorbed).
+                # Another message's end is not ours — keep waiting.
+                return web.json_response({
+                    "id": response_id, "object": "response", "status": "incomplete",
+                    "created_at": created_at,
+                    "incomplete_details": {"reason": "turn_ended", "outcome": env.get("outcome")},
+                })
         return web.json_response(_build_response_envelope(
             response_id, message_id, created_at, assembled,
         ))
@@ -326,17 +330,22 @@ async def _handle_hidden(adapter, request, chat_id: str, text: str, user_message
     client sends can pre-claim (or retag) the id of another message."""
     user_message_id = f"umsg_{secrets.token_hex(10)}"
     adapter.remember_input(user_message_id, origin)
-    asyncio.create_task(adapter._dispatch_message(chat_id=chat_id, text=text, user_message_id=user_message_id))
+    _midturn.spawn(adapter._dispatch_message(chat_id=chat_id, text=text, user_message_id=user_message_id))
     return await _incomplete_response(request, response_id, created_at, stream, "hidden")
 
 
 async def _handle_command_mid_turn(adapter, request, chat_id: str, text: str, user_message_id: str,
-                                   response_id: str, created_at: int, stream: bool):
+                                   response_id: str, created_at: int, stream: bool,
+                                   attachments: Optional[list] = None):
     """A slash command posted while a turn runs (parley_midturn): hermes
     answers it inline, without a turn of its own (and /stop cancels the
     running turn, which ends through its own stream). Hand it over and end
-    this response at once; the reply rides the event channel."""
-    asyncio.create_task(adapter._dispatch_message(chat_id=chat_id, text=text, user_message_id=user_message_id))
+    this response at once; the reply rides the event channel. A command
+    that queues a turn (/queue x) gets its in-flight entry and linker
+    window when that turn starts."""
+    _midturn.defer_open(adapter, chat_id, user_message_id, _midturn.command_prompt(text))
+    _midturn.spawn(adapter._dispatch_message(chat_id=chat_id, text=text, attachments=attachments,
+                                             user_message_id=user_message_id))
     return await _incomplete_response(request, response_id, created_at, stream, "command")
 
 
@@ -513,7 +522,7 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
     mid_turn = _midturn.is_busy(adapter, chat_id)
     if mid_turn and _midturn.is_command(text, attachments):
         return await _handle_command_mid_turn(adapter, request, chat_id, text, user_message_id,
-                                              response_id, created_at, stream)
+                                              response_id, created_at, stream, attachments)
     _midturn.displace(adapter, chat_id)
     queue: "asyncio.Queue[Dict[str, Any]]" = asyncio.Queue(maxsize=_TURN_QUEUE_MAX)
     queue.user_message_id = user_message_id

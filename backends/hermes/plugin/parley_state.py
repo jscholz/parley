@@ -2865,6 +2865,15 @@ def record_envelope(db, env: Dict[str, Any], *, user_message_id: str = "") -> Op
             db, id=row_id, chat_id=chat_id, role="assistant",
             content=env.get("text") or "", status="streaming",
         )
+        # A reply to a live ask carries its metadata on the delta too, as the
+        # /v1/responses lane does (proxy messages.ts): clients decide from
+        # the first delta whether the line is the live call's.
+        asked = env.get("user_message_id")
+        if isinstance(asked, str) and asked and not env.get("live_ask"):
+            prev = db.fetchone("SELECT origin, live_ask FROM msg_links WHERE chat_id = ? AND id = ?",
+                               (chat_id, asked))
+            if prev and prev["origin"] == "live_ask" and prev["live_ask"]:
+                env["live_ask"] = json.loads(prev["live_ask"])
         return row_id
 
     if etype == "reply_final":

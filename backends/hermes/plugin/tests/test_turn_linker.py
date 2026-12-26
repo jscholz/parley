@@ -1051,3 +1051,24 @@ def test_async_wiring_full_turn(db, state_db):
     assert claims[str(row_ids["u"])] == ("umsg_w1", "user")
     assert claims[str(row_ids["t"])] == ("tr:cW", "tool_call_id")
     assert claims[str(row_ids["f"])] == ("msg_w1", "final")
+
+
+def test_turn_end_captures_run_in_envelope_order_per_chat(monkeypatch):
+    """Captures run on a worker pool; a later reply_final's capture must
+    not overtake an earlier one (it would claim that turn's final row)."""
+    order = []
+
+    async def capture(adapter, chat_id, env, *, turn_entry=None):
+        if env["message_id"] == "msg_1":
+            await asyncio.sleep(0.05)
+        order.append(env["message_id"])
+    monkeypatch.setattr(linker, "close_turn_and_link", capture)
+    adapter = type("A", (), {"_parley_db": object()})()
+
+    async def run():
+        linker.schedule_close(adapter, CHAT_ID, {"type": "reply_final", "message_id": "msg_1"}, None)
+        linker.schedule_close(adapter, CHAT_ID, {"type": "reply_final", "message_id": "msg_2"}, None)
+        await linker.closes_settled()
+        await linker.closes_settled()
+    asyncio.run(run())
+    assert order == ["msg_1", "msg_2"]

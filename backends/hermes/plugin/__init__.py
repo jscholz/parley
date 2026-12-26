@@ -1126,8 +1126,16 @@ class ParleyAdapter(BasePlatformAdapter):
                 setattr(event, _SYNTH_TURN_ID_ATTR, turn_id)
         env = self._lifecycle.start(
             chat_id, turn_id, self._lifecycle.user_message_id_for(event))
-        _REPLY_TURNS.set((*_REPLY_TURNS.get(), (chat_id, turn_id, env["user_message_id"])))
-        await _midturn.on_turn_start(self, chat_id, env["user_message_id"])
+        token = _REPLY_TURNS.set((*_REPLY_TURNS.get(), (chat_id, turn_id, env["user_message_id"])))
+        try:
+            await _midturn.on_turn_start(self, chat_id, env["user_message_id"])
+        except BaseException:
+            # Cancelled mid-hook: hermes' producer path then never calls
+            # on_processing_complete (session_producer_lifecycle._open), so a
+            # turn left in the lifecycle would read as running until restart.
+            self._lifecycle.forget(chat_id, turn_id)
+            _REPLY_TURNS.reset(token)
+            raise
         await self._publish_lifecycle(env)
 
     async def on_processing_complete(self, event, outcome) -> None:
@@ -1146,7 +1154,11 @@ class ParleyAdapter(BasePlatformAdapter):
         # handler matches on user_message_id and ignores anyone else's end.
         queue = self._turn_queues.get(chat_id) if env["user_message_id"] else None
         if queue is not None and getattr(queue, "user_message_id", None) == env["user_message_id"]:
-            _midturn.terminate(self, chat_id, queue, env)
+            # A follow-up drained in-band ends BEFORE its answer is sent
+            # (gateway/run_turn.py _run_agent_queued_followup): its stream
+            # ends now, its in-flight entry (call ids for the linker) stays
+            # until that answer's reply_final closes it.
+            _midturn.terminate(self, chat_id, queue, env, keep_entry=bool(env.get("active_turns")))
         elif queue is not None:
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(env)
@@ -2015,7 +2027,7 @@ class ParleyAdapter(BasePlatformAdapter):
 
     def _record_envelope_writethrough(
         self, env: Dict[str, Any], env_type: Optional[str], user_message_id: str = "",
-    ) -> None:
+    ) -> bool:
         """Parley.db write-through (Phase 1) + targeted cache flushes.
 
         Upserts the envelope into the parley.db message store, then
@@ -2043,7 +2055,7 @@ class ParleyAdapter(BasePlatformAdapter):
         testable without the full envelope-routing machinery.
         """
         if self._parley_db is None:
-            return
+            return False
         try:
             from . import parley_state as _sstate  # local import
             persisted_row_id = _sstate.record_envelope(
@@ -2054,8 +2066,10 @@ class ParleyAdapter(BasePlatformAdapter):
                     and _sunread.envelope_affects_unread(env_type)):
                 _sunread.invalidate_unread_cache()
                 self.invalidate_session_rows_cache()
+            return persisted_row_id is not None
         except Exception as exc:
             logger.warning("[parley] parley.db record failed: %s", exc)
+            return False
 
     async def _safe_send_envelope(self, env: Dict[str, Any]) -> bool:
         """Fan an outbound envelope to consumers.
@@ -2138,7 +2152,7 @@ class ParleyAdapter(BasePlatformAdapter):
         # (Phase 2 switches the read path) — rows accumulate alongside
         # the existing state.db path so a write-path bug here can't
         # break reads. See top-of-file design block in parley_db.py.
-        self._record_envelope_writethrough(
+        persisted = self._record_envelope_writethrough(
             env, env_type, getattr(closed_turn_entry, "user_message_id", ""),
         )
 
@@ -2270,7 +2284,12 @@ class ParleyAdapter(BasePlatformAdapter):
             except Exception as exc:
                 logger.debug("[parley] unread_changed publish failed: %s", exc)
 
-        return published
+        # Delivered = a subscriber took it, or it is stored (parley.db) AND in
+        # the replay ring a reconnecting proxy resumes from. Reporting a
+        # stored reply as failed during a momentary /v1/events reconnect made
+        # hermes re-send it as a plain-text fallback: a duplicate bubble and
+        # a FAILURE outcome (gateway/platforms/base.py _send_with_retry).
+        return bool(published or persisted)
 
     def _persist_activity_for_push(
         self,
@@ -2663,7 +2682,9 @@ class ParleyAdapter(BasePlatformAdapter):
         # badge or an in-app banner. 'hide' = it never existed for the
         # user; 'pulse' = the working indicator; 'show' = a reply.
         from . import parley_message_filters as _mf  # noqa: WPS433
-        origin = self.reply_origin(reply_to)
+        uid = self._reply_user_message_id(chat_id, reply_to)
+        origin = ((self.__dict__.get("_input_origins") or {}).get(uid) if uid
+                  else self.reply_origin(reply_to))
         verdict = _mf.classify(content or "", "assistant", metadata, origin=origin)
         if verdict == "hide":
             rule = _mf.match(content or "", "assistant")
@@ -2692,23 +2713,11 @@ class ParleyAdapter(BasePlatformAdapter):
         # 2026-09-05). Consume the reservation on first use; later sends
         # in the turn mint their own id. Interim advisories never take
         # the reservation at all — the OAI item id belongs to a reply.
-        uid = None
-        for t_chat, t_turn, _t_umid in reversed(_REPLY_TURNS.get()):
-            if t_chat != chat_id:
-                continue
-            # Only a turn still running: a context inherited by another task
-            # (hermes spawns its session drain inside a turn) or left behind
-            # after the turn closed elsewhere answers nothing.
-            answering = self._lifecycle.answering(chat_id, t_turn)
-            if answering is not None:
-                uid = answering or None
-                break
-        if uid is None and reply_to:
-            # No running turn of ours on this task: a command's inline reply
-            # (/stop), a busy ack, a queued follow-up's delivery. hermes
-            # anchors it on the event it answers.
-            uid = self._lifecycle.user_message_id_for_event_id(reply_to) or None
-        reserved = not interim and self._owns_reply(self._turn_queues.get(chat_id), uid)
+        slot = self._turn_queues.get(chat_id)
+        # Never another message's reserved id: an unattributed send must not
+        # take a mid-turn request's (it does not ride that stream either).
+        reserved = (not interim and (slot is None or _midturn.feeds(slot, {"user_message_id": uid}))
+                    and self._owns_reply(slot, uid))
         message_id = self._next_message_id(chat_id if reserved else None)
         self._release_response_message_id(chat_id, message_id)
         # Surface a session_changed envelope the first time we ever see this
@@ -2740,6 +2749,25 @@ class ParleyAdapter(BasePlatformAdapter):
         if ok and not interim:
             self._lifecycle.note_reply(chat_id, uid)
         return SendResult(success=ok, message_id=message_id)
+
+    def _reply_user_message_id(self, chat_id: str, reply_to: Optional[str]) -> Optional[str]:
+        """The Parley message a send answers."""
+        for t_chat, t_turn, _t_umid in reversed(_REPLY_TURNS.get()):
+            if t_chat != chat_id:
+                continue
+            # Only a turn still running: a context inherited by another task
+            # (hermes spawns its session drain inside a turn) or left behind
+            # after the turn closed elsewhere answers nothing.
+            answering = self._lifecycle.answering(chat_id, t_turn)
+            if answering is not None:
+                return answering or self._reply_to_user_message_id(reply_to)
+        # No running turn of ours on this task: a command's inline reply
+        # (/stop), a busy ack, a queued follow-up's delivery. hermes anchors
+        # it on the event it answers.
+        return self._reply_to_user_message_id(reply_to)
+
+    def _reply_to_user_message_id(self, reply_to: Optional[str]) -> Optional[str]:
+        return (self._lifecycle.user_message_id_for_event_id(reply_to) or None) if reply_to else None
 
     def remember_input(self, user_message_id: str, origin: str) -> None:
         """Who put this message (``metadata.origin``), for the replies to it:

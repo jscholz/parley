@@ -111,14 +111,16 @@ class TurnLifecycle:
         if turns is not None and not turns:
             self._active.pop(chat_id, None)
         umid = (entry or {}).get("user_message_id", "")
-        if umid and turns:
+        # The innermost follow-up of a chain answers last (A → B → C: C's).
+        terminal = (entry or {}).get("followup_umid") or umid
+        if terminal and turns:
             # A follow-up drained in-band ends before its answer is sent: hermes
             # sends that answer from the enclosing turn's task, anchored on the
             # enclosing event (gateway/run_turn.py _run_agent_queued_followup:
             # "the TERMINAL turn of the chain owns the ledger identity for the
             # outer final send"). The enclosing turn's next reply is this one's.
             for parent in turns.values():
-                parent["followup_umid"] = umid
+                parent["followup_umid"] = terminal
         replied = bool((entry or {}).get("replied"))
         if umid:
             recent = self._recent.setdefault(chat_id, OrderedDict())
@@ -132,6 +134,15 @@ class TurnLifecycle:
                 # follow-up closing inside its parent) — the client keeps
                 # the indicator up until this reaches 0.
                 "active_turns": len(self._active.get(chat_id) or ())}
+
+    def forget(self, chat_id: str, turn_id: str) -> None:
+        """Drop a turn whose start never completed (cancelled inside the
+        start hook): no complete will follow for it."""
+        turns = self._active.get(chat_id)
+        if turns is not None:
+            turns.pop(turn_id, None)
+            if not turns:
+                self._active.pop(chat_id, None)
 
     def note_reply(self, chat_id: str, user_message_id: Optional[str] = None) -> None:
         """A user-visible, non-interim reply was sent: every turn running

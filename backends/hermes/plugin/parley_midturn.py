@@ -58,7 +58,10 @@ def is_command(text: Optional[str], attachments: Any = None) -> bool:
     any command it can resolve (hermes_cli.commands.should_bypass_active_session).
     An unknown ``/word`` is ordinary text to hermes."""
     stripped = (text or "").lstrip()
-    if attachments or not _COMMAND_RE.match(stripped):
+    # Attachments do not matter: hermes dispatches a resolvable command
+    # mid-run either way (base.py _handle_message_while_active), and
+    # /queue, /steer carry media into the turn they queue.
+    if not _COMMAND_RE.match(stripped):
         return False
     try:
         from hermes_cli.commands import resolve_command  # type: ignore  # noqa: WPS433
@@ -82,9 +85,20 @@ def displace(adapter, chat_id: str) -> None:
                          "outcome": "superseded"})
 
 
+def command_prompt(text: str) -> str:
+    """The prompt of the turn a command queues (/queue x, /steer x falling
+    back to a queued turn, /moa x): its arguments, which is what hermes
+    runs and persists (run_busy._queued_turn_event). A bare command keeps
+    its text (the linker then treats the turn as a command turn)."""
+    parts = (text or "").strip().split(None, 1)
+    return parts[1] if len(parts) == 2 and parts[1].strip() else text
+
+
 def defer_open(adapter, chat_id: str, user_message_id: str, text: str) -> None:
     """Open this message's linker window and in-flight entry when hermes
-    starts a turn for it, not now: now they belong to the running turn."""
+    starts a turn for it, not now: now they belong to the running turn. A
+    message hermes never starts a turn for (an inline command, a folded
+    correction) simply never opens one (bounded)."""
     deferred = adapter.__dict__.setdefault("_deferred_turn_opens", OrderedDict())
     deferred[user_message_id] = (chat_id, text)
     while len(deferred) > _DEFERRED_MAX:
@@ -104,6 +118,7 @@ async def on_turn_start(adapter, chat_id: str, user_message_id: str) -> None:
     text = opening[1]
     from . import parley_turn_linker as _linker  # noqa: WPS433
     try:
+        await _linker.closes_settled()
         await _linker.open_turn_watermark(adapter, chat_id, user_message_id, user_text=text)
     except Exception as exc:
         logger.warning("[parley] turn-linker open failed: %s", exc)
@@ -133,41 +148,63 @@ def feeds(queue, env: Dict[str, Any]) -> bool:
     return bool(env.get("user_message_id")) and env.get("user_message_id") == queue.user_message_id
 
 
-def dispatch(adapter, chat_id: str, queue, coro) -> "asyncio.Task":
-    """Hand the message to hermes (strong reference held). A dispatch that
-    raises ends the request at once instead of after the turn timeout."""
+def spawn(coro) -> "asyncio.Task":
+    """A dispatch task nobody awaits: strong reference held, failure logged."""
     task = asyncio.ensure_future(coro)
     _dispatch_tasks.add(task)
 
     def done(t: "asyncio.Task") -> None:
         _dispatch_tasks.discard(t)
-        queue.dispatched = True
-        if t.cancelled():
-            return
-        exc = t.exception()
-        if exc is not None:
-            logger.warning("[parley] dispatch failed: %s", exc)
-            terminate(adapter, chat_id, queue, {"type": "turn_end", "chat_id": chat_id, "outcome": "failure",
-                                                "user_message_id": getattr(queue, "user_message_id", "")})
+        if not t.cancelled() and t.exception() is not None:
+            logger.warning("[parley] dispatch failed: %s", t.exception())
     task.add_done_callback(done)
     return task
 
 
-def terminate(adapter, chat_id: str, queue, env: Dict[str, Any]) -> None:
+def dispatch(adapter, chat_id: str, queue, coro) -> "asyncio.Task":
+    """Hand the request's message to hermes. A dispatch that raises ends the
+    request at once; a mid-turn message whose dispatch returns while hermes
+    is idle and has not started a turn for it is settled then (the idle
+    signal may have come and gone while it was still being dispatched)."""
+    task = spawn(coro)
+
+    def done(t: "asyncio.Task") -> None:
+        queue.dispatched = True
+        if t.cancelled():
+            return
+        if t.exception() is not None:
+            terminate(adapter, chat_id, queue, {"type": "turn_end", "chat_id": chat_id, "outcome": "failure",
+                                                "user_message_id": getattr(queue, "user_message_id", "")})
+            return
+        # One loop pass first: a turn hermes just spawned for it runs its
+        # start hook (marking it started / the chat busy) before this check.
+        asyncio.get_running_loop().call_soon(_settle_if_idle, adapter, chat_id, queue)
+    task.add_done_callback(done)
+    return task
+
+
+def _settle_if_idle(adapter, chat_id: str, queue) -> None:
+    lifecycle = adapter.__dict__.get("_turn_lifecycle")
+    if lifecycle is not None and lifecycle.is_active(chat_id):
+        return  # a turn runs: its end (on_idle) settles this
+    on_idle(adapter, chat_id, "")
+
+
+def terminate(adapter, chat_id: str, queue, env: Dict[str, Any], *, keep_entry: bool = False) -> None:
     """Hand ``queue``'s stream its terminal envelope and free the slot now,
     not when the handler next runs: hermes may send the next line (a
     follow-up's answer right after its end, a second bubble) before then,
     and it must not land in a queue nobody reads any more."""
     with contextlib.suppress(asyncio.QueueFull):
         queue.put_nowait(env)
-    release(adapter, chat_id, queue)
+    release(adapter, chat_id, queue, keep_entry=keep_entry)
 
 
-def release(adapter, chat_id: str, queue) -> None:
+def release(adapter, chat_id: str, queue, *, keep_entry: bool = False) -> None:
     """The request is over, however it ended (idempotent): free the slot if
     it is still ours, and our own in-flight entry — never another's."""
     if adapter._turn_queues.get(chat_id) is not queue:
         return
     adapter._turn_queues.pop(chat_id, None)
-    if adapter._turn_buffer is not None:
+    if adapter._turn_buffer is not None and not keep_entry:
         adapter._turn_buffer.close_turn(chat_id, getattr(queue, "user_message_id", None))

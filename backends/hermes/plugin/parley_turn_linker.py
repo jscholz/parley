@@ -82,6 +82,7 @@ logger = logging.getLogger(__name__)
 # Fire-and-forget close tasks — held so they aren't GC'd mid-flight
 # (same pattern as parley_route_items._reconcile_tasks).
 _close_tasks: Set["asyncio.Task"] = set()
+_last_close: Dict[str, "asyncio.Task"] = {}
 
 # Per-chat high-water mark of already-compared observations
 # (closed_at). compare_and_log only reports NEW turns / divergences so
@@ -1271,6 +1272,15 @@ async def close_turn_and_link(
         logger.warning("[parley] turn-linker close failed for %s: %s", chat_id, exc)
 
 
+async def closes_settled() -> None:
+    """Wait for turn-end captures already scheduled: a turn opened right
+    after another ended (a queued follow-up) must not barrier-abort the
+    window whose close is still in flight."""
+    pending = [t for t in _close_tasks if not t.done()]
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
 def schedule_close(adapter, chat_id: str, env: Dict[str, Any], turn_entry: Any) -> None:
     """Fire-and-forget close_turn_and_link from _safe_send_envelope
     (loop thread). Holds task refs so they aren't GC'd mid-flight."""
@@ -1278,8 +1288,18 @@ def schedule_close(adapter, chat_id: str, env: Dict[str, Any], turn_entry: Any) 
         return
     if getattr(adapter, "_parley_db", None) is None:
         return
-    task = asyncio.ensure_future(
-        close_turn_and_link(adapter, chat_id, dict(env), turn_entry=turn_entry)
-    )
+    # In envelope order per chat: the captures run on a worker pool, and a
+    # later reply_final's capture overtaking an earlier one claimed that
+    # turn's final row under the later reply's id.
+    previous = _last_close.get(chat_id)
+
+    async def run() -> None:
+        if previous is not None and not previous.done():
+            await asyncio.wait([previous])
+        await close_turn_and_link(adapter, chat_id, dict(env), turn_entry=turn_entry)
+
+    task = asyncio.ensure_future(run())
+    _last_close[chat_id] = task
     _close_tasks.add(task)
     task.add_done_callback(_close_tasks.discard)
+    task.add_done_callback(lambda t: _last_close.pop(chat_id, None) if _last_close.get(chat_id) is t else None)
