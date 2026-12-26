@@ -262,6 +262,7 @@ SESSION_ROWS_CACHE_TTL_S = float(
 # on this package's __init__. Re-exported here for backward compat
 # with any caller that still references them from the package root.
 from .parley_turn_lifecycle import TurnLifecycle
+from . import parley_midturn as _midturn
 
 # Attribute on a hermes MessageEvent that has no message_id: the turn id
 # on_processing_start minted, read back by on_processing_complete.
@@ -1126,6 +1127,7 @@ class ParleyAdapter(BasePlatformAdapter):
         env = self._lifecycle.start(
             chat_id, turn_id, self._lifecycle.user_message_id_for(event))
         _REPLY_TURNS.set((*_REPLY_TURNS.get(), (chat_id, turn_id, env["user_message_id"])))
+        await _midturn.on_turn_start(self, chat_id, env["user_message_id"])
         await self._publish_lifecycle(env)
 
     async def on_processing_complete(self, event, outcome) -> None:
@@ -1143,9 +1145,13 @@ class ParleyAdapter(BasePlatformAdapter):
         # may belong to a newer message hermes hasn't started yet; the
         # handler matches on user_message_id and ignores anyone else's end.
         queue = self._turn_queues.get(chat_id) if env["user_message_id"] else None
-        if queue is not None:
+        if queue is not None and getattr(queue, "user_message_id", None) == env["user_message_id"]:
+            _midturn.terminate(self, chat_id, queue, env)
+        elif queue is not None:
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(env)
+        if not env.get("active_turns"):
+            _midturn.on_idle(self, chat_id, env["user_message_id"])
 
     async def _publish_lifecycle(self, env: Dict[str, Any]) -> None:
         env["should_push"] = False
@@ -2113,7 +2119,7 @@ class ParleyAdapter(BasePlatformAdapter):
             try:
                 self._turn_buffer.observe_envelope(env)
                 if env_type == "reply_final" and chat_id and not env.get("interim"):
-                    closed_turn_entry = self._turn_buffer.close_turn(chat_id)
+                    closed_turn_entry = self._turn_buffer.close_turn(chat_id, env.get("user_message_id"))
             except Exception as exc:
                 logger.warning("[parley] turn buffer observe failed: %s", exc)
 
@@ -2191,6 +2197,8 @@ class ParleyAdapter(BasePlatformAdapter):
 
         if env_type in in_turn_types and chat_id:
             queue = self._turn_queues.get(chat_id)
+            if queue is not None and not _midturn.feeds(queue, env):
+                queue = None  # a mid-turn message's request gets only its own output
             if env_type in ("reply_delta", "reply_final"):
                 if not self._owns_reply(queue, env.get("user_message_id")):
                     queue = None  # publish separately from the other request
@@ -2208,7 +2216,10 @@ class ParleyAdapter(BasePlatformAdapter):
                     except Exception as exc:
                         logger.warning("[parley] tool event publish failed: %s", exc)
                 try:
-                    queue.put_nowait(env)
+                    if env_type == "reply_final":
+                        _midturn.terminate(self, chat_id, queue, env)  # the stream ends on it
+                    else:
+                        queue.put_nowait(env)
                     return True
                 except asyncio.QueueFull:
                     logger.warning(
@@ -2681,8 +2692,22 @@ class ParleyAdapter(BasePlatformAdapter):
         # 2026-09-05). Consume the reservation on first use; later sends
         # in the turn mint their own id. Interim advisories never take
         # the reservation at all — the OAI item id belongs to a reply.
-        turns = _REPLY_TURNS.get()
-        uid = turns[-1][2] if turns and turns[-1][0] == chat_id else None
+        uid = None
+        for t_chat, t_turn, _t_umid in reversed(_REPLY_TURNS.get()):
+            if t_chat != chat_id:
+                continue
+            # Only a turn still running: a context inherited by another task
+            # (hermes spawns its session drain inside a turn) or left behind
+            # after the turn closed elsewhere answers nothing.
+            answering = self._lifecycle.answering(chat_id, t_turn)
+            if answering is not None:
+                uid = answering or None
+                break
+        if uid is None and reply_to:
+            # No running turn of ours on this task: a command's inline reply
+            # (/stop), a busy ack, a queued follow-up's delivery. hermes
+            # anchors it on the event it answers.
+            uid = self._lifecycle.user_message_id_for_event_id(reply_to) or None
         reserved = not interim and self._owns_reply(self._turn_queues.get(chat_id), uid)
         message_id = self._next_message_id(chat_id if reserved else None)
         self._release_response_message_id(chat_id, message_id)
@@ -2713,7 +2738,7 @@ class ParleyAdapter(BasePlatformAdapter):
         ok = await self._safe_send_envelope(delta)
         await self._safe_send_envelope(final)
         if ok and not interim:
-            self._lifecycle.note_reply(chat_id)
+            self._lifecycle.note_reply(chat_id, uid)
         return SendResult(success=ok, message_id=message_id)
 
     def remember_input(self, user_message_id: str, origin: str) -> None:

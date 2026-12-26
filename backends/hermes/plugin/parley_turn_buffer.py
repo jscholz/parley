@@ -115,6 +115,9 @@ class TurnBuffer:
             entry = self._by_chat.get(chat_id)
             if not entry:
                 return
+            owner = env.get("user_message_id")
+            if owner and owner != entry.user_message_id:
+                return  # another message's output (a reply to a mid-turn command)
             etype = env.get("type")
             if etype == "tool_call":
                 entry.tool_calls.append({
@@ -158,9 +161,14 @@ class TurnBuffer:
                 if isinstance(msg_id, str) and msg_id and not entry.assistant_message_id:
                     entry.assistant_message_id = msg_id
 
-    def close_turn(self, chat_id: str) -> Optional[TurnEntry]:
+    def close_turn(self, chat_id: str, user_message_id: Optional[str] = None) -> Optional[TurnEntry]:
+        """Close the chat's entry — only if it is ``user_message_id``'s when
+        one is named (a mid-turn message must never close the running turn's)."""
         with self._lock:
-            return self._by_chat.pop(chat_id, None)
+            entry = self._by_chat.get(chat_id)
+            if entry is None or (user_message_id and entry.user_message_id != user_message_id):
+                return None
+            return self._by_chat.pop(chat_id)
 
     def active_for_chat(self, chat_id: str) -> Optional[TurnEntry]:
         with self._lock:

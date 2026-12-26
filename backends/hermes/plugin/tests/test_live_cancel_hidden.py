@@ -45,7 +45,7 @@ class _Buffer:
     def open_turn(self, **kwargs):
         self.opened.append(kwargs)
 
-    def close_turn(self, chat_id):
+    def close_turn(self, chat_id, user_message_id=None):
         return None
 
 

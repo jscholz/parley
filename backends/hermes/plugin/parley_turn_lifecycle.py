@@ -111,6 +111,14 @@ class TurnLifecycle:
         if turns is not None and not turns:
             self._active.pop(chat_id, None)
         umid = (entry or {}).get("user_message_id", "")
+        if umid and turns:
+            # A follow-up drained in-band ends before its answer is sent: hermes
+            # sends that answer from the enclosing turn's task, anchored on the
+            # enclosing event (gateway/run_turn.py _run_agent_queued_followup:
+            # "the TERMINAL turn of the chain owns the ledger identity for the
+            # outer final send"). The enclosing turn's next reply is this one's.
+            for parent in turns.values():
+                parent["followup_umid"] = umid
         replied = bool((entry or {}).get("replied"))
         if umid:
             recent = self._recent.setdefault(chat_id, OrderedDict())
@@ -125,12 +133,29 @@ class TurnLifecycle:
                 # the indicator up until this reaches 0.
                 "active_turns": len(self._active.get(chat_id) or ())}
 
-    def note_reply(self, chat_id: str) -> None:
+    def note_reply(self, chat_id: str, user_message_id: Optional[str] = None) -> None:
         """A user-visible, non-interim reply was sent: every turn running
         in the chat has now answered (a nested follow-up and its parent
-        share one reply stream)."""
-        for entry in (self._active.get(chat_id) or {}).values():
+        share one reply stream). A reply to a message that is not one of
+        the running turns (a command answered inline such as /stop, a busy
+        ack) answers none of them."""
+        entries = list((self._active.get(chat_id) or {}).values())
+        if user_message_id and not any(
+                user_message_id in (e["user_message_id"], e.get("followup_umid")) for e in entries):
+            return
+        for entry in entries:
             entry["replied"] = True
+
+    def answering(self, chat_id: str, turn_id: str) -> Optional[str]:
+        """The Parley message a send made inside running turn ``turn_id``
+        answers: the turn's own, or that of the follow-up it drained in-band.
+        None when the turn is no longer running — a reply context inherited
+        by another task (hermes spawns its session drain from inside a turn)
+        or left behind after the turn closed elsewhere."""
+        entry = (self._active.get(chat_id) or {}).get(turn_id)
+        if entry is None:
+            return None
+        return entry.get("followup_umid") or entry["user_message_id"]
 
     # ── reads ─────────────────────────────────────────────────────────
     def is_active(self, chat_id: str) -> bool:

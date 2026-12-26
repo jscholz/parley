@@ -894,6 +894,12 @@ def _close_sync(
         return
     if not open_rows:
         return
+    # A reply to another message — a command answered inline mid-turn
+    # (/stop, /approve), a busy ack — does not end the running turn's
+    # window: that turn's rows are not even persisted yet.
+    owner = trigger_env.get("user_message_id")
+    if owner and owner != open_rows[-1]["turn_id"]:
+        return
     # Anything older than the newest open window is stale (shouldn't
     # happen — the barrier flushes at open — but never claim the fresh
     # turn's rows into a stale window).

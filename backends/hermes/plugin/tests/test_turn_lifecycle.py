@@ -78,6 +78,30 @@ def test_note_reply_marks_running_turns_replied():
     assert lc.complete("c1", "t1", _Outcome.FAILURE)["replied"] is True
 
 
+def test_a_reply_to_a_message_that_is_not_running_marks_no_turn_replied():
+    """/stop's inline reply, a busy ack: not the running turn's answer."""
+    lc = TurnLifecycle()
+    lc.start("c1", "A", "umsg_a")
+    lc.note_reply("c1", "umsg_stop")
+    assert lc.complete("c1", "A", _Outcome.CANCELLED)["replied"] is False
+    lc.start("c1", "A2", "umsg_a2")
+    lc.note_reply("c1", "umsg_a2")
+    assert lc.complete("c1", "A2", _Outcome.SUCCESS)["replied"] is True
+
+
+def test_the_enclosing_turns_next_reply_answers_its_in_band_follow_up():
+    """run_turn: a drained follow-up completes, then the enclosing task sends
+    its answer — 'the TERMINAL turn of the chain owns the ledger identity'."""
+    lc = TurnLifecycle()
+    lc.start("c1", "A", "umsg_a")
+    assert lc.answering("c1", "A") == "umsg_a"
+    lc.start("c1", "B", "umsg_b")
+    lc.complete("c1", "B", _Outcome.SUCCESS)
+    assert lc.answering("c1", "A") == "umsg_b"
+    lc.complete("c1", "A", _Outcome.SUCCESS)
+    assert lc.answering("c1", "A") is None, "a finished turn answers nothing (stale reply context)"
+
+
 def test_complete_without_start_still_settles():
     lc = TurnLifecycle()
     end = lc.complete("c1", "ghost", _Outcome.FAILURE)

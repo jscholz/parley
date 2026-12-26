@@ -489,6 +489,25 @@ def test_open_close_normal_turn(db, state_db):
     assert db.fetchone("SELECT 1 FROM msg_links LIMIT 1") is None
 
 
+def test_a_reply_to_a_mid_turn_command_leaves_the_running_window_open(db, state_db):
+    """/stop or /approve answered inline mid-turn (reply_final naming the
+    command's message) must not close the running turn's window before its
+    rows are persisted; the turn's own reply_final still links them."""
+    linker._open_sync(db, state_db, CHAT_ID, SRC, "umsg_run", user_text="do it")
+    linker._close_sync(db, state_db, CHAT_ID, SRC,
+                       {"type": "reply_final", "message_id": "msg_stop", "user_message_id": "umsg_cmd"})
+    assert _obs(db, "umsg_run")["status"] == "open"
+    u = _add_msg(state_db, "user", "do it", 200.0)
+    f = _add_msg(state_db, "assistant", "done", 201.0)
+    linker._close_sync(db, state_db, CHAT_ID, SRC,
+                       {"type": "reply_final", "message_id": "msg_run", "user_message_id": "umsg_run"},
+                       entry_snapshot=_snap("umsg_run", "do it", "msg_run"))
+    o = _obs(db, "umsg_run")
+    assert o["status"] == "closed" and o["claimed"] == 2
+    claims = _claims(db, "umsg_run")
+    assert claims[str(u)] == ("umsg_run", "user") and claims[str(f)] == ("msg_run", "final")
+
+
 def test_interrupted_turn_closed_by_barrier(db, state_db):
     """(3) no reply_final ever arrives; the NEXT turn's open flushes the
     stale window as aborted — tools still claimed, no final claim, and

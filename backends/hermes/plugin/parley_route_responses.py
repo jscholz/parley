@@ -10,9 +10,10 @@ Hot path. Risk surface:
     the finally block.
   - Timeout: turn longer than TURN_TIMEOUT_S → asyncio.TimeoutError.
     Same cleanup path.
-  - Reentry: a second POST for the same chat replaces the queue
-    pre-emptively (defensive — proxy is expected to serialize per-
-    chat).
+  - Reentry: a POST for a chat whose turn is still running (/stop, a
+    correction typed mid-turn) — see parley_midturn: a command gets a
+    stream of its own that touches nothing of the running turn; other
+    text takes the slot after the displaced stream is ended at once.
   - State.db link write: `_write_msg_links_after_turn` runs in
     finally ONLY when reply_final actually completed; bails on
     timeout/error so we don't claim rows hermes never wrote.
@@ -48,6 +49,7 @@ try:
 except ImportError:  # pragma: no cover
     web = None  # type: ignore[assignment]
 
+from . import parley_midturn as _midturn
 from .parley_ids import PARLEY_SOURCE, _parse_gateway_id
 
 
@@ -104,7 +106,7 @@ async def _handle_blocking(
     try:
         # _dispatch_message kicks off agent processing; replies
         # arrive on `queue` via _safe_send_envelope's fan-out.
-        asyncio.create_task(adapter._dispatch_message(
+        _midturn.dispatch(adapter, chat_id, queue, adapter._dispatch_message(
             chat_id=chat_id, text=text, attachments=attachments,
             user_message_id=user_message_id,
         ))
@@ -133,15 +135,12 @@ async def _handle_blocking(
             status=500,
         )
     finally:
-        # Only our own queue: a follow-up POST for the same chat replaces
-        # the entry, and popping by key would orphan ITS handler.
-        # Same for the in-flight buffer, which the newer turn reopened.
-        if adapter._turn_queues.get(chat_id) is queue:
-            adapter._turn_queues.pop(chat_id, None)
-            # The turn is over however it ended: never leave a phantom
-            # in-flight entry for the items endpoint to replay (2026-09-15).
-            if adapter._turn_buffer is not None:
-                adapter._turn_buffer.close_turn(chat_id)
+        # Only our own slot and in-flight entry: a newer message may have
+        # taken the slot. The turn is over however it ended: never leave a
+        # phantom in-flight entry for the items endpoint to replay
+        # (2026-09-15). handle_responses' finally repeats this for exits
+        # before we got here.
+        _midturn.release(adapter, chat_id, queue)
         # Linking is now done by parley.db's content-fingerprint
         # match (Phase 3, see parley_state.reconcile_from_state_db).
         # The legacy `_write_msg_links_after_turn` heuristic is dead
@@ -183,7 +182,7 @@ async def _handle_streaming(
 
     # Dispatch the message; replies flow back through `queue` via
     # _safe_send_envelope.
-    asyncio.create_task(adapter._dispatch_message(
+    _midturn.dispatch(adapter, chat_id, queue, adapter._dispatch_message(
         chat_id=chat_id, text=text, attachments=attachments,
         user_message_id=user_message_id,
     ))
@@ -305,15 +304,12 @@ async def _handle_streaming(
                 "error": {"type": "server_error", "message": str(exc)},
             })
     finally:
-        # Only our own queue: a follow-up POST for the same chat replaces
-        # the entry, and popping by key would orphan ITS handler.
-        # Same for the in-flight buffer, which the newer turn reopened.
-        if adapter._turn_queues.get(chat_id) is queue:
-            adapter._turn_queues.pop(chat_id, None)
-            # The turn is over however it ended: never leave a phantom
-            # in-flight entry for the items endpoint to replay (2026-09-15).
-            if adapter._turn_buffer is not None:
-                adapter._turn_buffer.close_turn(chat_id)
+        # Only our own slot and in-flight entry: a newer message may have
+        # taken the slot. The turn is over however it ended: never leave a
+        # phantom in-flight entry for the items endpoint to replay
+        # (2026-09-15). handle_responses' finally repeats this for exits
+        # before we got here.
+        _midturn.release(adapter, chat_id, queue)
         with contextlib.suppress(Exception):
             await resp.write_eof()
         # Linking handled by reconcile_from_state_db on next items
@@ -331,8 +327,22 @@ async def _handle_hidden(adapter, request, chat_id: str, text: str, user_message
     user_message_id = f"umsg_{secrets.token_hex(10)}"
     adapter.remember_input(user_message_id, origin)
     asyncio.create_task(adapter._dispatch_message(chat_id=chat_id, text=text, user_message_id=user_message_id))
+    return await _incomplete_response(request, response_id, created_at, stream, "hidden")
+
+
+async def _handle_command_mid_turn(adapter, request, chat_id: str, text: str, user_message_id: str,
+                                   response_id: str, created_at: int, stream: bool):
+    """A slash command posted while a turn runs (parley_midturn): hermes
+    answers it inline, without a turn of its own (and /stop cancels the
+    running turn, which ends through its own stream). Hand it over and end
+    this response at once; the reply rides the event channel."""
+    asyncio.create_task(adapter._dispatch_message(chat_id=chat_id, text=text, user_message_id=user_message_id))
+    return await _incomplete_response(request, response_id, created_at, stream, "command")
+
+
+async def _incomplete_response(request, response_id: str, created_at: int, stream: bool, reason: str):
     incomplete = {"id": response_id, "object": "response", "status": "incomplete", "created_at": created_at,
-                  "incomplete_details": {"reason": "hidden"}}
+                  "incomplete_details": {"reason": reason}}
     if not stream:
         return web.json_response(incomplete)
     resp = web.StreamResponse(status=200, headers={"content-type": "text/event-stream",
@@ -498,14 +508,33 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
         pass
     await adapter._safe_send_envelope(_um_env)
 
-    # Register the turn queue. If a queue already exists for this
-    # chat_id, replace it — the proxy is expected to serialize per-
-    # chat (multiplexed via /api/parley/messages on the proxy
-    # side), so this branch is purely defensive.
+    # Mid-turn input (parley_midturn). A command never touches the running
+    # turn; other text takes the slot, ending the displaced stream at once.
+    mid_turn = _midturn.is_busy(adapter, chat_id)
+    if mid_turn and _midturn.is_command(text, attachments):
+        return await _handle_command_mid_turn(adapter, request, chat_id, text, user_message_id,
+                                              response_id, created_at, stream)
+    _midturn.displace(adapter, chat_id)
     queue: "asyncio.Queue[Dict[str, Any]]" = asyncio.Queue(maxsize=_TURN_QUEUE_MAX)
     queue.user_message_id = user_message_id
     queue.live_ask = origin == "live_ask"
+    queue.displacing = mid_turn
+    queue.turn_started = False
     adapter._turn_queues[chat_id] = queue
+    try:
+        return await _run_request(adapter, request, chat_id, text, queue, response_id, message_id,
+                                  created_at, stream, attachments, user_message_id, mid_turn)
+    finally:
+        # Every exit — a client gone at any await, an error — frees the slot.
+        _midturn.release(adapter, chat_id, queue)
+
+
+async def _run_request(adapter, request, chat_id, text, queue, response_id, message_id,
+                       created_at, stream, attachments, user_message_id, mid_turn):
+    if mid_turn:
+        # The running turn owns the linker window and the in-flight entry;
+        # this message gets its own when hermes starts a turn for it.
+        _midturn.defer_open(adapter, chat_id, user_message_id, text)
 
     # Transcript v3 Phase 1 (dark launch): capture the turn linker's
     # state.db watermark. MUST happen (a) before _dispatch_message can
@@ -515,18 +544,19 @@ async def handle_responses(adapter, request: "web.Request") -> "web.StreamRespon
     # open window as aborted) needs the PREVIOUS turn's call-id set.
     # No-op when PARLEY_TURN_LINKER=0. Writes shadow tables only.
     from . import parley_turn_linker as _linker  # noqa: WPS433
-    try:
-        await _linker.open_turn_watermark(
-            adapter, chat_id, user_message_id, user_text=text,
-        )
-    except Exception as exc:
-        logger.warning("[parley] turn-linker open failed: %s", exc)
+    if not mid_turn:
+        try:
+            await _linker.open_turn_watermark(
+                adapter, chat_id, user_message_id, user_text=text,
+            )
+        except Exception as exc:
+            logger.warning("[parley] turn-linker open failed: %s", exc)
 
     # Open the in-flight turn buffer. Source of truth for
     # /v1/conversations/{id}/items between POST receipt and
     # reply_final's link-write — the PWA's mid-flight reload
     # gets the user prompt + tool rows immediately.
-    if adapter._turn_buffer is not None:
+    if adapter._turn_buffer is not None and not mid_turn:
         adapter._turn_buffer.open_turn(
             chat_id=chat_id, user_message=text,
             user_message_id=user_message_id,
