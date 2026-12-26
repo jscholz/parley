@@ -39,6 +39,18 @@ struct LiveMetadata: Codable, Hashable {
     var sent_request: String?
     /// From the ask to the agent's answer, in milliseconds; arrives with the completion.
     var answered_ms: Int?
+    /// Withdrawn on the call (audio-bridge live_assist.py): never spoken.
+    var cancelled: Bool?
+    /// The rewritten request(s) when the user changed their mind; it was withdrawn and asked again with them.
+    var steered: [String]?
+    /// The user_message_id of the withdrawn hand-over this one replaces.
+    var restart_of: String?
+    /// Exactly what was read aloud of a longer answer (accumulates across parts; includes "The rest is in the chat.").
+    var spoken_part: String?
+    /// True while/if part of the answer was not spoken.
+    var truncated: Bool?
+    /// Why a part-by-part reading stopped early: interrupted, new_utterance, muted, quiet, or a server reason.
+    var read_stopped: String?
 
     struct Turn: Hashable {
         let call: String
@@ -283,6 +295,28 @@ struct LiveAsk: Hashable {
         let context: [String]
         let camera: String
         let outcome: String
+        /// What was read aloud of a longer answer; nil when the row has none.
+        var spoken: String? = nil
+        /// Plain lines under the outcome: why reading stopped, a changed request, what it replaces.
+        var notes: [String] = []
+    }
+
+    /// Why a part-by-part reading stopped, in words (web READ_STOPPED_REASON); anything else shows raw.
+    static let readStoppedReason = [
+        "interrupted": "you spoke over it", "new_utterance": "you said something new", "muted": "muted", "quiet": "agent set to quiet",
+    ]
+
+    private var isCheck: Bool { metadata?.kind == "check" }
+    private var readStopped: String? {
+        guard !isCheck, let reason = metadata?.read_stopped?.trimmingCharacters(in: .whitespaces), !reason.isEmpty else { return nil }
+        return reason
+    }
+
+    /// Only part of a longer answer was read aloud (web partlySpoken); nothing spoken at all stays "not spoken".
+    private var partlySpoken: String? {
+        guard !isCheck, metadata?.spoken != "no" else { return nil }
+        if readStopped != nil { return "reading stopped" }
+        return metadata?.truncated == true ? "spoke the first part" : nil
     }
 
     var sections: Sections {
@@ -293,19 +327,36 @@ struct LiveAsk: Hashable {
         } else if let reply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             parts.append("answered")
         }
-        switch verdict {
-        case .confirmed: parts.append("confirmed")
-        case .corrected: parts.append("corrected")
-        case nil:
-            if let word = ["yes": "spoken", "cut": "cut off", "no": "not spoken"][metadata?.spoken ?? ""] { parts.append(word) }
+        if metadata?.cancelled == true {
+            parts.append("cancelled")
+        } else {
+            switch verdict {
+            case .confirmed: parts.append("confirmed")
+            case .corrected: parts.append("corrected")
+            case nil:
+                if let partlySpoken {
+                    parts.append(partlySpoken)
+                } else if let word = ["yes": "spoken", "cut": "cut off", "no": "not spoken"][metadata?.spoken ?? ""] {
+                    parts.append(word)
+                }
+            }
         }
         let outcome = parts.joined(separator: " · ")
         let sent = metadata?.sent_request ?? ""
+        var notes: [String] = []
+        if let readStopped { notes.append("Reading stopped: " + (Self.readStoppedReason[readStopped] ?? readStopped)) }
+        if let changed = metadata?.steered?.last(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            notes.append("Changed to: " + changed.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if let restart = metadata?.restart_of, !restart.isEmpty { notes.append("Replaces a cancelled request") }
+        let spoken = isCheck ? "" : (metadata?.spoken_part ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return Sections(
             request: sent.isEmpty ? request : sent,
             context: context.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty },
             camera: count == 0 ? "None" : count == 1 ? "1 frame" : "\(count) frames",
-            outcome: outcome.isEmpty ? "No answer yet" : outcome.prefix(1).uppercased() + outcome.dropFirst())
+            outcome: outcome.isEmpty ? "No answer yet" : outcome.prefix(1).uppercased() + outcome.dropFirst(),
+            spoken: spoken.isEmpty ? nil : spoken,
+            notes: notes)
     }
 
     static func seconds(_ ms: Int) -> String {
@@ -314,8 +365,10 @@ struct LiveAsk: Hashable {
 
     func summary() -> String {
         let text = voicedAnswer == nil ? "Asked the agent: \(request)" : "\(agentRoleLabel()) checked: \(request)"
-        // Same words as the web row (src/transcript/liveCall.ts UNSPOKEN_NOTE).
-        guard voicedAnswer == nil, let note = ["no": "not spoken", "cut": "cut off"][metadata?.spoken ?? ""] else { return text }
+        // Same words as the web row (src/transcript/liveCall.ts liveAskSummary).
+        if metadata?.cancelled == true { return text + " · cancelled" }
+        guard voicedAnswer == nil,
+              let note = partlySpoken ?? ["no": "not spoken", "cut": "cut off"][metadata?.spoken ?? ""] else { return text }
         return text + " · " + note
     }
 }

@@ -720,6 +720,45 @@ final class CallHistoryTests: XCTestCase {
         }
     }
 
+    func testReadingMarksOnTheHandoverRow() throws {
+        func ask(_ extra: String) throws -> LiveAsk {
+            let meta = try JSONDecoder().decode(LiveMetadata.self, from: Data(
+                (#"{"version":1,"live_call":"p","generation":1,"kind":"delegate","call_id":"c","request":"Tomorrow?","answer":"Nine. Bring the card.""# + extra + "}").utf8))
+            return LiveAsk("", metadata: meta)
+        }
+        // Truncated alone: the first part was spoken; the Spoken section holds what was read.
+        let first = try ask(#","spoken":"yes","truncated":true,"spoken_part":"Nine. The rest is in the chat.","answered_ms":3000"#)
+        XCTAssertEqual(first.summary(), "Asked the agent: Tomorrow? · spoke the first part")
+        XCTAssertEqual(first.sections, LiveAsk.Sections(request: "Tomorrow?", context: [], camera: "None",
+            outcome: "Answered in 3.0 s · spoke the first part", spoken: "Nine. The rest is in the chat."))
+
+        // Stopped early: the reason in words, a server reason raw.
+        for (reason, said) in [("interrupted", "you spoke over it"), ("new_utterance", "you said something new"),
+                               ("muted", "muted"), ("quiet", "agent set to quiet"), ("server_gone", "server_gone")] {
+            let stopped = try ask(#","spoken":"cut","truncated":true,"read_stopped":"\#(reason)","spoken_part":"Nine.""#)
+            XCTAssertEqual(stopped.summary(), "Asked the agent: Tomorrow? · reading stopped")
+            XCTAssertEqual(stopped.sections, LiveAsk.Sections(request: "Tomorrow?", context: [], camera: "None",
+                outcome: "Answered · reading stopped", spoken: "Nine.", notes: ["Reading stopped: " + said]))
+        }
+
+        // Nothing spoken stays "not spoken"; cancelled wins over every reading mark.
+        XCTAssertEqual(try ask(#","spoken":"no","truncated":true"#).summary(), "Asked the agent: Tomorrow? · not spoken")
+        let cancelled = try ask(#","cancelled":true,"read_stopped":"interrupted","steered":["make it Friday","make it Monday"]"#)
+        XCTAssertEqual(cancelled.summary(), "Asked the agent: Tomorrow? · cancelled")
+        XCTAssertEqual(cancelled.sections.outcome, "Answered · cancelled")
+        XCTAssertEqual(cancelled.sections.notes, ["Reading stopped: you spoke over it", "Changed to: make it Monday"])
+
+        // A restart says what it replaces.
+        let restart = try ask(#","spoken":"yes","restart_of":"u0""#)
+        XCTAssertEqual(restart.summary(), "Asked the agent: Tomorrow?")
+        XCTAssertEqual(restart.sections.notes, ["Replaces a cancelled request"])
+
+        // Missing fields: exactly as before.
+        let plain = try ask(#","spoken":"cut""#)
+        XCTAssertEqual(plain.summary(), "Asked the agent: Tomorrow? · cut off")
+        XCTAssertEqual(plain.sections, LiveAsk.Sections(request: "Tomorrow?", context: [], camera: "None", outcome: "Answered · cut off"))
+    }
+
     func testHandoverSectionsDecodeNewAndOldRows() throws {
         // New shape: the request as sent, the call lines, three stored frames, the answer time.
         let new = #"{"id":9,"role":"user","origin":"live_ask","content":"opaque","attachments":[{"url":"/api/parley/uploads/u/1","mimeType":"image/jpeg"},{"url":"/api/parley/uploads/u/2","mimeType":"image/jpeg"},{"url":"/api/parley/uploads/u/3","mimeType":"image/jpeg"}],"live_ask":{"version":1,"live_call":"p","generation":1,"kind":"delegate","call_id":"c","user_message_id":"u","request":"Read the letter","sent_request":"[Atlas refers to you, the agent.]\nRead the letter","context":["User: the letter?","Voice: Let me look."],"pictures":3,"answer":"Tuesday.","spoken":"cut","answered_ms":6400,"some_future_field":{"x":1}}}"#

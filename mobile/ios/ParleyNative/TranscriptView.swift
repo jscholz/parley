@@ -706,7 +706,10 @@ private struct LiveAskView: View {
                         Text(sections.camera).foregroundStyle(sections.camera == "None" ? Theme.Colors.textSecondary : Theme.Colors.text)
                         if !ask.frames.isEmpty { AttachmentGrid(files: ask.frames, api: api, open: open) }
                     }
-                    LiveAskSection(title: "Outcome") { Text(sections.outcome) }
+                    LiveAskSection(title: "Outcome") { Text(([sections.outcome] + sections.notes).joined(separator: "\n")) }
+                    if let spoken = sections.spoken {
+                        LiveAskSection(title: "Spoken") { Text(spoken).textSelection(.enabled) }
+                    }
                     ForEach(Array(ask.tools.enumerated()), id: \.element.id) { index, step in
                         ToolStepDetail(index: index, step: step)
                     }
