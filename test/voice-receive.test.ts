@@ -102,6 +102,7 @@ test('web handler effects for bridge fixtures and recorded wire sequences', asyn
         case 'live-delegation':
           // `answering` (a cue that the answer is about to be heard) leaves the working state alone.
           assert.equal(working, ev.state === 'answering' ? wasWorking : open > 0, context);
+          assert.equal(voice.handoversOpen(), open, context);  // the one count the status line reads
           assert.equal(rows.length, before.rows, context);
           break;
         case 'live-playout': assert.equal(speaking, true, context); break;
@@ -130,6 +131,11 @@ test('web handler effects for bridge fixtures and recorded wire sequences', asyn
   emit('{"type":"live-interrupted"}');
   assert.equal(sent.at(-1).reply_id, 'last');
   assert.equal(sent.at(-1).queued_ms, 0);
+  // A hand-over still out when the call ends is not counted on the next call.
+  emit('{"type":"live-delegation","state":"started","request":"left open"}');
+  assert.equal(voice.handoversOpen(), 1);
+  voice.end();
+  assert.equal(voice.handoversOpen(), 0);
 });
 
 test('meeting handler ignores malformed frames and handles the next invitation events', async t => {

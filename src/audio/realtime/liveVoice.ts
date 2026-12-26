@@ -29,6 +29,9 @@ export function connection(state: string): void {
 
 export function ready(): boolean { return bridge === null; }
 
+/** Hand-overs out on this call (started, not yet ended): the one count of them. */
+export function handoversOpen(): number { return delegationsOpen(cues); }
+
 function paint(level: number): void {
   const state = presence.resolvePresence('call', {
     connected: transport === 'connected' && bridge !== 'connecting',
@@ -67,6 +70,7 @@ export function end(): void {
   bridge = null;
   playoutUntil = 0;
   asking = speaking = audible = false;
+  cues = newHandoverCueState();  // nothing of this call is out once it has ended
   chat = '';
 }
 

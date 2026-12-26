@@ -64,16 +64,29 @@ def _adapter(plugin):
 
 
 async def _post(plugin, adapter, text, umid, origin=None):
+    """POST one message; hermes' event for it is ``evt-<umid>``, mapped (as
+    _dispatch_message maps it) to the id the plugin dispatched it under."""
     route = plugin.parley_route_responses
     body = {"conversation": "chat-1", "input": text, "stream": True,
             "metadata": {"user_message_id": umid, **({"origin": origin} if origin else {})}}
+    dispatched = []
+
+    async def dispatch(*, chat_id, text, attachments=None, user_message_id=""):
+        dispatched.append(user_message_id)
+
     with mock.patch.object(route, "_handle_streaming", mock.AsyncMock()), \
             mock.patch.object(route, "_handle_blocking", mock.AsyncMock()), \
             mock.patch.object(route.web, "StreamResponse", _Stream, create=True), \
-            mock.patch.object(adapter, "_dispatch_message", mock.AsyncMock(), create=True):
+            mock.patch.object(adapter, "_dispatch_message", dispatch, create=True):
         await route.handle_responses(adapter, _FakeRequest(body))
-    # What _dispatch_message does before handing the event to hermes.
-    adapter._lifecycle.remember_event(f"evt-{umid}", umid)
+        await asyncio.sleep(0)  # a hidden stop dispatches from a task
+    # Each post is its own hermes event: evt-<umid>, then evt-<umid>-2, … for a reused id.
+    event, n = f"evt-{umid}", 1
+    while adapter._lifecycle.user_message_id_for_event_id(event):
+        n += 1
+        event = f"evt-{umid}-{n}"
+    adapter._lifecycle.remember_event(event, dispatched[0] if dispatched else umid)
+    return event
 
 
 def test_the_origin_alone_hides_a_line_for_either_role():
@@ -172,10 +185,11 @@ def test_a_hidden_stop_leaves_the_running_turn_alone_and_ends_at_once(plugin, mo
         stop = await asyncio.wait_for(route.handle_responses(adapter, _FakeRequest(_body("/stop", "umsg_stop", "live_cancel"))), 2)
         assert stop.ended and "response.incomplete" in stop.text() and "turn timed out" not in stop.text()
         for _ in range(100):
-            if ("/stop", "umsg_stop") in dispatched:
+            if any(t == "/stop" for t, _ in dispatched):
                 break
             await asyncio.sleep(0.01)
-        assert ("/stop", "umsg_stop") in dispatched, "the stop still reaches the agent"
+        assert [t for t, _ in dispatched].count("/stop") == 1, "the stop still reaches the agent"
+        assert ("/stop", "umsg_stop") not in dispatched, "under an id of its own, not the caller's"
         # Nothing of the running turn was touched.
         assert adapter._turn_queues["chat-1"] is queue
         assert adapter._response_message_ids == reserved
@@ -230,4 +244,14 @@ def test_a_stop_cannot_retag_an_ordinary_message(plugin):
     asyncio.run(_post(plugin, adapter, "/stop", "umsg_2", origin="live_cancel"))
     sent.clear()
     asyncio.run(adapter.send("chat-1", "Here it is.", reply_to="evt-umsg_2"))
+    assert [e["type"] for e in sent] == ["reply_delta", "reply_final"]
+
+
+def test_a_hidden_stop_registers_nothing_under_the_callers_id(plugin):
+    """Posted first, a hidden stop must not pre-claim an id a later message uses."""
+    adapter, sent = _adapter(plugin)
+    asyncio.run(_post(plugin, adapter, "/stop", "umsg_x", origin="live_cancel"))
+    event = asyncio.run(_post(plugin, adapter, "/reset", "umsg_x"))
+    sent.clear()
+    asyncio.run(adapter.send("chat-1", "Session reset.", reply_to=event))
     assert [e["type"] for e in sent] == ["reply_delta", "reply_final"]

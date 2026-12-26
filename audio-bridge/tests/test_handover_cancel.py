@@ -41,6 +41,7 @@ class StopProxy(FakeProxy):
         self.probes = 0
         self.probe_gate = None  # an asyncio.Event the commands probe waits for, when set
         self.post_gate = None   # an asyncio.Event other messages wait for, when set
+        self.stop_gate = None   # an asyncio.Event a /stop waits for, when set
         self.running = None  # (turn_id, user_message_id) of the turn the agent works on
 
     def routes(self, app):
@@ -59,6 +60,8 @@ class StopProxy(FakeProxy):
         body = await request.json()
         if body["text"] != "/stop" and self.post_gate is not None:
             await self.post_gate.wait()
+        if body["text"] == "/stop" and self.stop_gate is not None:
+            await self.stop_gate.wait()
         if body["text"] == "/stop" and self.stop_status not in (200, 202):
             self.posts.append(body)
             return web.json_response({"error": "down"}, status=self.stop_status)
@@ -287,16 +290,41 @@ async def test_a_stop_that_cannot_be_delivered_does_not_hold_the_next_request(mo
     await with_agent(proxy, body)
 
 
-async def test_an_agent_without_turn_brackets_is_stopped_once_it_works():
+async def test_only_our_own_started_turn_is_ever_stopped():
+    """A foreign turn's activity (tool, typing, status: no message id) before ours
+    started must not make a cancel stop anything: the stop would end the other turn."""
+    proxy = StopProxy(stops=False)
+
+    async def body(agent):
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: len(proxy.posts) == 1)
+        await proxy.push(type="turn_start", chat_id=CHAT, turn_id="f", user_message_id="umsg_typed")
+        for kind in ("tool_call", "tool_result", "typing", "status"):
+            await proxy.push(type=kind, chat_id=CHAT, message_id="x")
+        agent.cancel("c1", 1)
+        await asyncio.sleep(0.2)
+        assert not stops(proxy), "the running turn is someone else's"
+        await proxy.push(type="turn_end", chat_id=CHAT, turn_id="f", user_message_id="umsg_typed", outcome="success")
+        umid = await proxy.start()  # now ours runs: that one may be stopped
+        await until(lambda: stops(proxy))
+        await proxy.push(type="turn_end", chat_id=CHAT, turn_id="t1", user_message_id=umid, outcome="cancelled")
+        assert (await asyncio.wait_for(first, 2)).cancelled
+
+    await with_agent(proxy, body)
+
+
+async def test_an_agent_without_turn_brackets_is_never_stopped(monkeypatch):
+    monkeypatch.setattr(agent_turn, "CANCEL_GRACE_S", 0.3)
     proxy = StopProxy()
 
     async def body(agent):
         first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
         await until(lambda: len(proxy.posts) == 1)
         await proxy.push(type="tool_call", chat_id=CHAT, message_id="tc")
+        await proxy.push(type="reply_delta", chat_id=CHAT, message_id="a", text="Working on it")
         agent.cancel("c1", 1)
-        await until(lambda: stops(proxy))
-        assert (await asyncio.wait_for(first, 5)).cancelled
+        assert (await asyncio.wait_for(first, 2)).cancelled
+        assert not stops(proxy)
 
     await with_agent(proxy, body)
 
@@ -360,19 +388,81 @@ async def test_a_cancel_during_a_failed_post_is_still_a_cancel():
 
 
 async def test_hanging_up_mid_cancel_still_sends_a_best_effort_stop():
+    """Hung up right after the cancel, before the request itself sent the stop: the
+    stop still goes, once, and the request's place is held until it is delivered."""
+    proxy = StopProxy(stops=False)
+
+    async def body(agent):
+        agent._can_stop = True  # known from an earlier read of the catalogue
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: len(proxy.posts) == 1)
+        await proxy.start()
+        await until(lambda: agent._turn.lifecycle)
+        agent.cancel("c1", 1)
+        first.cancel()  # in the same tick: the request never got to send its stop
+        await asyncio.gather(first, return_exceptions=True)
+        assert len(stops(proxy)) == 1
+
+    await with_agent(proxy, body)
+
+
+async def test_a_stop_in_flight_at_hang_up_is_not_doubled_and_lands_before_the_next_request():
+    proxy = StopProxy(stops=False)
+    proxy.stop_gate = asyncio.Event()
+
+    async def body(agent):
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1", 1)))
+        await until(lambda: len(proxy.posts) == 1)
+        await proxy.start()
+        agent.cancel("c1", 1)
+        await until(lambda: agent._turn is not None and agent._turn.stop == "sending")
+        first.cancel()  # a reconnect drops the connection that asked
+        nxt = asyncio.create_task(agent.ask("Next", 30, live_ask=la("c9", 2)))
+        await asyncio.sleep(0.1)
+        assert proxy.texts() == ["Book it"], "nothing is posted while the stop is on its way"
+        proxy.stop_gate.set()
+        await asyncio.gather(first, return_exceptions=True)
+        await until(lambda: len(proxy.posts) == 3)
+        assert proxy.texts() == ["Book it", "/stop", "Next"]
+        await proxy.agent_replies("Next done.")
+        assert (await nxt).ok
+
+    await with_agent(proxy, body)
+
+
+async def test_hanging_up_before_the_turn_started_sends_no_stop():
     proxy = StopProxy()
-    proxy.probe_gate = asyncio.Event()
+
+    async def body(agent):
+        agent._can_stop = True
+        first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
+        await until(lambda: len(proxy.posts) == 1)
+        agent.cancel("c1", 1)
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        await asyncio.sleep(0.1)
+        assert not stops(proxy), "it may not have started: a stop could reach an idle agent or another turn"
+
+    await with_agent(proxy, body)
+
+
+async def test_one_hard_cap_from_the_cancel_whatever_the_posts_take(monkeypatch):
+    monkeypatch.setattr(agent_turn, "CANCEL_GRACE_S", 0.3)
+    proxy = StopProxy(stops=False)
+    proxy.stop_gate = asyncio.Event()
 
     async def body(agent):
         first = asyncio.create_task(agent.ask("Book it", 30, live_ask=la("c1")))
         await until(lambda: len(proxy.posts) == 1)
-        await proxy.start()
         agent.cancel("c1", 1)
-        await until(lambda: proxy.probes == 1)
-        first.cancel()  # hung up before the stop went out
-        await asyncio.gather(first, return_exceptions=True)
-        proxy.probe_gate.set()
-        await until(lambda: stops(proxy))
+        start = asyncio.get_running_loop().time()
+        await asyncio.sleep(0.25)
+        await proxy.start()  # late: the stop starts just inside the grace
+        await asyncio.sleep(0.2)
+        proxy.stop_gate.set()  # ...and takes a while to deliver
+        await asyncio.wait_for(first, 3)
+        held = asyncio.get_running_loop().time() - start
+        assert held <= agent_turn.cancel_hold_s() + 0.15, held
 
     await with_agent(proxy, body)
 

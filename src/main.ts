@@ -5,7 +5,7 @@
 
 import { choiceRow, callOptions, menuRow } from './ui/menuRows.ts';
 import { voiceType } from './audio/realtime/voiceProtocol.ts';
-import { delegationsOpen, handoverCue, newHandoverCueState } from './audio/realtime/handoverCues.ts';
+import { handoversOpen } from './audio/realtime/liveVoice.ts';
 import { loadConfig, getConfig, gwWsUrl, getAppName, applyAgentLabel, applySkinning, onConfigUnreachable, onConfigChanged } from './config.ts';
 import { applyCapabilitiesAtBoot } from './capabilities.ts';
 import { log, diag, setDebugElement } from './util/log.ts';
@@ -157,8 +157,6 @@ import { formatHotkey } from './util/hotkeyNotation.ts';
 import { mountGlyphs } from './ui/icons.ts';
 import { initPlusMenu } from './composerPlusMenu.ts';
 import * as emptyChat from './emptyChat.ts';
-// Hand-overs out on the live call, for the status line (counted only: liveVoice.ts plays the cues).
-let liveHandovers = newHandoverCueState();
 
 // ─── State ──────────────────────────────────────────────────────────────────
 
@@ -2664,7 +2662,6 @@ async function boot() {
       // Live voice: where the session with the model server stands.
       // `ready` needs no words (the listening cue plays); the rest do.
       log('[live] state', ev.state, ev.detail || '');
-      if (ev.state !== 'ready' && ev.state !== 'error') liveHandovers = newHandoverCueState();
       if (ev.state === 'reconnecting') status.setStatus('Reconnecting to the agent…', 'live');
       else if (ev.state === 'failed' || ev.state === 'ended') {
         // Terminal: the bridge will not reconnect (server gone or busy
@@ -2679,11 +2676,11 @@ async function boot() {
       return;
     }
     if (ev.type === voiceType.delegation) {
-      handoverCue(ev, liveHandovers, true);
       if (ev.state === 'answering') return;   // the answer is about to be heard: a cue, not a status
       if (ev.state === 'failed') status.setStatus(`The agent did not answer: ${ev.detail || 'unknown reason'}`, 'err');
-      // Still asking while another hand-over is out (a steer restart starts before the old one is cancelled).
-      else if (delegationsOpen(liveHandovers) > 0) status.setStatus('Asking the agent…', 'live');
+      // Still asking while another hand-over is out (a steer restart starts before the old one is
+      // cancelled). liveVoice owns the count: its tap sees every event before this handler.
+      else if (handoversOpen() > 0) status.setStatus('Asking the agent…', 'live');
       else status.setStatus('On call · realtime', 'ok');
       return;
     }

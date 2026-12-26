@@ -22,26 +22,31 @@ brackets turns with ``turn_start`` / ``turn_end``; an agent that does
 not is taken to be done once a reply has finished and nothing further
 has arrived for ``QUIET_AFTER_REPLY_S``.
 
-A request can be withdrawn (``cancel``, by the live call's ``call_id``):
-one still waiting for its turn is never posted; one the agent is working
-on is stopped through the agent's own ``/stop`` command, sent like any
-message tagged ``origin: "live_cancel"`` (not shown as conversation), and
+A request can be withdrawn (``cancel``, by the live call's ``call_id`` on
+its connection generation). One still waiting for its turn is never posted.
+One that was posted is stopped only when that can be done safely: the
+agent's own ``/stop`` command (sent like any message, tagged
+``origin: "live_cancel"`` so it is not shown as conversation) goes out only
+for a turn of OURS that has shown ``turn_start`` and not ``turn_end``, and
 only when the agent lists ``stop`` in its command catalogue
-(``GET /api/parley/commands``) — another backend would read it as a
-prompt. The withdrawn request keeps its place until the agent ends that
-turn (at most ``CANCEL_GRACE_S`` after the stop went out), so the next
-request is never posted while the stop is still on its way: a stop clears
-what is queued behind the turn it ends. No stop is sent once the turn has
-ended; one that cannot be delivered, or an agent without the command,
-releases the place at once (nothing is on its way); an unreadable catalogue
-is not "no command" — the place is kept until the turn ends or the grace
-runs out. A withdrawn request whose call hangs up before its stop went out
-still gets one, best effort (``detach``).
+(``GET /api/parley/commands``) — another backend would read it as a prompt.
+A backend without turn brackets is never sent a stop: its answer is simply
+not spoken.
+
+The withdrawn request keeps its place (so the next request is never posted
+behind a stop still on its way: a stop clears what is queued behind the
+turn it ends) until the agent ends the turn, or ``CANCEL_GRACE_S`` after the
+stop went out, and never longer than ``cancel_hold_s()`` (40 s) from the cancel. An
+agent with no stop command, or a stop that could not be delivered, releases
+it at once. A call that hangs up mid-cancel still delivers a stop already
+on its way, or one it was about to send, before it lets go (at most
+``STOP_POST_TIMEOUT_S``); one whose turn had not started sends none.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -55,8 +60,19 @@ DEFAULT_TIMEOUT_S = 300.0
 QUIET_AFTER_REPLY_S = 3.0
 STREAM_READY_WAIT_S = 5.0
 MAX_REPLY_CHARS = 6000
-#: How long a withdrawn request waits for the agent to end its turn.
+#: How long a withdrawn request waits for the agent to end its turn: after the
+#: stop went out, or from the cancel while its turn has not started.
 CANCEL_GRACE_S = 20.0
+#: How long a stop post may take.
+STOP_POST_TIMEOUT_S = 5.0
+
+
+def cancel_hold_s() -> float:
+    """The hard cap on how long a withdrawn request keeps its place, from the
+    cancel: twice the grace (40 s). A stop starts only within the first grace
+    and takes at most 5 s to read the catalogue and 5 s to post, so the second
+    grace always covers it."""
+    return 2 * CANCEL_GRACE_S
 #: The agent's own command that stops the turn running in a chat.
 STOP_COMMAND = "stop"
 #: Who put that stop (proxy messages.ts HTTP_ORIGINS): the backend shows
@@ -101,18 +117,11 @@ class _Turn:
     key: Optional[tuple] = None                              # (connection generation, call id) of the request
     cancelled: bool = False                                  # withdrawn while running
     cancelled_at: float = 0.0
-    seen_work: bool = False                                  # a tool, typing or status event came
-    # The stop for a withdrawn request: "" not yet, "sent" (at stop_at), "failed" (not
-    # delivered), "none" (the agent has no stop command), "unknown" (its catalogue unreadable).
+    # The stop for a withdrawn request: "" none yet, "sending" (stop_task), "sent" (at
+    # stop_at), "failed" (not delivered), "none" (the agent has no stop command).
     stop: str = ""
     stop_at: float = 0.0
-
-    def working(self) -> bool:
-        return self.lifecycle or bool(self.bubbles) or self.seen_work
-
-    def quiet_answer(self, now: float) -> bool:
-        """An agent without turn brackets that has finished a reply and gone quiet: done."""
-        return not self.lifecycle and bool(self.finished) and now - self.last_event_at >= QUIET_AFTER_REPLY_S
+    stop_task: Any = None
 
     def reply_text(self) -> str:
         for mid in reversed(self.finished):
@@ -136,8 +145,8 @@ class AgentTurns:
         self._waiting: set = set()             # request keys waiting for their turn
         self._withdrawn: set = set()           # ...of which withdrawn: never posted
         self._can_stop: Optional[bool] = None  # the agent lists a stop command (known once read)
-        # Runs a best-effort stop that must outlive the request (hang-up mid-cancel);
-        # the session hands in its closing tasks so the stop survives teardown.
+        # Runs a stop post so that it outlives the request (hang-up mid-cancel) and
+        # returns its task; the session hands in its closing tasks.
         self.detach: Callable[[Any], Any] = asyncio.ensure_future
 
     # ── the standing subscription ─────────────────────────────────────
@@ -247,8 +256,6 @@ class AgentTurns:
             turn.outcome = "failed"
         elif kind not in ("tool_call", "tool_result", "typing", "status"):
             return  # not evidence that this turn is still working
-        else:
-            turn.seen_work = True
         turn.last_event_at = time.monotonic()
         turn.changed.set()
 
@@ -321,10 +328,16 @@ class AgentTurns:
                         return AgentReply(False, error=posted, cancelled=turn.cancelled)
                     return await self._wait(turn, timeout_s)
                 except asyncio.CancelledError:
-                    # Hung up while a withdrawn request's turn runs and no stop went out yet:
-                    # still stop it, best effort (an un-withdrawn one runs on, as always).
-                    if turn.cancelled and not turn.stop and not turn.ended and turn.working():
-                        self.detach(self._stop_after_hang_up())
+                    # Hung up (or the connection that asked went away) mid-cancel: a stop on
+                    # its way, or one about to go for our started turn, is delivered before the
+                    # place is let go, so nothing is posted behind it. An un-withdrawn request
+                    # runs on, as always; one whose turn has not started gets no stop.
+                    if turn.cancelled:
+                        pending = turn.stop_task if turn.stop == "sending" else (
+                            self.detach(self._post_stop()) if self._stoppable(turn) and self._can_stop else None)
+                        if pending is not None:
+                            with contextlib.suppress(BaseException):
+                                await asyncio.wait_for(asyncio.shield(pending), STOP_POST_TIMEOUT_S)
                     raise
                 finally:
                     self._turn = None
@@ -334,7 +347,8 @@ class AgentTurns:
                 self._withdrawn.discard(key)
 
     async def _post(self, text: str, user_message_id: str,
-                    attachments: Optional[List[Dict[str, Any]]] = None, origin: str = ORIGIN, live_ask=None) -> str:
+                    attachments: Optional[List[Dict[str, Any]]] = None, origin: str = ORIGIN, live_ask=None,
+                    timeout_s: float = 30) -> str:
         """Hand the turn to the proxy. Returns an error string, or ''."""
         import aiohttp  # type: ignore
 
@@ -346,7 +360,7 @@ class AgentTurns:
         if attachments:
             body["attachments"] = attachments
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout_s)) as http:
                 async with http.post(f"{self.proxy_url}/api/parley/messages", json=body) as resp:
                     if resp.status not in (200, 202):
                         detail = (await resp.text())[:200]
@@ -387,58 +401,55 @@ class AgentTurns:
         return self._can_stop
 
     async def _post_stop(self) -> str:
-        return await self._post("/" + STOP_COMMAND, f"umsg_{uuid.uuid4().hex}", origin=CANCEL_ORIGIN)
+        return await self._post("/" + STOP_COMMAND, f"umsg_{uuid.uuid4().hex}", origin=CANCEL_ORIGIN,
+                                timeout_s=STOP_POST_TIMEOUT_S)
+
+    def _stoppable(self, turn: _Turn) -> bool:
+        """Only OUR turn, current, started and not ended, with no stop yet: anything
+        else running in the chat (another device's turn, a background one) is not ours."""
+        return self._turn is turn and turn.lifecycle and not turn.ended and not turn.stop
 
     async def _stop(self, turn: _Turn) -> None:
-        """Stop the agent's turn for a withdrawn request, once it is known to be
-        working on it and not done (an agent without turn brackets that already
-        answered is waited out instead). Never after the turn ended."""
-        if turn.stop or turn.ended or not turn.working() or (not turn.lifecycle and turn.finished):
+        if not self._stoppable(turn):
             return
         can = await self._stop_available()
-        if turn.ended:
-            return  # it ended while the catalogue was read: nothing to stop
+        if not self._stoppable(turn):
+            return  # it ended while the catalogue was read
+        if can is False:
+            turn.stop = "none"
+            logger.info("[agent-turn] chat %s: the agent has no stop command; its answer will reach the chat",
+                        self.chat_id[:12])
         if not can:
-            turn.stop = "unknown" if can is None else "none"
-            if can is False:
-                logger.info("[agent-turn] chat %s: the agent has no stop command; its answer will reach the chat",
-                            self.chat_id[:12])
-            return
-        failed = await self._post_stop()
+            return  # unreadable catalogue: asked again at the next wake
+        turn.stop, turn.stop_task = "sending", self.detach(self._post_stop())
+        failed = await asyncio.shield(turn.stop_task)
         if failed:
             turn.stop = "failed"
             logger.warning("[agent-turn] chat %s: stop not delivered: %s", self.chat_id[:12], failed)
         else:
             turn.stop, turn.stop_at = "sent", time.monotonic()
 
-    async def _stop_after_hang_up(self) -> None:
-        try:
-            if await self._stop_available():
-                await self._post_stop()
-        except Exception as e:  # best effort
-            logger.warning("[agent-turn] chat %s: stop after hang-up failed: %s", self.chat_id[:12], e)
-
     def _cancel_deadline(self, turn: _Turn) -> float:
-        """How long a withdrawn request keeps its place: CANCEL_GRACE_S from the
-        stop once it is sent (so the next request is not posted behind a stop in
-        flight), else from the cancel (a turn that never starts). At most twice
-        CANCEL_GRACE_S in all: the stop is only sent within the first grace."""
+        """CANCEL_GRACE_S from the stop once it went out, else from the cancel; never
+        past cancel_hold_s() from the cancel."""
         anchor = turn.stop_at if turn.stop == "sent" else turn.cancelled_at
-        return anchor + CANCEL_GRACE_S
+        return min(anchor + CANCEL_GRACE_S, turn.cancelled_at + cancel_hold_s())
 
     async def _wait(self, turn: _Turn, timeout_s: float) -> AgentReply:
         deadline = time.monotonic() + timeout_s
         while True:
+            # Cleared before looking, so nothing that arrives during a look (or an await in it) is missed.
+            turn.changed.clear()
             now = time.monotonic()
             if turn.cancelled:
-                await self._stop(turn)
+                if now < turn.cancelled_at + CANCEL_GRACE_S:  # a stop starts only within the grace
+                    await self._stop(turn)
+                    if self._can_stop is None and not turn.lifecycle:
+                        await self._stop_available()  # can it be stopped at all? if not, wait for nothing
                 now = time.monotonic()
-                answered = turn.quiet_answer(now)
-                quiet_after_stop = (not turn.lifecycle and turn.stop == "sent"
-                                    and now - max(turn.last_event_at, turn.stop_at) >= QUIET_AFTER_REPLY_S)
                 deadline = self._cancel_deadline(turn)
-                # No stop is on its way when it failed or the agent has none: nothing to wait for.
-                if (turn.ended or answered or quiet_after_stop or turn.stop in ("failed", "none")
+                answered = not turn.lifecycle and turn.finished and now - turn.last_event_at >= QUIET_AFTER_REPLY_S
+                if (turn.ended or answered or turn.stop in ("failed", "none") or self._can_stop is False
                         or now >= deadline):
                     # Only an answer the agent finished is kept (for the chat row, never spoken).
                     done = (turn.ended and turn.outcome in ("", "success")) or answered
@@ -454,9 +465,8 @@ class AgentTurns:
                     error=f"the agent has not finished after {int(timeout_s)} seconds; "
                           "its answer will appear in the chat when it does",
                 )
-            turn.changed.clear()
             wake = deadline - now
-            if not turn.lifecycle and (turn.finished or turn.stop == "sent"):
+            if not turn.lifecycle and turn.finished:
                 wake = min(wake, QUIET_AFTER_REPLY_S - (now - turn.last_event_at) + 0.01)
             try:
                 await asyncio.wait_for(turn.changed.wait(), max(0.01, wake))
@@ -470,4 +480,4 @@ class AgentTurns:
         return AgentReply(False, error=turn.error or "the agent finished without a reply")
 
 
-__all__ = ["AgentReply", "AgentTurns", "CANCEL_GRACE_S", "DEFAULT_TIMEOUT_S", "ORIGIN", "QUIET_AFTER_REPLY_S"]
+__all__ = ["AgentReply", "AgentTurns", "CANCEL_GRACE_S", "cancel_hold_s", "DEFAULT_TIMEOUT_S", "ORIGIN", "QUIET_AFTER_REPLY_S"]

@@ -140,7 +140,7 @@ export async function handleParleyMessage(req, res) {
     `userMsgId=${userMessageId || '(none)'} ` +
     `attachCount=${attachments?.length || 0}`,
   );
-  void dispatchTurnViaUpstream(upstream, chatId, text, attachments, voice, userMessageId, origin, origin === LIVE_ASK_ORIGIN && body?.live_ask?.version === 1 ? body.live_ask : undefined);
+  void dispatchTurnViaUpstream(upstream, chatId, text, attachments, voice && origin !== 'live_cancel', userMessageId, origin, origin === LIVE_ASK_ORIGIN && body?.live_ask?.version === 1 ? body.live_ask : undefined);
   res.writeHead(202, { 'content-type': 'application/json' });
   res.end(JSON.stringify({ ok: true, message_id: messageId }));
 }

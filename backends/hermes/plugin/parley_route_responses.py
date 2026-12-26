@@ -326,7 +326,9 @@ async def _handle_hidden(adapter, request, chat_id: str, text: str, user_message
     """A message that is not conversation (``hidden_input``): hand it to the
     agent and end this response at once, quietly. No queue, no in-flight row,
     no reserved reply id, no linker window — those belong to whatever turn is
-    running in the chat."""
+    running in the chat. Its id is minted here, never the caller's: nothing a
+    client sends can pre-claim (or retag) the id of another message."""
+    user_message_id = f"umsg_{secrets.token_hex(10)}"
     adapter.remember_input(user_message_id, origin)
     asyncio.create_task(adapter._dispatch_message(chat_id=chat_id, text=text, user_message_id=user_message_id))
     incomplete = {"id": response_id, "object": "response", "status": "incomplete", "created_at": created_at,

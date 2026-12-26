@@ -28,6 +28,7 @@ class ClosingTasks:
             self.parent.background(task)
         self.pending.add(task)
         task.add_done_callback(self.pending.discard)
+        return task
 
     async def drain(self, timeout=8.0):
         loop = asyncio.get_running_loop()
