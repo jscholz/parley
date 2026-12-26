@@ -47,3 +47,13 @@ test('an old-default open-document prefix is migrated on read and written back',
   assert.equal((settings.get() as any).hotkeyDocTabs, 'Cmd+Alt+1');
   assert.deepEqual(writes.filter((w) => (w as unknown[])[0] === 'hotkeyDocTabs'), [['hotkeyDocTabs', 'Cmd+Alt+1']]);
 });
+
+test('retired go-to-tab hotkeys: stored values are ignored', async t => {
+  t.mock.method(globalThis, 'fetch', async (url: string) =>
+    Response.json({ settings: url.endsWith('/prefs') ? { hotkeyToggleActivity: 'Cmd+Shift+E', hotkeyTogglePins: 'Cmd+Shift+P', hotkeyToggleArtifacts: 'Cmd+Shift+X' } : {} }));
+  await settings.reload();
+  const got = settings.get() as any;
+  assert.equal(got.hotkeyToggleArtifacts, 'Cmd+Shift+X');
+  assert.equal(got.hotkeyToggleActivity, undefined);
+  assert.equal(got.hotkeyTogglePins, undefined);
+});

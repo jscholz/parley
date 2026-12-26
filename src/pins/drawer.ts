@@ -70,7 +70,7 @@ export function toggleRightDrawer(): boolean {
   return true;
 }
 
-/** "Go to tab" (⌘1 / ⌘2 / ⌘3, ⌘⇧P, ⌘⇧E): open the drawer on that tab;
+/** "Go to tab" (⌘1 / ⌘2 / ⌘3): open the drawer on that tab;
  *  with the tab already on screen at its root nothing changes (not a
  *  toggle); on a sub-view (Documents with a reader open) it returns to
  *  the root — the list. Documents coming from another tab shows its list,

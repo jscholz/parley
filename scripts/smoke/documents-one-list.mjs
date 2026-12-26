@@ -6,8 +6,8 @@
 //       group headers, no Kind | Recent switch, no back-link toolbar
 //   G2  a stored "kind" grouping from an older build no longer reorders
 //       anything, and the order survives a reload
-//   K1  ⌘⇧A toggles the right drawer (from Documents too); ⌘⇧E goes to
-//       Activity and a second ⌘⇧E leaves it there; the Documents tab is
+//   K1  ⌘⇧A toggles the right drawer (from Documents too); ⌘3 goes to
+//       Activity and a second ⌘3 leaves it there; the Documents tab is
 //       named Documents
 //   S1  exactly ONE separator between the open rows and the closed rows
 //       (the closed section once also drew Recently Deleted's border, a
@@ -27,7 +27,7 @@
 import { waitForReady, assert, pollUntil, waitOpenDocs, openDrawerTab, openDocTitles } from './lib.mjs';
 
 export const NAME = 'documents-one-list';
-export const DESCRIPTION = 'Documents list: one list in insertion order (meetings interleaved), no grouping, order survives reload; ⌘⇧A toggles the drawer, ⌘⇧E goes to Activity';
+export const DESCRIPTION = 'Documents list: one list in insertion order (meetings interleaved), no grouping, order survives reload; ⌘⇧A toggles the drawer, ⌘3 goes to Activity';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -146,15 +146,15 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, () => !document.body.classList.contains('pin-drawer-open'), null, { timeout: 4_000, label: 'K1: ⌘⇧A should close the drawer from Documents' });
   await page.keyboard.press('Control+Shift+A');
   await pollUntil(page, () => document.body.classList.contains('pin-drawer-open') && document.getElementById('btn-doc-drawer-rail')?.getAttribute('aria-selected') === 'true', null, { timeout: 4_000, label: 'K1: ⌘⇧A should reopen on Documents' });
-  await page.keyboard.press('Control+Shift+E');
-  await pollUntil(page, () => document.body.classList.contains('pin-drawer-open') && document.getElementById('btn-activity-drawer-rail')?.getAttribute('aria-selected') === 'true', null, { timeout: 4_000, label: 'K1: ⌘⇧E should go to Activity' });
-  await page.keyboard.press('Control+Shift+E');
+  await page.keyboard.press('Control+3');
+  await pollUntil(page, () => document.body.classList.contains('pin-drawer-open') && document.getElementById('btn-activity-drawer-rail')?.getAttribute('aria-selected') === 'true', null, { timeout: 4_000, label: 'K1: ⌘3 should go to Activity' });
+  await page.keyboard.press('Control+3');
   await page.waitForTimeout(300);
   const afterE = await panel();
-  assert(afterE.open && afterE.activity, `K1: a second ⌘⇧E must leave Activity open (go-to): ${JSON.stringify(afterE)}`);
+  assert(afterE.open && afterE.activity, `K1: a second ⌘3 must leave Activity open (go-to): ${JSON.stringify(afterE)}`);
   const name = await page.evaluate(() => document.querySelector('#btn-doc-drawer-rail .right-drawer-tab-label')?.textContent?.trim());
   assert(name === 'Documents', `the Documents tab should be named Documents, got ${name}`);
-  log('K1 ⌘⇧A toggles, ⌘⇧E goes to Activity ✓');
+  log('K1 ⌘⇧A toggles, ⌘3 goes to Activity ✓');
 
   // ── S1 + T1 ─────────────────────────────────────────────────────────
   await toList(page);

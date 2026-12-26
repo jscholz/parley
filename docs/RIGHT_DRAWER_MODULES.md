@@ -27,7 +27,7 @@ panel: each module's `toggleIds` are its tabs. Semantics (pure rules in
 - the toggle closes from any tab; it opens on the remembered tab (persisted
   per device, `tabPrefKey`), or on the `attention` module while
   `attention.pending()` (pending approvals → Activity);
-- a tab, ⌘1/⌘2/⌘3 and ⌘⇧P/⌘⇧E are "go to": switch and open, never close;
+- a tab, ⌘1/⌘2/⌘3 are "go to": switch and open, never close;
 - arrow keys move between tabs (roving tabindex, automatic activation).
 
 The module files own their data-specific rendering and actions. The host owns

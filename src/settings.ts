@@ -329,11 +329,10 @@ const DEFAULTS = {
   hotkeyFocusSessions: 'Cmd+Shift+J',
   // Right drawer. hotkeyToggleArtifacts (key name kept so stored
   // bindings survive) = TOGGLE the drawer since 2026-12-25 (⌘⇧A, left
-  // hand, next to ⌘⇧S for the sessions drawer); ⌘⇧E / ⌘⇧P = go to
-  // Activity / Saved. ⌘1/2/3 are fixed go-to-tab keys (no setting).
+  // hand, next to ⌘⇧S for the sessions drawer). ⌘1/2/3 are the only
+  // go-to-tab keys (fixed, no setting; the old ⌘⇧E / ⌘⇧P bindings were
+  // retired 2026-12-26 — stored values are ignored, see syncedKeys()).
   hotkeyToggleArtifacts: 'Cmd+Shift+A',
-  hotkeyToggleActivity: 'Cmd+Shift+E',
-  hotkeyTogglePins: 'Cmd+Shift+P',
   agentActivity: 'summary' as 'off' | 'summary' | 'full',
   // Voice-call transport selector. The `realtime` flag is the mic-menu
   // toggle: when ON, a mic-button tap opens a WebRTC realtime call
@@ -895,8 +894,6 @@ export function hydrate(handlers: {
   const setHotkeyFocusComposer = $inp('set-hotkey-focus-composer');
   const setHotkeyFocusSessions = $inp('set-hotkey-focus-sessions');
   const setHotkeyToggleArtifacts = $inp('set-hotkey-toggle-artifacts');
-  const setHotkeyToggleActivity = $inp('set-hotkey-toggle-activity');
-  const setHotkeyTogglePins = $inp('set-hotkey-toggle-pins');
   const setTtsEngine = $sel('set-tts-engine');
   const setVoice = $sel('set-voice');
   const setWake = $inp('set-wake');
@@ -1052,8 +1049,6 @@ export function hydrate(handlers: {
     if (setHotkeyFocusComposer) setHotkeyFocusComposer.value = (current as any).hotkeyFocusComposer;
     if (setHotkeyFocusSessions) setHotkeyFocusSessions.value = (current as any).hotkeyFocusSessions;
     if (setHotkeyToggleArtifacts) setHotkeyToggleArtifacts.value = (current as any).hotkeyToggleArtifacts;
-    if (setHotkeyToggleActivity) setHotkeyToggleActivity.value = (current as any).hotkeyToggleActivity;
-    if (setHotkeyTogglePins) setHotkeyTogglePins.value = (current as any).hotkeyTogglePins;
   }
   applyToDOM();
 
@@ -1421,7 +1416,7 @@ export function hydrate(handlers: {
   // combination, and we format it as a string and save. Cmd is used as
   // the conventional Mac modifier name; the matcher accepts either Cmd
   // (metaKey) or Ctrl (ctrlKey) at runtime.
-  function attachHotkeyCapture(el: HTMLInputElement | null, settingsKey: 'hotkeyToggleCall' | 'hotkeyToggleMic' | 'hotkeyToggleMeeting' | 'hotkeyDocTabs' | 'hotkeyFocusComposer' | 'hotkeyFocusSessions' | 'hotkeyToggleArtifacts' | 'hotkeyToggleActivity' | 'hotkeyTogglePins') {
+  function attachHotkeyCapture(el: HTMLInputElement | null, settingsKey: 'hotkeyToggleCall' | 'hotkeyToggleMic' | 'hotkeyToggleMeeting' | 'hotkeyDocTabs' | 'hotkeyFocusComposer' | 'hotkeyFocusSessions' | 'hotkeyToggleArtifacts') {
     if (!el) return;
     el.addEventListener('keydown', (e: KeyboardEvent) => {
       // Don't capture lone modifier keypresses; wait until a "real" key
@@ -1480,8 +1475,6 @@ export function hydrate(handlers: {
   attachHotkeyCapture(setHotkeyFocusComposer, 'hotkeyFocusComposer');
   attachHotkeyCapture(setHotkeyFocusSessions, 'hotkeyFocusSessions');
   attachHotkeyCapture(setHotkeyToggleArtifacts, 'hotkeyToggleArtifacts');
-  attachHotkeyCapture(setHotkeyToggleActivity, 'hotkeyToggleActivity');
-  attachHotkeyCapture(setHotkeyTogglePins, 'hotkeyTogglePins');
 
   if (setTheme) setTheme.onchange = () => {
     set('theme', setTheme.value);

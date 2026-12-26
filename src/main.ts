@@ -5680,8 +5680,7 @@ async function boot() {
     }
     // Right drawer (2026-12-25): the header toggle carries the
     // configurable toggle key (hotkeyToggleArtifacts, ⌘⇧A by default);
-    // each tab its fixed go-to key (⌘1 / ⌘2 / ⌘3) plus Saved's and
-    // Activity's configurable ones. Titles only — the toggle's accessible
+    // each tab its fixed go-to key (⌘1 / ⌘2 / ⌘3). Titles only — the toggle's accessible
     // name is pins/drawer.ts's (it adds the approvals count), and a tab's
     // name is its visible label (with Saved's inventory).
     const paneHk = (key: string, dflt: string) => String((settings.get() as any)[key] || dflt);
@@ -5689,16 +5688,14 @@ async function boot() {
       const el = document.getElementById('btn-right-drawer');
       if (el && isHoverDevice) el.setAttribute('title', `Toggle right drawer  ·  ${formatHotkey(paneHk('hotkeyToggleArtifacts', 'Cmd+Shift+A'))}`);
     }
-    for (const [id, name, digit, extraKey, extraDflt] of [
-      ['btn-doc-drawer-rail', 'Documents', '1', '', ''],
-      ['btn-pin-drawer-rail', 'Saved', '2', 'hotkeyTogglePins', 'Cmd+Shift+P'],
-      ['btn-activity-drawer-rail', 'Activity', '3', 'hotkeyToggleActivity', 'Cmd+Shift+E'],
+    for (const [id, name, digit] of [
+      ['btn-doc-drawer-rail', 'Documents', '1'],
+      ['btn-pin-drawer-rail', 'Saved', '2'],
+      ['btn-activity-drawer-rail', 'Activity', '3'],
     ] as const) {
       const el = document.getElementById(id);
       if (!el || !isHoverDevice) continue;
-      const keys = [formatHotkey(`Cmd+${digit}`)];
-      if (extraKey) { const k = formatHotkey(paneHk(extraKey, extraDflt)); if (k) keys.push(k); }
-      el.setAttribute('title', `${name}  ·  ${keys.join(' or ')}`);
+      el.setAttribute('title', `${name}  ·  ${formatHotkey(`Cmd+${digit}`)}`);
     }
     // Sidebar toggle gets its existing Cmd+Shift+S hint here too so
     // we don't have a tooltip-symmetry gap between the two drawers.
@@ -6172,20 +6169,10 @@ async function boot() {
     // Right drawer — configurable since 2026-11-07 (Settings › Hotkeys).
     // 2026-12-25 (no rail): ⌘⇧A (hotkeyToggleArtifacts — the key name
     // kept so stored bindings survive) TOGGLES the drawer from any tab or
-    // a document reader; ⌘⇧P / ⌘⇧E GO TO Saved / Activity (never close).
+    // a document reader. Saved / Activity have only the fixed ⌘2 / ⌘3.
     if (matches((s as any).hotkeyToggleArtifacts)) {
       claim();
       toggleRightDrawer();
-      return;
-    }
-    if (matches((s as any).hotkeyTogglePins)) {
-      claim();
-      goToRightDrawerTab('pins');
-      return;
-    }
-    if (matches((s as any).hotkeyToggleActivity)) {
-      claim();
-      goToRightDrawerTab('activity');
       return;
     }
     if (matches('Cmd+Shift+S')) {

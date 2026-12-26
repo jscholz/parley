@@ -7,7 +7,7 @@
 //   • EXCEPT the plain toggle (header button / its hotkey): while
 //     something needs the user (a pending approval) it opens on the
 //     attention tab, because that is why the button is flagged.
-//   • "Go to tab" keys (⌘1/2/3, ⌘⇧P, ⌘⇧E) are not toggles: with that tab
+//   • "Go to tab" keys (⌘1/2/3) are not toggles: with that tab
 //     already on screen they leave the drawer as it is.
 
 /** The tab a plain toggle opens on. */
@@ -29,7 +29,7 @@ export function restoreRememberedTab(stored: string | null | undefined, tabs: re
   return tabs.includes(fallback) ? fallback : (tabs[0] ?? fallback);
 }
 
-/** What a "go to tab" press does (tab click, ⌘1/2/3, ⌘⇧P/⌘⇧E):
+/** What a "go to tab" press does (tab click, ⌘1/2/3):
  *  - 'select': another tab is showing, or the drawer is closed → switch
  *    to the target and open;
  *  - 'root': the target is already showing but on a sub-view (the
