@@ -130,6 +130,8 @@ class _Gateway:
         self.texts = {}              # umid -> the prompt hermes runs (persisted user row)
         self.rows = {}               # umid -> persisted row ids
         self.dispatch_delay = None   # a future the next dispatch waits on before reaching hermes
+        self.holding = {}            # umid -> a first bubble the turn sends before its answer
+        self.after_holding = {}      # umid -> future the turn waits on after that bubble
 
     def gate(self, umid):
         return self.gates.setdefault(f"evt-{umid}", asyncio.get_running_loop().create_future())
@@ -201,6 +203,10 @@ class _Gateway:
         a = self.a
         self.current = event
         await self._tools(_umid(event))
+        if _umid(event) in self.holding:
+            await a.send(CHAT, self.holding[_umid(event)], reply_to=event.message_id)
+            if _umid(event) in self.after_holding:
+                await self.after_holding[_umid(event)]
         reply = await self.gate(_umid(event))
         if reply == "__interrupted__":
             await asyncio.Event().wait()  # until cancelled
@@ -847,3 +853,130 @@ def test_only_commands_hermes_resolves_take_the_command_path():
     assert not midturn.is_command("stop")
     assert midturn.command_prompt("/queue summarize the logs") == "summarize the logs"
     assert midturn.command_prompt("/retry") == "/retry"
+
+
+# ── round 3 ──────────────────────────────────────────────────────────
+
+def test_a_mid_turn_request_whose_turn_start_is_cancelled_ends_at_once(plugin, monkeypatch, tmp_path):
+    """Cancelled inside its start hook (deferred open in flight): the
+    request is settled as cancelled at once, and a later complete for that
+    event still names its message."""
+    async def run():
+        rig = _rig(plugin, monkeypatch, tmp_path, ack=False)
+        first = await _start_turn(plugin, rig)
+        second = _post(plugin, rig, "Then this", "umsg_b")
+        await asyncio.wait_for(first, 1)
+        entered = asyncio.Event()
+
+        async def slow_open(*a, **k):
+            entered.set()
+            await asyncio.Event().wait()
+        monkeypatch.setattr(rig.linker, "open_turn_watermark", slow_open)
+        hook = asyncio.ensure_future(rig.adapter.on_processing_start(_event("umsg_b")))
+        await asyncio.wait_for(entered.wait(), 1)
+        hook.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await hook
+        b = await asyncio.wait_for(second, 1)
+        assert _reason(b) == "cancelled"
+        await rig.adapter.on_processing_complete(_event("umsg_b"), _Outcome.CANCELLED)
+        ends = [e for e in rig.published if e["type"] == "turn_end"]
+        assert ends[-1]["user_message_id"] == "umsg_b" and ends[-1]["outcome"] == "cancelled"
+        rig.gw.finish("umsg_a", "Done.")
+        await _until(lambda: rig.gw.running is None)
+
+    asyncio.run(run())
+
+
+def _final_rows(rig):
+    return [(r["content"], r["origin"], r["live_ask"]) for r in rig.db.fetchall(
+        "SELECT content, origin, live_ask FROM msg_links WHERE chat_id = ? AND role = 'assistant' "
+        "AND status = 'final' ORDER BY rowid", (CHAT,))]
+
+
+def _pushes(rig):
+    return [e.get("should_push") for e in rig.published if e["type"] == "reply_final"]
+
+
+def test_a_two_bubble_turn_persists_as_before(plugin, monkeypatch, tmp_path):
+    async def run():
+        rig = _rig(plugin, monkeypatch, tmp_path)
+        rig.gw.holding["umsg_a"] = "One moment."
+        first = await _start_turn(plugin, rig)
+        assert _text(await asyncio.wait_for(first, 1)) == "One moment."
+        rig.gw.finish("umsg_a", "Here it is.")
+        await _until(lambda: rig.gw.running is None)
+        assert _final_rows(rig) == [("One moment.", None, None), ("Here it is.", None, None)]
+        assert _pushes(rig) == [True]  # the first rode the stream (its push is the stream's)
+        late = [e for e in rig.published if e["type"] == "reply_final"][0]
+        assert "live_ask" not in late
+
+    asyncio.run(run())
+
+
+def test_a_live_ask_between_two_bubbles_does_not_relabel_the_second(plugin, monkeypatch, tmp_path):
+    async def run():
+        rig = _rig(plugin, monkeypatch, tmp_path)
+        rig.gw.holding["umsg_a"] = "One moment."
+        held = rig.gw.after_holding["umsg_a"] = asyncio.get_running_loop().create_future()
+        first = await _start_turn(plugin, rig)
+        await asyncio.wait_for(first, 1)
+        rig.adapter.remember_input("umsg_l", "live_ask")
+        await rig.adapter._safe_send_envelope({"type": "user_message", "chat_id": CHAT, "message_id": "umsg_l",
+                                               "text": "Is it on?", "origin": "live_ask",
+                                               "live_ask": {"version": 1, "kind": "check",
+                                                            "user_message_id": "umsg_l"}})
+        held.set_result(None)
+        rig.gw.finish("umsg_a", "Here it is.")
+        await _until(lambda: rig.gw.running is None)
+        assert _final_rows(rig) == [("One moment.", None, None), ("Here it is.", None, None)]
+        assert _pushes(rig) == [True]
+
+    asyncio.run(run())
+
+
+def test_settling_a_superseded_request_leaves_the_newer_one_alone(plugin, monkeypatch, tmp_path):
+    from .. import parley_midturn as midturn
+
+    async def run():
+        rig = _rig(plugin, monkeypatch, tmp_path)
+        old, new = asyncio.Queue(), asyncio.Queue()
+        for q, umid in ((old, "umsg_b"), (new, "umsg_c")):
+            q.user_message_id, q.live_ask, q.displacing, q.turn_started, q.dispatched = umid, False, True, False, True
+        rig.adapter._turn_queues[CHAT] = new
+        midturn._settle_if_idle(rig.adapter, CHAT, old)
+        assert new.empty() and rig.adapter._turn_queues[CHAT] is new
+
+    asyncio.run(run())
+
+
+def test_a_bare_queue_with_media_opens_a_window_that_is_not_a_command_turn(plugin, monkeypatch, tmp_path):
+    async def run():
+        rig = _rig(plugin, monkeypatch, tmp_path)
+        first = await _start_turn(plugin, rig)
+        body = {"conversation": CHAT, "input": "/queue", "stream": True,
+                "metadata": {"user_message_id": "umsg_q"},
+                "attachments": [{"type": "image", "mimeType": "image/png", "fileName": "a.png",
+                                 "content": "data:image/png;base64,AA=="}]}
+        q = await asyncio.wait_for(plugin.parley_route_responses.handle_responses(rig.adapter, _FakeRequest(body)), 2)
+        assert _reason(q) == "command"
+        assert rig.adapter.__dict__["_deferred_turn_opens"]["umsg_q"] == (CHAT, "")
+        rig.gw.finish("umsg_a", "Done.")
+        await asyncio.wait_for(first, 1)
+
+    asyncio.run(run())
+
+
+def test_a_full_stream_queue_sends_the_reply_final_to_the_events_lane(plugin, monkeypatch, tmp_path):
+    async def run():
+        rig = _rig(plugin, monkeypatch, tmp_path)
+        full = asyncio.Queue(maxsize=1)
+        full.put_nowait({"type": "typing"})
+        full.user_message_id, full.live_ask = "umsg_a", False
+        rig.adapter._turn_queues[CHAT] = full
+        await rig.adapter._safe_send_envelope({"type": "reply_final", "chat_id": CHAT, "message_id": "msg_x",
+                                               "user_message_id": "umsg_a"})
+        assert any(e["type"] == "reply_final" for e in rig.published), "fell through to the events lane"
+        assert CHAT not in rig.adapter._turn_queues
+
+    asyncio.run(run())

@@ -21,6 +21,7 @@ observation flags (Phase 3 needs it).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import sqlite3
@@ -1072,3 +1073,110 @@ def test_turn_end_captures_run_in_envelope_order_per_chat(monkeypatch):
         await linker.closes_settled()
     asyncio.run(run())
     assert order == ["msg_1", "msg_2"]
+
+
+# ── turn-end capture waits are per chat, bounded, never cancelling ────
+
+class _Capture:
+    """Stands in for close_turn_and_link: each capture waits on a gate."""
+
+    def __init__(self, monkeypatch):
+        self.gate = None
+        self.done = []
+        monkeypatch.setattr(linker, "close_turn_and_link", self.run)
+
+    async def run(self, adapter, chat_id, env, *, turn_entry=None):
+        if self.gate is not None and env.get("slow"):
+            await self.gate.wait()
+        self.done.append((chat_id, env["message_id"]))
+
+
+_ADAPTER = type("A", (), {"_parley_db": object()})()
+
+
+def test_a_cancelled_waiter_cancels_no_capture(monkeypatch):
+    cap = _Capture(monkeypatch)
+
+    async def run():
+        cap.gate = asyncio.Event()
+        linker.schedule_close(_ADAPTER, "chat-x", {"type": "reply_final", "message_id": "m1", "slow": 1}, None)
+        waiter = asyncio.ensure_future(linker.closes_settled("chat-x"))
+        await asyncio.sleep(0.01)
+        waiter.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await waiter
+        cap.gate.set()
+        await linker.closes_settled()
+    asyncio.run(run())
+    assert cap.done == [("chat-x", "m1")], "the capture survived its waiter's cancellation"
+
+
+def test_a_turn_start_waits_only_for_its_own_chats_capture(monkeypatch):
+    cap = _Capture(monkeypatch)
+
+    async def run():
+        cap.gate = asyncio.Event()
+        linker.schedule_close(_ADAPTER, "chat-a", {"type": "reply_final", "message_id": "m1", "slow": 1}, None)
+        await asyncio.wait_for(linker.closes_settled("chat-b"), 0.05)   # not delayed by chat-a
+        assert not cap.done
+        cap.gate.set()
+        await asyncio.wait_for(linker.closes_settled("chat-a"), 1)
+    asyncio.run(run())
+    assert cap.done == [("chat-a", "m1")]
+
+
+def test_prefixed_and_bare_chat_ids_serialise_together(monkeypatch):
+    cap = _Capture(monkeypatch)
+
+    async def run():
+        cap.gate = asyncio.Event()
+        linker.schedule_close(_ADAPTER, "parley:chat-x", {"type": "notification", "message_id": "m1", "slow": 1},
+                              None)
+        linker.schedule_close(_ADAPTER, "chat-x", {"type": "reply_final", "message_id": "m2"}, None)
+        await asyncio.sleep(0.02)
+        assert cap.done == []
+        cap.gate.set()
+        await linker.closes_settled("chat-x")
+        await linker.closes_settled()
+    asyncio.run(run())
+    assert [m for _, m in cap.done] == ["m1", "m2"]
+
+
+def test_a_hung_capture_holds_a_turn_start_only_so_long(monkeypatch):
+    cap = _Capture(monkeypatch)
+    monkeypatch.setattr(linker, "CLOSE_WAIT_S", 0.05)
+
+    async def run():
+        cap.gate = asyncio.Event()
+        linker.schedule_close(_ADAPTER, "chat-x", {"type": "reply_final", "message_id": "m1", "slow": 1}, None)
+        await asyncio.wait_for(linker.closes_settled("chat-x"), 1)
+        cap.gate.set()
+        await linker.closes_settled()
+    asyncio.run(run())
+
+
+def test_back_to_back_turns_keep_the_first_window_closed(db, state_db, monkeypatch):
+    """Turn 2's open must not barrier-abort turn 1's window whose capture
+    is still running on a worker."""
+    real_close = linker._close_sync
+
+    def slow_close(*a, **k):
+        time.sleep(0.2)
+        return real_close(*a, **k)
+    monkeypatch.setattr(linker, "_close_sync", slow_close)
+    adapter = type("A", (), {"_parley_db": db, "_state_db_path": state_db, "_turn_buffer": None})()
+    linker._open_sync(db, state_db, CHAT_ID, SRC, "umsg_t1", user_text="first")
+    u = _add_msg(state_db, "user", "first", 200.0)
+    f = _add_msg(state_db, "assistant", "one", 201.0)
+
+    async def run():
+        linker.schedule_close(adapter, CHAT_ID, {"type": "reply_final", "message_id": "msg_t1",
+                                                 "user_message_id": "umsg_t1"},
+                              type("E", (), {"user_message_id": "umsg_t1", "user_message": "first",
+                                             "final_message_id": "msg_t1", "call_ids": set()})())
+        await linker.open_turn_watermark(adapter, CHAT_ID, "umsg_t2", user_text="second")
+    asyncio.run(run())
+    assert _obs(db, "umsg_t1")["status"] == "closed"
+    assert _claims(db, "umsg_t1")[str(u)] == ("umsg_t1", "user")
+    assert _claims(db, "umsg_t1")[str(f)] == ("msg_t1", "final")
+    assert _obs(db, "umsg_t2")["status"] == "open"

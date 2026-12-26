@@ -92,7 +92,8 @@ class TurnLifecycle:
         return {"type": "turn_start", "chat_id": chat_id, "turn_id": turn_id,
                 "user_message_id": user_message_id}
 
-    def complete(self, chat_id: str, turn_id: str, outcome: Any) -> Dict[str, Any]:
+    def complete(self, chat_id: str, turn_id: str, outcome: Any,
+                 user_message_id: str = "") -> Dict[str, Any]:
         """Close ``turn_id``. Unknown ids (a complete with no start —
         hermes guarantees pairing, but a plugin reload mid-turn breaks it)
         still produce a well-formed ``turn_end`` so the client can settle."""
@@ -110,9 +111,11 @@ class TurnLifecycle:
                     break
         if turns is not None and not turns:
             self._active.pop(chat_id, None)
-        umid = (entry or {}).get("user_message_id", "")
+        # A turn whose start never completed (forgotten) still names its
+        # message: the caller knows it from the event.
+        umid = (entry or {}).get("user_message_id", "") if entry is not None else (user_message_id or "")
         # The innermost follow-up of a chain answers last (A → B → C: C's).
-        terminal = (entry or {}).get("followup_umid") or umid
+        terminal = ((entry.get("followup_umid") or umid) if entry is not None else "")
         if terminal and turns:
             # A follow-up drained in-band ends before its answer is sent: hermes
             # sends that answer from the enclosing turn's task, anchored on the

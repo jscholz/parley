@@ -343,7 +343,10 @@ async def _handle_command_mid_turn(adapter, request, chat_id: str, text: str, us
     this response at once; the reply rides the event channel. A command
     that queues a turn (/queue x) gets its in-flight entry and linker
     window when that turn starts."""
-    _midturn.defer_open(adapter, chat_id, user_message_id, _midturn.command_prompt(text))
+    prompt = _midturn.command_prompt(text)
+    if attachments and prompt == text:
+        prompt = ""  # a bare /queue or /steer with media: the turn's prompt is the media, not a command
+    _midturn.defer_open(adapter, chat_id, user_message_id, prompt)
     _midturn.spawn(adapter._dispatch_message(chat_id=chat_id, text=text, attachments=attachments,
                                              user_message_id=user_message_id))
     return await _incomplete_response(request, response_id, created_at, stream, "command")

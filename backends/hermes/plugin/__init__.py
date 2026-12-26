@@ -1129,14 +1129,20 @@ class ParleyAdapter(BasePlatformAdapter):
         token = _REPLY_TURNS.set((*_REPLY_TURNS.get(), (chat_id, turn_id, env["user_message_id"])))
         try:
             await _midturn.on_turn_start(self, chat_id, env["user_message_id"])
+            await self._publish_lifecycle(env)
         except BaseException:
             # Cancelled mid-hook: hermes' producer path then never calls
             # on_processing_complete (session_producer_lifecycle._open), so a
-            # turn left in the lifecycle would read as running until restart.
+            # turn left in the lifecycle would read as running until restart,
+            # and its request would wait for the turn timeout.
             self._lifecycle.forget(chat_id, turn_id)
             _REPLY_TURNS.reset(token)
+            queue = self._turn_queues.get(chat_id)
+            umid = env["user_message_id"]
+            if umid and queue is not None and getattr(queue, "user_message_id", None) == umid:
+                _midturn.terminate(self, chat_id, queue, {"type": "turn_end", "chat_id": chat_id,
+                                                          "user_message_id": umid, "outcome": "cancelled"})
             raise
-        await self._publish_lifecycle(env)
 
     async def on_processing_complete(self, event, outcome) -> None:
         chat_id = str(getattr(getattr(event, "source", None), "chat_id", "") or "")
@@ -1145,7 +1151,8 @@ class ParleyAdapter(BasePlatformAdapter):
         turn_id = (str(getattr(event, "message_id", "") or "")
                    or str(getattr(event, _SYNTH_TURN_ID_ATTR, "") or ""))
         _REPLY_TURNS.set(tuple(t for t in _REPLY_TURNS.get() if t[:2] != (chat_id, turn_id)))
-        env = self._lifecycle.complete(chat_id, turn_id, outcome)
+        env = self._lifecycle.complete(chat_id, turn_id, outcome,
+                                       self._lifecycle.user_message_id_for(event))
         await self._publish_lifecycle(env)
         # Release the /v1/responses handler waiting on THIS message (a
         # turn that ended without a reply_final used to hold it — and
@@ -2152,8 +2159,11 @@ class ParleyAdapter(BasePlatformAdapter):
         # (Phase 2 switches the read path) — rows accumulate alongside
         # the existing state.db path so a write-path bug here can't
         # break reads. See top-of-file design block in parley_db.py.
+        # The request this reply answers: the in-flight entry's, else the
+        # envelope's own (a turn's second bubble — the first closed the entry).
         persisted = self._record_envelope_writethrough(
-            env, env_type, getattr(closed_turn_entry, "user_message_id", ""),
+            env, env_type,
+            getattr(closed_turn_entry, "user_message_id", "") or env.get("user_message_id") or "",
         )
 
         # Transcript v3 Phase 1 (dark launch): schedule the turn
@@ -2230,11 +2240,12 @@ class ParleyAdapter(BasePlatformAdapter):
                     except Exception as exc:
                         logger.warning("[parley] tool event publish failed: %s", exc)
                 try:
-                    if env_type == "reply_final":
-                        _midturn.terminate(self, chat_id, queue, env)  # the stream ends on it
-                    else:
+                    if env_type != "reply_final":
                         queue.put_nowait(env)
-                    return True
+                        return True
+                    if _midturn.terminate(self, chat_id, queue, env):  # the stream ends on it
+                        return True
+                    raise asyncio.QueueFull
                 except asyncio.QueueFull:
                     logger.warning(
                         "[parley] turn queue full for %s, dropping %s",

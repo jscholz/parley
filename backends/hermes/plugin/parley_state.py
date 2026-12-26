@@ -2891,6 +2891,7 @@ def record_envelope(db, env: Dict[str, Any], *, user_message_id: str = "") -> Op
             )
             if existing and existing["content"]:
                 text = existing["content"]
+        user_message_id = user_message_id or env.get("user_message_id") or ""
         # Prefer the turn buffer's exact request, even if more messages
         # arrived meanwhile. Without a buffer, pair like the transcript:
         # skip tools and spoken lines, stop at the first completed reply.

@@ -108,23 +108,23 @@ def defer_open(adapter, chat_id: str, user_message_id: str, text: str) -> None:
 async def on_turn_start(adapter, chat_id: str, user_message_id: str) -> None:
     if not user_message_id:
         return
+    deferred = adapter.__dict__.get("_deferred_turn_opens")
+    opening = deferred.pop(user_message_id, None) if deferred else None
+    if opening is not None and opening[0] == chat_id:
+        text = opening[1]
+        from . import parley_turn_linker as _linker  # noqa: WPS433
+        try:
+            await _linker.open_turn_watermark(adapter, chat_id, user_message_id, user_text=text)
+        except Exception as exc:
+            logger.warning("[parley] turn-linker open failed: %s", exc)
+        if adapter._turn_buffer is not None:
+            adapter._turn_buffer.open_turn(chat_id=chat_id, user_message=text,
+                                           user_message_id=user_message_id)
+    # Only once the start is through: cancelled before, the request must
+    # still be settled as unstarted (on_idle) and not take another's output.
     queue = adapter._turn_queues.get(chat_id)
     if queue is not None and getattr(queue, "user_message_id", None) == user_message_id:
         queue.turn_started = True
-    deferred = adapter.__dict__.get("_deferred_turn_opens")
-    opening = deferred.pop(user_message_id, None) if deferred else None
-    if opening is None or opening[0] != chat_id:
-        return
-    text = opening[1]
-    from . import parley_turn_linker as _linker  # noqa: WPS433
-    try:
-        await _linker.closes_settled()
-        await _linker.open_turn_watermark(adapter, chat_id, user_message_id, user_text=text)
-    except Exception as exc:
-        logger.warning("[parley] turn-linker open failed: %s", exc)
-    if adapter._turn_buffer is not None:
-        adapter._turn_buffer.open_turn(chat_id=chat_id, user_message=text,
-                                       user_message_id=user_message_id)
 
 
 def on_idle(adapter, chat_id: str, ended_user_message_id: str) -> None:
@@ -184,20 +184,26 @@ def dispatch(adapter, chat_id: str, queue, coro) -> "asyncio.Task":
 
 
 def _settle_if_idle(adapter, chat_id: str, queue) -> None:
+    if adapter._turn_queues.get(chat_id) is not queue:
+        return  # superseded meanwhile: settle only the request this was for
     lifecycle = adapter.__dict__.get("_turn_lifecycle")
     if lifecycle is not None and lifecycle.is_active(chat_id):
         return  # a turn runs: its end (on_idle) settles this
     on_idle(adapter, chat_id, "")
 
 
-def terminate(adapter, chat_id: str, queue, env: Dict[str, Any], *, keep_entry: bool = False) -> None:
+def terminate(adapter, chat_id: str, queue, env: Dict[str, Any], *, keep_entry: bool = False) -> bool:
     """Hand ``queue``'s stream its terminal envelope and free the slot now,
     not when the handler next runs: hermes may send the next line (a
     follow-up's answer right after its end, a second bubble) before then,
     and it must not land in a queue nobody reads any more."""
-    with contextlib.suppress(asyncio.QueueFull):
+    try:
         queue.put_nowait(env)
+        delivered = True
+    except asyncio.QueueFull:
+        delivered = False
     release(adapter, chat_id, queue, keep_entry=keep_entry)
+    return delivered
 
 
 def release(adapter, chat_id: str, queue, *, keep_entry: bool = False) -> None:

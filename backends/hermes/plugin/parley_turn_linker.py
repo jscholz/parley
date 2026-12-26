@@ -1214,6 +1214,10 @@ async def open_turn_watermark(
     state_db_path = getattr(adapter, "_state_db_path", None)
     if db is None or state_db_path is None:
         return
+    # This chat's previous turn-end capture first (no semaphore held): a
+    # turn started right after another (back-to-back messages, a queued
+    # follow-up) would otherwise barrier-abort the window still closing.
+    await closes_settled(chat_id)
     tb = getattr(adapter, "_turn_buffer", None)
     snap = _entry_snapshot(tb.active_for_chat(chat_id)) if tb is not None else None
     from .parley_perf_trace import run_in_parley_worker  # noqa: WPS433
@@ -1272,13 +1276,28 @@ async def close_turn_and_link(
         logger.warning("[parley] turn-linker close failed for %s: %s", chat_id, exc)
 
 
-async def closes_settled() -> None:
-    """Wait for turn-end captures already scheduled: a turn opened right
-    after another ended (a queued follow-up) must not barrier-abort the
-    window whose close is still in flight."""
-    pending = [t for t in _close_tasks if not t.done()]
+# Longest a turn start waits for its chat's previous turn-end capture. A
+# capture that hangs (a wedged worker) must not hold the next turn: past
+# this the open proceeds and its barrier aborts that window, as before.
+CLOSE_WAIT_S = 10.0
+
+
+async def closes_settled(chat_id: Optional[str] = None) -> None:
+    """Wait for ``chat_id``'s turn-end capture already scheduled (all chats
+    when None — tests): a turn opened right after another ended must not
+    barrier-abort the window whose close is still in flight. Other chats'
+    captures are never waited on, and ``asyncio.wait`` (not gather) means a
+    cancelled waiter cancels nothing it waited for."""
+    if chat_id is None:
+        pending = [t for t in _close_tasks if not t.done()]
+    else:
+        last = _last_close.get(_bare_chat_id(chat_id))
+        pending = [last] if last is not None and not last.done() else []
     if pending:
-        await asyncio.gather(*pending, return_exceptions=True)
+        done, still = await asyncio.wait(pending, timeout=CLOSE_WAIT_S)
+        if still:
+            logger.warning("[parley] turn-linker: previous capture still running after %.0fs; "
+                           "opening anyway", CLOSE_WAIT_S)
 
 
 def schedule_close(adapter, chat_id: str, env: Dict[str, Any], turn_entry: Any) -> None:
@@ -1291,7 +1310,8 @@ def schedule_close(adapter, chat_id: str, env: Dict[str, Any], turn_entry: Any) 
     # In envelope order per chat: the captures run on a worker pool, and a
     # later reply_final's capture overtaking an earlier one claimed that
     # turn's final row under the later reply's id.
-    previous = _last_close.get(chat_id)
+    bare = _bare_chat_id(chat_id)
+    previous = _last_close.get(bare)
 
     async def run() -> None:
         if previous is not None and not previous.done():
@@ -1299,7 +1319,7 @@ def schedule_close(adapter, chat_id: str, env: Dict[str, Any], turn_entry: Any) 
         await close_turn_and_link(adapter, chat_id, dict(env), turn_entry=turn_entry)
 
     task = asyncio.ensure_future(run())
-    _last_close[chat_id] = task
+    _last_close[bare] = task
     _close_tasks.add(task)
     task.add_done_callback(_close_tasks.discard)
-    task.add_done_callback(lambda t: _last_close.pop(chat_id, None) if _last_close.get(chat_id) is t else None)
+    task.add_done_callback(lambda t: _last_close.pop(bare, None) if _last_close.get(bare) is t else None)
