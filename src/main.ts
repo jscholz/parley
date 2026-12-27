@@ -5018,7 +5018,6 @@ async function boot() {
      *  to cover iOS getUserMedia latency. Only relevant for memo mode
      *  (Streaming/dictate mode has no .memo-bar). */
     function pollForMemoBar(tries: number): void {
-      if ((settings.get() as any).streaming) return;  // dictate mode — no memo bar
       const bar = document.querySelector('.memo-bar') as HTMLElement | null;
       if (bar) {
         bar.classList.add('memo-bar-ptt');
@@ -6075,8 +6074,7 @@ async function boot() {
         const altGraph = needAlt && !e.metaKey && typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
         if (modifierOK && (needMeta || needCtrl) && !shadowed && !altGraph) {
           // ⌘0 → All docs (Regression: open the full document list with the keyboard) — completes the browser-tab idiom under the SAME
-          // stored prefix as ⌘1…9 (no new setting key; a synced key
-          // costs two places — settings.ts + frontend-config). Routes
+          // stored prefix as ⌘1…9 (no new setting key). Routes
           // through openAllDocs: the identical list-view aim + select
           // the Docs rail button click runs, with the tab hotkeys'
           // toggle parity (list in front → close). Browser ⌘0 is

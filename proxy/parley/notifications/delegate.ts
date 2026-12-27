@@ -9,6 +9,7 @@
 import * as http from 'node:http';
 import { readEnv } from '../../env.mjs';
 import { coerceValue } from "../frontend-config.ts";
+import { isSettingKey } from "../../../src/settingsSchema.ts";
 import { upstreamOrDefault } from '../index.ts';
 
 
@@ -494,9 +495,16 @@ export async function delegateUserSettingSet(
   try { body = await readBody(req); }
   catch (e: any) { return sendJson(res, 400, { error: 'bad_body', detail: e?.message }); }
   try {
-    if (key === 'agentName' || key === 'meetingAgentSpeak' || key === 'agentAbout' || key === 'agentAliases') {
+    // Every key in the shared settings table (src/settingsSchema.ts) is
+    // checked against its declared type before it reaches the store: a
+    // wrong-typed value is refused (400), never stored, so it cannot reach
+    // any reader. Keys outside the table (stt_keyterms, …) pass as before.
+    if (isSettingKey(key)) {
       try { body.value = coerceValue(key, body?.value); }
-      catch { return sendJson(res, 400, { error: 'invalid_profile' }); }
+      catch (e: any) {
+        const profile = key === 'agentName' || key === 'meetingAgentSpeak' || key === 'agentAbout' || key === 'agentAliases';
+        return sendJson(res, 400, profile ? { error: 'invalid_profile' } : { error: 'invalid_value', detail: e?.message });
+      }
     }
     const upstream: any = { key, value: body?.value };
     // Forward the CAS base only when the caller sent one — its ABSENCE

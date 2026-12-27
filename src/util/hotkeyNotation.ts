@@ -5,7 +5,7 @@
  * accepts Ctrl for every binding stored as "Cmd+…", so Ctrl is what the
  * user actually presses off a Mac.
  *
- * Bindings are stored as "Cmd+Shift+C" strings (settings.ts DEFAULTS);
+ * Bindings are stored as "Cmd+Shift+C" strings (src/settingsSchema.ts);
  * every tooltip, hint, menu and the shortcuts dialog formats them here.
  */
 

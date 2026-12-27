@@ -2,9 +2,8 @@
 // pinned to the top of the session drawer.
 //
 // Persistence: rides the synced `pinnedSessions` setting (see
-// src/settings.ts DEFAULTS + proxy/parley/frontend-config.ts). That
-// setting is a STRING because the prefs store is scalar-only; this
-// module owns the JSON encode/decode. Because prefs is already
+// src/settingsSchema.ts). That setting is JSON text (type `jsonText`);
+// this module owns the JSON encode/decode. Because prefs is already
 // parley.db-backed + cross-device, pins sync across devices for free —
 // no dedicated server table (unlike message-pins in src/pins/store.ts,
 // which needed one only because IDB couldn't sync).

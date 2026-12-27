@@ -4,8 +4,7 @@
 // male for another).
 //
 // Persistence: rides the synced `sessionIdentities` setting (see
-// src/settings.ts DEFAULTS + proxy/parley/frontend-config.ts). That
-// setting is a STRING because the prefs store is scalar-only; this module
+// src/settingsSchema.ts). That setting is JSON text (type `jsonText`); this module
 // owns the JSON encode/decode. Because prefs is parley.db-backed +
 // cross-device, identities sync across devices for free — same model as
 // src/sessionPins.ts, no dedicated server table.

@@ -3,6 +3,7 @@
  */
 
 import { bindAgentProfile } from './config.ts';
+import { isValidStored, keysWithScope, readSetting, settingsDefaults } from './settingsSchema.ts';
 import { icon } from './ui/icons.ts';
 import { choiceRow } from './ui/menuRows.ts';
 import { applySearch } from './settings/search.ts';
@@ -179,249 +180,36 @@ function startModelPoll() {
   }
 }
 
-// Built-in fallbacks. Two storage backends — keep the split principled,
-// not opportunistic.
+// Built-in fallbacks, scopes and types: ONE table, src/settingsSchema.ts
+// (shared with the proxy, which derives FRONTEND_SETTINGS from it). Add a
+// setting there, never here.
 //
-// ## Device-local (localStorage) — `PER_DEVICE_KEYS` set below
+// ## Device-local (localStorage) — scope 'device'
 //
-// Settings whose right value differs per device by nature:
-//   * **Hardware-bound**: `micDevice`, `ttsVoiceLocal`. The actual
-//     device id only exists on this browser; cross-device sync would
-//     be meaningless.
-//   * **Form-factor-bound**: `contentSize` (text size — phone wants
-//     16px, desktop wants 18px), `listenSttEngine` (Safari has Web
-//     Speech, Firefox doesn't).
+// Settings whose right value differs per device by nature: hardware-bound
+// (`micDevice`, `ttsVoiceLocal`) or form-factor-bound (`contentSize`, the
+// desktop widths, `listenSttEngine`). Persist in `localStorage`; reset by an
+// explicit site-data clear, a PWA reinstall on iOS, or corruption (we fall
+// through to DEFAULTS on parse failure). Schema version bumps do NOT reset.
 //
-// Persists across reload + browser restart via `localStorage`. **Reset
-// triggers**: explicit user clear ("Clear site data" in browser
-// settings), PWA reinstall on iOS, or a localStorage corruption (we
-// fall through to DEFAULTS on parse failure). Schema version bumps do
-// NOT reset — we read the old shape and migrate in-place.
+// ## Synced (parley.db `user_settings`) — scope 'synced'
 //
-// ## Synced (parley.db `user_settings`) — everything else
+// The account-level preference, independent of device: one row per key.
+// Read via GET /api/parley/prefs, written via PUT /api/parley/prefs/<key>.
+// YAML (`parley.config.yaml`, GET /api/parley/config) survives ONLY as a
+// one-time read-only seed: a synced key absent from the DB is backfilled
+// from the YAML value on first load, then the DB wins. The iPhone app reads
+// and writes the same rows.
 //
-// Settings whose right value is the user's account-level preference,
-// independent of which device they're on:
-//   * **Voice + speech-flow**: voice id, commit phrase, silence
-//     timeout, barge threshold, TTS engine choice.
-//   * **Account-bound**: push prefs, quiet hours, kind toggles,
-//     theme, agent-activity verbosity.
-//   * **Workflow defaults**: model selection, attach-image vision
-//     gate, realtime call mode.
+// ## DEFAULTS
 //
-// Persists in `parley.db` (table `user_settings`, one row
-// per key). Read via GET /api/parley/prefs, written via PUT
-// /api/parley/prefs/<key>. YAML (`parley.config.yaml`, GET
-// /api/parley/config) survives ONLY as a one-time read-only seed: a
-// synced key absent from the DB is backfilled from the YAML value on
-// first load, then the DB wins. **Reset triggers**: an explicit DB edit
-// (CLI or another device). Survives all device-level state clears, syncs
-// across devices, and rides the parley.db snapshot for backup +
-// host migration.
-//
-// ## The DEFAULTS object below
-//
-// Used when:
-//   1. proxy fetch fails (offline / 503) — last-resort fallback so
-//      the UI still renders.
-//   2. A new key was added to the schema and existing yamls don't
-//      have it yet.
-//
-// Keys + values match `proxy/parley/frontend-config.ts`'s
-// FRONTEND_SETTINGS table for the server-side keys. For per-device
-// keys, only DEFAULTS holds the fallback (no server entry).
-//
-// The DEFAULTS object below is only used when:
-//   1. The proxy-fetch fails (offline / 503 / unconfigured) — last-
-//      resort fallback so the UI still renders.
-//   2. A new key was added to the schema and existing yamls don't
-//      have it yet.
-//
-// Keys + values match `proxy/parley/frontend-config.ts`'s
-// FRONTEND_SETTINGS table. If you add a setting, add it to BOTH.
-const DEFAULTS = {
-  // Speak-replies + realtime default ON for fresh installs: a
-  // brand-new user opening the call menu and seeing both toggles off
-  // makes the voice features look broken out of the box. Existing
-  // users keep whatever they've already
-  // toggled (load() merges over DEFAULTS, so a yaml-persisted false
-  // stays false).
-  tts: true,
-  voice: 'aura-2-thalia-en',
-  // Per-provider voice for text-to-speech providers other than Deepgram
-  // Aura (which keeps `voice`): see proxy/parley/frontend-config.ts.
-  ttsVoices: {} as Record<string, string>,
-  micDevice: '',
-  streamingEngine: 'server',
-  // Dictation mode (mic-button tap). ON (default) = live streaming
-  // dictation into the composer cursor as you speak. OFF = record the
-  // whole utterance, batch one /transcribe on stop, and drop the clean
-  // transcript into the composer WITHOUT auto-send — fixes long-form
-  // over-punctuation from per-pause streaming finals. OFF reuses the
-  // memo/outbox pipeline via startMemo(false). Synced (not per-device).
-  dictateRealtime: true,
-  // Two-pass live dictation: see proxy/parley/frontend-config.ts.
-  dictationTwoPass: true,
-  ttsEngine: 'server',
-  ttsVoiceLocal: '',
-  wakeLock: true,
-  commitPhrase: 'over',
-  // Sendword→commit grace window (seconds). 0 = commit the instant the
-  // sendword lands — the lived behavior while the slider was decorative
-  // (2026-08-04 audit: its consumer died with the classic pipeline), so
-  // 0 stays the default and dragging the slider is the opt-in.
-  commitDelaySec: 0,
-  silenceSec: 30,
-  bargeIn: true,
-  // Silero VAD's positiveSpeechThreshold (0..1). Lower = more
-  // sensitive. Library default 0.3, our default 0.5 — slightly stricter
-  // to absorb environmental noise. The call-mode slider maps 0..100%
-  // to 1.0..0.0 inversely (100% = most sensitive). Slider 0% sets
-  // bargeIn=false (kill switch); the threshold is only consulted when
-  // bargeIn=true. See sensitivityToVadThreshold() / vadThresholdToSensitivity().
-  bargeVadThreshold: 0.5,
-  contentSize: 15,
-  transcriptGutter: 12,  // per-side empty margin of the chat column, in %; lower = wider transcript
-  readerWidthPct: 65,    // full-screen document reading column, in % of the window (phones ignore it)
-  panelMaxWidthPct: 60,
-  // Meeting-capture defaults (fed into POST /captures at start time).
-  captureDiarize: true,
-  // Browser spell/grammar checking in the composer (per device). OFF is
-  // the A/B lever for the Safari long-paragraph editing lag (2026-11-17).
-  composerSpellcheck: true,
-  captureAutoIngest: true,  // desktop only: max % of the window width a side panel (sidebar / pin+docs drawer) can be dragged to. Phones use a separate full-width overlay layout, so this is inert there.
-  audioFeedbackVolume: 0.85,  // 2026-05-09: 0.5 → 0.85 for bike/walk audibility (BT-headset wind noise was burying chimes)
-  theme: 'dark',
-  // Mic-button mode: gesture-driven (tap = live dictation to composer
-  // cursor; hold = PTT memo, fire-and-forget). The `streaming` and
-  // `micAutoSend` settings retired in 2026-05 (the gesture IS the
-  // affordance — see mic-button gesture-machine in main.ts). Old keys
-  // are silently dropped in load() below.
-  // Hotkeys. `hotkeyToggleCall` (renamed from `hotkeyCallMode` in
-  // 2026-05; silent migration in load() below) toggles btn-call's
-  // start/stop. `hotkeyToggleMic` toggles btn-mic (TAP semantics =
-  // dictate). hotkeyAutoSend retired with the autoSend menu toggle.
-  hotkeyToggleCall: 'Cmd+Shift+C',
-  hotkeyToggleMic: 'Cmd+Shift+D',
-  // Open-document hotkeys. Stored as ONE example combo (whatever digit
-  // the user pressed while recording); the dispatcher strips the digit
-  // and applies the MODIFIERS to all of 1…9 (and 0 = the Documents list)
-  // — configuring the prefix once rather than nine bindings. Default ⌘⌥
-  // (Ctrl+Alt elsewhere) since 2026-12-25: bare ⌘1/2/3 go to the right
-  // drawer's tabs, and ⌘⇧3/4/5 are macOS screenshot keys the page never
-  // receives. The two earlier defaults (bare ⌘, then ⌘⇧ briefly) migrate
-  // to ⌘⌥ on read (migrateDocTabsPrefix); any other stored prefix is the
-  // user's and is kept. Empty = disabled, like the other hotkeys.
-  hotkeyDocTabs: 'Cmd+Alt+1',
-  // Meeting-polish #25: toggle meeting capture in the CURRENT session
-  // (start when idle; stop when one is recording — same start↔stop
-  // flip as the header capture button).
-  hotkeyToggleMeeting: 'Cmd+Shift+M',
-  // Keyboard-only loop between the two things you alternate between:
-  // picking a session and replying in it (regression case — a shortcut for quick replies). ArrowUp/Down
-  // already navigate sessions whenever focus is OUTSIDE a text field
-  // (sessionDrawer.ts), so the only missing pieces were the two moves
-  // that cross that boundary: get INTO the composer, and get back OUT
-  // to the list. Enter/Escape cover it modifier-free; these bindings do
-  // the same from anywhere, including from inside another field.
-  // Cmd+Shift+S is taken (toggle sidebar) — J for "jump to sessions".
-  hotkeyFocusComposer: 'Cmd+Shift+Enter',
-  hotkeyFocusSessions: 'Cmd+Shift+J',
-  // Right drawer. hotkeyToggleArtifacts (key name kept so stored
-  // bindings survive) = TOGGLE the drawer since 2026-12-25 (⌘⇧A, left
-  // hand, next to ⌘⇧S for the sessions drawer). ⌘1/2/3 are the only
-  // go-to-tab keys (fixed, no setting; the old ⌘⇧E / ⌘⇧P bindings were
-  // retired 2026-12-26 — stored values are ignored, see syncedKeys()).
-  hotkeyToggleArtifacts: 'Cmd+Shift+A',
-  agentActivity: 'summary' as 'off' | 'summary' | 'full',
-  // Voice-call transport selector. The `realtime` flag is the mic-menu
-  // toggle: when ON, a mic-button tap opens a WebRTC realtime call
-  // (sub-100ms duplex audio, optimized for upcoming duplex models).
-  // When OFF (the default), a mic-button tap arms turn-based Listen
-  // mode (full local audio buffer, sent to the server only when the
-  // user finishes speaking — optimized for fidelity + reliability over
-  // mobile networks, matches what classic 3-phase pipelines did but
-  // with the modern audio shim).
-  //
-  // Handsfree triggers (commitPhrase + silenceSec) are shared across
-  // both modes — see src/audio/shared/handsfree.ts. Legacy
-  // listenSendword + listenSilenceSec keys migrate into commitPhrase /
-  // silenceSec on first load (see migrateLegacyHandsfreeKeys below).
-  realtime: true,
-  // Live voice (docs/LIVE_VOICE.md): with this ON, Live call ON and a
-  // live provider configured on the server, the call button opens a
-  // speech-to-speech call (`live` mode) instead of talk/stream. OFF by
-  // default: calls stay what they were.
-  liveVoice: false,
-  agentName: '',
-  meetingAgentSpeak: 'addressed',
-  meetingAgentEcho: 'browser',
-  agentAliases: [],
-  agentAbout: '',
-  liveCallSave: 'text',
-  callKeepAudio: false,
-  callOffRecord: false,
-  // Sendword detector toggle for Listen mode. With design A
-  // (`streamingEngine` is the canonical body-STT switch as of v0.403),
-  // this setting now controls ONLY the sendword detector — body
-  // transcription is determined entirely by streamingEngine. Two
-  // values:
-  //   'local'        — sendword detector ON (Web Speech, in-browser).
-  //                    When streamingEngine='local' it shares the
-  //                    same SR session as body transcription.
-  //                    When streamingEngine='server' it opens a
-  //                    standalone session in parallel with the
-  //                    MediaRecorder blob.
-  //   'silence-only' — sendword detector OFF. Listen commits only on
-  //                    the silence timeout. Useful when the user
-  //                    doesn't want the mic listening for trigger
-  //                    phrases (privacy, or Web Speech unreliability
-  //                    on their device).
-  // The legacy 'server' value (reserved for a never-wired backend
-  // sendword detector) is migrated to 'local' on first load.
-  listenSttEngine: 'local' as 'local' | 'silence-only',
-  // Pinned sessions: a JSON-encoded ordered array of session ids, e.g.
-  // '["s_abc","s_def"]'. Synced (cross-device) and written
-  // programmatically — there's no Settings-pane row. Stored as a STRING
-  // because the prefs store is scalar-only (coerceValue handles
-  // string/number/boolean); src/sessionPins.ts owns the parse/serialize.
-  // Empty string = no pins. Order is landing order (index 0 = top, the
-  // cold-open default session when no deep-link target is present).
-  pinnedSessions: '',
-  // Per-session identity: a JSON-encoded map of session id →
-  // { nickname?, voice?, persona? } giving each session a friendly name
-  // and its own TTS voice. Synced (cross-device) and written
-  // programmatically — no Settings-pane row. Stored as a STRING for the
-  // same scalar-only reason as pinnedSessions; src/sessionIdentity.ts owns
-  // the parse/serialize. Empty string = no identities.
-  sessionIdentities: '',
-};
+// Used when the proxy fetch fails (offline / 503) and for keys the DB and
+// YAML don't carry yet. A stored value of the wrong type also falls back to
+// its default (readSetting), so one bad row cannot reach the code reading it.
+const DEFAULTS = settingsDefaults();
 
-/** Settings stored in localStorage rather than the yaml. See the
- *  device-local-vs-server-side discussion in the file-level docstring
- *  for the criteria. Adding a key here means it stops being deployment-
- *  wide and becomes per-browser; existing yaml values (if any) are
- *  ignored on subsequent loads (the proxy keeps returning them but
- *  load() prefers localStorage for these keys). */
-const PER_DEVICE_KEYS = new Set<string>([
-  'micDevice',
-  'ttsVoiceLocal',
-  'listenSttEngine',
-  // Text size is per-device: desktop needs ~18px, phone needs ~14-16px —
-  // sharing one value either bloats desktop or shrinks phone illegible.
-  'contentSize',
-  // Transcript gutter is per-device: it only applies on wide (desktop)
-  // viewports — phones override it to zero — so it's form-factor-bound.
-  'transcriptGutter',
-  'readerWidthPct',
-  // Panel max width is per-device for the same reason: it only governs the
-  // desktop side-panel drag ceiling — phones override panels to a full-width
-  // overlay — so a laptop and a 4K external monitor each want their own value.
-  'panelMaxWidthPct',
-  'captureDiarize',
-  'captureAutoIngest',
-  'composerSpellcheck',
-]);
+/** Settings stored in localStorage rather than synced (scope 'device'). */
+const PER_DEVICE_KEYS = new Set<string>(keysWithScope('device'));
 
 /** The synced settings — every DEFAULTS key that isn't per-device. These
  *  live in parley.db (`user_settings`) and sync across devices. The set
@@ -539,7 +327,8 @@ function applyPerDevice(): void {
       const stored = JSON.parse(raw) as Record<string, any>;
       for (const k of PER_DEVICE_KEYS) {
         if (Object.prototype.hasOwnProperty.call(stored, k)) {
-          (current as any)[k] = stored[k];
+          // The retired 'server' listen engine is migrated just below.
+          (current as any)[k] = k === 'listenSttEngine' && stored[k] === 'server' ? 'server' : readSetting(k, stored[k]);
         }
       }
     }
@@ -590,7 +379,7 @@ function applyCachedSynced(): void {
     Object.assign(cached, migrateCallPrefs(cached), migrateDocTabsPrefix(cached));
     for (const k of syncedKeys()) {
       if (Object.prototype.hasOwnProperty.call(cached, k)) {
-        (current as any)[k] = cached[k];
+        (current as any)[k] = readSetting(k, cached[k]);
       }
     }
   } catch {}
@@ -661,8 +450,10 @@ async function revalidate(): Promise<void> {
         }
         for (const k of syncedKeys()) {
           if (Object.prototype.hasOwnProperty.call(s, k)) {
+            // A wrong-typed row reads as the default; the row itself is left
+            // alone (still present, so the YAML seed doesn't overwrite it).
             dbSettings[k] = s[k];
-            (current as any)[k] = s[k];
+            (current as any)[k] = readSetting(k, s[k]);
           }
         }
       }
@@ -687,14 +478,16 @@ async function revalidate(): Promise<void> {
           const cfg = j?.settings || {};
           for (const k of missing) {
             if (!Object.prototype.hasOwnProperty.call(cfg, k)) continue;
+            if (!isValidStored(k, cfg[k])) continue;   // a bad seed is never applied or written
             if (!dbOk && (k === 'callOffRecord' || k === 'callKeepAudio')) continue;
             // A failed prefs read cannot authorize replacing a cached name (even an empty one).
             if (!dbOk && (k === 'agentName' || k === 'meetingAgentSpeak') && supports('user-settings') !== false) continue;
-            (current as any)[k] = cfg[k];
+            const seed = readSetting(k, cfg[k]);
+            (current as any)[k] = seed;
             // Backfill the DB once — but only when we KNOW the DB genuinely
             // lacked the key (successful /prefs read). On a failed DB read
             // we apply the YAML value to the UI but leave the DB untouched.
-            if (dbOk) putServerSetting(k, cfg[k]);
+            if (dbOk) putServerSetting(k, seed);
           }
           // Legacy-key migrations read the YAML snapshot directly (those
           // keys never move into the DB). Idempotent — no-ops once migrated.

@@ -1,8 +1,8 @@
 /**
  * The server's built-in defaults (FRONTEND_SETTINGS) and the client's
- * (src/settings.ts DEFAULTS) are two tables that must agree: on a fresh
- * server the client adopts the SERVER's values, so a disagreement silently
- * changes what a new install does.
+ * (src/settings.ts DEFAULTS) must agree: on a fresh server the client adopts
+ * the SERVER's values, so a disagreement silently changes what a new install
+ * does. Both are now derived from src/settingsSchema.ts.
  *
  * Found on the first Parley box (2026-12-19): the server said tts=false and
  * realtime=false while the client table said true. A live call therefore
@@ -11,39 +11,33 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
 import { FRONTEND_SETTINGS, coerceValue, readAllFrontend } from '../frontend-config.ts';
+import { settingsDefaults, keysWithScope } from '../../../src/settingsSchema.ts';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const source = fs.readFileSync(path.resolve(here, '../../../src/settings.ts'), 'utf8');
-
-/** `  key: literal,` lines of the client's DEFAULTS object (top level only). */
-function clientDefaults(): Record<string, unknown> {
-  const start = source.indexOf('const DEFAULTS = {');
-  assert.ok(start >= 0, 'src/settings.ts no longer has `const DEFAULTS = {`');
-  const end = source.indexOf('\n};', start);
-  const out: Record<string, unknown> = {};
-  for (const line of source.slice(start, end).split('\n')) {
-    const m = line.match(/^  ([A-Za-z0-9_]+):\s*(true|false|-?\d+(?:\.\d+)?|'[^']*'|"[^"]*"),\s*(?:\/\/.*)?$/);
-    if (!m) continue;
-    const raw = m[2];
-    out[m[1]] = raw === 'true' ? true : raw === 'false' ? false
-      : /^['"]/.test(raw) ? raw.slice(1, -1) : Number(raw);
-  }
-  return out;
-}
+/** The client's DEFAULTS (src/settings.ts derives them from the same table). */
+const clientDefaults = (): Record<string, unknown> => settingsDefaults();
 
 test('server and client agree on the default of every shared setting', () => {
+  // Both tables are derived from src/settingsSchema.ts; this pins that the
+  // derivation stays lossless (every synced key, maps and lists included).
   const client = clientDefaults();
-  const shared = Object.keys(FRONTEND_SETTINGS).filter((k) => k in client);
-  assert.ok(shared.length >= 10, `only ${shared.length} shared keys parsed — the parser has drifted from settings.ts`);
-  const differing = shared
-    .filter((k) => (FRONTEND_SETTINGS as any)[k].default !== client[k])
+  assert.deepEqual(Object.keys(FRONTEND_SETTINGS).sort(), [...keysWithScope('synced')].sort());
+  const differing = Object.keys(FRONTEND_SETTINGS)
+    .filter((k) => JSON.stringify((FRONTEND_SETTINGS as any)[k].default) !== JSON.stringify(client[k]))
     .map((k) => `${k}: server=${JSON.stringify((FRONTEND_SETTINGS as any)[k].default)} client=${JSON.stringify(client[k])}`);
   assert.deepEqual(differing, []);
+});
+
+test('yaml values of the wrong type serve the default; the map-typed ttsVoices is writable', () => {
+  const snap = readAllFrontend({ frontend: { streaming: { tts: 'yes', silenceSec: '12', voice: 'aura-2-luna-en' }, interaction: { bargeVadThreshold: 7 } } });
+  assert.equal(snap.tts, true);
+  assert.equal(snap.silenceSec, 12);
+  assert.equal(snap.voice, 'aura-2-luna-en');
+  assert.equal(snap.bargeVadThreshold, 0.5);
+  assert.deepEqual(coerceValue('ttsVoices', { openai: 'alloy' }), { openai: 'alloy' });
+  assert.throws(() => coerceValue('ttsVoices', 'alloy'));
+  assert.throws(() => coerceValue('silenceSec', ''));
+  assert.throws(() => coerceValue('tts', 'true'));
 });
 
 test('a fresh server speaks replies and opens live calls', () => {

@@ -16,7 +16,7 @@ agent is wired in (backend plugin, stub agent, raw OAI third-party).
 | `settings.ts` | `/api/parley/settings/*` — wraps upstream `/v1/settings/*`. |
 | `commands.ts` | `GET /api/parley/commands` — slash-command catalog. |
 | `modelModalities.ts` | Model capabilities + auxiliary-vision passthrough — thin proxy to backend plugin's models.dev lookup; powers attach-button gating. (Filename pre-dates the refactor; content is now ground-truth caps, not modalities.) |
-| `frontend-config.ts` | yaml-backed PWA settings (`/api/parley/config`). Distinct from `/v1/settings` — those are agent-owned. |
+| `frontend-config.ts` | yaml-backed PWA settings (`/api/parley/config`), derived from the shared table `src/settingsSchema.ts` (default, type, scope, category per key; also validates `PUT /api/parley/prefs`). Distinct from `/v1/settings` — those are agent-owned. |
 | `upstream.ts` | The `UpstreamAgent` interface + `HTTPAgentUpstream` implementation. The `ParleyEnvelope` union here is the canonical wire-shape reference. |
 | `__tests__/proxy.test.ts` | Integration tests against a `FakeAgent`. Run via `npm test`. |
 
