@@ -56,7 +56,7 @@ struct DocumentView: View {
                         ForEach(rows) { row in bubble(row).padding(.top, row.header ? 6 : 0) }
                     } else if markdown {
                         ForEach(Array(chunks.enumerated()), id: \.offset) { _, chunk in
-                            Markdown(chunk).markdownTheme(.parley).textSelection(.enabled)
+                            MarkdownWithTables(markdown: chunk).textSelection(.enabled)
                         }
                     } else {
                         Text(text).font(.system(size: TextSize.points - 2, design: .monospaced)).textSelection(.enabled)
@@ -116,7 +116,7 @@ struct DocumentView: View {
 
     @ViewBuilder private func bubble(_ row: MeetingBubble) -> some View {
         if row.note {
-            Markdown(TranscriptSeek.linkify(row.text)).markdownTheme(.parley)
+            MarkdownWithTables(markdown: TranscriptSeek.linkify(row.text))
         } else {
             let name = row.speaker.flatMap { renamed[$0] } ?? row.name ?? ""
             let color = speakerColor(row, name: name)

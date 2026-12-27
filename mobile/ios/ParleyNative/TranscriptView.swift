@@ -858,20 +858,19 @@ extension MarkdownUI.Theme {
             .markdownMargin(top: 8, bottom: 14)
         }
         .table { configuration in
-            // Wide tables scroll sideways instead of squeezing their columns.
-            ScrollView(.horizontal, showsIndicators: false) {
-                configuration.label
-                    .fixedSize(horizontal: false, vertical: true)
-                    .markdownTableBorderStyle(.init(color: Theme.Colors.separator))
-                    .markdownTableBackgroundStyle(.alternatingRows(Color.clear, Theme.Colors.surface))
-            }
-            .markdownMargin(top: 8, bottom: 14)
+            // Tables in messages, documents and saved messages are drawn by `MarkdownTableView`; this styling is
+            // only a fallback. No sideways scroll view or fixed cell widths: those measured rows one line tall and
+            // then wrapped them, so rows overlapped (2026-12-27).
+            configuration.label
+                .fixedSize(horizontal: false, vertical: true)
+                .markdownTableBorderStyle(.init(color: Theme.Colors.separator))
+                .markdownTableBackgroundStyle(.alternatingRows(Color.clear, Theme.Colors.surface))
+                .markdownMargin(top: 8, bottom: 14)
         }
         .tableCell { configuration in
             configuration.label
                 .markdownTextStyle { if configuration.row == 0 { FontWeight(.semibold) } }
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(minWidth: 90, maxWidth: 240, alignment: .leading)
                 .padding(.vertical, 7)
                 .padding(.horizontal, 11)
         }
@@ -1543,7 +1542,7 @@ private struct AgentReply: View {
             } else if let quote {
                 MessageText(markdown: part.text, onQuote: quote)
             } else {
-                Markdown(part.text).markdownTheme(.parley).textSelection(.enabled)
+                MarkdownWithTables(markdown: part.text).textSelection(.enabled)
             }
         }
     }

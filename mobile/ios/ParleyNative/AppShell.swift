@@ -752,7 +752,7 @@ struct PinsSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(for: PinnedMessage.self) { pin in
                 ScrollView {
-                    Markdown(pin.text).markdownTheme(.parley).textSelection(.enabled)
+                    MarkdownWithTables(markdown: pin.text).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(Theme.Space.lg)
                 }

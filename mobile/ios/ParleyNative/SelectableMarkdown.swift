@@ -36,6 +36,30 @@ struct MessageText: View {
     }
 }
 
+/// Markdown drawn by MarkdownUI (documents, saved messages, replies with no composer to quote into), except its tables,
+/// which are drawn by `MarkdownTableView` like a message's.
+struct MarkdownWithTables: View {
+    let markdown: String
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        let parts = MarkdownAttributed.splitTables(markdown)
+        if !parts.contains(where: { $0.isTable && MarkdownTable.parse($0.text) != nil }) {
+            Markdown(markdown).markdownTheme(.parley)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                    if part.isTable, let table = MarkdownTable.parse(part.text) {
+                        MarkdownTableView(table: table, onQuote: nil, openURL: { openURL($0) })
+                    } else {
+                        Markdown(part.text).markdownTheme(.parley)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A non-editable, selectable text view that sizes to its text, with Quote first in its selection menu.
 struct SelectableAttributedText: UIViewRepresentable {
     let text: NSAttributedString
@@ -86,14 +110,15 @@ struct SelectableAttributedText: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
-        var onQuote: (String) -> Void = { _ in }
+        /// nil where there is no composer to quote into: the menu is the system's alone.
+        var onQuote: ((String) -> Void)?
         var openURL: (URL) -> Void = { _ in }
 
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-            guard range.length > 0 else { return UIMenu(children: suggestedActions) }
+            guard range.length > 0, onQuote != nil else { return UIMenu(children: suggestedActions) }
             let passage = (textView.text as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
             let quote = UIAction(title: "Quote", image: UIImage(systemName: "text.quote")) { [weak self, weak textView] _ in
-                self?.onQuote(passage)
+                self?.onQuote?(passage)
                 textView?.selectedRange = NSRange(location: 0, length: 0)
             }
             return UIMenu(children: [quote] + suggestedActions)
@@ -113,7 +138,7 @@ struct SelectableAttributedText: UIViewRepresentable {
 /// be read as columns at this width is stacked as "Header: value" lines. Each cell is its own selectable text view.
 struct MarkdownTableView: UIViewRepresentable {
     let table: MarkdownTable
-    let onQuote: (String) -> Void
+    let onQuote: ((String) -> Void)?
     let openURL: (URL) -> Void
 
     func makeCoordinator() -> SelectableAttributedText.Coordinator { SelectableAttributedText.Coordinator() }
