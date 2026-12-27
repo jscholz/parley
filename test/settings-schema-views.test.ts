@@ -86,6 +86,45 @@ test('a corrupted cache or device snapshot reads as defaults, key by key', async
   assert.equal(got.listenSttEngine, 'local');   // the retired 'server' value still migrates
 });
 
+test('a bad YAML seed served by the real config snapshot is never written to the database', async () => {
+  const { frontendConfigSnapshot } = await import('../proxy/parley/frontend-config.ts');
+  globalThis.fetch = (async (url: string, init?: { method?: string; body?: string }) => {
+    if (init?.method === 'PUT') puts.push([decodeURIComponent(String(url).split('/').pop()), JSON.parse(String(init.body)).value]);
+    const settings = String(url).endsWith('/prefs') ? {}
+      : String(url).endsWith('/config') ? frontendConfigSnapshot({ frontend: { streaming: { tts: 'false' }, interaction: { wakeLock: false } } }) : {};
+    return { ok: true, status: 200, json: async () => ({ settings }) };
+  }) as any;
+  puts = [];
+  await settings.reload();
+  const written = puts.map(([k]) => k);
+  assert.ok(!written.includes('tts'), 'the default was persisted in place of the bad seed');
+  assert.deepEqual(puts.find(([k]) => k === 'wakeLock'), ['wakeLock', false]);
+});
+
+test('each read fallback warns once per key per boot, naming the type, never the value', async () => {
+  const warned: string[] = [];
+  const orig = console.warn;
+  console.warn = (...a: unknown[]) => { warned.push(a.map(String).join(' ')); };
+  try {
+    globalThis.fetch = (async (url: string) => ({ ok: true, status: 200,
+      json: async () => ({ settings: String(url).endsWith('/prefs') ? { liveVoice: 'secret-yes', meetingAgentEcho: 'Neon' } : {} }) })) as any;
+    await settings.reload();
+    await settings.reload();
+  } finally { console.warn = orig; }
+  const mine = warned.filter((w) => w.includes('[settings]'));
+  // (keys no earlier test in this boot has warned about)
+  assert.equal(mine.filter((w) => w.includes('liveVoice')).length, 1, mine.join('\n'));
+  assert.equal(mine.filter((w) => w.includes('meetingAgentEcho')).length, 1, mine.join('\n'));
+  assert.ok(mine.some((w) => w.includes('liveVoice') && w.includes('string')));
+  assert.ok(!mine.some((w) => w.includes('secret-yes') || w.includes('Neon')), 'a value leaked into the log');
+});
+
+test('proxy passes an inherited property name through as an unknown key', async () => {
+  const r = await put('toString', { value: 'x' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.forwarded, [{ key: 'toString', value: 'x' }]);
+});
+
 // ── Proxy write path: PUT /api/parley/prefs/<key> ─────────────────────
 const parley = await import('../proxy/parley/index.ts');
 const delegate = await import('../proxy/parley/notifications/delegate.ts');

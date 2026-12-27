@@ -211,6 +211,19 @@ const DEFAULTS = settingsDefaults();
 /** Settings stored in localStorage rather than synced (scope 'device'). */
 const PER_DEVICE_KEYS = new Set<string>(keysWithScope('device'));
 
+/** A stored value of the wrong type falls back to its default — say so,
+ *  once per key per page load, in the console and the debug log (relayed
+ *  to the server with ?debug-relay=1). The key and the type found only:
+ *  never the value, which may be private. */
+const warnedKeys = new Set<string>();
+function warnBadStored(key: string, found: string): void {
+  if (warnedKeys.has(key)) return;
+  warnedKeys.add(key);
+  const msg = `[settings] ${key}: ignored a stored ${found} value of the wrong type; using the default`;
+  console.warn(msg);
+  try { log(msg); } catch { /* no log sink yet */ }
+}
+
 /** The synced settings — every DEFAULTS key that isn't per-device. These
  *  live in parley.db (`user_settings`) and sync across devices. The set
  *  matches proxy/parley/frontend-config.ts FRONTEND_SETTINGS. */
@@ -328,7 +341,7 @@ function applyPerDevice(): void {
       for (const k of PER_DEVICE_KEYS) {
         if (Object.prototype.hasOwnProperty.call(stored, k)) {
           // The retired 'server' listen engine is migrated just below.
-          (current as any)[k] = k === 'listenSttEngine' && stored[k] === 'server' ? 'server' : readSetting(k, stored[k]);
+          (current as any)[k] = k === 'listenSttEngine' && stored[k] === 'server' ? 'server' : readSetting(k, stored[k], warnBadStored);
         }
       }
     }
@@ -379,7 +392,7 @@ function applyCachedSynced(): void {
     Object.assign(cached, migrateCallPrefs(cached), migrateDocTabsPrefix(cached));
     for (const k of syncedKeys()) {
       if (Object.prototype.hasOwnProperty.call(cached, k)) {
-        (current as any)[k] = readSetting(k, cached[k]);
+        (current as any)[k] = readSetting(k, cached[k], warnBadStored);
       }
     }
   } catch {}
@@ -453,7 +466,7 @@ async function revalidate(): Promise<void> {
             // A wrong-typed row reads as the default; the row itself is left
             // alone (still present, so the YAML seed doesn't overwrite it).
             dbSettings[k] = s[k];
-            (current as any)[k] = readSetting(k, s[k]);
+            (current as any)[k] = readSetting(k, s[k], warnBadStored);
           }
         }
       }
@@ -478,7 +491,9 @@ async function revalidate(): Promise<void> {
           const cfg = j?.settings || {};
           for (const k of missing) {
             if (!Object.prototype.hasOwnProperty.call(cfg, k)) continue;
-            if (!isValidStored(k, cfg[k])) continue;   // a bad seed is never applied or written
+            // A bad seed is never applied or written (the proxy already
+            // leaves it out of the config response; older proxies don't).
+            if (!isValidStored(k, cfg[k])) { readSetting(k, cfg[k], warnBadStored); continue; }
             if (!dbOk && (k === 'callOffRecord' || k === 'callKeepAudio')) continue;
             // A failed prefs read cannot authorize replacing a cached name (even an empty one).
             if (!dbOk && (k === 'agentName' || k === 'meetingAgentSpeak') && supports('user-settings') !== false) continue;

@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import {
   SETTINGS, OTHER_PREFS_ROWS, RETIRED_SETTINGS, keysWithScope, settingsDefaults,
   frontendSettingsTable, validateSetting, readSetting, isValidStored,
+  type SyncedSettingKey,
 } from './settingsSchema.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -132,3 +133,41 @@ test('valid values pass unchanged; write trims profile text, numeric text become
   assert.equal(readSetting('theme', 'auto'), 'auto');
   assert.equal(validateSetting('notASetting', 1).ok, false);
 });
+
+// ── Review round (54bff6c2) ───────────────────────────────────────────
+
+test('inherited property names are unknown keys, not a TypeError', () => {
+  for (const key of ['__proto__', 'constructor', 'toString', 'valueOf', 'hasOwnProperty']) {
+    assert.equal(validateSetting(key, 'x').ok, false, key);
+    assert.equal(readSetting(key, 'x'), undefined, key);
+    assert.equal(isValidStored(key, 'x'), false, key);
+  }
+});
+
+test('defaults are handed out as fresh copies', () => {
+  const a = settingsDefaults();
+  (a.agentAliases as string[]).push('Leak');
+  (a.ttsVoices as Record<string, string>).leak = 'x';
+  const b = settingsDefaults();
+  assert.deepEqual(b.agentAliases, []);
+  assert.deepEqual(b.ttsVoices, {});
+  assert.notEqual(frontendSettingsTable().agentAliases.default, frontendSettingsTable().agentAliases.default);
+  assert.notEqual(readSetting('ttsVoices', 5), readSetting('ttsVoices', 5));
+  assert.deepEqual(SETTINGS.agentAliases.default, []);
+});
+
+test('a read fallback reports the key and the type found, never the value', () => {
+  const seen: [string, string][] = [];
+  const on = (key: string, found: string) => { seen.push([key, found]); };
+  assert.equal(readSetting('callOffRecord', 'secret-true', on), false);
+  assert.equal(readSetting('bargeVadThreshold', 50, on), 0.5);
+  assert.equal(readSetting('theme', 'Dark', on), 'dark');
+  assert.equal(readSetting('voice', 'aura-2-luna-en', on), 'aura-2-luna-en');
+  assert.deepEqual(seen, [['callOffRecord', 'string'], ['bargeVadThreshold', 'number out of range'], ['theme', 'string not allowed']]);
+});
+
+// Typecheck-time guard: only synced keys are YAML/FRONTEND_SETTINGS keys.
+const syncedOk: SyncedSettingKey = 'tts';
+// @ts-expect-error a device key is not a synced key
+const deviceNotSynced: SyncedSettingKey = 'micDevice';
+void syncedOk; void deviceNotSynced;

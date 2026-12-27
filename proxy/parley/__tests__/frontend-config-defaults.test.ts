@@ -86,3 +86,22 @@ test('explicitly empty profile wins over deployment seed and speech mode is vali
   assert.equal(coerceValue('meetingAgentSpeak', 'free'), 'free');
   assert.throws(() => coerceValue('meetingAgentSpeak', 'always'));
 });
+
+test('a bad yaml seed is left out of the config response, never served as the default', async () => {
+  const { frontendConfigSnapshot } = await import('../frontend-config.ts');
+  const cfg = { frontend: { streaming: { tts: 'false', voice: 'aura-2-luna-en' }, interaction: { audioFeedbackVolume: 85 } } };
+  const wire = frontendConfigSnapshot(cfg);
+  assert.equal('tts' in wire, false);
+  assert.equal('audioFeedbackVolume' in wire, false);
+  assert.equal(wire.voice, 'aura-2-luna-en');
+  assert.equal(wire.silenceSec, 30);                 // absent yaml key: the built-in default, as before
+  assert.equal(readAllFrontend(cfg).tts, true);       // server-internal readers still get a usable value
+});
+
+test('an invalid yaml call flag does not hide the legacy liveCallSave value', () => {
+  const snap = readAllFrontend({ frontend: { composer: { liveCallSave: 'off', callOffRecord: 'true', callKeepAudio: 3 } } });
+  assert.equal(snap.callOffRecord, true);
+  assert.equal(snap.callKeepAudio, false);
+  const full = readAllFrontend({ frontend: { composer: { liveCallSave: 'full', callKeepAudio: 'yes' } } });
+  assert.equal(full.callKeepAudio, true);
+});

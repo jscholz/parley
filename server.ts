@@ -48,6 +48,7 @@ import { initSetup, handleSetupStatus, handleSetupApply, handleSetupConnect, han
 import {
   FRONTEND_SETTINGS,
   readAllFrontend,
+  frontendConfigSnapshot,
   coerceValue,
   writeOne as writeFrontendSetting,
   persist as persistDeployDoc,
@@ -710,9 +711,10 @@ async function handleKeytermsGet(_req, res) {
 }
 
 /** GET /api/parley/config — flat snapshot of every PWA setting
- *  with its current value (yaml override or built-in default). */
+ *  with its current value (yaml override or built-in default). A yaml
+ *  value of the wrong type is left out, so no client seeds it. */
 function handleParleyConfigGet(_req, res) {
-  const snapshot = readAllFrontend(DEPLOY_CFG);
+  const snapshot = frontendConfigSnapshot(DEPLOY_CFG);
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
   res.end(JSON.stringify({ settings: snapshot }));
 }

@@ -19,28 +19,47 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import YAML from 'yaml';
 import { readEnv } from '../env.mjs';
-import { frontendSettingsTable, readSetting, validateSetting, type SettingKey } from '../../src/settingsSchema.ts';
+import { frontendSettingsTable, isValidStored, readSetting, validateSetting, type SettingKey, type SyncedSettingKey } from '../../src/settingsSchema.ts';
 
 /** Each synced setting's category in the yaml + its built-in default,
  *  DERIVED from the shared table src/settingsSchema.ts (the client's
  *  DEFAULTS come from the same rows). The default is the fallback when a
  *  fresh deployment doesn't have the yaml key set; once written, the yaml
  *  value wins. Add or change a setting in settingsSchema.ts, not here. */
-export const FRONTEND_SETTINGS = frontendSettingsTable() as Record<SettingKey, { category: string; default: any }>;
+export const FRONTEND_SETTINGS = frontendSettingsTable() as Record<SyncedSettingKey, { category: string; default: any }>;
 
-export type FrontendSettingKey = SettingKey;
+export type FrontendSettingKey = SyncedSettingKey;
 export type FrontendSettingValue = string | number | boolean | string[] | Record<string, string>;
 
 /** Resolve the current value for one setting from a yaml-doc-as-JS.
  *  Returns the built-in default when the yaml doesn't have the key or its
  *  value has the wrong type for the setting (numeric text is its number). */
+const warnedYaml = new Set<string>();
+function warnBadYaml(key: string, found: string): void {
+  if (warnedYaml.has(key)) return;   // once per key per process
+  warnedYaml.add(key);
+  console.warn(`[config] parley.config.yaml frontend ${key}: ignored a ${found} value of the wrong type; using the default`);
+}
+
+function yamlValue(cfg: any, key: FrontendSettingKey): { present: boolean; raw?: unknown } {
+  const cat = cfg?.frontend?.[FRONTEND_SETTINGS[key].category];
+  return cat && Object.prototype.hasOwnProperty.call(cat, key) ? { present: true, raw: cat[key] } : { present: false };
+}
+
 function readOne(cfg: any, key: FrontendSettingKey): FrontendSettingValue {
-  const meta = FRONTEND_SETTINGS[key];
-  const cat = cfg?.frontend?.[meta.category];
-  if (cat && Object.prototype.hasOwnProperty.call(cat, key)) {
-    return readSetting(key, cat[key]) as FrontendSettingValue;
+  const y = yamlValue(cfg, key);
+  if (y.present) return readSetting(key, y.raw, warnBadYaml) as FrontendSettingValue;
+  return readSetting(key, undefined) as FrontendSettingValue;   // a fresh copy of the default
+}
+
+/** Yaml keys whose value has the wrong type for the setting. */
+function invalidYamlKeys(cfg: any): Set<string> {
+  const out = new Set<string>();
+  for (const k of Object.keys(FRONTEND_SETTINGS) as FrontendSettingKey[]) {
+    const y = yamlValue(cfg, k);
+    if (y.present && !isValidStored(k, y.raw)) out.add(k);
   }
-  return meta.default as FrontendSettingValue;
+  return out;
 }
 
 /** Build the flat `{key: value}` snapshot the PWA consumes. */
@@ -50,10 +69,28 @@ export function readAllFrontend(cfg: any): Record<string, FrontendSettingValue> 
     out[k] = readOne(cfg, k);
   }
   const composer = cfg?.frontend?.composer;
-  if (composer?.liveCallSave === 'full' && composer.callKeepAudio == null) out.callKeepAudio = true;
-  if (composer?.liveCallSave === 'off' && composer.callOffRecord == null) out.callOffRecord = true;
+  // An absent OR wrong-typed explicit flag leaves the legacy value in charge.
+  if (composer?.liveCallSave === 'full' && !isValidStored('callKeepAudio', composer.callKeepAudio)) out.callKeepAudio = true;
+  if (composer?.liveCallSave === 'off' && !isValidStored('callOffRecord', composer.callOffRecord)) out.callOffRecord = true;
   if (cfg?.frontend?.streaming?.agentName === undefined) {
     out.agentName = String(readEnv('PARLEY_AGENT_LABEL') || cfg?.app?.agent_label || '').trim().slice(0, 64);
+  }
+  return out;
+}
+
+/** GET /api/parley/config's `settings`: readAllFrontend minus any yaml
+ *  seed of the wrong type. Clients write a seed they are served into the
+ *  database once (and the database wins forever after), so a bad seed must
+ *  be absent, not replaced by the default — otherwise the default would be
+ *  persisted as if it were the operator's choice. A call flag derived from
+ *  the legacy liveCallSave stays (that value is valid). */
+export function frontendConfigSnapshot(cfg: any): Record<string, FrontendSettingValue> {
+  const out = readAllFrontend(cfg);
+  const composer = cfg?.frontend?.composer;
+  for (const k of invalidYamlKeys(cfg)) {
+    const legacy = (k === 'callKeepAudio' && composer?.liveCallSave === 'full')
+      || (k === 'callOffRecord' && composer?.liveCallSave === 'off');
+    if (!legacy) delete out[k];
   }
   return out;
 }
@@ -61,7 +98,7 @@ export function readAllFrontend(cfg: any): Record<string, FrontendSettingValue> 
 /** Validate + coerce a write against the setting's declared type
  *  (src/settingsSchema.ts). Throws on a wrong-typed value — callers map it
  *  to a 400 and nothing is stored. */
-export function coerceValue(key: FrontendSettingKey, raw: unknown): FrontendSettingValue {
+export function coerceValue(key: SettingKey, raw: unknown): FrontendSettingValue {
   const r = validateSetting(key, raw);
   if (r.ok === false) throw new Error((r as { error: string }).error);
   return r.value as FrontendSettingValue;

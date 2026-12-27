@@ -156,8 +156,15 @@ type ValueOf<T> =
 
 export type SettingsValues = { -readonly [K in SettingKey]: ValueOf<(typeof SETTINGS)[K]['type']> };
 
+/** Keys with scope 'synced' (the proxy's FRONTEND_SETTINGS / yaml keys). */
+export type SyncedSettingKey = { [K in SettingKey]: (typeof SETTINGS)[K]['scope'] extends 'synced' ? K : never }[SettingKey];
+
 const SPECS: Record<string, SettingSpec> = SETTINGS;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+/** Own-property lookup: inherited names (`__proto__`, `toString`) are unknown keys. */
+const specOf = (key: string): SettingSpec | undefined => (own(SPECS, key) ? SPECS[key] : undefined);
+/** A fresh copy of a default, so no caller can mutate the table's own list/map. */
+const fresh = (v: unknown): unknown => (Array.isArray(v) ? [...v] : v && typeof v === 'object' ? { ...v } : v);
 
 export function isSettingKey(key: string): key is SettingKey { return own(SETTINGS, key); }
 
@@ -168,18 +175,23 @@ export function keysWithScope(scope: SettingScope): SettingKey[] {
 /** Built-in default of every key (the client's DEFAULTS). */
 export function settingsDefaults(): SettingsValues {
   const out: Record<string, unknown> = {};
-  for (const k of Object.keys(SETTINGS)) out[k] = SPECS[k].default;
+  for (const k of Object.keys(SETTINGS)) out[k] = fresh(SPECS[k].default);
   return out as SettingsValues;
 }
 
 /** The proxy's view: synced keys with their YAML category and default. */
-export function frontendSettingsTable(): Record<string, { category: string; default: unknown }> {
+export function frontendSettingsTable(): Record<SyncedSettingKey, { category: string; default: unknown }> {
   const out: Record<string, { category: string; default: unknown }> = {};
-  for (const k of keysWithScope('synced')) out[k] = { category: SPECS[k].category, default: SPECS[k].default };
-  return out;
+  for (const k of keysWithScope('synced')) out[k] = { category: SPECS[k].category, default: fresh(SPECS[k].default) };
+  return out as Record<SyncedSettingKey, { category: string; default: unknown }>;
 }
 
-export type Checked = { ok: true; value: unknown } | { ok: false; error: string };
+export type Checked = { ok: true; value: unknown } | { ok: false; error: string; found?: string };
+
+/** The JSON type of a value, for diagnostics that must not carry the value. */
+export function typeOf(raw: unknown): string {
+  return raw === null ? 'null' : Array.isArray(raw) ? 'array' : typeof raw;
+}
 
 const numeric = (raw: unknown): number | undefined => {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : undefined;
@@ -189,21 +201,23 @@ const numeric = (raw: unknown): number | undefined => {
 };
 
 function check(key: string, raw: unknown, write: boolean): Checked {
-  const spec = SPECS[key];
+  const spec = specOf(key);
   if (!spec) return { ok: false, error: `unknown setting ${key}` };
   const t = spec.type;
-  const bad = (what: string): Checked => ({ ok: false, error: `expected ${what} for ${key}; got ${JSON.stringify(raw) ?? typeof raw}` });
+  const bad = (what: string, found = typeOf(raw)): Checked => ({ ok: false, error: `expected ${what} for ${key}; got ${JSON.stringify(raw) ?? typeof raw}`, found });
   switch (t.kind) {
     case 'boolean':
       return typeof raw === 'boolean' ? { ok: true, value: raw } : bad('boolean');
     case 'number': {
       const n = numeric(raw);
       const range = `number${t.min != null ? ` >= ${t.min}` : ''}${t.max != null ? ` <= ${t.max}` : ''}`;
-      if (n === undefined || (t.min != null && n < t.min) || (t.max != null && n > t.max)) return bad(range);
+      if (n === undefined) return bad(range);
+      if ((t.min != null && n < t.min) || (t.max != null && n > t.max)) return bad(range, 'number out of range');
       return { ok: true, value: n };
     }
     case 'enum':
-      return typeof raw === 'string' && t.values.includes(raw) ? { ok: true, value: raw } : bad(t.values.join(' | '));
+      if (typeof raw === 'string' && t.values.includes(raw)) return { ok: true, value: raw };
+      return bad(t.values.join(' | '), typeof raw === 'string' ? 'string not allowed' : typeOf(raw));
     case 'string': {
       if (typeof raw !== 'string') return bad('string');
       const text = t.trim ? raw.trim() : raw;
@@ -234,11 +248,15 @@ function check(key: string, raw: unknown, write: boolean): Checked {
 export function validateSetting(key: string, raw: unknown): Checked { return check(key, raw, true); }
 
 /** Read-side check (client): a stored value if its shape is right (numeric
- *  text becomes its number), else the key's default. Never transforms a
- *  valid value otherwise. */
-export function readSetting(key: string, raw: unknown): unknown {
+ *  text becomes its number), else a fresh copy of the key's default. Never
+ *  transforms a valid value otherwise. `onInvalid` hears about a fallback
+ *  with the key and the TYPE found (never the value, which may be private). */
+export function readSetting(key: string, raw: unknown, onInvalid?: (key: string, found: string) => void): unknown {
   const r = check(key, raw, false);
-  return r.ok ? r.value : SPECS[key]?.default;
+  if (r.ok) return r.value;
+  const spec = specOf(key);
+  if (spec && onInvalid) onInvalid(key, (r as { found?: string }).found ?? typeOf(raw));
+  return spec ? fresh(spec.default) : undefined;
 }
 
 /** Is `raw` a usable stored value for `key`? */
