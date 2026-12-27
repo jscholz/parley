@@ -160,8 +160,21 @@ def test_aliases_carried_on_canonical_row(plugin):
         pytest.skip("hermes_cli not importable in this test env")
     by_name = {r["name"]: r for r in rows}
     assert "sethome" in by_name, "expected /sethome in the catalog"
-    assert "set-home" in by_name["sethome"]["aliases"]
-    assert "set-home" not in by_name, "alias must not be a top-level row"
+    # Which commands have aliases is Hermes' data, not ours: 0.23.4 had
+    # ``set-home`` as an alias of /sethome, 1.0.7 moved it to
+    # RETIRED_COMMANDS (it now only answers "use /sethome") and keeps no
+    # alias on /sethome. Assert the contract against whatever the
+    # installed registry declares (2026-12-27, Hermes 1.0.7 rehearsal).
+    from hermes_cli.commands import COMMAND_REGISTRY  # type: ignore
+    hidden = set(plugin._PARLEY_HIDDEN_COMMANDS)
+    aliased = [c for c in COMMAND_REGISTRY
+               if c.aliases and c.name in by_name and c.name not in hidden]
+    assert aliased, "expected at least one visible command with an alias"
+    for cmd in aliased:
+        row = by_name[cmd.name]
+        assert row["aliases"] == list(cmd.aliases), cmd.name
+        for alias in cmd.aliases:
+            assert alias not in by_name, f"alias {alias!r} must not be a top-level row"
 
 
 def test_args_hint_and_subcommands_propagate(plugin):
