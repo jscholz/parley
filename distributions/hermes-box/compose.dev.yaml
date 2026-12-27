@@ -1,0 +1,50 @@
+# Develop against a running box with a Parley checkout bind-mounted over the
+# code baked into the image. Data, Hermes and memory stay the box's; node
+# packages and the audio bridge's Python stay the image's (copied into two
+# volumes on every `up`); everything else under /opt/parley is the checkout.
+#
+#   PARLEY_DEV_CHECKOUT=$HOME/code/parley \
+#     docker compose -f distributions/hermes-box/compose.yaml \
+#                    -f distributions/hermes-box/compose.dev.yaml up -d --no-build
+#
+# Add your other overrides (ports, data mounts) as further -f files. The
+# checkout is mounted whole (one directory, so `npm run build` replacing
+# build/ and editors saving by rename stay visible). It needs `node_modules/`
+# and `audio-bridge/.venv/` directories as mount points (any `npm ci` / host
+# venv provides them; their contents are hidden, not used). What to rebuild or
+# restart after which change, and permissions: README.md, "Developing against a box".
+services:
+  parley-box:
+    volumes:
+      # (the launch scripts the box runs are /opt/parley-box/{service,settings}.sh,
+      # outside this mount: changing distributions/common/*.sh needs an image build)
+      - ${PARLEY_DEV_CHECKOUT:?set PARLEY_DEV_CHECKOUT to a Parley checkout}:/opt/parley:ro
+      - parley-dev-node-modules:/opt/parley/node_modules
+      - parley-dev-audio-venv:/opt/parley/audio-bridge/.venv
+    depends_on:
+      parley-dev-deps:
+        condition: service_completed_successfully
+
+  # One-shot: refresh both volumes from the image on every `up` (~400 MB, a
+  # few seconds), so a rebuilt image's packages are always the ones used.
+  parley-dev-deps:
+    image: ${PARLEY_BOX_IMAGE:-parley-box}
+    network_mode: none
+    restart: "no"
+    user: "0"
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        for p in node_modules:/n audio-bridge/.venv:/v; do
+          src=/opt/parley/$${p%%:*}; dst=$${p##*:}
+          find "$$dst" -mindepth 1 -delete
+          cp -a "$$src/." "$$dst/"
+        done
+    volumes:
+      - parley-dev-node-modules:/n
+      - parley-dev-audio-venv:/v
+
+volumes:
+  parley-dev-node-modules:
+  parley-dev-audio-venv:

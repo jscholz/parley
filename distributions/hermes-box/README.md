@@ -19,6 +19,53 @@ Move any local env files from the old `docker` directory beside this Compose
 file. Keep using the same `-p` or `COMPOSE_PROJECT_NAME` if you set one.
 The default project remains `docker`, so Compose reuses `docker_parley-box-data`.
 
+## Developing against a box
+
+Run a box on your own Parley checkout instead of the code baked into the image:
+
+```
+PARLEY_DEV_CHECKOUT=$HOME/code/parley \
+  docker compose -f distributions/hermes-box/compose.yaml \
+                 -f distributions/hermes-box/compose.dev.yaml up -d --no-build
+```
+
+[`compose.dev.yaml`](compose.dev.yaml) mounts the whole checkout read-only
+over `/opt/parley`: proxy and server (`server.ts`, `proxy/`, the `src/`
+modules it imports), the web build (`build/`, `styles/`, `assets/`, `sw.js`,
+`manifest.json`), the Hermes plugin (`backends/hermes/plugin`, which
+`/opt/data/plugins/parley` links to), `skills/` and the audio bridge's code.
+One directory mount, so a rebuild that replaces `build/` and an editor that
+saves by renaming stay visible (single-file mounts would keep the old file).
+Two things stay the image's: `node_modules/` and `audio-bridge/.venv/`, copied
+from the image into two volumes by a one-shot service on every `up`. The
+checkout needs both directories to exist as mount points (`npm ci` and a host
+venv create them; what is in them is hidden, not used). The launch scripts the
+box runs are `/opt/parley-box/{service,settings}.sh`, outside the mount. Data,
+Hermes and memory are untouched; add your usual `-f` overrides (ports, data).
+
+| You changed | Then |
+|---|---|
+| web code (`src/`, `styles/`, `index.html`, `assets/`) | `npm run build` in the checkout; served on the next page load (reload past the service worker) |
+| proxy (`server.ts`, `proxy/`, `src/` modules the proxy imports) | `docker exec <box> /command/s6-svc -r /run/service/parley-proxy` |
+| audio bridge Python | `docker exec <box> /command/s6-svc -r /run/service/parley-audio` |
+| Hermes plugin or `skills/` | `docker restart <box>` (~15 s). The gateway is the container's main program; the s6 `main-hermes` service is a placeholder, and restarting it does not restart the gateway |
+| `package.json` dependencies, `audio-bridge/requirements.txt`, plugin `pip_dependencies`, the Dockerfile, `distributions/common/*.sh`, `rootfs/` | rebuild the image, then `up` again (the volumes are refreshed from the new image) |
+
+Permissions: the box's services run as uid 10000 (`hermes`), so everything in
+the checkout must be world-readable (files `o+r`, directories `o+rx`). The
+default umask (002/022) does that. A checkout written under `umask 077` is not
+readable: `chmod -R o+rX` it. Never chown the checkout to 10000. Build on the
+host as yourself; nothing in the container writes to the checkout. A `.env` in
+the checkout is not read (the box sets `PARLEY_ENV_FILE`).
+
+Back to the image: run `up -d --force-recreate --remove-orphans` without
+`-f compose.dev.yaml`, then `docker volume rm <project>_parley-dev-node-modules
+<project>_parley-dev-audio-venv`.
+
+Tested 2026-12-27 on a rehearsal box with a throwaway clone: a web
+string after `npm run build` (no restart), a proxy string after the proxy
+restart, the audio bridge restart, and a plugin string after `docker restart`.
+
 ## How the images share Parley
 
 The [shared Dockerfile](../common/Dockerfile) builds the web app and proxy

@@ -16,7 +16,7 @@ export PARLEY_AUDIO_PORT="${PARLEY_AUDIO_PORT:-8643}"
 export PARLEY_AUDIO_BRIDGE_URL="${PARLEY_AUDIO_BRIDGE_URL:-http://127.0.0.1:${PARLEY_AUDIO_PORT}}"
 export PARLEY_HOME="${PARLEY_HOME:-$HOME_DIR/parley}"
 export PARLEY_ENV_FILE="$PARLEY_HOME/parley.env"
-. /opt/parley/settings.sh
+. /opt/parley-box/settings.sh
 export HOST="${PARLEY_BOX_HOST:-127.0.0.1}"
 export PORT="${PARLEY_BOX_PORT:-3001}"
 export HOME="$HOME_DIR"

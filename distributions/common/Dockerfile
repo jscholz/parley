@@ -170,6 +170,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends libvulkan1 && r
  && /opt/llama.cpp/llama-server --list-devices >/dev/null 2>&1
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
 
+# PDF pages for the agent: the plugin's PDF rasterizer and the parley-pdf-rasterize
+# skill shell out to pdftoppm, text extraction to pdftotext (poppler-utils).
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/* \
+ && pdftoppm -v 2>&1 | grep -q poppler && pdftotext -v 2>&1 | grep -q poppler
+
 # The s6 startup scripts source settings.sh before dropping privileges.
 # Keep the app tree root-owned and store writable state under PARLEY_HOME.
 COPY --from=web /opt/parley /opt/parley
@@ -178,7 +183,10 @@ COPY --chown=hermes:hermes skills/ skills/
 RUN ./install-audio.sh
 
 COPY distributions/hermes-box/rootfs/ /
-RUN chmod 0755 /etc/cont-init.d/03-parley-box \
+# The launch scripts also live outside /opt/parley, so a Parley checkout can be
+# bind-mounted over /opt/parley for development (compose.dev.yaml).
+RUN cp /opt/parley/service.sh /opt/parley/settings.sh /opt/parley-box/ \
+ && chmod 0755 /etc/cont-init.d/03-parley-box \
       /etc/s6-overlay/s6-rc.d/*/run /etc/s6-overlay/s6-rc.d/*/finish \
       /opt/parley-box/*.sh /opt/parley-box/*.py /opt/parley-box/memory/*.sh /opt/parley-box/memory/*.py \
       /opt/parley-box/backup/*.py /usr/local/bin/parley-box-backup /usr/local/bin/parley-box-restore \
