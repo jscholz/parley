@@ -3301,7 +3301,9 @@ class ParleyAdapter(BasePlatformAdapter):
             self._background = _background.BackgroundMonitor(
                 publish=lambda env: _route_events.publish_out_of_turn(self, env),
                 has_subscribers=lambda: bool(self._event_subscribers),
-                resolve_session_id=self._resolve_chat_id_from_session_id,
+                # Raises on a missing/unreadable store: ownership then fails
+                # closed (no presence, no stop) and is retried with backoff.
+                resolve_session_id=lambda sid: _background.resolve_chat_in_store(self._state_db_path, sid),
                 can_resolve=lambda: self._state_db_path is not None and self._state_db_path.exists(),
                 own_home=own_home,
             )

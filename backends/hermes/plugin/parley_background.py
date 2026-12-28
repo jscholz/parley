@@ -73,6 +73,12 @@ PROGRESS_THROTTLE_S = 10.0
 KEEPALIVE_S = 20.0
 TTL_S = 45
 
+# A record whose spawner session is not (yet) found is looked up again after
+# this long; a lookup that FAILED (store locked, missing) backs off from one
+# poll interval, doubling, up to the cap — never cached as "not ours".
+NEGATIVE_RETRY_S = 30.0
+MAX_BACKOFF_S = 60.0
+
 FALLBACK_LABEL = "Background work"
 LABEL_WORDS = 6
 CHILD_LABEL_WORDS = 10
@@ -214,8 +220,9 @@ class Snapshot(NamedTuple):
     by_chat: Dict[str, List[Dict[str, Any]]]
     # chat → the distinct interrupt selectors of its stoppable records.
     routes: Dict[str, List[Tuple[str, str]]]
-    # delegation id → chat (None: not ours), to skip re-mapping next poll.
-    known: Dict[str, Optional[str]]
+    # delegation id → (chat | None, retry_at, backoff_s): a found chat is
+    # kept; "not ours" and failed lookups are retried at retry_at.
+    known: Dict[str, Tuple[Optional[str], float, float]]
 
 
 class _ChatState:
@@ -263,9 +270,9 @@ class BackgroundMonitor:
         self._chats: Dict[str, _ChatState] = {}
         self._snapshot_at = 0.0
         self._list_cache: Optional[Tuple[float, Dict[str, List[Dict[str, Any]]]]] = None
-        # delegation id → chat (or None: not a Parley chat). A record's
-        # routing never changes, so each one is mapped once, not per poll.
-        self._chat_by_unit: Dict[str, Optional[str]] = {}
+        # delegation id → (chat | None, retry_at, backoff_s); see Snapshot.
+        self._chat_by_unit: Dict[str, Tuple[Optional[str], float, float]] = {}
+        self._list_flight: Optional["asyncio.Future[Snapshot]"] = None
         self._logged_errors: set = set()
         self._log_lock = threading.Lock()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -310,14 +317,26 @@ class BackgroundMonitor:
         records = reg.list_async_delegations() or []
         by_chat: Dict[str, List[Dict[str, Any]]] = {}
         selectors: Dict[str, List[Tuple[str, str]]] = {}
-        known: Dict[str, Optional[str]] = {}
+        known: Dict[str, Tuple[Optional[str], float, float]] = {}
         for rec in records:
             if not isinstance(rec, dict) or rec.get("status") not in LIVE_STATES:
                 continue
             did = str(rec.get("delegation_id") or "")
-            chat = cache[did] if did and did in cache else self.chat_for_record(rec)
+            hit = cache.get(did) if did else None
+            if hit is not None and (hit[0] is not None or hit[1] > now):
+                chat, retry_at, backoff = hit
+            else:
+                try:
+                    chat = self.chat_for_record(rec)
+                    # Not ours: look again in a while (its session row may
+                    # simply not have been readable yet). Ours: for good.
+                    retry_at, backoff = (float("inf"), 0.0) if chat else (now + NEGATIVE_RETRY_S, 0.0)
+                except Exception as exc:  # noqa: BLE001 — fail closed, retry with backoff
+                    self._log_once("chat lookup", exc)
+                    backoff = min(MAX_BACKOFF_S, (hit[2] * 2) if hit and hit[2] else POLL_INTERVAL_S)
+                    chat, retry_at = None, now + backoff
             if did:
-                known[did] = chat
+                known[did] = (chat, retry_at, backoff)
             if not chat:
                 continue
             by_chat.setdefault(chat, []).append(unit_from_record(rec, now))
@@ -339,39 +358,29 @@ class BackgroundMonitor:
         return self.snapshot().by_chat
 
     def chat_for_record(self, rec: Dict[str, Any]) -> Optional[str]:
-        """The Parley chat of THIS adapter that owns a record, or None.
+        """The Parley chat of THIS adapter that owns a record; None when it
+        is not ours; RAISES when ownership cannot be established (no store,
+        a read error) — the caller then fails closed and retries.
 
-        Ownership needs both halves: the record's session key is a Parley
-        DM key (anchored), and its spawner's session belongs to that chat
-        in this adapter's own state.db (each profile has its own store, so
-        a delegation from another profile served by the same gateway does
-        not resolve here). Without a session key match, the spawner's
-        session alone decides (a rotated / durable-id key)."""
+        Ownership needs the spawner's session (``parent_session_id`` /
+        ``origin_session_id``) to resolve to a Parley chat in this
+        adapter's own state.db (each profile has its own store) — walking
+        parent links, so a compacted child session counts — and, when the
+        session key is a Parley DM key (anchored), that key's chat to be
+        the same. Nothing is ever trusted on the session key alone."""
         home = rec.get("profile_home")
         if self._own_home and isinstance(home, str) and home and home != self._own_home:
             return None   # 1.0+ stamps the dispatching profile: another one's
+        if not self._can_resolve():
+            raise LookupError("no state store to verify ownership against")
         key_chat = chat_id_from_session_key(rec.get("session_key"))
-        resolvable = False
-        try:
-            resolvable = bool(self._can_resolve())
-        except Exception as exc:  # noqa: BLE001
-            self._log_once("chat lookup", exc)
         for field in ("parent_session_id", "origin_session_id"):
             sid = rec.get(field)
-            if not (isinstance(sid, str) and sid) or not resolvable:
+            if not (isinstance(sid, str) and sid):
                 continue
-            try:
-                chat = self._resolve_session_id(sid)
-            except Exception as exc:  # noqa: BLE001
-                self._log_once("chat lookup", exc)
-                chat = None
+            chat = self._resolve_session_id(sid)
             if chat:
                 return chat if (key_chat is None or key_chat == chat) else None
-        if key_chat and not resolvable:
-            # No store to check against (state.db not found): trust only the
-            # default-profile namespace, the one a single-profile gateway uses.
-            m = _PARLEY_DM_KEY.match(str(rec.get("session_key")))
-            return key_chat if m and m.group("ns") == "agent:main" else None
         return None
 
     # ── diff + publish (loop thread) ──
@@ -436,20 +445,29 @@ class BackgroundMonitor:
                 self._log_once("publish", exc)
         return sent
 
-    async def fresh_units(self, max_age_s: float = POLL_INTERVAL_S) -> Dict[str, List[Dict[str, Any]]]:
+    async def fresh_units(self, max_age_s: float = POLL_INTERVAL_S * 1.5) -> Dict[str, List[Dict[str, Any]]]:
         """Units per chat for a list response: the last poll when it is
-        recent, else a new one (without publishing — the loop does that)."""
+        recent, else one new read shared by every concurrent caller
+        (without publishing — the loop does that). Loop thread only."""
         now = self._clock()
         if now - self._snapshot_at <= max_age_s:
             return self.all_units()
         if self._list_cache and now - self._list_cache[0] <= max_age_s:
             return self._list_cache[1]
+        if self._list_flight is None:
+            self._list_flight = asyncio.ensure_future(asyncio.to_thread(self.snapshot))
+        flight = self._list_flight
         try:
-            snap = await asyncio.to_thread(self.snapshot)
+            snap = await asyncio.shield(flight)
         except Exception as exc:  # noqa: BLE001
             self._log_once("poll", exc)
             return self.all_units()
-        self._list_cache = (now, snap.by_chat)   # back on the loop thread
+        finally:
+            if self._list_flight is flight and flight.done():
+                self._list_flight = None
+        if self._list_cache is None or self._list_cache[0] < now:
+            self._list_cache = (now, snap.by_chat)
+            self._chat_by_unit = {**self._chat_by_unit, **snap.known}   # adopt the mapping
         return snap.by_chat
 
     # ── loop ──
@@ -506,6 +524,10 @@ class BackgroundMonitor:
         snap = self.snapshot()   # this call's own read: no shared state
         units = [u for u in snap.by_chat.get(chat_id, []) if u.get("stoppable")]
         if not units:
+            # Some record's owner could not be checked: refuse rather than
+            # claim nothing runs (it may be this chat's).
+            if any(k[0] is None and k[2] > 0 for k in snap.known.values()):
+                return {"ok": False, "error": "ownership_unverified", "stopped": 0, "units": []}
             return {"ok": False, "error": "nothing_running", "stopped": 0, "units": []}
         stopped = 0
         for session_key, parent in snap.routes.get(chat_id, []):
@@ -514,6 +536,44 @@ class BackgroundMonitor:
         self.poke()
         return {"ok": stopped > 0, "stopped": stopped, "units": [u["id"] for u in units],
                 **({} if stopped else {"error": "not_stopped"})}
+
+
+# ── ownership lookup in this adapter's state.db ──────────────────────
+
+
+def resolve_chat_in_store(db_path, session_id: str) -> Optional[str]:
+    """The Parley chat a hermes session belongs to, walking parent links
+    (a compacted child session has ``user_id`` NULL; its root carries the
+    chat) — the same walk as parley_route_conversations._session_belongs_to_chat.
+    None when the session is not a Parley one. RAISES when the store is
+    missing or unreadable, so the caller fails closed instead of caching
+    "not ours". Read-only; primary-key seeks, bounded depth."""
+    import sqlite3
+    from pathlib import Path
+    from .parley_ids import PARLEY_SOURCE
+
+    if db_path is None or not Path(db_path).exists():
+        raise FileNotFoundError("state.db not found")
+    import contextlib
+    with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)) as conn:
+        row = conn.execute(
+            """
+            WITH RECURSIVE ancestors(id, user_id, source, parent_session_id, depth) AS (
+                SELECT id, user_id, source, parent_session_id, 0
+                  FROM sessions WHERE id = ?
+                UNION ALL
+                SELECT p.id, p.user_id, p.source, p.parent_session_id, ancestors.depth + 1
+                  FROM sessions p
+                  JOIN ancestors ON ancestors.parent_session_id = p.id
+                 WHERE ancestors.depth < 20
+            )
+            SELECT user_id FROM ancestors
+             WHERE user_id IS NOT NULL AND source = ?
+             ORDER BY depth LIMIT 1
+            """,
+            (session_id, PARLEY_SOURCE),
+        ).fetchone()
+    return str(row[0]) if row and row[0] else None
 
 
 # ── HTTP: POST /v1/background/stop ───────────────────────────────────
@@ -548,5 +608,6 @@ async def handle_stop(adapter, request):
         return web.json_response({"ok": False, "error": "stop failed"}, status=500)
     status = 200 if result.get("ok") else (
         501 if result.get("error") == "unsupported" else
-        404 if result.get("error") == "nothing_running" else 409)
+        404 if result.get("error") == "nothing_running" else
+        503 if result.get("error") == "ownership_unverified" else 409)
     return web.json_response({**result, "chat_id": raw.strip()}, status=status)

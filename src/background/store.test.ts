@@ -26,6 +26,7 @@ describe('background store', () => {
     subscribeBackground((c) => seen.push([...c]));
     // Mirror what presence does on change (presence only, no content).
     subscribeBackground((c) => { for (const id of c) transcriptStore.setBackground(id, backgroundUnits(id, NOW + 31_000).length > 0); });
+    transcriptStore.getState(chat);       // a loaded chat (presence never creates one)
     let transcriptNotifies = 0;
     const off = transcriptStore.subscribe((id) => { if (id === chat) transcriptNotifies++; });
     applyBackgroundEnvelope({ chat_id: chat, ts: SEC, ttl_s: 45, units: [unit(3)] }, NOW);
@@ -76,6 +77,7 @@ describe('transcript state rebuilt', () => {
     (globalThis as any).CustomEvent ??= class { type: string; constructor(t: string) { this.type = t; } };
     initBackgroundPresence();
     const chat = 'parley:bg-heal';
+    transcriptStore.getState(chat);
     applyBackgroundEnvelope({ chat_id: chat, ts: SEC, units: [unit()] });
     assert.ok(transcriptStore.peekState(chat)?.background);
     transcriptStore.clearAll(chat);

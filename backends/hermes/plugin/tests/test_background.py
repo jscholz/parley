@@ -470,12 +470,6 @@ def test_ownership_needs_this_adapters_store_and_profile():
     assert r["units"] == ["deleg_aaaa0001"] and reg.interrupts == [(KEY, "", "parley_stop")]
 
 
-def test_without_a_store_only_the_default_namespace_is_trusted():
-    reg = FakeRegistry([record(), record("deleg_w", session_key=f"agent:work:parley:dm:{CHAT}")])
-    mon, _ = make(reg, can_resolve=False)
-    assert [u["id"] for u in mon.collect()[CHAT]] == ["deleg_aaaa0001"]
-
-
 def test_stop_calls_each_selector_once_across_rotated_parents():
     reg = FakeRegistry([record("deleg_1", parent="sess_parent"), record("deleg_2", parent="sess_rotated")])
     mon, _ = make(reg, resolve=lambda sid: CHAT if sid in ("sess_parent", "sess_rotated") else None)
@@ -512,7 +506,7 @@ def test_worker_threads_never_write_monitor_state():
     mon.snapshot(); mon.collect(); mon.stop_chat(CHAT)
     assert (dict(mon._chats), dict(mon._chat_by_unit), mon._snapshot_at) == before
     mon.apply(mon.snapshot())      # the loop thread adopts the mapping
-    assert mon._chat_by_unit == {"deleg_aaaa0001": CHAT}
+    assert mon._chat_by_unit["deleg_aaaa0001"][0] == CHAT
 
 
 def test_no_envelopes_at_all_when_nothing_runs():

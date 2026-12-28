@@ -49,7 +49,7 @@ import * as sessionCache from './sessionCache.ts';
 import * as transcriptStore from './transcript/store.ts';
 import { noteTyping, noteStatus, noteTurnEnded, noteTurnStarted, startTurnIndicatorSweep, stopTurnIndicatorSweep } from './transcript/turnIndicator.ts';
 import { applyBackgroundEnvelope, applyBackgroundList } from './background/store.ts';
-import { initBackgroundPresence, reconcileTurnsFromList } from './background/presence.ts';
+import { initBackgroundPresence, reconcileTurnsFromList, forgetChat } from './background/presence.ts';
 import { clearBackground } from './background/store.ts';
 import { markRecentlyDeleted, isRecentlyDeleted } from './sessionOps.ts';
 import * as switchCtl from './switchController.ts';
@@ -746,9 +746,11 @@ const CROSS_DEVICE_SYNC: Record<CrossDeviceSyncType, {
     eventName: 'parley:server-conversation-deleted',
     sideEffect: (chatId) => {
       conversations.remove(chatId).catch(() => {});
-      // A deleted chat has no turn and no background work any more.
-      transcriptStore.setTurnActive(chatId, false);
+      // A deleted chat has no turn and no background work any more (only
+      // touch transcript state that exists — never create one).
+      if (transcriptStore.peekState(chatId)) transcriptStore.setTurnActive(chatId, false);
       clearBackground(chatId);
+      forgetChat(chatId);
       // Close shelf docs owned by the deleted chat (meeting transcripts
       // etc. — "delete means gone", 2026-07-13). Rides the envelope so
       // one hook covers local deletes (the plugin echoes the envelope
@@ -1212,6 +1214,9 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
 
 // ─── Adapter ────────────────────────────────────────────────────────────────
 
+/** The drawer list's page size (listSessions). */
+const SESSIONS_PAGE_LIMIT = 200;
+
 /** Chat ids in the server's last session list (listSessions). */
 let lastServerChatIds: ReadonlySet<string> = new Set();
 
@@ -1539,14 +1544,16 @@ export const proxyClientAdapter = {
     const fetchStartedAt = Date.now();
     const turnSeqAtFetch = transcriptStore.liveTurnSeqSnapshot();
     try {
-      const r = await fetch(`${apiBase()}/sessions?limit=200`);
+      const r = await fetch(`${apiBase()}/sessions?limit=${SESSIONS_PAGE_LIMIT}`);
       if (r.ok) {
         const d = (await r.json()) as SessionsResponse;
         enrich = d.sessions || [];
         // Late joiners: background work running when the list was read.
         applyBackgroundList(enrich, fetchStartedAt);
         // ...and which chats have a turn running (clears a missed turn_end).
-        reconcileTurnsFromList(enrich, turnSeqAtFetch);
+        // A short page holds every chat: one missing from it was deleted
+        // while we were away (its marks clear). A full page may simply end.
+        reconcileTurnsFromList(enrich, turnSeqAtFetch, { complete: enrich.length < SESSIONS_PAGE_LIMIT });
         unconfigured = !!d.unconfigured;
         serverReachable = true;
       }

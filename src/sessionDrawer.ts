@@ -41,6 +41,7 @@ import { reportChatSwitch } from './notifications/visibility.ts';
 import { unreadFor } from './notifications/badge.ts';
 import { createUnreadWarm } from './unreadWarm.ts';
 import { decorateMeta } from './background/presence.ts';
+import { shouldRefreshOnStreamOpen } from './background/refreshGate.ts';
 import * as activityStore from './notifications/activityStore.ts';
 import { showTranscriptLoading } from './transcript/index.ts';
 import { clearEdgeLoader } from './chat.ts';
@@ -848,7 +849,13 @@ function setupUnreadListener(): void {
   window.addEventListener('parley:server-conversation-deleted', () => scheduleRefresh());
   // The event stream (re)opened: re-read the list — it carries the state
   // that is never replayed (background work, which chats have a turn).
-  window.addEventListener('parley:stream-open', () => scheduleRefresh());
+  window.addEventListener('parley:stream-open', () => {
+    streamOpens++;
+    if (shouldRefreshOnStreamOpen({
+      visible: typeof document === 'undefined' || document.visibilityState === 'visible',
+      firstOpen: streamOpens === 1, inFlight: refreshInFlight, lastDoneAt: lastRefreshDoneAt, now: Date.now(),
+    })) scheduleRefresh();
+  });
   // Draft snippet tracking: composerDrafts debounces this broadcast;
   // the row fingerprint carries draft state, so the refresh no-ops
   // when nothing visible changed.
@@ -1084,8 +1091,11 @@ export async function refresh() {
     await doRefresh();
   } finally {
     refreshInFlight = false;
+    lastRefreshDoneAt = Date.now();
   }
 }
+let lastRefreshDoneAt = 0;
+let streamOpens = 0;
 
 async function doRefresh() {
   const listEl = document.getElementById('sessions-list');

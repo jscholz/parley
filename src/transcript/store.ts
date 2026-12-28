@@ -78,10 +78,18 @@ export function getState(chatId: string): ChatState {
   let s = states.get(chatId);
   if (!s) {
     s = emptyChatState();
+    // Background work already running for the chat is part of its state
+    // from the first render (no second render to add the live line).
+    if (backgroundProbe?.(chatId)) s.background = { chatId };
     states.set(chatId, s);
   }
   return s;
 }
+
+/** Background presence registers how to ask "is work running here?"
+ *  (src/background/presence.ts). It NEVER creates state itself. */
+let backgroundProbe: ((chatId: string) => boolean) | null = null;
+export function setBackgroundProbe(fn: ((chatId: string) => boolean) | null): void { backgroundProbe = fn; }
 
 /** Replace durable rows wholesale (typical /messages response). Also
  *  drops inflight envelopes that belong to turns we've already seen
@@ -808,23 +816,33 @@ export function setTurnStatus(chatId: string, text: string | null): void {
 /** Whether background work runs for this chat (src/background/). Presence
  *  only — notifies on the line appearing or going, never on progress. */
 export function setBackground(chatId: string, present: boolean): void {
-  const s = getState(chatId);
-  if (!!s.background === present) return;
+  // Only for a chat that already has state: creating one here would make a
+  // boot-restored, not-yet-fetched chat look loaded-and-empty.
+  const s = states.get(chatId);
+  if (!s || !!s.background === present) return;
   s.background = present ? { chatId } : null;
   notify(chatId);
 }
 
-/** A copy of every chat's live turn sequence (see liveTurnSeq): a list
- *  fetch snapshots it so a turn bracket that lands while the fetch is in
- *  flight outranks the list's word. */
-export function liveTurnSeqSnapshot(): Map<string, number> { return new Map(liveTurnSeqs); }
+/** Per chat, bumped by EVERY application of turn state — live brackets,
+ *  an items page's turn_active / lifecycle fields, a list reconcile. A
+ *  list fetch snapshots it: anything applied while the fetch was in
+ *  flight is newer than the list and outranks its word. */
+const turnStateSeqs = new Map<string, number>();
+export function turnStateSeq(chatId: string): number { return turnStateSeqs.get(chatId) ?? 0; }
+function bumpTurnStateSeq(chatId: string): void { turnStateSeqs.set(chatId, turnStateSeq(chatId) + 1); }
+/** Snapshot of turnStateSeq for every chat (taken before a list fetch). */
+export function liveTurnSeqSnapshot(): Map<string, number> { return new Map(turnStateSeqs); }
 
 /** Record the authoritative live-turn flag for a chat. `false` also
  *  clears any heartbeat text: a turn the server says is over has no
  *  "Working…" to show (regression case — keep activity indicators consistent). */
 export function setTurnActive(chatId: string, active: boolean | null): void {
   const s = getState(chatId);
+  bumpTurnStateSeq(chatId);   // even a confirmation: it is newer than any list in flight
   const changed = s.turnActive !== active;
+  // A turn the server says is over has no turn ids left either.
+  if (active === false && s.activeTurns?.length) s.activeTurns = [];
   if (active === false && s.turnStatus) { s.turnStatus = null; }
   else if (!changed) return;
   s.turnActive = active;
@@ -868,7 +886,7 @@ const liveTurnSeqs = new Map<string, number>();
 
 export function liveTurnSeq(chatId: string): number { return liveTurnSeqs.get(chatId) ?? 0; }
 
-function bumpLiveTurnSeq(chatId: string): void { liveTurnSeqs.set(chatId, liveTurnSeq(chatId) + 1); }
+function bumpLiveTurnSeq(chatId: string): void { liveTurnSeqs.set(chatId, liveTurnSeq(chatId) + 1); bumpTurnStateSeq(chatId); }
 
 function setAck(s: ChatState, umid: string | undefined, ack: TurnAck): void {
   if (!umid) return;
@@ -944,6 +962,7 @@ export function applyServerTurnMeta(
   if (meta.turnLifecycle !== true) return;
   markTurnLifecycleBackend();
   const s = getState(chatId);
+  bumpTurnStateSeq(chatId);
   const next: Record<string, TurnAck> = { ...(s.turnAcks ?? {}) };
   if (meta.turnActive === false) {
     s.activeTurns = [];
