@@ -5,7 +5,9 @@
 // first, presence used to create an EMPTY chat state, the reconciler wiped
 // the restored bubbles, the empty DOM was saved over the snapshot, and New
 // chat was swallowed as "already on an empty chat". Here the chat's fetch
-// keeps failing so the restored snapshot is all there is.
+// is held open (20 s) so the restored snapshot is all there is meanwhile.
+// (Not a failing fetch: a boot resume that FAILS empties the transcript on
+// its own, before this feature too — checked on the pre-feature commit.)
 
 import { waitForReady, openSidebar, clickRow, pollUntil, assert } from './lib.mjs';
 
@@ -55,8 +57,8 @@ export default async function run({ page, log, mock }) {
     }, SEED, { label: 'snapshot does not hold the chat' }));
   log('✓ snapshot saved with the chat');
 
-  // Server side: a turn and background work run in the chat; its fetch fails.
-  mock.setMessageFailure(CHAT, 503);
+  // Server side: a turn and background work run in the chat; its fetch hangs.
+  mock.setMessageDelay(CHAT, 20_000);
   mock.setTurnActive(CHAT, true);
   mock.setBackground(CHAT, UNITS, { silent: true });
   // Watch every snapshot write and the transcript from the first script on.
@@ -87,17 +89,25 @@ export default async function run({ page, log, mock }) {
     return (has || window.__seedLost || window.__badWrites) ? { has, lost: window.__seedLost, bad: window.__badWrites } : null;
   }, SEED, { label: 'the boot snapshot was never restored' });
   assert(boot.has && !boot.lost && !boot.bad, `boot: restored snapshot wiped before hydration: ${JSON.stringify(boot)}`);
-  mock.setBackground(CHAT, UNITS);    // an envelope before hydration, too
+  // Envelopes before hydration, too — re-sent like the plugin's keepalives
+  // (an envelope that lands before the stream subscribes is simply missed).
+  const keepalive = setInterval(() => mock.setBackground(CHAT, UNITS), 500);
+  mock.setBackground(CHAT, UNITS);
   await openSidebar(page);
   // Wait until presence has applied the list and the envelope (the row's
   // mark shows), then past the snapshot debounce.
   const t = await pollUntil(page, (id) => document.querySelector(`#sessions-list li[data-chat-id="${id}"] .sess-state-mark`) ? Date.now() : 0,
     CHAT, { label: 'presence never applied the list' }).catch(async (e) => {
+    const units = await page.evaluate(async (id) => {
+      try { const m = await import('/build/background/store.mjs'); return m.backgroundUnits(id).length; } catch (x) { return String(x); }
+    }, CHAT);
     const d = await page.evaluate((id) => ({ row: document.querySelector(`#sessions-list li[data-chat-id="${id}"]`)?.outerHTML?.slice(0, 400),
       rows: document.querySelectorAll('#sessions-list li[data-chat-id]').length, lost: window.__seedLost, bad: window.__badWrites }), CHAT);
-    throw new Error(`${e.message} ${JSON.stringify(d)}`);
+    clearInterval(keepalive);
+    throw new Error(`${e.message} units=${units} ${JSON.stringify({ ...d, row: undefined })}`);
   });
   await pollUntil(page, (since) => Date.now() - since > 1_200, t, { label: 'clock' });
+  clearInterval(keepalive);
   const st = await page.evaluate((s) => ({ lost: window.__seedLost, bad: window.__badWrites,
     has: (document.getElementById('transcript')?.textContent || '').includes(s) }), SEED);
   assert(!st.lost && st.has, `the restored snapshot DOM was wiped: ${JSON.stringify(st)}`);
@@ -111,5 +121,5 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, (s) => !(document.getElementById('transcript')?.textContent || '').includes(s), SEED,
     { label: 'New chat was swallowed' });
   log('✓ New chat works');
-  mock.setMessageFailure(CHAT, 0);
+  mock.setMessageDelay(CHAT, 0);
 }

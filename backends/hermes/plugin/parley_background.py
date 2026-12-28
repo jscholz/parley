@@ -298,9 +298,11 @@ class BackgroundMonitor:
                        where, type(exc).__name__, exc, where)
 
     # ── snapshot (sync, safe off-loop; reads monitor state, never writes it) ──
-    def snapshot(self) -> Snapshot:
+    def snapshot(self, recheck_errors: bool = False) -> Snapshot:
         """Current units per chat. Cheap when nothing runs: one
-        ``active_count()`` (a counter under the registry lock), no copy."""
+        ``active_count()`` (a counter under the registry lock), no copy.
+        ``recheck_errors``: look again now at records whose lookup failed
+        (an explicit Stop must not wait out the poll backoff)."""
         empty = Snapshot({}, {}, {})
         reg = self.registry()
         if reg is None:
@@ -323,7 +325,10 @@ class BackgroundMonitor:
                 continue
             did = str(rec.get("delegation_id") or "")
             hit = cache.get(did) if did else None
-            if hit is not None and (hit[0] is not None or hit[1] > now):
+            fresh = hit is not None and (hit[0] is not None or hit[1] > now)
+            if fresh and recheck_errors and hit[0] is None and hit[2] > 0:
+                fresh = False
+            if fresh:
                 chat, retry_at, backoff = hit
             else:
                 try:
@@ -374,10 +379,12 @@ class BackgroundMonitor:
         if not self._can_resolve():
             raise LookupError("no state store to verify ownership against")
         key_chat = chat_id_from_session_key(rec.get("session_key"))
+        tried: set = set()
         for field in ("parent_session_id", "origin_session_id"):
             sid = rec.get(field)
-            if not (isinstance(sid, str) and sid):
+            if not (isinstance(sid, str) and sid) or sid in tried:
                 continue
+            tried.add(sid)
             chat = self._resolve_session_id(sid)
             if chat:
                 return chat if (key_chat is None or key_chat == chat) else None
@@ -454,21 +461,35 @@ class BackgroundMonitor:
             return self.all_units()
         if self._list_cache and now - self._list_cache[0] <= max_age_s:
             return self._list_cache[1]
-        if self._list_flight is None:
-            self._list_flight = asyncio.ensure_future(asyncio.to_thread(self.snapshot))
         flight = self._list_flight
+        if flight is None or flight.done():
+            flight = self._list_flight = asyncio.ensure_future(asyncio.to_thread(self.snapshot))
+            # Clear the slot (and adopt the result) when the read FINISHES —
+            # not when a caller returns: a cancelled sole caller must not
+            # leave a done future behind for the next one to reuse.
+            flight.add_done_callback(lambda f: self._flight_done(f, now))
         try:
             snap = await asyncio.shield(flight)
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
             self._log_once("poll", exc)
             return self.all_units()
-        finally:
-            if self._list_flight is flight and flight.done():
-                self._list_flight = None
-        if self._list_cache is None or self._list_cache[0] < now:
-            self._list_cache = (now, snap.by_chat)
-            self._chat_by_unit = {**self._chat_by_unit, **snap.known}   # adopt the mapping
         return snap.by_chat
+
+    def _flight_done(self, flight: "asyncio.Future[Snapshot]", started: float) -> None:
+        if self._list_flight is flight:
+            self._list_flight = None
+        if flight.cancelled():
+            return
+        exc = flight.exception()   # retrieved, so never "never retrieved"
+        if exc is not None:
+            return
+        snap = flight.result()
+        if self._list_cache is None or self._list_cache[0] < started:
+            self._list_cache = (started, snap.by_chat)
+            # A full read: replace the mapping (finished units drop out).
+            self._chat_by_unit = dict(snap.known)
 
     # ── loop ──
     def start(self, loop: Optional[asyncio.AbstractEventLoop] = None) -> "asyncio.Task[None]":
@@ -521,7 +542,7 @@ class BackgroundMonitor:
         reg = self.registry()
         if reg is None or not callable(getattr(reg, "interrupt_for_session", None)):
             return {"ok": False, "error": "unsupported", "stopped": 0, "units": []}
-        snap = self.snapshot()   # this call's own read: no shared state
+        snap = self.snapshot(recheck_errors=True)   # this call's own read: no shared state
         units = [u for u in snap.by_chat.get(chat_id, []) if u.get("stoppable")]
         if not units:
             # Some record's owner could not be checked: refuse rather than

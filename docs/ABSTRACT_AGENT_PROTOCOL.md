@@ -1213,7 +1213,9 @@ goes on. An upstream that can see that work reports it per chat:
   `GET /v1/conversations` / `GET /v1/gateway/conversations` row (absent when
   idle), each with `age_s`; and `metadata.turn_active` says whether a turn is
   running in that chat now, so a client can clear a working mark whose
-  `turn_end` it missed. The proxy passes both through (`background`,
+  `turn_end` it missed (only rows it lists count — a chat absent from a
+  response is not evidence of anything; a working state known only from the
+  list lapses about 16 s after the last row that confirmed it). The proxy passes both through (`background`,
   `turn_active`) on `GET /api/parley/sessions` rows.
 - The work's end is not an envelope of its own: the unit leaves `units`,
   and the agent's own result turn (a stored "Background task finished"
@@ -1221,7 +1223,7 @@ goes on. An upstream that can see that work reports it per chat:
 
 `POST /v1/background/stop {"chat_id": "<id>"}` stops **all** background work
 in that chat (the same as `/stop` with no turn running). `200 {ok, stopped,
-units}`; `400` without a usable chat id; `404 {error: "nothing_running"}`;
+units}`; `400` without a usable chat id; `404 {error: "nothing_running"}`; `503 {error: "ownership_unverified"}` when the upstream could not check which chat owns some running work (the stop is refused, never guessed);
 `501` when the upstream cannot stop background work. Each stopped unit
 returns through the agent's normal "interrupted" result turn. The proxy
 route is `POST /api/parley/background/stop`.

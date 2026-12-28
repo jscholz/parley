@@ -45,18 +45,7 @@ describe('the list does not overrule a newer transcript turn state', () => {
   });
 });
 
-describe('chats missing from a complete list', () => {
-  it('are cleared; a full page (possibly truncated) clears nothing', () => {
-    transcriptStore.noteTurnStart('parley:lc2', 'y');
-    const gone = 'parley:deleted-offline';
-    transcriptStore.noteTurnStart(gone, 'tg');
-    const rows = [{ chat_id: 'parley:still-here', turn_active: false }];
-    (reconcileTurnsFromList as any)(rows, transcriptStore.liveTurnSeqSnapshot(), { complete: false });
-    assert.equal(markForChat(gone).kind, 'fg');
-    (reconcileTurnsFromList as any)(rows, transcriptStore.liveTurnSeqSnapshot(), { complete: true });
-    assert.equal(markForChat(gone).kind, null, 'a chat gone from a complete list kept its fg mark');
-  });
-});
+// (Round 3: absence from a list never clears anything — see round3.test.ts.)
 
 describe('transcript store rough edges', () => {
   it('setTurnActive(false) clears activeTurns', () => {

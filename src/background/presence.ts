@@ -8,38 +8,59 @@
  * turn_end) beats background work (src/background/store.ts), which shows
  * a count. Rows are never reordered here — only their slot changes.
  *
- * Presence NEVER creates transcript state. A chat the transcript has not
- * loaded (e.g. boot restored its snapshot and is still fetching it) keeps
- * its foreground flag here (`listFg`, from the list's turn_active) and its
- * background in src/background/store.ts; the transcript reads both once —
- * and only once — its own state exists (setBackgroundProbe, the flag
- * mirror below). Creating an empty state would make the reconciler wipe
- * the restored snapshot and save the empty page over it.
+ * Presence NEVER creates transcript state (an empty one would make the
+ * reconciler wipe a boot-restored snapshot and save the empty page over it).
+ *
+ * Foreground, as a pure read: a chat whose transcript has its own turn state
+ * (a turn bracket or a page's turn_active set `turnActive` to a boolean)
+ * shows that; any other chat shows the list's word (`listFg`), which lapses
+ * LIST_FG_TTL_MS after the last list row that still said active. Nothing is
+ * copied between the two and creating a chat state changes nothing.
+ * Marks clear only on positive evidence — never because a chat is absent
+ * from a list response (a soft-failed or not-yet-updated list says nothing).
  */
 import * as transcriptStore from '../transcript/store.ts';
 import { applyServerTurnState } from '../transcript/turnIndicator.ts';
-import { subscribeBackground, backgroundUnits, allBackground, clearBackground } from './store.ts';
+import { subscribeBackground, backgroundUnits, allBackground } from './store.ts';
 import { markFor, strongestKind, type MarkKind, type MarkState } from './model.ts';
 import { applyMark } from './mark.ts';
 import { patchBackgroundLine } from './liveLine.ts';
 
 const fgByChat = new Map<string, boolean>();
-/** Foreground from the list for chats WITHOUT transcript state. */
-const listFg = new Set<string>();
+/** Foreground from the list for chats whose transcript has no turn state of
+ *  its own: chat → local ms it lapses. */
+const listFg = new Map<string, number>();
+/** ~3 list refreshes (5 s each) plus margin. Covers a chat deleted while we
+ *  were away and one that fell off the list's page. */
+export const LIST_FG_TTL_MS = 16_000;
+let listFgTimer: ReturnType<typeof setInterval> | null = null;
 let wired = false;
 
 /** A foreground turn, as far as the mark is concerned: only a backend that
  *  brackets turns (turn_start/turn_end) can say so — inferred liveness
  *  (typing, deltas) never clears reliably, so it never drives the mark.
  *  The list refresh reconciles every chat's flag (reconcileTurnsFromList). */
-function isForeground(chatId: string): boolean {
+function ownTurnState(chatId: string): boolean | null {
+  const t = transcriptStore.peekState(chatId)?.turnActive;
+  return typeof t === 'boolean' ? t : null;
+}
+
+function isForeground(chatId: string, now: number = Date.now()): boolean {
   if (!transcriptStore.hasTurnLifecycle()) return false;
-  const st = transcriptStore.peekState(chatId);
-  return st ? st.turnActive === true : listFg.has(chatId);
+  const own = ownTurnState(chatId);
+  return own !== null ? own : (listFg.get(chatId) ?? 0) > now;
 }
 
 export function markForChat(chatId: string, now: number = Date.now()): MarkState {
-  return markFor(isForeground(chatId), backgroundUnits(chatId, now), 0);
+  return markFor(isForeground(chatId, now), backgroundUnits(chatId, now), 0);
+}
+
+/** Retire lapsed list flags and repaint the chats they belonged to. */
+function sweepListFg(now: number = Date.now()): void {
+  const gone: string[] = [];
+  for (const [id, until] of listFg) if (until <= now) { listFg.delete(id); gone.push(id); }
+  if (!listFg.size && listFgTimer) { clearInterval(listFgTimer); listFgTimer = null; }
+  if (gone.length) repaint(gone);
 }
 
 /** Bring one drawer row's state slot in line. Safe to call on a freshly
@@ -70,7 +91,7 @@ let brandKind: string | null = null;
 function paintBrand(): void {
   const kinds: MarkKind[] = [];
   for (const [chat, fg] of fgByChat) if (fg && isForeground(chat)) kinds.push('fg');
-  for (const chat of listFg) if (isForeground(chat)) kinds.push('fg');
+  for (const chat of listFg.keys()) if (isForeground(chat)) kinds.push('fg');
   if (!kinds.length && allBackground().length) kinds.push('bg');
   const kind = strongestKind(kinds);
   // Background everywhere quiet (stalling): the brand mark dims and stills too.
@@ -117,8 +138,6 @@ export function initBackgroundPresence(): void {
     // clearAll); put the background flag back so the live line returns
     // without waiting for the work to change.
     const st = transcriptStore.peekState(chatId);
-    // Loaded now: the transcript's own turn state is the authority.
-    if (st && listFg.delete(chatId)) repaint([chatId]);
     if (st && !!st.background !== backgroundUnits(chatId).length > 0) {
       transcriptStore.setBackground(chatId, !st.background);
       return;   // setBackground notified; that pass does the rest
@@ -128,53 +147,46 @@ export function initBackgroundPresence(): void {
     if (fg) fgByChat.set(chatId, true); else fgByChat.delete(chatId);
     repaint([chatId]);
   });
+  // Anything applied before we listened (a list read during boot) is not
+  // "a change" any more — paint it now so it is not missed for good.
+  const early = allBackground().map((c) => c.chatId);
+  for (const id of early) transcriptStore.setBackground(id, true);
+  repaint(early);
 }
 
 /** The list's word on which chats have a turn running (`turn_active`) —
- *  the reconcile that clears a working mark whose turn_end was missed (off
- *  screen, reconnect, gateway restart).
+ *  how a working mark whose turn_end was missed gets cleared. Only the
+ *  chats the response LISTS are touched; absence means nothing.
  *
- *  - A chat the transcript has not loaded: only `listFg` changes (never a
- *    transcript state is created).
- *  - A loaded chat (the open one included): applied only when nothing
- *    touched its turn state since the fetch started — `seqAtFetch` is
- *    transcriptStore.liveTurnSeqSnapshot() taken before it, bumped by live
- *    brackets AND by every items-page turn_active — so a newer /messages
- *    or bracket always wins.
- *  - `complete` (the response holds every chat, i.e. fewer rows than the
- *    page limit): a chat it no longer lists (deleted while we were away)
- *    loses its foreground mark and background work. On a full page, a
- *    missing chat may just be older than the page: left alone; opening it
- *    re-reads its turn state from its own page. */
+ *  - A chat whose transcript has its own turn state: applied only when
+ *    nothing touched that state since the fetch started (`seqAtFetch`,
+ *    transcriptStore.liveTurnSeqSnapshot() before it; bumped by brackets
+ *    and every page's turn_active), so a newer /messages or bracket wins.
+ *  - Any other chat: its list flag is set (and its ttl renewed) or dropped.
+ *  Never creates transcript state. */
 export function reconcileTurnsFromList(
   rows: ReadonlyArray<{ chat_id: string; turn_active?: unknown }>,
   seqAtFetch: ReadonlyMap<string, number>,
-  opts: { complete?: boolean } = {},
+  opts: { now?: number } = {},
 ): void {
+  const now = opts.now ?? Date.now();
   const touched: string[] = [];
-  const unchanged = (id: string) => transcriptStore.turnStateSeq(id) === (seqAtFetch.get(id) ?? 0);
   for (const row of rows) {
     if (!row || typeof row.turn_active !== 'boolean') continue;
     const id = row.chat_id;
-    const s = transcriptStore.peekState(id);
-    if (!s) {
-      const had = listFg.has(id);
-      if (row.turn_active) listFg.add(id); else listFg.delete(id);
-      if (had !== row.turn_active) touched.push(id);
-      continue;
+    const before = isForeground(id, now);
+    if (row.turn_active) listFg.set(id, now + LIST_FG_TTL_MS); else listFg.delete(id);
+    const own = ownTurnState(id);
+    if (own !== null && transcriptStore.hasTurnLifecycle()
+        && transcriptStore.turnStateSeq(id) === (seqAtFetch.get(id) ?? 0)) {
+      if (row.turn_active === false && own) applyServerTurnState(id, false);
+      else if (row.turn_active === true && !own) transcriptStore.setTurnActive(id, true);
     }
-    if (!transcriptStore.hasTurnLifecycle() || !unchanged(id)) continue;
-    if (row.turn_active === false && s.turnActive === true) applyServerTurnState(id, false);
-    else if (row.turn_active === true && s.turnActive !== true) transcriptStore.setTurnActive(id, true);
+    if (isForeground(id, now) !== before) touched.push(id);
   }
-  if (opts.complete) {
-    const listed = new Set(rows.map((r) => r?.chat_id));
-    for (const id of [...listFg]) if (!listed.has(id)) { listFg.delete(id); touched.push(id); }
-    for (const id of [...fgByChat.keys()]) {
-      if (listed.has(id) || !unchanged(id)) continue;
-      if (transcriptStore.peekState(id)?.turnActive === true) applyServerTurnState(id, false);
-    }
-    for (const { chatId } of allBackground()) if (!listed.has(chatId)) clearBackground(chatId);
+  if (listFg.size && !listFgTimer && typeof setInterval === 'function') {
+    listFgTimer = setInterval(() => sweepListFg(), 5_000);
+    (listFgTimer as any)?.unref?.();
   }
   if (touched.length) repaint(touched);
 }

@@ -1214,6 +1214,10 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
 
 // ─── Adapter ────────────────────────────────────────────────────────────────
 
+// Presence listens before the first list read or envelope can land (a
+// state applied with nobody subscribed would never be painted).
+if (typeof window !== 'undefined') initBackgroundPresence();
+
 /** The drawer list's page size (listSessions). */
 const SESSIONS_PAGE_LIMIT = 200;
 
@@ -1551,9 +1555,8 @@ export const proxyClientAdapter = {
         // Late joiners: background work running when the list was read.
         applyBackgroundList(enrich, fetchStartedAt);
         // ...and which chats have a turn running (clears a missed turn_end).
-        // A short page holds every chat: one missing from it was deleted
-        // while we were away (its marks clear). A full page may simply end.
-        reconcileTurnsFromList(enrich, turnSeqAtFetch, { complete: enrich.length < SESSIONS_PAGE_LIMIT });
+        // Only listed chats change; absence from the list means nothing.
+        reconcileTurnsFromList(enrich, turnSeqAtFetch);
         unconfigured = !!d.unconfigured;
         serverReachable = true;
       }
