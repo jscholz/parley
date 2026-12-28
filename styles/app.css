@@ -8027,3 +8027,110 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   border-radius: 0; width: auto; height: auto; background: none; font-size: 12px;
   white-space: nowrap; text-overflow: ellipsis; min-width: 0; color: inherit;
 }
+
+/* ── Background work presence (src/background/) ─────────────────────────
+ * ONE mark, three states, from the brand's two voice-arcs (assets/
+ * icon-16.svg): none (idle) · solid arcs, quick breath (a foreground turn)
+ * · thin outline arcs, slow breath + a count (background agents).
+ * Animation lives on the svg itself (opacity/transform only) — never a
+ * root custom property — so a breathing row restyles nothing else. With
+ * reduced motion both hold still; solid vs thin keeps them apart. */
+.work-mark {
+  display: inline-flex; align-items: center; gap: 2px; flex: none;
+  color: var(--primary); font-size: 10.5px; font-weight: 650; line-height: 1;
+  font-variant-numeric: tabular-nums; vertical-align: middle;
+}
+.work-mark-svg {
+  width: 15px; height: 15px; flex: none; display: block; overflow: visible;
+  fill: none; stroke: currentColor; stroke-linecap: round;
+  transform-origin: 50% 50%;
+}
+.work-mark[data-kind="fg"] .work-mark-svg { stroke-width: 9; }
+.work-mark[data-kind="bg"] .work-mark-svg { stroke-width: 4; }
+.work-mark[data-quiet="true"] { color: var(--muted); opacity: .7; }
+.work-mark-count:empty { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .work-mark[data-kind="fg"] .work-mark-svg { animation: work-breathe-fg .9s ease-in-out infinite alternate; }
+  .work-mark[data-kind="bg"]:not([data-quiet="true"]) .work-mark-svg { animation: work-breathe-bg 4s ease-in-out infinite; }
+}
+@keyframes work-breathe-fg { from { opacity: .35; transform: scale(.86); } to { opacity: 1; transform: scale(1); } }
+@keyframes work-breathe-bg { 0%, 100% { opacity: .45; transform: scale(.9); } 50% { opacity: 1; transform: scale(1); } }
+
+/* Drawer row: the state slot sits at the end of the title, ahead of the
+ * unread chip. Height capped under the snippet's line box (13px × 1.35)
+ * so the mark appearing never makes the row taller. */
+.sessions-list .sess-state-mark { margin-left: 6px; height: 15px; vertical-align: -2px; }
+.sessions-list .sess-state-mark + .sess-unread-chip { margin-left: 4px; }
+
+/* Brand mark: the agent as a whole (strongest state across chats). */
+@media (prefers-reduced-motion: no-preference) {
+  .sb-brand-mark[data-work="fg"] .wm-bars, .sb-toggle-mark[data-work="fg"] .wm-bars {
+    animation: work-breathe-fg .9s ease-in-out infinite alternate;
+  }
+  .sb-brand-mark[data-work="bg"] .wm-bars, .sb-toggle-mark[data-work="bg"] .wm-bars {
+    animation: work-breathe-bg 4s ease-in-out infinite;
+  }
+}
+
+/* Transcript live line: the activity-row look (left rule, faint wash),
+ * tinted with the primary, the slow mark instead of a spinner. */
+.bg-work {
+  display: flex; flex-direction: column; gap: 4px;
+  margin: 6px 12px 10px 12px; padding: 6px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--primary) 55%, var(--border-strong));
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--primary) 5%, transparent);
+  font-size: 13px; color: var(--muted);
+}
+.bg-work-summary {
+  appearance: none; background: transparent; border: 0; color: var(--fg); font: inherit;
+  cursor: pointer; text-align: left; padding: 2px 0; width: 100%;
+  display: flex; align-items: center; gap: 8px;
+}
+.bg-work-summary:focus-visible { outline: 1px dashed var(--border-strong); outline-offset: 2px; border-radius: 4px; }
+.bg-work-summary .work-mark { width: 14px; justify-content: center; }
+.bg-work-summary .work-mark-svg { width: 14px; height: 14px; }
+.bg-work-label { min-width: 0; }
+.bg-work-head { font-weight: 600; }
+.bg-work-num { color: var(--muted); font-variant-numeric: tabular-nums; }
+.bg-work-chev { margin-left: auto; font-size: 11px; opacity: .7; color: var(--muted); }
+.bg-work[data-quiet="true"] .bg-work-summary { color: var(--muted); }
+.bg-work-kids { margin: 2px 0 2px 22px; display: flex; flex-direction: column; gap: 2px; }
+.bg-work-kids[hidden] { display: none; }
+.bg-work-kid { padding: 3px 0 3px 8px; border-left: 1px solid var(--border-strong); min-width: 0; }
+.bg-work-kid-t { color: var(--fg); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bg-work-kid-m { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bg-work-kid[data-quiet="true"] .bg-work-kid-t { color: var(--muted); }
+
+/* Activity › Running: ephemeral group above the inbox. */
+.activity-running[hidden], .activity-sec[hidden] { display: none; }
+.activity-sec {
+  font-size: 11px; color: var(--muted); padding: 10px 14px 4px; letter-spacing: .02em;
+  display: flex; justify-content: space-between;
+}
+.bg-run-unit {
+  margin: 2px 8px 6px; border-radius: 10px; cursor: pointer;
+  background: color-mix(in srgb, var(--primary) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 18%, var(--border));
+}
+.bg-run-unit:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.bg-run-unit[data-quiet="true"] { opacity: .75; }
+.bg-run-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; }
+.bg-run-row + .bg-run-row { border-top: 1px solid var(--border); }
+.bg-run-ic { width: 20px; display: grid; place-items: center; flex: none; }
+.bg-run-ic .work-mark-svg { width: 16px; height: 16px; }
+.bg-run-text { flex: 1; min-width: 0; }
+.bg-run-l1 { font-size: 13px; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bg-run-child { padding-left: 22px; }
+.bg-run-child .bg-run-l1 { font-weight: 400; font-size: 12.5px; }
+.bg-run-l2 { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.bg-run-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); opacity: .6; }
+.bg-run-dot[data-quiet="true"] { background: var(--muted); opacity: .5; }
+.bg-run-stop {
+  flex: none; width: 24px; height: 24px; border-radius: 7px; padding: 0; cursor: pointer;
+  display: grid; place-items: center; border: 1px solid var(--border-strong); background: var(--surface);
+}
+.bg-run-stop::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--muted); }
+.bg-run-stop:hover::before { background: var(--fg); }
+.bg-run-stop:disabled { opacity: .5; cursor: default; }
+@media (pointer: coarse) { .bg-run-stop { width: 36px; height: 36px; } }

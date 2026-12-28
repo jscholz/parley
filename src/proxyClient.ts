@@ -48,6 +48,8 @@ import * as conversations from './conversations.ts';
 import * as sessionCache from './sessionCache.ts';
 import * as transcriptStore from './transcript/store.ts';
 import { noteTyping, noteStatus, noteTurnEnded, noteTurnStarted, startTurnIndicatorSweep, stopTurnIndicatorSweep } from './transcript/turnIndicator.ts';
+import { applyBackgroundEnvelope, applyBackgroundList } from './background/store.ts';
+import { initBackgroundPresence } from './background/presence.ts';
 import { markRecentlyDeleted, isRecentlyDeleted } from './sessionOps.ts';
 import * as switchCtl from './switchController.ts';
 import { fetchWithTimeout } from './util/fetchWithTimeout.ts';
@@ -326,6 +328,9 @@ interface SessionsResponse {
      *  rolled up into this conversation. Fed into the session-filter
      *  haystack so pasting a raw session id finds its chat. */
     session_ids?: string;
+    /** Background work still running (the `background` envelope's
+     *  units); absent when idle. */
+    background?: unknown;
   }>;
   unconfigured?: boolean;
 }
@@ -787,6 +792,12 @@ function dispatchEnvelope(type: string, env: any, chatId: string): void {
     }
   }
   switch (type) {
+    case 'background':
+      // Background work presence (src/background/): the chat's full current
+      // state, idempotent; the store orders by ts and drops stale replays.
+      applyBackgroundEnvelope(env);
+      return;
+
     case 'turn_start': {
       const turnId = typeof env?.turn_id === 'string' ? env.turn_id : '';
       if (!turnId) return;
@@ -1249,6 +1260,7 @@ export const proxyClientAdapter = {
     startStreamChannel();
     startHealthPoll();
     startTurnIndicatorSweep();
+    initBackgroundPresence();
     // OS-lifecycle hardening: visibility/online/pageshow trigger a
     // forceReconnect because mobile-Safari silently kills the
     // EventSource on background / radio suspend / network handoff
@@ -1515,11 +1527,14 @@ export const proxyClientAdapter = {
     let enrich: SessionsResponse['sessions'] = [];
     let unconfigured = false;
     let serverReachable = false;
+    const fetchStartedAt = Date.now();
     try {
       const r = await fetch(`${apiBase()}/sessions?limit=200`);
       if (r.ok) {
         const d = (await r.json()) as SessionsResponse;
         enrich = d.sessions || [];
+        // Late joiners: background work running when the list was read.
+        applyBackgroundList(enrich, fetchStartedAt);
         unconfigured = !!d.unconfigured;
         serverReachable = true;
       }

@@ -39,6 +39,7 @@ import { approvalFromEnvelope } from '../notifications/approvalText.ts';
 import {
   APPROVAL_ACTION_LABELS, APPROVAL_RESOLUTION_LABELS, sendApprovalAction,
 } from '../notifications/approvalActions.ts';
+import { createBackgroundLine, updateBackgroundLine } from '../background/liveLine.ts';
 import { callCardSubtitle, type LiveAsk, liveAskSections, liveAskSummary } from './liveCall.ts';
 import type { ArtifactCardSpec, LiveLineSpec, TurnStatusSpec, ActivityRowSpec, ActivityTool, AssistantBubbleSpec, BubbleSpec, GapBubbleSpec, MemoCardSpec, NotificationBubbleSpec, SystemLineSpec, UserBubbleSpec } from './types.ts';
 
@@ -197,6 +198,7 @@ function createForSpec(spec: BubbleSpec, batch: boolean): HTMLElement | null {
     case 'systemLine': return createSystemLine(spec);
     case 'memoCard':   return createMemoCard(spec);
     case 'turnStatus': return createTurnStatus(spec);
+    case 'bgWork':     return createBackgroundLine(spec);
     case 'unreadDivider': return createUnreadDivider();
   }
 }
@@ -821,6 +823,7 @@ function updateForSpec(el: HTMLElement, spec: BubbleSpec): void {
       if (el.textContent !== spec.text) el.textContent = spec.text;
       return;
     case 'turnStatus': return updateTurnStatus(el, spec);
+    case 'bgWork':     return updateBackgroundLine(el, spec);
     case 'unreadDivider': return;
     case 'memoCard':
       // No-op by design: waveform/status/transcript updates flow

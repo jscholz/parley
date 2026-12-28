@@ -13,6 +13,7 @@ import {
 import { formatRelativeTime } from './common.ts';
 import { chatTitleFor } from './chatTitle.ts';
 import { icon } from '../../ui/icons.ts';
+import { renderRunningGroup } from '../../background/runningGroup.ts';
 
 export type ActivityOpenHandler = (chatId: string, msgId: string | null) => boolean | Promise<boolean | void> | void;
 export type ApprovalActionHandler = (chatId: string, action: 'approve' | 'approve_session' | 'deny', msgId: string | null) => void | Promise<void>;
@@ -26,6 +27,25 @@ export function createActivityModule(opts: {
   onSelect?: () => void;
 }): RightDrawerModule {
   let lastCtx: RightDrawerModuleContext | null = null;
+  // Ephemeral "Running" group (src/background/runningGroup.ts) above the
+  // inbox; an "Earlier" heading separates the two while both show.
+  const running = document.createElement('div');
+  running.className = 'activity-running';
+  running.hidden = true;
+  const earlier = document.createElement('div');
+  earlier.className = 'activity-sec activity-sec-earlier';
+  earlier.textContent = 'Earlier';
+  earlier.hidden = true;
+  opts.panel.insertBefore(earlier, opts.panel.firstChild);
+  opts.panel.insertBefore(running, earlier);
+  const paintRunning = () => {
+    const any = renderRunningGroup(running, (chatId) => {
+      if (opts.onOpen) void Promise.resolve(opts.onOpen(chatId, null));
+    });
+    const inbox = listActivity().length;
+    earlier.hidden = !any || inbox === 0;
+    if (inbox === 0) opts.empty.hidden = any;
+  };
   const render = (ctx: RightDrawerModuleContext) => {
     void refreshFromServer();
     paint(ctx);
@@ -33,6 +53,7 @@ export function createActivityModule(opts: {
   const paint = (ctx: RightDrawerModuleContext) => {
     lastCtx = ctx;
     const items = listActivity();
+    paintRunning();
     opts.list.innerHTML = '';
     const clearable = items.some((item) => item.kind !== 'approval' || !!item.resolved);
     if (ctx.clearButton) {
@@ -42,7 +63,9 @@ export function createActivityModule(opts: {
       ctx.clearButton.setAttribute('title', 'Clear activity');
     }
     if (items.length === 0) {
-      opts.empty.hidden = false;
+      // While background work shows in Running, "No activity." would
+      // contradict it — the inbox is simply empty.
+      opts.empty.hidden = !running.hidden;
       opts.list.hidden = true;
       return;
     }
@@ -55,6 +78,11 @@ export function createActivityModule(opts: {
   // (same contract as the Pins captions, Regression).
   window.addEventListener('parley:sessions-cached', () => {
     if (lastCtx && !opts.panel.hidden) paint(lastCtx);
+  });
+  // Background work changed in some chat: repaint only the Running group
+  // (the inbox is untouched, so no unread/attention side effects).
+  window.addEventListener('parley:background-changed', () => {
+    if (!opts.panel.hidden) paintRunning();
   });
   return {
     id: 'activity',

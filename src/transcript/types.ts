@@ -79,6 +79,10 @@ export interface ChatState {
    *  is fact, not inference — the projection stops guessing from open
    *  tool rows, heartbeats and unanswered sends. */
   turnLifecycle?: boolean;
+  /** Background work running for this chat (src/background/store.ts,
+   *  mirrored here so the projection — a pure function of ChatState —
+   *  can place the live line). Null/absent = none. */
+  background?: { chatId: string; units: import('../../proxy/parley/contract/envelopes.ts').BackgroundUnit[] } | null;
   /** turn_ids the gateway has started and not yet ended for this chat (live
    *  turn_start/turn_end envelopes). More than one while a follow-up
    *  drains inside a running turn. */
@@ -252,7 +256,21 @@ export type BubbleSpec =
   | SystemLineSpec
   | MemoCardSpec
   | TurnStatusSpec
+  | BackgroundWorkSpec
   | UnreadDividerSpec;
+
+/** Background work still running for this chat after its turn ended
+ *  (src/background/). Ephemeral client state, never stored: one live line
+ *  after the last transcript row, fixed key `turn:background`, gone when
+ *  the units clear (the agent's own "Background task finished" row and
+ *  follow-up turn take its place). */
+export interface BackgroundWorkSpec {
+  kind: 'bgWork';
+  key: string;
+  timestamp: number;
+  chatId: string;
+  units: import('../../proxy/parley/contract/envelopes.ts').BackgroundUnit[];
+}
 
 /** "Agent is working" line pinned to the bottom of the transcript while a
  *  turn is in flight (live send not yet answered, an open activity row, or

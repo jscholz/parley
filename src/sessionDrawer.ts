@@ -40,6 +40,7 @@ import { isMuted as isChatMuted, setMuted as setChatMuted } from './notification
 import { reportChatSwitch } from './notifications/visibility.ts';
 import { unreadFor } from './notifications/badge.ts';
 import { createUnreadWarm } from './unreadWarm.ts';
+import { decorateSnippet } from './background/presence.ts';
 import * as activityStore from './notifications/activityStore.ts';
 import { showTranscriptLoading } from './transcript/index.ts';
 import { clearEdgeLoader } from './chat.ts';
@@ -1746,6 +1747,9 @@ function renderRow(s: any, activeId: string, pinned = false): HTMLLIElement {
     chip.textContent = unread > 99 ? '99+' : String(unread);
     snippet.appendChild(chip);
   }
+  // Work mark (foreground turn / background agents) in the same state
+  // slot, ahead of the unread chip. Never affects the row order.
+  decorateSnippet(snippet, s.id);
 
   const meta = document.createElement('div');
   meta.className = 'sess-meta';

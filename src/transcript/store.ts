@@ -26,6 +26,7 @@ import type {
   ParleyEnvelope,
   TurnAck,
 } from './types.ts';
+import type { BackgroundUnit } from '../../proxy/parley/contract/envelopes.ts';
 
 const states = new Map<string, ChatState>();
 // SSE lines placed directly in durable still need to survive a stale
@@ -802,6 +803,16 @@ export function setTurnStatus(chatId: string, text: string | null): void {
   const next = text !== null ? { text, at: Date.now() } : null;
   if (!next && !s.turnStatus) return;
   s.turnStatus = next;
+  notify(chatId);
+}
+
+/** Mirror the chat's background work (src/background/store.ts) so the
+ *  projection can render the live line. Empty clears. */
+export function setBackground(chatId: string, units: BackgroundUnit[] | null): void {
+  const s = getState(chatId);
+  const next = units && units.length ? { chatId, units } : null;
+  if (!next && !s.background) return;
+  s.background = next;
   notify(chatId);
 }
 

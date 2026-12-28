@@ -60,6 +60,12 @@ export async function installMockBackend(page) {
     chat.messages.splice(at, 0, fresh);
   };
   const chats = new Map();          // chat_id → MockChat
+  /** Background work per chat (the plugin's `background` envelope units),
+   *  mirrored onto the sessions list as `background` for late joiners.
+   *  Set by mock.setBackground / any pushed `background` envelope. */
+  const backgroundByChat = new Map();
+  /** chat ids POSTed to /api/parley/background/stop, in order. */
+  const backgroundStops = [];
   /** Mirrors the real proxy's inflight cache. Tests opt in via
    *  setInflight(chatId, [...]) to simulate a chat with envelopes
    *  not yet persisted in state.db (e.g. an in-flight turn). The
@@ -329,6 +335,7 @@ export async function installMockBackend(page) {
         // the older-backend "N messages" shape.
         ...(typeof c.turnCount === 'number' ? { turn_count: c.turnCount } : {}),
         ...(typeof c.toolCount === 'number' ? { tool_count: c.toolCount } : {}),
+        ...(backgroundByChat.get(c.chatId)?.length ? { background: backgroundByChat.get(c.chatId) } : {}),
       };
     });
     sessions.sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''));
@@ -1505,7 +1512,7 @@ export async function installMockBackend(page) {
   // What the mock agent declares (audit phase 2). null = legacy upstream
   // (the PWA probes per feature); scenarios narrow it via mock.setCapabilities.
   let capabilities = { extensions: ['responses', 'events', 'liveness', 'conversations', 'search', 'gateway', 'settings', 'commands', 'jobs',
-    'health', 'integrations', 'models', 'upload', 'push', 'unread', 'pins', 'activity', 'questions', 'user-settings', 'capabilities'],
+    'health', 'integrations', 'models', 'upload', 'push', 'unread', 'pins', 'activity', 'questions', 'user-settings', 'capabilities', 'background'],
     turn_lifecycle: false, timestamp_units: 's', agent: { name: 'mock' } };
   await page.route(/^https?:\/\/[^/]+\/config(\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
@@ -2191,6 +2198,20 @@ export async function installMockBackend(page) {
     });
   });
 
+  // POST /api/parley/background/stop — record the chat; 404 when nothing
+  // runs there (as the plugin answers), else ok.
+  await page.route(/.*\/api\/parley\/background\/stop$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    let body = {};
+    try { body = JSON.parse(route.request().postData() || '{}'); } catch { /* bad body */ }
+    const chatId = typeof body.chat_id === 'string' ? body.chat_id : '';
+    if (!chatId) return route.fulfill({ status: 400, json: { error: 'invalid_request' } });
+    backgroundStops.push(chatId);
+    const units = backgroundByChat.get(chatId) || [];
+    if (!units.length) return route.fulfill({ status: 404, json: { ok: false, error: 'nothing_running', stopped: 0, units: [] } });
+    await route.fulfill({ status: 200, json: { ok: true, stopped: units.length, units: units.map((u) => u.id), chat_id: chatId } });
+  });
+
   // ── Server-driven Activity state (SSOT after the right-drawer tray) ──
   const activityById = new Map();
   const normalizeActivity = (item) => ({
@@ -2364,6 +2385,11 @@ export async function installMockBackend(page) {
     pushEnvelope(env) {
       if (env && (env.type === 'notification' || env.type === 'reply_final')) {
         bumpUnread(env.chat_id);
+      }
+      // Background work: the plugin lists the same units on the drawer rows.
+      if (env && env.type === 'background' && env._replay !== true) {
+        if (Array.isArray(env.units) && env.units.length) backgroundByChat.set(env.chat_id, env.units);
+        else backgroundByChat.delete(env.chat_id);
       }
       // Docs shelf: mirror the proxy's doc_show content cache.
       if (env && env.type === 'doc_show' && typeof env.content === 'string') {
@@ -2629,6 +2655,20 @@ export async function installMockBackend(page) {
     /** Switch the mock to the hermes plugin's turn_start/turn_end
      *  lifecycle (see `turnLifecycle` above). Call from MOCK_SETUP. */
     setTurnLifecycle(on) { turnLifecycle = !!on; },
+    /** Background work for a chat, as the plugin reports it: pushes a
+     *  `background` envelope (full state; [] clears) and lists the units
+     *  on the chat's sessions row. opts: { ts, ttl_s, silent } — silent
+     *  updates the list only (a late joiner's view, no envelope). */
+    setBackground(chatId, units, opts = {}) {
+      if (opts.silent) {
+        if (units && units.length) backgroundByChat.set(chatId, units); else backgroundByChat.delete(chatId);
+        return;
+      }
+      this.pushEnvelope({ type: 'background', chat_id: chatId, ts: opts.ts ?? Date.now() / 1000,
+        ttl_s: opts.ttl_s ?? 45, units: units || [] });
+    },
+    /** chat ids the PWA asked to stop (POST /api/parley/background/stop). */
+    getBackgroundStops() { return backgroundStops.slice(); },
     /** Seed per-message marks the items page reports (a reload's view). */
     setTurnAcks(chatId, acks) { acksByChat.set(chatId, { ...(acks || {}) }); },
     /** Force the items endpoint's `turnActive` for a chat (null = back

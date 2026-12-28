@@ -877,7 +877,25 @@ export function project(state: ChatState): BubbleSpec[] {
     const update = state.liveCompletions?.get(spec.key);
     if (update && sameCall(spec.live_ask, update) && update.call_id === spec.live_ask.call_id) spec.live_ask = update;
   }
-  return projectLiveAsks(specs, new Map(state.speech?.map(line => [line.key, line.text])));
+  const out = projectLiveAsks(specs, new Map(state.speech?.map(line => [line.key, line.text])));
+  // ── 7. Background work line: the chat's still-running sub-agents
+  // (src/background/), one ephemeral row after the last transcript row and
+  // before the turn-status line. It outlives turns — a turn starting or
+  // ending in this chat does not touch it; only the units clearing does.
+  // Not in a deep window that has not reached the live tail.
+  if (state.background && state.background.units.length && !state.pagination.hasMoreNewer) {
+    const at = out.findIndex(s => s.kind === 'turnStatus');
+    const idx = at < 0 ? out.length : at;
+    const prev = out[idx - 1];
+    out.splice(idx, 0, {
+      kind: 'bgWork',
+      key: 'turn:background',
+      timestamp: (prev ? prev.timestamp : now) + 1,
+      chatId: state.background.chatId,
+      units: state.background.units,
+    });
+  }
+  return out;
 }
 
 /** The bridge's reading marks and change-of-mind fields, copied onto the
@@ -1163,6 +1181,8 @@ function kindOrder(s: BubbleSpec): number {
     case 'systemLine': return 5;
     // Memo cards record what the user just spoke — same placement logic.
     case 'memoCard': return 5;
+    // Appended after the sort, just before the turn-status line.
+    case 'bgWork': return 8;
     // Always last — appended after the sort anyway.
     case 'turnStatus': return 9;
     // Inserted after the sort, never sorted.

@@ -1187,7 +1187,7 @@ export async function init(el: HTMLElement | null): Promise<boolean> {
       // going forward, but existing IDB snapshots written by older builds
       // may still carry them and would dupe with fresh inflight replay.
       // Idempotent: a fresh snapshot has none.
-      transcriptEl.querySelectorAll('.activity-row').forEach(el => el.remove());
+      transcriptEl.querySelectorAll('.activity-row, .bg-work').forEach(el => el.remove());
       // Initial load: restore the user's last scroll position from the
       // hydrated cache (already loaded above). Cache miss → scroll to
       // bottom. Note: forceScrollToBottom is intentionally NOT called
@@ -1296,7 +1296,8 @@ function persist(): void {
   // clean tail-anchored snapshot so boot always paints the session end.
   if (transcriptNotTailAnchored()) return;
   const clone = transcriptEl.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll('.activity-row').forEach((el) => el.remove());
+  // The background-work line is ephemeral presence, never history.
+  clone.querySelectorAll('.activity-row, .bg-work').forEach((el) => el.remove());
   const html = clone.innerHTML;
   saveSnapshot({ html }, viewedSessionIdRef).catch((e) => diag(`chat.persist failed: ${e?.message || 'idb error'}`));
 }
