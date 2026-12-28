@@ -60,6 +60,8 @@ export default async function run({ page, log, mock }) {
     { label: 'chat did not open' });
 
   // ── 1. envelope → row mark + live line + brand ──────────────────────
+  const rowH = () => page.evaluate((id) => document.querySelector(`#sessions-list li[data-chat-id="${id}"]`)?.getBoundingClientRect().height, CHAT);
+  const h0 = await rowH();
   mock.setBackground(CHAT, units());
   const first = await pollUntil(page, (sel) => {
     const m = document.querySelector(sel);
@@ -76,6 +78,9 @@ export default async function run({ page, log, mock }) {
     && /4 min/.test(first.text), `live line: ${first.text}`);
   assert(first.last, 'the live line is the last transcript row');
   assert(first.brand === 'bg', `brand mark: ${first.brand}`);
+  assert(Math.abs((await rowH()) - h0) < 0.5, `the row changed height when the mark appeared: ${h0} → ${await rowH()}`);
+  assert(await page.evaluate((sel) => !document.querySelector(sel)?.closest('.sess-snippet'), rowMark(CHAT)),
+    'the mark must not sit in the line-clamped title');
   log('✓ row mark (bg, 2), live line, brand mark');
 
   // ── 2. expand in place: two children; collapse / expand by button ───
@@ -132,8 +137,21 @@ export default async function run({ page, log, mock }) {
     `group: ${JSON.stringify(group)}`);
   assert(group.badge !== false, 'the Running group must not raise the Activity badge');
   assert(/Running/.test(group.sec) && /1 chat/.test(group.sec), `section: ${group.sec}`);
+  assert(await page.evaluate((id) => {
+    const u = document.querySelector(`#activity-drawer-panel .bg-run-unit[data-chat-id="${id}"]`);
+    const open = u?.querySelector('button.bg-run-open');
+    return !!open && !open.querySelector('button') && !u.matches('[role=button]')
+      && open.parentElement === u.querySelector('.bg-run-stop')?.parentElement;
+  }, CHAT), 'open and stop must be sibling buttons, never nested');
+  await page.evaluate((id) => { window.__runBox = document.querySelector(`#activity-drawer-panel .bg-run-unit[data-chat-id="${id}"]`); }, CHAT);
   await page.click(`#activity-drawer-panel .bg-run-unit[data-chat-id="${CHAT}"] .bg-run-stop`);
   assert(await waitStops(mock, CHAT), `stop did not reach the route: ${JSON.stringify(mock.getBackgroundStops())}`);
+  // A later update patches the same node in place.
+  mock.setBackground(CHAT, units([31, 21]));
+  await pollUntil(page, (id) => {
+    const u = document.querySelector(`#activity-drawer-panel .bg-run-unit[data-chat-id="${id}"]`);
+    return u === window.__runBox && /31 calls/.test(u.textContent);
+  }, CHAT, { label: 'Running entry was rebuilt instead of patched' });
   log('✓ Activity Running group (2 sub-agents, no badge); stop POSTs the chat');
 
   // ── 6. reload mid-work: restored from the list metadata alone ───────
@@ -164,6 +182,16 @@ export default async function run({ page, log, mock }) {
   await pollUntil(page, (sel) => !document.querySelector(sel) && !document.querySelector('.sb-brand-mark')?.dataset.work,
     rowMark(CHAT), { label: 'row / brand mark did not go idle' });
   log('✓ units [] → line gone; "Background task finished" + follow-up turn; marks idle');
+
+  // ── 7b. a missed turn_end: the list's turn_active clears the mark ────
+  mock.pushEnvelope({ type: 'turn_start', chat_id: OTHER, turn_id: 'turn_lost' });
+  await pollUntil(page, (sel) => document.querySelector(sel)?.dataset.kind === 'fg', rowMark(OTHER), { label: 'fg mark on the other chat' });
+  mock.setTurnActive(OTHER, false);   // the server says no turn (its turn_end never reached us)
+  await pollUntil(page, (sel) => !document.querySelector(sel), rowMark(OTHER), { timeout: 15_000, label: 'list refresh did not clear a stuck fg mark' });
+  // Tidy the mock's own turn book (its server-side view) for the next step.
+  mock.pushEnvelope({ type: 'turn_end', chat_id: OTHER, turn_id: 'turn_lost', outcome: 'success', active_turns: 0 });
+  mock.setTurnActive(OTHER, null);
+  log('✓ a missed turn_end is cleared by the list refresh');
 
   // ── 8. ttl expiry clears a chat the sender went quiet about ─────────
   // Envelope only; the list no longer lists it (a restarted gateway's

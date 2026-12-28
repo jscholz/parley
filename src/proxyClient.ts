@@ -49,7 +49,8 @@ import * as sessionCache from './sessionCache.ts';
 import * as transcriptStore from './transcript/store.ts';
 import { noteTyping, noteStatus, noteTurnEnded, noteTurnStarted, startTurnIndicatorSweep, stopTurnIndicatorSweep } from './transcript/turnIndicator.ts';
 import { applyBackgroundEnvelope, applyBackgroundList } from './background/store.ts';
-import { initBackgroundPresence } from './background/presence.ts';
+import { initBackgroundPresence, reconcileTurnsFromList } from './background/presence.ts';
+import { clearBackground } from './background/store.ts';
 import { markRecentlyDeleted, isRecentlyDeleted } from './sessionOps.ts';
 import * as switchCtl from './switchController.ts';
 import { fetchWithTimeout } from './util/fetchWithTimeout.ts';
@@ -331,6 +332,8 @@ interface SessionsResponse {
     /** Background work still running (the `background` envelope's
      *  units); absent when idle. */
     background?: unknown;
+    /** A turn is running now (backends that bracket turns). */
+    turn_active?: boolean;
   }>;
   unconfigured?: boolean;
 }
@@ -471,6 +474,9 @@ function startStreamChannel(): void {
   // full resume) when we were already connected.
   streamES.onopen = () => {
     log('proxy-client: stream channel open');
+    // Live-only state (background work) is not replayed: the drawer's list
+    // refresh carries it — ask for one on every (re)open.
+    try { window.dispatchEvent(new CustomEvent('parley:stream-open')); } catch { /* no window */ }
     if (!connected) {
       connected = true;
       subs?.onStatus?.(true);
@@ -740,6 +746,9 @@ const CROSS_DEVICE_SYNC: Record<CrossDeviceSyncType, {
     eventName: 'parley:server-conversation-deleted',
     sideEffect: (chatId) => {
       conversations.remove(chatId).catch(() => {});
+      // A deleted chat has no turn and no background work any more.
+      transcriptStore.setTurnActive(chatId, false);
+      clearBackground(chatId);
       // Close shelf docs owned by the deleted chat (meeting transcripts
       // etc. — "delete means gone", 2026-07-13). Rides the envelope so
       // one hook covers local deletes (the plugin echoes the envelope
@@ -1528,6 +1537,7 @@ export const proxyClientAdapter = {
     let unconfigured = false;
     let serverReachable = false;
     const fetchStartedAt = Date.now();
+    const turnSeqAtFetch = transcriptStore.liveTurnSeqSnapshot();
     try {
       const r = await fetch(`${apiBase()}/sessions?limit=200`);
       if (r.ok) {
@@ -1535,6 +1545,8 @@ export const proxyClientAdapter = {
         enrich = d.sessions || [];
         // Late joiners: background work running when the list was read.
         applyBackgroundList(enrich, fetchStartedAt);
+        // ...and which chats have a turn running (clears a missed turn_end).
+        reconcileTurnsFromList(enrich, turnSeqAtFetch);
         unconfigured = !!d.unconfigured;
         serverReachable = true;
       }

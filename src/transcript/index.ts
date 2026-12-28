@@ -16,7 +16,7 @@ import { getState, subscribe } from './store.ts';
 import { isBatchingLiveRender, registerRenderFlusher } from './renderBatch.ts';
 import { noteRender } from '../util/renderLoopGuard.ts';
 import type { BubbleSpec } from './types.ts';
-import { isDurableMessageKey } from './keys.ts';
+import { isDurableMessageKey, tailKeyOf } from './keys.ts';
 import { reportIncident } from '../perfWatch.ts';
 import {
   scheduleSnapshotPersist, runWithScrollSaveSuppressed, autoScroll,
@@ -593,7 +593,7 @@ function resolveWindow(el: HTMLElement, w: ReplayWindowState, specs: BubbleSpec[
   // Scoped to the boot first paint (w.overPartialSnapshot): elsewhere a
   // DOM that holds the tail can hold rows a window would wrongly drop —
   // a deep drill target spliced next to the tail, for one.
-  const tailKey = specs[n - 1]?.key;
+  const tailKey = tailKeyOf(specs);
   let anchorIdx = w.anchorKey ? specs.findIndex((s) => s.key === w.anchorKey) : -1;
   const target = mountTarget(el, n, anchorIdx);
   w.targetMounted = target;
@@ -856,3 +856,4 @@ export { project } from './projection.ts';
 export { reconcile } from './reconciler.ts';
 export * as store from './store.ts';
 export type * from './types.ts';
+

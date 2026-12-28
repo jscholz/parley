@@ -72,7 +72,8 @@ import * as replyBuffer from './notifications/replyBuffer.ts';
 import type { ParleyEnvelope, UpstreamAgent } from './upstream.ts';
 import { cacheDocShow, docIdFor } from './docShelf.ts';
 import { artifactsReachable, recordDocShown } from './artifacts.ts';
-import { ENVELOPE_TYPES } from './contract/envelopes.ts';
+import { ENVELOPE_TYPES, LIVE_ONLY_ENVELOPE_TYPES } from './contract/envelopes.ts';
+const LIVE_ONLY: ReadonlySet<string> = new Set<string>(LIVE_ONLY_ENVELOPE_TYPES);
 
 type Envelope = Record<string, unknown> & { type: string; chat_id?: string };
 
@@ -206,11 +207,14 @@ function broadcast(env: Envelope): void {
   }
   // Push into the recent ring AFTER attempting broadcast so a freshly-
   // attached tab doesn't replay something it already saw via the live
-  // path. Bound the ring at RECENT_CAP entries.
-  recent.push({ id, env });
-  if (recent.length > RECENT_CAP) {
-    const dropped = recent.shift();
-    if (dropped) evictedThroughId = dropped.id;
+  // path. Bound the ring at RECENT_CAP entries. Live-only types (full
+  // state a client re-reads from the conversation list) never take a slot.
+  if (!LIVE_ONLY.has(env.type)) {
+    recent.push({ id, env });
+    if (recent.length > RECENT_CAP) {
+      const dropped = recent.shift();
+      if (dropped) evictedThroughId = dropped.id;
+    }
   }
   // Track per-chat broadcast cadence for the push-dispatch idle gate
   // (see maybeDispatchPush). Updated AFTER fanout so the timestamp

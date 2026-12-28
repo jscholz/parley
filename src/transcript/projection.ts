@@ -883,7 +883,7 @@ export function project(state: ChatState): BubbleSpec[] {
   // before the turn-status line. It outlives turns — a turn starting or
   // ending in this chat does not touch it; only the units clearing does.
   // Not in a deep window that has not reached the live tail.
-  if (state.background && state.background.units.length && !state.pagination.hasMoreNewer) {
+  if (state.background && !state.pagination.hasMoreNewer) {
     const at = out.findIndex(s => s.kind === 'turnStatus');
     const idx = at < 0 ? out.length : at;
     const prev = out[idx - 1];
@@ -892,7 +892,6 @@ export function project(state: ChatState): BubbleSpec[] {
       key: 'turn:background',
       timestamp: (prev ? prev.timestamp : now) + 1,
       chatId: state.background.chatId,
-      units: state.background.units,
     });
   }
   return out;

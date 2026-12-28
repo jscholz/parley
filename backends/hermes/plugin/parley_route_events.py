@@ -48,6 +48,11 @@ _TURN_QUEUE_MAX = 64
 # Bounded ring for /v1/events replay on Last-Event-ID resume.
 EVENT_REPLAY_CAP = 256
 
+# Envelopes that are full current state, recoverable from the conversation
+# list, and frequent: delivered live only, never written to the replay ring
+# (a keepalive must not evict a reply or a pending question).
+LIVE_ONLY_TYPES = frozenset({"background"})
+
 
 def publish_out_of_turn(adapter, env: Dict[str, Any]) -> bool:
     """Push an envelope to /v1/events subscribers + the replay ring.
@@ -86,9 +91,10 @@ def publish_out_of_turn(adapter, env: Dict[str, Any]) -> bool:
         env = {**env, "chat_id": _format_gateway_id(PARLEY_SOURCE, chat_id)}
     adapter._event_id_counter += 1
     eid = adapter._event_id_counter
-    adapter._event_replay_ring.append((eid, env))
-    if len(adapter._event_replay_ring) > EVENT_REPLAY_CAP:
-        adapter._event_replay_ring.pop(0)
+    if env.get("type") not in LIVE_ONLY_TYPES:
+        adapter._event_replay_ring.append((eid, env))
+        if len(adapter._event_replay_ring) > EVENT_REPLAY_CAP:
+            adapter._event_replay_ring.pop(0)
 
     delivered = False
     dead: List["asyncio.Queue"] = []

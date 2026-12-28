@@ -87,3 +87,13 @@ export function isDurableMessageKey(key: string): boolean {
   if (/\s/.test(key)) return false;
   return true;
 }
+
+/** The last row that is part of the conversation — not the ephemeral lines
+ *  pinned after it (background work, turn status), which may not be painted
+ *  yet when a window resolves. */
+export function tailKeyOf(specs: ReadonlyArray<{ kind: string; key: string }>): string | undefined {
+  for (let i = specs.length - 1; i >= 0; i--) {
+    if (specs[i].kind !== 'bgWork' && specs[i].kind !== 'turnStatus') return specs[i].key;
+  }
+  return undefined;
+}

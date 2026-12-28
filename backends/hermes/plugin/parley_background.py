@@ -34,13 +34,17 @@ idempotent and safe to replay)::
      "ttl_s": 45, "units": [{"id": "deleg_1a2b3c4d", "kind": "delegation",
        "label": "Find primary evidence for the",
        "role": "leaf", "status": "running",
-       "started_at": 1766999760.0, "stoppable": true,
+       "started_at": 1766999760.0, "age_s": 240.0, "stoppable": true,
        "children": [{"id": "deleg_1a2b3c4d:0", "label": "...",
                      "api_calls": 27, "tool": "web_search", "idle_s": 0.4}]}]}
 
-``units: []`` clears the chat. A client drops state older than
-``ts + ttl_s`` (gateway restart: the registry is empty, nothing is sent,
-the last state lapses).
+``units: []`` clears the chat. Live only: never written to the replay
+ring (parley_route_events.LIVE_ONLY_TYPES); clients re-read state from the
+conversation list (``metadata.background``) on reconnect. Keepalives go
+out only for chats with live units; a client drops state ``ttl_s`` after
+it last heard one (gateway restart: the registry is empty, nothing is
+sent, the last state lapses). Threading: ``snapshot`` / ``stop_chat`` run
+off-loop and never write monitor state; ``apply`` (loop thread) does.
 """
 from __future__ import annotations
 
@@ -48,8 +52,9 @@ import asyncio
 import importlib
 import logging
 import re
+import threading
 import time
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -74,9 +79,11 @@ CHILD_LABEL_WORDS = 10
 MAX_LABEL_CHARS = 80
 
 # ``agent:<profile>:parley:dm:<chat_id>`` — the gateway's DM session key for a
-# Parley chat (gateway/session.py build_session_key). The namespace differs
-# per profile, so match the platform part only.
-_PARLEY_DM_KEY = re.compile(r":parley:dm:(?P<chat>[^:]+)$")
+# Parley chat (gateway/session.py build_session_key: namespace, platform,
+# chat type, chat id). Anchored at both ends: a key from another platform
+# whose tail happens to read ``:parley:dm:<x>`` must never match. Which
+# profile the namespace names is verified separately (chat_for_record).
+_PARLEY_DM_KEY = re.compile(r"^(?P<ns>agent:[^:]+):parley:dm:(?P<chat>[^:]+)$")
 
 
 # ── pure helpers ─────────────────────────────────────────────────────
@@ -85,7 +92,7 @@ _PARLEY_DM_KEY = re.compile(r":parley:dm:(?P<chat>[^:]+)$")
 def chat_id_from_session_key(session_key: Any) -> Optional[str]:
     if not isinstance(session_key, str) or not session_key:
         return None
-    m = _PARLEY_DM_KEY.search(session_key)
+    m = _PARLEY_DM_KEY.match(session_key)
     return m.group("chat") if m else None
 
 
@@ -117,8 +124,10 @@ def _num(v: Any) -> Optional[float]:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def unit_from_record(rec: Dict[str, Any]) -> Dict[str, Any]:
-    """One registry record → the wire unit (no prompts, no callables)."""
+def unit_from_record(rec: Dict[str, Any], now: Optional[float] = None) -> Dict[str, Any]:
+    """One registry record → the wire unit (no prompts, no callables).
+    ``age_s`` is the unit's age on the sender's clock at ``now``, so a
+    client can show elapsed time without comparing clocks."""
     did = str(rec.get("delegation_id") or "")
     goals = rec.get("goals") if isinstance(rec.get("goals"), (list, tuple)) else None
     indexes = rec.get("task_indexes") if isinstance(rec.get("task_indexes"), (list, tuple)) else None
@@ -154,6 +163,8 @@ def unit_from_record(rec: Dict[str, Any]) -> Dict[str, Any]:
         "label": short_label(label_source),
         "status": status,
         "started_at": _num(rec.get("dispatched_at")) or 0.0,
+        "age_s": round(max(0.0, (now if now is not None else time.time()) - (_num(rec.get("dispatched_at")) or 0.0)), 1)
+        if _num(rec.get("dispatched_at")) else 0.0,
         "children": children,
         "stoppable": status in STOPPABLE_STATES,
     }
@@ -198,6 +209,15 @@ def load_registry(names: Iterable[str] = REGISTRY_MODULES) -> Optional[Any]:
     return None
 
 
+class Snapshot(NamedTuple):
+    """One read of the registry (built off-loop, never mutates the monitor)."""
+    by_chat: Dict[str, List[Dict[str, Any]]]
+    # chat → the distinct interrupt selectors of its stoppable records.
+    routes: Dict[str, List[Tuple[str, str]]]
+    # delegation id → chat (None: not ours), to skip re-mapping next poll.
+    known: Dict[str, Optional[str]]
+
+
 class _ChatState:
     __slots__ = ("units", "structure", "progress", "sent_at")
 
@@ -226,22 +246,28 @@ class BackgroundMonitor:
         registry: Any = None,
         registry_names: Iterable[str] = REGISTRY_MODULES,
         clock: Callable[[], float] = time.time,
+        can_resolve: Callable[[], bool] = lambda: True,
+        own_home: Optional[str] = None,
     ) -> None:
         self._publish = publish
         self._has_subscribers = has_subscribers
         self._resolve_session_id = resolve_session_id
+        self._can_resolve = can_resolve
+        self._own_home = own_home
         self._registry = registry
         self._registry_names = tuple(registry_names)
         self._registry_missing = False
         self._clock = clock
+        # Mutated on the loop thread only (apply / fresh_units). Worker
+        # threads (collect, stop_chat) read and build new values instead.
         self._chats: Dict[str, _ChatState] = {}
-        # chat → [(session_key, parent_session_id)] of its live records.
-        self._routes: Dict[str, List[Tuple[str, str]]] = {}
         self._snapshot_at = 0.0
+        self._list_cache: Optional[Tuple[float, Dict[str, List[Dict[str, Any]]]]] = None
         # delegation id → chat (or None: not a Parley chat). A record's
         # routing never changes, so each one is mapped once, not per poll.
         self._chat_by_unit: Dict[str, Optional[str]] = {}
         self._logged_errors: set = set()
+        self._log_lock = threading.Lock()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._wake: Optional[asyncio.Event] = None
         self._task: Optional["asyncio.Task[None]"] = None
@@ -257,75 +283,107 @@ class BackgroundMonitor:
 
     def _log_once(self, where: str, exc: BaseException) -> None:
         key = (where, type(exc).__name__)
-        if key in self._logged_errors:
-            return
-        self._logged_errors.add(key)
+        with self._log_lock:
+            if key in self._logged_errors:
+                return
+            self._logged_errors.add(key)
         logger.warning("[parley] background %s failed (%s: %s); further %s errors of this kind are not logged",
                        where, type(exc).__name__, exc, where)
 
-    # ── snapshot (sync, safe off-loop) ──
-    def collect(self) -> Dict[str, List[Dict[str, Any]]]:
+    # ── snapshot (sync, safe off-loop; reads monitor state, never writes it) ──
+    def snapshot(self) -> Snapshot:
         """Current units per chat. Cheap when nothing runs: one
         ``active_count()`` (a counter under the registry lock), no copy."""
+        empty = Snapshot({}, {}, {})
         reg = self.registry()
         if reg is None:
-            return {}
+            return empty
         count = getattr(reg, "active_count", None)
         if callable(count) and not self._chats:
             try:
                 if not count():
-                    self._routes = {}
-                    return {}
+                    return empty
             except Exception as exc:  # noqa: BLE001 — fall through to the full list
                 self._log_once("active_count", exc)
+        now = self._clock()
+        cache = self._chat_by_unit
         records = reg.list_async_delegations() or []
         by_chat: Dict[str, List[Dict[str, Any]]] = {}
-        routes: Dict[str, List[Tuple[str, str]]] = {}
+        selectors: Dict[str, List[Tuple[str, str]]] = {}
         known: Dict[str, Optional[str]] = {}
         for rec in records:
             if not isinstance(rec, dict) or rec.get("status") not in LIVE_STATES:
                 continue
             did = str(rec.get("delegation_id") or "")
-            if did and did in self._chat_by_unit:
-                chat = self._chat_by_unit[did]
-            else:
-                chat = self.chat_for_record(rec)
+            chat = cache[did] if did and did in cache else self.chat_for_record(rec)
             if did:
                 known[did] = chat
             if not chat:
                 continue
-            by_chat.setdefault(chat, []).append(unit_from_record(rec))
-            route = (str(rec.get("session_key") or ""), str(rec.get("parent_session_id") or ""))
-            if route not in routes.setdefault(chat, []):
-                routes[chat].append(route)
+            by_chat.setdefault(chat, []).append(unit_from_record(rec, now))
+            if rec.get("status") in STOPPABLE_STATES:
+                # One selector per record: its session key, or — only when it
+                # has none — the spawner's session id. interrupt_for_session
+                # matches ANY selector, so passing both (or the same key once
+                # per parent) would count one unit several times.
+                key = str(rec.get("session_key") or "")
+                sel = (key, "") if key else ("", str(rec.get("parent_session_id") or ""))
+                if sel != ("", "") and sel not in selectors.setdefault(chat, []):
+                    selectors[chat].append(sel)
         for units in by_chat.values():
             units.sort(key=lambda u: (u["started_at"], u["id"]))
-        self._routes = routes
-        self._chat_by_unit = known
-        return by_chat
+        return Snapshot(by_chat, selectors, known)
+
+    def collect(self) -> Dict[str, List[Dict[str, Any]]]:
+        """Units per chat (the snapshot's ``by_chat``)."""
+        return self.snapshot().by_chat
 
     def chat_for_record(self, rec: Dict[str, Any]) -> Optional[str]:
-        chat = chat_id_from_session_key(rec.get("session_key"))
-        if chat:
-            return chat
-        # Not a Parley DM key (a rotated or durable-id key): map the
-        # spawner's session id back to its chat.
-        for field in ("parent_session_id", "origin_session_id", "session_key"):
+        """The Parley chat of THIS adapter that owns a record, or None.
+
+        Ownership needs both halves: the record's session key is a Parley
+        DM key (anchored), and its spawner's session belongs to that chat
+        in this adapter's own state.db (each profile has its own store, so
+        a delegation from another profile served by the same gateway does
+        not resolve here). Without a session key match, the spawner's
+        session alone decides (a rotated / durable-id key)."""
+        home = rec.get("profile_home")
+        if self._own_home and isinstance(home, str) and home and home != self._own_home:
+            return None   # 1.0+ stamps the dispatching profile: another one's
+        key_chat = chat_id_from_session_key(rec.get("session_key"))
+        resolvable = False
+        try:
+            resolvable = bool(self._can_resolve())
+        except Exception as exc:  # noqa: BLE001
+            self._log_once("chat lookup", exc)
+        for field in ("parent_session_id", "origin_session_id"):
             sid = rec.get(field)
-            if isinstance(sid, str) and sid:
-                try:
-                    chat = self._resolve_session_id(sid)
-                except Exception as exc:  # noqa: BLE001
-                    self._log_once("chat lookup", exc)
-                    chat = None
-                if chat:
-                    return chat
+            if not (isinstance(sid, str) and sid) or not resolvable:
+                continue
+            try:
+                chat = self._resolve_session_id(sid)
+            except Exception as exc:  # noqa: BLE001
+                self._log_once("chat lookup", exc)
+                chat = None
+            if chat:
+                return chat if (key_chat is None or key_chat == chat) else None
+        if key_chat and not resolvable:
+            # No store to check against (state.db not found): trust only the
+            # default-profile namespace, the one a single-profile gateway uses.
+            m = _PARLEY_DM_KEY.match(str(rec.get("session_key")))
+            return key_chat if m and m.group("ns") == "agent:main" else None
         return None
 
     # ── diff + publish (loop thread) ──
-    def apply(self, by_chat: Dict[str, List[Dict[str, Any]]], now: Optional[float] = None) -> List[Dict[str, Any]]:
-        """Fold a snapshot into per-chat state; return the envelopes due."""
+    def apply(self, snap: "Snapshot | Dict[str, List[Dict[str, Any]]]", now: Optional[float] = None) -> List[Dict[str, Any]]:
+        """Fold a snapshot into per-chat state; return the envelopes due.
+        Loop thread only. Keepalives go out only for chats with live units."""
         now = self._clock() if now is None else now
+        if isinstance(snap, Snapshot):
+            by_chat = snap.by_chat
+            self._chat_by_unit = snap.known
+        else:
+            by_chat = snap
         self._snapshot_at = now
         out: List[Dict[str, Any]] = []
         for chat in list(self._chats.keys() | by_chat.keys()):
@@ -365,12 +423,12 @@ class BackgroundMonitor:
     async def tick(self) -> int:
         """One poll: snapshot off-loop, publish what is due. Never raises."""
         try:
-            by_chat = await asyncio.to_thread(self.collect)
+            snap = await asyncio.to_thread(self.snapshot)
         except Exception as exc:  # noqa: BLE001
             self._log_once("poll", exc)
             return 0
         sent = 0
-        for env in self.apply(by_chat):
+        for env in self.apply(snap):
             try:
                 self._publish(env)
                 sent += 1
@@ -381,13 +439,18 @@ class BackgroundMonitor:
     async def fresh_units(self, max_age_s: float = POLL_INTERVAL_S) -> Dict[str, List[Dict[str, Any]]]:
         """Units per chat for a list response: the last poll when it is
         recent, else a new one (without publishing — the loop does that)."""
-        if self._clock() - self._snapshot_at <= max_age_s:
+        now = self._clock()
+        if now - self._snapshot_at <= max_age_s:
             return self.all_units()
+        if self._list_cache and now - self._list_cache[0] <= max_age_s:
+            return self._list_cache[1]
         try:
-            return await asyncio.to_thread(self.collect)
+            snap = await asyncio.to_thread(self.snapshot)
         except Exception as exc:  # noqa: BLE001
             self._log_once("poll", exc)
             return self.all_units()
+        self._list_cache = (now, snap.by_chat)   # back on the loop thread
+        return snap.by_chat
 
     # ── loop ──
     def start(self, loop: Optional[asyncio.AbstractEventLoop] = None) -> "asyncio.Task[None]":
@@ -440,12 +503,12 @@ class BackgroundMonitor:
         reg = self.registry()
         if reg is None or not callable(getattr(reg, "interrupt_for_session", None)):
             return {"ok": False, "error": "unsupported", "stopped": 0, "units": []}
-        by_chat = self.collect()
-        units = [u for u in by_chat.get(chat_id, []) if u.get("stoppable")]
+        snap = self.snapshot()   # this call's own read: no shared state
+        units = [u for u in snap.by_chat.get(chat_id, []) if u.get("stoppable")]
         if not units:
             return {"ok": False, "error": "nothing_running", "stopped": 0, "units": []}
         stopped = 0
-        for session_key, parent in self._routes.get(chat_id, []):
+        for session_key, parent in snap.routes.get(chat_id, []):
             stopped += int(reg.interrupt_for_session(
                 session_key=session_key, parent_session_id=parent, reason="parley_stop") or 0)
         self.poke()
@@ -473,7 +536,7 @@ async def handle_stop(adapter, request):
     if not isinstance(raw, str) or not raw.strip() or len(raw) > 256:
         return web.json_response({"ok": False, "error": "chat_id required"}, status=400)
     source, chat_id = _parse_gateway_id(raw.strip())
-    if source not in (None, "parley") or not chat_id:
+    if source not in (None, "parley") or not chat_id or ":" in chat_id:
         return web.json_response({"ok": False, "error": "not a Parley chat"}, status=400)
     monitor = getattr(adapter, "_background", None)
     if monitor is None:

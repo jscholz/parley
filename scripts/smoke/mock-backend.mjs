@@ -211,8 +211,11 @@ export async function installMockBackend(page) {
     }
     envelopeId++;
     const id = envelopeId;
-    recent.push({ id, env });
-    if (recent.length > 128) recent.shift();
+    // As the proxy: live-only types (background) never take a ring slot.
+    if (!(env && env.type === 'background')) {
+      recent.push({ id, env });
+      if (recent.length > 128) recent.shift();
+    }
     const frame = `id: ${id}\nevent: ${env.type}\ndata: ${JSON.stringify(env)}\n\n`;
     for (const sub of streamSubs) {
       try { sub.write(frame); }
@@ -335,7 +338,11 @@ export async function installMockBackend(page) {
         // the older-backend "N messages" shape.
         ...(typeof c.turnCount === 'number' ? { turn_count: c.turnCount } : {}),
         ...(typeof c.toolCount === 'number' ? { tool_count: c.toolCount } : {}),
-        ...(backgroundByChat.get(c.chatId)?.length ? { background: backgroundByChat.get(c.chatId) } : {}),
+        // As the plugin: each unit carries its age on the server clock.
+        ...(backgroundByChat.get(c.chatId)?.length ? { background: backgroundByChat.get(c.chatId)
+          .map((u) => ({ ...u, age_s: Math.max(0, Date.now() / 1000 - (u.started_at || Date.now() / 1000)) })) } : {}),
+        // The plugin's turn_active (lifecycle backends): which chats run a turn.
+        ...(turnLifecycle ? { turn_active: turnActiveFor(c.chatId) } : {}),
       };
     });
     sessions.sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''));

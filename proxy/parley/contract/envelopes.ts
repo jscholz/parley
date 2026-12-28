@@ -176,6 +176,11 @@ export const PROXY_ENVELOPE_TYPES = [
   'doc_shelf_changed', 'drafts_changed', 'capture_changed', 'capture_control', 'live_rows',
 ] as const satisfies readonly EnvelopeType[];
 
+/** Full-state, frequent envelopes a client recovers from the conversation
+ *  list: delivered live only and never written to a replay ring, so they
+ *  cannot evict replies, turn brackets or pending questions. */
+export const LIVE_ONLY_ENVELOPE_TYPES = ['background'] as const satisfies readonly EnvelopeType[];
+
 /** Everything the proxy fans out to PWA tabs = everything the PWA must
  *  subscribe to. Derived, never hand-maintained. */
 export const ENVELOPE_TYPES = [...UPSTREAM_ENVELOPE_TYPES, ...PROXY_ENVELOPE_TYPES] as const;
@@ -201,8 +206,12 @@ export interface BackgroundUnit {
   label: string;
   role?: string;
   status: 'running' | 'stalling' | 'finalizing';
-  /** Epoch seconds the unit was handed off. */
+  /** Epoch seconds the unit was handed off (sender clock). */
   started_at: number;
+  /** The unit's age in seconds when this state was sent — use it (plus
+   *  the time since receipt) for elapsed time; never compare `started_at`
+   *  with the receiver's clock. */
+  age_s?: number;
   /** Seconds since the unit last made progress (optional). */
   idle_s?: number;
   children: BackgroundChild[];

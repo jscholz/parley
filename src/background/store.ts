@@ -2,13 +2,15 @@
  * @fileoverview Background work presence — per-chat client state.
  *
  * Ephemeral by design: nothing here is persisted. It is fed by the
- * `background` envelope (proxyClient) and the drawer list's `background`
- * field (late joiners), expires on its own ttl, and tells its subscribers
- * which chats changed. Pure decisions live in model.ts.
+ * `background` envelope (proxyClient; live-only, never replayed) and the
+ * drawer list's `background` field (late joiners, reconnects), expires on
+ * its own ttl, and tells subscribers which chats CHANGED ON SCREEN — a
+ * keepalive or a list refresh that shows the same thing notifies nobody.
+ * Pure decisions live in model.ts.
  */
 import {
-  applyEnvelope, applyList, expire, unitsOf, formatElapsed,
-  type BackgroundEnvelopeLike, type BackgroundState, type BackgroundUnit,
+  applyEnvelope, applyList, clearChat, expire, unitsOf, formatElapsed, sameView,
+  type BackgroundEnvelopeLike, type BackgroundState, type ClientUnit,
 } from './model.ts';
 import { apiUrl } from '../apiBase.ts';
 
@@ -24,9 +26,15 @@ const SWEEP_MS = 5_000;
 
 function changedChats(prev: BackgroundState, next: BackgroundState): Set<string> {
   const out = new Set<string>();
-  for (const k of prev.keys()) if (prev.get(k) !== next.get(k)) out.add(k);
-  for (const k of next.keys()) if (prev.get(k) !== next.get(k)) out.add(k);
+  for (const k of new Set([...prev.keys(), ...next.keys()])) {
+    if (!sameView(prev.get(k), next.get(k))) out.add(k);
+  }
   return out;
+}
+
+function anyLive(): boolean {
+  for (const s of state.values()) if (s.units.length) return true;
+  return false;
 }
 
 function commit(next: BackgroundState): void {
@@ -41,14 +49,17 @@ function commit(next: BackgroundState): void {
 }
 
 function armTimers(): void {
-  const live = state.size > 0;
-  if (live && !sweepTimer) sweepTimer = setInterval(() => commit(expire(state, Date.now())), SWEEP_MS);
-  if (!live && sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
+  // The sweep also retires tombstones; the elapsed tick only matters while
+  // something is on screen.
+  if (state.size && !sweepTimer) sweepTimer = setInterval(() => commit(expire(state, Date.now())), SWEEP_MS);
+  if (!state.size && sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
+  const live = anyLive();
   if (live && !tickTimer && typeof document !== 'undefined') tickTimer = setInterval(tickElapsed, ELAPSED_TICK_MS);
   if (!live && tickTimer) { clearInterval(tickTimer); tickTimer = null; }
 }
 
-/** Rewrite every on-screen elapsed label in place (no re-render). */
+/** Rewrite every on-screen elapsed label in place (no re-render). The
+ *  attribute holds the local-clock start (ms). */
 export function tickElapsed(now: number = Date.now()): void {
   if (typeof document === 'undefined') return;
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-bg-started]'))) {
@@ -67,15 +78,20 @@ export function applyBackgroundList(
   commit(applyList(state, rows, fetchStartedAt, now));
 }
 
-export function backgroundUnits(chatId: string, now: number = Date.now()): BackgroundUnit[] {
+/** A deleted chat: drop its work at once (and keep it dropped). */
+export function clearBackground(chatId: string, now: number = Date.now()): void {
+  commit(clearChat(state, chatId, now));
+}
+
+export function backgroundUnits(chatId: string, now: number = Date.now()): ClientUnit[] {
   return unitsOf(state, chatId, now);
 }
 
 /** Every chat with live units, in a stable order (oldest work first). */
-export function allBackground(now: number = Date.now()): Array<{ chatId: string; units: BackgroundUnit[] }> {
-  const out: Array<{ chatId: string; units: BackgroundUnit[] }> = [];
+export function allBackground(now: number = Date.now()): Array<{ chatId: string; units: ClientUnit[] }> {
+  const out: Array<{ chatId: string; units: ClientUnit[] }> = [];
   for (const [chatId, s] of state) if (s.expiresAt > now && s.units.length) out.push({ chatId, units: s.units });
-  out.sort((a, b) => (a.units[0]?.started_at || 0) - (b.units[0]?.started_at || 0) || a.chatId.localeCompare(b.chatId));
+  out.sort((a, b) => (a.units[0]?.startedLocal || 0) - (b.units[0]?.startedLocal || 0) || a.chatId.localeCompare(b.chatId));
   return out;
 }
 

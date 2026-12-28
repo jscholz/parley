@@ -389,6 +389,16 @@ async def _background_by_chat(adapter) -> Dict[str, list]:
         return {}
 
 
+def _turn_active(adapter, chat_id: str) -> bool:
+    """Whether a turn is running for the chat (the turn_start/turn_end
+    bookkeeping, parley_turn_lifecycle). Lets a client clear a working mark
+    whose turn_end it missed (off screen, reconnect, restart)."""
+    try:
+        return bool(adapter._lifecycle.is_active(chat_id))
+    except Exception:
+        return False
+
+
 def _background_meta(background: Dict[str, list], chat_id: str) -> Dict[str, Any]:
     units = background.get(chat_id)
     return {"background": units} if units else {}
@@ -428,6 +438,7 @@ async def handle_list(adapter, request: "web.Request") -> "web.Response":
                 "first_user_message": first_user_message,
                 "session_ids": session_ids,
                 **_background_meta(background, chat_id),
+                "turn_active": _turn_active(adapter, chat_id),
             },
         }
         for (chat_id, _source, _chat_type, title, message_count,
@@ -497,6 +508,7 @@ async def handle_list_gateway(adapter, request: "web.Request") -> "web.Response"
                 "native_chat_id": chat_id,
                 "session_ids": session_ids,
                 **(_background_meta(background, chat_id) if source == PARLEY_SOURCE else {}),
+                **({"turn_active": _turn_active(adapter, chat_id)} if source == PARLEY_SOURCE else {}),
             },
         }
         for (chat_id, source, chat_type, title, message_count,

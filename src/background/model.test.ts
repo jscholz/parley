@@ -6,10 +6,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyEnvelope, applyList, expire, unitsOf, markFor, strongestKind, agentCount,
+  applyEnvelope, applyList, clearChat, expire, unitsOf, markFor, strongestKind, agentCount,
   formatElapsed, childMeta, liveLineText, midSentence, unitSubline, quietText, DEFAULT_TTL_S,
-  type BackgroundState, type BackgroundUnit,
+  sameView, stopErrorText,
+  type BackgroundState, type BackgroundUnit, type ClientUnit,
 } from './model.ts';
+import { tailKeyOf } from '../transcript/keys.ts';
 import { project } from '../transcript/projection.ts';
 import type { ChatState } from '../transcript/types.ts';
 
@@ -39,7 +41,7 @@ describe('applyEnvelope', () => {
     s = applyEnvelope(s, { chat_id: CHAT, ts: SEC + 10, ttl_s: 45, units: [unit({ children: [{ label: 'x', api_calls: 50 }] })] }, NOW + 10_000);
     assert.equal(unitsOf(s, CHAT, NOW + 10_000)[0].children[0].api_calls, 50);
     s = applyEnvelope(s, { chat_id: CHAT, ts: SEC + 20, ttl_s: 45, units: [] }, NOW + 20_000);
-    assert.equal(s.has(CHAT), false);
+    assert.equal(unitsOf(s, CHAT, NOW + 20_000).length, 0);
   });
 
   it('never walks back past a newer envelope', () => {
@@ -49,11 +51,18 @@ describe('applyEnvelope', () => {
     assert.equal(unitsOf(s2, CHAT, NOW)[0].status, 'stalling');
   });
 
-  it('drops a replay already past ts + ttl, keeps a fresh replay', () => {
-    const old = applyEnvelope(empty, { chat_id: CHAT, ts: SEC - 120, ttl_s: 45, units: [unit()], _replay: true }, NOW);
-    assert.equal(old, empty);
-    const fresh = applyEnvelope(empty, { chat_id: CHAT, ts: SEC - 5, ttl_s: 45, units: [unit()], _replay: true }, NOW);
-    assert.equal(unitsOf(fresh, CHAT, NOW).length, 1);
+  it('ignores every replay (live-only by contract; the list carries current state)', () => {
+    assert.equal(applyEnvelope(empty, { chat_id: CHAT, ts: SEC - 5, ttl_s: 45, units: [unit()], _replay: true }, NOW), empty);
+  });
+
+  it('a clear leaves a tombstone: an older envelope cannot resurrect finished work', () => {
+    let s = applyEnvelope(empty, { chat_id: CHAT, ts: SEC, units: [unit()] }, NOW);
+    s = applyEnvelope(s, { chat_id: CHAT, ts: SEC + 10, units: [] }, NOW + 100);
+    const late = applyEnvelope(s, { chat_id: CHAT, ts: SEC + 5, units: [unit()] }, NOW + 200);
+    assert.equal(late, s);
+    assert.equal(unitsOf(late, CHAT, NOW + 200).length, 0);
+    // ...and the tombstone retires on its own ttl.
+    assert.equal(expire(s, NOW + 100 + 45_000).has(CHAT), false);
   });
 
   it('clearing an unknown chat is a no-op (same map); junk units are dropped', () => {
@@ -80,7 +89,26 @@ describe('applyList (late joiners)', () => {
     assert.equal(unitsOf(s, CHAT, NOW).length, 1);
     assert.equal(s.get(CHAT)!.expiresAt, NOW + DEFAULT_TTL_S * 1000);
     s = applyList(s, [{ chat_id: CHAT }], NOW + 1, NOW + 2);
-    assert.equal(s.has(CHAT), false);
+    assert.equal(unitsOf(s, CHAT, NOW + 2).length, 0);
+  });
+
+  it('RACE: a list fetched before a clear cannot bring the work back', () => {
+    // t0: list fetch starts (server still lists the unit) · t0+100: units [] arrives
+    // · t0+200: the old list response lands.
+    let s = applyEnvelope(empty, { chat_id: CHAT, ts: SEC - 10, units: [unit()] }, NOW - 10_000);
+    s = applyEnvelope(s, { chat_id: CHAT, ts: SEC + 0.1, units: [] }, NOW + 100);
+    const after = applyList(s, [{ chat_id: CHAT, background: [unit()] }], NOW, NOW + 200);
+    assert.equal(unitsOf(after, CHAT, NOW + 200).length, 0);
+    // A list fetched AFTER the clear that lists work again = genuinely new work.
+    const fresh = applyList(s, [{ chat_id: CHAT, background: [unit({ id: 'deleg_2' })] }], NOW + 150, NOW + 300);
+    assert.equal(unitsOf(fresh, CHAT, NOW + 300)[0].id, 'deleg_2');
+  });
+
+  it('a deleted chat is cleared and stays cleared against in-flight data', () => {
+    let s = applyEnvelope(empty, { chat_id: CHAT, ts: SEC, units: [unit()] }, NOW);
+    s = clearChat(s, CHAT, NOW + 50);
+    assert.equal(unitsOf(s, CHAT, NOW + 50).length, 0);
+    assert.equal(unitsOf(applyList(s, [{ chat_id: CHAT, background: [unit()] }], NOW + 10, NOW + 60), CHAT, NOW + 60).length, 0);
   });
 
   it('an envelope newer than the fetch wins over the list', () => {
@@ -120,12 +148,36 @@ describe('the one mark', () => {
 });
 
 describe('words', () => {
-  it('elapsed is coarse', () => {
-    assert.equal(formatElapsed(SEC - 20, NOW), '<1 min');
-    assert.equal(formatElapsed(SEC - 240, NOW), '4 min');
-    assert.equal(formatElapsed(SEC - 3900, NOW), '1 h 5 min');
-    assert.equal(formatElapsed(SEC - 7200, NOW), '2 h');
+  it('elapsed is coarse (local start ms)', () => {
+    assert.equal(formatElapsed(NOW - 20_000, NOW), '<1 min');
+    assert.equal(formatElapsed(NOW - 240_000, NOW), '4 min');
+    assert.equal(formatElapsed(NOW - 3_900_000, NOW), '1 h 5 min');
+    assert.equal(formatElapsed(NOW - 7_200_000, NOW), '2 h');
     assert.equal(formatElapsed(0, NOW), '');
+  });
+
+  it('CLOCK SKEW: elapsed uses the sender\'s age, not the two clocks', () => {
+    // Sender clock 10 min behind the receiver: started_at/ts are "old".
+    const skew = 600;
+    for (const env of [
+      { chat_id: CHAT, ts: SEC - skew, units: [{ ...unit({ started_at: SEC - skew - 240 }), age_s: 240 }] },
+      { chat_id: CHAT, ts: SEC - skew, units: [unit({ started_at: SEC - skew - 240 })] },   // no age_s: ts − started_at
+    ]) {
+      const u = unitsOf(applyEnvelope(empty, env, NOW), CHAT, NOW)[0];
+      assert.equal(formatElapsed(u.startedLocal, NOW), '4 min');
+      assert.equal(formatElapsed(u.startedLocal, NOW + 60_000), '5 min');
+    }
+    // A list row (no ts) with age_s.
+    const l = unitsOf(applyList(empty, [{ chat_id: CHAT, background: [{ ...unit({ started_at: 1 }), age_s: 120 }] }], NOW - 1, NOW), CHAT, NOW)[0];
+    assert.equal(formatElapsed(l.startedLocal, NOW), '2 min');
+  });
+
+  it('stop failures: only the agent\'s own nothing_running reads as finished', () => {
+    assert.equal(stopErrorText(404, 'nothing_running'), 'Nothing is running there any more.');
+    assert.equal(stopErrorText(404, 'unsupported'), 'This agent cannot stop background work.');
+    assert.equal(stopErrorText(404), 'This agent cannot stop background work.');
+    assert.equal(stopErrorText(501, 'unsupported'), 'This agent cannot stop background work.');
+    assert.equal(stopErrorText(0, 'network'), 'Could not stop the background work.');
   });
 
   it('child lines: active now / between steps / quiet / finishing', () => {
@@ -149,8 +201,9 @@ describe('words', () => {
   });
 
   it('Activity sub-line', () => {
-    assert.equal(unitSubline(unit(), 'Tax return support', NOW), 'Tax return support · 2 agents · 4 min');
-    assert.equal(unitSubline(unit({ status: 'stalling', idle_s: 180 }), 'T', NOW), 'T · 2 agents · quiet 3 min');
+    const cu = (o: Partial<BackgroundUnit> = {}): ClientUnit => ({ ...unit(o), startedLocal: NOW - 240_000 });
+    assert.equal(unitSubline(cu(), 'Tax return support', NOW), 'Tax return support · 2 agents · 4 min');
+    assert.equal(unitSubline(cu({ status: 'stalling', idle_s: 180 }), 'T', NOW), 'T · 2 agents · quiet 3 min');
   });
 });
 
@@ -169,7 +222,7 @@ describe('projection places the live line', () => {
   }
 
   it('after the last row, survives a running turn (before the turn-status line)', () => {
-    const bg = { chatId: CHAT, units: [unit()] };
+    const bg = { chatId: CHAT };
     const idle = project(state({ background: bg }));
     assert.equal(idle[idle.length - 1].kind, 'bgWork');
     assert.equal(idle[idle.length - 1].key, 'turn:background');
@@ -182,8 +235,40 @@ describe('projection places the live line', () => {
 
   it('absent without units and in a deep window', () => {
     assert.ok(!project(state()).some(s => s.kind === 'bgWork'));
-    const deep = project(state({ background: { chatId: CHAT, units: [unit()] },
+    const deep = project(state({ background: { chatId: CHAT },
       pagination: { firstId: 1, hasMore: true, lastId: 2, hasMoreNewer: true } }));
     assert.ok(!deep.some(s => s.kind === 'bgWork'));
+  });
+});
+
+describe('keepalives are not changes', () => {
+  it('same view for a renewal, a same-content list row, a sub-10 s idle drift', () => {
+    const s1 = applyEnvelope(empty, { chat_id: CHAT, ts: SEC, units: [unit()] }, NOW);
+    const s2 = applyEnvelope(s1, { chat_id: CHAT, ts: SEC + 20, units: [unit({ children: [
+      { id: 'deleg_1:0', label: 'Find primary evidence for the home-office deduction', api_calls: 27, tool: 'web_search', idle_s: 1.1 },
+      { id: 'deleg_1:1', label: 'Collect 2026 donation receipts from mail', api_calls: 16, idle_s: 8 },
+    ] })] }, NOW + 20_000);
+    assert.notEqual(s2.get(CHAT), s1.get(CHAT));             // ttl renewed
+    assert.equal(sameView(s1.get(CHAT), s2.get(CHAT)), true);  // nothing to repaint
+    const s3 = applyList(s2, [{ chat_id: CHAT, background: [unit()] }], NOW + 20_001, NOW + 20_002);
+    assert.equal(sameView(s2.get(CHAT), s3.get(CHAT)), true);
+    const s4 = applyEnvelope(s3, { chat_id: CHAT, ts: SEC + 30, units: [unit({ status: 'stalling' })] }, NOW + 30_000);
+    assert.equal(sameView(s3.get(CHAT), s4.get(CHAT)), false);
+  });
+});
+
+describe('bounded mount tail key', () => {
+  it('ignores the ephemeral lines pinned after the conversation', () => {
+    assert.equal(tailKeyOf([{ kind: 'assistant', key: 'm9' }, { kind: 'bgWork', key: 'turn:background' }, { kind: 'turnStatus', key: 'turn:status' }]), 'm9');
+    assert.equal(tailKeyOf([{ kind: 'activityRow', key: 'turn:u1' }]), 'turn:u1');
+    assert.equal(tailKeyOf([]), undefined);
+  });
+});
+
+describe('list rows without age_s', () => {
+  it('keep the start already known for that unit', () => {
+    const s = applyEnvelope(empty, { chat_id: CHAT, ts: SEC, units: [{ ...unit(), age_s: 240 }] }, NOW);
+    const l = applyList(s, [{ chat_id: CHAT, background: [unit()] }], NOW + 5_000, NOW + 6_000);
+    assert.equal(formatElapsed(unitsOf(l, CHAT, NOW + 6_000)[0].startedLocal, NOW + 6_000), '4 min');
   });
 });

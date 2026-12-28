@@ -435,7 +435,8 @@ export async function delegateBackgroundStop(req: http.IncomingMessage, res: htt
   try { body = await readBody(req, 4 * 1024); }
   catch (e: any) { return sendJson(res, 400, { error: 'bad_body', detail: e?.message }); }
   const chatId = typeof body?.chat_id === 'string' ? body.chat_id.trim() : '';
-  if (!chatId || chatId.length > 256) {
+  // Same id grammar the sessions/stream routes accept.
+  if (!/^[A-Za-z0-9._@:-]{1,128}$/.test(chatId)) {
     return sendJson(res, 400, { error: 'invalid_request', detail: 'chat_id required' });
   }
   try {

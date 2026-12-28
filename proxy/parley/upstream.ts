@@ -56,6 +56,8 @@ export interface ConversationSummary {
     /** Background work still running for this chat (the `background`
      *  envelope's `units`), absent when idle. Optional extension. */
     background?: BackgroundUnit[];
+    /** A turn is running for this chat now (optional). */
+    turn_active?: boolean;
   };
 }
 

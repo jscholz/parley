@@ -40,7 +40,7 @@ import { isMuted as isChatMuted, setMuted as setChatMuted } from './notification
 import { reportChatSwitch } from './notifications/visibility.ts';
 import { unreadFor } from './notifications/badge.ts';
 import { createUnreadWarm } from './unreadWarm.ts';
-import { decorateSnippet } from './background/presence.ts';
+import { decorateMeta } from './background/presence.ts';
 import * as activityStore from './notifications/activityStore.ts';
 import { showTranscriptLoading } from './transcript/index.ts';
 import { clearEdgeLoader } from './chat.ts';
@@ -846,6 +846,9 @@ function setupUnreadListener(): void {
   // row drops. Without this, a cross-device delete leaves a straggler
   // row in the sidebar until the next poll.
   window.addEventListener('parley:server-conversation-deleted', () => scheduleRefresh());
+  // The event stream (re)opened: re-read the list — it carries the state
+  // that is never replayed (background work, which chats have a turn).
+  window.addEventListener('parley:stream-open', () => scheduleRefresh());
   // Draft snippet tracking: composerDrafts debounces this broadcast;
   // the row fingerprint carries draft state, so the refresh no-ops
   // when nothing visible changed.
@@ -1747,9 +1750,6 @@ function renderRow(s: any, activeId: string, pinned = false): HTMLLIElement {
     chip.textContent = unread > 99 ? '99+' : String(unread);
     snippet.appendChild(chip);
   }
-  // Work mark (foreground turn / background agents) in the same state
-  // slot, ahead of the unread chip. Never affects the row order.
-  decorateSnippet(snippet, s.id);
 
   const meta = document.createElement('div');
   meta.className = 'sess-meta';
@@ -1792,6 +1792,9 @@ function renderRow(s: any, activeId: string, pinned = false): HTMLLIElement {
       ? `<span class="sess-draft-badge" title="${escapeHtml(draftText.slice(0, 300))}">`
         + `Draft: ${escapeHtml(draftText.slice(0, 60))}</span>`
       : '');
+  // Work mark (foreground turn / background agents): the row's state slot
+  // at the end of the meta line. Never affects the row order or height.
+  decorateMeta(meta, s.id);
 
   body.appendChild(snippet);
   body.appendChild(meta);

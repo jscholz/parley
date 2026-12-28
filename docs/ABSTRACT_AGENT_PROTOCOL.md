@@ -1182,7 +1182,7 @@ goes on. An upstream that can see that work reports it per chat:
 ```json
 { "type": "background", "chat_id": "parley:<id>", "ts": 1767000000.0, "ttl_s": 45,
   "units": [ { "id": "deleg_1a2b3c4d", "kind": "delegation", "label": "Find primary evidence for the",
-               "role": "leaf", "status": "running", "started_at": 1766999760.0, "idle_s": 1.2,
+               "role": "leaf", "status": "running", "started_at": 1766999760.0, "age_s": 240.0, "idle_s": 1.2,
                "stoppable": true,
                "children": [ { "id": "deleg_1a2b3c4d:0", "label": "Find primary evidence for the home-office deduction",
                                "api_calls": 27, "tool": "web_search", "idle_s": 0.4 } ] } ] }
@@ -1192,18 +1192,29 @@ goes on. An upstream that can see that work reports it per chat:
   replay); `units: []` clears it. `status` is `running`, `stalling`
   (no progress for a while; shown quiet) or `finalizing` (collecting
   results; not stoppable).
-- The sender re-sends unchanged state at least every 20 s. A client drops a
-  chat's state `ttl_s` after it last heard one (a gateway restart empties
-  the registry and sends nothing). `ts` (sender epoch seconds) only orders
-  envelopes: an older `ts` than the one applied is ignored, and a replayed
-  envelope already past `ts + ttl_s` is dropped.
+- **Live only.** It is never written to a replay ring (plugin or proxy): it
+  is frequent and recoverable, and must not evict replies, turn brackets or
+  pending questions. A client re-reads current state from the conversation
+  list after every (re)connect, and ignores any replayed copy.
+- The sender re-sends a chat's state at least every 20 s **while it has live
+  units** (nothing is sent when nothing runs). A client drops the state
+  `ttl_s` after it last heard one (a gateway restart empties the registry
+  and sends nothing). `ts` (sender epoch seconds) is compared only with
+  another `ts`: an envelope older than the one applied is ignored. A clear
+  (`units: []`) is kept as a tombstone for `ttl_s`, so an older envelope, or
+  a list response that was already in flight, cannot bring the work back.
+- Elapsed time comes from `age_s` (the unit's age on the sender's clock when
+  sent) plus the time since receipt — never `started_at` against the
+  receiver's clock.
 - Labels are short (the opening words of the hand-off's goal), never the
   prompt. `children` are the sub-agents; `tool` is present only while one
   runs a tool; `idle_s` is seconds since its last activity.
 - Late joiners: the same `units` ride `metadata.background` on each
   `GET /v1/conversations` / `GET /v1/gateway/conversations` row (absent when
-  idle). The proxy passes it through as `background` on
-  `GET /api/parley/sessions` rows.
+  idle), each with `age_s`; and `metadata.turn_active` says whether a turn is
+  running in that chat now, so a client can clear a working mark whose
+  `turn_end` it missed. The proxy passes both through (`background`,
+  `turn_active`) on `GET /api/parley/sessions` rows.
 - The work's end is not an envelope of its own: the unit leaves `units`,
   and the agent's own result turn (a stored "Background task finished"
   row, then an ordinary reply) follows.

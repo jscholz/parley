@@ -26,7 +26,6 @@ import type {
   ParleyEnvelope,
   TurnAck,
 } from './types.ts';
-import type { BackgroundUnit } from '../../proxy/parley/contract/envelopes.ts';
 
 const states = new Map<string, ChatState>();
 // SSE lines placed directly in durable still need to survive a stale
@@ -806,15 +805,19 @@ export function setTurnStatus(chatId: string, text: string | null): void {
   notify(chatId);
 }
 
-/** Mirror the chat's background work (src/background/store.ts) so the
- *  projection can render the live line. Empty clears. */
-export function setBackground(chatId: string, units: BackgroundUnit[] | null): void {
+/** Whether background work runs for this chat (src/background/). Presence
+ *  only — notifies on the line appearing or going, never on progress. */
+export function setBackground(chatId: string, present: boolean): void {
   const s = getState(chatId);
-  const next = units && units.length ? { chatId, units } : null;
-  if (!next && !s.background) return;
-  s.background = next;
+  if (!!s.background === present) return;
+  s.background = present ? { chatId } : null;
   notify(chatId);
 }
+
+/** A copy of every chat's live turn sequence (see liveTurnSeq): a list
+ *  fetch snapshots it so a turn bracket that lands while the fetch is in
+ *  flight outranks the list's word. */
+export function liveTurnSeqSnapshot(): Map<string, number> { return new Map(liveTurnSeqs); }
 
 /** Record the authoritative live-turn flag for a chat. `false` also
  *  clears any heartbeat text: a turn the server says is over has no

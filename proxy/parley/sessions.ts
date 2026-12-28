@@ -55,14 +55,18 @@ interface ParleySessionRow {
    *  mid-work (reload, another device) show it without waiting for the
    *  next envelope. */
   background?: BackgroundUnit[];
+  /** A turn is running for this chat right now (upstreams that bracket
+   *  turns); lets a client clear a working mark whose turn_end it missed. */
+  turn_active?: boolean;
 }
 
 /** Only a non-empty, well-formed list goes to clients. */
-function backgroundOf(m: { background?: unknown }): { background?: BackgroundUnit[] } {
+function backgroundOf(m: { background?: unknown; turn_active?: unknown }): { background?: BackgroundUnit[]; turn_active?: boolean } {
+  const turn = typeof m.turn_active === 'boolean' ? { turn_active: m.turn_active } : {};
   const units = Array.isArray(m.background)
     ? m.background.filter((u): u is BackgroundUnit => !!u && typeof u === 'object' && typeof (u as any).id === 'string')
     : [];
-  return units.length ? { background: units } : {};
+  return units.length ? { background: units, ...turn } : turn;
 }
 
 /** GET /api/parley/sessions

@@ -8056,21 +8056,24 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
 @keyframes work-breathe-fg { from { opacity: .35; transform: scale(.86); } to { opacity: 1; transform: scale(1); } }
 @keyframes work-breathe-bg { 0%, 100% { opacity: .45; transform: scale(.9); } 50% { opacity: 1; transform: scale(1); } }
 
-/* Drawer row: the state slot sits at the end of the title, ahead of the
- * unread chip. Height capped under the snippet's line box (13px × 1.35)
- * so the mark appearing never makes the row taller. */
-.sessions-list .sess-state-mark { margin-left: 6px; height: 15px; vertical-align: -2px; }
-.sessions-list .sess-state-mark + .sess-unread-chip { margin-left: 4px; }
+/* Drawer row: the state slot is the right-hand end of the single-line meta
+ * row — outside the 2-line-clamped title, so the mark never wraps the
+ * title (no row jump) and is never clipped. Its box is no taller than the
+ * meta text's line box, so the row height does not change either. */
+.sessions-list .sess-meta > .sess-state-mark { margin-left: auto; flex: none; height: 12px; line-height: 12px; }
+.sessions-list .sess-meta > .sess-state-mark .work-mark-svg { width: 13px; height: 13px; margin: -1px 0; }
+.sessions-list .sess-meta:has(> .sess-state-mark) .sess-meta-text { flex: 0 1 auto; min-width: 0; }
 
 /* Brand mark: the agent as a whole (strongest state across chats). */
 @media (prefers-reduced-motion: no-preference) {
   .sb-brand-mark[data-work="fg"] .wm-bars, .sb-toggle-mark[data-work="fg"] .wm-bars {
     animation: work-breathe-fg .9s ease-in-out infinite alternate;
   }
-  .sb-brand-mark[data-work="bg"] .wm-bars, .sb-toggle-mark[data-work="bg"] .wm-bars {
+  .sb-brand-mark[data-work="bg"]:not([data-quiet="true"]) .wm-bars, .sb-toggle-mark[data-work="bg"]:not([data-quiet="true"]) .wm-bars {
     animation: work-breathe-bg 4s ease-in-out infinite;
   }
 }
+.sb-brand-mark[data-quiet="true"] .wm-bars, .sb-toggle-mark[data-quiet="true"] .wm-bars { opacity: .6; }
 
 /* Transcript live line: the activity-row look (left rule, faint wash),
  * tinted with the primary, the slow mark instead of a spinner. */
@@ -8109,11 +8112,18 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   display: flex; justify-content: space-between;
 }
 .bg-run-unit {
-  margin: 2px 8px 6px; border-radius: 10px; cursor: pointer;
+  margin: 2px 8px 6px; border-radius: 10px;
   background: color-mix(in srgb, var(--primary) 5%, transparent);
   border: 1px solid color-mix(in srgb, var(--primary) 18%, var(--border));
 }
-.bg-run-unit:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+/* Open-the-chat: a real button filling the unit's head row; the stop
+ * button is its sibling, never nested inside it. */
+.bg-run-open {
+  appearance: none; background: transparent; border: 0; padding: 0; margin: 0; font: inherit; color: inherit;
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; cursor: pointer;
+}
+.bg-run-open:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
+.bg-run-open .bg-run-l1, .bg-run-open .bg-run-l2 { display: block; }
 .bg-run-unit[data-quiet="true"] { opacity: .75; }
 .bg-run-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; }
 .bg-run-row + .bg-run-row { border-top: 1px solid var(--border); }

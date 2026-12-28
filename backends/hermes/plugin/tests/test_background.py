@@ -74,11 +74,17 @@ class Clock:
         return self.t
 
 
-def make(registry, *, subscribers=True, resolve=lambda sid: None, clock=None):
+def _own(sid):
+    """This adapter's state.db: the spawner session of CHAT."""
+    return CHAT if sid == "sess_parent" else None
+
+
+def make(registry, *, subscribers=True, resolve=_own, clock=None, can_resolve=True, own_home=None):
     published: list = []
     mon = bg.BackgroundMonitor(
         publish=published.append, has_subscribers=lambda: subscribers,
-        resolve_session_id=resolve, registry=registry, clock=clock or Clock())
+        resolve_session_id=resolve, registry=registry, clock=clock or Clock(),
+        can_resolve=lambda: can_resolve, own_home=own_home)
     return mon, published
 
 
@@ -106,6 +112,7 @@ def test_unit_from_record_shape():
     assert u["id"] == "deleg_aaaa0001" and u["kind"] == "delegation" and u["status"] == "running"
     assert u["label"] == "Find primary evidence for the home-office" and u["role"] == "leaf"
     assert u["started_at"] == 1000.0 and u["stoppable"] is True and u["idle_s"] == 1.0
+    assert bg.unit_from_record(record(), now=1240.0)["age_s"] == 240.0
     assert [c["api_calls"] for c in u["children"]] == [27, 16]
     assert u["children"][0]["tool"] == "web_search" and "tool" not in u["children"][1]
     assert u["children"][1]["idle_s"] == 5.2
@@ -259,7 +266,7 @@ def test_chat_mapping_session_key_then_session_id_fallback():
 
     def resolve(sid):
         seen.append(sid)
-        return "chat-two" if sid == "sess_parent_9" else None
+        return {"sess_parent_9": "chat-two", "sess_parent": CHAT}.get(sid)
 
     mon, _ = make(reg, resolve=resolve)
     by_chat = mon.collect()
@@ -299,7 +306,7 @@ def test_stop_chat_nothing_running_and_success():
     assert r["ok"] is False and r["error"] == "nothing_running" and reg.interrupts == []
     r = mon.stop_chat(CHAT)
     assert r["ok"] is True and r["stopped"] == 1 and r["units"] == ["deleg_aaaa0001"]
-    assert reg.interrupts == [(KEY, "sess_parent", "parley_stop")]
+    assert reg.interrupts == [(KEY, "", "parley_stop")]
 
 
 class _Req:
@@ -347,7 +354,7 @@ def test_stop_endpoint_validation_wrong_chat_nothing_running_success():
         assert st == 200 and body["ok"] and body["stopped"] == 1 and body["chat_id"] == f"parley:{CHAT}"
 
     asyncio.run(go())
-    assert reg.interrupts == [(KEY, "sess_parent", "parley_stop")]
+    assert reg.interrupts == [(KEY, "", "parley_stop")]
 
 
 # ── conversation list metadata ───────────────────────────────────────
@@ -436,5 +443,126 @@ def test_each_record_is_mapped_once_not_per_poll():
     calls = []
     mon, _ = make(reg, resolve=lambda sid: calls.append(sid) or None)
     for _ in range(4):
-        mon.collect()
+        mon.apply(mon.snapshot())
     assert calls.count("sess_tg") == 1
+
+
+# ── review fixes: ownership, threads, dedup, live-only, turn_active ──
+
+
+def test_session_key_match_is_anchored():
+    assert bg.chat_id_from_session_key(f"agent:main:webhook:dm:x:parley:dm:{CHAT}") is None
+    assert bg.chat_id_from_session_key(f"agent:main:parley:dm:{CHAT}:thread9") is None
+
+
+def test_ownership_needs_this_adapters_store_and_profile():
+    spoof = record("deleg_spoof", session_key=f"agent:main:webhook:dm:x:parley:dm:{CHAT}", parent="sess_hook")
+    other_profile = record("deleg_work", session_key=f"agent:work:parley:dm:{CHAT}", parent="sess_in_other_store")
+    mismatch = record("deleg_mm", session_key="agent:main:parley:dm:some-other-chat", parent="sess_parent")
+    stamped = record("deleg_home", parent="sess_parent")
+    stamped["profile_home"] = "/homes/work"
+    reg = FakeRegistry([record(), spoof, other_profile, mismatch, stamped])
+    mon, _ = make(reg, own_home="/homes/main")
+    by_chat = mon.collect()
+    assert [u["id"] for u in by_chat[CHAT]] == ["deleg_aaaa0001"] and set(by_chat) == {CHAT}
+    # and stop interrupts only what it owns
+    r = mon.stop_chat(CHAT)
+    assert r["units"] == ["deleg_aaaa0001"] and reg.interrupts == [(KEY, "", "parley_stop")]
+
+
+def test_without_a_store_only_the_default_namespace_is_trusted():
+    reg = FakeRegistry([record(), record("deleg_w", session_key=f"agent:work:parley:dm:{CHAT}")])
+    mon, _ = make(reg, can_resolve=False)
+    assert [u["id"] for u in mon.collect()[CHAT]] == ["deleg_aaaa0001"]
+
+
+def test_stop_calls_each_selector_once_across_rotated_parents():
+    reg = FakeRegistry([record("deleg_1", parent="sess_parent"), record("deleg_2", parent="sess_rotated")])
+    mon, _ = make(reg, resolve=lambda sid: CHAT if sid in ("sess_parent", "sess_rotated") else None)
+    r = mon.stop_chat(CHAT)
+    assert reg.interrupts == [(KEY, "", "parley_stop")] and r["stopped"] == 2
+
+
+def test_stop_is_unaffected_by_concurrent_polls():
+    reg = FakeRegistry([record()])
+    mon, _ = make(reg)
+    results, stop = [], threading.Event()
+
+    def poller():
+        while not stop.is_set():
+            mon.snapshot()
+
+    threads = [threading.Thread(target=poller) for _ in range(4)]
+    for t in threads:
+        t.start()
+    try:
+        for _ in range(50):
+            results.append(mon.stop_chat(CHAT)["ok"])
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+    assert all(results) and len(reg.interrupts) == 50
+
+
+def test_worker_threads_never_write_monitor_state():
+    reg = FakeRegistry([record()])
+    mon, _ = make(reg)
+    before = (dict(mon._chats), dict(mon._chat_by_unit), mon._snapshot_at)
+    mon.snapshot(); mon.collect(); mon.stop_chat(CHAT)
+    assert (dict(mon._chats), dict(mon._chat_by_unit), mon._snapshot_at) == before
+    mon.apply(mon.snapshot())      # the loop thread adopts the mapping
+    assert mon._chat_by_unit == {"deleg_aaaa0001": CHAT}
+
+
+def test_no_envelopes_at_all_when_nothing_runs():
+    reg = FakeRegistry([])
+    clock = Clock()
+    mon, _ = make(reg, clock=clock)
+    for _ in range(20):
+        clock.t += bg.KEEPALIVE_S
+        assert mon.apply(mon.snapshot()) == []
+
+
+def test_list_cache_is_reused_without_a_subscriber():
+    reg = FakeRegistry([record()])
+    clock = Clock()
+    mon, _ = make(reg, clock=clock)
+
+    async def go():
+        a = await mon.fresh_units()
+        b = await mon.fresh_units()
+        return a, b
+
+    a, b = asyncio.run(go())
+    assert a == b and reg.list_calls == 1
+
+
+def test_background_is_live_only_never_in_the_replay_ring():
+    from .. import parley_route_events as ev
+
+    adapter = types.SimpleNamespace(_event_id_counter=0, _event_replay_ring=[], _event_subscribers=set())
+    q = asyncio.Queue(maxsize=1000)
+    adapter._event_subscribers.add(q)
+    ev.publish_out_of_turn(adapter, {"type": "reply_final", "chat_id": CHAT, "message_id": "m1"})
+    for i in range(400):
+        ev.publish_out_of_turn(adapter, bg.BackgroundMonitor.envelope(CHAT, [], float(i)))
+    assert [e["type"] for _, e in adapter._event_replay_ring] == ["reply_final"]
+    assert q.qsize() == 401          # every one delivered live
+
+
+def test_stop_endpoint_rejects_foreign_prefixed_ids():
+    reg = FakeRegistry([record()])
+    mon, _ = make(reg)
+
+    async def go():
+        return await bg.handle_stop(_Adapter(mon), _Req({"chat_id": "cli:abc"}))
+
+    assert asyncio.run(go()).status == 400
+
+
+def test_rows_carry_turn_active():
+    a = types.SimpleNamespace(_lifecycle=types.SimpleNamespace(is_active=lambda c: c == CHAT))
+    assert route_conv._turn_active(a, CHAT) is True
+    assert route_conv._turn_active(a, "idle") is False
+    assert route_conv._turn_active(object(), CHAT) is False

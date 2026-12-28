@@ -79,10 +79,11 @@ export interface ChatState {
    *  is fact, not inference — the projection stops guessing from open
    *  tool rows, heartbeats and unanswered sends. */
   turnLifecycle?: boolean;
-  /** Background work running for this chat (src/background/store.ts,
-   *  mirrored here so the projection — a pure function of ChatState —
-   *  can place the live line). Null/absent = none. */
-  background?: { chatId: string; units: import('../../proxy/parley/contract/envelopes.ts').BackgroundUnit[] } | null;
+  /** Background work is running for this chat (src/background/store.ts):
+   *  presence only, so the projection — a pure function of ChatState — can
+   *  place the live line; its content is patched in place from the store.
+   *  Null/absent = none. */
+  background?: { chatId: string } | null;
   /** turn_ids the gateway has started and not yet ended for this chat (live
    *  turn_start/turn_end envelopes). More than one while a follow-up
    *  drains inside a running turn. */
@@ -268,8 +269,10 @@ export interface BackgroundWorkSpec {
   kind: 'bgWork';
   key: string;
   timestamp: number;
+  /** The live line reads (and patches itself from) src/background/store.ts;
+   *  the transcript only knows that it exists, so a progress update never
+   *  re-projects or re-reconciles the transcript. */
   chatId: string;
-  units: import('../../proxy/parley/contract/envelopes.ts').BackgroundUnit[];
 }
 
 /** "Agent is working" line pinned to the bottom of the transcript while a

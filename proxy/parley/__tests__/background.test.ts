@@ -42,8 +42,8 @@ const upstream = http.createServer((req, res) => {
         first_user_message: 'hi', source: 'parley', chat_type: 'dm', session_ids: 's', ...extra },
     });
     return json(200, { object: 'list', data: [
-      row('parley:busy', { background: [UNIT] }),
-      row('parley:idle', {}),
+      row('parley:busy', { background: [UNIT], turn_active: false }),
+      row('parley:idle', { turn_active: true }),
       row('parley:junk', { background: [null, 'x'] }),
     ] });
   }
@@ -80,7 +80,8 @@ const post = (body: string) => fetch(`${base}/api/parley/background/stop`, {
 });
 
 test('stop route: rejects a missing / bad chat_id without calling upstream', async () => {
-  for (const body of ['{}', '{"chat_id":""}', '{"chat_id":7}', '{bad json', JSON.stringify({ chat_id: 'x'.repeat(300) })]) {
+  for (const body of ['{}', '{"chat_id":""}', '{"chat_id":7}', '{bad json', JSON.stringify({ chat_id: 'x'.repeat(300) }),
+    JSON.stringify({ chat_id: 'parley:../x y' })]) {
     const r = await post(body);
     assert.equal(r.status, 400, body);
     assert.ok((await r.json()).error);
@@ -104,6 +105,9 @@ test('sessions list: background units pass through for late joiners; junk and id
   const by = Object.fromEntries(d.sessions.map((s: any) => [s.chat_id, s]));
   assert.deepEqual(by['parley:busy'].background, [UNIT]);
   assert.equal('background' in by['parley:idle'], false);
+  assert.equal(by['parley:idle'].turn_active, true);
+  assert.equal(by['parley:busy'].turn_active, false);
+  assert.equal('turn_active' in by['parley:junk'], false);
   assert.equal('background' in by['parley:junk'], false);
 });
 
@@ -130,4 +134,28 @@ test('background envelope reaches a tab unchanged', async () => {
   assert.ok(frame, `no background frame in: ${buf.slice(0, 300)}`);
   const data = JSON.parse(frame!.split('\n').find((l) => l.startsWith('data: '))!.slice(6));
   assert.deepEqual(data, env);
+});
+
+test('background envelopes never take a replay-ring slot (a reply survives 300 keepalives)', async () => {
+  stream.pushEnvelope({ type: 'reply_final', chat_id: 'parley:ring', message_id: 'm-keep' } as any);
+  for (let i = 0; i < 300; i++) {
+    stream.pushEnvelope({ type: 'background', chat_id: 'parley:ring', ts: i, ttl_s: 45, units: [UNIT] } as any);
+  }
+  const ac = new AbortController();
+  const resp = await fetch(`${base}/api/parley/stream?chat_id=parley:ring`, { signal: ac.signal });
+  const reader = resp.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  const deadline = Date.now() + 400;
+  while (Date.now() < deadline) {
+    const { value } = await Promise.race([
+      reader.read(),
+      new Promise<{ value: undefined }>((r) => setTimeout(() => r({ value: undefined }), 100)),
+    ]);
+    if (value) buf += dec.decode(value);
+  }
+  ac.abort();
+  assert.ok(buf.includes('m-keep'), 'the reply was evicted from the replay ring');
+  assert.ok(!buf.includes('event: background'), 'a background envelope was replayed');
+  assert.ok(!buf.includes('replay_gap'), 'keepalives advanced the eviction cursor');
 });

@@ -3294,10 +3294,16 @@ class ParleyAdapter(BasePlatformAdapter):
         try:
             from . import parley_background as _background
             from . import parley_route_events as _route_events
+            own_home = None
+            with contextlib.suppress(Exception):
+                from hermes_constants import get_hermes_home, hermes_home_key
+                own_home = hermes_home_key(get_hermes_home())
             self._background = _background.BackgroundMonitor(
                 publish=lambda env: _route_events.publish_out_of_turn(self, env),
                 has_subscribers=lambda: bool(self._event_subscribers),
                 resolve_session_id=self._resolve_chat_id_from_session_id,
+                can_resolve=lambda: self._state_db_path is not None and self._state_db_path.exists(),
+                own_home=own_home,
             )
             self._background.start()
         except Exception:
