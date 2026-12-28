@@ -42,6 +42,9 @@ ENVELOPE_TYPES = (
     "activity_changed",
     "conversation_deleted",
     "job_run",
+    # Background work presence (parley_background): a chat's running
+    # async delegations, full state per envelope, ttl-bounded.
+    "background",
 )
 
 _ENVELOPE_TYPE_SET = frozenset(ENVELOPE_TYPES)

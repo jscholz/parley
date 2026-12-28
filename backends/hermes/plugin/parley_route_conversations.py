@@ -30,7 +30,7 @@ import os
 from .parley_env import env_get
 import sqlite3
 import time
-from typing import Tuple
+from typing import Any, Dict, Tuple
 
 # aiohttp is the route handlers' return-type dep, but the sync
 # helpers (delete_conversation_sync, rename_conversation_sync,
@@ -374,6 +374,26 @@ def _rows_with_unread_included(adapter, sources, limit: int) -> list:
     return merged
 
 
+async def _background_by_chat(adapter) -> Dict[str, list]:
+    """Live background units per bare chat id (parley_background) — the
+    same ``units`` the ``background`` envelope carries, so a client that
+    joins mid-work (reload, a second device) shows it from the list.
+    Never fails the list."""
+    monitor = getattr(adapter, "_background", None)
+    if monitor is None:
+        return {}
+    try:
+        return await monitor.fresh_units()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("[parley] background units for the list skipped: %s", exc)
+        return {}
+
+
+def _background_meta(background: Dict[str, list], chat_id: str) -> Dict[str, Any]:
+    units = background.get(chat_id)
+    return {"background": units} if units else {}
+
+
 async def handle_list(adapter, request: "web.Request") -> "web.Response":
     """GET /v1/conversations — return the parley-only drawer list.
 
@@ -393,6 +413,7 @@ async def handle_list(adapter, request: "web.Request") -> "web.Response":
     rows = await _perf.run_in_parley_worker(
         _rows_with_unread_included, adapter, (PARLEY_SOURCE,), limit,
     )
+    background = await _background_by_chat(adapter)
     data = [
         {
             "id": chat_id,
@@ -406,6 +427,7 @@ async def handle_list(adapter, request: "web.Request") -> "web.Response":
                 "last_active_at": int(last_active_at),
                 "first_user_message": first_user_message,
                 "session_ids": session_ids,
+                **_background_meta(background, chat_id),
             },
         }
         for (chat_id, _source, _chat_type, title, message_count,
@@ -451,6 +473,7 @@ async def handle_list_gateway(adapter, request: "web.Request") -> "web.Response"
         # the other platforms' rows.
         _rows_with_unread_included, adapter, GATEWAY_DRAWER_SOURCES, limit,
     )
+    background = await _background_by_chat(adapter)
     data = [
         {
             # Prefixed `${source}:${chat_id}` — see _format_gateway_id
@@ -473,6 +496,7 @@ async def handle_list_gateway(adapter, request: "web.Request") -> "web.Response"
                 # native identifier (e.g. WhatsApp @lid badge, debug).
                 "native_chat_id": chat_id,
                 "session_ids": session_ids,
+                **(_background_meta(background, chat_id) if source == PARLEY_SOURCE else {}),
             },
         }
         for (chat_id, source, chat_type, title, message_count,

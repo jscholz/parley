@@ -50,6 +50,7 @@ FAMILY_PREFIXES = (
     ("/v1/transcript/", "transcript-ops"),
     ("/v1/artifacts/", "artifacts"),
     ("/v1/live-rows", "live-rows"),
+    ("/v1/background/", "background"),
 )
 
 

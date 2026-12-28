@@ -1174,6 +1174,49 @@ linked to a state.db row).
 
 ---
 
+## Optional background extension — `background` envelope + `POST /v1/background/stop`
+
+When the agent hands work to background sub-agents its turn ends, but work
+goes on. An upstream that can see that work reports it per chat:
+
+```json
+{ "type": "background", "chat_id": "parley:<id>", "ts": 1767000000.0, "ttl_s": 45,
+  "units": [ { "id": "deleg_1a2b3c4d", "kind": "delegation", "label": "Find primary evidence for the",
+               "role": "leaf", "status": "running", "started_at": 1766999760.0, "idle_s": 1.2,
+               "stoppable": true,
+               "children": [ { "id": "deleg_1a2b3c4d:0", "label": "Find primary evidence for the home-office deduction",
+                               "api_calls": 27, "tool": "web_search", "idle_s": 0.4 } ] } ] }
+```
+
+- Every envelope is the chat's **full** current state (idempotent, safe to
+  replay); `units: []` clears it. `status` is `running`, `stalling`
+  (no progress for a while; shown quiet) or `finalizing` (collecting
+  results; not stoppable).
+- The sender re-sends unchanged state at least every 20 s. A client drops a
+  chat's state `ttl_s` after it last heard one (a gateway restart empties
+  the registry and sends nothing). `ts` (sender epoch seconds) only orders
+  envelopes: an older `ts` than the one applied is ignored, and a replayed
+  envelope already past `ts + ttl_s` is dropped.
+- Labels are short (the opening words of the hand-off's goal), never the
+  prompt. `children` are the sub-agents; `tool` is present only while one
+  runs a tool; `idle_s` is seconds since its last activity.
+- Late joiners: the same `units` ride `metadata.background` on each
+  `GET /v1/conversations` / `GET /v1/gateway/conversations` row (absent when
+  idle). The proxy passes it through as `background` on
+  `GET /api/parley/sessions` rows.
+- The work's end is not an envelope of its own: the unit leaves `units`,
+  and the agent's own result turn (a stored "Background task finished"
+  row, then an ordinary reply) follows.
+
+`POST /v1/background/stop {"chat_id": "<id>"}` stops **all** background work
+in that chat (the same as `/stop` with no turn running). `200 {ok, stopped,
+units}`; `400` without a usable chat id; `404 {error: "nothing_running"}`;
+`501` when the upstream cannot stop background work. Each stopped unit
+returns through the agent's normal "interrupted" result turn. The proxy
+route is `POST /api/parley/background/stop`.
+
+---
+
 ## Contract summary (generated)
 
 The single source of truth for the envelope types and the `/v1` route
@@ -1213,6 +1256,7 @@ without it looks alive but never pushes anything.
 | `activity_changed` | upstream agent |
 | `conversation_deleted` | upstream agent |
 | `job_run` | upstream agent |
+| `background` | upstream agent |
 | `doc_shelf_changed` | proxy (never crosses the upstream boundary) |
 | `drafts_changed` | proxy (never crosses the upstream boundary) |
 | `capture_changed` | proxy (never crosses the upstream boundary) |
@@ -1232,25 +1276,27 @@ without it looks alive but never pushes anything.
 | settings | `GET /v1/settings/schema`<br>`POST /v1/settings/{id}` | optional | 404 → Settings hides the Agent group. | ABSTRACT_AGENT_PROTOCOL §settings |
 | commands | `GET /v1/commands` | optional | 404 → no slash-command autocomplete. | ARCHITECTURE |
 | jobs | `GET /v1/jobs`<br>`POST /v1/jobs/{job_id}`<br>`POST /v1/jobs/model`<br>`POST /v1/jobs/{job_id}/run`<br>`GET /v1/jobs/{job_id}/runs`<br>`GET /v1/jobs/{job_id}/runs/{run_id}`<br>`GET /v1/jobs/{job_id}/runs/{run_id}/console`<br>`DELETE /v1/jobs/{job_id}` | optional | 404 → Settings › Tasks says the agent has no scheduled jobs. | ABSTRACT_AGENT_PROTOCOL §jobs |
-| usage | `GET /v1/usage` | optional | 404 → the Usage screen says the agent does not report usage (native: hidden). | backends/hermes/plugin/parley_route_insights.py |
-| skills | `GET /v1/skills` | optional | 404 → the Skills screen says the agent does not list its skills (native: hidden). | backends/hermes/plugin/parley_route_insights.py |
-| skill-files | `GET /v1/skills/file`<br>`PUT /v1/skills/file` | optional | 404 → a skill row shows its description only (no SKILL.md viewer or editor). | backends/hermes/plugin/parley_route_agent_files.py |
-| memory | `GET /v1/memory`<br>`GET /v1/memory/{file_id}`<br>`PUT /v1/memory/{file_id}` | optional | 404 → the Memory screen says the agent has no editable memory files. | backends/hermes/plugin/parley_route_agent_files.py |
+| usage | `GET /v1/usage` | optional | 404 → the Usage screen says the agent does not report usage (native: hidden). | ABSTRACT_AGENT_PROTOCOL §Upstream routes |
+| skills | `GET /v1/skills` | optional | 404 → the Skills screen says the agent does not list its skills (native: hidden). | ABSTRACT_AGENT_PROTOCOL §Upstream routes |
+| skill-files | `GET /v1/skills/file`<br>`PUT /v1/skills/file` | optional | 404 → a skill row shows its description only (no SKILL.md viewer or editor). | ABSTRACT_AGENT_PROTOCOL §Upstream routes |
+| memory | `GET /v1/memory`<br>`GET /v1/memory/{file_id}`<br>`PUT /v1/memory/{file_id}` | optional | 404 → the Memory screen says the agent has no editable memory files. | ABSTRACT_AGENT_PROTOCOL §Upstream routes |
 | capabilities | `GET /v1/capabilities` | optional | 404 → null; proxy and PWA discover each feature by probing, as before. | ABSTRACT_AGENT_PROTOCOL §capabilities |
 | health | `GET /v1/health`<br>`POST /v1/health/{check_id}/run` | optional | 404 → Settings hides Integrations (liveness still works via GET /health). | ABSTRACT_AGENT_PROTOCOL §health |
 | integrations | `GET /v1/health/catalog`<br>`POST /v1/health/catalog/{provider}/add`<br>`POST /v1/health/custom`<br>`POST /v1/health/{check_id}/actions/{action}`<br>`GET /v1/health/flows/{flow_id}`<br>`POST /v1/health/flows/{flow_id}/cancel`<br>`GET /v1/health/oauth/callback/{server}` | optional | 404 → no Connect / Add integration buttons; the status list still renders. | ABSTRACT_AGENT_PROTOCOL §health (flows) |
 | setup | `GET /v1/setup`<br>`POST /v1/setup/connect`<br>`POST /v1/setup/probe`<br>`GET /v1/setup/flows/{flow_id}`<br>`POST /v1/setup/flows/{flow_id}/cancel` | optional | 404 → the agent has no setup surface: no first-run "connect a model" wizard and no Model connection row; Parley behaves as before. | ABSTRACT_AGENT_PROTOCOL §setup |
+| llm-relay | `GET /v1/llm/models`<br>`POST /v1/llm/chat/completions`<br>`GET /v1/llm/status` | optional | Not called by the proxy: the Parley box's memory server uses it for fact extraction (served only with PARLEY_LLM_RELAY=1). Absent → that server has no model and memory saves fail visibly in Settings › Health. | ABSTRACT_AGENT_PROTOCOL §Upstream routes |
 | models | `GET /v1/parley/auxiliary-models`<br>`GET /v1/parley/model-capabilities` | optional | Any failure → null → attach button follows the primary model only. | ARCHITECTURE |
 | upload | `POST /v1/parley/upload` | optional | Status passthrough → the send fails with the upstream status. | ARCHITECTURE |
 | push | `GET /v1/push/vapid-public-key`<br>`POST /v1/push/subscribe`<br>`POST /v1/push/unsubscribe`<br>`POST /v1/push/subscribe-native`<br>`POST /v1/push/unsubscribe-native`<br>`GET /v1/push/mutes`<br>`POST /v1/push/mute`<br>`GET /v1/push/prefs`<br>`POST /v1/push/prefs`<br>`GET /v1/push/health`<br>`POST /v1/push/visibility`<br>`POST /v1/push/test`<br>`POST /v1/push/system` | optional | Only used with PARLEY_PUSH_OWNED_BY_PLUGIN=true; 502 on failure. | APNS_SETUP |
 | unread | `GET /v1/unread`<br>`POST /v1/unread/seen`<br>`POST /v1/unread/mark` | optional | 502 → badge/unread lens unavailable (no silent fallback yet — phase 2). | ARCHITECTURE |
 | pins | `GET /v1/pins`<br>`POST /v1/pins`<br>`DELETE /v1/pins/{chat_id}/{msg_id}` | optional | 502 → pin drawer empty (phase 2: 404 → hide). | ARCHITECTURE |
 | activity | `GET /v1/activity`<br>`POST /v1/activity`<br>`POST /v1/activity/resolve`<br>`POST /v1/activity/seen`<br>`POST /v1/activity/clear`<br>`DELETE /v1/activity/{item_id}` | optional | 502 → Activity tray empty (phase 2: 404 → hide). | ARCHITECTURE |
+| background | `POST /v1/background/stop` | optional | 404 / 501 → the Activity Running group's stop control reports that the agent cannot stop background work; presence itself still shows. | ABSTRACT_AGENT_PROTOCOL §background |
 | questions | `POST /v1/questions/{question_id}` | optional | 404 = question lapsed; pop-up closes. | src/questionPopup.ts header |
 | user-settings | `GET /v1/user-settings`<br>`POST /v1/user-settings` | optional | 502 → synced prefs stay local to the device. | src/settings.ts |
 | live-rows | `POST /v1/live-rows` | optional | 404 → a live call keeps no rows in the chat; its transcript, audio and frames are still in the call's capture folder. | ABSTRACT_AGENT_PROTOCOL §live-rows |
 | artifacts | `POST /v1/artifacts/show`<br>`POST /v1/artifacts/capture`<br>`POST /v1/artifacts/lookup` | optional | 404 / timeout → no transcript cards: doc_show goes out without artifact_id, shelf and capture rows carry no jump-back id. Documents and meetings work as before. | docs/ARTIFACTS.md |
-| transcript-ops | `GET /v1/transcript/health`<br>`POST /v1/transcript/repair`<br>`POST /v1/transcript/adopt-orphans` | optional | Ops-only (health digests, repair scripts); the proxy never calls these. | backends/hermes/README |
+| transcript-ops | `GET /v1/transcript/health`<br>`POST /v1/transcript/repair`<br>`POST /v1/transcript/adopt-orphans` | optional | Ops-only (health digests, repair scripts); the proxy never calls these. | ABSTRACT_AGENT_PROTOCOL §Upstream routes |
 
 ## Errors
 

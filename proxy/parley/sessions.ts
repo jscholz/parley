@@ -26,6 +26,7 @@ import { actorFromReq, capturesForChats, deleteChatWithCaptures, sendError } fro
 import { clientChatId } from './artifacts.ts';
 import { pushEnvelope } from './stream.ts';
 import { markUserTitled } from './userTitles.ts';
+import type { BackgroundUnit } from './contract/envelopes.ts';
 
 interface ParleySessionRow {
   chat_id: string;
@@ -49,6 +50,19 @@ interface ParleySessionRow {
   /** Space-joined raw agent session ids rolled up into this row,
    *  for session-id matching in the client filter. Optional. */
   session_ids?: string;
+  /** Background work still running for this chat (the `background`
+   *  envelope's `units`); absent when idle. Lets a client that joins
+   *  mid-work (reload, another device) show it without waiting for the
+   *  next envelope. */
+  background?: BackgroundUnit[];
+}
+
+/** Only a non-empty, well-formed list goes to clients. */
+function backgroundOf(m: { background?: unknown }): { background?: BackgroundUnit[] } {
+  const units = Array.isArray(m.background)
+    ? m.background.filter((u): u is BackgroundUnit => !!u && typeof u === 'object' && typeof (u as any).id === 'string')
+    : [];
+  return units.length ? { background: units } : {};
 }
 
 /** GET /api/parley/sessions
@@ -269,6 +283,7 @@ function gatewayRowToParleyRow(
       : null,
     first_user_message: m.first_user_message,
     session_ids: m.session_ids,
+    ...backgroundOf(m),
   };
 }
 
@@ -296,5 +311,6 @@ function channelRowToParleyRow(
       : null,
     first_user_message: m.first_user_message,
     session_ids: m.session_ids,
+    ...backgroundOf(m),
   };
 }

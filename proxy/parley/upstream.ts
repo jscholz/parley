@@ -12,7 +12,7 @@ import { sseFrames } from './sseFrames.ts';
 // existing `import { ParleyEnvelope } from './upstream.ts'` sites keep
 // working.
 export type { ParleyEnvelope, EnvelopeType, EnvelopeAttachment } from './contract/envelopes.ts';
-import type { ParleyEnvelope } from './contract/envelopes.ts';
+import type { BackgroundUnit, ParleyEnvelope } from './contract/envelopes.ts';
 export type { AgentCapabilities } from './contract/capabilities.ts';
 import type { AgentCapabilities } from './contract/capabilities.ts';
 
@@ -53,6 +53,9 @@ export interface ConversationSummary {
      *  filter can match a pasted session id. Optional — older
      *  plugins don't emit it. */
     session_ids?: string;
+    /** Background work still running for this chat (the `background`
+     *  envelope's `units`), absent when idle. Optional extension. */
+    background?: BackgroundUnit[];
   };
 }
 

@@ -114,6 +114,13 @@ export type ParleyEnvelope =
   /** A scheduled job's run changed state. `chat_id` is where the job
    *  reports (or the `'cron'` placeholder) — NOT used for routing. */
   | { type: 'job_run'; chat_id: string; job_id: string; job_name?: string; run: Record<string, unknown> }
+  /** Background work presence: the agents still working for this chat
+   *  after its turn ended (async delegations). Always the chat's FULL
+   *  current state — idempotent and replay-safe; `units: []` clears.
+   *  A client drops it after `ttl_s` without a newer one (the plugin
+   *  re-sends unchanged state well inside that). `ts` is the sender's
+   *  clock (epoch seconds), for ordering only. */
+  | { type: 'background'; chat_id: string; ts: number; ttl_s: number; units: BackgroundUnit[] }
   // ── Proxy-owned (never cross the upstream boundary) ────────────────
   /** Docs shelf (proxy docShelf.ts): the open set changed on another
    *  device — fetch the merged shelf. */
@@ -155,7 +162,7 @@ export const UPSTREAM_ENVELOPE_TYPES = [
   'turn_start', 'turn_end', 'image', 'notification', 'session_changed',
   'user_message', 'error', 'agent_question', 'doc_show',
   'unread_changed', 'pins_changed', 'activity_changed', 'conversation_deleted',
-  'job_run',
+  'job_run', 'background',
 ] as const satisfies readonly EnvelopeType[];
 
 /** Upstream-side types no backend emits directly: the proxy's OAI
@@ -183,6 +190,34 @@ type Listed = (typeof ENVELOPE_TYPES)[number];
 type Missing = Exclude<EnvelopeType, Listed>;
 const _everyVariantListed: Missing extends never ? true : Missing = true;
 void _everyVariantListed;
+
+/** One unit of background work (one hand-off: a batch of sub-agents or a
+ *  manual scheduled run). Labels are short and derived from the goal — a
+ *  client never sees the prompt. `stoppable` = the chat-wide stop route
+ *  can stop it (`POST /api/parley/background/stop {chat_id}`). */
+export interface BackgroundUnit {
+  id: string;
+  kind: 'delegation';
+  label: string;
+  role?: string;
+  status: 'running' | 'stalling' | 'finalizing';
+  /** Epoch seconds the unit was handed off. */
+  started_at: number;
+  /** Seconds since the unit last made progress (optional). */
+  idle_s?: number;
+  children: BackgroundChild[];
+  stoppable: boolean;
+}
+
+export interface BackgroundChild {
+  id?: string;
+  label: string;
+  api_calls: number;
+  /** The tool it is in right now, when it is in one. */
+  tool?: string;
+  /** Seconds since its last activity. */
+  idle_s?: number;
+}
 
 export interface LiveMeta {
   interrupted?: boolean;

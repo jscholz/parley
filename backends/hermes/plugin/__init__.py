@@ -447,6 +447,9 @@ class ParleyAdapter(BasePlatformAdapter):
         # spawned in connect() and cancelled in disconnect().
         self._session_state_cache: Dict[str, Tuple[str, str]] = {}
         self._session_poll_task: Optional[asyncio.Task] = None
+        # Background work presence (parley_background): polls hermes'
+        # async delegation registry while a /v1/events subscriber is on.
+        self._background = None
         # TTL cache for _read_session_rows: (cached_at_monotonic, rows).
         # Single-slot — the query is parameterless per process. Written
         # from the poll executor thread, cleared from event handlers;
@@ -692,6 +695,12 @@ class ParleyAdapter(BasePlatformAdapter):
             "/v1/gateway/conversations",
             lambda r: _route_conv.handle_list_gateway(self, r),
         )
+        # Background work (async delegations): stop all of one chat's.
+        from . import parley_background as _background
+        self._app.router.add_post(
+            "/v1/background/stop",
+            lambda r: _background.handle_stop(self, r),
+        )
         # Turn dispatch + out-of-turn event channel.
         from . import parley_route_responses as _route_resp
         self._app.router.add_post(
@@ -825,6 +834,7 @@ class ParleyAdapter(BasePlatformAdapter):
                 "[parley] state.db path not resolved — "
                 "session_changed envelopes will not be emitted"
             )
+        self._start_background_monitor()
         return True
 
     async def disconnect(self) -> None:
@@ -842,6 +852,11 @@ class ParleyAdapter(BasePlatformAdapter):
         with contextlib.suppress(Exception):
             from . import parley_integration_flows as _iflows
             await asyncio.get_running_loop().run_in_executor(None, _iflows.shutdown, 5.0)
+
+        monitor, self._background = self._background, None
+        if monitor is not None:
+            with contextlib.suppress(Exception):
+                await monitor.stop_loop()
 
         # Cancel the session poller before tearing down the WS so it can't
         # fire envelopes into a half-closed socket.
@@ -3273,6 +3288,28 @@ class ParleyAdapter(BasePlatformAdapter):
     # If a rollback is ever needed, the deleted code lives in git
     # history at commit a7d6c17's parent (8d4820a).
 
+    def _start_background_monitor(self) -> None:
+        """Arm the background-work poller (parley_background). Best-effort:
+        a failure here must never stop the adapter from serving."""
+        try:
+            from . import parley_background as _background
+            from . import parley_route_events as _route_events
+            self._background = _background.BackgroundMonitor(
+                publish=lambda env: _route_events.publish_out_of_turn(self, env),
+                has_subscribers=lambda: bool(self._event_subscribers),
+                resolve_session_id=self._resolve_chat_id_from_session_id,
+            )
+            self._background.start()
+        except Exception:
+            logger.exception("[parley] background monitor failed to start")
+            self._background = None
+
+    def poke_background(self) -> None:
+        """Re-poll background work now (subagent_start/stop hooks; any thread)."""
+        monitor = self._background
+        if monitor is not None:
+            monitor.poke()
+
     async def _session_poll_loop(self) -> None:
         """Background task: poll state.db every ~1.5s and emit
         ``session_changed`` envelopes for any chat_id whose
@@ -3637,6 +3674,24 @@ def register(ctx) -> None:  # noqa: ANN001 — PluginContext type is internal
             adapter.on_post_tool_call(**kwargs)
         except Exception:
             logger.exception("[parley] post_tool_call hook crashed")
+
+    # Background work presence: a sub-agent starting or stopping means the
+    # registry changed — poll now instead of at the next 2 s tick. The
+    # stop hook fires on a worker thread; poke() hands off thread-safely.
+    def _subagent_changed(**_kwargs: Any) -> None:
+        adapter = _active_adapter
+        if adapter is None:
+            return
+        try:
+            adapter.poke_background()
+        except Exception:
+            logger.debug("[parley] background poke failed", exc_info=True)
+
+    for _hook in ("subagent_start", "subagent_stop"):
+        try:
+            ctx.register_hook(_hook, _subagent_changed)
+        except Exception:
+            logger.debug("[parley] %s hook unavailable", _hook, exc_info=True)
 
     try:
         ctx.register_hook("pre_tool_call", _pre)

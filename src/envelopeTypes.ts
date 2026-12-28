@@ -36,4 +36,6 @@ export const SUBSCRIBED_ENVELOPE_TYPES = [
   'doc_shelf_changed',
   // Composer drafts sync (proxy drafts.ts).
   'drafts_changed',
+  // Background work presence (async delegations, per chat).
+  'background',
 ] as const satisfies readonly EnvelopeType[];

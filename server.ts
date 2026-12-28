@@ -1676,6 +1676,9 @@ const requestHandler: http.RequestListener = async (req, res) => {
       if (req.method === 'POST' && req.url === '/api/parley/activity/clear') {
         return delegate.delegateActivityClear(req, res);
       }
+      if (req.method === 'POST' && req.url === '/api/parley/background/stop') {
+        return delegate.delegateBackgroundStop(req, res);
+      }
       const activityDelete = req.method === 'DELETE'
         && req.url.match(/^\/api\/parley\/activity\/([^/?]+)(?:\?.*)?$/);
       if (activityDelete) {

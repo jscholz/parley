@@ -423,6 +423,27 @@ export async function delegateActivityDelete(
   } catch (e: any) { sendUpstreamUnavailable(res, e); }
 }
 
+// ── Background work: stop (async delegations, per chat) ─────────────
+
+/** POST /api/parley/background/stop {chat_id} → upstream
+ *  /v1/background/stop. Stops ALL background work in one chat (the
+ *  upstream's /stop-with-no-turn path); each stopped unit comes back as
+ *  the agent's own "interrupted" result turn. The upstream's status and
+ *  body pass through (404 nothing running, 501 unsupported). */
+export async function delegateBackgroundStop(req: http.IncomingMessage, res: http.ServerResponse) {
+  let body: any;
+  try { body = await readBody(req, 4 * 1024); }
+  catch (e: any) { return sendJson(res, 400, { error: 'bad_body', detail: e?.message }); }
+  const chatId = typeof body?.chat_id === 'string' ? body.chat_id.trim() : '';
+  if (!chatId || chatId.length > 256) {
+    return sendJson(res, 400, { error: 'invalid_request', detail: 'chat_id required' });
+  }
+  try {
+    const r = await forwardRaw('/v1/background/stop', 'POST', { chat_id: chatId });
+    sendJson(res, r.status, r.body ?? {});
+  } catch (e: any) { sendUpstreamUnavailable(res, e); }
+}
+
 // ── User settings (synced cross-device prefs: STT key-terms, …) ───────
 // Plugin stores one JSON value per key in parley.db's user_settings.
 // GET returns the whole map; a single-key read/write is one row.
