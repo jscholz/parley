@@ -195,7 +195,7 @@ def test_local_endpoint_is_ready_without_any_credential(env):
     assert env.cli.calls == []
 
 
-@pytest.mark.parametrize("case", ["config-unreadable", "cli-missing", "opt-out", "other-provider-has-key", "probe-raises"])
+@pytest.mark.parametrize("case", ["config-unreadable", "cli-missing", "opt-out", "probe-raises"])
 def test_in_doubt_means_no_setup(env, monkeypatch, case):
     if case == "config-unreadable":
         env.read_config = lambda: None
@@ -203,12 +203,84 @@ def test_in_doubt_means_no_setup(env, monkeypatch, case):
         env.cli.auth_list = (127, "could not run hermes")
     elif case == "opt-out":
         monkeypatch.setenv("PARLEY_SETUP_WIZARD", "0")
-    elif case == "other-provider-has-key":
-        env.cli.auth_list = (0, "anthropic (1 credentials):\n  #1  k   api_key id=1 priority=0 manual\n\n")
     elif case == "probe-raises":
         env.credentialed = lambda provider: None
         env.cli.auth_list = (0, "openai-api (1 credentials):\n  #1  k   api_key id=1 priority=0 manual\n\n")
     assert ps.setup_document()["needs_setup"] is False
+
+
+# The chat model's own credential is missing (2026-12-28, a rehearsal box): Hermes
+# only reaches another provider through the configured fallback chain.
+LOCAL_FALLBACK_LIST = ("custom:local-fallback (1 credentials):\n"
+                       "  #1  local-fallback       api_key id=63e433 priority=0 config:local-fallback \u2190\n\n")
+CODEX_NO_FALLBACK = {"model": {"provider": "openai-codex", "default": "gpt-6-astra"}}
+CODEX_LOCAL_FALLBACK = {
+    "model": {"provider": "openai-codex", "default": "gpt-6-astra"},
+    "providers": {"local-fallback": {"name": "local-fallback", "url": "http://127.0.0.1:8000/v1"}},
+    "fallback_providers": [{"provider": "custom:local-fallback", "model": "qwen", "base_url": "http://127.0.0.1:8000/v1",
+                            "api_mode": "chat_completions"}],
+}
+
+
+def test_missing_sign_in_with_a_down_local_fallback_needs_setup(env):
+    """The observed case: no ChatGPT sign-in; the fallback's local server has a
+    placeholder credential but is not running. Nothing can answer → wizard."""
+    env.config = CODEX_LOCAL_FALLBACK
+    env.cli.auth_list = (0, LOCAL_FALLBACK_LIST)
+    env.http_answers["http://127.0.0.1:8000/v1/models"] = ConnectionRefusedError(111, "refused")
+    doc = ps.setup_document()
+    assert doc["needs_setup"] is True
+    assert doc["chat"]["status"] == "missing" and doc["chat"]["provider"] == "openai-codex"
+    assert "fallback" not in doc["chat"]
+    assert [u for u, _ in env.http_calls] == ["http://127.0.0.1:8000/v1/models"]
+
+
+def test_missing_sign_in_with_a_running_local_fallback_is_no_gate_but_says_missing(env):
+    env.config = CODEX_LOCAL_FALLBACK
+    env.cli.auth_list = (0, LOCAL_FALLBACK_LIST)
+    env.http_answers["http://127.0.0.1:8000/v1/models"] = (200, b'{"data": []}')
+    doc = ps.setup_document()
+    assert doc["needs_setup"] is False
+    assert doc["chat"]["status"] == "missing"
+    assert doc["chat"]["fallback"] == {"provider": "custom:local-fallback", "provider_label": "Your own server", "model": "qwen"}
+
+
+def test_custom_fallback_without_its_own_url_uses_the_providers_entry(env):
+    cfg = {**CODEX_LOCAL_FALLBACK, "fallback_providers": [{"provider": "custom:local-fallback", "model": "qwen"}]}
+    env.config = cfg
+    env.cli.auth_list = (0, "")
+    env.http_answers["http://127.0.0.1:8000/v1/models"] = (401, b"")      # something is listening
+    doc = ps.setup_document()
+    assert doc["needs_setup"] is False and doc["chat"]["fallback"]["model"] == "qwen"
+
+
+def test_missing_sign_in_and_no_fallback_needs_setup_even_with_unrelated_keys(env):
+    """A key for some other provider is not an alternative Hermes would use."""
+    env.config = CODEX_NO_FALLBACK
+    env.cli.auth_list = (0, LOCAL_FALLBACK_LIST + "anthropic (1 credentials):\n  #1  k   api_key id=1 priority=0 manual\n\n")
+    doc = ps.setup_document()
+    assert doc["needs_setup"] is True and doc["chat"]["status"] == "missing"
+    assert env.http_calls == []
+
+
+def test_hosted_fallback_with_a_usable_key_counts(env):
+    env.config = {**CODEX_NO_FALLBACK, "fallback_model": {"provider": "anthropic", "model": "claude-sonnet-5.5"}}
+    env.cli.auth_list = (0, "anthropic (1 credentials):\n  #1  k   api_key id=1 priority=0 manual\n\n")
+    doc = ps.setup_document()
+    assert doc["needs_setup"] is False and doc["chat"]["status"] == "missing"
+    assert doc["chat"]["fallback"]["provider"] == "anthropic"
+
+
+def test_hosted_fallback_whose_key_is_exhausted_does_not_count(env):
+    env.config = {**CODEX_NO_FALLBACK, "fallback_providers": [{"provider": "openrouter", "model": "x/y"}]}
+    env.cli.auth_list = (0, AUTH_LIST_EXHAUSTED)
+    assert ps.setup_document()["needs_setup"] is True
+
+
+def test_hosted_fallback_without_any_credential_does_not_count(env):
+    env.config = {**CODEX_NO_FALLBACK, "fallback_providers": [{"provider": "openrouter", "model": "x/y"}]}
+    env.cli.auth_list = (0, "")
+    assert ps.setup_document()["needs_setup"] is True
 
 
 def test_unusable_credential_is_an_error_with_the_cli_words_not_a_gate(env):

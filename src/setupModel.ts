@@ -217,6 +217,8 @@ export interface SlotState {
   provider_label?: string;
   model?: string | null;
   detail?: string;
+  /** Chat model `missing`, but this configured fallback route can answer (so no wizard). */
+  fallback?: { provider: string; provider_label?: string; model: string };
 }
 
 export interface SetupStatus {

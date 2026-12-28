@@ -38,19 +38,17 @@ hermes plugins enable parley
 # 4. Set the shared bearer token on the hermes side:
 echo "PARLEY_PLATFORM_TOKEN=$(openssl rand -hex 32)" >> ~/.hermes/.env
 
-# 5. Enable BOTH parley toolsets in ~/.hermes/config.yaml — add the
-#    `parley:` entry UNDER THE EXISTING `platform_toolsets:` key (a fresh
-#    hermes config already has one; a second copy of the key is a YAML
-#    duplicate and hermes then ignores the whole file).
-#    hermes-parley = the auto-generated core-tools composite (file,
-#    terminal, web, ...). parley = the plugin's own tools
-#    (display_doc). The second entry must be explicit: hermes'
-#    validate_toolset() has no auto-gen branch, so without it the
-#    plugin's tools are silently dropped from sessions.
+# 5. Toolsets: do NOT add a `platform_toolsets.parley` row. Without one,
+#    Parley chats get hermes' default for the platform: the auto-generated
+#    `hermes-parley` composite (the same core tools as the CLI: file,
+#    terminal, web, ...) plus the plugin toolsets, which are on by default
+#    (`parley` = display_doc). The old recipe `[hermes-parley, parley]`
+#    leaves chats with NO core tools on 0.23 and 1.0: `parley` makes hermes
+#    read the row as an explicit selection, explicit rows only expand static
+#    composites, and `hermes-parley` is not one. To choose tools, use
+#    `hermes tools` (it writes an explicit list), or list toolsets by name:
 #      platform_toolsets:
-#        parley:
-#        - hermes-parley
-#        - parley
+#        parley: [terminal, file, web, browser, memory, skills, parley]
 
 # 6. (Re)start the gateway to load the plugin:
 systemctl --user restart hermes-gateway     # or: hermes gateway run

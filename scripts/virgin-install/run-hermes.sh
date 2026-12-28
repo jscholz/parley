@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Virgin Ubuntu 24.04: the hermes workflow per
 # backends/hermes/README.md (symlink, `hermes plugins enable`, token,
-# toolsets merged into the existing key, gateway run, health probe).
+# toolsets check (no parley row), gateway run, health probe).
 set -u
 step() { echo; echo "#### [$(date +%T)] $*"; }
 export DEBIAN_FRONTEND=noninteractive HOME=/root

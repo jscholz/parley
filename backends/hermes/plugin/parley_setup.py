@@ -19,9 +19,13 @@ never returned by a GET, never logged (not even truncated) and never put in a
 URL. CLI output is redacted before it can reach a Flow.
 
 ``needs_setup`` is deliberately conservative — true only with positive
-evidence that nothing can answer. Any doubt (config unreadable, CLI missing,
-an endpoint we cannot judge) reads as "ready": the wizard must never appear
-on a working install.
+evidence that nothing can answer: the chat model's provider has no
+credential and no configured fallback route can answer either (a
+credential for an unrelated provider does not count; Hermes would not use
+it). Any doubt (config unreadable, CLI missing, the chat model on an
+endpoint we cannot judge) reads as "ready": the wizard must never appear
+on a working install. ``chat.status`` always tells the truth about the
+chat model itself; a working fallback is reported next to it.
 """
 from __future__ import annotations
 
@@ -490,15 +494,82 @@ def chat_status(detail: bool = False) -> Tuple[Dict[str, Any], bool]:
     if listed is None:
         return chat, False                      # no CLI → cannot tell → never gate
     mine = listed.get(provider, []) if named else [c for rows in listed.values() for c in rows]
-    usable_elsewhere = any(not c["unusable"] for rows in listed.values() for c in rows)
     if mine and all(c["unusable"] for c in mine):
         chat["status"] = "error"
         chat["detail"] = next((c["detail"] for c in mine if c["detail"]), "credential unusable")
         return chat, False
     if mine or known:
         return chat, False
+    # The chat model cannot answer. A credential for some OTHER provider does
+    # not change that: Hermes only moves to another provider through the
+    # configured fallback chain (2026-12-28: a box with no model sign-in said
+    # "ready" because the chain's local server had a placeholder key, while
+    # that server was down). So: the truth in chat.status, and the wizard
+    # unless a fallback route can actually answer.
     chat["status"] = "missing"
-    return chat, not usable_elsewhere
+    fallback = _working_fallback(cfg, listed)
+    if fallback is not None:
+        chat["fallback"] = fallback
+        return chat, False
+    return chat, True
+
+
+FALLBACK_PROBE_TIMEOUT_S = 2.0
+
+
+def _fallback_entries(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The configured fallback routes, in order: ``fallback_providers`` then the
+    legacy ``fallback_model`` (each a dict or a list of dicts with provider + model)."""
+    out: List[Dict[str, Any]] = []
+    for key in ("fallback_providers", "fallback_model"):
+        raw = cfg.get(key)
+        items = raw if isinstance(raw, list) else [raw] if isinstance(raw, dict) else []
+        for entry in items:
+            if (isinstance(entry, dict) and str(entry.get("provider") or "").strip()
+                    and str(entry.get("model") or "").strip()):
+                out.append(entry)
+    return out
+
+
+def _fallback_base_url(cfg: Dict[str, Any], entry: Dict[str, Any]) -> str:
+    url = str(entry.get("base_url") or "").strip()
+    provider = str(entry.get("provider") or "").strip()
+    if url or not provider.startswith("custom:"):
+        return url
+    # `custom:<name>` without its own base_url: the named entry under `providers:`.
+    named = (cfg.get("providers") or {}).get(provider.split(":", 1)[1])
+    if isinstance(named, dict):
+        return str(named.get("base_url") or named.get("url") or named.get("api") or "").strip()
+    return ""
+
+
+def _endpoint_answers(base_url: str) -> bool:
+    """A server answers at ``base_url`` (any HTTP reply below 500 counts — a 401
+    still means something is listening). Connection refused / timeout = no."""
+    try:
+        status, _ = deps.http(base_url.rstrip("/") + "/models", {}, FALLBACK_PROBE_TIMEOUT_S)
+    except Exception:
+        return False
+    return 0 < int(status or 0) < 500
+
+
+def _working_fallback(cfg: Dict[str, Any],
+                      listed: Dict[str, List[Dict[str, Any]]]) -> Optional[Dict[str, Any]]:
+    """The first fallback route that can answer, as {provider, provider_label,
+    model}; None when there is none. A self-hosted route counts when its server
+    answers now; a hosted provider when it holds a usable credential."""
+    for entry in _fallback_entries(cfg):
+        provider = str(entry["provider"]).strip()
+        base_url = _fallback_base_url(cfg, entry)
+        if provider.startswith("custom") or (base_url and not _is_hosted_provider_url(base_url)):
+            ok = bool(base_url) and _endpoint_answers(base_url)
+        else:
+            rows = listed.get(provider, [])
+            ok = any(not c["unusable"] for c in rows) or (not rows and bool(deps.credentialed(provider)))
+        if ok:
+            return {"provider": provider, "provider_label": provider_label(provider),
+                    "model": str(entry["model"]).strip()}
+    return None
 
 
 def setup_document(detail: bool = False) -> Dict[str, Any]:

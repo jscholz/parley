@@ -1005,7 +1005,13 @@ agent at all.
   wizard must never appear on a working install.
 - `chat.status` — `ready`, `missing`, or `error` (a credential exists but
   is unusable, e.g. out of credit; `detail` carries the provider's own
-  words). `error` does not imply `needs_setup`.
+  words). `error` does not imply `needs_setup`. It describes the chat model
+  itself: a credential for some unrelated provider does not make it `ready`.
+- `chat.fallback` — optional `{provider, provider_label, model}`: the chat
+  model is `missing` but a configured fallback route can answer now (a
+  self-hosted server that responds, or a hosted provider with a usable
+  credential). Then `needs_setup` is false. Without a working fallback, a
+  `missing` chat model means `needs_setup` true.
 - `?detail=1` asks for the slower, more thorough answer (the agent may
   only then check whether a present credential is exhausted). Parley sends
   it when the user opens the connection screen, never at page load.

@@ -123,12 +123,9 @@ hermes plugins enable parley
 echo "PARLEY_PLATFORM_TOKEN=$(openssl rand -hex 32)" >> ~/.hermes/.env
 # echo 'PARLEY_PLATFORM_PORT=8645' >> ~/.hermes/.env  # default
 
-# 4. Toolsets for the parley platform in ~/.hermes/config.yaml
-#    (both entries — see ../README.md for why the second is explicit):
-#    platform_toolsets:
-#      parley:
-#        - hermes-parley
-#        - parley
+# 4. Toolsets: leave `platform_toolsets.parley` unset (hermes' default for
+#    the platform = core tools + plugin toolsets). Never `[hermes-parley,
+#    parley]`: that row gives chats no core tools (see ../README.md, step 5).
 
 # 5. Restart the gateway, then:
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8645/v1/health   # 401 = up

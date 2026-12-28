@@ -1,10 +1,7 @@
 import sys, re
 p = sys.argv[1]; txt = open(p).read()
-# Merge under the EXISTING platform_toolsets key (a second key is a YAML duplicate and hermes ignores the whole file).
-m = re.search(r'^platform_toolsets:[ \t]*(\{\}[ \t]*)?$', txt, re.M)
-block = "platform_toolsets:\n  parley:\n    - hermes-parley\n    - parley\n"
-if m:
-    txt = txt[:m.start()] + block + txt[m.end():].lstrip("\n")
-else:
-    txt += "\n" + block
-open(p, "w").write(txt); print("toolsets merged (existing key: %s)" % bool(m))
+# platform_toolsets.parley must stay UNSET: hermes' default for a plugin platform (the hermes-parley
+# composite = core tools + plugin toolsets) is what gives chats their tools. The old block
+# [hermes-parley, parley] made hermes read the row as explicit and dropped every core tool.
+m = re.search(r'^platform_toolsets:\n(?:[ \t]+.*\n)*?[ \t]+parley:', txt, re.M)
+print("platform_toolsets.parley present: %s (should be False; remove it if True)" % bool(m))
