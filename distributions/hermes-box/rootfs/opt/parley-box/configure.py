@@ -5,7 +5,7 @@
   never set means Hermes' own default for the platform (every default tool, plus
   the plugin's); a list the user or a migration wrote is kept, and only gets
   `parley` added when the user has not turned it off;
-- skills.external_dirs gets Parley's skills folder;
+- skills.external_dirs gets Parley's two skills folders (SKILL_DIRS);
 - the model is set from PARLEY_BOX_MODEL / PARLEY_BOX_PROVIDER, but only while the
   config still has no model of its own, so a choice made later in the app sticks;
 - memory.provider = hindsight (once), and hindsight/config.json gets the box's
@@ -24,6 +24,12 @@ import yaml
 # `hermes-parley` is generated on the fly for a plugin platform, so it adds nothing,
 # and the tool selection then drops it as an unknown name. Nobody chose this value.
 OLD_BOX_ROWS = ({"hermes-parley", "parley"}, {"hermes-parley"})
+
+# Parley ships skills in two places, both real and with distinct names: the top-level
+# `skills/` (the `parley` rendering manual) and the plugin's own `skills/`
+# (integrations-registry, meeting-transcript-ingest, parley-pdf-rasterize). A native
+# install lists the plugin folder; the box lists both.
+SKILL_DIRS = ("/opt/parley/skills", "/opt/parley/backends/hermes/plugin/skills")
 
 
 def parley_toolsets(row, known_plugin_toolsets=None):
@@ -86,8 +92,9 @@ def main(argv):
 
     skills = config.get("skills") or {}
     external = skills.get("external_dirs") or []
-    if "/opt/parley/skills" not in external:
-        external.append("/opt/parley/skills")
+    for skill_dir in SKILL_DIRS:
+        if skill_dir not in external:
+            external.append(skill_dir)
     skills["external_dirs"] = external
     config["skills"] = skills
 

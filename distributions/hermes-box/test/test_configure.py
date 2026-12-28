@@ -60,6 +60,27 @@ class ConfigureRun(unittest.TestCase):
         self.assertNotIn("parley", config.get("platform_toolsets") or {})
         self.assertIn("parley", config["plugins"]["enabled"])
         self.assertIn("/opt/parley/skills", config["skills"]["external_dirs"])
+        self.assertIn("/opt/parley/backends/hermes/plugin/skills", config["skills"]["external_dirs"])
+
+    def test_skill_dirs_are_added_once_and_other_dirs_kept(self):
+        config, _ = self.run_configure({"skills": {"external_dirs": ["/srv/my-skills", "/opt/parley/skills"]}})
+        self.assertEqual(config["skills"]["external_dirs"],
+                         ["/srv/my-skills", "/opt/parley/skills", "/opt/parley/backends/hermes/plugin/skills"])
+        again, out = self.run_configure()
+        self.assertEqual(again["skills"]["external_dirs"], config["skills"]["external_dirs"])
+        self.assertNotIn("config.yaml updated", out)
+
+    def test_skill_dirs_hold_skills(self):
+        # In the image each SKILL_DIRS entry must exist; from a checkout, the same paths
+        # relative to the repo (the image copies skills/ and backends/hermes/plugin/ there).
+        in_image = Path("/opt/parley/backends/hermes/plugin").is_dir()
+        names = []
+        for skill_dir in configure.SKILL_DIRS:
+            root = Path(skill_dir) if in_image else HERE.parents[2] / Path(skill_dir).relative_to("/opt/parley")
+            found = [p.parent.name for p in root.glob("*/SKILL.md")]
+            self.assertTrue(found, skill_dir)
+            names += found
+        self.assertEqual(len(names), len(set(names)), "the same skill in two folders")
 
     def test_fresh_config_is_stable_on_the_next_boot(self):
         first, _ = self.run_configure()
@@ -80,7 +101,8 @@ class ConfigureRun(unittest.TestCase):
 
     def test_migrated_list_without_changes_is_not_rewritten(self):
         self.run_configure({"plugins": {"enabled": ["parley"]},
-                            "skills": {"external_dirs": ["/opt/parley/skills"]},
+                            "skills": {"external_dirs": ["/opt/parley/skills",
+                                                         "/opt/parley/backends/hermes/plugin/skills"]},
                             "platform_toolsets": {"parley": list(MIGRATED)}})
         _, out = self.run_configure()
         self.assertNotIn("config.yaml updated", out)
