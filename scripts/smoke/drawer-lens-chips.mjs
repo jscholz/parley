@@ -60,13 +60,14 @@ export default async function run({ page, log }) {
     d.appendDraft(id, 'half-written thought');
   }, DRF);
 
-  // Boot: All, recency order, unread NOT hoisted; Unread chip counts 1.
+  // Boot: All, recency order, unread NOT hoisted; Unread chip = 3, the
+  // chat's MESSAGE count (2026-12-30: the chip matches the icon badge).
   await pollUntil(page, (sel) => document.querySelector(sel)?.getAttribute('aria-pressed') === 'true', chip('all'),
     { timeout: 8_000, label: 'lens chips missing or All not pressed at boot' });
-  await pollUntil(page, (sel) => document.querySelector(`${sel} .sess-lens-count`)?.textContent === '1', chip('unread'),
-    { timeout: 8_000, label: 'Unread chip count never showed 1' });
+  await pollUntil(page, (sel) => document.querySelector(`${sel} .sess-lens-count`)?.textContent === '3', chip('unread'),
+    { timeout: 8_000, label: 'Unread chip count never showed 3 (the message total)' });
   await expectRows(page, MINE, 'All: recency order');
-  log('boot: All, recency order kept (unread not hoisted), Unread chip = 1');
+  log('boot: All, recency order kept (unread not hoisted), Unread chip = 3 (messages)');
 
   await pick(page, 'unread');
   await expectRows(page, [UNR], 'Unread lens');

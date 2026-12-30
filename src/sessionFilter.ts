@@ -159,6 +159,24 @@ export function applyLens<T extends SessionRow>(sessions: T[], lens: DrawerLens,
   return sessions.filter((s) => !!s.id && test(s.id));
 }
 
+/** The Unread lens chip's number: the MESSAGE total, Σ of the same
+ *  per-chat numbers the row chips show — so it equals the sum of every
+ *  row chip (listed or hidden by the current lens) and, because the
+ *  server force-includes every unread chat in the sessions window, the
+ *  app icon badge too. One number everywhere (2026-12-30: dock 19 next
+ *  to "Unread 7", the old chat count, read as a contradiction). Pure. */
+export function unreadLensTotal(sessions: ReadonlyArray<SessionRow>, unreadFor: (chatId: string) => number): number {
+  let n = 0;
+  const seen = new Set<string>();
+  for (const s of sessions) {
+    if (!s?.id || seen.has(s.id)) continue;
+    seen.add(s.id);
+    const c = unreadFor(s.id);
+    if (c > 0) n += c;
+  }
+  return n;
+}
+
 /** Filter a session list against a parsed query. AND across all
  *  terms+globs on the visible label, or an explicit id-fragment match.
  *  Empty query is pass-through. */

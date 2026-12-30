@@ -24,7 +24,7 @@ import * as conversations from './conversations.ts';
 import * as sessionCache from './sessionCache.ts';
 import { log, diag } from './util/log.ts';
 import * as status from './status.ts';
-import { applyLens, DRAWER_LENSES, type DrawerLens } from './sessionFilter.ts';
+import { applyLens, unreadLensTotal, DRAWER_LENSES, type DrawerLens } from './sessionFilter.ts';
 import { shortAge, workSummary } from './drawerRowMeta.ts';
 import { icon } from './ui/icons.ts';
 import { meetingCountFor, hasMeetings } from './capture/meetingsIndex.ts';
@@ -719,12 +719,21 @@ function syncLensUi(): void {
   });
 }
 
-/** Counts on the Unread and Drafts chips (WhatsApp shows "Unread 9"). */
+/** Last badge-vs-rows mismatch logged, so drift is visible once, not per render. */
+let lensTotalMismatch = '';
+
+/** Counts on the Unread and Drafts chips. Unread = the message total
+ *  (Σ row chips ≡ app icon badge), not the number of unread chats. */
 function updateLensCounts(rows: any[]): void {
   const row = document.getElementById('sess-lens');
   if (!row) return;
-  let unread = 0;
-  for (const r of rows) if (r?.id && unreadFor(r.id) > 0) unread++;
+  // Summed over the drawer's whole row universe (not just the rows the
+  // active lens shows), from the same accessor the row chips render.
+  const unread = unreadLensTotal(rows, unreadFor);
+  const badgeTotal = badge.totalUnreadCount();
+  const mismatch = badgeTotal !== unread ? `${unread}/${badgeTotal}` : '';
+  if (mismatch && mismatch !== lensTotalMismatch) log(`[drawer] unread chip ${unread} != badge ${badgeTotal}: an unread chat is missing from the session list`);
+  lensTotalMismatch = mismatch;
   const drafts = composerDrafts.draftChatIds().filter((id) => hasDraftFor(id)).length;
   const set = (lens: string, n: number) => {
     const el = row.querySelector<HTMLElement>(`.sess-lens-chip[data-lens="${lens}"] .sess-lens-count`);

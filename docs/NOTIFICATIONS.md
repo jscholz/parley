@@ -11,7 +11,7 @@ truth for "has the user seen this".
 |---|---|
 | App icon badge (iOS, macOS dock) | Σ over conversations of assistant rows after the pointer, `marked_unread` chats counting at least 1 — `parley_unread.compute_unread` |
 | Drawer row chips, mobile header count | the same per-chat numbers, from `GET /v1/unread` |
-| Drawer "Unread" lens chip | how many chats have a non-zero number (WhatsApp semantics) |
+| Drawer "Unread" lens chip (web and iPhone) | the message total: Σ of the same per-chat numbers over every listed chat, so it equals the sum of the row chips and the app icon badge (the server force-includes every unread chat in the sessions list, so no counted chat is off the 200-row page). Tapping it still lists only the chats with a non-zero number |
 | Activity tray "New" marks, bell dot | an item is New iff its chat is a conversation, its `created_at` is after that chat's pointer, and it is not read by its own flag; in a `marked_unread` chat every item after the pointer is New whatever its flag says, and a marked chat with no such row gets a stand-in row (`marked:<chat>`, dismissing it clears the mark); unresolved approvals are always New |
 
 Rows the message filters hide (`parley_message_filters`) never count anywhere.
@@ -60,3 +60,7 @@ Alert pushes carry the same total.
   (per-item flags) and phantom-chat items nothing could clear. The pane's
   read state is now derived from the pointers and the chat universe, and
   reading the pane moves the pointers.
+* 2026-12-30: dock 19 next to "Unread 7" in the drawer was read as a
+  contradiction — the lens chip counted chats (WhatsApp semantics) while
+  every other surface counted messages. The lens chip now shows the message
+  total, so there is one unread number everywhere.

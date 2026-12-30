@@ -5,7 +5,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseQuery, applyFilter, applyLens, matchSession, displayLabel } from '../src/sessionFilter.ts';
+import { parseQuery, applyFilter, applyLens, unreadLensTotal, matchSession, displayLabel } from '../src/sessionFilter.ts';
 
 const sessions = [
   { id: 'parley-main', title: 'Project Hermes', snippet: 'migration plan', source: 'api_server' },
@@ -181,5 +181,24 @@ describe('sessionFilter.applyLens (drawer chips, 2026-10-20)', () => {
   it('stacks with the text filter', () => {
     const out = applyLens(applyFilter(rows, parseQuery('re')), 'meetings', probes);
     assert.ok(out.every((r: any) => probes.hasRec(r.id)));
+  });
+});
+
+describe('unreadLensTotal — the Unread chip counts messages, not chats', () => {
+  const counts: Record<string, number> = { a: 12, b: 0, c: 1, d: 6 };
+  const unreadFor = (id: string) => counts[id] ?? 0;
+  const rows = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }, { id: 'e' }] as any[];
+  it('is the sum of the per-row numbers (3 unread chats, 19 messages → 19)', () => {
+    assert.equal(unreadLensTotal(rows, unreadFor), 19);
+  });
+  it('a chat merely marked unread contributes its accessor value (1)', () => {
+    assert.equal(unreadLensTotal([{ id: 'c' }] as any[], unreadFor), 1);
+  });
+  it('zero when nothing is unread (chip hides its count)', () => {
+    assert.equal(unreadLensTotal(rows, () => 0), 0);
+    assert.equal(unreadLensTotal([], unreadFor), 0);
+  });
+  it('counts a duplicated row once and skips rows without an id', () => {
+    assert.equal(unreadLensTotal([{ id: 'a' }, { id: 'a' }, { title: 'x' }] as any[], unreadFor), 12);
   });
 });

@@ -1,6 +1,6 @@
 // THE badge invariant (regression: badge counts disagreed):
 //
-//   OS app badge  ≡  totalUnreadCount()  ≡  Σ unreadFor(chat)  ≡  Σ visible row chips
+//   OS app badge  ≡  totalUnreadCount()  ≡  Σ unreadFor(chat)  ≡  Σ visible row chips  ≡  Unread lens chip
 //
 // Enforced structurally: totalUnread() is DEFINED as the sum of the
 // same per-chat accessor the row chips render (badge.ts), the server
@@ -36,7 +36,9 @@ export function MOCK_SETUP(mock) {
     messages: [{ role: 'user', content: 'y', parley_id: 'u_old', timestamp: now / 1000 - 9999 }],
     lastActiveAt: now - 9_000_000,
   });
-  mock.setUnread('mock-unread-old', 1);
+  // 3 messages, so the Unread chip's MESSAGE total (4) differs from the
+  // number of unread chats (2) — the chip must show the former.
+  mock.setUnread('mock-unread-old', 3);
   // …and a MARKED-unread chat with zero new messages.
   mock.addChat('mock-marked', {
     title: 'Marked chat',
@@ -52,8 +54,8 @@ export default async function run({ page, log }) {
   // Let the badge store hydrate from /unread.
   await pollUntil(page, async () => {
     const badge = await import('/build/notifications/badge.mjs');
-    return badge.totalUnreadCount() >= 2;
-  }, null, { timeout: 10_000, polling: 200, label: 'badge store never hydrated 2+ unreads from /unread' });
+    return badge.totalUnreadCount() >= 4;
+  }, null, { timeout: 10_000, polling: 200, label: 'badge store never hydrated 4 unreads from /unread' });
 
   const state = await page.evaluate(async () => {
     const badge = await import('/build/notifications/badge.mjs');
@@ -77,7 +79,7 @@ export default async function run({ page, log }) {
   });
 
   // The invariant, all three ways.
-  if (state.total !== 2) throw new Error(`expected badge total 2, got ${state.total}`);
+  if (state.total !== 4) throw new Error(`expected badge total 4, got ${state.total}`);
   if (state.chipSum !== state.total) {
     throw new Error(`chip sum (${state.chipSum}) must equal badge total (${state.total}) — divergence regression: ${JSON.stringify(state.chips)}`);
   }
@@ -88,13 +90,14 @@ export default async function run({ page, log }) {
 
   // Recency order is kept (2026-10-20: no unread-first hoisting) — the
   // deep unread rows sit at the bottom. Nothing counted is unreachable:
-  // the Unread chip shows the count and lists exactly those rows.
+  // the Unread chip shows the badge's number (messages, 2026-12-30 — not
+  // the 2 chats) and lists exactly those rows.
   const ids = state.chips.map((c) => c.id);
   if (state.firstUnpinnedIds.some((id) => ids.includes(id))) {
     throw new Error(`unread rows must keep their recency position, got leaders: ${state.firstUnpinnedIds.join(', ')}`);
   }
-  const chipCount = await page.evaluate(() => document.querySelector('#sess-lens .sess-lens-chip[data-lens="unread"] .sess-lens-count')?.textContent);
-  if (chipCount !== '2') throw new Error(`Unread chip should count 2 chats, got ${chipCount}`);
+  await pollUntil(page, (want) => document.querySelector('#sess-lens .sess-lens-chip[data-lens="unread"] .sess-lens-count')?.textContent === want,
+    String(state.total), { timeout: 5_000, label: `Unread chip never showed the badge total ${state.total} (it counts messages, not chats)` });
   await page.evaluate(() => {
     document.body.classList.add('sidebar-expanded');
     document.querySelector('#sess-lens .sess-lens-chip[data-lens="unread"]').click();
@@ -103,5 +106,5 @@ export default async function run({ page, log }) {
     const rows = [...document.querySelectorAll('#sessions-list li[data-chat-id]')].map((li) => li.dataset.chatId);
     return rows.length === 2 && rows.includes('mock-unread-old') && rows.includes('mock-marked');
   }, null, { timeout: 5_000, label: 'Unread chip did not list exactly the two unread chats' });
-  log('recency order kept; Unread chip (2) lists the deep-recency + marked-only rows');
+  log('recency order kept; Unread chip (4 = badge) lists the deep-recency + marked-only rows');
 }
