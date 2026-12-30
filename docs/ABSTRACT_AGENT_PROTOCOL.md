@@ -744,16 +744,16 @@ null). Run view:
   "delivery": { "status": "pending", "error": null },   // none | pending | delivering | delivered | failed
   "console": true,                  // whether …/console has anything to show
   "model_source": "observed",       // optional: observed | configured (see below)
-  "models_tried": [                 // optional: every model the run tried, in order
-    { "model": "gpt-5.4-mini", "provider": "openai-codex", "outcome": "answered" }   // answered | refused | no answer | sign-in failed | usage limit | failed
+  "models_tried": [                 // optional, failed runs: every model the run tried, in order
+    { "model": "gpt-5.4-mini", "provider": "openai-codex", "outcome": "refused" }   // refused | no answer | sign-in failed | usage limit | failed
   ],
   "diagnosis": null                 // optional: why a failed run failed (below), or null
 }
 ```
 
-**`model` / `model_source`.** `observed`: what the run actually ran on
-(the model that answered, else the first one tried; a fallback shows in
-`models_tried`). `configured`: the agent did not observe the run, so
+**`model` / `model_source`.** `observed` (failed runs the agent recorded):
+the model the run first tried; `models_tried` shows every route it tried,
+so a fallback shows. `configured`: the agent did not observe the run, so
 `model` is the job's model as configured *now* — clients label it as the
 current setting, never as a fact about the run.
 
@@ -768,18 +768,21 @@ one the evidence does not support:
   "summary": "<Provider> no longer serves <model> on this account. The fallback model is not answering, so the run could not continue. Change the cron model.",
   "detail": "The fallback model <name> (<route>) did not answer.",   // or null
   "fix": { "label": "Change the cron model", "setting_key": "cron_model" },   // or {label, job_id}, or null
-  "evidence": ["<a few raw log/exception lines>"]
+  "evidence": ["12:30:58 — <model> via <provider> at https://<host>: refused for this account (HTTP 400)"]
 }
 ```
 
 `fix.setting_key` names a `/v1/settings` row (focus it); `fix.job_id` names
 the job whose own model to change. Codes are open-ended; render `summary`.
+`evidence` lines are sentences the agent composes from what it recorded
+(time, model, provider, route host, status) — never provider error text,
+URLs with paths/queries, headers or content.
 
 **Same cause across jobs.** `GET /v1/jobs` may carry `"failure_groups":
 [{"id", "code" | null, "title", "summary", "detail", "fix", "evidence",
 "count", "job_ids", "job_names", "since"}]` — jobs whose latest run failed
 for the same diagnosis (or, undiagnosed, the same raw error), two or more
-per group; each member job carries `"failure_group": "<id>"`. Clients show
+live (not paused/disabled) jobs per group; each member job carries `"failure_group": "<id>"`. Clients show
 ONE notice per group and a short reference on the member rows. A group
 disappears when its jobs succeed again; clients re-read `GET /v1/jobs`
 after a run finishes.
@@ -802,9 +805,6 @@ serves from records it already keeps.
 
 A `notification` with `kind: "cron"` may carry
 `"job": {"job_id":"j1","task_name":"Morning brief","body":"First line\nSecond line"}`.
-When the body is a failure notice and the agent knows why, `job.diagnosis`
-(the run-view shape above) rides along; clients show its `summary` beside
-the body, never instead of it.
 Use the same object on message and activity rows. Keep the original
 `content` (activity `body`) for compatibility. Clients use the job name
 and clean body when present. Legacy wrapper detection applies only to

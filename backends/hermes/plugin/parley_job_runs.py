@@ -34,16 +34,17 @@ Run view (the contract)::
      "delivery": {"status": none|pending|delivering|delivered|failed, "error"},
      "console": bool}
 
-``model`` (2026-12-30): what the run ACTUALLY ran on when the plugin saw it
-(``model_source: "observed"`` — the model that answered, else the first one
-tried; ``models_tried`` lists every route in order, so a fallback shows), or
-else the job's pin / the cron default as configured NOW
-(``model_source: "configured"``, labelled as such in the UI). It used to read
+``model`` (2026-12-30): for a failed run the plugin recorded, the model it
+first tried (``model_source: "observed"``; ``models_tried`` lists every route
+it tried in order with how each failed, so a fallback shows); otherwise the
+job's pin / the cron default as configured NOW (``model_source:
+"configured"``, labelled as such in the UI — succeeded runs are not observed:
+seeing them would mean hooking every model call of every chat). It used to read
 the job's ``model_snapshot`` — a legacy key Hermes no longer reads at all
 (cron.scheduler._load_cron_job_config resolves pin > cron.model > the main
 model on every tick), which is how a run attempted on one model was shown
 under another. ``diagnosis``: parley_cron_diagnosis, from the evidence
-parley_cron_evidence gathers; null = show ``error`` as it is.
+parley_cron_evidence recorded for that run; null = show ``error`` as it is.
 """
 
 from __future__ import annotations
@@ -53,7 +54,6 @@ import contextlib
 import functools
 import json
 import logging
-import re
 import sqlite3
 import threading
 import time
@@ -189,99 +189,30 @@ def _diag_modules():
     return cd, ce
 
 
-def _configured_route(job: Optional[Dict[str, Any]], default_route: Optional[Tuple[str, str]]) -> Tuple[str, str]:
-    if job and job.get("model"):
-        return (str(job.get("provider") or ""), str(job.get("model") or ""))
-    if default_route is None:
-        try:
-            try:
-                from .parley_route_jobs import _default_model
-            except ImportError:
-                from parley_route_jobs import _default_model  # type: ignore
-            model, provider = _default_model()
-            default_route = (provider, model)
-        except Exception:
-            default_route = ("", "")
-    return (str(default_route[0] or ""), str(default_route[1] or ""))
-
-
-def explain_run(view: Dict[str, Any], execution: Dict[str, Any], job: Optional[Dict[str, Any]] = None, *,
-                default_route: Optional[Tuple[str, str]] = None, allow_log: bool = True) -> Dict[str, Any]:
-    """Fill ``model``/``model_source``/``models_tried`` from what the run
-    actually did and, for a failed run, ``diagnosis`` — in place, returns
-    ``view``. Never raises: without evidence the view stays as configured
-    and the raw error stands. May read Hermes' log (bounded): call it off
-    the event loop."""
+def explain_run(view: Dict[str, Any], execution: Dict[str, Any], job: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """For a FAILED run with evidence recorded for that very run: fill
+    ``diagnosis``, ``models_tried`` and ``model``/``model_source: observed``
+    (the first model it tried). Anything else keeps the configured model and
+    the raw error. In place; returns ``view``; never raises."""
+    if view.get("status") != "failed" or (job or {}).get("no_agent"):
+        return view
     try:
         cd, ce = _diag_modules()
-        failed = view.get("status") == "failed"
-        full_error = str(execution.get("error") or view.get("error") or "")
-        need_log = bool(allow_log and failed and cd.is_model_call_error(full_error))
-        found = ce.evidence_for_run(execution, allow_log=need_log)
-        sessions = found.get("sessions") or {}
-        if not sessions:
+        events = ce.evidence_for_run(execution)
+        if not events:
             return view
-        pinned = bool(job and job.get("model"))
-        job_id = str(view.get("job_id") or "") or None
-        route = _configured_route(job, default_route) if failed else ("", "")
-        start = _parse_iso(execution.get("started_at") or execution.get("claimed_at")) or time.time()
-        refs = ce.STORE.refusals_for(route, before=start) if failed and route[1] else []
-
-        def _diag(events):
-            return cd.diagnose(full_error, events, pinned=pinned, job_id=job_id,
-                               known_refusals=refs, configured_route=route) if failed else None
-
-        if len(sessions) == 1:
-            events = next(iter(sessions.values()))
-            tried = cd.models_tried(events)
-            if tried:
-                view["models_tried"] = tried
-                view["model"] = cd.observed_model(tried) or view.get("model") or ""
-                view["model_source"] = "observed"
-            view["diagnosis"] = _diag(events)
-        elif failed:
-            # Several cron runs shared the window and the log could not say
-            # which is this one: a cause is reported only if they all agree.
-            # Sessions with no failed model call at all (another job's healthy
-            # run) cannot be this one and do not get a vote.
-            failing = [evs for evs in sessions.values()
-                       if any(e.get("kind") in ("refused", "auth", "rate_limit", "connect", "error") for e in evs)]
-            diags = [_diag(evs) for evs in failing]
-            if diags and all(diags) and len({(d["code"], d["summary"]) for d in diags}) == 1:
-                view["diagnosis"] = diags[0]
+        tried = cd.models_tried(events)
+        if tried:
+            view["models_tried"] = tried
+            view["model"] = tried[0]["model"]
+            view["model_source"] = "observed"
+        view["diagnosis"] = cd.diagnose(
+            str(execution.get("error") or view.get("error") or ""), events,
+            pinned=bool(job and job.get("model")), job_id=str(view.get("job_id") or "") or None,
+            finished_at=_parse_iso(execution.get("finished_at")))
     except Exception:
         logger.debug("[parley] explain_run failed", exc_info=True)
     return view
-
-
-_FAILED_NOTICE_RE = re.compile(r"\bfailed\b", re.IGNORECASE)
-
-
-def delivery_diagnosis(job_result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Diagnosis for a cron delivery whose body is a failure notice, or None.
-
-    Called while the scheduler delivers, before the ledger records the
-    outcome — so the notice text stands in for the run's error and only the
-    evidence the hooks captured for the job's latest execution is used (no
-    log read; nothing cached as terminal)."""
-    body = str((job_result or {}).get("body") or "")
-    job_id = str((job_result or {}).get("job_id") or "")
-    cd, _ce = _diag_modules()
-    if not job_id or not _FAILED_NOTICE_RE.search(body[:400]) or not cd.is_model_call_error(body):
-        return None
-    try:
-        from cron.executions import latest_execution
-        from cron.jobs import get_job
-        ex = latest_execution(job_id)
-        job = get_job(job_id)
-    except Exception:
-        return None
-    if not ex:
-        return None
-    view = {"id": str(ex.get("id")), "job_id": job_id, "status": "failed", "error": body,
-            "model": "", "model_source": "configured", "models_tried": [], "diagnosis": None}
-    explain_run(view, {**ex, "status": "running", "error": body}, job, allow_log=False)
-    return view.get("diagnosis")
 
 
 def _delivery_for(execution_id: str) -> Optional[Dict[str, Any]]:
@@ -579,8 +510,7 @@ class RunWatcher:
                     job = jobs.get(str(ex.get("job_id")))
                     view = run_view(ex, job=job, delivery=dl, default_model=default_model,
                                     console=find_console_session(self._state_db_path(), str(ex.get("job_id")), ex) is not None)
-                    # Off the loop: a failed run's diagnosis may read Hermes' log (bounded).
-                    view = await asyncio.to_thread(explain_run, view, ex, job)
+                    view = await asyncio.to_thread(explain_run, view, ex, job)   # reads parley.db
                     await self._emit({"type": "job_run", "job_id": view["job_id"], "run": view,
                                       "job_name": str((job or {}).get("name") or view["job_id"])})
                     if became_terminal and view["source"] == "manual" and self._on_manual_terminal:

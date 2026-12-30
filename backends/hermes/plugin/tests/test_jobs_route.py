@@ -264,3 +264,13 @@ def test_delete_removes_job(store):
     assert r.status == 200 and _body(r)["deleted"] is True
     assert _run(jobs_route.handle_job_delete(_Adapter(), _Request(store["a"]))).status == 404
     assert _run(jobs_route.handle_job_delete(_Adapter(ok=False), _Request(store["a"]))).status == 401
+
+
+def test_an_edit_keeps_the_latest_run_on_the_returned_view(store, monkeypatch):
+    # Pausing or re-pinning a job from its page must not wipe the last run's
+    # diagnosis the page is showing (review 2026-12-30).
+    from .. import parley_job_runs
+    last = {"id": "r1", "status": "failed", "diagnosis": {"code": "model_refused", "summary": "s"}}
+    monkeypatch.setattr(parley_job_runs, "latest_runs", lambda ids, **kw: {i: last for i in ids})
+    view = jobs_route.apply_job_update(store["a"], {"enabled": False})
+    assert view["last_run"] == last and view["enabled"] is False

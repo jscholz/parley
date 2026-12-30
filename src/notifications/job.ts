@@ -2,9 +2,6 @@ export interface JobResult {
   task_name: string;
   job_id: string;
   body: string;
-  /** Why the run failed, when the agent could tell (a failure notice's own
-   *  text stays as the agent wrote it; this is shown beside it). */
-  diagnosis?: { code?: string; summary: string } | null;
 }
 
 // Shared by browser and proxy. Only old deliveries need the English wrapper.
@@ -25,8 +22,5 @@ export function jobPreview(raw: string, job?: JobResult): string {
 export function notificationText(row: { content?: string; kind?: string; job?: JobResult }): string {
   const raw = row.content || '';
   const result = (!row.kind || row.kind === 'cron') && jobResult(raw, row.job);
-  if (!result) return raw;
-  const cause = typeof result.diagnosis?.summary === 'string' && result.diagnosis.summary
-    ? `\n\n**Cause:** ${result.diagnosis.summary}` : '';
-  return `**${result.task_name}**\n\n${result.body}${cause}`;
+  return result ? `**${result.task_name}**\n\n${result.body}` : raw;
 }

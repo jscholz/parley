@@ -849,6 +849,11 @@ class ParleyAdapter(BasePlatformAdapter):
         # hook callback that fires during shutdown becomes a silent no-op
         # rather than racing against a half-closed loop / socket.
         global _active_adapter
+        try:  # cron evidence stops writing into this adapter's parley.db
+            from .parley_cron_evidence import STORE as _cron_evidence_store
+            _cron_evidence_store.attach_db(None)
+        except Exception:
+            pass
         if _active_adapter is self:
             _active_adapter = None
         self._loop = None
@@ -2684,15 +2689,6 @@ class ParleyAdapter(BasePlatformAdapter):
         if chat_id not in self._turn_queues and (job := parse_job(content)):
             if chat_id not in self._known_chat_ids:
                 self._known_chat_ids.add(chat_id)
-            # A failure notice is Hermes' own text and stays as written; the
-            # Parley card may carry the cause beside it (parley_cron_diagnosis).
-            try:
-                from .parley_job_runs import delivery_diagnosis
-                diag = await asyncio.to_thread(delivery_diagnosis, job)
-                if diag:
-                    job = {**job, "diagnosis": diag}
-            except Exception:
-                logger.debug("[parley] cron delivery diagnosis failed", exc_info=True)
             env = {
                 "type": "notification",
                 "chat_id": chat_id,
@@ -3710,9 +3706,10 @@ def register(ctx) -> None:  # noqa: ANN001 — PluginContext type is internal
         except Exception:
             logger.debug("[parley] background poke failed", exc_info=True)
 
-    # Why scheduled runs fail (parley_cron_evidence): observe every model
-    # call of a cron run as it happens, so a run that ends in a bare
-    # "Connection error" keeps the refusal/fallback that caused it.
+    # Why scheduled runs fail (parley_cron_evidence): record each failed
+    # model call of a cron run as it happens (api_request_error only; non-cron
+    # calls return at once), so a run that ends in a bare "Connection error"
+    # keeps the refusal/fallback that caused it.
     try:
         from .parley_cron_evidence import register_hooks as _register_cron_evidence_hooks
         _register_cron_evidence_hooks(ctx)

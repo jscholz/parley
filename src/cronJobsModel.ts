@@ -25,8 +25,8 @@ export interface RunView {
   delivery: { status: 'none' | 'pending' | 'delivering' | 'delivered' | 'failed' | 'unknown' | string; error: string | null };
   /** Whether the agent can serve a console for this run. */
   console: boolean;
-  /** 'observed' = `model` is what the run actually ran on (the model that
-   *  answered, else the first one tried); 'configured' = the job's model as
+  /** 'observed' = the agent recorded this run: `model` is the model it first
+   *  tried (`models_tried` has the rest); 'configured' = the job's model as
    *  set NOW — the run itself was not observed. Absent on older agents. */
   model_source?: 'observed' | 'configured' | string;
   /** Every model the run tried, in order — a fallback shows here. */

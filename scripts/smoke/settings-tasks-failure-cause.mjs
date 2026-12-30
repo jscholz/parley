@@ -12,8 +12,11 @@
 //      cause; the 7 rows carry a short reference instead of the text.
 //   2. Expanding the notice lists the affected jobs and since when.
 //   3. The notice's fix button focuses the "Model for scheduled jobs" row
-//      (an agent settings row of category Tasks).
-//   4. Changing the model through that row POSTs /settings/cron_model.
+//      (an agent settings row of category Tasks) — even when clicked before
+//      the agent's settings have loaded (the schema is slow here on purpose).
+//   4. Changing the model through that row POSTs /settings/cron_model and
+//      re-reads the jobs (their "follow default" pickers); "Model for all
+//      jobs" re-reads the settings rows.
 //   5. A failing job's page shows the cause (not the raw error), what the
 //      run actually ran on, and the raw error folded under Details.
 //   6. When the jobs succeed again (a run-finished envelope → the list is
@@ -35,9 +38,10 @@ const DIAGNOSIS = {
   summary: SUMMARY,
   detail: 'The fallback model local-model (local) did not answer.',
   fix: { label: 'Change the cron model', setting_key: 'cron_model' },
+  // Sentences the agent composes from the recorded fields — never raw provider text.
   evidence: [
-    '2026-12-30 12:30:58 agent.fallback_cooldown: Model entitlement rejection: this account is not entitled to model-a via cloud',
-    '2026-12-30 12:31:01 agent.conversation_loop: API call failed (attempt 1/3) error_type=APIConnectionError provider=custom:local model=local-model summary=Connection error.',
+    '12:30:58 — model-a via Cloud at https://api.example.test: refused for this account (HTTP 400)',
+    '12:31:01 — local-model via local at http://localhost:8000: did not answer',
   ],
 };
 const FAILING = 7;
@@ -77,19 +81,22 @@ const GROUP = {
   job_names: Array.from({ length: FAILING }, (_, i) => `Scheduled job ${i + 1}`), since: SINCE,
 };
 
+const V = (provider, model) => JSON.stringify([provider, model]);
+
 export function MOCK_SETUP(mock) {
   jobs = makeJobs();
+  mock.setSettingsSchemaDelay(2_500);
   mock.setJobs(jobs);
   mock.setJobsExtras({ failure_groups: [GROUP] });
   mock.setSettingsSchema([
     { id: 'model', label: 'Model', category: 'Agent', type: 'enum', value: 'cloud:model-b',
       options: [{ value: 'cloud:model-a', label: 'Model A', group: 'Cloud' }, { value: 'cloud:model-b', label: 'Model B', group: 'Cloud' }] },
-    { id: 'cron_model', label: 'Model for scheduled jobs', category: 'Tasks', type: 'enum', value: 'cloud:model-a',
+    { id: 'cron_model', label: 'Model for scheduled jobs', category: 'Tasks', type: 'enum', value: V('cloud', 'model-a'),
       description: "Used by every job without its own model. Changes apply from each job's next run.",
       options: [
         { value: '', label: 'Same as chat model (Model B)', group: 'Default' },
-        { value: 'cloud:model-a', label: 'Model A', group: 'Cloud' },
-        { value: 'cloud:model-b', label: 'Model B', group: 'Cloud' }] },
+        { value: V('cloud', 'model-a'), label: 'Model A', group: 'Cloud' },
+        { value: V('cloud', 'model-b'), label: 'Model B', group: 'Cloud' }] },
   ]);
 }
 
@@ -99,6 +106,16 @@ export default async function run({ page, log, mock }) {
   await waitForReady(page);
   await openSection(page, 'tasks');
   await page.waitForSelector(BANNER, { timeout: 5_000 });
+
+  // 3a. the fix works even before the agent's settings rows have arrived
+  const rowYet = await page.$('#settings-group-tasks [data-agent-setting="cron_model"]');
+  assert(!rowYet, 'precondition: the settings rows are still loading when the fix is clicked');
+  assert(await page.$eval(`${BANNER}`, (b) => b.getAttribute('role')) === 'status', 'the notice is announced (role=status)');
+  await page.click(`${BANNER} [data-role="banner-fix"]`);
+  await pollUntil(page, () => document.activeElement?.id === 'agent-set-cron_model', null,
+    { label: 'the fix clicked before the settings loaded did not focus the cron model row once they did', timeout: 8_000 });
+  mock.setSettingsSchemaDelay(0);
+  log('a fix clicked while the settings are still loading focuses the row once it arrives');
 
   // 1. one notice, rows reference it
   const banner = await page.$$eval(BANNER, (els) => els.map((e) => ({
@@ -140,15 +157,10 @@ export default async function run({ page, log, mock }) {
   await shot(page, 'tasks-banner-expanded');
   log('expanding the notice lists the affected jobs and since when');
 
-  // 3. the fix focuses the cron model row
-  await page.click(`${BANNER} [data-role="banner-fix"]`);
-  await pollUntil(page, () => document.activeElement?.id === 'agent-set-cron_model', null,
-    { label: 'the fix did not focus the cron model row' });
-  log('the fix button focuses "Model for scheduled jobs"');
-
   // 4. change the model through the row
-  await page.selectOption('#agent-set-cron_model', 'cloud:model-b');
-  await pollUntil(page, () => document.getElementById('agent-set-cron_model')?.value === 'cloud:model-b', null,
+  const listsBefore = mock.getJobsListCount();
+  await page.selectOption('#agent-set-cron_model', V('cloud', 'model-b'));
+  await pollUntil(page, (v) => document.getElementById('agent-set-cron_model')?.value === v, V('cloud', 'model-b'),
     { label: 'the cron model row did not keep the choice' });
   let post = null;
   for (const t0 = Date.now(); Date.now() - t0 < 8_000;) {   // poll the mock, never sample once
@@ -156,8 +168,18 @@ export default async function run({ page, log, mock }) {
     if (post) break;
     await page.waitForTimeout(100);
   }
-  assert(post && post.id === 'cron_model' && post.body?.value === 'cloud:model-b', `settings POST: ${JSON.stringify(post)}`);
-  log('the row POSTs /settings/cron_model');
+  assert(post && post.id === 'cron_model' && post.body?.value === V('cloud', 'model-b'), `settings POST: ${JSON.stringify(post)}`);
+  for (const t0 = Date.now(); Date.now() - t0 < 8_000 && mock.getJobsListCount() === listsBefore;) await page.waitForTimeout(100);
+  assert(mock.getJobsListCount() > listsBefore, 'changing the cron model re-reads the jobs');
+  log('the row POSTs /settings/cron_model and the jobs are re-read');
+
+  // 4b. "Model for all jobs" also rewrites cron.model → the row is re-read
+  const schemasBefore = mock.getSettingsSchemaCount();
+  page.once('dialog', (d) => d.accept());
+  await page.selectOption('#cron-bulk-model-host [data-role="bulk-model"]', 'gpt-5.6-sol');
+  for (const t0 = Date.now(); Date.now() - t0 < 8_000 && mock.getSettingsSchemaCount() === schemasBefore;) await page.waitForTimeout(100);
+  assert(mock.getSettingsSchemaCount() > schemasBefore, '"Model for all jobs" re-reads the settings rows');
+  log('"Model for all jobs" re-reads the cron model row');
 
   // 5. a failing job's page
   await page.click('#cron-jobs-host .task-row[data-task="job-00"]');
@@ -172,7 +194,7 @@ export default async function run({ page, log, mock }) {
   }));
   assert(pageView.error === SUMMARY && pageView.code === DIAGNOSIS.code, `job page cause: ${JSON.stringify(pageView)}`);
   assert(pageView.ranOn === 'model-a (refused) → local-model (no answer)', `ran on: ${pageView.ranOn}`);
-  assert(pageView.runRow === SUMMARY && pageView.fix === 'Change the cron model', `run row + fix: ${JSON.stringify(pageView)}`);
+  assert(!pageView.runRow && pageView.fix === 'Change the cron model', `the run row does not repeat the cause; fix offered: ${JSON.stringify(pageView)}`);
   assert(pageView.details.includes(CONN), 'the raw error stays available under Details');
   assert(await page.$eval('#tasks-banner-host', (h) => h.hidden), 'the notice is a list-level thing; hidden on a job page');
   assert(await page.$eval('#settings-group-tasks [data-agent-setting="cron_model"]', (r) => getComputedStyle(r).display === 'none'),

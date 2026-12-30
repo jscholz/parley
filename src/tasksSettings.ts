@@ -60,6 +60,8 @@ const CONSOLE_POLL_MS = 2_000;
 const TICK_MS = 1_000;
 /** Wait after a run finishes before re-reading the job list (ms). */
 const RELOAD_DEBOUNCE_MS = 800;
+/** How long a fix link waits for the agent's settings rows to arrive (ms). */
+const SETTINGS_WAIT_MS = 8_000;
 
 type ConsoleState = {
   jobId: string;
@@ -104,6 +106,7 @@ async function submit(job: JobDef, body: Record<string, unknown>, card: HTMLElem
     const updated: JobDef = await adapter.updateJob(job.id, body);
     if (payload) payload.data = mergeJob(payload.data, updated);
     renderCard(updated, card);
+    scheduleReload();   // a pause/model change can end a shared failure: the agent recomputes the groups
   } catch (e: any) {
     renderCard(job, card); // revert the controls to the last known state
     try { window.alert(`Couldn't update ${job.name}: ${e?.message ?? e}`); } catch {}
@@ -146,9 +149,14 @@ async function deleteJob(job: JobDef, card: HTMLElement) {
   try {
     const adapter = await getAdapter();
     await adapter.deleteJob(job.id);
-    if (payload) payload.data = payload.data.filter((j) => j.id !== job.id);
+    if (payload) {
+      payload.data = payload.data.filter((j) => j.id !== job.id);
+      // Until the reload lands, never show a notice that still counts the deleted job.
+      payload.failure_groups = (payload.failure_groups ?? []).filter((g) => !g.job_ids.includes(job.id));
+    }
     closeConsole(job.id);
     showList();
+    scheduleReload();
   } catch (e: any) {
     card.classList.remove('cron-job-busy');
     try { window.alert(`Couldn't delete ${job.name}: ${e?.message ?? e}`); } catch {}
@@ -196,7 +204,9 @@ function renderRunRow(job: JobDef, run: RunView, opts: { latest: boolean }): HTM
     actions.appendChild(retry);
   }
   row.appendChild(actions);
-  const text = runErrorText(run);
+  // On a job's page the latest run's cause is spelled out under "Last run";
+  // the run row then keeps just its status line instead of repeating it.
+  const text = opts.latest && run.diagnosis ? '' : runErrorText(run);
   if (text) {
     const err = el('div', 'cron-run-error', text);
     err.title = run.error || text;
@@ -211,7 +221,7 @@ function renderRunRow(job: JobDef, run: RunView, opts: { latest: boolean }): HTM
 /** Act on a diagnosis fix: open the settings row it names (the cron model
  *  row lives at the top of this section) or the job whose own model it is,
  *  and put the focus on the control. */
-function applyFix(fix: DiagnosisFix) {
+async function applyFix(fix: DiagnosisFix) {
   if (fix.job_id) {
     showJob(fix.job_id);
     const sel = document.getElementById(`cron-model-${fix.job_id}`) as HTMLElement | null;
@@ -220,8 +230,24 @@ function applyFix(fix: DiagnosisFix) {
   }
   if (!fix.setting_key) return;
   if (openJobId !== null) showList();
-  const ctl = document.getElementById(`agent-set-${fix.setting_key}`) as HTMLElement | null;
-  if (ctl) focusControl(ctl);
+  const ctl = await settingControl(fix.setting_key);
+  if (ctl) { focusControl(ctl); return; }
+  // The agent's settings never arrived: the fleet-wide picker is the next best place.
+  const bulk = document.getElementById('cron-bulk-model-select');
+  if (bulk && fix.setting_key === 'cron_model') focusControl(bulk);
+}
+
+/** The agent settings control for `id`, waiting (bounded) for the settings
+ *  schema to land when the notice was clicked before it had. */
+async function settingControl(id: string): Promise<HTMLElement | null> {
+  const find = () => document.getElementById(`agent-set-${id}`) as HTMLElement | null;
+  if (find()) return find();
+  await new Promise<void>((resolve) => {
+    const done = () => { window.removeEventListener('agent-schema-loaded', done); clearTimeout(t); resolve(); };
+    const t = setTimeout(done, SETTINGS_WAIT_MS);
+    window.addEventListener('agent-schema-loaded', done);
+  });
+  return find();
 }
 
 function focusControl(ctl: HTMLElement) {
@@ -237,7 +263,7 @@ function fixButton(fix: DiagnosisFix | null | undefined): HTMLButtonElement | nu
   const btn = el('button', 'cron-btn cron-btn-primary', fix.label);
   btn.type = 'button'; btn.dataset.role = 'fix';
   if (fix.setting_key) btn.dataset.setting = fix.setting_key;
-  btn.onclick = () => applyFix(fix);
+  btn.onclick = () => { void applyFix(fix); };
   return btn;
 }
 
@@ -266,6 +292,7 @@ function renderBanner() {
   for (const g of groups) {
     const box = el('div', 'task-banner');
     box.dataset.role = 'failure-banner';
+    box.setAttribute('role', 'status');
     box.dataset.group = g.id;
     if (g.code) box.dataset.code = g.code;
     const head = el('div', 'task-banner-head');
@@ -384,6 +411,12 @@ function bindLive() {
   if (liveBound) return;
   liveBound = true;
   window.addEventListener('parley:job-run', onJobRunEnvelope);
+  // The cron/chat model rows change what unpinned jobs run on: re-read the jobs
+  // (pickers' "Follow default (…)", the summary line).
+  window.addEventListener('agent-setting-changed', (ev: Event) => {
+    const id = (ev as CustomEvent).detail?.id;
+    if (id === 'cron_model' || id === 'model') scheduleReload();
+  });
 }
 
 // ── console ──────────────────────────────────────────────────────────
@@ -772,6 +805,8 @@ async function submitBulkModel(value: string, wrap: HTMLElement, label?: string)
   try {
     const adapter = await getAdapter();
     payload = await adapter.setAllJobsModel(value);
+    // "Model for all jobs" also rewrites cron.model: the row above must follow.
+    void import('./agentSettings.ts').then((m) => m.load()).catch(() => {});
   } catch (e: any) {
     try { window.alert(`Couldn't change the model for all jobs: ${e?.message ?? e}`); } catch {}
   } finally {

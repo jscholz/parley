@@ -1668,6 +1668,9 @@ export async function installMockBackend(page) {
   let lastJobPost = null;                // { id, action: 'update'|'run', body }
   let lastBulkModelPost = null;          // { model } — POST /api/parley/jobs/model
   let jobsExtras = {};                   // extra payload fields (e.g. failure_groups), merged as-is
+  let jobsListCount = 0;                 // GET /api/parley/jobs served
+  let settingsSchemaCount = 0;           // GET /api/parley/settings/schema served
+  let settingsSchemaDelayMs = 0;         // hold the schema response (a slow catalog fetch)
   // Run feedback (2026-09-12): per-job run views + console lines. A POST
   // …/run mints a running run on the job (job.last_run) and records the
   // note; tests advance it with mock.finishJobRun() which also pushes the
@@ -1702,6 +1705,7 @@ export async function installMockBackend(page) {
     const notSupported = () => route.fulfill({ status: 404, contentType: 'application/json',
       body: JSON.stringify({ error: { message: 'agent does not implement /v1/jobs' } }) });
     if (method === 'GET' && /\/jobs\/?$/.test(url.pathname)) {
+      jobsListCount++;
       if (jobs === null) return notSupported();
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(jobsPayload()) });
       return;
@@ -1855,6 +1859,8 @@ export async function installMockBackend(page) {
     const url = new URL(route.request().url());
     const method = route.request().method();
     if (method === 'GET' && url.pathname.endsWith('/settings/schema')) {
+      settingsSchemaCount++;
+      if (settingsSchemaDelayMs > 0) await new Promise((r) => setTimeout(r, settingsSchemaDelayMs));
       if (settingsSchema === null) {
         await route.fulfill({
           status: 404,
@@ -2898,6 +2904,11 @@ export async function installMockBackend(page) {
     /** Extra /api/parley/jobs payload fields the agent computes (e.g.
      *  `failure_groups`); replaced wholesale, served on the next GET. */
     setJobsExtras(extras) { jobsExtras = { ...(extras || {}) }; },
+    /** How many times the PWA fetched the jobs list / the settings schema. */
+    getJobsListCount() { return jobsListCount; },
+    getSettingsSchemaCount() { return settingsSchemaCount; },
+    /** Delay every settings-schema response by `ms` (0 = none). */
+    setSettingsSchemaDelay(ms) { settingsSchemaDelayMs = ms > 0 ? ms : 0; },
     getLastJobPost() { return lastJobPost; },
     /** Most recent POST /api/parley/jobs/model ("model for all jobs"). */
     getLastBulkModelPost() { return lastBulkModelPost; },

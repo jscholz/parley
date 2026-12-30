@@ -188,7 +188,7 @@ def _cloud_model_catalog(
             if not mid:
                 continue
             label = f"{mid} ({tag})" if tag else mid
-            catalog.append({"value": mid, "label": label, "group": "OpenRouter"})
+            catalog.append({"value": mid, "label": label, "group": "OpenRouter", "provider": "openrouter", "model": mid})
     except Exception as e:
         logger.warning("[parley] settings: openrouter catalog fetch failed: %s", e)
 
@@ -222,7 +222,7 @@ def _cloud_model_catalog(
                 if not mid or mid in seen:
                     continue
                 if any(fnmatch.fnmatch(mid, g) for g in preferred):
-                    catalog.append({"value": mid, "label": mid, "group": "OpenRouter"})
+                    catalog.append({"value": mid, "label": mid, "group": "OpenRouter", "provider": "openrouter", "model": mid})
                     seen.add(mid)
         except Exception as e:
             logger.warning(
@@ -267,6 +267,10 @@ def _cloud_model_catalog(
                     "value": encoded,
                     "label": mid_s,
                     "group": name,
+                    # Structured route: a slug may itself contain ":"
+                    # (custom:<name>), so never re-split "value".
+                    "provider": slug,
+                    "model": mid_s,
                 })
     except Exception as e:
         logger.warning(
@@ -883,7 +887,9 @@ def build_settings_schema() -> List[Dict[str, Any]]:
             "value": preferred,
             "placeholder": "e.g. anthropic/* + Enter",
         },
-        _cron_model_setting(cfg, catalog, current_value),
+        # The cron model row only in cloud profiles: the local profile runs
+        # cron on its own model (parley_runtime_profiles clears cron.model).
+        *([] if active_profile == rp.LOCAL_PROFILE else [_cron_model_setting(cfg, catalog, current_value)]),
         _runtime_profile_setting(active_profile, profiles, probe),
         # The two memory-model rows follow the profile they default to.
         _memory_location_setting(cfg, env),
@@ -896,15 +902,18 @@ def build_settings_schema() -> List[Dict[str, Any]]:
 CRON_MODEL_SID = "cron_model"
 
 
+def _cron_option_value(provider: str, model: str) -> str:
+    """A cron-model option value: the (provider, model) pair as a JSON array,
+    so a provider slug that contains ":" (custom:<name>) cannot be mis-split."""
+    return json.dumps([provider, model], separators=(",", ":"))
+
+
 def _cron_model_value(cfg: Dict[str, Any]) -> str:
-    """``cron.model`` (+ ``cron.model_provider``) in the picker's encoding:
-    ``provider:model`` unless OpenRouter, bare otherwise; "" when unset."""
+    """``cron.model`` + ``cron.model_provider`` as an option value; "" when unset."""
     cron = cfg.get("cron") if isinstance(cfg.get("cron"), dict) else {}
     model = str(cron.get("model") or "").strip()
     provider = str(cron.get("model_provider") or "").strip()
-    if not model:
-        return ""
-    return model if (not provider or provider == "openrouter") else f"{provider}:{model}"
+    return _cron_option_value(provider or "openrouter", model) if model else ""
 
 
 def _cron_model_setting(cfg: Dict[str, Any], catalog: List[Dict[str, Any]], chat_value: str) -> Dict[str, Any]:
@@ -913,21 +922,25 @@ def _cron_model_setting(cfg: Dict[str, Any], catalog: List[Dict[str, Any]], chat
     How Hermes resolves a cron run's model (cron.scheduler.
     _load_cron_job_config, re-read on EVERY tick, no cache — so a change
     applies from the next run without a restart): the job's own pin, else
-    ``cron.model``, else the main chat model (``model.default``). Unset is
-    therefore "same as the chat model", offered as the "" option. A job's
+    ``cron.model`` (+ ``cron.model_provider``), else the main chat model.
+    Unset is therefore "same as the chat model", offered as "". A job's
     legacy ``model_snapshot`` key is not read by Hermes at all.
 
-    Options are the chat model row's own catalog (same values, same
-    groups), so the two pickers can never disagree about what a value
-    means; writes go through the same resolver as a per-job pin. Hermes
-    exposes no per-account entitlement list, so a choice is not validated
-    against the account: a refusal shows up as the run's diagnosis."""
+    Options are the chat model row's own catalog entries that carry a
+    structured (provider, model) route; values are those pairs as JSON. A
+    write must name one of these options exactly (apply_cron_model_setting).
+    Hermes exposes no per-account entitlement list, so a choice is not
+    checked against the account: a refusal shows up as the run's diagnosis."""
     value = _cron_model_value(cfg)
     chat_label = next((o.get("label") for o in catalog if o.get("value") == chat_value), chat_value) or "unset"
     options: List[Dict[str, Any]] = [{"value": "", "label": f"Same as chat model ({chat_label})", "group": "Default"}]
-    options += [dict(o) for o in catalog if o.get("value")]
-    if value and not any(o.get("value") == value for o in options):
-        options.insert(1, {"value": value, "label": value, "group": "Current"})
+    for o in catalog:
+        if o.get("provider") and o.get("model"):
+            options.append({"value": _cron_option_value(str(o["provider"]), str(o["model"])),
+                            "label": str(o.get("label") or o["model"]), "group": str(o.get("group") or "Models")})
+    if value and not any(o["value"] == value for o in options):
+        provider, model = json.loads(value)
+        options.insert(1, {"value": value, "label": f"{model} via {provider}", "group": "Current"})
     return {
         "id": CRON_MODEL_SID,
         "label": "Model for scheduled jobs",
@@ -939,34 +952,44 @@ def _cron_model_setting(cfg: Dict[str, Any], catalog: List[Dict[str, Any]], chat
     }
 
 
+def _cron_route_text_ok(text: str) -> bool:
+    return 0 < len(text) <= 256 and text.isprintable() and text == text.strip()
+
+
 def apply_cron_model_setting(value: Any) -> Dict[str, Any]:
-    """Write ``cron.model``/``cron.model_provider`` — one dotted key at a
-    time through Hermes' comment-preserving, symlink-preserving writer
-    (parley_route_jobs._write_cron_default). Unlike "Model for all jobs"
-    it leaves per-job pins alone: this row is the default, nothing else."""
-    if value is not None and not isinstance(value, str):
+    """Write ``cron.model``/``cron.model_provider`` in ONE comment- and
+    symlink-preserving config update (parley_route_jobs._write_cron_default).
+
+    Only a value the row itself offers is accepted (400 otherwise); the pair
+    is read from the value's JSON, never split on ":". Not offered in the
+    local runtime profile. Per-job pins are left alone."""
+    if not isinstance(value, str):
         raise SettingsValidationError("cron_model value must be a string")
+    row = next((d for d in build_settings_schema() if d.get("id") == CRON_MODEL_SID), None)
+    if row is None:
+        raise SettingsValidationError("the scheduled-jobs model is not set here in the local runtime profile")
+    if value not in {o.get("value") for o in row.get("options") or []}:
+        raise SettingsValidationError("cron_model must be one of the offered models")
+    if value:
+        try:
+            provider, model = json.loads(value)
+        except (ValueError, TypeError) as err:
+            raise SettingsValidationError("cron_model value not understood") from err
+        if not (isinstance(provider, str) and isinstance(model, str)
+                and _cron_route_text_ok(provider) and _cron_route_text_ok(model)):
+            raise SettingsValidationError("cron_model value not understood")
+    else:
+        provider, model = "", ""
     try:
         from . import parley_route_jobs as jobs
     except ImportError:  # loaded as a top-level module (tests)
         import parley_route_jobs as jobs  # type: ignore
-    raw = (value or "").strip()
-    if raw:
-        try:
-            model, provider = jobs._resolve_pin(raw)
-        except jobs.JobsValidationError as err:
-            raise SettingsValidationError(str(err)) from err
-    else:
-        model, provider = "", ""
     try:
         jobs._write_cron_default(model, provider)
     except Exception as err:
         logger.exception("[parley] cron model persist failed")
         raise SettingsValidationError(f"failed to write hermes config: {err}") from err
-    return _updated_def(CRON_MODEL_SID, {
-        "id": CRON_MODEL_SID, "label": "Model for scheduled jobs", "category": "Tasks",
-        "type": "enum", "value": raw, "options": [],
-    })
+    return _updated_def(CRON_MODEL_SID, {**row, "value": value})
 
 
 MESSAGE_FILTERS_SID = "message_filters"

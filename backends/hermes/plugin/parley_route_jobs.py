@@ -141,7 +141,12 @@ def _model_catalog_options() -> List[Dict[str, Any]]:
 def _resolve_pin(model_value: str) -> Tuple[str, str]:
     """Resolve a picker value to (model, provider) exactly like the Agent model setting does."""
     raw = (model_value or "").strip()
-    if ":" in raw and "/" not in raw.split(":", 1)[0]:
+    # A catalog entry carries its route structured — use it: a provider slug
+    # may itself contain ":" (custom:<name>:<model> must not split at the first).
+    entry = next((o for o in _model_catalog_options() if o.get("value") == raw and o.get("provider")), None)
+    if entry:
+        explicit_provider, new_model = str(entry["provider"]), str(entry.get("model") or "")
+    elif ":" in raw and "/" not in raw.split(":", 1)[0]:
         slug, _, mid = raw.partition(":")
         explicit_provider, new_model = slug.strip(), mid.strip()
     else:
@@ -178,27 +183,38 @@ def _resolve_pin(model_value: str) -> Tuple[str, str]:
 
 
 def _write_cron_default(model: str, provider: str) -> None:
-    """Persist cron.model / cron.model_provider, ONE dotted key at a time
-    through hermes' own comment-preserving round-trip writer
-    (``utils.atomic_roundtrip_yaml_update`` → ``_atomic_write`` →
-    ``atomic_replace``, which is symlink-preserving — ``~/.hermes/config.yaml``
-    is commonly a symlink into an ops repo).
+    """Persist cron.model / cron.model_provider in ONE config write.
 
-    NOT a read-modify-write of the whole document via ``save_config``: that
-    round-trips the file through a plain loader and drops every comment in
-    it, so a knob the owner flips often would quietly strip the annotations
-    from a hand-maintained config. Narrow single-key updates leave the rest
-    of the file byte-identical.
+    Hermes' comment-preserving round-trip (``utils.files._roundtrip_load`` /
+    ``_roundtrip_dump`` — the pair under ``atomic_roundtrip_yaml_update``,
+    which only takes one key) loads the document once, both keys change, and
+    one temp-file + atomic-replace writes it back: symlink-preserving
+    (``~/.hermes/config.yaml`` is commonly a symlink into an ops repo), every
+    comment kept, and a cron tick can never read a new model paired with the
+    old provider. Held under Hermes' own ``_CONFIG_LOCK`` so it cannot
+    interleave with Hermes' config writers in this process. "" removes a key
+    (Hermes then falls back to the chat model / provider). Values go through
+    Hermes' YAML-1.1-safe quoting (``_rt_value``).
 
-    A module-level seam (rather than inlined in apply_bulk_model_update) so
-    tests can monkeypatch it without touching disk, same pattern as
-    ``_resolve_pin``/``_default_model`` above.
+    NOT a whole-document re-dump via ``save_config``: that drops every
+    comment. A module-level seam so tests can monkeypatch it.
     """
-    from hermes_cli.config import get_config_path
-    from utils import atomic_roundtrip_yaml_update
+    from ruamel.yaml.comments import CommentedMap
+    from hermes_cli.config import _CONFIG_LOCK, get_config_path
+    from utils.files import _roundtrip_dump, _roundtrip_load, _rt_value
     cfg_path = get_config_path()
-    atomic_roundtrip_yaml_update(cfg_path, "cron.model", model)
-    atomic_roundtrip_yaml_update(cfg_path, "cron.model_provider", provider)
+    with _CONFIG_LOCK:
+        yaml_rt, config = _roundtrip_load(cfg_path)
+        cron = config.get("cron")
+        if not isinstance(cron, CommentedMap):
+            cron = CommentedMap()
+            config["cron"] = cron
+        for key, val in (("model", model), ("model_provider", provider)):
+            if val:
+                cron[key] = _rt_value(val)
+            else:
+                cron.pop(key, None)
+        _roundtrip_dump(cfg_path, yaml_rt, config)
 
 
 # ── views ────────────────────────────────────────────────────────────────
@@ -408,7 +424,12 @@ def apply_job_update(job_id: str, body: Dict[str, Any]) -> Optional[Dict[str, An
         if not isinstance(body["enabled"], bool):
             raise JobsValidationError("enabled must be true or false")
         job = (resume_job(job_id) if body["enabled"] else pause_job(job_id, reason="paused from Parley")) or job
-    return _job_view(get_job(job_id) or job)
+    job = get_job(job_id) or job
+    # Keep the latest run (and its diagnosis) on the returned view: an edit
+    # must not wipe what the page shows about the last run.
+    from . import parley_job_runs
+    latest = parley_job_runs.latest_runs([job_id], jobs_by_id={job_id: job}, default_model=_default_model()[0])
+    return _job_view(job, latest.get(job_id))
 
 
 def run_job(job_id: str, note: Optional[str] = None, *, loop: Any = None,

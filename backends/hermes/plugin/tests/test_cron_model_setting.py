@@ -1,9 +1,15 @@
 """Settings › Tasks › "Model for scheduled jobs" — Hermes' ``cron.model`` as a
-/v1/settings row. Reads offer the chat model row's catalog plus "same as
-chat model" (Hermes falls back to the chat model when cron.model is unset);
-writes go one dotted key at a time through Hermes' own comment- and
-symlink-preserving YAML writer, never a whole-document re-dump."""
+/v1/settings row.
+
+Values are (provider, model) pairs as JSON, built from the chat model row's
+structured catalog entries — a provider slug with ":" (custom:<name>) cannot
+be mis-split. A write must be one of the row's own options; it changes
+``cron.model`` and ``cron.model_provider`` in ONE comment- and
+symlink-preserving config write. Not offered in the local runtime profile.
+"""
 from __future__ import annotations
+
+import json
 
 import pytest
 
@@ -11,35 +17,31 @@ from .. import parley_route_jobs as jobs_route
 from .. import parley_route_settings as settings
 
 CATALOG = [
-    {"value": "cloud-provider:model-a", "label": "Model A", "group": "Cloud"},
-    {"value": "cloud-provider:model-b", "label": "Model B", "group": "Cloud"},
-    {"value": "vendor/model-c", "label": "vendor/model-c", "group": "OpenRouter"},
+    {"value": "cloud-provider:model-a", "label": "Model A", "group": "Cloud", "provider": "cloud-provider", "model": "model-a"},
+    {"value": "cloud-provider:model-b", "label": "Model B", "group": "Cloud", "provider": "cloud-provider", "model": "model-b"},
+    {"value": "custom:local-fallback:local-model", "label": "local-model", "group": "Local",
+     "provider": "custom:local-fallback", "model": "local-model"},
+    {"value": "vendor/model-c", "label": "vendor/model-c", "group": "OpenRouter", "provider": "openrouter", "model": "vendor/model-c"},
 ]
+V = settings._cron_option_value
 
 
-def test_row_offers_same_as_chat_model_plus_the_chat_catalog():
+def test_row_offers_same_as_chat_model_plus_structured_routes():
     row = settings._cron_model_setting({"cron": {}}, CATALOG, "cloud-provider:model-b")
-    assert row["id"] == "cron_model" and row["category"] == "Tasks" and row["type"] == "enum"
-    assert row["value"] == ""
+    assert row["id"] == "cron_model" and row["category"] == "Tasks" and row["type"] == "enum" and row["value"] == ""
     assert row["options"][0] == {"value": "", "label": "Same as chat model (Model B)", "group": "Default"}
-    assert [o["value"] for o in row["options"][1:]] == [o["value"] for o in CATALOG]
+    vals = [json.loads(o["value"]) for o in row["options"][1:]]
+    assert vals == [["cloud-provider", "model-a"], ["cloud-provider", "model-b"],
+                    ["custom:local-fallback", "local-model"], ["openrouter", "vendor/model-c"]]
     assert "next run" in row["description"]
 
 
-def test_row_value_encodes_provider_like_the_chat_model_row():
-    cfg = {"cron": {"model": "model-a", "model_provider": "cloud-provider"}}
-    assert settings._cron_model_setting(cfg, CATALOG, "")["value"] == "cloud-provider:model-a"
-    cfg = {"cron": {"model": "vendor/model-c", "model_provider": "openrouter"}}
-    assert settings._cron_model_setting(cfg, CATALOG, "")["value"] == "vendor/model-c"
-
-
-def test_row_keeps_an_unlisted_current_value_selectable():
+def test_row_value_reads_both_config_keys():
+    cfg = {"cron": {"model": "local-model", "model_provider": "custom:local-fallback"}}
+    assert json.loads(settings._cron_model_setting(cfg, CATALOG, "")["value"]) == ["custom:local-fallback", "local-model"]
     cfg = {"cron": {"model": "model-z", "model_provider": "cloud-provider"}}
     row = settings._cron_model_setting(cfg, CATALOG, "")
-    assert row["options"][1] == {"value": "cloud-provider:model-z", "label": "cloud-provider:model-z", "group": "Current"}
-
-
-# The row's presence in build_settings_schema is asserted in test_local_mode_settings.
+    assert row["options"][1] == {"value": V("cloud-provider", "model-z"), "label": "model-z via cloud-provider", "group": "Current"}
 
 
 CONFIG = """# hand-maintained config — keep these comments
@@ -55,7 +57,7 @@ cron:
 
 
 @pytest.fixture()
-def symlinked_config(tmp_path, monkeypatch):
+def cfg(tmp_path, monkeypatch):
     real = tmp_path / "ops" / "hermes.config.yaml"
     real.parent.mkdir()
     real.write_text(CONFIG)
@@ -64,49 +66,89 @@ def symlinked_config(tmp_path, monkeypatch):
     link.symlink_to(real)
     import hermes_cli.config as hcfg
     monkeypatch.setattr(hcfg, "get_config_path", lambda: link)
-    monkeypatch.setattr(settings, "build_settings_schema", lambda: [])   # no live catalog in tests
-    monkeypatch.setattr(jobs_route, "_resolve_pin", lambda v: (v.split(":", 1)[-1], v.split(":", 1)[0]))
-    return {"real": real, "link": link}
+    state = {"real": real, "link": link, "profile": "cloud"}
+
+    def schema():
+        import yaml
+        if state["profile"] == "local":
+            return []
+        return [settings._cron_model_setting(yaml.safe_load(real.read_text()) or {}, CATALOG, "cloud-provider:model-b")]
+    monkeypatch.setattr(settings, "build_settings_schema", schema)
+    return state
 
 
-def test_write_keeps_comments_and_the_symlink(symlinked_config):
-    out = settings.apply_setting("cron_model", "cloud-provider:model-b")
-    assert out["id"] == "cron_model"
-    link, real = symlinked_config["link"], symlinked_config["real"]
-    assert link.is_symlink(), "the config symlink must stay a symlink"
-    text = real.read_text()
-    assert "# hand-maintained config — keep these comments" in text
-    assert "# scheduled jobs" in text and "# the chat model" in text
+def _cron(cfg):
     import yaml
-    cfg = yaml.safe_load(text)
-    assert cfg["cron"]["model"] == "model-b" and cfg["cron"]["model_provider"] == "cloud-provider"
-    assert cfg["cron"]["wrap_response"] is True and cfg["model"]["default"] == "model-b"
+    return yaml.safe_load(cfg["real"].read_text())["cron"]
 
 
-def test_same_as_chat_model_clears_the_cron_keys(symlinked_config):
+def test_a_custom_provider_with_a_colon_round_trips(cfg):
+    settings.apply_setting("cron_model", V("custom:local-fallback", "local-model"))
+    c = _cron(cfg)
+    assert c["model"] == "local-model" and c["model_provider"] == "custom:local-fallback"
+
+
+def test_write_keeps_comments_and_the_symlink_in_one_write(cfg, monkeypatch):
+    import utils.files as uf
+    dumps = []
+    real_dump = uf._roundtrip_dump
+    monkeypatch.setattr(uf, "_roundtrip_dump", lambda *a, **k: (dumps.append(1), real_dump(*a, **k)))
+    out = settings.apply_setting("cron_model", V("cloud-provider", "model-b"))
+    assert out["id"] == "cron_model" and json.loads(out["value"]) == ["cloud-provider", "model-b"]
+    assert len(dumps) == 1, "model and provider must change in ONE config write"
+    assert cfg["link"].is_symlink()
+    text = cfg["real"].read_text()
+    assert "# hand-maintained config — keep these comments" in text and "# scheduled jobs" in text and "# the chat model" in text
+    c = _cron(cfg)
+    assert c["model"] == "model-b" and c["model_provider"] == "cloud-provider" and c["wrap_response"] is True
+
+
+def test_same_as_chat_model_removes_both_keys(cfg):
     settings.apply_setting("cron_model", "")
-    import yaml
-    cfg = yaml.safe_load(symlinked_config["real"].read_text())
-    assert not cfg["cron"]["model"] and not cfg["cron"]["model_provider"]
-    assert symlinked_config["link"].is_symlink()
+    c = _cron(cfg)
+    assert "model" not in c and "model_provider" not in c and c["wrap_response"] is True
+    assert cfg["link"].is_symlink()
 
 
-def test_write_leaves_per_job_pins_alone(symlinked_config, monkeypatch):
+@pytest.mark.parametrize("bad", [
+    "cloud-provider:model-b",                     # the chat row's encoding is not this row's
+    V("cloud-provider", "model-q"),               # not offered
+    V("cloud-provider", "model-a\nevil: true"),   # control characters
+    "[1, 2]", 7, None,
+])
+def test_anything_the_row_did_not_offer_is_rejected_before_any_write(cfg, bad):
+    with pytest.raises(settings.SettingsValidationError):
+        settings.apply_setting("cron_model", bad)
+    assert cfg["real"].read_text() == CONFIG
+
+
+def test_not_offered_or_writable_in_the_local_profile(cfg):
+    cfg["profile"] = "local"
+    with pytest.raises(settings.SettingsValidationError):
+        settings.apply_setting("cron_model", V("custom:local-fallback", "local-model"))
+    assert cfg["real"].read_text() == CONFIG
+
+
+def test_write_leaves_per_job_pins_alone(cfg, monkeypatch):
     called = []
     monkeypatch.setattr(jobs_route, "apply_bulk_model_update", lambda v: called.append(v))
-    settings.apply_setting("cron_model", "cloud-provider:model-b")
+    settings.apply_setting("cron_model", V("cloud-provider", "model-b"))
     assert called == []
 
 
-def test_unknown_model_is_rejected_before_any_write(symlinked_config, monkeypatch):
-    def _reject(v):
-        raise jobs_route.JobsValidationError("model not recognised")
-    monkeypatch.setattr(jobs_route, "_resolve_pin", _reject)
-    with pytest.raises(settings.SettingsValidationError):
-        settings.apply_setting("cron_model", "nope:none")
-    assert symlinked_config["real"].read_text() == CONFIG
+def test_a_job_pin_with_a_colon_provider_resolves_from_the_catalog(monkeypatch):
+    monkeypatch.setattr(jobs_route, "_model_catalog_options", lambda: CATALOG)
+    seen = {}
 
+    class Result:
+        success, new_model, target_provider, error_message = True, "local-model", "custom:local-fallback", ""
 
-def test_non_string_is_rejected():
-    with pytest.raises(settings.SettingsValidationError):
-        settings.apply_setting("cron_model", 7)
+    def fake_switch(**kw):
+        seen.update(kw)
+        return Result()
+    import hermes_cli.model_switch as ms
+    monkeypatch.setattr(ms, "switch_model", fake_switch)
+    import hermes_cli.config as hcfg
+    monkeypatch.setattr(hcfg, "get_config_path", lambda: __import__("pathlib").Path("/nonexistent/config.yaml"))
+    assert jobs_route._resolve_pin("custom:local-fallback:local-model") == ("local-model", "custom:local-fallback")
+    assert seen["explicit_provider"] == "custom:local-fallback" and seen["raw_input"] == "local-model"

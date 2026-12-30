@@ -359,9 +359,9 @@ CREATE TABLE IF NOT EXISTS vapid_keys (
 );
 
 -- Why scheduled runs failed (parley_cron_evidence, 2026-12-30): one row per
--- model-call event the plugin observed in a cron run through Hermes'
--- api_request_error / post_api_request hooks. Hermes' own run record keeps
--- only the final error string; this is the cause. Pruned after 30 days.
+-- failed model call of a cron run, from Hermes' api_request_error hook. A
+-- closed set of fields — no error text, URL path/query, headers or content.
+-- Capped per run and overall; pruned after 30 days.
 CREATE TABLE IF NOT EXISTS cron_run_evidence (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   execution_id  TEXT,
@@ -371,12 +371,13 @@ CREATE TABLE IF NOT EXISTS cron_run_evidence (
   kind          TEXT NOT NULL,
   provider      TEXT,
   model         TEXT,
-  base_url      TEXT,
+  host          TEXT,
   status        INTEGER,
-  line          TEXT
+  reason        TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_cron_evidence_exec ON cron_run_evidence(execution_id);
 CREATE INDEX IF NOT EXISTS idx_cron_evidence_session ON cron_run_evidence(session_id);
+CREATE INDEX IF NOT EXISTS idx_cron_evidence_ts ON cron_run_evidence(ts);
 
 -- Synced user settings (cross-device). Distinct from push_prefs (which
 -- is the push dispatcher's own key/value store): this is the PWA's
