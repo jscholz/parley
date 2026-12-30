@@ -1,6 +1,26 @@
 import Foundation
 import Observation
 
+/// The one unread number per chat, shared by the row badges, the Unread chip and the app icon, so they cannot
+/// disagree (docs/NOTIFICATIONS.md: one number everywhere).
+enum UnreadMath {
+    /// A chat's number: its unread messages, a chat marked unread by hand counting as one.
+    static func number(unreadCount: Int?, marked: Bool) -> Int { max(unreadCount ?? 0, marked ? 1 : 0) }
+
+    /// A listed chat's number from the store's state (`unread` holds every chat with a number; a count of 0
+    /// there means marked by hand).
+    static func number(_ chatID: String, unread: Set<String>, counts: [String: Int]) -> Int {
+        unread.contains(chatID) ? number(unreadCount: counts[chatID], marked: true) : 0
+    }
+
+    /// The Unread chip: the sum of the listed chats' numbers, so it is unread MESSAGES (the icon badge's number,
+    /// since the server lists every unread chat), not how many chats have some. A chat listed twice counts once.
+    static func lensTotal(_ chatIDs: [String], unread: Set<String>, counts: [String: Int]) -> Int {
+        var seen = Set<String>()
+        return chatIDs.reduce(0) { total, id in seen.insert(id).inserted ? total + number(id, unread: unread, counts: counts) : total }
+    }
+}
+
 @MainActor @Observable
 final class ChatListStore {
     private(set) var chats: [ChatSummary] = DiskCache.load([ChatSummary].self, key: "chats") ?? []
@@ -57,7 +77,7 @@ final class ChatListStore {
     var onBadgeTotal: ((Int) -> Void)?
 
     static func badgeTotal(_ list: [UnreadChat]) -> Int {
-        list.filter(\.isUnread).reduce(0) { $0 + max($1.unreadCount ?? 0, ($1.markedUnread ?? false) ? 1 : 0) }
+        list.filter(\.isUnread).reduce(0) { $0 + UnreadMath.number(unreadCount: $1.unreadCount, marked: $1.markedUnread ?? false) }
     }
 
     /// New pins go to the bottom of the pinned list, as on the web.

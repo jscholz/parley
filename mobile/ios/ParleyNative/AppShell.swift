@@ -440,8 +440,9 @@ struct ChatListPage: View {
                     HStack(spacing: Theme.Space.sm) {
                         FilterChip(title: "All", count: 0, on: filter == .all) { filter = .all }
                         FilterChip(title: "Meetings", count: 0, on: filter == .meetings) { filter = .meetings }
-                        // The same number as the app icon's badge: unread messages, not chats that have some.
-                        FilterChip(title: "Unread", count: chats.filter { unread.contains($0.chatID) }.reduce(0) { $0 + max(unreadCounts[$1.chatID] ?? 1, 1) },
+                        // The same number as the app icon's badge and the sum of the row badges: unread messages,
+                        // not chats that have some.
+                        FilterChip(title: "Unread", count: UnreadMath.lensTotal(chats.map(\.chatID), unread: unread, counts: unreadCounts),
                                    on: filter == .unread) { filter = .unread }
                         FilterChip(title: "Drafts", count: chats.filter { drafts[$0.chatID] != nil }.count + draftOnly.count, on: filter == .drafts) { filter = .drafts }
                     }
@@ -479,7 +480,7 @@ struct ChatListPage: View {
                             let isPinned = pinned.contains(chat.chatID)
                             let isUnread = unread.contains(chat.chatID)
                             Button { searching = false; onSelect(chat) } label: {
-                                ChatRowLabel(chat: chat, pinned: isPinned, unread: isUnread, unreadCount: unreadCounts[chat.chatID] ?? 0,
+                                ChatRowLabel(chat: chat, pinned: isPinned, unread: isUnread, unreadCount: UnreadMath.number(chat.chatID, unread: unread, counts: unreadCounts),
                                              waiting: waiting.contains(AttentionCenter.bare(chat.chatID)), draft: drafts[chat.chatID])
                             }
                             .buttonStyle(.plain)
