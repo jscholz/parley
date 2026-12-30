@@ -883,6 +883,7 @@ def build_settings_schema() -> List[Dict[str, Any]]:
             "value": preferred,
             "placeholder": "e.g. anthropic/* + Enter",
         },
+        _cron_model_setting(cfg, catalog, current_value),
         _runtime_profile_setting(active_profile, profiles, probe),
         # The two memory-model rows follow the profile they default to.
         _memory_location_setting(cfg, env),
@@ -890,6 +891,82 @@ def build_settings_schema() -> List[Dict[str, Any]]:
         *_memory_settings(cfg, env),
         *_message_filter_settings(),
     ]
+
+
+CRON_MODEL_SID = "cron_model"
+
+
+def _cron_model_value(cfg: Dict[str, Any]) -> str:
+    """``cron.model`` (+ ``cron.model_provider``) in the picker's encoding:
+    ``provider:model`` unless OpenRouter, bare otherwise; "" when unset."""
+    cron = cfg.get("cron") if isinstance(cfg.get("cron"), dict) else {}
+    model = str(cron.get("model") or "").strip()
+    provider = str(cron.get("model_provider") or "").strip()
+    if not model:
+        return ""
+    return model if (not provider or provider == "openrouter") else f"{provider}:{model}"
+
+
+def _cron_model_setting(cfg: Dict[str, Any], catalog: List[Dict[str, Any]], chat_value: str) -> Dict[str, Any]:
+    """Settings › Tasks › "Model for scheduled jobs" — Hermes' ``cron.model``.
+
+    How Hermes resolves a cron run's model (cron.scheduler.
+    _load_cron_job_config, re-read on EVERY tick, no cache — so a change
+    applies from the next run without a restart): the job's own pin, else
+    ``cron.model``, else the main chat model (``model.default``). Unset is
+    therefore "same as the chat model", offered as the "" option. A job's
+    legacy ``model_snapshot`` key is not read by Hermes at all.
+
+    Options are the chat model row's own catalog (same values, same
+    groups), so the two pickers can never disagree about what a value
+    means; writes go through the same resolver as a per-job pin. Hermes
+    exposes no per-account entitlement list, so a choice is not validated
+    against the account: a refusal shows up as the run's diagnosis."""
+    value = _cron_model_value(cfg)
+    chat_label = next((o.get("label") for o in catalog if o.get("value") == chat_value), chat_value) or "unset"
+    options: List[Dict[str, Any]] = [{"value": "", "label": f"Same as chat model ({chat_label})", "group": "Default"}]
+    options += [dict(o) for o in catalog if o.get("value")]
+    if value and not any(o.get("value") == value for o in options):
+        options.insert(1, {"value": value, "label": value, "group": "Current"})
+    return {
+        "id": CRON_MODEL_SID,
+        "label": "Model for scheduled jobs",
+        "description": "Used by every job without its own model. Changes apply from each job's next run.",
+        "category": "Tasks",
+        "type": "enum",
+        "value": value,
+        "options": options,
+    }
+
+
+def apply_cron_model_setting(value: Any) -> Dict[str, Any]:
+    """Write ``cron.model``/``cron.model_provider`` — one dotted key at a
+    time through Hermes' comment-preserving, symlink-preserving writer
+    (parley_route_jobs._write_cron_default). Unlike "Model for all jobs"
+    it leaves per-job pins alone: this row is the default, nothing else."""
+    if value is not None and not isinstance(value, str):
+        raise SettingsValidationError("cron_model value must be a string")
+    try:
+        from . import parley_route_jobs as jobs
+    except ImportError:  # loaded as a top-level module (tests)
+        import parley_route_jobs as jobs  # type: ignore
+    raw = (value or "").strip()
+    if raw:
+        try:
+            model, provider = jobs._resolve_pin(raw)
+        except jobs.JobsValidationError as err:
+            raise SettingsValidationError(str(err)) from err
+    else:
+        model, provider = "", ""
+    try:
+        jobs._write_cron_default(model, provider)
+    except Exception as err:
+        logger.exception("[parley] cron model persist failed")
+        raise SettingsValidationError(f"failed to write hermes config: {err}") from err
+    return _updated_def(CRON_MODEL_SID, {
+        "id": CRON_MODEL_SID, "label": "Model for scheduled jobs", "category": "Tasks",
+        "type": "enum", "value": raw, "options": [],
+    })
 
 
 MESSAGE_FILTERS_SID = "message_filters"
@@ -958,6 +1035,8 @@ def apply_setting(sid: str, value: Any) -> Dict[str, Any]:
         return apply_model_setting(value)
     if sid == "preferred_models":
         return apply_preferred_models_setting(value)
+    if sid == CRON_MODEL_SID:
+        return apply_cron_model_setting(value)
     if sid == MESSAGE_FILTERS_SID:
         return apply_message_filters_setting(value)
     if sid == MESSAGE_FILTERS_BUILTIN_SID:

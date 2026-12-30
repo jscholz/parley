@@ -1667,6 +1667,7 @@ export async function installMockBackend(page) {
   let jobs = null;                       // null | JobDef[]
   let lastJobPost = null;                // { id, action: 'update'|'run', body }
   let lastBulkModelPost = null;          // { model } — POST /api/parley/jobs/model
+  let jobsExtras = {};                   // extra payload fields (e.g. failure_groups), merged as-is
   // Run feedback (2026-09-12): per-job run views + console lines. A POST
   // …/run mints a running run on the job (job.last_run) and records the
   // note; tests advance it with mock.finishJobRun() which also pushes the
@@ -1693,6 +1694,7 @@ export async function installMockBackend(page) {
       model: [{ ...modelOptions[0], label: `Follow default (${defaultModel})` }, ...modelOptions.slice(1)],
     },
     default_model: defaultModel,
+    ...jobsExtras,
   });
   await page.route(/.*\/api\/parley\/jobs(?:\/.*)?$/, async (route) => {
     const url = new URL(route.request().url());
@@ -2892,7 +2894,10 @@ export async function installMockBackend(page) {
     getAgentFile(key) { return agentFiles?.get(key) ?? null; },
     getAgentFileWrites() { return [...agentFileWrites]; },
     /** Scheduled jobs served at /api/parley/jobs (null = 404). */
-    setJobs(list) { jobs = list; lastJobPost = null; lastBulkModelPost = null; defaultModel = 'gpt-6-astra'; },
+    setJobs(list) { jobs = list; lastJobPost = null; lastBulkModelPost = null; defaultModel = 'gpt-6-astra'; jobsExtras = {}; },
+    /** Extra /api/parley/jobs payload fields the agent computes (e.g.
+     *  `failure_groups`); replaced wholesale, served on the next GET. */
+    setJobsExtras(extras) { jobsExtras = { ...(extras || {}) }; },
     getLastJobPost() { return lastJobPost; },
     /** Most recent POST /api/parley/jobs/model ("model for all jobs"). */
     getLastBulkModelPost() { return lastBulkModelPost; },

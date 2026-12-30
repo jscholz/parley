@@ -589,6 +589,12 @@ class ParleyAdapter(BasePlatformAdapter):
         from .parley_dispatcher import PushDispatcher as _PushDispatcher
 
         self._parley_db = _sdb.open_parley_db()
+        # Cron-run evidence (why a scheduled run failed) persists from here on.
+        try:
+            from .parley_cron_evidence import STORE as _cron_evidence_store
+            _cron_evidence_store.attach_db(self._parley_db)
+        except Exception:
+            logger.debug("[parley] cron evidence store not attached", exc_info=True)
         # One-shot migration: copy legacy push subs from the proxy's
         # JSON file into the supplemental DB. Idempotent — subsequent
         # starts see the rows already there and skip silently.
@@ -2678,6 +2684,15 @@ class ParleyAdapter(BasePlatformAdapter):
         if chat_id not in self._turn_queues and (job := parse_job(content)):
             if chat_id not in self._known_chat_ids:
                 self._known_chat_ids.add(chat_id)
+            # A failure notice is Hermes' own text and stays as written; the
+            # Parley card may carry the cause beside it (parley_cron_diagnosis).
+            try:
+                from .parley_job_runs import delivery_diagnosis
+                diag = await asyncio.to_thread(delivery_diagnosis, job)
+                if diag:
+                    job = {**job, "diagnosis": diag}
+            except Exception:
+                logger.debug("[parley] cron delivery diagnosis failed", exc_info=True)
             env = {
                 "type": "notification",
                 "chat_id": chat_id,
@@ -3694,6 +3709,15 @@ def register(ctx) -> None:  # noqa: ANN001 — PluginContext type is internal
             adapter.poke_background()
         except Exception:
             logger.debug("[parley] background poke failed", exc_info=True)
+
+    # Why scheduled runs fail (parley_cron_evidence): observe every model
+    # call of a cron run as it happens, so a run that ends in a bare
+    # "Connection error" keeps the refusal/fallback that caused it.
+    try:
+        from .parley_cron_evidence import register_hooks as _register_cron_evidence_hooks
+        _register_cron_evidence_hooks(ctx)
+    except Exception:
+        logger.debug("[parley] cron evidence hooks unavailable", exc_info=True)
 
     for _hook in ("subagent_start", "subagent_stop"):
         try:

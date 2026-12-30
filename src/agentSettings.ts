@@ -413,6 +413,10 @@ function categoryToSection(category: string | undefined): string {
     case 'display': return 'display';
     // Message filters (2026-11-19) live with the other notification knobs.
     case 'notifications': return 'notifications';
+    // The scheduled jobs' own knobs (e.g. their default model, 2026-12-30)
+    // sit at the top of the Tasks section, above the list.
+    case 'tasks':
+    case 'cron': return 'tasks';
     default: return 'agent';
   }
 }
@@ -484,8 +488,12 @@ export async function load() {
   // the schema share one heading; the agent controls this by keeping
   // grouped settings adjacent, same convention as `category`).
   const lastGroupByHost = new Map<HTMLElement, string | undefined>();
+  // A section may mark where agent rows go (`data-agent-settings-anchor`,
+  // e.g. Tasks: under its failure notice); otherwise right below its heading.
   const insertAfterCursor = (host: HTMLElement, node: HTMLElement) => {
-    const cursor = cursorByHost.get(host) ?? (host.querySelector('.group-label') as HTMLElement | null);
+    const cursor = cursorByHost.get(host)
+      ?? (host.querySelector(':scope > [data-agent-settings-anchor]') as HTMLElement | null)
+      ?? (host.querySelector('.group-label') as HTMLElement | null);
     if (cursor && cursor.parentElement === host) cursor.after(node);
     else host.appendChild(node);
     cursorByHost.set(host, node);

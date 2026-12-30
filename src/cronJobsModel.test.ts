@@ -2,6 +2,7 @@ import { test, describe, it } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
   statusTone, statusText, relativeTime, chatLinkFor, groupOptions, mergeJob, withCurrentOption, bulkModelHeader, formatDuration, liveDurationMs, runLabel, runTone, runMeta, jobsSummary, consolePrefix, formatConsoleTime,
+  runModelText, modelsTriedText, runErrorText, failureGroupFor, SAME_CAUSE_LINE,
 } from './cronJobsModel.ts';
 
 const base = { state: 'scheduled', enabled: true, last_status: 'ok', last_error: null, deliver: 'origin', origin: null } as any;
@@ -126,5 +127,55 @@ describe('cronJobsModel runs (2026-09-12 run feedback)', () => {
     assert.equal(consolePrefix('error'), '✖');
     assert.equal(formatConsoleTime(0), '--:--:--');
     assert.match(formatConsoleTime(1_757_700_000), /^\d\d:\d\d:\d\d$/);
+  });
+});
+
+describe('why a run failed and what it ran on (2026-12-30)', () => {
+  const run: any = {
+    id: 'r1', job_id: 'j1', status: 'failed', source: 'scheduled', note: null, model: 'model-a',
+    started_at: null, finished_at: null, duration_ms: null, error: 'RuntimeError: Connection error.',
+    delivery: { status: 'none', error: null }, console: false,
+  };
+  const diagnosis = {
+    code: 'model_refused_fallback_unreachable',
+    summary: 'Cloud no longer serves model-a on this account. The fallback model is not answering, so the run could not continue. Change the cron model.',
+    detail: 'The fallback model local-model (local) did not answer.',
+    fix: { label: 'Change the cron model', setting_key: 'cron_model' },
+    evidence: ['line 1'],
+  };
+
+  it('an observed run shows the models it tried, fallback included', () => {
+    const observed = { ...run, model_source: 'observed', models_tried: [
+      { model: 'model-a', provider: 'cloud', outcome: 'refused' },
+      { model: 'local-model', provider: 'custom:local', outcome: 'no answer' }] };
+    assert.equal(runModelText(observed), 'model-a → local-model');
+    assert.equal(modelsTriedText(observed), 'model-a (refused) → local-model (no answer)');
+    assert.ok(runMeta(observed, 0).includes('model-a → local-model'));
+    const answered = { ...run, model_source: 'observed', models_tried: [{ model: 'model-b', provider: 'c', outcome: 'answered' }], model: 'model-b' };
+    assert.equal(runModelText(answered), 'model-b');
+    assert.equal(modelsTriedText(answered), 'model-b');
+  });
+
+  it('a run the agent did not observe is labelled as the current setting, not as fact', () => {
+    const configured = { ...run, model_source: 'configured', models_tried: [] };
+    assert.equal(runModelText(configured), 'model-a (current setting)');
+    assert.equal(modelsTriedText(configured), 'model-a (current setting)');
+    assert.equal(runModelText({ ...configured, model: '' }), '');
+  });
+
+  it('the cause replaces the raw error line; no cause keeps the error exactly', () => {
+    assert.equal(runErrorText({ ...run, diagnosis }), diagnosis.summary);
+    assert.equal(runErrorText(run), 'RuntimeError: Connection error.');
+    assert.equal(runErrorText({ ...run, diagnosis: null }), 'RuntimeError: Connection error.');
+  });
+
+  it('a job finds its failure group by id', () => {
+    const g = { id: 'g1', code: diagnosis.code, title: '7 scheduled jobs are failing for the same reason', summary: diagnosis.summary,
+      count: 7, job_ids: ['j1'], job_names: ['Job 1'], since: null };
+    assert.equal(failureGroupFor({ failure_groups: [g] }, { failure_group: 'g1' }), g);
+    assert.equal(failureGroupFor({ failure_groups: [g] }, { failure_group: null }), null);
+    assert.equal(failureGroupFor({ failure_groups: [] }, { failure_group: 'g1' }), null);
+    assert.equal(failureGroupFor(null, { failure_group: 'g1' }), null);
+    assert.match(SAME_CAUSE_LINE, /same cause/);
   });
 });

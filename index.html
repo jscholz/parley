@@ -912,6 +912,13 @@
       a successful response. cron-bulk-model-host: "Model for all jobs"
       (POST /v1/jobs/model); empty on 404 or an empty job list.
     -->
+    <!--
+      tasks-banner-host: ONE notice per group of jobs failing for the same
+      reason (the agent's /v1/jobs failure_groups). The anchor below it is
+      where agent settings rows of category "Tasks" land (the cron model).
+    -->
+    <div id="tasks-banner-host" hidden></div>
+    <div data-agent-settings-anchor hidden></div>
     <div class="row row-note" data-cron-placeholder><span class="hint">Loading scheduled jobs…</span></div>
     <div id="tasks-list-view">
       <div id="tasks-chips"></div>

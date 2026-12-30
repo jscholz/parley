@@ -506,7 +506,9 @@ by other clients changing the same agent state).
   `"Agent"`. Same string across multiple settings groups them. The
   value is free-form — an agent that owns a distinct subsystem can
   name a section for it (e.g. `"Memory"`) and the PWA renders that
-  section from the schema alone.
+  section from the schema alone. `"Tasks"` rows render at the top of
+  the scheduled-jobs section (e.g. the jobs' default model, which a
+  run `diagnosis.fix.setting_key` can point at).
 - `type` (string, required) — one of:
   - `enum` — dropdown. `options[]` required.
   - `slider` — numeric range. `min`, `max`, `step` required.
@@ -740,9 +742,47 @@ null). Run view:
   "duration_ms": 14000,             // live for active runs
   "error": null,
   "delivery": { "status": "pending", "error": null },   // none | pending | delivering | delivered | failed
-  "console": true                   // whether …/console has anything to show
+  "console": true,                  // whether …/console has anything to show
+  "model_source": "observed",       // optional: observed | configured (see below)
+  "models_tried": [                 // optional: every model the run tried, in order
+    { "model": "gpt-5.4-mini", "provider": "openai-codex", "outcome": "answered" }   // answered | refused | no answer | sign-in failed | usage limit | failed
+  ],
+  "diagnosis": null                 // optional: why a failed run failed (below), or null
 }
 ```
+
+**`model` / `model_source`.** `observed`: what the run actually ran on
+(the model that answered, else the first one tried; a fallback shows in
+`models_tried`). `configured`: the agent did not observe the run, so
+`model` is the job's model as configured *now* — clients label it as the
+current setting, never as a fact about the run.
+
+**`diagnosis`** (optional, failed runs only). The agent's cause for a
+failure, computed from its own evidence; null/absent means "show `error`
+as it is" — a client never derives one itself, and an agent never invents
+one the evidence does not support:
+
+```json
+{
+  "code": "model_refused_fallback_unreachable",   // model_refused | provider_auth | rate_limited | fallback_unreachable | provider_unreachable | …
+  "summary": "<Provider> no longer serves <model> on this account. The fallback model is not answering, so the run could not continue. Change the cron model.",
+  "detail": "The fallback model <name> (<route>) did not answer.",   // or null
+  "fix": { "label": "Change the cron model", "setting_key": "cron_model" },   // or {label, job_id}, or null
+  "evidence": ["<a few raw log/exception lines>"]
+}
+```
+
+`fix.setting_key` names a `/v1/settings` row (focus it); `fix.job_id` names
+the job whose own model to change. Codes are open-ended; render `summary`.
+
+**Same cause across jobs.** `GET /v1/jobs` may carry `"failure_groups":
+[{"id", "code" | null, "title", "summary", "detail", "fix", "evidence",
+"count", "job_ids", "job_names", "since"}]` — jobs whose latest run failed
+for the same diagnosis (or, undiagnosed, the same raw error), two or more
+per group; each member job carries `"failure_group": "<id>"`. Clients show
+ONE notice per group and a short reference on the member rows. A group
+disappears when its jobs succeed again; clients re-read `GET /v1/jobs`
+after a run finishes.
 
 ### `GET /v1/jobs/{id}/runs/{run_id}`
 
@@ -762,6 +802,9 @@ serves from records it already keeps.
 
 A `notification` with `kind: "cron"` may carry
 `"job": {"job_id":"j1","task_name":"Morning brief","body":"First line\nSecond line"}`.
+When the body is a failure notice and the agent knows why, `job.diagnosis`
+(the run-view shape above) rides along; clients show its `summary` beside
+the body, never instead of it.
 Use the same object on message and activity rows. Keep the original
 `content` (activity `body`) for compatibility. Clients use the job name
 and clean body when present. Legacy wrapper detection applies only to

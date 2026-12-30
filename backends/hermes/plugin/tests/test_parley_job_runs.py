@@ -33,9 +33,12 @@ def test_run_view_maps_ledger_statuses_and_duration():
     assert v["status"] == "running" and v["duration_ms"] == 14_000 and v["model"] == "gpt-5.4-mini"
     assert v["source"] == "scheduled" and v["delivery"] == {"status": "pending", "error": None}
     ex2 = {**ex, "status": "completed", "finished_at": _iso(t0 + 69)}
+    # ``model_snapshot`` is a legacy job key Hermes no longer reads: the run
+    # view must not report it as the model the run used (2026-12-30).
     v2 = runs.run_view(ex2, job={"id": "j1", "model_snapshot": {"model": "snap"}},
-                       delivery={"status": "delivered", "error": None})
-    assert v2["status"] == "succeeded" and v2["duration_ms"] == 69_000 and v2["model"] == "snap"
+                       delivery={"status": "delivered", "error": None}, default_model="cron-default")
+    assert v2["status"] == "succeeded" and v2["duration_ms"] == 69_000 and v2["model"] == "cron-default"
+    assert v2["model_source"] == "configured" and v2["models_tried"] == [] and v2["diagnosis"] is None
     assert v2["delivery"]["status"] == "delivered"
     v3 = runs.run_view({**ex, "status": "failed", "finished_at": _iso(t0 + 3), "error": "x" * 400}, default_model="dflt")
     assert v3["status"] == "failed" and len(v3["error"]) == 240 and v3["model"] == "dflt"

@@ -30,6 +30,26 @@ test('jobs — list forwards payload with option catalogs', async () => {
   } finally { await rig.stop(); }
 });
 
+test('jobs — failure groups and run diagnoses reach the client verbatim', async () => {
+  const rig = await startRig();
+  try {
+    const diagnosis = { code: 'model_refused_fallback_unreachable', summary: 'Cloud no longer serves model-a on this account.',
+      detail: null, fix: { label: 'Change the cron model', setting_key: 'cron_model' }, evidence: ['line'] };
+    const job = { ...structuredClone(JOB), failure_group: 'g1',
+      last_run: { id: 'r1', job_id: JOB.id, status: 'failed', error: 'RuntimeError: Connection error.', model: 'model-a',
+        model_source: 'observed', models_tried: [{ model: 'model-a', provider: 'cloud', outcome: 'refused' }], diagnosis } };
+    const group = { id: 'g1', code: diagnosis.code, title: '2 scheduled jobs are failing for the same reason',
+      summary: diagnosis.summary, detail: null, fix: diagnosis.fix, evidence: [], count: 2, job_ids: [JOB.id, 'x'],
+      job_names: ['Press Radar', 'X'], since: '2026-12-28T09:00:00+00:00' };
+    rig.fakeAgent.setJobs([job], { failure_groups: [group] });
+    const body = await (await fetch(`${rig.proxyUrl}/api/parley/jobs`)).json();
+    assert.deepEqual(body.failure_groups, [group]);
+    assert.equal(body.data[0].failure_group, 'g1');
+    assert.deepEqual(body.data[0].last_run.diagnosis, diagnosis);
+    assert.deepEqual(body.data[0].last_run.models_tried, job.last_run.models_tried);
+  } finally { await rig.stop(); }
+});
+
 test('jobs — update forwards body and returns the updated job', async () => {
   const rig = await startRig();
   try {

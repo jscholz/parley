@@ -25,6 +25,47 @@ export interface RunView {
   delivery: { status: 'none' | 'pending' | 'delivering' | 'delivered' | 'failed' | 'unknown' | string; error: string | null };
   /** Whether the agent can serve a console for this run. */
   console: boolean;
+  /** 'observed' = `model` is what the run actually ran on (the model that
+   *  answered, else the first one tried); 'configured' = the job's model as
+   *  set NOW — the run itself was not observed. Absent on older agents. */
+  model_source?: 'observed' | 'configured' | string;
+  /** Every model the run tried, in order — a fallback shows here. */
+  models_tried?: ModelAttempt[];
+  /** Why a failed run failed, when the agent's evidence supports a cause;
+   *  null/absent = show `error` as it is. */
+  diagnosis?: RunDiagnosis | null;
+}
+
+export interface ModelAttempt { model: string; provider: string; outcome: 'answered' | 'refused' | 'no answer' | string }
+
+/** The setting (by /v1/settings id) or job whose change resolves a failure. */
+export interface DiagnosisFix { label: string; setting_key?: string; job_id?: string }
+
+export interface RunDiagnosis {
+  code: string;
+  /** Plain sentences: what happened and what to do. */
+  summary: string;
+  detail?: string | null;
+  fix?: DiagnosisFix | null;
+  /** A few raw log/exception lines behind the summary. */
+  evidence?: string[];
+}
+
+/** Several jobs whose latest run failed for the same reason — computed by
+ *  the agent so the section shows ONE notice instead of N identical rows. */
+export interface FailureGroup {
+  id: string;
+  code: string | null;
+  title: string;
+  summary: string;
+  detail?: string | null;
+  fix?: DiagnosisFix | null;
+  evidence?: string[];
+  count: number;
+  job_ids: string[];
+  job_names: string[];
+  /** When the earliest of these jobs started failing (ISO), or null. */
+  since: string | null;
 }
 
 /** One console line of a run — the agent's own record of what the run
@@ -61,6 +102,8 @@ export interface JobDef {
   origin: { platform: string; chat_id: string; label: string } | null;
   /** Most recent execution, when the agent tracks runs. */
   last_run?: RunView | null;
+  /** Id of the payload's `failure_groups` entry this job belongs to. */
+  failure_group?: string | null;
 }
 
 export interface JobsPayload {
@@ -68,6 +111,7 @@ export interface JobsPayload {
   data: JobDef[];
   options: { deliver: JobOption[]; model: JobOption[] };
   default_model: string;
+  failure_groups?: FailureGroup[];
 }
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'muted';
@@ -216,7 +260,8 @@ export function runMeta(run: RunView, now: number = Date.now()): string[] {
   const parts: string[] = [];
   parts.push(run.source === 'manual' ? 'manual' : 'scheduled');
   if (run.started_at) parts.push(relativeTime(run.started_at, now));
-  if (run.model) parts.push(run.model);
+  const model = runModelText(run);
+  if (model) parts.push(model);
   const d = run.delivery?.status;
   if (run.status === 'succeeded') {
     if (d === 'delivered') parts.push('delivered');
@@ -270,3 +315,40 @@ export function jobsSummary(jobs: JobDef[], now: number = Date.now()): string {
   if (next !== null) parts.push(`next ${relativeTime(new Date(next).toISOString(), now)}`);
   return parts.join(' · ');
 }
+
+// ── what a run ran on, and why it failed ─────────────────────────────
+
+/** The run's model for the meta line. Observed: the model it ran on, with
+ *  the fallback when one was tried ("model-a → local-model"). Configured:
+ *  labelled as the current setting — the agent did not see the run, so it
+ *  must not read as a fact about it. */
+export function runModelText(run: Pick<RunView, 'model' | 'model_source' | 'models_tried'>): string {
+  const tried = run.models_tried ?? [];
+  if (run.model_source === 'observed' && tried.length > 1) return tried.map((m) => m.model).join(' → ');
+  if (!run.model) return '';
+  return run.model_source === 'configured' ? `${run.model} (current setting)` : run.model;
+}
+
+/** "model-a (refused) → local-model (no answer)" — the job page's "Ran on". */
+export function modelsTriedText(run: Pick<RunView, 'model' | 'model_source' | 'models_tried'>): string {
+  const tried = run.models_tried ?? [];
+  if (run.model_source === 'observed' && tried.length) {
+    return tried.map((m) => (m.outcome && m.outcome !== 'answered' ? `${m.model} (${m.outcome})` : m.model)).join(' → ');
+  }
+  return runModelText(run);
+}
+
+/** The line to show for a failed run: the cause when known, else the raw error. */
+export function runErrorText(run: Pick<RunView, 'error' | 'diagnosis'>): string {
+  return run.diagnosis?.summary || run.error || '';
+}
+
+/** The failure group a job belongs to, if any. */
+export function failureGroupFor(payload: Pick<JobsPayload, 'failure_groups'> | null,
+  job: Pick<JobDef, 'failure_group'>): FailureGroup | null {
+  if (!payload || !job.failure_group) return null;
+  return (payload.failure_groups ?? []).find((g) => g.id === job.failure_group) ?? null;
+}
+
+/** The short reference a list row shows instead of repeating the notice. */
+export const SAME_CAUSE_LINE = 'Failing · same cause as the notice above';

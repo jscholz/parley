@@ -131,6 +131,8 @@ export class FakeAgent {
 
   /** Scheduled-jobs extension — null = agent has no scheduler (404). */
   private jobs: any[] | null = [];
+  /** Extra GET /v1/jobs payload fields (e.g. failure_groups), served as-is. */
+  private jobsExtras: Record<string, unknown> = {};
   public lastJobPost: { id: string; action: 'update' | 'run' | 'delete'; body: unknown } | null = null;
   /** Most-recent POST /v1/jobs/model observed ("model for all jobs"). */
   public lastBulkModelPost: { model: string } | null = null;
@@ -176,8 +178,9 @@ export class FakeAgent {
   }
 
   /** Configure the jobs served at GET /v1/jobs; `null` = 404 (no scheduler). */
-  setJobs(jobs: any[] | null): void {
+  setJobs(jobs: any[] | null, extras: Record<string, unknown> = {}): void {
     this.jobs = jobs;
+    this.jobsExtras = extras;
     this.lastJobPost = null;
     this.lastBulkModelPost = null;
   }
@@ -382,6 +385,7 @@ export class FakeAgent {
         object: 'list', data: this.jobs,
         options: { deliver: [{ value: 'origin', label: 'Origin', group: 'Routing' }], model: [{ value: '', label: 'Follow default (x)', group: 'Default' }] },
         default_model: 'x',
+        ...this.jobsExtras,
       });
       return;
     }

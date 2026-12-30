@@ -16,7 +16,8 @@ they could have seen or fixed either was a settings surface in Parley.
 Routes (aiohttp, same auth as the rest of the adapter):
   GET  /v1/jobs                    -> {"object":"list","data":[JobDef…],
                                        "options":{"deliver":[…],"model":[…]},
-                                       "default_model": "<label>"}
+                                       "default_model": "<label>",
+                                       "failure_groups": [FailureGroup…]}
   POST /v1/jobs/{id}               {"enabled"?:bool,"deliver"?:str,"model"?:str} -> JobDef
   POST /v1/jobs/model              {"model":str}    -> the GET /v1/jobs payload (see below)
   POST /v1/jobs/{id}/run           -> JobDef  (queued for the next scheduler tick)
@@ -241,6 +242,9 @@ def _job_view(job: Dict[str, Any], last_run: Optional[Dict[str, Any]] = None) ->
         # Lets the card show "Running · 0:14" / "Done in 1m09s" without a
         # second request per job.
         "last_run": last_run,
+        # Id of the payload's failure_groups entry this job belongs to (set
+        # by build_jobs_payload), so its row can point at the shared notice.
+        "failure_group": None,
     }
 
 
@@ -291,6 +295,50 @@ def _model_options(current_models: Iterable[str], default_label: str) -> List[Di
     return opts
 
 
+def _streak_start(job_id: str) -> Optional[str]:
+    """When the job's current run of failures began: the start of the
+    oldest failed execution after its last non-failed one (100 runs max)."""
+    try:
+        from cron.executions import list_executions
+        rows = list_executions(job_id=job_id, limit=100)
+    except Exception:
+        return None
+    since = None
+    for r in rows:  # newest first
+        if str(r.get("status") or "") != "failed":
+            break
+        since = r.get("started_at") or r.get("claimed_at") or since
+    return since
+
+
+def _failure_groups(views: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """parley_cron_diagnosis.failure_groups + since-when, and each member
+    job's ``failure_group`` id so a row can say "same cause as above"."""
+    try:
+        from . import parley_cron_diagnosis as cd
+    except ImportError:
+        import parley_cron_diagnosis as cd  # type: ignore
+    groups = cd.failure_groups(views)
+    member: Dict[str, str] = {}
+    for g in groups:
+        starts = [s for s in (_streak_start(jid) for jid in g["job_ids"]) if s]
+        g["since"] = min(starts, key=lambda s: _parse_iso_ts(s) or 0.0) if starts else None
+        for jid in g["job_ids"]:
+            member[jid] = g["id"]
+    for v in views:
+        v["failure_group"] = member.get(str(v.get("id")))
+    return groups
+
+
+def _parse_iso_ts(value: Any) -> Optional[float]:
+    from datetime import datetime, timezone
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+
+
 def build_jobs_payload() -> Dict[str, Any]:
     from cron.jobs import list_jobs
     jobs = list_jobs(include_disabled=True)
@@ -300,9 +348,13 @@ def build_jobs_payload() -> Dict[str, Any]:
     latest = parley_job_runs.latest_runs(by_id.keys(), jobs_by_id=by_id, default_model=default_model)
     views = [_job_view(j, latest.get(str(j.get("id")))) for j in jobs]
     default_label = f"{default_model} via {default_provider}" if default_provider else default_model
+    groups = _failure_groups(views)
     return {
         "object": "list",
         "data": views,
+        # Same cause across jobs (2026-12-30): one notice instead of N
+        # identical rows. Computed here, never in a client.
+        "failure_groups": groups,
         "options": {
             "deliver": _deliver_options(v["deliver"] for v in views),
             "model": _model_options((v["model"] for v in views), default_label),

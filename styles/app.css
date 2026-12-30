@@ -7566,6 +7566,37 @@ button.ins-row:focus-visible { outline: 2px solid var(--primary); outline-offset
   font-family: var(--font-mono); font-size: calc(var(--content-size) - 2px); line-height: 1.5; color: var(--fg);
 }
 .task-error { padding: 9px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* One notice for several jobs failing for the same reason (failure_groups) */
+#tasks-banner-host[hidden] { display: none; }
+#settings-group-tasks[data-view="job"] > [data-agent-setting],
+#settings-group-tasks[data-view="job"] > [data-agent-setting-group] { display: none; }
+#tasks-banner-host { margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; }
+.task-banner {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface-subtle));
+}
+.task-banner-head { display: flex; align-items: flex-start; gap: 10px; }
+.task-banner-head .task-dot { margin-top: 6px; }
+.task-banner-head .ins-row-title { white-space: normal; overflow: visible; text-overflow: clip; font-weight: 600; }
+.task-banner-summary { font-size: calc(var(--content-size) - 1px); line-height: 1.45; overflow-wrap: anywhere; }
+.task-banner-actions, .task-error-actions { display: flex; gap: 8px; padding-left: 18px; }
+.task-error-actions { padding: 0 14px 8px; }
+.task-banner-actions .cron-btn, .task-error-actions .cron-btn { padding: 7px 16px; }
+.task-banner .task-evidence { padding-left: 18px; }
+.task-banner-jobs { margin: 6px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.task-banner-job { appearance: none; background: none; border: 0; padding: 2px 0; font: inherit; text-align: left; cursor: pointer; }
+.task-evidence { color: var(--muted); font-size: calc(var(--content-size) - 2px); }
+.task-detail .task-evidence { padding: 0 14px 10px; }
+.task-evidence summary { cursor: pointer; }
+.task-evidence-detail, .task-evidence-raw { margin-top: 6px; color: var(--fg); overflow-wrap: anywhere; }
+.task-evidence-lines {
+  margin: 6px 0 0; padding: 8px 10px; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--font-mono); font-size: calc(var(--content-size) - 3px); line-height: 1.45;
+  background: var(--surface-subtle-2); border-radius: 8px;
+}
+.setting-flash { animation: setting-flash 1.6s ease-out; }
+@keyframes setting-flash { 0%, 40% { background: var(--primary-soft); } 100% { background: transparent; } }
 .task-foot { display: flex; padding-top: 2px; }
 .task-foot .cron-btn-danger { margin-left: 0; border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
 

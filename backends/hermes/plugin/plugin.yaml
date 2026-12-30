@@ -27,6 +27,9 @@ author: Parley contributors
 provides_hooks:
   - pre_tool_call
   - post_tool_call
+  # parley_cron_evidence: why a scheduled run failed / what it ran on (cron runs only)
+  - api_request_error
+  - post_api_request
 provides_tools: []
 # Python packages this plugin needs beyond hermes core. Since hermes went
 # PM-managed (2026-09-28) every plugin install/update mints a fresh, locked

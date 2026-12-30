@@ -28,9 +28,10 @@
 
 import { confirmDialog } from './confirmDialog.ts';
 import {
-  type ConsoleLine, type ConsolePage, type JobDef, type JobOption, type JobsPayload, type RunView,
-  bulkModelHeader, chatLinkFor, consolePrefix, formatConsoleTime, groupOptions, isRunActive, jobsSummary,
-  mergeJob, runLabel, runMeta, runTone, withCurrentOption,
+  type ConsoleLine, type ConsolePage, type DiagnosisFix, type FailureGroup, type JobDef, type JobOption, type JobsPayload,
+  type RunDiagnosis, type RunView,
+  SAME_CAUSE_LINE, bulkModelHeader, chatLinkFor, consolePrefix, failureGroupFor, formatConsoleTime, groupOptions,
+  isRunActive, jobsSummary, mergeJob, modelsTriedText, runErrorText, runLabel, runMeta, runTone, withCurrentOption,
 } from './cronJobsModel.ts';
 import { backButton, choiceRow, el, fact, getAdapter, group, pageScroll, chevronEl } from './insightsUi.ts';
 import {
@@ -57,6 +58,8 @@ const BULK_MIXED = '__mixed__';
 const CONSOLE_POLL_MS = 2_000;
 /** Run-row clock cadence (ms). */
 const TICK_MS = 1_000;
+/** Wait after a run finishes before re-reading the job list (ms). */
+const RELOAD_DEBOUNCE_MS = 800;
 
 type ConsoleState = {
   jobId: string;
@@ -193,12 +196,112 @@ function renderRunRow(job: JobDef, run: RunView, opts: { latest: boolean }): HTM
     actions.appendChild(retry);
   }
   row.appendChild(actions);
-  if (run.error) {
-    const err = el('div', 'cron-run-error', run.error);
-    err.title = run.error;
+  const text = runErrorText(run);
+  if (text) {
+    const err = el('div', 'cron-run-error', text);
+    err.title = run.error || text;
+    if (run.diagnosis) { err.dataset.role = 'run-diagnosis'; err.dataset.code = run.diagnosis.code; }
     row.appendChild(err);
   }
   return row;
+}
+
+// ── why it failed ────────────────────────────────────────────────────
+
+/** Act on a diagnosis fix: open the settings row it names (the cron model
+ *  row lives at the top of this section) or the job whose own model it is,
+ *  and put the focus on the control. */
+function applyFix(fix: DiagnosisFix) {
+  if (fix.job_id) {
+    showJob(fix.job_id);
+    const sel = document.getElementById(`cron-model-${fix.job_id}`) as HTMLElement | null;
+    if (sel) focusControl(sel);
+    return;
+  }
+  if (!fix.setting_key) return;
+  if (openJobId !== null) showList();
+  const ctl = document.getElementById(`agent-set-${fix.setting_key}`) as HTMLElement | null;
+  if (ctl) focusControl(ctl);
+}
+
+function focusControl(ctl: HTMLElement) {
+  const row = (ctl.closest('.row') as HTMLElement | null) ?? ctl;
+  try { row.scrollIntoView({ block: 'center' }); } catch { /* old engines */ }
+  try { ctl.focus({ preventScroll: true }); } catch { ctl.focus(); }
+  row.classList.add('setting-flash');
+  setTimeout(() => row.classList.remove('setting-flash'), 1600);
+}
+
+function fixButton(fix: DiagnosisFix | null | undefined): HTMLButtonElement | null {
+  if (!fix || !(fix.setting_key || fix.job_id)) return null;
+  const btn = el('button', 'cron-btn cron-btn-primary', fix.label);
+  btn.type = 'button'; btn.dataset.role = 'fix';
+  if (fix.setting_key) btn.dataset.setting = fix.setting_key;
+  btn.onclick = () => applyFix(fix);
+  return btn;
+}
+
+/** Evidence + raw error, folded: the cause is the headline, the proof is one tap away. */
+function evidenceDetails(diag: Pick<RunDiagnosis, 'evidence' | 'detail'>, rawError: string | null, summaryText: string): HTMLDetailsElement {
+  const det = document.createElement('details');
+  det.className = 'task-evidence';
+  det.dataset.role = 'evidence';
+  const sum = document.createElement('summary');
+  sum.textContent = summaryText;
+  det.appendChild(sum);
+  if (diag.detail) det.appendChild(el('div', 'task-evidence-detail', diag.detail));
+  if (rawError) det.appendChild(el('div', 'task-evidence-raw', `Error: ${rawError}`));
+  if (diag.evidence?.length) det.appendChild(el('pre', 'task-evidence-lines', diag.evidence.join('\n')));
+  return det;
+}
+
+/** ONE notice per group of jobs failing for the same reason (the agent
+ *  computes the groups). Rows of the list then carry a short reference. */
+function renderBanner() {
+  const host = document.getElementById('tasks-banner-host');
+  if (!host) return;
+  host.innerHTML = '';
+  const groups: FailureGroup[] = openJobId === null ? (payload?.failure_groups ?? []) : [];
+  host.hidden = groups.length === 0;
+  for (const g of groups) {
+    const box = el('div', 'task-banner');
+    box.dataset.role = 'failure-banner';
+    box.dataset.group = g.id;
+    if (g.code) box.dataset.code = g.code;
+    const head = el('div', 'task-banner-head');
+    const dot = el('span', 'task-dot');
+    dot.dataset.tone = 'bad';
+    head.appendChild(dot);
+    const text = el('span', 'ins-row-text');
+    text.appendChild(el('span', 'ins-row-title', g.title));
+    const sum = el('span', 'task-banner-summary', g.summary);
+    sum.dataset.role = 'banner-summary';
+    text.appendChild(sum);
+    head.appendChild(text);
+    box.appendChild(head);
+    const fix = fixButton(g.fix);
+    if (fix) {
+      fix.dataset.role = 'banner-fix';
+      const actions = el('div', 'task-banner-actions');
+      actions.appendChild(fix);
+      box.appendChild(actions);
+    }
+    const since = g.since ? `Since ${dateTime(g.since)} · ` : '';
+    const det = evidenceDetails(g, null, `${since}${g.count} jobs`);
+    det.dataset.role = 'banner-more';
+    const list = el('ul', 'task-banner-jobs');
+    g.job_ids.forEach((id, i) => {
+      const li = el('li');
+      const a = el('button', 'cron-link task-banner-job', g.job_names[i] || id);
+      a.type = 'button'; a.dataset.task = id;
+      a.onclick = () => showJob(id);
+      li.appendChild(a);
+      list.appendChild(li);
+    });
+    det.insertBefore(list, det.children[1] ?? null);
+    box.appendChild(det);
+    host.appendChild(box);
+  }
 }
 
 /** Replace just the run row of a card (keeps the console, note input and
@@ -262,9 +365,19 @@ function onJobRunEnvelope(ev: Event) {
   job.last_run = run;
   if (openJobId === jobId) refreshRunRow(job);
   else if (openJobId === null) renderList();
+  // A finished run can start or end a shared failure: the groups are the
+  // agent's to compute, so ask for them again rather than guess here.
+  if (!isRunActive(run) && (run.status === 'failed' || job.failure_group || payload.failure_groups?.length)) scheduleReload();
   if (isRunActive(run)) ensureTicking();
   const con = consoles.get(jobId);
   if (con && con.runId === run.id) void pollConsole(con, /*immediate*/ true);
+}
+
+let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+/** Coalesce run-finished refreshes (several jobs often finish together). */
+function scheduleReload() {
+  if (reloadTimer) return;
+  reloadTimer = setTimeout(() => { reloadTimer = null; void load(); }, RELOAD_DEBOUNCE_MS);
 }
 
 function bindLive() {
@@ -486,8 +599,24 @@ function renderCard(job: JobDef, card: HTMLElement, notice?: string) {
     fact(last, 'Result', job.last_run?.status || job.last_status || '—', 'last-result');
     const took = tookWords(job.last_run?.duration_ms);
     if (took && !isRunActive(job.last_run)) fact(last, 'Took', took);
+    if (job.last_run && (job.last_run.model || job.last_run.models_tried?.length)) {
+      fact(last, job.last_run.model_source === 'observed' ? 'Ran on' : 'Model', modelsTriedText(job.last_run), 'last-model');
+    }
+    const diag = job.last_run?.status === 'failed' ? job.last_run.diagnosis : null;
     const error = job.last_error || job.last_run?.error;
-    if (error) {
+    if (diag) {
+      const err = el('div', 'cron-job-error task-error', diag.summary);
+      err.dataset.role = 'last-error';
+      err.dataset.code = diag.code;
+      last.appendChild(err);
+      const fix = fixButton(diag.fix);
+      if (fix) {
+        const actions = el('div', 'task-error-actions');
+        actions.appendChild(fix);
+        last.appendChild(actions);
+      }
+      last.appendChild(evidenceDetails(diag, error || null, 'Details'));
+    } else if (error) {
       const err = el('div', 'cron-job-error task-error', error);
       err.dataset.role = 'last-error';
       last.appendChild(err);
@@ -516,6 +645,14 @@ function renderCard(job: JobDef, card: HTMLElement, notice?: string) {
 
 let scroll: ReturnType<typeof pageScroll> | null = null;
 
+/** List vs a job's page. The section-level rows (the agent's "Tasks"
+ *  settings, e.g. the cron model) belong to the list; a job page starts at
+ *  its back button (styles: #settings-group-tasks[data-view="job"]). */
+function setView(view: 'list' | 'job') {
+  const section = document.getElementById('settings-group-tasks');
+  if (section) section.dataset.view = view;
+}
+
 /** Open one job's page in place of the list. */
 function showJob(jobId: string) {
   const job = payload?.data.find((j) => j.id === jobId);
@@ -532,6 +669,8 @@ function showJob(jobId: string) {
   detail.appendChild(card);
   list.hidden = true;
   detail.hidden = false;
+  setView('job');
+  renderBanner();
   if (entering) { scroll = pageScroll(detail); scroll.enter(); }
   if (isRunActive(job.last_run)) ensureTicking();
 }
@@ -545,6 +684,7 @@ function showList() {
   openJobId = null;
   if (detail) { detail.hidden = true; detail.innerHTML = ''; }
   if (list) list.hidden = false;
+  setView('list');
   renderCronBody();
   if (wasOpen) scroll?.leave();
 }
@@ -585,7 +725,10 @@ function renderList() {
       row.appendChild(dot);
       const text = el('span', 'ins-row-text');
       text.appendChild(el('span', 'ins-row-title', job.name));
-      text.appendChild(el('span', 'ins-row-sub', status === 'Running' ? 'Running now' : taskLine(job, section.title, now.getTime())));
+      const grouped = status !== 'Running' ? failureGroupFor(payload, job) : null;
+      if (grouped) row.dataset.failureGroup = grouped.id;
+      text.appendChild(el('span', 'ins-row-sub', status === 'Running' ? 'Running now'
+        : grouped ? SAME_CAUSE_LINE : taskLine(job, section.title, now.getTime())));
       row.appendChild(text);
       row.appendChild(chevronEl());
       row.onclick = () => showJob(job.id);
@@ -684,6 +827,7 @@ function renderCronBody() {
   const host = document.getElementById('cron-jobs-host');
   if (!host) return;
   if (bulkHost) renderBulkModelControl(bulkHost);
+  renderBanner();
   const empty = !payload || payload.data.length === 0;
   const chips = document.getElementById('tasks-chips');
   if (chips) chips.hidden = empty;
