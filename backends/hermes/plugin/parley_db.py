@@ -441,6 +441,12 @@ class ParleyDB:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
+        # cron_run_evidence's first shape (base_url/line columns, never
+        # deployed) is replaced, not migrated: the table is disposable
+        # evidence and that shape could hold raw provider text.
+        old_cols = {r[1] for r in self._conn.execute("PRAGMA table_info(cron_run_evidence)").fetchall()}
+        if "base_url" in old_cols or "line" in old_cols:
+            self._conn.execute("DROP TABLE cron_run_evidence")
         self._conn.executescript(SCHEMA)
         # Idempotent column adds for forward migrations. SQLite has no
         # IF NOT EXISTS on ALTER TABLE ADD COLUMN, so we swallow the

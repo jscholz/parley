@@ -53,7 +53,6 @@ _REASON_RE_SAFE = frozenset("abcdefghijklmnopqrstuvwxyz_0123456789")
 MAX_EVENTS_PER_RUN = 40
 MAX_ROWS = 20_000
 RETENTION_S = 30 * 86400
-_PRUNE_EVERY_S = 3600.0
 
 
 def classify(*, reason: Optional[str] = None, error_type: Optional[str] = None,
@@ -73,17 +72,26 @@ def classify(*, reason: Optional[str] = None, error_type: Optional[str] = None,
     return "error"
 
 
+_HOST_MAX = 160
+
+
 def route_host(base_url: Any) -> str:
-    """``scheme://host[:port]`` — no userinfo, path, query or fragment."""
+    """``http(s)://host[:port]`` — no userinfo, path, query or fragment; any
+    other scheme, or anything non-printable or overlong, gives ""."""
     try:
-        parts = urlsplit(str(base_url or ""))
+        raw = str(base_url or "")
+        if not raw.isprintable():
+            return ""
+        parts = urlsplit(raw)
+        scheme = (parts.scheme or "").lower()
         host = parts.hostname or ""
-        if not parts.scheme or not host:
+        if scheme not in ("http", "https") or not host:
             return ""
         if ":" in host:
             host = f"[{host}]"
         port = f":{parts.port}" if parts.port else ""
-        return f"{parts.scheme}://{host}{port}"
+        out = f"{scheme}://{host}{port}"
+        return out if len(out) <= _HOST_MAX else ""
     except ValueError:
         return ""
 
@@ -96,7 +104,8 @@ def _short(value: Any, n: int = 120) -> str:
 def event_from_hook(kw: Dict[str, Any]) -> Dict[str, Any]:
     """The closed set of fields kept from one ``api_request_error`` call."""
     err = kw.get("error") if isinstance(kw.get("error"), dict) else {}
-    status = kw.get("status_code") if isinstance(kw.get("status_code"), int) else None
+    sc = kw.get("status_code")
+    status = sc if isinstance(sc, int) and not isinstance(sc, bool) else None
     reason = str(kw.get("reason") or "").lower()
     return {
         "ts": float(kw.get("ended_at") or time.time()),
@@ -157,16 +166,20 @@ _EVENT_KEYS = ("ts", "kind", "provider", "model", "host", "status", "reason")
 
 
 class EvidenceStore:
-    """Per-run events in ``parley.db`` (and a small in-memory copy until a
-    database is attached). Capped per run and overall; pruning runs at most
-    hourly, after the insert, outside any hook-critical work."""
+    """Per-run events in ``parley.db`` (a small in-memory list until a
+    database is attached).
+
+    Each run keeps its LAST ``MAX_EVENTS_PER_RUN`` events (the end of a run
+    is what explains it) plus its first refusal (what explains a fallback
+    run): past the cap, each insert drops that run's oldest other row — one
+    indexed delete. Retention and the overall row cap are ``prune()``, which
+    the adapter runs on a timer off the hook path (never inside a hook)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._counts: Dict[str, int] = {}
         self._mem: List[Dict[str, Any]] = []
         self._db = None
-        self._last_prune = 0.0
 
     def attach_db(self, db: Any) -> None:
         with self._lock:
@@ -178,31 +191,46 @@ class EvidenceStore:
         key = execution_id or sid
         if not key:
             return
+        col = "execution_id" if execution_id else "session_id"
         row = {**{k: ev.get(k) for k in _EVENT_KEYS}, "session_id": sid, "job_id": job_id, "execution_id": execution_id}
         with self._lock:
-            n = self._counts.get(key, 0)
-            if n >= MAX_EVENTS_PER_RUN:
-                return
-            self._counts[key] = n + 1
+            n = self._counts.get(key, 0) + 1
+            self._counts[key] = n
             if len(self._counts) > 2000:
                 self._counts.clear()
             db = self._db
-            prune = db is not None and time.time() - self._last_prune > _PRUNE_EVERY_S
-            if prune:
-                self._last_prune = time.time()
             if db is None:
                 self._mem.append(row)
+                mine = [r for r in self._mem if r.get(col) == key]
+                if len(mine) > MAX_EVENTS_PER_RUN:
+                    first_ref = next((r for r in mine if r.get("kind") == "refused"), None)
+                    drop = next(r for r in mine if r is not first_ref)
+                    self._mem.remove(drop)
                 del self._mem[:-2000]
                 return
         try:
             db.exec(f"INSERT INTO cron_run_evidence ({','.join(_COLS)}) VALUES ({','.join('?' * len(_COLS))})",
                     tuple(row[c] for c in _COLS))
-            if prune:
-                db.exec("DELETE FROM cron_run_evidence WHERE ts < ?", (time.time() - RETENTION_S,))
-                db.exec("DELETE FROM cron_run_evidence WHERE id <= (SELECT id FROM cron_run_evidence "
-                        "ORDER BY id DESC LIMIT 1 OFFSET ?)", (MAX_ROWS,))
+            if n > MAX_EVENTS_PER_RUN:
+                db.exec(f"DELETE FROM cron_run_evidence WHERE id = (SELECT id FROM cron_run_evidence WHERE {col} = ? "
+                        f"AND id IS NOT (SELECT MIN(id) FROM cron_run_evidence WHERE {col} = ? AND kind = 'refused') "
+                        f"ORDER BY id LIMIT 1)", (key, key))
         except Exception:
             logger.debug("[parley] cron evidence write failed")
+
+    def prune(self) -> None:
+        """Retention (30 days) and the overall row cap. Not for hook threads."""
+        with self._lock:
+            db = self._db
+        if db is None:
+            return
+        try:
+            db.exec("DELETE FROM cron_run_evidence WHERE ts < ?", (time.time() - RETENTION_S,))
+            top = db.fetchone("SELECT MAX(id) FROM cron_run_evidence")
+            if top and top[0] and top[0] > MAX_ROWS:
+                db.exec("DELETE FROM cron_run_evidence WHERE id <= ?", (int(top[0]) - MAX_ROWS,))
+        except Exception:
+            logger.debug("[parley] cron evidence prune failed")
 
     def for_run(self, execution_id: str, session_id: Optional[str]) -> List[Dict[str, Any]]:
         """Events recorded for this run (by execution id, else its session id)."""
@@ -216,13 +244,21 @@ class EvidenceStore:
         try:
             if execution_id:
                 rows = db.fetchall(f"SELECT {','.join(_COLS)} FROM cron_run_evidence WHERE execution_id = ? "
-                                   f"ORDER BY ts, id LIMIT {MAX_EVENTS_PER_RUN}", (execution_id,))
+                                   f"ORDER BY ts, id", (execution_id,))
             if not rows and session_id:
                 rows = db.fetchall(f"SELECT {','.join(_COLS)} FROM cron_run_evidence WHERE session_id = ? "
-                                   f"ORDER BY ts, id LIMIT {MAX_EVENTS_PER_RUN}", (session_id,))
+                                   f"ORDER BY ts, id", (session_id,))
         except Exception:
             return mem
         return [dict(zip(_COLS, tuple(r))) for r in rows] or mem
+
+
+async def prune_loop(interval_s: float = 3600.0) -> None:
+    """Hourly ``STORE.prune()`` on a worker thread (the adapter starts it)."""
+    import asyncio
+    while True:
+        await asyncio.to_thread(STORE.prune)
+        await asyncio.sleep(interval_s)
 
 
 STORE = EvidenceStore()

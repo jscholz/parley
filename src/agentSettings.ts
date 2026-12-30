@@ -423,7 +423,23 @@ function categoryToSection(category: string | undefined): string {
 
 /** Render agent-declared rows into the matching settings section by
  *  category. Idempotent — re-runs replace previously-injected rows. */
+let schemaLoads = 0;
+
+/** True while a settings-schema load is in flight. Once it settles —
+ *  rows, no rows, a 404 or an error — `agent-schema-settled` fires. */
+export function schemaLoading(): boolean { return schemaLoads > 0; }
+
 export async function load() {
+  schemaLoads++;
+  try {
+    await loadSchema();
+  } finally {
+    schemaLoads--;
+    try { window.dispatchEvent(new CustomEvent('agent-schema-settled')); } catch { /* SSR-safe */ }
+  }
+}
+
+async function loadSchema() {
   // The Agent section host is required (it carries the loading
   // placeholder + is the fallback for unknown categories).
   const agentHost = document.getElementById('settings-group-agent');

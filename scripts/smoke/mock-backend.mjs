@@ -1671,6 +1671,7 @@ export async function installMockBackend(page) {
   let jobsListCount = 0;                 // GET /api/parley/jobs served
   let settingsSchemaCount = 0;           // GET /api/parley/settings/schema served
   let settingsSchemaDelayMs = 0;         // hold the schema response (a slow catalog fetch)
+  let jobsListDelayMs = 0;               // hold GET /jobs; the body is the state at request time
   // Run feedback (2026-09-12): per-job run views + console lines. A POST
   // …/run mints a running run on the job (job.last_run) and records the
   // note; tests advance it with mock.finishJobRun() which also pushes the
@@ -1707,6 +1708,12 @@ export async function installMockBackend(page) {
     if (method === 'GET' && /\/jobs\/?$/.test(url.pathname)) {
       jobsListCount++;
       if (jobs === null) return notSupported();
+      if (jobsListDelayMs > 0) {
+        const snapshot = JSON.stringify(jobsPayload());   // what the agent knew when asked
+        await new Promise((r) => setTimeout(r, jobsListDelayMs));
+        await route.fulfill({ status: 200, contentType: 'application/json', body: snapshot });
+        return;
+      }
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(jobsPayload()) });
       return;
     }
@@ -2909,6 +2916,8 @@ export async function installMockBackend(page) {
     getSettingsSchemaCount() { return settingsSchemaCount; },
     /** Delay every settings-schema response by `ms` (0 = none). */
     setSettingsSchemaDelay(ms) { settingsSchemaDelayMs = ms > 0 ? ms : 0; },
+    /** Delay GET /jobs by `ms`, answering with the state at request time (a stale read). */
+    setJobsListDelay(ms) { jobsListDelayMs = ms > 0 ? ms : 0; },
     getLastJobPost() { return lastJobPost; },
     /** Most recent POST /api/parley/jobs/model ("model for all jobs"). */
     getLastBulkModelPost() { return lastBulkModelPost; },

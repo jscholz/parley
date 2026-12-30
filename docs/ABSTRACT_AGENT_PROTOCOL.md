@@ -565,6 +565,11 @@ def lets the agent surface side-effects — e.g. setting a model that
 caps `max_tokens` lower than its current value can return a
 secondary `max_tokens` setting in a follow-up panel refresh.
 
+**Refusals:** `400` for a value the setting does not accept; `403` when
+the agent's configuration cannot be written from here (managed install,
+read-only file) and `409` when its config backend has the key locked —
+both with `{"error": {"message": …}}`, which the client shows as is.
+
 ```json
 {
   "id": "model",

@@ -26,7 +26,8 @@ Diagnosis (wire shape)::
      "evidence": [str, ...]}      # sentences composed here from the fields
 
 Only the END of the run decides: the last failed call names the route that
-finally failed. An earlier refusal counts only when every later failure is on
+finally failed, and the run's own final error must be that same kind of
+failure (refused / sign-in / usage limit / no answer). An earlier refusal counts only when every later failure is on
 a different route (the run moved to a fallback and that never recovered).
 Add a class by appending to ``_RULES`` (each has a unit test).
 """
@@ -54,8 +55,19 @@ _MODEL_CALL_ERROR_RE = re.compile(
 # tool's own failure, the inactivity watchdog, an interrupted/cancelled run.
 _NOT_A_MODEL_FAILURE_RE = re.compile(
     r"script timed out|no model was invoked|idle for \d+s|operation interrupted|interrupted|cancel+ed"
-    r"|turn abandoned|\[cron_failure\]|the job stalled",
+    r"|turn abandoned|\[cron_failure\]|the job stalled|produced empty response",
     re.IGNORECASE,
+)
+# The kind of failure the final error text itself names. A diagnosis needs it
+# to AGREE with the last recorded failed call — a run that recovered and then
+# ended on something else (another status, an empty answer) is not explained
+# by an earlier failure, however recent.
+_ERROR_KIND_RES = (
+    ("refused", re.compile(r"not supported when using|not entitled|model_not_found", re.IGNORECASE)),
+    ("auth", re.compile(r"\b40[13]\b|unauthori[sz]ed|forbidden|authentication|sign-?in", re.IGNORECASE)),
+    ("rate_limit", re.compile(r"\b429\b|\b402\b|rate.?limit|quota|usage limit|insufficient", re.IGNORECASE)),
+    ("connect", re.compile(r"connection error|apiconnectionerror|connecterror|connection refused|timed out|timeout",
+                           re.IGNORECASE)),
 )
 
 # The final failed call must be this close to the run's end to be its cause.
@@ -66,6 +78,14 @@ _MAX_EVIDENCE = 6
 def is_model_call_error(error: Optional[str]) -> bool:
     text = str(error or "")
     return bool(text) and bool(_MODEL_CALL_ERROR_RE.search(text)) and not _NOT_A_MODEL_FAILURE_RE.search(text)
+
+
+def error_kind(error: Optional[str]) -> Optional[str]:
+    """refused | auth | rate_limit | connect for a model-call failure text, else None."""
+    if not is_model_call_error(error):
+        return None
+    text = str(error)
+    return next((kind for kind, rx in _ERROR_KIND_RES if rx.search(text)), None)
 
 
 # ── names ────────────────────────────────────────────────────────────────
@@ -244,13 +264,16 @@ DIAGNOSIS_CODES = tuple(code for code, _m, _r in _RULES)
 def diagnose(error: Optional[str], events: Sequence[Dict[str, Any]], *, pinned: bool = False,
              job_id: Optional[str] = None, finished_at: Optional[float] = None) -> Optional[Dict[str, Any]]:
     """Diagnosis for one FAILED run from its own events, or None (→ raw error)."""
-    if not is_model_call_error(error):
+    final_kind = error_kind(error)
+    if final_kind is None:
         return None
     evs = sorted((e for e in events or () if isinstance(e, dict) and e.get("kind") in EVENT_KINDS),
                  key=lambda e: float(e.get("ts") or 0))
     if not evs:
         return None
     last = evs[-1]
+    if last.get("kind") != final_kind:
+        return None  # the run ended on a different failure than the last one recorded
     if finished_at is not None and finished_at - float(last.get("ts") or 0) > _END_WINDOW_S:
         return None  # the last failed call was long before the end: something else ended the run
     for code, match, render in _RULES:

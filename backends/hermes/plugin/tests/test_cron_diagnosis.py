@@ -246,11 +246,11 @@ def test_another_runs_evidence_in_the_same_window_is_never_used(store):
 
 
 def test_the_run_is_found_by_its_session_id_too(store):
-    store["store"].record(ce.event_from_hook(_hook("cloud-provider", "model-a", T0, sid="sid-exec-9", **REFUSED)),
+    store["store"].record(ce.event_from_hook(_hook("cloud-provider", "model-a", T0, sid="sid-exec-9", **NO_ANSWER)),
                           job_id=None, execution_id=None)
     ex = _failed("exec-9")
     v = runs.explain_run(runs.run_view(ex, job={"id": "job-1"}), ex, {"id": "job-1"})
-    assert v["diagnosis"]["code"] == "model_refused"
+    assert v["diagnosis"]["code"] == "provider_unreachable"
 
 
 def test_script_jobs_and_succeeded_runs_get_no_diagnosis(store):
@@ -344,3 +344,88 @@ def test_pinned_jobs_fix_is_not_offered_fleet_wide(monkeypatch):
     diag = cd.diagnose(CONN, _incident(), pinned=True, job_id="job-0")
     groups = jobs_route._failure_groups([_job_view(0, "failed", diag, CONN), _job_view(1, "failed", diag, CONN)])
     assert groups[0]["fix"] is None
+
+
+# ── round 2 ──────────────────────────────────────────────────────────────
+
+EMPTY = "Agent completed but produced empty response (model error, timeout, or misconfiguration)"
+
+
+def test_a_recovered_run_that_ended_empty_is_not_diagnosed():
+    # refused, the fallback answered (no failed calls), then an empty final answer within the window
+    assert cd.diagnose(EMPTY, _incident(), finished_at=T0 + 60) is None
+
+
+@pytest.mark.parametrize("error", ["RuntimeError: Error code: 403 - forbidden", "RuntimeError: HTTP 429: rate limit",
+                                   "RuntimeError: Error code: 401 - unauthorized"])
+def test_the_final_error_must_be_the_same_kind_as_the_last_recorded_failure(error):
+    # last recorded failure: the fallback not answering (connect); the run ended on something else
+    assert cd.diagnose(error, _incident(), finished_at=T0 + 10) is None
+
+
+def test_a_long_run_keeps_its_last_failures_and_its_refusal(tmp_path):
+    db = ParleyDB(tmp_path / "parley.db")
+    s = ce.EvidenceStore()
+    s.attach_db(db)
+    s.record(ce.event_from_hook(_hook("cloud-provider", "model-a", T0, **REFUSED)), job_id="j", execution_id="e-long")
+    for i in range(150):
+        s.record(ce.event_from_hook(_hook("custom:local-fallback", "local-model", T0 + 1 + i, **NO_ANSWER)),
+                 job_id="j", execution_id="e-long")
+    evs = s.for_run("e-long", None)
+    assert len(evs) <= ce.MAX_EVENTS_PER_RUN
+    assert evs[0]["kind"] == "refused"                       # the refusal that explains the run stays
+    assert max(e["ts"] for e in evs) - T0 == pytest.approx(150)   # and so does the terminal failure
+    assert cd.diagnose(CONN, evs, finished_at=T0 + 151)["code"] == "model_refused_fallback_unreachable"
+
+
+def test_route_host_is_http_only_printable_and_capped():
+    assert ce.route_host("file:///etc/passwd") == ""
+    assert ce.route_host("custom://secret-token@x") == ""
+    assert ce.route_host("https://a\x1b[31mb.example.test/v1") in ("", "https://ab.example.test")
+    long = "https://" + "a" * 300 + ".example.test"
+    assert len(ce.route_host(long)) <= 160
+    ev = ce.event_from_hook(_hook("p", "m", T0, status=True, **{k: v for k, v in NO_ANSWER.items()}))
+    assert ev["status"] is None
+
+
+def test_recording_never_prunes_on_the_hook_path(tmp_path):
+    sql = []
+
+    class Spy:
+        def exec(self, q, p=()):
+            sql.append(q)
+
+        def fetchall(self, q, p=()):
+            return []
+
+        def fetchone(self, q, p=()):
+            return None
+    s = ce.EvidenceStore()
+    s.attach_db(Spy())
+    for i in range(30):
+        s.record(ce.event_from_hook(_hook("p", "m", T0 + i, **NO_ANSWER)), job_id="j", execution_id=f"e{i}")
+    assert not [q for q in sql if "ts <" in q or "id <=" in q], "retention/overall-cap pruning ran inside the hook"
+    # pruning is its own call (scheduled off the hook path)
+    db = ParleyDB(tmp_path / "parley.db")
+    s2 = ce.EvidenceStore()
+    s2.attach_db(db)
+    s2.record(ce.event_from_hook(_hook("p", "m", time.time() - 40 * 86400, **NO_ANSWER)), job_id="j", execution_id="old")
+    s2.record(ce.event_from_hook(_hook("p", "m", T0, **NO_ANSWER)), job_id="j", execution_id="new")
+    s2.prune()
+    assert [r[0] for r in db.fetchall("SELECT execution_id FROM cron_run_evidence")] == ["new"]
+
+
+def test_a_first_commit_table_shape_is_recreated(tmp_path):
+    import sqlite3
+    path = tmp_path / "parley.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE cron_run_evidence (id INTEGER PRIMARY KEY AUTOINCREMENT, execution_id TEXT, job_id TEXT,"
+                 " session_id TEXT NOT NULL, ts REAL NOT NULL, kind TEXT NOT NULL, provider TEXT, model TEXT,"
+                 " base_url TEXT, status INTEGER, line TEXT)")
+    conn.execute("INSERT INTO cron_run_evidence (session_id, ts, kind, line) VALUES ('s', 1, 'error', 'raw text')")
+    conn.commit()
+    conn.close()
+    db = ParleyDB(path)
+    cols = {r[1] for r in db.fetchall("PRAGMA table_info(cron_run_evidence)")}
+    assert {"host", "reason"} <= cols and not ({"base_url", "line"} & cols)
+    assert db.fetchone("SELECT COUNT(*) FROM cron_run_evidence")[0] == 0

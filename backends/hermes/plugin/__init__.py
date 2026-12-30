@@ -462,6 +462,7 @@ class ParleyAdapter(BasePlatformAdapter):
         # immediately, so the cost of always-instantiating them is nil.
         self._perf_loop_lag_task: Optional[asyncio.Task] = None
         self._perf_db_stats_task: Optional[asyncio.Task] = None
+        self._cron_evidence_prune_task: Optional[asyncio.Task] = None
         # state.db path resolution. Hermes' own config picks this up from
         # HERMES_STATE_DB or the default ~/.hermes/state.db; we mirror that
         # so the adapter doesn't need a separate env var.
@@ -813,6 +814,13 @@ class ParleyAdapter(BasePlatformAdapter):
         # parley.db size + key row counts at start + hourly.
         from . import parley_perf_trace as _perf
         _perf.log_db_stats(self._parley_db, label="startup")
+        # Cron-run evidence retention / overall cap: off the hook path.
+        try:
+            from .parley_cron_evidence import prune_loop as _cron_evidence_prune_loop
+            self._cron_evidence_prune_task = asyncio.create_task(
+                _cron_evidence_prune_loop(), name="parley-cron-evidence-prune")
+        except Exception:
+            logger.debug("[parley] cron evidence prune loop not started", exc_info=True)
         self._perf_loop_lag_task = asyncio.create_task(
             _perf.loop_lag_watcher(),
             name="parley-perf-loop-lag",
@@ -879,7 +887,7 @@ class ParleyAdapter(BasePlatformAdapter):
 
         # Tear down perf watchers symmetrically — they're regular asyncio
         # tasks that need explicit cancellation on a clean shutdown.
-        for attr in ("_perf_loop_lag_task", "_perf_db_stats_task"):
+        for attr in ("_perf_loop_lag_task", "_perf_db_stats_task", "_cron_evidence_prune_task"):
             t = getattr(self, attr, None)
             if t is not None:
                 t.cancel()

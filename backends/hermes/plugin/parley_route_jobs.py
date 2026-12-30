@@ -183,38 +183,20 @@ def _resolve_pin(model_value: str) -> Tuple[str, str]:
 
 
 def _write_cron_default(model: str, provider: str) -> None:
-    """Persist cron.model / cron.model_provider in ONE config write.
-
-    Hermes' comment-preserving round-trip (``utils.files._roundtrip_load`` /
-    ``_roundtrip_dump`` — the pair under ``atomic_roundtrip_yaml_update``,
-    which only takes one key) loads the document once, both keys change, and
-    one temp-file + atomic-replace writes it back: symlink-preserving
-    (``~/.hermes/config.yaml`` is commonly a symlink into an ops repo), every
-    comment kept, and a cron tick can never read a new model paired with the
-    old provider. Held under Hermes' own ``_CONFIG_LOCK`` so it cannot
-    interleave with Hermes' config writers in this process. "" removes a key
-    (Hermes then falls back to the chat model / provider). Values go through
-    Hermes' YAML-1.1-safe quoting (``_rt_value``).
-
-    NOT a whole-document re-dump via ``save_config``: that drops every
-    comment. A module-level seam so tests can monkeypatch it.
-    """
-    from ruamel.yaml.comments import CommentedMap
-    from hermes_cli.config import _CONFIG_LOCK, get_config_path
-    from utils.files import _roundtrip_dump, _roundtrip_load, _rt_value
-    cfg_path = get_config_path()
-    with _CONFIG_LOCK:
-        yaml_rt, config = _roundtrip_load(cfg_path)
-        cron = config.get("cron")
-        if not isinstance(cron, CommentedMap):
-            cron = CommentedMap()
-            config["cron"] = cron
-        for key, val in (("model", model), ("model_provider", provider)):
-            if val:
-                cron[key] = _rt_value(val)
-            else:
-                cron.pop(key, None)
-        _roundtrip_dump(cfg_path, yaml_rt, config)
+    """Persist cron.model / cron.model_provider as ONE grouped write through
+    Parley's single config writer (parley_hermes_config: Hermes' mutation
+    lock + config backend — comment-, symlink- and mode-preserving; managed
+    or read-only config refused with 403). "" removes a key (Hermes then
+    falls back to the chat model / provider). Provider is written before
+    model so an outside reader between the two file writes sees the new
+    provider with the OLD model id; in-process readers see neither half
+    (write_keys holds Hermes' config lock across the group). A module-level
+    seam so tests can monkeypatch it."""
+    try:
+        from . import parley_hermes_config as hc
+    except ImportError:
+        import parley_hermes_config as hc  # type: ignore
+    hc.write_keys({"cron.model_provider": provider or None, "cron.model": model or None})
 
 
 # ── views ────────────────────────────────────────────────────────────────
@@ -602,6 +584,8 @@ def apply_bulk_model_update(value: Any) -> Dict[str, Any]:
     try:
         _write_cron_default(model, provider)
     except Exception as e:
+        if getattr(e, "status", None) in (403, 409):
+            raise
         logger.exception("[parley] cron default model persist failed")
         raise JobsValidationError(f"failed to write hermes config: {e}")
 
@@ -637,6 +621,8 @@ async def handle_jobs_bulk_model(adapter, request):
     except JobsValidationError as e:
         return _err(web, 400, "invalid_request_error", str(e))
     except Exception as e:
+        if getattr(e, "status", None) in (403, 409):   # parley_hermes_config.ConfigWriteRefused
+            return _err(web, e.status, "invalid_request_error", str(e))
         logger.exception("[parley] bulk model update failed")
         return _err(web, 500, "server_error", str(e))
     return web.json_response(payload)

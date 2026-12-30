@@ -75,6 +75,11 @@ except ImportError:  # pragma: no cover
 
 logger = logging.getLogger(__name__)
 
+try:
+    from . import parley_hermes_config as _hermes_config
+except ImportError:  # loaded as a top-level module (tests, ad-hoc)
+    import parley_hermes_config as _hermes_config  # type: ignore
+
 
 class SettingsValidationError(ValueError):
     """Raised by apply_setting when the value is invalid for the
@@ -448,9 +453,7 @@ def _selected(cfg: Dict[str, Any], path: str) -> str:
 def _write_selected_marker(path: str, value: str) -> None:
     """Persist a "Where it runs" pin with hermes' comment-preserving
     single-key writer (save_config would strip the annotated config)."""
-    from hermes_cli.config import get_config_path
-    from utils import atomic_roundtrip_yaml_update
-    atomic_roundtrip_yaml_update(get_config_path(), path, value)
+    _hermes_config.write_keys({path: value})
 
 
 def _profile_memory(cfg: Dict[str, Any], env: Dict[str, str]) -> Tuple[str, Dict[str, Any]]:
@@ -913,7 +916,12 @@ def _cron_model_value(cfg: Dict[str, Any]) -> str:
     cron = cfg.get("cron") if isinstance(cfg.get("cron"), dict) else {}
     model = str(cron.get("model") or "").strip()
     provider = str(cron.get("model_provider") or "").strip()
-    return _cron_option_value(provider or "openrouter", model) if model else ""
+    if not provider:
+        # Hermes then resolves the provider from the chat model's config
+        # (cron.scheduler._resolve_job_runtime: requested=None), else OpenRouter.
+        chat = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
+        provider = str(chat.get("provider") or "").strip() or "openrouter"
+    return _cron_option_value(provider, model) if model else ""
 
 
 def _cron_model_setting(cfg: Dict[str, Any], catalog: List[Dict[str, Any]], chat_value: str) -> Dict[str, Any]:
@@ -986,6 +994,8 @@ def apply_cron_model_setting(value: Any) -> Dict[str, Any]:
         import parley_route_jobs as jobs  # type: ignore
     try:
         jobs._write_cron_default(model, provider)
+    except _hermes_config.ConfigWriteRefused:
+        raise
     except Exception as err:
         logger.exception("[parley] cron model persist failed")
         raise SettingsValidationError(f"failed to write hermes config: {err}") from err
@@ -1126,9 +1136,9 @@ def apply_preferred_models_setting(value: Any) -> Dict[str, Any]:
         if not isinstance(sk, dict):
             sk = {}
             cfg["parley"] = sk
-        sk["preferred_models"] = cleaned
-        from hermes_cli.config import save_config
-        save_config(cfg)
+        _hermes_config.write_keys({"parley.preferred_models": cleaned})
+    except _hermes_config.ConfigWriteRefused:
+        raise
     except Exception as e:
         logger.exception("[parley] preferred_models persist failed")
         raise SettingsValidationError(f"failed to write hermes config: {e}")
@@ -1331,7 +1341,6 @@ def apply_model_setting(value: Any) -> Dict[str, Any]:
     # Persist resolved model+provider+base_url to config.yaml so
     # the change survives restart.
     try:
-        from hermes_cli.config import save_config
         cfg.setdefault("model", {})
         if not isinstance(cfg["model"], dict):
             cfg["model"] = {"default": cfg["model"]}
@@ -1341,7 +1350,9 @@ def apply_model_setting(value: Any) -> Dict[str, Any]:
         if result.base_url:
             cfg["model"]["base_url"] = result.base_url
         _mirror_model_into_active_profile(cfg)
-        save_config(cfg)
+        _hermes_config.write_document(cfg)
+    except _hermes_config.ConfigWriteRefused:
+        raise
     except Exception as e:
         logger.warning("[parley] failed to persist model to config.yaml: %s", e)
 
@@ -1366,9 +1377,6 @@ def apply_model_connection(provider: str, model: str, *, base_url: str = "", key
     provider, model = str(provider or "").strip(), str(model or "").strip()
     if not provider or not model:
         raise SettingsValidationError("provider and model are required")
-    from hermes_cli.config import get_config_path
-    from utils import atomic_roundtrip_yaml_update
-    cfg_path = get_config_path()
     block: Dict[str, str] = {"default": model, "provider": provider}
     if base_url:
         block["base_url"] = base_url.strip()
@@ -1377,16 +1385,15 @@ def apply_model_connection(provider: str, model: str, *, base_url: str = "", key
     cfg = read_hermes_config()
     if not isinstance(cfg.get("model"), dict) and cfg.get("model") is not None:
         # A scalar `model: name` cannot take sub-keys; replace it whole.
-        atomic_roundtrip_yaml_update(cfg_path, "model", dict(block))
+        _hermes_config.write_keys({"model": dict(block)})
     else:
-        for key in ("default", "provider", "base_url", "key_env"):
-            atomic_roundtrip_yaml_update(cfg_path, f"model.{key}", block.get(key))
+        _hermes_config.write_keys({f"model.{key}": block.get(key) for key in ("default", "provider", "base_url", "key_env")})
     try:
         if rp._get_path(cfg, rp.PROFILES_PATH):
             active = rp.read_active_profile(cfg)
             profiles = rp._get_path(cfg, rp.PROFILES_PATH)
             if isinstance(profiles, dict) and isinstance(profiles.get(active), dict):
-                atomic_roundtrip_yaml_update(cfg_path, f"{rp.PROFILES_PATH}.{active}.model", dict(block))
+                _hermes_config.write_keys({f"{rp.PROFILES_PATH}.{active}.model": dict(block)})
     except Exception as e:  # never fail a connection over the mirror
         logger.warning("[parley] setup: runtime-profile model mirror skipped: %s", e)
     return block
@@ -1524,8 +1531,7 @@ def _write_hermes_config(cfg: Dict[str, Any]) -> None:
     deployment ~/.hermes/config.yaml is a symlink into the owner's own config
     repo, and any writer that renames over the LINK turns it into a plain
     file and silently orphans the repo copy."""
-    from hermes_cli.config import save_config
-    save_config(cfg)
+    _hermes_config.write_document(cfg)
 
 
 def _write_hermes_env(updates: Any) -> None:
@@ -1765,6 +1771,11 @@ async def handle_update(adapter, request: "web.Request") -> "web.Response":
         return web.json_response(
             {"error": {"type": "invalid_request_error", "message": str(e)}},
             status=404,
+        )
+    except _hermes_config.ConfigWriteRefused as e:
+        return web.json_response(
+            {"error": {"type": "invalid_request_error", "message": str(e)}},
+            status=e.status,
         )
     except Exception as e:
         logger.exception("[parley] settings apply failed: %s", sid)

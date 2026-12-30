@@ -88,14 +88,10 @@ def test_a_custom_provider_with_a_colon_round_trips(cfg):
     assert c["model"] == "local-model" and c["model_provider"] == "custom:local-fallback"
 
 
-def test_write_keeps_comments_and_the_symlink_in_one_write(cfg, monkeypatch):
-    import utils.files as uf
-    dumps = []
-    real_dump = uf._roundtrip_dump
-    monkeypatch.setattr(uf, "_roundtrip_dump", lambda *a, **k: (dumps.append(1), real_dump(*a, **k)))
+def test_write_keeps_comments_and_the_symlink(cfg):
+    # (grouping + Hermes' lock: test_writes_go_through_hermes_config_backend_under_its_mutation_lock)
     out = settings.apply_setting("cron_model", V("cloud-provider", "model-b"))
     assert out["id"] == "cron_model" and json.loads(out["value"]) == ["cloud-provider", "model-b"]
-    assert len(dumps) == 1, "model and provider must change in ONE config write"
     assert cfg["link"].is_symlink()
     text = cfg["real"].read_text()
     assert "# hand-maintained config — keep these comments" in text and "# scheduled jobs" in text and "# the chat model" in text
@@ -152,3 +148,69 @@ def test_a_job_pin_with_a_colon_provider_resolves_from_the_catalog(monkeypatch):
     monkeypatch.setattr(hcfg, "get_config_path", lambda: __import__("pathlib").Path("/nonexistent/config.yaml"))
     assert jobs_route._resolve_pin("custom:local-fallback:local-model") == ("local-model", "custom:local-fallback")
     assert seen["explicit_provider"] == "custom:local-fallback" and seen["raw_input"] == "local-model"
+
+
+# ── round 2 ──────────────────────────────────────────────────────────────
+
+def test_cron_value_without_a_provider_follows_the_chat_models_provider():
+    cfg = {"model": {"default": "model-b", "provider": "cloud-provider"}, "cron": {"model": "model-a"}}
+    assert json.loads(settings._cron_model_setting(cfg, CATALOG, "")["value"]) == ["cloud-provider", "model-a"]
+
+
+def test_writes_go_through_hermes_config_backend_under_its_mutation_lock(cfg, monkeypatch):
+    import hermes_cli.config_backend as cb
+    seen = []
+    real = cb.write_config_keys
+
+    def spy(path, updates):
+        seen.append((dict(updates), cb.CONFIG_MUTATION_LOCK._is_owned()))
+        return real(path, updates)
+    monkeypatch.setattr(cb, "write_config_keys", spy)
+    settings.apply_setting("cron_model", V("cloud-provider", "model-b"))
+    assert seen == [({"cron.model_provider": "cloud-provider", "cron.model": "model-b"}, True)]
+    assert cfg["link"].is_symlink() and "# scheduled jobs" in cfg["real"].read_text()
+
+
+def test_a_managed_config_is_refused_with_403_and_untouched(cfg, monkeypatch):
+    import hermes_cli.config as hcfg
+    from .. import parley_hermes_config as phc
+    monkeypatch.setattr(hcfg, "is_managed", lambda: True)
+    with pytest.raises(phc.ConfigWriteRefused) as err:
+        settings.apply_setting("cron_model", V("cloud-provider", "model-b"))
+    assert err.value.status == 403 and "managed" in str(err.value)
+    assert cfg["real"].read_text() == CONFIG
+
+
+def test_a_read_only_config_is_refused_with_403(cfg):
+    import os
+    from .. import parley_hermes_config as phc
+    d = cfg["real"].parent
+    os.chmod(d, 0o555)
+    try:
+        with pytest.raises(phc.ConfigWriteRefused) as err:
+            settings.apply_setting("cron_model", V("cloud-provider", "model-b"))
+        assert err.value.status == 403 and "read-only" in str(err.value)
+    finally:
+        os.chmod(d, 0o755)
+    assert cfg["real"].read_text() == CONFIG
+
+
+def test_the_settings_route_answers_a_refusal_with_its_status(monkeypatch):
+    import asyncio
+    from .. import parley_hermes_config as phc
+
+    def refuse(sid, value):
+        raise phc.ConfigWriteRefused(409, "this setting is locked by the config backend")
+    monkeypatch.setattr(settings, "apply_setting", refuse)
+
+    class Req:
+        match_info = {"id": "cron_model"}
+
+        async def json(self):
+            return {"value": ""}
+
+    class Adapter:
+        def _check_http_auth(self, r):
+            return True
+    resp = asyncio.run(settings.handle_update(Adapter(), Req()))
+    assert resp.status == 409 and json.loads(resp.text)["error"]["message"] == "this setting is locked by the config backend"

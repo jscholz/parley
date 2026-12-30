@@ -27,6 +27,7 @@
  */
 
 import { confirmDialog } from './confirmDialog.ts';
+import { schemaLoading } from './agentSettings.ts';
 import {
   type ConsoleLine, type ConsolePage, type DiagnosisFix, type FailureGroup, type JobDef, type JobOption, type JobsPayload,
   type RunDiagnosis, type RunView,
@@ -101,9 +102,11 @@ function cardFor(jobId: string): HTMLElement | null {
 
 async function submit(job: JobDef, body: Record<string, unknown>, card: HTMLElement) {
   card.classList.add('cron-job-busy');
+  editGen++;
   try {
     const adapter = await getAdapter();
     const updated: JobDef = await adapter.updateJob(job.id, body);
+    editGen++;
     if (payload) payload.data = mergeJob(payload.data, updated);
     renderCard(updated, card);
     scheduleReload();   // a pause/model change can end a shared failure: the agent recomputes the groups
@@ -120,9 +123,11 @@ async function submit(job: JobDef, body: Record<string, unknown>, card: HTMLElem
  *  A 409 ("already running") is a notice on the card, not an alert. */
 async function runNow(job: JobDef, card: HTMLElement, note?: string) {
   card.classList.add('cron-job-busy');
+  editGen++;
   try {
     const adapter = await getAdapter();
     const updated: JobDef = await adapter.runJob(job.id, note ? { note } : {});
+    editGen++;
     if (payload) payload.data = mergeJob(payload.data, updated);
     renderCard(updated, card);
     ensureTicking();
@@ -146,9 +151,11 @@ async function deleteJob(job: JobDef, card: HTMLElement) {
   });
   if (!ok) return;
   card.classList.add('cron-job-busy');
+  editGen++;
   try {
     const adapter = await getAdapter();
     await adapter.deleteJob(job.id);
+    editGen++;
     if (payload) {
       payload.data = payload.data.filter((j) => j.id !== job.id);
       // Until the reload lands, never show a notice that still counts the deleted job.
@@ -231,21 +238,33 @@ async function applyFix(fix: DiagnosisFix) {
   if (!fix.setting_key) return;
   if (openJobId !== null) showList();
   const ctl = await settingControl(fix.setting_key);
+  if (!onTasksList()) return;   // the user moved on while we waited: never steal focus
   if (ctl) { focusControl(ctl); return; }
-  // The agent's settings never arrived: the fleet-wide picker is the next best place.
+  // This agent has no such row: the fleet-wide picker is the next best place.
   const bulk = document.getElementById('cron-bulk-model-select');
   if (bulk && fix.setting_key === 'cron_model') focusControl(bulk);
 }
 
-/** The agent settings control for `id`, waiting (bounded) for the settings
- *  schema to land when the notice was clicked before it had. */
+/** Settings is open on the Tasks list (not a job page, not closed). */
+function onTasksList(): boolean {
+  const section = document.getElementById('settings-group-tasks');
+  return openJobId === null && settingsOpen() && !!section && !section.hidden && !section.classList.contains('folded');
+}
+
+function settingsOpen(): boolean {
+  return !!document.getElementById('settings')?.classList.contains('on');
+}
+
+/** The agent settings control for `id`. Waits only while a settings-schema
+ *  load is actually in flight (bounded); once it has settled without the
+ *  row, answers null at once. */
 async function settingControl(id: string): Promise<HTMLElement | null> {
   const find = () => document.getElementById(`agent-set-${id}`) as HTMLElement | null;
-  if (find()) return find();
+  if (find() || !schemaLoading()) return find();
   await new Promise<void>((resolve) => {
-    const done = () => { window.removeEventListener('agent-schema-loaded', done); clearTimeout(t); resolve(); };
+    const done = () => { window.removeEventListener('agent-schema-settled', done); clearTimeout(t); resolve(); };
     const t = setTimeout(done, SETTINGS_WAIT_MS);
-    window.addEventListener('agent-schema-loaded', done);
+    window.addEventListener('agent-schema-settled', done);
   });
   return find();
 }
@@ -403,6 +422,7 @@ function onJobRunEnvelope(ev: Event) {
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 /** Coalesce run-finished refreshes (several jobs often finish together). */
 function scheduleReload() {
+  if (!settingsOpen()) return;   // opening Settings loads afresh
   if (reloadTimer) return;
   reloadTimer = setTimeout(() => { reloadTimer = null; void load(); }, RELOAD_DEBOUNCE_MS);
 }
@@ -802,9 +822,11 @@ async function submitBulkModel(value: string, wrap: HTMLElement, label?: string)
   } catch { /* no dialog available (tests/headless): proceed */ }
   if (!ok) { renderCronBody(); return; }   // re-render resets the <select> to the real state
   wrap.classList.add('cron-job-busy');
+  editGen++;
   try {
     const adapter = await getAdapter();
     payload = await adapter.setAllJobsModel(value);
+    editGen++;
     // "Model for all jobs" also rewrites cron.model: the row above must follow.
     void import('./agentSettings.ts').then((m) => m.load()).catch(() => {});
   } catch (e: any) {
@@ -873,10 +895,26 @@ function renderCronBody() {
   try { window.dispatchEvent(new CustomEvent('cron-jobs-loaded', { detail: { count: payload!.data.length } })); } catch {}
 }
 
-/** Fetch + render. Idempotent; errors leave the previous render in place.
+/** Bumped by every edit (before and after its request): a job-list read
+ *  that started under an older generation is stale and gets re-done. */
+let editGen = 0;
+let loadInFlight: Promise<void> | null = null;
+let loadQueued = false;
+
+/** Fetch + render, single-flight: calls during a load collapse into one
+ *  trailing load; a read overtaken by an edit is discarded and re-read. */
+export function load(): Promise<void> {
+  if (loadInFlight) { loadQueued = true; return loadInFlight; }
+  loadInFlight = (async () => {
+    do { loadQueued = false; await loadOnce(); } while (loadQueued);
+  })().finally(() => { loadInFlight = null; });
+  return loadInFlight;
+}
+
+/** One fetch + render. Idempotent; errors leave the previous render in place.
  *  A job's page stays open across a refresh (the panel reloads on open and
  *  close) and is redrawn from the fresh data. */
-export async function load() {
+async function loadOnce() {
   bindLive();
   const host = document.getElementById('cron-jobs-host');
   const section = document.getElementById('settings-group-tasks');
@@ -884,7 +922,9 @@ export async function load() {
   const adapter = await getAdapter();
   if (!adapter?.listJobs) return;
   let fresh: JobsPayload | null;
+  const gen = editGen;
   try { fresh = await adapter.listJobs(); } catch { return; }
+  if (gen !== editGen) { loadQueued = true; return; }   // an edit landed meanwhile: this read is stale
   payload = fresh;
   const ph = section.querySelector<HTMLElement>('[data-cron-placeholder]');
   if (fresh === null || fresh.data.length === 0) {
