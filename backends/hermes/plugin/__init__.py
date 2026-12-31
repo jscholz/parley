@@ -643,141 +643,16 @@ class ParleyAdapter(BasePlatformAdapter):
             emit_envelope=lambda env: _route_events.publish_out_of_turn(self, env),
             send_envelope=self._safe_send_envelope,
             vapid_subject=vapid_subject,
-            # Bearer-token check for routes that mutate agent state (the
-            # scheduled-jobs extension); the push/unread siblings stay
-            # loopback-only + unauthenticated as before.
+            # Bearer-token check. Every route but /health requires it
+            # (2026-12-31): loopback is not a credential — a tokenless test
+            # of the box's backup tool pushed real alerts through
+            # /v1/push/system, as a sandbox once rewrote settings.
             check_http_auth=self._check_http_auth,
+            # This adapter's own address, for child processes it starts
+            # (Settings > Health > Run) that talk back to it.
+            platform_url=self._self_url(),
         )
-        _sroutes.register_routes(self._app, ctx)
-
-        self._app.router.add_get("/health", self._handle_health)
-        # Also expose at `/v1/health` so the parley proxy can hit a
-        # plugin-served path (rather than the gateway's built-in
-        # /health). On openclaw, the bare /health is owned by the
-        # gateway itself and plugins can't shadow it — so the proxy's
-        # healthcheck has to target a plugin-namespaced path to
-        # actually verify "is the parley plugin loaded?" instead of
-        # "is the gateway process up?". Same handler on both paths
-        # keeps hermes side trivial.
-        self._app.router.add_get("/v1/health", self._handle_health)
-        # ── Agent contract HTTP routes ────────────────────────────────
-        # OAI-Responses-shape surface the proxy talks to. See
-        # docs/ABSTRACT_AGENT_PROTOCOL.md for the canonical reference.
-        from . import parley_route_conversations as _route_conv
-        self._app.router.add_get(
-            "/v1/conversations",
-            lambda r: _route_conv.handle_list(self, r),
-        )
-        from . import parley_route_items as _route_items
-        self._app.router.add_get(
-            "/v1/conversations/{id}/items",
-            lambda r: _route_items.handle_get_items(self, r),
-        )
-        # One row, full content — the transcript page carries tool output
-        # truncated to a preview (2026-10-12); the PWA fetches the rest here.
-        self._app.router.add_get(
-            "/v1/conversations/{id}/items/{item_id}",
-            lambda r: _route_items.handle_get_item(self, r),
-        )
-        self._app.router.add_delete(
-            "/v1/conversations/{id}",
-            lambda r: _route_conv.handle_delete(self, r),
-        )
-        # Cross-device session rename. Local-IDB userTitle stamping
-        # remains the source of truth from the originating device, but
-        # this PATCH writes through to state.db so other connected
-        # clients (Mac + iPhone) see the new title via the existing
-        # session_changed envelope on /v1/events.
-        self._app.router.add_patch(
-            "/v1/conversations/{id}",
-            lambda r: _route_conv.handle_rename(self, r),
-        )
-        # Gateway extension: cross-platform enumeration. Optional second
-        # contract (`/v1/gateway/*`) the proxy probes-and-falls-back on.
-        # Implemented here because hermes IS a gateway — telegram, slack,
-        # whatsapp etc. live behind the same state.db. Stub agents and
-        # single-channel agents simply don't expose this prefix; the
-        # proxy 404s gracefully back to `/v1/conversations`.
-        self._app.router.add_get(
-            "/v1/gateway/conversations",
-            lambda r: _route_conv.handle_list_gateway(self, r),
-        )
-        # Background work (async delegations): stop all of one chat's.
-        from . import parley_background as _background
-        self._app.router.add_post(
-            "/v1/background/stop",
-            lambda r: _background.handle_stop(self, r),
-        )
-        # Turn dispatch + out-of-turn event channel.
-        from . import parley_route_responses as _route_resp
-        self._app.router.add_post(
-            "/v1/responses",
-            lambda r: _route_resp.handle_responses(self, r),
-        )
-        from . import parley_route_events as _route_events
-        self._app.router.add_get(
-            "/v1/events",
-            lambda r: _route_events.handle_events(self, r),
-        )
-        # Optional settings extension. Today: a single "model" enum
-        # entry that wraps hermes config + the openrouter catalog,
-        # filtered by PARLEY_PREFERRED_MODELS. Adding more
-        # (persona, temperature, ...) is purely additive: extend
-        # _build_settings_schema + _apply_setting.
-        from . import parley_route_settings as _route_settings
-        self._app.router.add_get(
-            "/v1/settings/schema",
-            lambda r: _route_settings.handle_schema(self, r),
-        )
-        self._app.router.add_post(
-            "/v1/settings/{id}",
-            lambda r: _route_settings.handle_update(self, r),
-        )
-        # Slash-command catalog. Surfaced as JSON so the PWA composer
-        # can render an autocomplete popover from the same registry the
-        # CLI / Telegram / Slack consume. See proposal in the parley
-        # repo's slashCommands.ts module.
-        self._app.router.add_get(
-            "/v1/commands", self._handle_list_commands
-        )
-        # Auxiliary-model advertisement. Hermes auto-routes media_urls
-        # through `_enrich_message_with_vision` → `vision_analyze_tool`
-        # → `auxiliary.vision` (see hermes-agent gateway/run.py:8275),
-        # so the primary model never has to support vision directly.
-        # Surface the configured auxiliary so the PWA can enable the
-        # attachment button when the primary is text-only — without
-        # this advertisement the button would stay disabled even though
-        # the upload would actually work end-to-end.
-        self._app.router.add_get(
-            "/v1/parley/auxiliary-models",
-            lambda r: _route_settings.handle_auxiliary_models(self, r),
-        )
-        # Model capability lookup — ground truth from hermes's models.dev
-        # registry. Replaces the previous OpenRouter-catalog fetch +
-        # regex-fallback in parley. Same data hermes consults at request
-        # time for native-vs-text image routing.
-        self._app.router.add_get(
-            "/v1/parley/model-capabilities",
-            lambda r: _route_settings.handle_model_capabilities(self, r),
-        )
-        # Large-file staging (task #158). Raw-bytes upload → upload_id;
-        # the PWA references the id in its next turn's `attachments`
-        # entry instead of inlining a base64 `content`. See
-        # parley_route_upload + the upload_id branch in
-        # _materialize_attachments.
-        from . import parley_route_upload as _route_upload
-        self._app.router.add_post(
-            "/v1/parley/upload",
-            lambda r: _route_upload.handle_upload(self, r),
-        )
-        # Cross-conversation FTS5 search. Reads against the same
-        # messages_fts virtual table hermes_state.SessionDB maintains
-        # — the index is hermes-owned, we just SELECT against it.
-        # Returns the SearchResult shape (sessions+hits) the cmd+K
-        # palette already consumes.
-        self._app.router.add_get(
-            "/v1/conversations/search", self._handle_search_conversations
-        )
+        self._mount_http_routes(self._app, ctx)
 
         from .parley_access_log import PathOnlyAccessLogger, install_log_redaction
         install_log_redaction()
@@ -850,6 +725,150 @@ class ParleyAdapter(BasePlatformAdapter):
             )
         self._start_background_monitor()
         return True
+
+    def _mount_http_routes(self, app: "web.Application", ctx: Any) -> None:
+        """Every HTTP route this adapter serves, in one place.
+
+        Split out of connect() so a test can mount the exact production route
+        table on a bare Application and assert that each route refuses a
+        request without the bearer token (tests/test_route_auth_inventory.py).
+        """
+        from . import parley_routes as _sroutes  # noqa: WPS433
+        _sroutes.register_routes(app, ctx)
+
+        app.router.add_get("/health", self._handle_health)
+        # Also expose at `/v1/health` so the parley proxy can hit a
+        # plugin-served path (rather than the gateway's built-in
+        # /health). On openclaw, the bare /health is owned by the
+        # gateway itself and plugins can't shadow it — so the proxy's
+        # healthcheck has to target a plugin-namespaced path to
+        # actually verify "is the parley plugin loaded?" instead of
+        # "is the gateway process up?". Same handler on both paths
+        # keeps hermes side trivial.
+        # NOTE: register_routes above already mounted GET /v1/health (the
+        # token-gated Health-section list, parley_route_health.py) and
+        # aiohttp serves the FIRST match, so this registration never
+        # answers. The open health probe is the bare /health.
+        app.router.add_get("/v1/health", self._handle_health)
+        # ── Agent contract HTTP routes ────────────────────────────────
+        # OAI-Responses-shape surface the proxy talks to. See
+        # docs/ABSTRACT_AGENT_PROTOCOL.md for the canonical reference.
+        from . import parley_route_conversations as _route_conv
+        app.router.add_get(
+            "/v1/conversations",
+            lambda r: _route_conv.handle_list(self, r),
+        )
+        from . import parley_route_items as _route_items
+        app.router.add_get(
+            "/v1/conversations/{id}/items",
+            lambda r: _route_items.handle_get_items(self, r),
+        )
+        # One row, full content — the transcript page carries tool output
+        # truncated to a preview (2026-10-12); the PWA fetches the rest here.
+        app.router.add_get(
+            "/v1/conversations/{id}/items/{item_id}",
+            lambda r: _route_items.handle_get_item(self, r),
+        )
+        app.router.add_delete(
+            "/v1/conversations/{id}",
+            lambda r: _route_conv.handle_delete(self, r),
+        )
+        # Cross-device session rename. Local-IDB userTitle stamping
+        # remains the source of truth from the originating device, but
+        # this PATCH writes through to state.db so other connected
+        # clients (Mac + iPhone) see the new title via the existing
+        # session_changed envelope on /v1/events.
+        app.router.add_patch(
+            "/v1/conversations/{id}",
+            lambda r: _route_conv.handle_rename(self, r),
+        )
+        # Gateway extension: cross-platform enumeration. Optional second
+        # contract (`/v1/gateway/*`) the proxy probes-and-falls-back on.
+        # Implemented here because hermes IS a gateway — telegram, slack,
+        # whatsapp etc. live behind the same state.db. Stub agents and
+        # single-channel agents simply don't expose this prefix; the
+        # proxy 404s gracefully back to `/v1/conversations`.
+        app.router.add_get(
+            "/v1/gateway/conversations",
+            lambda r: _route_conv.handle_list_gateway(self, r),
+        )
+        # Background work (async delegations): stop all of one chat's.
+        from . import parley_background as _background
+        app.router.add_post(
+            "/v1/background/stop",
+            lambda r: _background.handle_stop(self, r),
+        )
+        # Turn dispatch + out-of-turn event channel.
+        from . import parley_route_responses as _route_resp
+        app.router.add_post(
+            "/v1/responses",
+            lambda r: _route_resp.handle_responses(self, r),
+        )
+        from . import parley_route_events as _route_events
+        app.router.add_get(
+            "/v1/events",
+            lambda r: _route_events.handle_events(self, r),
+        )
+        # Optional settings extension. Today: a single "model" enum
+        # entry that wraps hermes config + the openrouter catalog,
+        # filtered by PARLEY_PREFERRED_MODELS. Adding more
+        # (persona, temperature, ...) is purely additive: extend
+        # _build_settings_schema + _apply_setting.
+        from . import parley_route_settings as _route_settings
+        app.router.add_get(
+            "/v1/settings/schema",
+            lambda r: _route_settings.handle_schema(self, r),
+        )
+        app.router.add_post(
+            "/v1/settings/{id}",
+            lambda r: _route_settings.handle_update(self, r),
+        )
+        # Slash-command catalog. Surfaced as JSON so the PWA composer
+        # can render an autocomplete popover from the same registry the
+        # CLI / Telegram / Slack consume. See proposal in the parley
+        # repo's slashCommands.ts module.
+        app.router.add_get(
+            "/v1/commands", self._handle_list_commands
+        )
+        # Auxiliary-model advertisement. Hermes auto-routes media_urls
+        # through `_enrich_message_with_vision` → `vision_analyze_tool`
+        # → `auxiliary.vision` (see hermes-agent gateway/run.py:8275),
+        # so the primary model never has to support vision directly.
+        # Surface the configured auxiliary so the PWA can enable the
+        # attachment button when the primary is text-only — without
+        # this advertisement the button would stay disabled even though
+        # the upload would actually work end-to-end.
+        app.router.add_get(
+            "/v1/parley/auxiliary-models",
+            lambda r: _route_settings.handle_auxiliary_models(self, r),
+        )
+        # Model capability lookup — ground truth from hermes's models.dev
+        # registry. Replaces the previous OpenRouter-catalog fetch +
+        # regex-fallback in parley. Same data hermes consults at request
+        # time for native-vs-text image routing.
+        app.router.add_get(
+            "/v1/parley/model-capabilities",
+            lambda r: _route_settings.handle_model_capabilities(self, r),
+        )
+        # Large-file staging (task #158). Raw-bytes upload → upload_id;
+        # the PWA references the id in its next turn's `attachments`
+        # entry instead of inlining a base64 `content`. See
+        # parley_route_upload + the upload_id branch in
+        # _materialize_attachments.
+        from . import parley_route_upload as _route_upload
+        app.router.add_post(
+            "/v1/parley/upload",
+            lambda r: _route_upload.handle_upload(self, r),
+        )
+        # Cross-conversation FTS5 search. Reads against the same
+        # messages_fts virtual table hermes_state.SessionDB maintains
+        # — the index is hermes-owned, we just SELECT against it.
+        # Returns the SearchResult shape (sessions+hits) the cmd+K
+        # palette already consumes.
+        app.router.add_get(
+            "/v1/conversations/search", self._handle_search_conversations
+        )
+
 
     async def disconnect(self) -> None:
         """Stop accepting new connections, close the active proxy client."""
@@ -1756,6 +1775,15 @@ class ParleyAdapter(BasePlatformAdapter):
     # The same in-process state.db reads the session poller does back
     # them; no separate direct-state access path needed.
 
+    def _self_url(self) -> str:
+        """http://<host>:<port> of this adapter as a local client reaches it."""
+        host = (self._host or "").strip() or "127.0.0.1"
+        if host in ("0.0.0.0", "::"):
+            host = "127.0.0.1"
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"http://{host}:{self._port}"
+
     def _check_http_auth(self, request: "web.Request") -> bool:
         """Validate ``Authorization: Bearer <token>``. Constant-time."""
         import hmac
@@ -1764,7 +1792,9 @@ class ParleyAdapter(BasePlatformAdapter):
         if not header.startswith("Bearer "):
             return False
         provided = header[len("Bearer ") :].strip()
-        return hmac.compare_digest(provided, self._token)
+        if not provided or not self._token:
+            return False
+        return hmac.compare_digest(provided.encode(), self._token.encode())
 
 
     # ------------------------------------------------------------------

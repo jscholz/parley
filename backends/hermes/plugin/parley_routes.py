@@ -15,6 +15,16 @@ fields:
   - emit_envelope     : callable(env: Dict) → publishes to /v1/events
   - send_envelope     : optional async callable(env: Dict) → normal adapter fan-out
   - vapid_subject     : str (passed through for vapid-public-key)
+  - check_http_auth   : callable(request) → bool, the adapter's bearer check
+
+Every route here requires the bearer token (2026-12-31). They used to be
+"loopback-only + unauthenticated"; loopback is not a credential — a test
+of the box's backup tool posted to /v1/push/system with no token and two
+"Backups are failing" alerts reached a real phone, the same class as the
+2026-10-29 settings clobber. ``register_routes`` wraps each handler in
+``_require_token``, which fails CLOSED: a ctx without a checker serves
+nothing. The handlers themselves stay token-agnostic so unit tests can
+call them directly.
 """
 
 from __future__ import annotations
@@ -57,6 +67,18 @@ async def _read_json(request: web.Request) -> Dict[str, Any]:
 
 def _json(data: Any, status: int = 200) -> web.Response:
     return web.json_response(data, status=status)
+
+
+def _require_token(ctx, handler):
+    """Route-level bearer gate: 401 before the handler (and its side
+    effects) runs. Fails closed when ``ctx`` carries no checker."""
+    async def guarded(request: web.Request) -> web.StreamResponse:
+        check = getattr(ctx, "check_http_auth", None)
+        if check is None or not check(request):
+            return _json({"error": "unauthorized"}, status=401)
+        return await handler(ctx, request)
+    guarded.__name__ = getattr(handler, "__name__", "guarded")
+    return guarded
 
 
 # ── Push routes ──────────────────────────────────────────────────────
@@ -638,25 +660,25 @@ async def handle_question_answer(ctx, request: web.Request) -> web.Response:
 
 def register_routes(app: web.Application, ctx) -> None:
     """Mount the plugin's push + unread + pin routes."""
-    app.router.add_get("/v1/push/vapid-public-key", lambda r: handle_vapid_public_key(ctx, r))
-    app.router.add_post("/v1/push/subscribe", lambda r: handle_subscribe(ctx, r))
-    app.router.add_post("/v1/push/unsubscribe", lambda r: handle_unsubscribe(ctx, r))
-    app.router.add_post("/v1/push/subscribe-native", lambda r: handle_subscribe_native(ctx, r))
-    app.router.add_post("/v1/push/unsubscribe-native", lambda r: handle_unsubscribe_native(ctx, r))
-    app.router.add_get("/v1/push/mutes", lambda r: handle_list_mutes(ctx, r))
-    app.router.add_post("/v1/push/mute", lambda r: handle_mute(ctx, r))
-    app.router.add_get("/v1/push/prefs", lambda r: handle_prefs(ctx, r))
-    app.router.add_post("/v1/push/prefs", lambda r: handle_prefs(ctx, r))
-    app.router.add_get("/v1/push/health", lambda r: handle_push_health(ctx, r))
-    app.router.add_post("/v1/push/visibility", lambda r: handle_visibility(ctx, r))
-    app.router.add_post("/v1/push/test", lambda r: handle_test(ctx, r))
-    app.router.add_post("/v1/push/system", lambda r: handle_system_push(ctx, r))
+    app.router.add_get("/v1/push/vapid-public-key", _require_token(ctx, handle_vapid_public_key))
+    app.router.add_post("/v1/push/subscribe", _require_token(ctx, handle_subscribe))
+    app.router.add_post("/v1/push/unsubscribe", _require_token(ctx, handle_unsubscribe))
+    app.router.add_post("/v1/push/subscribe-native", _require_token(ctx, handle_subscribe_native))
+    app.router.add_post("/v1/push/unsubscribe-native", _require_token(ctx, handle_unsubscribe_native))
+    app.router.add_get("/v1/push/mutes", _require_token(ctx, handle_list_mutes))
+    app.router.add_post("/v1/push/mute", _require_token(ctx, handle_mute))
+    app.router.add_get("/v1/push/prefs", _require_token(ctx, handle_prefs))
+    app.router.add_post("/v1/push/prefs", _require_token(ctx, handle_prefs))
+    app.router.add_get("/v1/push/health", _require_token(ctx, handle_push_health))
+    app.router.add_post("/v1/push/visibility", _require_token(ctx, handle_visibility))
+    app.router.add_post("/v1/push/test", _require_token(ctx, handle_test))
+    app.router.add_post("/v1/push/system", _require_token(ctx, handle_system_push))
 
-    app.router.add_get("/v1/transcript/health", lambda r: handle_transcript_health(ctx, r))
-    app.router.add_post("/v1/transcript/repair", lambda r: handle_transcript_repair(ctx, r))
-    app.router.add_post("/v1/transcript/adopt-orphans", lambda r: handle_transcript_adopt(ctx, r))
+    app.router.add_get("/v1/transcript/health", _require_token(ctx, handle_transcript_health))
+    app.router.add_post("/v1/transcript/repair", _require_token(ctx, handle_transcript_repair))
+    app.router.add_post("/v1/transcript/adopt-orphans", _require_token(ctx, handle_transcript_adopt))
 
-    app.router.add_get("/v1/user-settings", lambda r: handle_user_settings(ctx, r))
+    app.router.add_get("/v1/user-settings", _require_token(ctx, handle_user_settings))
     # Scheduled-jobs extension (Parley "Cron" settings section) — see parley_route_jobs.py.
     try:
         from .parley_route_jobs import register_jobs_routes
@@ -693,7 +715,7 @@ def register_routes(app: web.Application, ctx) -> None:
     except ImportError:
         from parley_route_llm import register_llm_routes  # type: ignore
     register_llm_routes(app, ctx)
-    app.router.add_post("/v1/user-settings", lambda r: handle_user_settings(ctx, r))
+    app.router.add_post("/v1/user-settings", _require_token(ctx, handle_user_settings))
     # Inline artifact cards (2026-12-14): the proxy records every shown
     # document and meeting as a transcript row here.
     try:
@@ -716,19 +738,19 @@ def register_routes(app: web.Application, ctx) -> None:
         from parley_capabilities import register_capabilities_route  # type: ignore
     register_capabilities_route(app, ctx)
 
-    app.router.add_get("/v1/unread", lambda r: handle_unread(ctx, r))
-    app.router.add_post("/v1/unread/seen", lambda r: handle_unread_seen(ctx, r))
-    app.router.add_post("/v1/unread/mark", lambda r: handle_unread_mark(ctx, r))
+    app.router.add_get("/v1/unread", _require_token(ctx, handle_unread))
+    app.router.add_post("/v1/unread/seen", _require_token(ctx, handle_unread_seen))
+    app.router.add_post("/v1/unread/mark", _require_token(ctx, handle_unread_mark))
 
-    app.router.add_get("/v1/pins", lambda r: handle_pins(ctx, r))
-    app.router.add_post("/v1/pins", lambda r: handle_pins(ctx, r))
-    app.router.add_delete("/v1/pins/{chat_id}/{msg_id}", lambda r: handle_pin_delete(ctx, r))
+    app.router.add_get("/v1/pins", _require_token(ctx, handle_pins))
+    app.router.add_post("/v1/pins", _require_token(ctx, handle_pins))
+    app.router.add_delete("/v1/pins/{chat_id}/{msg_id}", _require_token(ctx, handle_pin_delete))
 
-    app.router.add_post("/v1/questions/{question_id}", lambda r: handle_question_answer(ctx, r))
+    app.router.add_post("/v1/questions/{question_id}", _require_token(ctx, handle_question_answer))
 
-    app.router.add_get("/v1/activity", lambda r: handle_activity(ctx, r))
-    app.router.add_post("/v1/activity", lambda r: handle_activity(ctx, r))
-    app.router.add_post("/v1/activity/resolve", lambda r: handle_activity_resolve(ctx, r))
-    app.router.add_post("/v1/activity/seen", lambda r: handle_activity_seen(ctx, r))
-    app.router.add_post("/v1/activity/clear", lambda r: handle_activity_clear(ctx, r))
-    app.router.add_delete("/v1/activity/{item_id}", lambda r: handle_activity_delete(ctx, r))
+    app.router.add_get("/v1/activity", _require_token(ctx, handle_activity))
+    app.router.add_post("/v1/activity", _require_token(ctx, handle_activity))
+    app.router.add_post("/v1/activity/resolve", _require_token(ctx, handle_activity_resolve))
+    app.router.add_post("/v1/activity/seen", _require_token(ctx, handle_activity_seen))
+    app.router.add_post("/v1/activity/clear", _require_token(ctx, handle_activity_clear))
+    app.router.add_delete("/v1/activity/{item_id}", _require_token(ctx, handle_activity_delete))

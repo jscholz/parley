@@ -105,8 +105,18 @@ def read_skills(*, catalog=None, disabled=None) -> List[Dict[str, Any]]:
     return sorted(rows, key=lambda r: (r["category"], r["name"]))
 
 
+def _unauthorized(ctx, request) -> bool:
+    """Bearer gate, the same rule as the sibling extensions: a ctx without a
+    checker (unit tests calling a handler directly) defers; the adapter's
+    ctx always carries one."""
+    check = getattr(ctx, "check_http_auth", None) or getattr(ctx, "_check_http_auth", None)
+    return bool(check) and not check(request)
+
+
 async def handle_usage(ctx, request):
     from aiohttp import web
+    if _unauthorized(ctx, request):
+        return web.Response(status=401, text="invalid token")
     days = clamp_days(request.query.get("days"))
     path = _state_db_path(ctx)
     if not path:
@@ -121,6 +131,8 @@ async def handle_usage(ctx, request):
 
 async def handle_skills(ctx, request):
     from aiohttp import web
+    if _unauthorized(ctx, request):
+        return web.Response(status=401, text="invalid token")
     try:
         rows = await asyncio.get_running_loop().run_in_executor(None, read_skills)
     except Exception as err:

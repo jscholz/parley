@@ -124,6 +124,13 @@ Parley injects the configured token from its proxy when one is set.
 The bridge does not authenticate to the agent directly — it goes
 through the proxy and the proxy adds the token.
 
+The hermes plugin requires it on every route except the liveness probe
+`GET /health` (since 2026-12-31: push, unread, pins, activity, questions
+and transcript-ops were "loopback-only + unauthenticated" until a
+tokenless test posted real alerts through `POST /v1/push/system`).
+Anything else that calls the plugin directly — the box's backup and
+memory checks — sends `PARLEY_PLATFORM_TOKEN`.
+
 ---
 
 ## Conversation lifecycle endpoints

@@ -293,11 +293,12 @@ class BackupToolTest(unittest.TestCase):
     def test_push_goes_to_the_target_the_box_gives(self):
         import http.server
         import threading
-        got = []
+        got, auth = [], []
 
         class Stub(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 got.append((self.path, json.loads(self.rfile.read(int(self.headers["content-length"])))))
+                auth.append(self.headers.get("Authorization"))
                 self.send_response(200)
                 self.end_headers()
 
@@ -308,6 +309,7 @@ class BackupToolTest(unittest.TestCase):
         try:
             # load() clears the target; this module is loaded the way the box runs it.
             os.environ["PARLEY_PLATFORM_URL"] = f"http://127.0.0.1:{srv.server_port}"
+            os.environ["PARLEY_PLATFORM_TOKEN"] = "box-token"   # the plugin refuses /v1/push/system without it
             spec = importlib.util.spec_from_file_location("backup_push", TOOL)
             b = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(b)
@@ -316,9 +318,11 @@ class BackupToolTest(unittest.TestCase):
             b.alert_on_transition("FAIL", "header\nFAIL last-backup — no backup\n")   # once, not twice
         finally:
             os.environ.pop("PARLEY_PLATFORM_URL", None)
+            os.environ.pop("PARLEY_PLATFORM_TOKEN", None)
             srv.shutdown()
         self.assertEqual(len(got), 1)
         self.assertEqual(got[0][0], "/v1/push/system")
+        self.assertEqual(auth, ["Bearer box-token"])
         self.assertEqual((got[0][1]["title"], got[0][1]["tag"]), ("Backups are failing", "parley-backup"))
 
     def test_the_sandbox_refuses_ports_the_test_did_not_open(self):

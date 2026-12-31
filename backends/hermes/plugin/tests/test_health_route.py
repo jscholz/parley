@@ -90,3 +90,23 @@ def test_handlers(state, monkeypatch):
     assert r.status == 200 and json.loads(r.text)["worst"] == "OK"
     assert _run(hr.handle_health_run(_Adapter(), _Request("parley"))).status == 400
     assert _run(hr.handle_health_run(_Adapter(), _Request("nothing"))).status == 404
+
+
+def test_run_hands_the_runner_this_adapters_url_only_when_none_is_set(state, monkeypatch, tmp_path):
+    """Settings > Health > Run starts the box's memory check from the gateway, whose
+    environment need not name PARLEY_PLATFORM_URL; the check no longer guesses a
+    loopback port (2026-12-31), so the adapter passes its own address."""
+    out = tmp_path / "url.txt"
+    runner = tmp_path / "run-url.sh"
+    runner.write_text(f"#!/usr/bin/env bash\necho \"$PARLEY_PLATFORM_URL\" > {out}\nexit 0\n")
+    runner.chmod(runner.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PARLEY_HEALTH_RUNNERS", f"hermes={runner}")
+    monkeypatch.delenv("PARLEY_PLATFORM_URL", raising=False)
+    hr.run_check("hermes", "http://127.0.0.1:9")
+    assert out.read_text().strip() == "http://127.0.0.1:9"
+    monkeypatch.setenv("PARLEY_PLATFORM_URL", "http://box.invalid:1")
+    hr.run_check("hermes", "http://127.0.0.1:9")
+    assert out.read_text().strip() == "http://box.invalid:1", "an explicit target wins"
+    monkeypatch.delenv("PARLEY_PLATFORM_URL")
+    hr.run_check("hermes")
+    assert out.read_text().strip() == "", "no address known: none invented"

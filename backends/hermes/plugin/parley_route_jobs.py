@@ -489,9 +489,9 @@ def _err(web, status: int, err_type: str, message: str):
 
 
 def _unauthorized(ctx, request) -> bool:
-    """The plugin's HTTP app authenticates at the middleware layer; ``register_routes``
-    receives a lightweight context, not the adapter. Honour an explicit checker when the
-    caller provides one (tests, direct adapter use), otherwise defer to the middleware."""
+    """Bearer gate. There is no auth middleware: the adapter's route ctx always
+    carries ``check_http_auth``; a ctx without one (unit tests calling a handler
+    directly) defers. tests/test_route_auth_inventory.py pins the mounted table."""
     check = getattr(ctx, "check_http_auth", None) or getattr(ctx, "_check_http_auth", None)
     return bool(check) and not check(request)
 

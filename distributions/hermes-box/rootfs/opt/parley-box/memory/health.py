@@ -42,8 +42,11 @@ import embedlib  # noqa: E402  (stdlib only)
 HOME = Path(os.environ.get("HERMES_HOME") or "/opt/data")
 STATE_DIR = Path(os.environ.get("PARLEY_HEALTH_STATE_DIR") or HOME / "logs" / "health")
 MEM_URL = "http://127.0.0.1:%s" % (os.environ.get("PARLEY_MEMORY_PORT") or "8765")
-PLATFORM_URL = (os.environ.get("PARLEY_PLATFORM_URL")
-                or "http://127.0.0.1:%s" % (os.environ.get("PARLEY_PLATFORM_PORT") or "8645")).rstrip("/")
+# Only an explicit target: the box sets it (env.sh; the plugin's Health > Run
+# passes its own address). Never a guessed loopback port — on a host running
+# another gateway that port is that gateway, and its pushes reach real phones
+# (2026-12-31, the backup tool). Unset = no relay read, no push.
+PLATFORM_URL = (os.environ.get("PARLEY_PLATFORM_URL") or "").strip().rstrip("/")
 NAME = "memory"
 # Each probe saves into a bank of its own, made for it and deleted by it (review
 # finding 12: a fixed name deleted whatever bank happened to be called that).
@@ -136,6 +139,8 @@ def server_version() -> str:
 
 
 def relay_status() -> Optional[dict]:
+    if not PLATFORM_URL:
+        return None
     try:
         code, body = _http("GET", PLATFORM_URL + "/v1/llm/status", token=_token(), timeout=5)
     except Exception:
@@ -144,6 +149,8 @@ def relay_status() -> Optional[dict]:
 
 
 def check_model(st: Optional[dict]) -> Result:
+    if st is None and not PLATFORM_URL:
+        return "WARN", "model", "PARLEY_PLATFORM_URL is not set — cannot ask the agent which model extraction uses"
     if st is None:
         return "WARN", "model", "the agent is not answering (gateway starting?) — extraction cannot run"
     model = (st.get("connected") or {}).get("model")
@@ -352,6 +359,10 @@ def alert_on_transition(worst: str, report: str) -> None:
         marker.unlink(missing_ok=True)
         return
     if marker.exists():
+        return
+    if not PLATFORM_URL:
+        print("[memory-watch] memory is failing; no push sent (PARLEY_PLATFORM_URL is not set: "
+              "not running inside the box)", file=sys.stderr)
         return
     first = next((ln for ln in report.splitlines() if ln.startswith("FAIL")), "memory check failed")
     try:

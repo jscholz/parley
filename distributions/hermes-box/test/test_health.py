@@ -83,12 +83,68 @@ class HealthTest(unittest.TestCase):
             self.calls.append((method, url))
             return answers.pop(0), {}
         self.h._http = http
+        self.h.PLATFORM_URL = "http://box.invalid:1"   # the box names its target; _http is faked
         self.h.alert_on_transition("FAIL", report)
         self.assertFalse(marker.exists(), "not delivered: no marker")
         self.h.alert_on_transition("FAIL", report)
         self.assertTrue(marker.exists(), "delivered on the retry")
         self.h.alert_on_transition("FAIL", report)
         self.assertEqual(len(self.calls), 2, "and then once only, while it stays FAIL")
+
+    def test_no_target_means_no_push_and_no_guessed_port(self):
+        """2026-12-31: unset PARLEY_PLATFORM_URL used to fall back to 127.0.0.1:8645 —
+        on a host running another gateway, a real phone. Now: one log line, nothing sent."""
+        os.environ.pop("PARLEY_PLATFORM_URL", None)
+        os.environ["PARLEY_PLATFORM_PORT"] = "8645"   # a port alone is not a target
+        try:
+            h = load(self.home)
+        finally:
+            os.environ.pop("PARLEY_PLATFORM_PORT", None)
+        self.assertEqual(h.PLATFORM_URL, "")
+
+        def http(method, url, body=None, token="", timeout=10):
+            self.calls.append((method, url))
+            return 200, {}
+        h._http = http
+        report = "header\nFAIL server — memory server not answering\n"
+        (self.home / "logs" / "health").mkdir(parents=True, exist_ok=True)
+        h.alert_on_transition("FAIL", report)
+        self.assertIsNone(h.relay_status())
+        self.assertEqual(self.calls, [], "nothing sent anywhere")
+        self.assertFalse((self.home / "logs" / "health" / "memory.alerted").exists())
+        self.assertEqual(h.check_model(None)[0], "WARN")
+        self.assertIn("PARLEY_PLATFORM_URL", h.check_model(None)[2])
+
+    def test_push_goes_to_the_target_the_box_gives_with_the_token(self):
+        import http.server
+        import json
+        import threading
+        got = []
+
+        class Stub(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append((self.path, self.headers.get("Authorization"),
+                            json.loads(self.rfile.read(int(self.headers["content-length"])))))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Stub)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            os.environ["PARLEY_PLATFORM_URL"] = f"http://127.0.0.1:{srv.server_port}"
+            os.environ["PARLEY_PLATFORM_TOKEN"] = "box-token"
+            h = load(self.home)
+            (self.home / "logs" / "health").mkdir(parents=True, exist_ok=True)
+            h.alert_on_transition("FAIL", "header\nFAIL server — memory server not answering\n")
+        finally:
+            os.environ.pop("PARLEY_PLATFORM_URL", None)
+            os.environ.pop("PARLEY_PLATFORM_TOKEN", None)
+            srv.shutdown()
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0][:2], ("/v1/push/system", "Bearer box-token"))
+        self.assertEqual(got[0][2]["title"], "Memory is not saving")
 
 
 if __name__ == "__main__":

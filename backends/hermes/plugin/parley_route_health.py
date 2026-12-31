@@ -143,8 +143,13 @@ def list_all() -> List[Dict[str, Any]]:
     return out
 
 
-def run_check(name: str) -> Optional[Dict[str, Any]]:
-    """Re-run one check synchronously (blocking; call from an executor). None = unknown check."""
+def run_check(name: str, platform_url: str = "") -> Optional[Dict[str, Any]]:
+    """Re-run one check synchronously (blocking; call from an executor). None = unknown check.
+
+    ``platform_url`` is this adapter's own address: a runner that talks back to
+    the plugin (the box's memory check reads the relay's status) gets it as
+    PARLEY_PLATFORM_URL when the gateway's environment does not already name
+    one. The runners never guess a loopback port themselves (2026-12-31)."""
     if not _ID_RE.match(name or ""):
         raise HealthValidationError("invalid check id")
     if name.startswith("int-"):
@@ -164,8 +169,10 @@ def run_check(name: str) -> Optional[Dict[str, Any]]:
     argv = shlex.split(runners[name]) + ["--no-alert"]
     started = time.time()
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=_run_timeout(),
-                              env={**os.environ, "H_NO_ALERT": "1"})
+        env = {**os.environ, "H_NO_ALERT": "1"}
+        if platform_url and not env.get("PARLEY_PLATFORM_URL"):
+            env["PARLEY_PLATFORM_URL"] = platform_url
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=_run_timeout(), env=env)
         logger.info("[parley] health run %s rc=%s in %.1fs", name, proc.returncode, time.time() - started)
     except subprocess.TimeoutExpired:
         raise HealthValidationError(f"check '{name}' did not finish within {_run_timeout()}s")
@@ -223,7 +230,7 @@ async def handle_health_run(adapter, request):
         return web.Response(status=401, text="invalid token")
     name = request.match_info.get("check_id", "")
     try:
-        view = await _in_executor(run_check, name)
+        view = await _in_executor(run_check, name, str(getattr(adapter, "platform_url", "") or ""))
     except HealthValidationError as e:
         return _err(web, 400, "invalid_request_error", str(e))
     except Exception as e:
