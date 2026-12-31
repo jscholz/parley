@@ -356,11 +356,19 @@ def fetch_candidates(conn: sqlite3.Connection, q: str, sources: Sequence[str],
     visibility = ""
     if "active" in cols and "compacted" in cols:
         visibility = "AND (m.active = 1 OR m.compacted = 1)"
+    # hermes' display verdict, for the one visibility predicate below.
+    kind_col = "m.display_kind" if "display_kind" in cols else "NULL"
+    if "display_kind" in cols:
+        # Pre-filter in SQL so hidden rows cannot crowd real hits out of
+        # the LIMIT; the Python pass below still decides (same constant).
+        from .parley_message_filters import HIDDEN_DISPLAY_KINDS  # noqa: WPS433
+        kinds = ", ".join("'" + k + "'" for k in sorted(HIDDEN_DISPLAY_KINDS))
+        visibility += f" AND COALESCE(m.display_kind, '') NOT IN ({kinds})"
     link_col = "sml.parley_id" if _has_table(conn, "parley_msg_links") else "NULL"
     link_join = ("LEFT JOIN parley_msg_links sml ON sml.state_db_id = m.id"
                  if _has_table(conn, "parley_msg_links") else "")
     sql = f"""
-        SELECT m.id, m.role, m.content, m.timestamp, m.session_id, {link_col}
+        SELECT m.id, m.role, m.content, m.timestamp, m.session_id, {link_col}, {kind_col}
           FROM messages_fts
           JOIN messages m ON m.id = messages_fts.rowid
           {link_join}
@@ -381,10 +389,17 @@ def fetch_candidates(conn: sqlite3.Connection, q: str, sources: Sequence[str],
         return []
     if not rows:
         return []
+    # A row no transcript shows is no search hit either: hermes'
+    # display_kind='hidden' rows and the message filters' verdict
+    # (parley_message_filters.is_hidden_row — the readers' predicate).
+    from . import parley_message_filters as _mf  # noqa: WPS433
+    rows = [r for r in rows if not _mf.is_hidden_row(r[1], r[2], r[6])]
+    if not rows:
+        return []
     roots = resolve_roots(conn, {r[4] for r in rows})
     allowed = set(sources)
     out: List[Tuple[Any, ...]] = []
-    for (message_id, role, content, timestamp, session_id, parley_id) in rows:
+    for (message_id, role, content, timestamp, session_id, parley_id, _kind) in rows:
         root = roots.get(session_id)
         if root is None or root[1] not in allowed:
             continue

@@ -75,7 +75,7 @@ import time
 from typing import Any, Dict, List, Optional, Set
 
 from .parley_ids import PARLEY_SOURCE
-from .parley_state import _is_compaction_seed, _is_hidden_row
+from .parley_state import _is_compaction_seed, _is_hidden_row, display_cols
 
 logger = logging.getLogger(__name__)
 
@@ -266,8 +266,9 @@ def classify_window_rows(
          claimed with msg_id=NULL (no envelope exists; the comparison
          treats reconcile's legacy:<id> twin as agreement).
       6. the LAST non-excluded plain assistant row ↔ reply_final's
-         msg_*. Content equality NOT required (a row the message
-         filters hide is excluded: it is no one's visible reply). No
+         msg_*. Content equality NOT required (a row
+         parley_message_filters.is_hidden_row hides is excluded: it is
+         no one's visible reply). No
          such row → flag ``final_no_row`` (expected when
          final_response is empty).
       7. leftovers → unclaimed with a reason; background windows claim
@@ -308,6 +309,7 @@ def classify_window_rows(
             "id": rid,
             "role": _row_get(r, "role") or "",
             "content": content,
+            "display_kind": _row_get(r, "display_kind"),
             "tool_call_id": _row_get(r, "tool_call_id") or "",
             "tool_calls": _row_get(r, "tool_calls") or "",
         })
@@ -359,16 +361,24 @@ def classify_window_rows(
                     })
                 else:
                     unclaimed[row["id"]] = "foreign_orchestration"
-            elif _is_hidden_row("assistant", row["content"]):
-                # A line the message filters hide (a "[SILENT]" no-reply
-                # row) is never the turn's visible reply: hermes may send
-                # a fallback for it, and that envelope must keep its own
+            elif _is_hidden_row("assistant", row["content"], row["display_kind"]):
+                # A row no one sees (a "[SILENT]" no-reply line, a row
+                # hermes typed display_kind='hidden' — a held or muted
+                # turn's commentary, the interrupted-reply placeholder)
+                # is never the turn's visible reply: hermes may send a
+                # fallback for it, and that envelope must keep its own
                 # row rather than be linked to one nobody sees.
                 unclaimed[row["id"]] = "hidden"
             else:
                 plain_assistant.append(row)
         elif role == "user":
-            user_rows.append(row)
+            if _is_hidden_row("user", row["content"], row["display_kind"]):
+                # Same for a hidden user row (a steer's model-facing copy,
+                # a heartbeat wake, a compressed-summary carrier): it is
+                # never the user's message, nor a rival candidate for it.
+                unclaimed[row["id"]] = "hidden"
+            else:
+                user_rows.append(row)
         else:
             unclaimed[row["id"]] = "unrecognized_role"
 
@@ -481,7 +491,7 @@ def _window_rows(conn, chat_id: str, source: str, lo: int, hi: int) -> List[Any]
     without for older fixtures."""
     base = (
         "SELECT m.id, m.role, m.content, m.tool_call_id, m.tool_calls, "
-        "m.timestamp{active} "
+        "m.timestamp{active}" + display_cols(conn).replace("{", "{{").replace("}", "}}") + " "
         "FROM messages m JOIN session_root sr ON m.session_id = sr.id "
         "WHERE m.id > ? AND m.id <= ? ORDER BY m.id ASC"
     )

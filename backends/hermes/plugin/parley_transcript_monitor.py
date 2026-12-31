@@ -77,7 +77,8 @@ from .parley_ids import PARLEY_SOURCE
 from .parley_state import (
     _classify_replay_duplicate_state_ids,
     _is_compaction_seed,
-    _is_hidden_row,
+    _row_hidden,
+    display_cols,
     insert_legacy_twin,
 )
 from .parley_turn_linker import _CHAIN_CTE, _connect_state_ro, _row_get
@@ -109,8 +110,9 @@ def _chain_rows(conn, chat_id: str, source: str) -> List[Any]:
     base = (
         _CHAIN_CTE
         + "SELECT m.id, m.role, m.content, m.tool_name, m.tool_call_id, "
-        "m.tool_calls, m.timestamp{cols} "
-        "FROM messages m JOIN session_root sr ON m.session_id = sr.id "
+        "m.tool_calls, m.timestamp{cols}"
+        + display_cols(conn).replace("{", "{{").replace("}", "}}")
+        + " FROM messages m JOIN session_root sr ON m.session_id = sr.id "
         "ORDER BY m.id ASC"
     )
     try:
@@ -176,8 +178,8 @@ def _collect_sync(
             continue  # /undo soft-delete — retracted, not missing.
         if _is_compaction_seed(content):
             continue  # machinery — never served, never missing.
-        if _is_hidden_row(r["role"], content):
-            continue  # filtered row — never served, never missing.
+        if _row_hidden(r):
+            continue  # hidden row (is_hidden_row) — never served, never missing.
         if rid in dup_ids:
             continue  # compaction-replay copy — its original represents it.
         if (r["role"] or "") == "session_meta":

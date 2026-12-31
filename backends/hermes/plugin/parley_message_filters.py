@@ -18,7 +18,11 @@ This module owns the rules; every seam asks it:
       - 'hide':  dropped before it reaches anything — no envelope, no
         bubble, no push, no unread, and skipped on every transcript
         read path (state.db rows and parley.db twins alike).
-  * ``is_hidden(text, role)`` — the read-path predicate.
+  * ``is_hidden_row(role, content, display_kind)`` — the read-path
+    predicate for a STORED row: hermes' own ``display_kind='hidden'``
+    (and ``'steer'``) verdict combined with the text rules. Every
+    reader, unread, search, pins, the importer and the turn linker
+    ask it (``is_hidden(text, role)`` is its text-only half).
 
 A line can also be hidden by WHO put the message it belongs to
 (``origin``, the turn's ``metadata.origin`` on /v1/responses): a
@@ -257,6 +261,8 @@ def classify(text: Optional[str], role: Role = "assistant",
         return "hide"
     if metadata and metadata.get("non_conversational") is True:
         return "hide"
+    if metadata and metadata.get("display_kind") in HIDDEN_DISPLAY_KINDS:
+        return "hide"
     r = match(text, role)
     return r.action if r else "show"
 
@@ -264,6 +270,38 @@ def classify(text: Optional[str], role: Role = "assistant",
 def is_hidden(text: Optional[str], role: Role) -> bool:
     r = match(text, role)
     return bool(r and r.action == "hide")
+
+
+# ── hermes' own display contract for stored rows ─────────────────────
+# hermes types some ``messages`` rows itself in ``display_kind`` (a free
+# TEXT column; NULL = an ordinary row). Present in 0.23.4's schema as well
+# as 1.0.7's (persistence/sqlite/_schema_ddl.py), absent from older
+# state.db files and from many test fixtures — so readers select it with a
+# NULL fallback (parley_state.display_cols) and pass it here.
+#
+#   'hidden' — "no surface paints this row": a held / muted turn's
+#       assistant commentary (agent/session_persistence.py,
+#       agent/stream_delivery.py), the interrupted-reply placeholder,
+#       compressed-summary carriers, heartbeat wakes
+#       (completion_notices/rendering.HEARTBEAT_DISPLAY_KIND), suppressed
+#       delegation results. Never a bubble, never unread, never a reply.
+#   'steer'  — the model-facing copy of a mid-turn /steer (agent/
+#       prompt_builder.STEER_DISPLAY_KIND); the same row the
+#       "steer-injection" text rule hides, typed by hermes.
+#
+# Every other kind is either a timeline event shown as a collapsed line
+# (parley_state.HERMES_EVENT_KINDS) or an ordinary row.
+HIDDEN_DISPLAY_KINDS = frozenset({"hidden", "steer"})
+
+
+def is_hidden_row(role: Optional[str], content: Any, display_kind: Optional[str] = None) -> bool:
+    """THE answer to "is this stored transcript row invisible to the
+    user?" — hermes' own verdict (``display_kind``) combined with the
+    message-filter rules on its text. Every read path, unread, search,
+    pins, the importer and the turn linker ask this one function."""
+    if display_kind in HIDDEN_DISPLAY_KINDS:
+        return True
+    return is_hidden(content if isinstance(content, str) else None, (role or "") or "assistant")
 
 
 def is_pulse(text: Optional[str]) -> bool:

@@ -69,6 +69,8 @@ from .parley_ids import PARLEY_SOURCE
 from .parley_state import (
     _classify_replay_duplicate_state_ids,
     _is_compaction_seed,
+    _row_hidden,
+    display_cols,
     reconcile_from_state_db,
 )
 from .parley_turn_linker import _CHAIN_CTE, _connect_state_ro
@@ -366,7 +368,7 @@ def _audit_chat_sync(
             rows = conn.execute(
                 _CHAIN_CTE
                 + "SELECT m.id, m.role, m.content, m.tool_call_id, "
-                "m.tool_calls, m.timestamp FROM messages m "
+                "m.tool_calls, m.timestamp" + display_cols(conn) + " FROM messages m "
                 "JOIN session_root sr ON m.session_id = sr.id "
                 "ORDER BY m.id ASC",
                 (chat_id, source),
@@ -380,6 +382,10 @@ def _audit_chat_sync(
     machinery = {
         str(r["id"]) for r in rows if _is_compaction_seed(r["content"] or "")
     }
+    # Rows no one sees (parley_message_filters.is_hidden_row: hermes'
+    # display_kind='hidden', filtered lines) are never imported
+    # (insert_legacy_twin refuses them), so they are not "unresolved".
+    hidden = {str(r["id"]) for r in rows if _row_hidden(r)} - machinery
     try:
         linked_rows = db.fetchall(
             "SELECT agent_row_id FROM msg_links "
@@ -399,6 +405,7 @@ def _audit_chat_sync(
         if str(r["id"]) not in linked
         and str(r["id"]) not in dup_ids
         and str(r["id"]) not in machinery
+        and str(r["id"]) not in hidden
     )
     return {
         "state_rows": len(rows),

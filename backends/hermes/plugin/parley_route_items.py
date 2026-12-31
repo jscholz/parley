@@ -37,7 +37,7 @@ except ImportError:  # pragma: no cover
     web = None  # type: ignore[assignment]
 
 from .parley_ids import PARLEY_SOURCE, _parse_gateway_id
-from .parley_state import _is_compaction_seed, _is_hidden_row
+from .parley_state import _is_compaction_seed, _is_hidden_row, display_cols
 
 
 # Per-chat reconcile throttle. ``reconcile_from_state_db`` runs a full
@@ -242,7 +242,7 @@ def _items_by_user_id(
         )
         SELECT m.id, m.session_id, sr.is_compaction_child, m.role, m.content, m.tool_name,
                m.tool_call_id, m.tool_calls, m.timestamp,
-               sml.parley_id, sml.kind
+               sml.parley_id, sml.kind__DISPLAY_COLS__
         FROM messages m
         JOIN session_root sr ON m.session_id = sr.id
         LEFT JOIN parley_msg_links sml ON sml.state_db_id = m.id
@@ -268,7 +268,9 @@ def _items_by_user_id(
         ).fetchone()
         if exists_row is None:
             return None
-        rows = list(conn.execute(sql, params).fetchall())
+        rows = list(conn.execute(
+            sql.replace("__DISPLAY_COLS__", display_cols(conn)), params,
+        ).fetchall())
     # Hermes context-compaction injects a synthesized history block at
     # the head of every child session: a verbatim copy of the original
     # user prompt + replay of recent assistant/tool rows + a
@@ -301,7 +303,8 @@ def _items_by_user_id(
                 compaction_head_end_per_session[session_id] = row_id
 
     items = []
-    for row_id, session_id, _is_compaction_child, role, content, tool_name, tool_call_id, tool_calls, ts, parley_id, kind in rows:
+    for (row_id, session_id, _is_compaction_child, role, content, tool_name, tool_call_id, tool_calls, ts,
+         parley_id, kind, display_kind, _display_metadata) in rows:
         text = (content or "")
         # Drop marker rows everywhere; drop the synthesized-history
         # seed block only for compaction child sessions. Root sessions
@@ -326,7 +329,7 @@ def _items_by_user_id(
         # parley_state._is_steer_injection): the user's words already
         # exist as their own bubble; this row would render the origin
         # preamble as a second one.
-        if _is_hidden_row(role, text):
+        if _is_hidden_row(role, text, display_kind):
             continue
         if drop_through is not None and row_id <= drop_through:
             continue

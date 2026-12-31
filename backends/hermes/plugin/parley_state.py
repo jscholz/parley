@@ -397,7 +397,67 @@ def list_user_settings_meta(db) -> Dict[str, float]:
 
 # ── Pins ──────────────────────────────────────────────────────────────
 
-def list_pins(db, chat_id: Optional[str] = None) -> List[Dict[str, Any]]:
+def hidden_pin_keys(db, state_db_path, pins: List[Dict[str, Any]]) -> set:
+    """``(chatId, msgId)`` of the pins whose message no transcript shows
+    (parley_message_filters.is_hidden_row on the pinned text, and on
+    hermes' ``display_kind`` of the state.db row the pin points at — a
+    state id directly, or a msg_links id via its ``agent_row_id``).
+    Best-effort: an unreadable store hides nothing extra."""
+    import contextlib
+    import sqlite3
+
+    out: set = set()
+    arid_by_key: Dict[tuple, str] = {}
+    for p in pins:
+        key = (p.get("chatId"), p.get("msgId"))
+        if _is_hidden_row(p.get("role"), p.get("text")):
+            out.add(key)
+            continue
+        mid = str(p.get("msgId") or "")
+        if mid.isdigit():
+            arid_by_key[key] = mid
+    link_ids = sorted({str(p.get("msgId")) for p in pins
+                       if (p.get("chatId"), p.get("msgId")) not in out
+                       and not str(p.get("msgId") or "").isdigit() and p.get("msgId")})
+    if link_ids:
+        try:
+            placeholders = ",".join("?" * len(link_ids))
+            links = {str(r["id"]): r["agent_row_id"] for r in db.fetchall(
+                f"SELECT id, agent_row_id FROM msg_links WHERE id IN ({placeholders})", tuple(link_ids))}
+        except Exception:
+            links = {}
+        for p in pins:
+            arid = links.get(str(p.get("msgId")))
+            if arid is not None and str(arid).isdigit():
+                arid_by_key[(p.get("chatId"), p.get("msgId"))] = str(arid)
+    if not arid_by_key or state_db_path is None or not os.path.exists(str(state_db_path)):
+        return out
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{state_db_path}?mode=ro", uri=True, timeout=2.0)) as conn:
+            conn.row_factory = sqlite3.Row
+            ids = sorted(set(arid_by_key.values()))
+            placeholders = ",".join("?" * len(ids))
+            kinds = {str(r["id"]): r["display_kind"] for r in conn.execute(
+                "SELECT m.id" + display_cols(conn) + f" FROM messages m WHERE m.id IN ({placeholders})", ids)}
+    except Exception:
+        return out
+    roles = {(p.get("chatId"), p.get("msgId")): p for p in pins}
+    for key, arid in arid_by_key.items():
+        p = roles[key]
+        if _is_hidden_row(p.get("role"), p.get("text"), kinds.get(arid)):
+            out.add(key)
+    return out
+
+
+def list_pins(db, chat_id: Optional[str] = None, *, state_db_path=None) -> List[Dict[str, Any]]:
+    """The pins, minus any whose message is hidden (hidden_pin_keys):
+    a pin must never bring a row back into view."""
+    pins = _list_pin_rows(db, chat_id)
+    hidden = hidden_pin_keys(db, state_db_path, pins) if pins else set()
+    return [p for p in pins if (p.get("chatId"), p.get("msgId")) not in hidden]
+
+
+def _list_pin_rows(db, chat_id: Optional[str] = None) -> List[Dict[str, Any]]:
     if chat_id:
         rows = db.fetchall(
             "SELECT chat_id AS chatId, msg_id AS msgId, role, text, timestamp, "
@@ -970,13 +1030,22 @@ def _is_steer_injection(content) -> bool:
     return _mf.is_hidden(content, "user")
 
 
-def _is_hidden_row(role, content) -> bool:
+def _is_hidden_row(role, content, display_kind=None) -> bool:
     """Would this transcript row be filtered out of everything the user
-    sees? One predicate for every read path (parley_message_filters):
-    steer injections on user rows, memory-recall / self-improvement
-    notices and the user's own patterns on assistant rows."""
+    sees? One predicate for every read path
+    (parley_message_filters.is_hidden_row): hermes' own
+    ``display_kind='hidden'`` / ``'steer'`` verdict, steer injections on
+    user rows, memory-recall / self-improvement notices, the no-reply
+    token and the user's own patterns on assistant rows."""
     from . import parley_message_filters as _mf  # noqa: WPS433
-    return _mf.is_hidden(content, (role or "") or "assistant")
+    return _mf.is_hidden_row(role, content, display_kind)
+
+
+def _row_hidden(row) -> bool:
+    """``_is_hidden_row`` for a sqlite3.Row / dict that may or may not
+    carry ``display_kind`` (older schemas, fixtures, parley.db rows)."""
+    return _is_hidden_row(_legacy_row_get(row, "role"), _legacy_row_get(row, "content"),
+                          _legacy_row_get(row, "display_kind"))
 
 
 # hermes-core stores a MULTIMODAL user turn (text + N images) as a
@@ -1131,8 +1200,8 @@ def _classify_replay_duplicate_state_ids(state_rows) -> tuple:
         content = r["content"] or ""
         if _is_compaction_seed(content):
             continue
-        if _is_hidden_row(r["role"], content):
-            continue  # filtered row (parley_message_filters)
+        if _row_hidden(r):
+            continue  # filtered row (parley_message_filters.is_hidden_row)
         role = r["role"]
         tool_call_id = r["tool_call_id"] or ""
         tool_calls = (r["tool_calls"] if "tool_calls" in r.keys() else None) or ""
@@ -1601,8 +1670,9 @@ def _build_chronological_items(
     surviving = [
         r for r in rows
         if not _is_compaction_seed(r["content"])
-        # the model-facing copy of a mid-turn /steer (_is_steer_injection)
-        and not _is_hidden_row(r["role"], r["content"])
+        # hermes' display_kind='hidden'/'steer' rows and the message
+        # filters' verdict (parley_message_filters.is_hidden_row)
+        and not _row_hidden(r)
         and not (
             (drop_through := compaction_head_end_per_session.get(r["session_id"])) is not None
             and r["id"] <= drop_through
@@ -1855,8 +1925,8 @@ def _fetch_v3_liveness(state_db_path, linked_ids):
     queries, per the ~20ms read budget).
 
     Returns ``(live, head_end)`` where ``live`` maps state-id-string →
-    ``{active, compacted, session_id, is_child}`` (absent key = row
-    deleted) and ``head_end`` maps compaction-child session_id → the
+    ``{active, compacted, session_id, is_child, display_kind,
+    display_metadata}`` (absent key = row deleted) and ``head_end`` maps compaction-child session_id → the
     max [CONTEXT COMPACTION] marker id (the v2 seed-block elision
     bound). Returns ``None`` when state.db is unreachable — callers
     serve NOTHING rather than guess: a transient hiccup must not
@@ -1885,11 +1955,15 @@ def _fetch_v3_liveness(state_db_path, linked_ids):
             sqlite3.connect(uri, uri=True, timeout=2.0)
         ) as conn:
             conn.row_factory = sqlite3.Row
+            # hermes' display contract rides the same batch: the v3 rule
+            # hides display_kind='hidden' rows and labels notice rows
+            # exactly as the v2 reader does (_apply_hermes_display).
+            disp = display_cols(conn).replace("{", "{{").replace("}", "}}")
             for start in range(0, len(ids), _V3_LIVENESS_CHUNK):
                 chunk = ids[start:start + _V3_LIVENESS_CHUNK]
                 placeholders = ",".join("?" * len(chunk))
                 base = (
-                    "SELECT m.id, m.session_id, {cols} "
+                    "SELECT m.id, m.session_id" + disp + ", {cols} "
                     "(s.user_id IS NULL AND s.parent_session_id IS NOT NULL) "
                     "AS is_child "
                     "FROM messages m JOIN sessions s ON s.id = m.session_id "
@@ -1912,6 +1986,8 @@ def _fetch_v3_liveness(state_db_path, linked_ids):
                         "compacted": bool(r["compacted"]),
                         "session_id": r["session_id"],
                         "is_child": bool(r["is_child"]),
+                        "display_kind": r["display_kind"],
+                        "display_metadata": r["display_metadata"],
                     }
                     if r["is_child"]:
                         child_sessions.add(r["session_id"])
@@ -1992,6 +2068,7 @@ def _build_v3_items(parley_db, state_db_path, chat_id: str) -> tuple:
             continue
         ts = float(r["created_at"]) if r["created_at"] is not None else 0.0
         arid = r["agent_row_id"]
+        st = None
         if arid is None:
             if (r["status"] or "") != "final":
                 continue
@@ -2008,6 +2085,8 @@ def _build_v3_items(parley_db, state_db_path, chat_id: str) -> tuple:
             bound = head_end.get(st["session_id"]) if st["is_child"] else None
             if bound is not None and int(arid_s) <= bound:
                 continue  # compaction-child seed block (v2 parity).
+            if _is_hidden_row(r["role"], content, st.get("display_kind")):
+                continue  # hermes typed the row hidden (v2 parity).
             item_id = int(arid_s)
         item: Dict[str, Any] = {
             "id": item_id,
@@ -2021,6 +2100,10 @@ def _build_v3_items(parley_db, state_db_path, chat_id: str) -> tuple:
         }
         if r["kind"]:
             item["kind"] = r["kind"]
+        if st is not None:
+            # Notice rows hermes typed itself → the collapsed hermes-origin
+            # line, sentinels stripped (the one helper the v2 reader uses).
+            _apply_hermes_display(item, st)
         if r["tool_name"]:
             item["tool_name"] = r["tool_name"]
         if r["tool_call_id"]:
@@ -2186,7 +2269,7 @@ def insert_legacy_twin(db, chat_id: str, row) -> bool:
     # have their user_message twin. Refusing it HERE covers every
     # importer at once — reconcile's Pass 2, the linker's mint and the
     # orphan-adopt all funnel through this one insert.
-    if _is_hidden_row(_legacy_row_get(row, "role"), _legacy_row_get(row, "content")):
+    if _row_hidden(row):
         return False
     ts_raw = _legacy_row_get(row, "timestamp")
     ts = float(ts_raw) if ts_raw is not None else time.time()
@@ -2414,11 +2497,12 @@ def reconcile_from_state_db(
                            = SUBSTR(sr.root_system_prompt, 1, 200)
                 )
                 SELECT m.id, m.role, m.content, m.tool_name,
-                       m.tool_call_id, m.tool_calls, m.timestamp
+                       m.tool_call_id, m.tool_calls, m.timestamp__DISPLAY_COLS__
                 FROM messages m
                 JOIN session_root sr ON m.session_id = sr.id
                 ORDER BY m.id ASC
             """
+            sql = sql.replace("__DISPLAY_COLS__", display_cols(conn))
             state_rows = list(conn.execute(sql, (chat_id, source)).fetchall())
             state_reachable = True
     except Exception:
@@ -2547,6 +2631,11 @@ def reconcile_from_state_db(
                 if cid:
                     tool_by_call_id.setdefault(cid, []).append(sid)
                 continue
+            if _row_hidden(r):
+                # A row no one sees (display_kind='hidden', a filtered
+                # line) is never an envelope's twin: linked to it, the
+                # envelope would vanish with it from every read.
+                continue
             key = (r["role"], r["content"] or "")
             candidates.setdefault(key, []).append(sid)
         still_unlinked: List[Dict[str, Any]] = []
@@ -2626,6 +2715,7 @@ def reconcile_from_state_db(
                 and str(r["id"]) not in claimed_state_ids
                 and str(r["id"]) not in replay_dup_ids
                 and not ((r["tool_calls"] if "tool_calls" in r.keys() else None) or "")
+                and not _row_hidden(r)
             ]
             next_idx = 0
             for sk in env_queue:
@@ -3031,17 +3121,32 @@ HERMES_EVENT_KINDS = {
     "async_delegation_complete": "Background task finished",
     "process_complete": "Background process finished",
     "model_switch": "Model changed",
+    "personality_switch": "Personality changed",
     "auto_continue": "Resumed after an interruption",
+    # A plugin's card (hermes gateway/plugin_cards.py, PluginContext.post_card):
+    # a user-role row whose display_metadata.display_text is the card's line.
+    "plugin_card": "Plugin card",
 }
 
 
-def _display_cols(conn) -> str:
-    """The display columns, when this hermes' messages table has them."""
+def display_cols(conn, alias: str = "m") -> str:
+    """``, <alias>.display_kind, <alias>.display_metadata`` — hermes'
+    display columns as a SELECT fragment, each replaced by ``NULL AS …``
+    when this state.db's messages table lacks it (older schemas,
+    fixtures). Every state.db reader that decides visibility selects
+    through this, so a row always carries both keys."""
     try:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
     except Exception:
-        return ""
-    return ", m.display_kind, m.display_metadata" if {"display_kind", "display_metadata"} <= cols else ""
+        cols = set()
+    prefix = f"{alias}." if alias else ""
+    return "".join(
+        f", {prefix}{c}" if c in cols else f", NULL AS {c}"
+        for c in ("display_kind", "display_metadata")
+    )
+
+
+_display_cols = display_cols
 
 
 def _apply_hermes_display(item: Dict[str, Any], row) -> None:

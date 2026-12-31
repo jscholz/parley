@@ -1,0 +1,688 @@
+{
+ "legacy": {
+  "v2_tail": {
+   "items": [
+    {
+     "id": 1,
+     "object": "message",
+     "role": "user",
+     "content": "hello there",
+     "created_at": 1800000001,
+     "parley_id": "umsg_1"
+    },
+    {
+     "id": 2,
+     "object": "message",
+     "role": "assistant",
+     "content": "",
+     "created_at": 1800000002,
+     "parley_id": "legacy:2",
+     "tool_calls": "[{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"terminal\", \"arguments\": \"{\\\"command\\\": \\\"date\\\"}\"}}]"
+    },
+    {
+     "id": 3,
+     "object": "message",
+     "role": "tool",
+     "content": "Thu Jan 14 08:00:00 UTC 2027",
+     "created_at": 1800000003,
+     "parley_id": "tr:call_1",
+     "tool_name": "terminal",
+     "tool_call_id": "call_1"
+    },
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    },
+    {
+     "id": 6,
+     "object": "message",
+     "role": "assistant",
+     "content": "Grey, 6 °C, light rain later.",
+     "created_at": 1800000006,
+     "parley_id": "msg_2"
+    },
+    {
+     "id": 1800000007000,
+     "object": "message",
+     "role": "user",
+     "content": "thanks!",
+     "created_at": 1800000007,
+     "parley_id": "umsg_3"
+    },
+    {
+     "id": 1800000008000,
+     "object": "message",
+     "role": "assistant",
+     "content": "Any time.",
+     "created_at": 1800000008,
+     "parley_id": "msg_3"
+    }
+   ],
+   "first_id": 1,
+   "has_more": false
+  },
+  "v2_before": {
+   "items": [
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    }
+   ],
+   "first_id": 4,
+   "has_more": true
+  },
+  "v2_after": {
+   "items": [
+    {
+     "id": 3,
+     "object": "message",
+     "role": "tool",
+     "content": "Thu Jan 14 08:00:00 UTC 2027",
+     "created_at": 1800000003,
+     "parley_id": "tr:call_1",
+     "tool_name": "terminal",
+     "tool_call_id": "call_1"
+    },
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    },
+    {
+     "id": 6,
+     "object": "message",
+     "role": "assistant",
+     "content": "Grey, 6 °C, light rain later.",
+     "created_at": 1800000006,
+     "parley_id": "msg_2"
+    },
+    {
+     "id": 1800000007000,
+     "object": "message",
+     "role": "user",
+     "content": "thanks!",
+     "created_at": 1800000007,
+     "parley_id": "umsg_3"
+    },
+    {
+     "id": 1800000008000,
+     "object": "message",
+     "role": "assistant",
+     "content": "Any time.",
+     "created_at": 1800000008,
+     "parley_id": "msg_3"
+    }
+   ],
+   "first_id": 3,
+   "has_more": false,
+   "last_id": 1800000008000,
+   "has_more_newer": false
+  },
+  "v2_around": {
+   "items": [
+    {
+     "id": 2,
+     "object": "message",
+     "role": "assistant",
+     "content": "",
+     "created_at": 1800000002,
+     "parley_id": "legacy:2",
+     "tool_calls": "[{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"terminal\", \"arguments\": \"{\\\"command\\\": \\\"date\\\"}\"}}]"
+    },
+    {
+     "id": 3,
+     "object": "message",
+     "role": "tool",
+     "content": "Thu Jan 14 08:00:00 UTC 2027",
+     "created_at": 1800000003,
+     "parley_id": "tr:call_1",
+     "tool_name": "terminal",
+     "tool_call_id": "call_1"
+    },
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    },
+    {
+     "id": 6,
+     "object": "message",
+     "role": "assistant",
+     "content": "Grey, 6 °C, light rain later.",
+     "created_at": 1800000006,
+     "parley_id": "msg_2"
+    }
+   ],
+   "first_id": 2,
+   "has_more": true,
+   "last_id": 6,
+   "has_more_newer": true,
+   "target_found": true
+  },
+  "v3_tail": {
+   "items": [
+    {
+     "id": 1,
+     "object": "message",
+     "role": "user",
+     "content": "hello there",
+     "created_at": 1800000001,
+     "parley_id": "umsg_1"
+    },
+    {
+     "id": 2,
+     "object": "message",
+     "role": "assistant",
+     "content": "",
+     "created_at": 1800000002,
+     "parley_id": "legacy:2",
+     "tool_calls": "[{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"terminal\", \"arguments\": \"{\\\"command\\\": \\\"date\\\"}\"}}]"
+    },
+    {
+     "id": 3,
+     "object": "message",
+     "role": "tool",
+     "content": "Thu Jan 14 08:00:00 UTC 2027",
+     "created_at": 1800000003,
+     "parley_id": "tr:call_1",
+     "tool_name": "terminal",
+     "tool_call_id": "call_1"
+    },
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    },
+    {
+     "id": 6,
+     "object": "message",
+     "role": "assistant",
+     "content": "Grey, 6 °C, light rain later.",
+     "created_at": 1800000006,
+     "parley_id": "msg_2"
+    },
+    {
+     "id": 1800000007000,
+     "object": "message",
+     "role": "user",
+     "content": "thanks!",
+     "created_at": 1800000007,
+     "parley_id": "umsg_3"
+    },
+    {
+     "id": 1800000008000,
+     "object": "message",
+     "role": "assistant",
+     "content": "Any time.",
+     "created_at": 1800000008,
+     "parley_id": "msg_3"
+    }
+   ],
+   "first_id": 1,
+   "has_more": false
+  },
+  "v3_around": {
+   "items": [
+    {
+     "id": 2,
+     "object": "message",
+     "role": "assistant",
+     "content": "",
+     "created_at": 1800000002,
+     "parley_id": "legacy:2",
+     "tool_calls": "[{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"terminal\", \"arguments\": \"{\\\"command\\\": \\\"date\\\"}\"}}]"
+    },
+    {
+     "id": 3,
+     "object": "message",
+     "role": "tool",
+     "content": "Thu Jan 14 08:00:00 UTC 2027",
+     "created_at": 1800000003,
+     "parley_id": "tr:call_1",
+     "tool_name": "terminal",
+     "tool_call_id": "call_1"
+    },
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    },
+    {
+     "id": 6,
+     "object": "message",
+     "role": "assistant",
+     "content": "Grey, 6 °C, light rain later.",
+     "created_at": 1800000006,
+     "parley_id": "msg_2"
+    }
+   ],
+   "first_id": 2,
+   "has_more": true,
+   "last_id": 6,
+   "has_more_newer": true,
+   "target_found": true
+  },
+  "unread": {
+   "chats": [
+    {
+     "chat_id": "parley:c0a01ab1-5157-4e11-8e1e-0000000000a7",
+     "unread_count": 3,
+     "marked_unread": false,
+     "last_read_at": null
+    }
+   ],
+   "total": 3
+  }
+ },
+ "hermes_1_0_7": {
+  "v2_tail": {
+   "items": [
+    {
+     "id": 1,
+     "object": "message",
+     "role": "user",
+     "content": "hello there",
+     "created_at": 1800000001,
+     "parley_id": "umsg_1"
+    },
+    {
+     "id": 2,
+     "object": "message",
+     "role": "assistant",
+     "content": "",
+     "created_at": 1800000002,
+     "parley_id": "legacy:2",
+     "tool_calls": "[{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"terminal\", \"arguments\": \"{\\\"command\\\": \\\"date\\\"}\"}}]"
+    },
+    {
+     "id": 3,
+     "object": "message",
+     "role": "tool",
+     "content": "Thu Jan 14 08:00:00 UTC 2027",
+     "created_at": 1800000003,
+     "parley_id": "tr:call_1",
+     "tool_name": "terminal",
+     "tool_call_id": "call_1"
+    },
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    },
+    {
+     "id": 6,
+     "object": "message",
+     "role": "assistant",
+     "content": "Grey, 6 °C, light rain later.",
+     "created_at": 1800000006,
+     "parley_id": "msg_2"
+    },
+    {
+     "id": 1800000007000,
+     "object": "message",
+     "role": "user",
+     "content": "thanks!",
+     "created_at": 1800000007,
+     "parley_id": "umsg_3"
+    },
+    {
+     "id": 1800000008000,
+     "object": "message",
+     "role": "assistant",
+     "content": "Any time.",
+     "created_at": 1800000008,
+     "parley_id": "msg_3"
+    }
+   ],
+   "first_id": 1,
+   "has_more": false
+  },
+  "v2_before": {
+   "items": [
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    }
+   ],
+   "first_id": 4,
+   "has_more": true
+  },
+  "v2_after": {
+   "items": [
+    {
+     "id": 3,
+     "object": "message",
+     "role": "tool",
+     "content": "Thu Jan 14 08:00:00 UTC 2027",
+     "created_at": 1800000003,
+     "parley_id": "tr:call_1",
+     "tool_name": "terminal",
+     "tool_call_id": "call_1"
+    },
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    },
+    {
+     "id": 6,
+     "object": "message",
+     "role": "assistant",
+     "content": "Grey, 6 °C, light rain later.",
+     "created_at": 1800000006,
+     "parley_id": "msg_2"
+    },
+    {
+     "id": 1800000007000,
+     "object": "message",
+     "role": "user",
+     "content": "thanks!",
+     "created_at": 1800000007,
+     "parley_id": "umsg_3"
+    },
+    {
+     "id": 1800000008000,
+     "object": "message",
+     "role": "assistant",
+     "content": "Any time.",
+     "created_at": 1800000008,
+     "parley_id": "msg_3"
+    }
+   ],
+   "first_id": 3,
+   "has_more": false,
+   "last_id": 1800000008000,
+   "has_more_newer": false
+  },
+  "v2_around": {
+   "items": [
+    {
+     "id": 2,
+     "object": "message",
+     "role": "assistant",
+     "content": "",
+     "created_at": 1800000002,
+     "parley_id": "legacy:2",
+     "tool_calls": "[{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"terminal\", \"arguments\": \"{\\\"command\\\": \\\"date\\\"}\"}}]"
+    },
+    {
+     "id": 3,
+     "object": "message",
+     "role": "tool",
+     "content": "Thu Jan 14 08:00:00 UTC 2027",
+     "created_at": 1800000003,
+     "parley_id": "tr:call_1",
+     "tool_name": "terminal",
+     "tool_call_id": "call_1"
+    },
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    },
+    {
+     "id": 6,
+     "object": "message",
+     "role": "assistant",
+     "content": "Grey, 6 °C, light rain later.",
+     "created_at": 1800000006,
+     "parley_id": "msg_2"
+    }
+   ],
+   "first_id": 2,
+   "has_more": true,
+   "last_id": 6,
+   "has_more_newer": true,
+   "target_found": true
+  },
+  "v3_tail": {
+   "items": [
+    {
+     "id": 1,
+     "object": "message",
+     "role": "user",
+     "content": "hello there",
+     "created_at": 1800000001,
+     "parley_id": "umsg_1"
+    },
+    {
+     "id": 2,
+     "object": "message",
+     "role": "assistant",
+     "content": "",
+     "created_at": 1800000002,
+     "parley_id": "legacy:2",
+     "tool_calls": "[{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"terminal\", \"arguments\": \"{\\\"command\\\": \\\"date\\\"}\"}}]"
+    },
+    {
+     "id": 3,
+     "object": "message",
+     "role": "tool",
+     "content": "Thu Jan 14 08:00:00 UTC 2027",
+     "created_at": 1800000003,
+     "parley_id": "tr:call_1",
+     "tool_name": "terminal",
+     "tool_call_id": "call_1"
+    },
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    },
+    {
+     "id": 6,
+     "object": "message",
+     "role": "assistant",
+     "content": "Grey, 6 °C, light rain later.",
+     "created_at": 1800000006,
+     "parley_id": "msg_2"
+    },
+    {
+     "id": 1800000007000,
+     "object": "message",
+     "role": "user",
+     "content": "thanks!",
+     "created_at": 1800000007,
+     "parley_id": "umsg_3"
+    },
+    {
+     "id": 1800000008000,
+     "object": "message",
+     "role": "assistant",
+     "content": "Any time.",
+     "created_at": 1800000008,
+     "parley_id": "msg_3"
+    }
+   ],
+   "first_id": 1,
+   "has_more": false
+  },
+  "v3_around": {
+   "items": [
+    {
+     "id": 2,
+     "object": "message",
+     "role": "assistant",
+     "content": "",
+     "created_at": 1800000002,
+     "parley_id": "legacy:2",
+     "tool_calls": "[{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"terminal\", \"arguments\": \"{\\\"command\\\": \\\"date\\\"}\"}}]"
+    },
+    {
+     "id": 3,
+     "object": "message",
+     "role": "tool",
+     "content": "Thu Jan 14 08:00:00 UTC 2027",
+     "created_at": 1800000003,
+     "parley_id": "tr:call_1",
+     "tool_name": "terminal",
+     "tool_call_id": "call_1"
+    },
+    {
+     "id": 4,
+     "object": "message",
+     "role": "assistant",
+     "content": "It is Thursday morning.",
+     "created_at": 1800000004,
+     "parley_id": "msg_1"
+    },
+    {
+     "id": 5,
+     "object": "message",
+     "role": "user",
+     "content": "and the weather?",
+     "created_at": 1800000005,
+     "parley_id": "umsg_2"
+    },
+    {
+     "id": 6,
+     "object": "message",
+     "role": "assistant",
+     "content": "Grey, 6 °C, light rain later.",
+     "created_at": 1800000006,
+     "parley_id": "msg_2"
+    }
+   ],
+   "first_id": 2,
+   "has_more": true,
+   "last_id": 6,
+   "has_more_newer": true,
+   "target_found": true
+  },
+  "unread": {
+   "chats": [
+    {
+     "chat_id": "parley:c0a01ab1-5157-4e11-8e1e-0000000000a7",
+     "unread_count": 3,
+     "marked_unread": false,
+     "last_read_at": null
+    }
+   ],
+   "total": 3
+  }
+ }
+}

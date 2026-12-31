@@ -481,7 +481,7 @@ async def handle_unread_mark(ctx, request: web.Request) -> web.Response:
 async def handle_pins(ctx, request: web.Request) -> web.Response:
     if request.method == "GET":
         chat_id = request.rel_url.query.get("chat_id")
-        return _json({"pins": state.list_pins(ctx.db, chat_id)})
+        return _json({"pins": state.list_pins(ctx.db, chat_id, state_db_path=ctx.state_db_path)})
     body = await _read_json(request)
     chat_id = body.get("chat_id")
     msg_id = body.get("msg_id")
@@ -490,6 +490,12 @@ async def handle_pins(ctx, request: web.Request) -> web.Response:
     timestamp = body.get("timestamp")
     if not chat_id or not msg_id or not role or not isinstance(text, str):
         return _json({"error": "invalid_request", "message": "chat_id+msg_id+role+text required"}, status=400)
+    # A row no transcript shows (parley_message_filters.is_hidden_row)
+    # cannot be pinned back into view.
+    probe = [{"chatId": chat_id, "msgId": msg_id, "role": role, "text": text}]
+    if state.hidden_pin_keys(ctx.db, ctx.state_db_path, probe):
+        return _json({"error": "hidden_message", "message": "this message is not shown in the transcript"},
+                     status=409)
     state.upsert_pin(ctx.db, chat_id=chat_id, msg_id=msg_id, role=role, text=text, timestamp=timestamp)
     ctx.emit_envelope({"type": "pins_changed", "chat_id": chat_id, "cause": "pin", "msg_id": msg_id})
     return _json({"ok": True})

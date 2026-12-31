@@ -394,7 +394,7 @@ def _compute_unread_uncached(
                            = sr.prompt_head
                   ),
                   thresholds(chat_id, last_read_at) AS (VALUES {values_clause})
-                SELECT sr.root_user_id, m.content, m.id, m.session_id
+                SELECT sr.root_user_id, m.content, m.id, m.session_id__DISPLAY_COLS__
                 FROM messages m
                 JOIN session_root sr ON m.session_id = sr.id
                 JOIN thresholds t ON t.chat_id = sr.root_user_id
@@ -406,8 +406,10 @@ def _compute_unread_uncached(
             with contextlib.closing(
                 sqlite3.connect(uri, uri=True, timeout=2.0)
             ) as conn:
+                from .parley_state import display_cols as _display_cols  # noqa: WPS433
                 rows = conn.execute(
-                    batch_sql, [source, *values_params],
+                    batch_sql.replace("__DISPLAY_COLS__", _display_cols(conn)),
+                    [source, *values_params],
                 ).fetchall()
                 # The turn linker runs asynchronously. Until it stamps the
                 # reply id, match the pending turn by its user request in
@@ -430,7 +432,7 @@ def _compute_unread_uncached(
                         )
                         if user:
                             pending.setdefault((cid, link["content"]), set()).add(user["content"])
-                for cid, content, mid, sid in rows:
+                for cid, content, mid, sid, *_display in rows:
                     if (cid, content) not in pending:
                         continue
                     parent = conn.execute(
@@ -443,10 +445,12 @@ def _compute_unread_uncached(
             # recall notices, the user's own patterns — parley_message_filters)
             # is not unread either; it is only ever the rows past the read
             # pointer, so the Python-side pass stays cheap.
-            for cid, content, mid, _ in rows:
+            for cid, content, mid, _sid, display_kind, _meta in rows:
                 if (cid, str(mid)) in silent:
                     continue
-                if _mf.is_hidden(content, "assistant"):
+                # hermes' display_kind='hidden' rows too: one predicate
+                # (parley_message_filters.is_hidden_row).
+                if _mf.is_hidden_row("assistant", content, display_kind):
                     continue
                 state_counts[cid] = state_counts.get(cid, 0) + 1
         except Exception:
@@ -492,7 +496,7 @@ def _compute_unread_uncached(
                 params,
             )
             for r in rows:
-                if _mf.is_hidden(r["content"], "assistant"):
+                if _mf.is_hidden_row("assistant", r["content"]):
                     continue
                 envelope_counts[r["chat_id"]] = envelope_counts.get(r["chat_id"], 0) + 1
     except Exception:
