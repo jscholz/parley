@@ -28,8 +28,7 @@ re-sync.
 
 ## Why the icon cannot drift
 
-WKWebView has no Badging API, so the native shell's icon is written only by
-APNs. Every `unread_changed` schedules a badge-only push carrying the server
+The native iPhone app's icon is written only by APNs. Every `unread_changed` schedules a badge-only push carrying the server
 total (`PushDispatcher.sync_native_badge`), deduped per device, and re-sent
 after ten minutes even if unchanged so a lost push cannot pin a stale number.
 Alert pushes carry the same total.

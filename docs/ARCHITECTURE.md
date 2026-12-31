@@ -251,7 +251,7 @@ Rules (2026-11-29, "Bounded mount" in `src/transcript/index.ts`):
 - A jump to a cached message mounts through it (no `?around=` fetch).
 - **Nothing is unmounted while a chat is on screen.** The bound is
   re-applied the next time the chat is opened.
-- A jump that splices a `…` gap, iOS (Safari and the CAP shell), and any
+- A jump that splices a `…` gap, iOS Safari, and any
   platform without native scroll anchoring mount everything as before — see the comment in
   the code and `docs/UX_DETERMINISM_PLAN.md` Phase 2 for why.
 - Costs accepted: the browser's own find-in-page sees mounted rows only

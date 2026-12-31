@@ -369,22 +369,22 @@ The bundled client splits capture into two halves with one seam,
   until the server acknowledges it, and reports state (`recording`,
   `interrupted`, `paused`, `stopped`) upward. Every entry into
   `interrupted` has an owner that leaves it (re-acquire poll, OS resume
-  signal). Two implementations:
+  signal). One implementation in the web client:
   * `engines/web.ts` — getUserMedia + MediaRecorder, IndexedDB durability,
     delivery through the shared uploader. PWA and desktop.
-  * `engines/native.ts` — adapter for the Capacitor shell's Swift recorder
-    (`mobile/ios/App/App/ParleyRecorderPlugin.swift`, `NativeRecorder.swift`,
-    `SegmentUploader.swift`): AVAudioEngine writes AAC segment files under
-    the app sandbox, a background `URLSession` posts them to
-    `/segments/{seq}` with the same headers the web uploader sends, and
-    iOS keeps both running with the screen locked. The page may freeze;
-    the recording does not. Selected only when the plugin is registered
-    (`Capacitor.isPluginAvailable('ParleyRecorder')`).
+
+  The native iPhone app records in Swift (`mobile/ios/ParleyNative/Meetings/
+  NativeRecorder.swift`, `SegmentUploader.swift`): AVAudioEngine writes AAC
+  segment files under the app sandbox and a background `URLSession` posts
+  them to `/segments/{seq}` and `/journal` with the same headers the web
+  uploader sends, so it speaks this API directly.
 
 Health pings carry `engine`, `engine_state` and `build` so the audit trail
 can tell an old bundle or a dead recorder from a server-side fault.
 
-Native segment uploads identify as `x-parley-client: cap-recorder`.
+Native segment and journal uploads identify as `x-parley-client: cap-recorder`
+(the name predates the native app; the server's journal audit keys on it), and
+its lifecycle calls as `native-recorder`.
 
 ## Writing your own capture client
 

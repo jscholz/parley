@@ -3,9 +3,8 @@
 The iPhone app is native Swift in `mobile/ios/` (see `mobile/ios/README.md`). It talks to the Parley proxy over
 HTTP and SSE; nothing from `src/` is bundled into it, so web changes reach the phone without an app rebuild.
 
-The Capacitor shell this file used to describe was removed on 2026-12-14. The last commit that has it is tagged
-`cap-final` (`git checkout cap-final -- mobile capacitor.config.ts scripts/build-cap.mjs` brings it back). An
-already-installed copy keeps working against the server until it is deleted from the phone.
+The Capacitor shell this file used to describe was removed on 2026-12-14 (the last commit that has it is tagged
+`cap-final`), and the server-side compatibility for installed copies was dropped on 2026-12-31.
 
 ## One-time
 

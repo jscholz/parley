@@ -38,31 +38,25 @@ Restart the gateway (`systemctl --user restart hermes-gateway`, idle first).
 `APNS_ENV` matters: a dev build's token only works against the sandbox
 gateway and vice versa (Apple answers `BadDeviceToken` otherwise).
 
-## 3. Rebuild the app once (Mac)
+## 3. Build the app (Mac)
 
-```
-git pull && npm install && npm run build:cap && npx cap sync ios
-```
+The native app (`mobile/ios`, see `docs/MAC_BOOTSTRAP.md`) carries the Push
+Notifications capability and the `remote-notification` background mode.
+Build it from Xcode onto the phone. It registers on launch
+(`ParleyNative/Push.swift`) and sends its own bundle id with the token, so
+its pushes go out on its own topic even when `APNS_BUNDLE_ID` names another
+app on the same team.
 
-`npx cap sync` adds the `@capacitor/push-notifications` plugin to the
-Xcode project. Then in Xcode: select the **App** target → **Signing &
-Capabilities** → **+ Capability** → **Push Notifications** (one click;
-with automatic signing Xcode also enables it on the App ID in the
-portal). The repo already carries `App/App.entitlements`
-(`aps-environment`), the `remote-notification` background mode, and the
-AppDelegate callbacks the plugin needs. ⌘R onto the phone.
+## 4. Allow notifications
 
-## 4. Enable in the app
-
-Settings → Notifications → toggle **Push notifications**. iOS asks for
-permission; the app registers with APNs and posts its device token to
-the proxy. Send a test from the same panel. That's it.
+Allow notifications when the app asks; it registers with APNs and posts
+its device token to the proxy. That's it.
 
 ## How it works (for maintainers)
 
-- **Client**: `src/notifications/native.ts` (Capacitor shell only) —
-  `subscription.ts` branches to it, so the settings toggle is unchanged.
-  Taps deep-link to the chat via `?chat=`, like the web service worker.
+- **Client**: the native app (`mobile/ios/ParleyNative/Push.swift`,
+  `ParleyAPI.subscribePush`) posts `{platform:"ios", token, bundle_id}` to
+  `subscribe-native`. The web PWA uses Web Push only.
 - **Server**: the hermes plugin stores tokens in `parley.db`
   (`push_native_tokens`) and sends over APNs HTTP/2 with an ES256
   provider token (`backends/hermes/plugin/parley_apns.py`). Dead tokens

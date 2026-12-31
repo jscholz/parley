@@ -33,8 +33,8 @@ Rough cut is ready: ![The proposed X edit](/api/parley/media/3fa9c2….mp4)
 
 The client renders an inline card: `<video controls playsInline>` for
 video extensions, `<img>` otherwise. Site-relative URLs are resolved
-against the API origin client-side, so the same reply works in the
-browser PWA and the Capacitor iOS shell.
+against the API origin client-side (the native iPhone app resolves them
+against its server address).
 
 ## Rules and limits
 
@@ -91,5 +91,4 @@ the media lane refuses is registered here automatically and delivered as
 `📎 [name (size)](url)` — the "⚠️ Couldn't deliver the file attachment"
 notice now only appears when the path is outside the allowed roots or the
 proxy is down. Same roots/dotfile/symlink rules as media; size cap 500 MB
-(`PARLEY_ATTACHMENT_MAX_MB`). Under the CAP shell the Download button opens
-the URL in the OS browser (WKWebView cannot save files itself).
+(`PARLEY_ATTACHMENT_MAX_MB`).

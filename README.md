@@ -121,7 +121,7 @@ It can run on a Raspberry Pi or a cloud server.
 |---|---|---|
 | **Desktop browser** | ✅ Stable | Full feature set. Chrome / Edge / Safari / Firefox. Open `http://localhost:3001` locally, or HTTPS when connecting remotely. |
 | **Mobile PWA** | ✅ Stable | Installable web app — "Add to Home Screen" on iOS / "Install app" on Android adds an icon that launches like a native app, no app-store install required. Fastest way to try Parley on a phone. Most features work; backgrounding is best-effort (browsers can suspend mic when the screen locks), and the browser re-asks for mic permission on each cold launch. |
-| **iOS / Android native** | 🚧 Coming soon | Capacitor wrapper to fix the mic-permission and background-audio gaps the PWA can't. |
+| **iOS native** | 🚧 In progress | Native Swift app in `mobile/ios/` (a thin client of the proxy) for the mic-permission and background-audio gaps the PWA can't fix. Build it from Xcode — see `docs/MAC_BOOTSTRAP.md`. |
 
 ## Backends
 

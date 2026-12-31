@@ -964,8 +964,8 @@ any other entry.
 
 `Flow`: `{flow_id, item_id, kind: oauth|install, status: starting|waiting|
 done|error|cancelled, authorization_url?, error?, message?}`. For an
-`oauth` flow Parley opens `authorization_url` away from the app (popup on
-the web, OS browser in the native shell) and polls `flows/{id}` every 2 s;
+`oauth` flow Parley opens `authorization_url` away from the app (a popup on
+the web) and polls `flows/{id}` every 2 s;
 the provider redirects the browser to
 `<origin>/api/parley/integrations/oauth/callback/<server>` on the proxy,
 which forwards the query to the callback route above and renders a small
