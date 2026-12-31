@@ -3063,5 +3063,10 @@ def _apply_hermes_display(item: Dict[str, Any], row) -> None:
         elif body.startswith("[") and "PROCESS" in body[:60].upper():
             text = "Background process finished"
     item["origin"] = "hermes"
+    # The disclosure body under the line shows the notice itself; hermes'
+    # terminal sentinels in a background process's output are not for it.
+    from . import parley_message_filters as _mf  # noqa: WPS433
+    if isinstance(item.get("content"), str):
+        item["content"] = _mf.strip_machinery_markers(item["content"])
     item["display_kind"] = kind
     item["display_text"] = (text or HERMES_EVENT_KINDS[kind])[:200]

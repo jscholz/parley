@@ -73,6 +73,12 @@ def _rule(id_: str, pattern: str, action: Action, role: Role, label: str, flags:
     return Rule(id=id_, pattern=re.compile(pattern, flags), action=action, role=role, label=label)
 
 
+#: Whitespace plus the invisible format characters a model can paste into a
+#: token (zero-width space/joiners, word joiner, BOM); hermes drops these
+#: before matching its silence markers too.
+_INVISIBLE = r"[\s\u200b\u200c\u200d\u2060\ufeff]*"
+
+
 # ── Built-in rules ────────────────────────────────────────────────────
 # Each pattern is pinned to the exact shape of a line seen in the field;
 # tests carry the samples. Order matters only for the label reported.
@@ -103,6 +109,17 @@ BUILTIN_RULES: Tuple[Rule, ...] = (
     _rule("compaction-autoraise",
           r"^\s*ℹ\ufe0f?\s*Codex\s+\S+\s+caps context at\s+\d+K,\s+so auto-compaction was raised\b",
           "hide", "assistant", "Context-window housekeeping (“caps context at …K, so auto-compaction was raised”)"),
+    # The agent's "no reply needed" token as the WHOLE reply (hermes
+    # gateway/response_filters.LIVE_GATEWAY_SILENT_MARKERS, the interactive
+    # exact rule): "[SILENT]" (also padded "[ SILENT ]" or carrying an
+    # invisible character) and "NO_REPLY". hermes suppresses delivery of such
+    # a turn but keeps the row in the transcript, so it reaches Parley through
+    # the stored rows (and through send() on a gateway that lets it pass). A
+    # reply that merely contains the token inside real text is conversation.
+    _rule("silent-reply",
+          r"^" + _INVISIBLE + r"(?:\[" + _INVISIBLE + r"SILENT" + _INVISIBLE + r"\]|NO_REPLY)" + _INVISIBLE + r"\Z",
+          "hide", "assistant", "“No reply needed” tokens ([SILENT], NO_REPLY) sent as the whole reply",
+          re.IGNORECASE),
     # The model-facing copy of a mid-turn /steer: Parley already shows the
     # user's own words (parley_state._is_steer_injection, Regression).
     _rule("steer-injection",
@@ -252,6 +269,25 @@ def is_hidden(text: Optional[str], role: Role) -> bool:
 def is_pulse(text: Optional[str]) -> bool:
     r = match(text, "assistant")
     return bool(r and r.action == "pulse")
+
+
+# hermes' terminal backend brackets side data in per-session sentinels it
+# normally strips from a command's output (tools/environments/
+# base_session_env.py: ``__HERMES_PIPE_<sid>__<statuses>__HERMES_PIPE_<sid>__``,
+# and the CWD / CWD-fallback twins). A background process's output reaches
+# the agent's completion notice ("[IMPORTANT: Background process … completed
+# …]") unsplit, so the stored notice row carries them.
+_MARKER_PAIR = re.compile(r"\n?[^\S\n]*(__HERMES_(?:PIPE|CWDFB|CWD)_[\w-]+?__)[^\n]*?\1[^\S\n]*")
+_MARKER_LONE = re.compile(r"__HERMES_(?:PIPE|CWDFB|CWD)_[\w-]+?__")
+
+
+def strip_machinery_markers(text: Any) -> Any:
+    """``text`` without hermes' terminal sentinels (a pair and what it
+    brackets, or a lone one left by a cut output). Anything else is
+    returned unchanged."""
+    if not isinstance(text, str) or "__HERMES_" not in text:
+        return text
+    return _MARKER_LONE.sub("", _MARKER_PAIR.sub("", text))
 
 
 def describe_builtin() -> str:

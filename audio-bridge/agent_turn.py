@@ -49,6 +49,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -80,6 +81,18 @@ STOP_COMMAND = "stop"
 CANCEL_ORIGIN = "live_cancel"
 #: Who put the turn: the live call asking the agent (proxy messages.ts).
 ORIGIN = "live_ask"
+
+#: The agent's "no reply needed" token as the whole reply ("[SILENT]",
+#: "NO_REPLY"; the plugin's message filter "silent-reply" hides the same
+#: lines). It is not an answer: never spoken, never the call's reply.
+_SILENT_REPLY = re.compile(
+    r"^[\s\u200b\u200c\u200d\u2060\ufeff]*(?:\[[\s\u200b\u200c\u200d\u2060\ufeff]*SILENT"
+    r"[\s\u200b\u200c\u200d\u2060\ufeff]*\]|NO_REPLY)[\s\u200b\u200c\u200d\u2060\ufeff]*\Z",
+    re.IGNORECASE)
+
+
+def is_silent_reply(text: Any) -> bool:
+    return isinstance(text, str) and bool(_SILENT_REPLY.match(text))
 
 
 @dataclass
@@ -122,6 +135,7 @@ class _Turn:
     stop: str = ""
     stop_at: float = 0.0
     stop_task: Any = None
+    silent: bool = False                                     # answered with the no-reply token only
 
     def reply_text(self) -> str:
         for mid in reversed(self.finished):
@@ -248,7 +262,11 @@ class AgentTurns:
                     turn.finished.append(mid)
             else:
                 text = env.get("text")
-                if isinstance(text, str) and text:
+                if is_silent_reply(text):
+                    # A delta grows: a bubble that turned out to be the token is no reply.
+                    turn.bubbles.pop(mid, None)
+                    turn.silent = True
+                elif isinstance(text, str) and text:
                     turn.bubbles[mid] = text
         elif kind == "error" and ours:
             turn.error = str(env.get("message") or env.get("error") or "the agent reported an error")[:300]
@@ -477,7 +495,9 @@ class AgentTurns:
             return AgentReply(True, text=text)
         if text:
             return AgentReply(False, text=text, error=turn.error or f"the agent's turn ended with {turn.outcome}")
+        if turn.silent and not turn.error:
+            return AgentReply(False, error="the agent chose not to reply")
         return AgentReply(False, error=turn.error or "the agent finished without a reply")
 
 
-__all__ = ["AgentReply", "AgentTurns", "CANCEL_GRACE_S", "cancel_hold_s", "DEFAULT_TIMEOUT_S", "ORIGIN", "QUIET_AFTER_REPLY_S"]
+__all__ = ["AgentReply", "AgentTurns", "CANCEL_GRACE_S", "cancel_hold_s", "DEFAULT_TIMEOUT_S", "is_silent_reply", "ORIGIN", "QUIET_AFTER_REPLY_S"]

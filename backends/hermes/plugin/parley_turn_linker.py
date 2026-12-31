@@ -75,7 +75,7 @@ import time
 from typing import Any, Dict, List, Optional, Set
 
 from .parley_ids import PARLEY_SOURCE
-from .parley_state import _is_compaction_seed
+from .parley_state import _is_compaction_seed, _is_hidden_row
 
 logger = logging.getLogger(__name__)
 
@@ -266,8 +266,10 @@ def classify_window_rows(
          claimed with msg_id=NULL (no envelope exists; the comparison
          treats reconcile's legacy:<id> twin as agreement).
       6. the LAST non-excluded plain assistant row ↔ reply_final's
-         msg_*. Content equality NOT required. No such row → flag
-         ``final_no_row`` (expected when final_response is empty).
+         msg_*. Content equality NOT required (a row the message
+         filters hide is excluded: it is no one's visible reply). No
+         such row → flag ``final_no_row`` (expected when
+         final_response is empty).
       7. leftovers → unclaimed with a reason; background windows claim
          nothing beyond rule-1 exclusions.
 
@@ -305,6 +307,7 @@ def classify_window_rows(
         work.append({
             "id": rid,
             "role": _row_get(r, "role") or "",
+            "content": content,
             "tool_call_id": _row_get(r, "tool_call_id") or "",
             "tool_calls": _row_get(r, "tool_calls") or "",
         })
@@ -356,6 +359,12 @@ def classify_window_rows(
                     })
                 else:
                     unclaimed[row["id"]] = "foreign_orchestration"
+            elif _is_hidden_row("assistant", row["content"]):
+                # A line the message filters hide (a "[SILENT]" no-reply
+                # row) is never the turn's visible reply: hermes may send
+                # a fallback for it, and that envelope must keep its own
+                # row rather than be linked to one nobody sees.
+                unclaimed[row["id"]] = "hidden"
             else:
                 plain_assistant.append(row)
         elif role == "user":
