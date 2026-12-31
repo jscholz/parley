@@ -28,6 +28,8 @@ if not TOOL.exists():
 def load(home: Path):
     os.environ["HERMES_HOME"] = str(home)
     os.environ.pop("PARLEY_BACKUP_DIR", None)
+    for k in ("PARLEY_PLATFORM_URL", "PARLEY_PLATFORM_PORT", "PARLEY_PLATFORM_TOKEN"):
+        os.environ.pop(k, None)     # never a push to whatever listens on this machine (conftest.py)
     os.environ["PARLEY_HEALTH_STATE_DIR"] = str(home / "logs" / "health")
     spec = importlib.util.spec_from_file_location(f"backup_{id(home)}", TOOL)
     mod = importlib.util.module_from_spec(spec)
@@ -278,6 +280,54 @@ class BackupToolTest(unittest.TestCase):
         self.assertTrue(manifest["complete"], errors)
         self.assertEqual(manifest["memory_config"], ["embedding.json"])
         self.assertIn("server|x|m|768", (self.home / "box-backup" / "dumps" / "memory-config" / "embedding.json").read_text())
+
+    def test_no_push_without_a_target_from_the_box(self):
+        """2026-12-31: no PARLEY_PLATFORM_URL = no push, never a guessed loopback port."""
+        from unittest import mock
+        self.assertEqual(self.b.PLATFORM_URL, "")
+        with mock.patch.object(self.b.urllib.request, "urlopen", side_effect=AssertionError("pushed")) as op:
+            self.b.alert_on_transition("FAIL", "header\nFAIL last-backup — no backup\n")
+        op.assert_not_called()
+        self.assertFalse((self.home / "logs" / "health" / "backup.alerted").exists())
+
+    def test_push_goes_to_the_target_the_box_gives(self):
+        import http.server
+        import threading
+        got = []
+
+        class Stub(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append((self.path, json.loads(self.rfile.read(int(self.headers["content-length"])))))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Stub)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            # load() clears the target; this module is loaded the way the box runs it.
+            os.environ["PARLEY_PLATFORM_URL"] = f"http://127.0.0.1:{srv.server_port}"
+            spec = importlib.util.spec_from_file_location("backup_push", TOOL)
+            b = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(b)
+            (self.home / "logs" / "health").mkdir(parents=True, exist_ok=True)
+            b.alert_on_transition("FAIL", "header\nFAIL last-backup — no backup\n")
+            b.alert_on_transition("FAIL", "header\nFAIL last-backup — no backup\n")   # once, not twice
+        finally:
+            os.environ.pop("PARLEY_PLATFORM_URL", None)
+            srv.shutdown()
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0][0], "/v1/push/system")
+        self.assertEqual((got[0][1]["title"], got[0][1]["tag"]), ("Backups are failing", "parley-backup"))
+
+    def test_the_sandbox_refuses_ports_the_test_did_not_open(self):
+        """conftest.py: the guard fires before any packet leaves (pytest runs only)."""
+        if "conftest" not in sys.modules:
+            self.skipTest("run under pytest (conftest.py installs the guard)")
+        import socket
+        with socket.socket() as s, self.assertRaisesRegex(AssertionError, "did not open"):
+            s.connect(("127.0.0.1", 1))
 
     def test_destination_times_are_iso_strings(self):
         """Finding 13: the browser parses these with Date.parse."""

@@ -1,7 +1,13 @@
 #!/bin/sh
-# The box's backup tool (status, run, health, export, key, dest-add, dest-remove, restore).
+# The box's backup tool (status, run, offsite, health, export, key, dest-add, dest-remove, restore).
 # As root (docker exec), it drops to the hermes user so files stay hermes-owned.
+# Inside the box the plugin's adapter is the container's own loopback (env.sh says the same);
+# the tool pushes "Backups are failing" only to a URL given like this.
+export PARLEY_PLATFORM_URL="${PARLEY_PLATFORM_URL:-http://127.0.0.1:${PARLEY_PLATFORM_PORT:-8645}}"
 if [ "$(id -u)" = 0 ] && [ "${1:-}" != restore ]; then
+    # An rclone config put in place with `docker cp` arrives root-owned; rclone must be able
+    # to rewrite it (token refresh). Hands it to the box's user (no symlinks followed).
+    /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py rclone-owner >/dev/null 2>&1 || true
     exec /command/s6-setuidgid hermes /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py "$@"
 fi
 exec /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py "$@"

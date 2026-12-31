@@ -8,32 +8,41 @@ Design (distributions/hermes-box/README.md, "Backups"):
   again. Without it no backup can be restored.
 * First stored INSIDE the data area ($HOME/box-backup/repo): that protects
   against mistakes and damaged files, not against losing the machine. Each
-  destination (a folder bind-mounted from the host, any S3-compatible bucket)
-  gets a copy of every snapshot (`restic copy`) after each run.
+  destination (a folder bind-mounted from the host, any S3-compatible bucket,
+  any rclone remote such as Google Drive) gets a copy of every snapshot
+  (`restic copy`) after each run, in a separate off-site phase with its own
+  lock, retries and per-destination status: a slow or failing destination
+  never fails or delays the local backup.
 * Live databases are never copied as files: every SQLite database is copied
   with SQLite's online backup API (the image's fixed library, 3.53.4) and the
   memory database is dumped with pg_dump (custom format) from the box's own
   server. Those dumps go into $HOME/box-backup/dumps (part of the snapshot,
   with a MANIFEST.json); the live files are excluded from the raw file set.
-* One run at a time (flock), at low CPU and I/O priority.
+* One run at a time (flock), at low CPU and I/O priority; one off-site phase
+  at a time (its own flock).
 * Health: the report Settings > Health shows as "backup", and one push when it
   turns FAIL (no success within 26 h, a destination's last copy failed, a
   repository check found damage).
 
 Commands (the proxy and the s6 service call these; nothing here talks to the agent):
   status [--json]            what the UI shows (never a secret)
-  run [--reason R] [--detach]  one backup now (+ copies, + maintenance when due)
+  run [--reason R] [--detach]  one backup now (+ maintenance when due; then starts the off-site phase)
+  offsite [--reason R]       copy to every destination now (+ their thinning / check when due)
   watch                      the scheduler: nightly run, weekly prune + check, health every 15 min
   health [--no-alert]        write the health report (exit 0 OK / 1 WARN / 2 FAIL)
   export                     a tar of the encrypted repository on stdout ("Download backup")
   key init|show|ack          make / print / mark-as-saved the recovery key
-  dest-add                   add a destination (JSON on stdin; validated with a cheap read)
+  dest-add                   add a destination (JSON on stdin, or --kind rclone --remote R [--path P]
+                             [--config-file F|-]; validated with a cheap read)
   dest-remove ID             forget a destination (its data stays where it is)
   restore [...]              parley-box-restore: restore a snapshot into an empty data volume
+                             (--from rclone:REMOTE:PATH --rclone-config FILE for an rclone destination)
 """
 from __future__ import annotations
 
 import argparse
+import base64
+import configparser
 import contextlib
 import ctypes
 import fcntl
@@ -67,9 +76,20 @@ STATE = BK / "state"                # status, lock, run log (excluded)
 KEY_FILE = BK / "recovery-key"      # the restic password (included: a restore brings it back)
 KEY_SAVED = BK / "recovery-key.saved"
 DEST_FILE = BK / "destinations.json"  # destinations incl. S3 credentials, mode 600 (included)
+# rclone destinations' config (sign-ins, e.g. a Google Drive token), mode 600 in its own
+# 0700 directory: rclone REWRITES the file (temp file + rename in the same directory) when
+# it refreshes a token, so the directory must stay writable by the box's user. The live
+# directory is excluded from snapshots; a consistent copy goes into dumps/ (rclone.conf
+# is replaced by rename, so a read sees one whole version, never a half-written one).
+RCLONE_DIR = BK / "rclone"
+RCLONE_CONF = RCLONE_DIR / "rclone.conf"
+RCLONE = os.environ.get("PARLEY_RCLONE") or "/usr/local/bin/rclone"
 STATUS_FILE = STATE / "status.json"
 LOCK_FILE = STATE / "lock"
 PROGRESS_FILE = STATE / "progress.json"
+OFFSITE_LOCK = STATE / "offsite.lock"          # one off-site phase at a time
+OFFSITE_PROGRESS = STATE / "offsite-progress.json"
+OFFSITE_FILE = STATE / "offsite.json"          # per-destination status (only the off-site phase writes it)
 RUN_LOG = STATE / "run.log"
 FOLDER = Path(os.environ.get("PARLEY_BACKUP_FOLDER") or "/backup-folder")  # host folder, bind-mounted
 FOLDER_REPO_NAME = "parley-box-backup"
@@ -80,8 +100,11 @@ SQLITE_LIB = os.environ.get("PARLEY_SQLITE_LIB") or "/usr/local/lib/libsqlite3.s
 SQLITE_MIN_VERSION = 3051003
 PGBIN = Path(os.environ.get("PGBIN") or "/opt/hindsight/pgsql/bin")
 HEALTH_DIR = Path(os.environ.get("PARLEY_HEALTH_STATE_DIR") or HOME / "logs" / "health")
-PLATFORM_URL = (os.environ.get("PARLEY_PLATFORM_URL")
-                or "http://127.0.0.1:%s" % (os.environ.get("PARLEY_PLATFORM_PORT") or "8645")).rstrip("/")
+# Where "Backups are failing" is pushed: ONLY where the box runtime says (env.sh, which the
+# s6 services and the proxy source, and the parley-box-backup wrapper export it). Without it
+# there is no push. Never a guessed loopback port: on a machine that also runs another
+# gateway (a test run on a host, 2026-12-31) that port is someone's live system.
+PLATFORM_URL = (os.environ.get("PARLEY_PLATFORM_URL") or "").strip().rstrip("/")
 SNAPSHOT_HOST = "parley-box"        # fixed, so snapshots group the same on every container
 
 RETENTION = {"daily": 7, "weekly": 4, "monthly": 6}
@@ -93,6 +116,12 @@ STALE_AFTER_H = 26                  # no success for this long = FAIL
 FIRST_RUN_AFTER_S = 300             # a box with no backup yet makes one this long after start
 HEALTH_EVERY_S = 900
 LOCK_WAIT_S = 6 * 3600              # a scheduled run waits this long for a manual run / download
+COPY_TIMEOUT_S = 12 * 3600          # one `restic copy` to one destination
+COPY_ATTEMPTS = 3                   # a transient failure (network, rate limit, 5xx) is retried ...
+COPY_BACKOFF_S = [60, 300]          # ... after these pauses
+DEST_CHECK_EVERY_DAYS = 28          # destinations: `check --read-data-subset` this often (slower than local)
+DEST_CHECK_SUBSET = "1%"
+RCLONE_PROBE_TIMEOUT_S = 60
 
 # Relative to HOME. Things that rebuild themselves, and the backups' own files.
 EXCLUDES = [
@@ -107,6 +136,8 @@ EXCLUDES = [
     ".disk_reserve",            # Hermes' emergency ballast file
     "box-backup/before-restore-*",  # data an in-place restore moved aside
     "memory/models",            # the GPU embedding model (3.3 GB), downloaded again when chosen
+    "box-backup/rclone",        # rclone's live config (rewritten on token refresh); copied into dumps/
+    "cache/rclone",             # rclone's cache
 ]
 # Live database files are excluded per run (memory/postgres when dumped, each SQLite
 # file and its -wal/-shm/-journal); their consistent copies are in box-backup/dumps.
@@ -246,12 +277,12 @@ def key_info() -> Dict[str, Any]:
             "acknowledged": bool(saved), "acknowledged_at": (saved or {}).get("at") if isinstance(saved, dict) else None}
 
 
-# ── destinations: kinds are data (Google Drive is the next kind) ────────
+# ── destinations: kinds are data ────────────────────────────────────────
 #
 # A kind says how to reach its restic repository and what the person types to
-# add one. The UI renders `fields` generically, so adding a kind (Google Drive
-# through restic's rclone backend once the Google sign-in work lands) is an
-# entry here plus its validation, not a new screen.
+# add one. The UI renders `fields` generically, so adding a kind is an entry
+# here plus its validation, not a new screen. Google Drive is one configuration
+# of the `rclone` kind (restic's rclone backend; any rclone remote works).
 
 S3_FIELDS = [
     {"id": "endpoint", "label": "Endpoint", "placeholder": "https://s3.us-east-1.amazonaws.com", "required": True},
@@ -261,7 +292,21 @@ S3_FIELDS = [
     {"id": "access_key_id", "label": "Access key", "secret": True, "required": True},
     {"id": "secret_access_key", "label": "Secret key", "secret": True, "required": True},
 ]
-SECRET_FIELDS = {"access_key_id", "secret_access_key"}
+RCLONE_DEFAULT_REMOTE = "gdrive"
+RCLONE_FIELDS = [
+    {"id": "config", "label": "Sign-in: what `rclone authorize` printed (or an rclone config section)",
+     "placeholder": "Paste the text between ---> and <---End paste", "secret": True, "multiline": True,
+     "required": False},
+    {"id": "remote", "label": "Remote name", "placeholder": RCLONE_DEFAULT_REMOTE, "required": False},
+    {"id": "path", "label": "Folder on the remote", "placeholder": FOLDER_REPO_NAME, "required": False},
+]
+SECRET_FIELDS = {"access_key_id", "secret_access_key", "config", "token"}
+# Keys of an rclone section that are not secrets (everything else in rclone.conf is scrubbed
+# from logs and errors: tokens, client secrets, passwords, keys).
+RCLONE_PLAIN_KEYS = {"type", "scope", "provider", "region", "endpoint", "remote", "root_folder_id",
+                     "team_drive", "env_auth", "acl", "storage_class", "chunk_size", "use_trash"}
+# Options that make rclone run a program: refused in a pasted section.
+RCLONE_FORBIDDEN_KEY = re.compile(r"(^ssh$|_command$|^command$)")
 
 
 def folder_state() -> Tuple[bool, str]:
@@ -272,9 +317,14 @@ def folder_state() -> Tuple[bool, str]:
     return True, ""
 
 
+def rclone_available() -> bool:
+    return os.path.isfile(RCLONE) and os.access(RCLONE, os.X_OK)
+
+
 def destination_kinds(dests: List[dict]) -> List[dict]:
     ok, why = folder_state()
     have_folder = any(d.get("kind") == "folder" for d in dests)
+    have_rclone = rclone_available()
     return [
         {"kind": "folder", "label": "A folder on this computer",
          "description": "A folder on the machine running the box, mounted into it. Use a different disk to survive a failed disk.",
@@ -283,6 +333,12 @@ def destination_kinds(dests: List[dict]) -> List[dict]:
         {"kind": "s3", "label": "S3-compatible storage",
          "description": "Amazon S3, Backblaze B2, Cloudflare R2, Wasabi, MinIO … — anything that speaks S3.",
          "available": True, "fields": S3_FIELDS},
+        {"kind": "rclone", "label": "Google Drive or another rclone remote",
+         "description": ("On a computer with a browser run  rclone authorize \"drive\" \"eyJzY29wZSI6ImRyaXZlLmZpbGUifQ\"  "
+                         "(the box README, Backups › Google Drive) and paste what it prints. The box never sees your "
+                         f"Google password. Leave it empty if you put a config file at {RCLONE_CONF}."),
+         "available": have_rclone, "unavailable_reason": "" if have_rclone else "this image has no rclone",
+         "config_path": str(RCLONE_CONF), "fields": RCLONE_FIELDS},
     ]
 
 
@@ -301,7 +357,14 @@ def dest_repo(d: dict) -> str:
         return str(FOLDER / FOLDER_REPO_NAME)
     if d["kind"] == "s3":
         return f"s3:{d['endpoint'].rstrip('/')}/{d['bucket']}/{(d.get('prefix') or FOLDER_REPO_NAME).strip('/')}"
+    if d["kind"] == "rclone":
+        return f"rclone:{d['remote']}:{d.get('path') or FOLDER_REPO_NAME}"
     raise BackupError(f"unknown destination kind {d.get('kind')!r}")
+
+
+def rclone_env(conf: Optional[Path] = None) -> Dict[str, str]:
+    """What restic's rclone child needs: the config file it may rewrite in place."""
+    return {"RCLONE_CONFIG": str(conf or RCLONE_CONF), "RCLONE_CACHE_DIR": str(HOME / "cache" / "rclone")}
 
 
 def dest_env(d: dict) -> Dict[str, str]:
@@ -310,6 +373,8 @@ def dest_env(d: dict) -> Dict[str, str]:
         if d.get("region"):
             env["AWS_DEFAULT_REGION"] = d["region"]
         return env
+    if d["kind"] == "rclone":
+        return rclone_env()
     return {}
 
 
@@ -319,22 +384,268 @@ def dest_label(d: dict) -> str:
     if d["kind"] == "s3":
         host = re.sub(r"^https?://", "", d.get("endpoint", "")).rstrip("/")
         return f"{d.get('bucket')} on {host}"
+    if d["kind"] == "rclone":
+        where = f"{d.get('remote')}:{d.get('path') or FOLDER_REPO_NAME}"
+        return f"Google Drive ({where})" if d.get("provider") == "drive" else f"{where} (rclone)"
     return d["kind"]
 
 
-def public_dest(d: dict, st: dict) -> dict:
+def load_offsite() -> Dict[str, dict]:
+    """Per-destination status. Before the off-site phase had its own file it lived in status.json."""
+    data = read_json(OFFSITE_FILE, None)
+    if not isinstance(data, dict):
+        data = load_status().get("destinations") or {}
+    return {k: v for k, v in data.items() if isinstance(v, dict)}
+
+
+@contextlib.contextmanager
+def _status_file_lock() -> Iterator[None]:
+    STATE.mkdir(parents=True, exist_ok=True)
+    fd = os.open(STATE / ".offsite.json.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def update_offsite(dest_id: str, fields: Optional[dict], replace: bool = False) -> dict:
+    """Read-modify-write one destination's status (None removes it)."""
+    with _status_file_lock():
+        data = load_offsite()
+        if fields is None:
+            data.pop(dest_id, None)
+        else:
+            data[dest_id] = dict(fields) if replace else {**data.get(dest_id, {}), **fields}
+        write_json(OFFSITE_FILE, data)
+        return data.get(dest_id, {})
+
+
+def public_dest(d: dict, st: dict, offsite: Optional[Dict[str, dict]] = None,
+                copying: Optional[str] = None) -> dict:
     """A destination as the UI sees it: never a credential."""
-    s = (st.get("destinations") or {}).get(d["id"], {})
+    s = (offsite if offsite is not None else (st.get("destinations") or {})).get(d["id"], {})
     out = {"id": d["id"], "kind": d["kind"], "label": dest_label(d), "added_at": d.get("added_at"),
            # ISO 8601, like every other time in status (review finding 13: Unix seconds
            # read as "Copied NaN days ago" in the browser).
            "last_copy_at": _iso_any(s.get("last_copy_at")), "last_ok_at": _iso_any(s.get("last_ok_at")),
-           "ok": s.get("ok"), "error": s.get("error"), "snapshots": s.get("snapshots")}
+           "ok": s.get("ok"), "error": s.get("error"), "snapshots": s.get("snapshots"),
+           "bytes": s.get("bytes"), "last_duration_s": s.get("last_duration_s"), "attempts": s.get("attempts"),
+           "warning": s.get("warning"), "copying": copying == d["id"],
+           "last_check_at": _iso_any(s.get("last_check_at")), "last_check_ok": s.get("last_check_ok")}
     if d["kind"] == "s3":
         out.update({"endpoint": d.get("endpoint"), "bucket": d.get("bucket"), "prefix": d.get("prefix") or FOLDER_REPO_NAME})
     if d["kind"] == "folder":
         out["mounted"] = folder_state()[0]
+    if d["kind"] == "rclone":
+        out.update({"remote": d.get("remote"), "path": d.get("path") or FOLDER_REPO_NAME,
+                    "provider": d.get("provider"), "configured": rclone_has_remote(d.get("remote", ""))})
     return out
+
+
+# ── rclone config (a credential: 0600, never logged, never in status) ───
+#
+# Where the sign-in comes from (README, Backups › Google Drive):
+#  (a) pasted in Settings or piped to `dest-add`: what `rclone authorize "drive" <blob>`
+#      printed on any computer with a browser, or a whole rclone config section;
+#  (b) a config file the owner put at RCLONE_CONF, then `dest-add` with the remote's name.
+# SEAM (planned Google sign-in): that flow hands its OAuth token JSON to
+# rclone_section_from_token() (dest-add body field `token`); nothing else changes.
+
+def _rclone_parser() -> configparser.RawConfigParser:
+    cp = configparser.RawConfigParser(strict=True, delimiters=("=",), comment_prefixes=("#", ";"),
+                                      inline_comment_prefixes=None, empty_lines_in_values=False)
+    cp.optionxform = str  # type: ignore[assignment]
+    return cp
+
+
+def _encrypted(text: str) -> bool:
+    return "RCLONE_ENCRYPT_V0:" in text or text.lstrip().startswith("# Encrypted rclone configuration")
+
+
+def read_rclone_text(conf: Optional[Path] = None) -> str:
+    """The config as one whole version. rclone saves by renaming the old file to .old and
+    the new one into place, so for an instant neither name may exist: retry, then .old."""
+    conf = conf or RCLONE_CONF
+    old = Path(str(conf) + ".old")
+    deadline = now() + 2
+    while True:
+        for p in (conf, old):          # in the gap the previous version is at .old
+            try:
+                return p.read_text()
+            except FileNotFoundError:
+                continue
+        if now() >= deadline:
+            return ""
+        time.sleep(0.001)
+
+
+def read_rclone_conf(conf: Optional[Path] = None) -> configparser.RawConfigParser:
+    text = read_rclone_text(conf)
+    if _encrypted(text):
+        raise BackupError("the rclone config is encrypted with a config password; the box needs it unencrypted "
+                          "(its own directory is mode 700 and the file 600)")
+    cp = _rclone_parser()
+    try:
+        cp.read_string(text)
+    except configparser.Error as e:
+        raise BackupError(f"the rclone config cannot be read: {e.__class__.__name__}")
+    return cp
+
+
+def rclone_has_remote(remote: str) -> bool:
+    try:
+        return bool(remote) and read_rclone_conf().has_section(remote)
+    except BackupError:
+        return False
+
+
+def rclone_secrets(conf: Optional[Path] = None) -> List[str]:
+    """Every secret-looking value in rclone.conf (and the parts of an OAuth token)."""
+    out: List[str] = []
+    try:
+        cp = read_rclone_conf(conf)
+    except BackupError:
+        return out
+    for sec in cp.sections():
+        for k, v in cp.items(sec):
+            if k in RCLONE_PLAIN_KEYS or not v or len(v) < 6:
+                continue
+            out.append(v)
+            if k == "token":
+                with contextlib.suppress(ValueError, AttributeError):
+                    tok = json.loads(v)
+                    out += [str(tok.get(x)) for x in ("access_token", "refresh_token") if tok.get(x)]
+    return out
+
+
+def write_rclone_text(text: str, conf: Optional[Path] = None) -> None:
+    """Atomic like rclone's own save (temp + rename in the directory), 0600, dir 0700."""
+    conf = conf or RCLONE_CONF
+    conf.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(conf.parent, 0o700)
+    tmp = conf.with_name(f".{conf.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, conf)
+
+
+def rclone_conf_text(cp: configparser.RawConfigParser) -> str:
+    import io
+    buf = io.StringIO()
+    cp.write(buf)
+    return buf.getvalue()
+
+
+def rclone_section_from_token(token: Any, provider: str = "drive") -> Dict[str, str]:
+    """A remote section from an OAuth token alone. SEAM: the planned Google sign-in supplies
+    `token` here; today it comes from `rclone authorize` output pasted in Settings."""
+    if isinstance(token, dict):
+        token = json.dumps(token, separators=(",", ":"))
+    try:
+        tok = json.loads(token)
+    except (TypeError, ValueError):
+        raise BackupError("the sign-in token is not valid JSON")
+    if not isinstance(tok, dict) or not (tok.get("refresh_token") or tok.get("access_token")):
+        raise BackupError("the sign-in token has no access or refresh token")
+    section = {"type": provider, "token": json.dumps(tok, separators=(",", ":"))}
+    if provider == "drive":
+        section["scope"] = "drive.file"      # rclone sees only the files it created
+    return section
+
+
+def _b64_json(word: str) -> Optional[dict]:
+    w = word.strip()
+    for dec in (base64.urlsafe_b64decode, base64.b64decode):
+        try:
+            data = json.loads(dec(w + "=" * (-len(w) % 4)))
+            return data if isinstance(data, dict) else None
+        except Exception:
+            continue
+    return None
+
+
+def parse_rclone_paste(text: str) -> Tuple[Optional[str], Dict[str, str]]:
+    """What the person pasted -> (section name or None, options).
+
+    Accepts an rclone config section (`[name]` + `key = value` lines), the token JSON
+    `rclone authorize "drive"` prints, or the base64 blob newer rclone prints instead,
+    with or without the "Paste the following ... --->" / "<---End paste" lines."""
+    text = (text or "").strip()
+    if not text:
+        raise BackupError("nothing was pasted")
+    if _encrypted(text):
+        raise BackupError("that rclone config is encrypted with a config password; paste an unencrypted section")
+    m = re.search(r"--->\s*(.*?)\s*<---", text, re.S)
+    body = (m.group(1) if m else text).strip()
+    if re.search(r"^\s*\[[^\]]+\]\s*$", body, re.M):
+        cp = _rclone_parser()
+        try:
+            cp.read_string(body)
+        except configparser.Error as e:
+            raise BackupError(f"that rclone config section cannot be read ({e.__class__.__name__})")
+        secs = cp.sections()
+        if len(secs) != 1:
+            raise BackupError(f"paste exactly one rclone remote section (found {len(secs)})")
+        opts = dict(cp.items(secs[0]))
+        if not opts.get("type"):
+            raise BackupError("that rclone section has no `type =` line")
+        bad = [k for k in opts if RCLONE_FORBIDDEN_KEY.search(k)]
+        if bad:
+            raise BackupError(f"that rclone section sets {', '.join(sorted(bad))}, which runs a program; not accepted")
+        return secs[0], opts
+    jm = re.search(r"\{.*\}", body, re.S)
+    if jm:
+        return None, rclone_section_from_token(jm.group(0))
+    for word in sorted(re.findall(r"[A-Za-z0-9_\-+/=]{24,}", body), key=len, reverse=True):
+        blob = _b64_json(word)
+        if not blob:
+            continue
+        tok = blob.get("token", blob)
+        return None, rclone_section_from_token(tok)
+    raise BackupError("that is neither an rclone config section nor the sign-in `rclone authorize` printed")
+
+
+_RCLONE_AUTH = re.compile(r"invalid_grant|expired or revoked|couldn't fetch token|unauthorized_client|invalid_client|"
+                          r"token expired|401 Unauthorized|Error 401|oauth2: cannot fetch token|insufficientPermissions|"
+                          r"invalid_scope", re.I)
+_PERMANENT = re.compile(r"wrong password|no key found|" + _RCLONE_AUTH.pattern +
+                        r"|storageQuotaExceeded|quotaExceeded|insufficient storage|no space left|"
+                        r"didn't find section in config|not found in config file|NoSuchBucket|AccessDenied|"
+                        r"InvalidAccessKeyId|SignatureDoesNotMatch|certificate|x509", re.I)
+_TRANSIENT = re.compile(r"rateLimitExceeded|userRateLimitExceeded|too many requests|\b429\b|\b50[0234]\b|"
+                        r"timeout|timed out|temporar|connection reset|broken pipe|unexpected EOF|\bEOF\b|"
+                        r"no such host|dial tcp|network is unreachable|connection refused|TLS handshake|"
+                        r"server misbehaving|backendError|internalError|did not answer|is already locked", re.I)
+
+
+def is_transient(text: str) -> bool:
+    return bool(_TRANSIENT.search(text or "")) and not _PERMANENT.search(text or "")
+
+
+def explain_dest(d: dict, text: str) -> str:
+    """A plain reason for a failed copy / check (the raw restic or rclone text otherwise)."""
+    low = text or ""
+    if d.get("kind") == "rclone":
+        if _RCLONE_AUTH.search(low):
+            return ("the remote did not accept the saved sign-in (expired or revoked) — connect it again "
+                    "(Settings › Storage › Backups, same remote name)")
+        if re.search(r"didn't find section in config|not found in config file", low, re.I):
+            return f"no remote named {d.get('remote')!r} in {RCLONE_CONF}"
+        if re.search(r"storageQuotaExceeded|quotaExceeded|insufficient storage|no space left", low, re.I):
+            return "the remote is full (Drive storage quota exceeded)"
+        if re.search(r"rateLimitExceeded|userRateLimitExceeded|too many requests|\b429\b", low, re.I):
+            return "the remote kept limiting requests (rate limit); the next run tries again"
+        if re.search(r"no such host|dial tcp|network is unreachable|connection refused|TLS handshake|i/o timeout", low, re.I):
+            return "could not reach the remote (no network?)"
+    elif d.get("kind") == "folder" and re.search(r"no space left", low, re.I):
+        return "the backup folder's disk is full"
+    if re.search(r"wrong password|no key found", low, re.I):
+        return "the backups there were made with a different recovery key"
+    return text
 
 
 # ── restic ──────────────────────────────────────────────────────────────
@@ -347,10 +658,19 @@ def _scrub(text: str, extra: Optional[Dict[str, str]] = None) -> str:
         vals.append(KEY_FILE.read_text().strip())
     for d in load_dests():
         vals += [d.get(k, "") for k in SECRET_FIELDS if d.get(k)]
-    for v in vals:
+    vals += rclone_secrets()
+    extra_conf = (extra or {}).get("RCLONE_CONFIG")
+    if extra_conf and Path(extra_conf) != RCLONE_CONF:
+        vals += rclone_secrets(Path(extra_conf))
+    for v in sorted(set(vals), key=len, reverse=True):
         if v:
             out = out.replace(v, "***")
     return out
+
+
+def _repo_opts(repo: Optional[str]) -> List[str]:
+    """restic's rclone backend runs `rclone serve restic --stdio`: name the image's binary."""
+    return ["-o", f"rclone.program={RCLONE}"] if (repo or "").startswith("rclone:") else []
 
 
 def restic(args: List[str], repo: Optional[str] = None, env: Optional[Dict[str, str]] = None,
@@ -365,7 +685,7 @@ def restic(args: List[str], repo: Optional[str] = None, env: Optional[Dict[str, 
         "TZ": os.environ.get("TZ") or "UTC",
     }
     full_env.update(env or {})
-    cmd = [RESTIC, "-r", repo or str(REPO)] + args
+    cmd = [RESTIC, "-r", repo or str(REPO)] + _repo_opts(repo) + args
     if low_priority:
         cmd = ["nice", "-n", "19"] + cmd
         if shutil.which("ionice"):
@@ -378,13 +698,14 @@ def restic(args: List[str], repo: Optional[str] = None, env: Optional[Dict[str, 
 # (wrong key, no such bucket, nothing listening) should end the probe at once.
 _FINAL = re.compile(r"signature we calculated does not match|SignatureDoesNotMatch|InvalidAccessKeyId|AccessDenied|"
                     r"Access Denied|NoSuchBucket|bucket does not exist|connection refused|no such host|"
-                    r"certificate|tls:|x509", re.I)
+                    r"certificate|tls:|x509|invalid_grant|expired or revoked|couldn't fetch token|"
+                    r"didn't find section in config|not found in config file", re.I)
 
 
 def restic_probe(args: List[str], repo: str, env: Dict[str, str], timeout: float = 45) -> subprocess.CompletedProcess:
     full_env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(HOME), "RESTIC_PASSWORD_FILE": str(KEY_FILE),
                 "RESTIC_CACHE_DIR": str(HOME / "cache" / "restic"), **env}
-    proc = subprocess.Popen([RESTIC, "-r", repo] + args, env=full_env, stdout=subprocess.PIPE,
+    proc = subprocess.Popen([RESTIC, "-r", repo] + _repo_opts(repo) + args, env=full_env, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True)
     err: List[str] = []
     deadline = now() + timeout
@@ -415,13 +736,15 @@ def restic_error(proc: subprocess.CompletedProcess, env: Optional[Dict[str, str]
     """The sentence that says what went wrong: Fatal/error lines first, never a Go stack trace."""
     lines = [ln.strip() for ln in (proc.stderr or "").splitlines() if ln.strip() and not _STACK.search(ln.strip())]
     lines = [ln for ln in lines if not re.match(r"^\[\d+:\d+\]|copy started|snapshot [0-9a-f]{8} of ", ln)]
+    # rclone's own log lines (restic's rclone child): drop the timestamp prefix.
+    lines = [re.sub(r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d ", "", ln) for ln in lines]
     errs = []
     for ln in (proc.stdout or "").splitlines():
         with contextlib.suppress(ValueError):
             j = json.loads(ln)
             if isinstance(j, dict) and j.get("message_type") == "error":
                 errs.append(str((j.get("error") or {}).get("message") or j.get("item") or j))
-    pick = ([ln for ln in lines if ln.lower().startswith(("fatal", "error"))]
+    pick = ([ln for ln in lines if ln.lower().startswith(("fatal", "error", "critical"))]
             or [ln for ln in lines if re.search(r"denied|failed|no space|not found|unable", ln, re.I)] or lines or errs)
     text = " / ".join(pick[-3:]) or f"restic exited {proc.returncode}"
     return _scrub(text, env)[:400]
@@ -629,6 +952,7 @@ def make_dumps(progress) -> Tuple[dict, List[str], List[str]]:
             excludes += [str(db)] + [str(db) + s for s in ("-wal", "-shm", "-journal")]
         except Exception as e:  # the live file stays in the raw set as a last resort
             errors.append(f"{rel}: {e}")
+    _copy_rclone_conf(manifest)
     pgdata = HOME / "memory" / "postgres"
     if (pgdata / "PG_VERSION").exists():
         manifest["postgres_expected"] = True
@@ -639,6 +963,23 @@ def make_dumps(progress) -> Tuple[dict, List[str], List[str]]:
     manifest["missing"] = [_scrub(e)[:300] for e in errors]
     write_json(DUMPS / "MANIFEST.json", manifest)
     return manifest, excludes, errors
+
+
+def _copy_rclone_conf(manifest: dict) -> None:
+    """The rclone config as one whole version (it is rewritten by rename on every token
+    refresh, so the live directory is excluded and this copy is what a snapshot holds).
+    It is a credential like the S3 keys in destinations.json: it rides in the encrypted
+    snapshot so a restored box can reach its Drive destination again."""
+    text = read_rclone_text() if (RCLONE_DIR.is_dir()) else ""
+    if not text:
+        return
+    out = DUMPS / "rclone" / "rclone.conf"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(out.parent, 0o700)
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    manifest["rclone_config"] = "rclone/rclone.conf"
 
 
 def _copy_memory_config(manifest: dict) -> None:
@@ -692,9 +1033,9 @@ def _glob_escape(p: str) -> str:
 # ── one run ─────────────────────────────────────────────────────────────
 
 @contextlib.contextmanager
-def run_lock(wait_s: float) -> Iterator[bool]:
+def _flock(path: Path, wait_s: float, progress: Optional[Path] = None, poll_s: float = 5) -> Iterator[bool]:
     STATE.mkdir(parents=True, exist_ok=True)
-    fd = os.open(LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     got = False
     deadline = now() + wait_s
     try:
@@ -706,20 +1047,32 @@ def run_lock(wait_s: float) -> Iterator[bool]:
             except BlockingIOError:
                 if now() >= deadline:
                     break
-                time.sleep(5)
+                time.sleep(min(poll_s, max(0.05, deadline - now())))
         yield got
     finally:
         if got:
-            with contextlib.suppress(OSError):
-                PROGRESS_FILE.unlink()
+            if progress is not None:
+                with contextlib.suppress(OSError):
+                    progress.unlink()
             fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
 
 
-def lock_held() -> bool:
-    if not LOCK_FILE.exists():
+def run_lock(wait_s: float):
+    """The local repository's lock: a run (snapshot + local maintenance) and a download."""
+    return _flock(LOCK_FILE, wait_s, PROGRESS_FILE)
+
+
+def offsite_lock(wait_s: float):
+    """The off-site phase's own lock: copies to destinations never hold up a local run."""
+    return _flock(OFFSITE_LOCK, wait_s, OFFSITE_PROGRESS)
+
+
+def lock_held(path: Optional[Path] = None) -> bool:
+    path = path or LOCK_FILE
+    if not path.exists():
         return False
-    fd = os.open(LOCK_FILE, os.O_RDONLY)
+    fd = os.open(path, os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         fcntl.flock(fd, fcntl.LOCK_UN)
@@ -765,24 +1118,62 @@ def snapshot(excludes: List[str], reason: str, complete: bool = True) -> Tuple[d
     return summary, warnings
 
 
+def _dest_ready(d: dict) -> None:
+    if d["kind"] == "folder" and not folder_state()[0]:
+        raise BackupError(folder_state()[1])
+    if d["kind"] == "rclone":
+        if not rclone_available():
+            raise BackupError("this image has no rclone")
+        if not rclone_has_remote(d.get("remote", "")):
+            raise BackupError(f"no remote named {d.get('remote')!r} in {RCLONE_CONF} (connect it again)")
+        if RCLONE_DIR.is_dir() and not os.access(RCLONE_DIR, os.W_OK):
+            raise BackupError(f"{RCLONE_DIR} is not writable by the box's user, so a refreshed sign-in "
+                              "could not be saved (restart the box to fix its owner)")
+
+
+_SAVE_FAILED = re.compile(r"Failed to save (config|new token)", re.I)
+
+
 def copy_to(d: dict) -> Dict[str, Any]:
+    """One destination: `restic copy` of every snapshot it lacks, retried with backoff when
+    the failure looks transient (network, rate limit, 5xx, a stale lock), then its size."""
     env = dest_env(d)
     repo = dest_repo(d)
-    res: Dict[str, Any] = {"last_copy_at": now()}
-    try:
-        if d["kind"] == "folder" and not folder_state()[0]:
-            raise BackupError(folder_state()[1])
-        proc = restic(["copy", "--from-repo", str(REPO), "--from-password-file", str(KEY_FILE)],
-                      repo=repo, env=env, timeout=12 * 3600)
-        if proc.returncode != 0:
-            raise BackupError(restic_error(proc, env))
-        res.update(ok=True, error=None, last_ok_at=now())
+    started = now()
+    res: Dict[str, Any] = {"last_copy_at": started, "attempts": 0, "warning": None}
+    for attempt in range(COPY_ATTEMPTS):
+        res["attempts"] = attempt + 1
+        transient = False
+        try:
+            _dest_ready(d)
+            proc = restic(["copy", "--from-repo", str(REPO), "--from-password-file", str(KEY_FILE)],
+                          repo=repo, env=env, timeout=COPY_TIMEOUT_S)
+            if _SAVE_FAILED.search(proc.stderr or ""):
+                res["warning"] = ("rclone could not save a refreshed sign-in into its config; "
+                                  f"check that {RCLONE_DIR} belongs to the box's user")
+            if proc.returncode == 0:
+                res.update(ok=True, error=None, last_ok_at=now())
+                break
+            raw = _scrub(proc.stderr or "", env)
+            transient = is_transient(raw)
+            res.update(ok=False, error=explain_dest(d, restic_error(proc, env))[:400])
+        except subprocess.TimeoutExpired:
+            res.update(ok=False, error=f"the copy did not finish within {COPY_TIMEOUT_S // 3600} h")
+        except Exception as e:
+            res.update(ok=False, error=_scrub(str(e), env)[:400])
+        if not transient or attempt == COPY_ATTEMPTS - 1:
+            break
+        pause = COPY_BACKOFF_S[min(attempt, len(COPY_BACKOFF_S) - 1)]
+        log(f"{dest_label(d)}: copy failed ({res['error']}); trying again in {pause:.0f} s")
+        time.sleep(pause)
+    res["last_duration_s"] = round(now() - started, 1)
+    if res.get("ok"):
         with contextlib.suppress(Exception):
             res["snapshots"] = len(repo_snapshots(repo, env))
-    except subprocess.TimeoutExpired:
-        res.update(ok=False, error="the copy did not finish within 12 h")
-    except Exception as e:
-        res.update(ok=False, error=_scrub(str(e), env)[:400])
+        with contextlib.suppress(Exception):
+            st = restic(["stats", "--mode", "raw-data", "--json", "--no-lock"], repo=repo, env=env, timeout=1800)
+            if st.returncode == 0:
+                res["bytes"] = int(json.loads(st.stdout).get("total_size") or 0)
     return res
 
 
@@ -849,7 +1240,10 @@ def tag_untagged(repo: Optional[str] = None, env: Optional[Dict[str, str]] = Non
     return None
 
 
-def run_backup(reason: str, wait_s: float) -> Dict[str, Any]:
+def run_backup(reason: str, wait_s: float, offsite: str = "detach") -> Dict[str, Any]:
+    """The local run. `offsite`: "detach" (start the off-site phase as its own process),
+    "inline" (run it here after the local lock is released), "none"."""
+    took_snapshot = False
     with run_lock(wait_s) as got:
         if not got:
             return {"ok": False, "busy": True, "error": "another backup is running"}
@@ -864,7 +1258,6 @@ def run_backup(reason: str, wait_s: float) -> Dict[str, Any]:
         progress("starting")
         rec: Dict[str, Any] = {"started_at": started, "reason": reason, "ok": False, "error": None, "warnings": []}
         st = load_status()
-        took_snapshot = False
         try:
             key_init()
             ensure_local_repo()
@@ -891,39 +1284,99 @@ def run_backup(reason: str, wait_s: float) -> Dict[str, Any]:
             st["last_success_at"] = rec["finished_at"]
         save_status(st)
 
-        dests = load_dests()
-        if took_snapshot:
-            dstat = st.setdefault("destinations", {})
-            for d in dests:
-                progress(f"copying to {dest_label(d)}")
-                prev = dstat.get(d["id"], {})
-                dstat[d["id"]] = {**prev, **copy_to(d)}
-                save_status(st)
-        # Weekly maintenance, after a nightly (or first-of-the-week) run.
-        if took_snapshot and now() - (st.get("last_prune_at") or 0) > (PRUNE_EVERY_DAYS - 0.5) * 86400:
-            progress("thinning out old snapshots")
-            err = forget_prune()
-            st["last_prune_at"], st["last_prune_error"] = now(), err
-            for d in dests:
-                if (st.get("destinations") or {}).get(d["id"], {}).get("ok"):
-                    derr = forget_prune(dest_repo(d), dest_env(d))
-                    if derr:
-                        st["destinations"][d["id"]].update(ok=False, error="thinning old snapshots failed: " + derr)
-        if took_snapshot and now() - (st.get("last_check_at") or 0) > (CHECK_EVERY_DAYS - 0.5) * 86400:
-            progress("checking the repository")
-            proc = restic(["check", f"--read-data-subset={CHECK_SUBSET}"], timeout=6 * 3600)
-            st["last_check_at"] = now()
-            st["last_check_ok"] = proc.returncode == 0
-            st["last_check_error"] = None if proc.returncode == 0 else restic_error(proc)
+        # Weekly maintenance of the LOCAL repository, after a nightly (or first-of-the-week)
+        # run. Not while an off-site copy reads it (restic's exclusive lock would refuse,
+        # and a copy must not lose packs mid-way): then it waits for the next run.
+        prune_due = took_snapshot and now() - (st.get("last_prune_at") or 0) > (PRUNE_EVERY_DAYS - 0.5) * 86400
+        check_due = took_snapshot and now() - (st.get("last_check_at") or 0) > (CHECK_EVERY_DAYS - 0.5) * 86400
+        if prune_due or check_due:
+            with offsite_lock(0) as idle:
+                if not idle:
+                    log("an off-site copy is reading the repository; maintenance waits for the next run")
+                else:
+                    if prune_due:
+                        progress("thinning out old snapshots")
+                        err = forget_prune()
+                        st["last_prune_at"], st["last_prune_error"] = now(), err
+                    if check_due:
+                        progress("checking the repository")
+                        proc = restic(["check", f"--read-data-subset={CHECK_SUBSET}"], timeout=6 * 3600)
+                        st["last_check_at"] = now()
+                        st["last_check_ok"] = proc.returncode == 0
+                        st["last_check_error"] = None if proc.returncode == 0 else restic_error(proc)
         progress("measuring")
         st["repo"] = {"bytes": dir_bytes(REPO), "measured_at": now()}
         with contextlib.suppress(Exception):
             snaps = repo_snapshots()
             st["repo"].update(snapshots=len(snaps), latest_at=(snaps[-1].get("time") if snaps else None))
+        if "destinations" in st:         # per-destination status lives in offsite.json now
+            with _status_file_lock():
+                if not OFFSITE_FILE.exists():
+                    write_json(OFFSITE_FILE, st["destinations"])
+            st.pop("destinations", None)
         save_status(st)
         log(("ok" if rec["ok"] else "FAILED: " + str(rec["error"])) + f" ({rec['finished_at'] - started:.0f}s)")
         health(alert=True)
-        return {"ok": rec["ok"], "error": rec["error"]}
+    # The off-site phase runs AFTER the local lock is released, under its own lock: a slow
+    # or failing destination never delays or fails this run, the next one, or a download.
+    if took_snapshot and load_dests():
+        if offsite == "detach":
+            detach(["offsite", "--reason", reason])
+        elif offsite == "inline":
+            run_offsite(reason)
+    return {"ok": rec["ok"], "error": rec["error"]}
+
+
+def _dest_due(s: dict, key: str, every_days: float) -> bool:
+    base = s.get(key) or s.get("first_ok_at")
+    return bool(base) and now() - base > (every_days - 0.5) * 86400
+
+
+def run_offsite(reason: str = "manual", wait_s: float = 0) -> Dict[str, Any]:
+    """Copy to every destination, then thin / check each one when due. Own lock: a second
+    phase while one runs returns busy (the running one copies every missing snapshot anyway)."""
+    with offsite_lock(wait_s) as got:
+        if not got:
+            return {"ok": False, "busy": True, "error": "an off-site copy is already running"}
+        if not (REPO / "config").exists():
+            return {"ok": False, "error": "there is no local backup to copy yet"}
+        with contextlib.suppress(OSError):
+            os.nice(19)
+        results: Dict[str, Any] = {}
+        for d in load_dests():
+            label = dest_label(d)
+
+            def phase(text: str) -> None:
+                write_json(OFFSITE_PROGRESS, {"destination": d["id"], "phase": text, "started_at": iso(now()),
+                                              "reason": reason, "pid": os.getpid()})
+                log(f"{label}: {text}")
+
+            phase("copying")
+            res = copy_to(d)
+            prev = load_offsite().get(d["id"], {})
+            if res.get("ok") and not prev.get("first_ok_at"):
+                res["first_ok_at"] = res.get("last_ok_at")
+            s = update_offsite(d["id"], res)
+            log(f"{label}: " + (f"ok in {res['last_duration_s']:.0f} s" if res.get("ok") else f"FAILED: {res['error']}"))
+            if res.get("ok"):
+                env, repo = dest_env(d), dest_repo(d)
+                if _dest_due(s, "last_prune_at", PRUNE_EVERY_DAYS):
+                    phase("thinning out old snapshots")
+                    derr = forget_prune(repo, env)
+                    upd: Dict[str, Any] = {"last_prune_at": now(), "last_prune_error": derr}
+                    if derr:
+                        upd.update(ok=False, error="thinning old snapshots failed: " + explain_dest(d, derr))
+                    s = update_offsite(d["id"], upd)
+                if _dest_due(s, "last_check_at", DEST_CHECK_EVERY_DAYS):
+                    phase("checking")
+                    proc = restic(["check", f"--read-data-subset={DEST_CHECK_SUBSET}"], repo=repo, env=env,
+                                  timeout=6 * 3600)
+                    s = update_offsite(d["id"], {
+                        "last_check_at": now(), "last_check_ok": proc.returncode == 0,
+                        "last_check_error": None if proc.returncode == 0 else explain_dest(d, restic_error(proc, env))})
+            results[d["id"]] = {"ok": s.get("ok"), "error": s.get("error")}
+        health(alert=True)
+        return {"ok": all(r["ok"] for r in results.values()), "destinations": results}
 
 
 def detach(argv: List[str]) -> None:
@@ -961,14 +1414,24 @@ def health_lines(st: dict) -> List[Tuple[str, str, str]]:
     elif run.get("warnings"):
         res.append(("WARN", "last-run", f"the last run skipped files it could not read: {'; '.join(run['warnings'][:3])}"))
     dests = load_dests()
+    offsite = load_offsite()
+    copying = (read_json(OFFSITE_PROGRESS, None) or {}).get("destination") if lock_held(OFFSITE_LOCK) else None
     for d in dests:
-        s = (st.get("destinations") or {}).get(d["id"]) or {}
-        if s.get("ok") is False:
+        s = offsite.get(d["id"]) or {}
+        if copying == d["id"] and s.get("ok") is not False:
+            res.append(("OK", "destination", f"{dest_label(d)}: copying now"
+                        + (f" (last copy {ago(s.get('last_ok_at'))})" if s.get("last_ok_at") else "")))
+        elif s.get("ok") is False:
             res.append(("FAIL", "destination", f"{dest_label(d)}: the last copy FAILED ({ago(s.get('last_copy_at'))}): {s.get('error')}"))
         elif s.get("ok"):
             res.append(("OK", "destination", f"{dest_label(d)}: copied {ago(s.get('last_ok_at'))}"))
         else:
             res.append(("OK", "destination", f"{dest_label(d)}: added, first copy with the next backup"))
+        if s.get("last_check_ok") is False:
+            res.append(("FAIL", "destination-check", f"{dest_label(d)}: the check found a problem "
+                                                     f"({ago(s.get('last_check_at'))}): {s.get('last_check_error')}"))
+        if s.get("warning"):
+            res.append(("WARN", "destination", f"{dest_label(d)}: {s['warning']}"))
     if not dests:
         res.append(("OK", "where", "backups are kept on this machine only: they protect against mistakes and damaged "
                                    "files, not against losing the machine (add a destination in Settings > Storage)"))
@@ -1017,6 +1480,9 @@ def alert_on_transition(worst: str, report: str) -> None:
         marker.unlink(missing_ok=True)
         return
     if marker.exists():
+        return
+    if not PLATFORM_URL:
+        log("backups are failing; no push sent (PARLEY_PLATFORM_URL is not set: not running inside the box)")
         return
     first = next((ln for ln in report.splitlines() if ln.startswith("FAIL")), "backup check failed")
     body = json.dumps({"title": "Backups are failing", "body": first[5:][:240], "tag": "parley-backup"}).encode()
@@ -1096,6 +1562,9 @@ def status() -> Dict[str, Any]:
     for k in ("started_at", "finished_at"):
         run[k] = iso(run.get(k))
     running = read_json(PROGRESS_FILE, None) if lock_held() else None
+    offsite_running = read_json(OFFSITE_PROGRESS, None) if lock_held(OFFSITE_LOCK) else None
+    copying = (offsite_running or {}).get("destination")
+    offsite = load_offsite()
     worst = "OK"
     lines = health_lines(st)
     if any(r[0] == "FAIL" for r in lines):
@@ -1109,6 +1578,7 @@ def status() -> Dict[str, Any]:
         "schedule": {"time": BACKUP_TIME, "tz": tz_name(), "next_at": next_run_at(st).isoformat()},
         "retention": RETENTION,
         "running": running,
+        "offsite_running": offsite_running,
         "last_run": run if st.get("last_run") else None,
         "last_success_at": iso(st.get("last_success_at")),
         "stale_after_hours": STALE_AFTER_H,
@@ -1116,7 +1586,7 @@ def status() -> Dict[str, Any]:
                  "measured_at": iso(repo.get("measured_at"))},
         "local_only": not dests,
         "recovery_key": key_info(),
-        "destinations": [public_dest(d, st) for d in dests],
+        "destinations": [public_dest(d, st, offsite, copying) for d in dests],
         "destination_kinds": destination_kinds(dests),
         "last_check": {"at": iso(st.get("last_check_at")), "ok": st.get("last_check_ok")},
         "health": {"worst": worst, "lines": [{"level": lv, "id": i, "text": t} for lv, i, t in lines]},
@@ -1164,10 +1634,140 @@ def _explain(proc: subprocess.CompletedProcess, env: Dict[str, str]) -> str:
     return text
 
 
+_REMOTE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$")
+
+
+def _clean_rclone(body: dict) -> Tuple[dict, Optional[Dict[str, str]]]:
+    """remote + path + the sign-in material (a pasted section / authorize output, or a token)."""
+    remote = (body.get("remote") or "").strip() if isinstance(body.get("remote"), str) else ""
+    path = (body.get("path") or "").strip().strip("/") if isinstance(body.get("path"), str) else ""
+    name: Optional[str] = None
+    section: Optional[Dict[str, str]] = None
+    if body.get("token"):                       # SEAM: the planned Google sign-in
+        section = rclone_section_from_token(body["token"])
+    elif isinstance(body.get("config"), str) and body["config"].strip():
+        name, section = parse_rclone_paste(body["config"])
+    remote = remote or name or RCLONE_DEFAULT_REMOTE
+    if not _REMOTE_RE.match(remote):
+        raise BackupError("the remote name may use letters, digits and . _ - (up to 64)")
+    if path and (not re.match(r"^[A-Za-z0-9._\- /]+$", path) or ".." in path.split("/")):
+        raise BackupError("the folder on the remote may use letters, digits, spaces and . _ - /")
+    return {"kind": "rclone", "remote": remote, "path": path or FOLDER_REPO_NAME}, section
+
+
+def rclone_probe(remote: str, conf: Path) -> None:
+    """Can rclone reach the remote with this config? (`lsd` of its top level, bounded.)"""
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(HOME), **rclone_env(conf)}
+    cmd = [RCLONE, "lsd", f"{remote}:", "--max-depth", "1", "--contimeout", "15s", "--timeout", "30s",
+           "--retries", "1", "--low-level-retries", "2"]
+    try:
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=RCLONE_PROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise BackupError(f"the remote did not answer within {RCLONE_PROBE_TIMEOUT_S} s")
+    if proc.returncode != 0:
+        d = {"kind": "rclone", "remote": remote}
+        raise BackupError(explain_dest(d, restic_error(proc, env)))
+
+
+@contextlib.contextmanager
+def _rclone_conf_lock() -> Iterator[None]:
+    """Between this tool's own writers (two dest-adds). rclone itself writes by rename and
+    re-reads the file before it saves a refreshed token, so its saves do not clobber ours."""
+    RCLONE_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(RCLONE_DIR, 0o700)
+    fd = os.open(RCLONE_DIR / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def _why(d: dict, proc: subprocess.CompletedProcess, env: Dict[str, str]) -> str:
+    return explain_dest(d, restic_error(proc, env)) if d["kind"] == "rclone" else _explain(proc, env)
+
+
+def _probe_repo(d: dict, repo: str, env: Dict[str, str]) -> str:
+    """The cheap read: does a repository answer there, and does our key open it? Creates
+    one (same chunker parameters as the local repository, so copies deduplicate) if not."""
+    proc = restic_probe(["cat", "config", "--no-lock"], repo, env)
+    if proc.returncode == 0:
+        return "found earlier backups made with this recovery key there; new ones are added beside them"
+    if proc.returncode == 12 or "wrong password" in (proc.stderr or "").lower():
+        raise BackupError("that location already holds backups made with a different recovery key")
+    if proc.returncode == 10 or re.search(r"does not exist|Is there a repository|unable to open config", proc.stderr or "", re.I):
+        if d["kind"] == "s3" and re.search(r"NoSuchBucket|bucket does not exist", proc.stderr or "", re.I):
+            raise BackupError(_explain(proc, env))
+        init = restic_probe(["init", "--from-repo", str(REPO), "--from-password-file", str(KEY_FILE),
+                             "--copy-chunker-params"], repo, env, timeout=120)
+        if init.returncode != 0:
+            raise BackupError(_why(d, init, env))
+        return "ready; the first copy starts now"
+    raise BackupError(_why(d, proc, env))
+
+
+def _dest_add_rclone(body: dict, dests: List[dict]) -> Tuple[dict, str, bool]:
+    """Returns (destination, note, updated_existing)."""
+    if not rclone_available():
+        raise BackupError("this image has no rclone")
+    d, section = _clean_rclone(body)
+    remote = d["remote"]
+    existing = next((x for x in dests if x["kind"] == "rclone" and dest_repo(x) == dest_repo(d)), None)
+    if existing and not section:
+        raise BackupError("that remote and folder are already a destination (paste a new sign-in to replace its sign-in)")
+    key_init()
+    ensure_local_repo()
+    with _rclone_conf_lock():
+        cp = read_rclone_conf()
+        if section:
+            if cp.has_section(remote):
+                cp.remove_section(remote)
+            cp.add_section(remote)
+            for k, v in section.items():
+                cp.set(remote, k, v)
+        elif not cp.has_section(remote):
+            raise BackupError(f"no sign-in was pasted and {RCLONE_CONF} has no remote named {remote!r}")
+        bad = [k for k, _ in cp.items(remote) if RCLONE_FORBIDDEN_KEY.search(k)]
+        if bad:
+            raise BackupError(f"the remote {remote!r} sets {', '.join(sorted(bad))}, which runs a program; not accepted")
+        d["provider"] = cp.get(remote, "type", fallback="")
+        # Validate against a candidate file; only a working sign-in replaces the live one.
+        candidate = RCLONE_DIR / f".candidate-{os.getpid()}.conf"
+        write_rclone_text(rclone_conf_text(cp), candidate)
+        try:
+            rclone_probe(remote, candidate)
+            note = _probe_repo(d, dest_repo(d), rclone_env(candidate))
+            # rclone may have refreshed the token into the candidate: keep that version.
+            live = read_rclone_conf()
+            cand = read_rclone_conf(candidate)
+            if live.has_section(remote):
+                live.remove_section(remote)
+            live.add_section(remote)
+            for k, v in cand.items(remote):
+                live.set(remote, k, v)
+            write_rclone_text(rclone_conf_text(live))
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                candidate.unlink()
+    if existing:
+        existing["provider"] = d["provider"]
+        return existing, "sign-in replaced; the next copy uses it", True
+    return d, note, False
+
+
 def dest_add(body: dict) -> Dict[str, Any]:
     kind = body.get("kind")
     dests = load_dests()
-    if kind == "folder":
+    if kind == "rclone":
+        d, note, updated = _dest_add_rclone(body, dests)
+        if updated:
+            save_dests(dests)
+            update_offsite(d["id"], {"warning": None})
+            log(f"destination sign-in replaced: {dest_label(d)}")
+            detach(["offsite", "--reason", "sign-in-replaced"])
+            return {"ok": True, "destination": public_dest(d, {}, load_offsite()), "note": note}
+    elif kind == "folder":
         ok, why = folder_state()
         if not ok:
             raise BackupError(why)
@@ -1186,35 +1786,17 @@ def dest_add(body: dict) -> Dict[str, Any]:
             raise BackupError("that bucket and folder are already a destination")
     else:
         raise BackupError("unknown destination kind")
-    key_init()
-    ensure_local_repo()
-    env = dest_env(d)
-    repo = dest_repo(d)
-    # The cheap read: does a repository answer there, and does our key open it?
-    proc = restic_probe(["cat", "config", "--no-lock"], repo, env)
-    if proc.returncode == 0:
-        note = "found earlier backups made with this recovery key there; new ones are added beside them"
-    elif proc.returncode == 12 or "wrong password" in (proc.stderr or "").lower():
-        raise BackupError("that location already holds backups made with a different recovery key")
-    elif proc.returncode == 10 or re.search(r"does not exist|Is there a repository|unable to open config", proc.stderr or "", re.I):
-        if d["kind"] == "s3" and re.search(r"NoSuchBucket|bucket does not exist", proc.stderr or "", re.I):
-            raise BackupError(_explain(proc, env))
-        init = restic_probe(["init", "--from-repo", str(REPO), "--from-password-file", str(KEY_FILE),
-                             "--copy-chunker-params"], repo, env, timeout=120)
-        if init.returncode != 0:
-            raise BackupError(_explain(init, env))
-        note = "ready; the first copy starts now"
-    else:
-        raise BackupError(_explain(proc, env))
+    if kind != "rclone":
+        key_init()
+        ensure_local_repo()
+        note = _probe_repo(d, dest_repo(d), dest_env(d))
     d.update(id=uuid.uuid4().hex[:12], added_at=iso(now()))
     dests.append(d)
     save_dests(dests)
-    st = load_status()
-    st.setdefault("destinations", {})[d["id"]] = {}
-    save_status(st)
+    update_offsite(d["id"], {}, replace=True)
     log(f"destination added: {dest_label(d)}")
     detach(["run", "--reason", "destination-added"])
-    return {"ok": True, "destination": public_dest(d, st), "note": note}
+    return {"ok": True, "destination": public_dest(d, {}, load_offsite()), "note": note}
 
 
 def dest_remove(dest_id: str) -> Dict[str, Any]:
@@ -1223,9 +1805,7 @@ def dest_remove(dest_id: str) -> Dict[str, Any]:
     if len(keep) == len(dests):
         raise BackupError("no such destination")
     save_dests(keep)
-    st = load_status()
-    (st.get("destinations") or {}).pop(dest_id, None)
-    save_status(st)
+    update_offsite(dest_id, None)
     health(alert=False)
     return {"ok": True}
 
@@ -1403,6 +1983,20 @@ def restore(args: argparse.Namespace) -> int:
                 env[k] = os.environ[k]
         # restic's cache goes to the scratch directory: nothing may land in the target first.
         env["RESTIC_CACHE_DIR"] = str(tmpdir / "cache")
+        given_rclone: Optional[str] = None
+        if repo.startswith("rclone:"):
+            # A writable private copy of the sign-in (rclone may refresh the token into it).
+            # From --rclone-config (a fresh sign-in on a new box), else the volume's own.
+            src = Path(args.rclone_config) if args.rclone_config else target / "box-backup" / "rclone" / "rclone.conf"
+            text = read_rclone_text(src) if src.exists() else ""
+            if not text:
+                raise BackupError("restoring from an rclone remote needs its sign-in: --rclone-config FILE "
+                                  "(README, Backups › Google Drive › Restore onto a new box)")
+            conf = tmpdir / "rclone" / "rclone.conf"
+            write_rclone_text(text, conf)
+            env.update(rclone_env(conf))
+            env["RCLONE_CACHE_DIR"] = str(tmpdir / "rclone-cache")
+            given_rclone = str(conf) if args.rclone_config else None
         proc = restic(["snapshots", "--json", "--no-lock"], repo=repo, env=env, password_file=keyfile, low_priority=False)
         if proc.returncode == 12:
             raise BackupError("the recovery key does not open this backup")
@@ -1471,7 +2065,7 @@ def restore(args: argparse.Namespace) -> int:
             for p in present:
                 if p.name != "box-backup":
                     os.rename(p, aside / p.name)
-            for name in ("recovery-key", "recovery-key.saved", "destinations.json", "dumps", "state"):
+            for name in ("recovery-key", "recovery-key.saved", "destinations.json", "rclone", "dumps", "state"):
                 if (target / "box-backup" / name).exists():
                     os.rename(target / "box-backup" / name, aside / f"box-backup.{name}")
             log(f"current data moved to {aside}")
@@ -1503,6 +2097,26 @@ def restore(args: argparse.Namespace) -> int:
             for name in MEMORY_CONFIG_FILES:            # none existed at the dump: the defaults then
                 with contextlib.suppress(FileNotFoundError):
                     (target / "memory" / name).unlink()
+        # The rclone config as it was at the snapshot; a sign-in given for this restore
+        # (known to work right now) replaces the same-named remotes in it.
+        rtext = ""
+        if manifest.get("rclone_config") and (dumps / manifest["rclone_config"]).is_file():
+            rtext = (dumps / manifest["rclone_config"]).read_text()
+        if given_rclone:
+            merged = _rclone_parser()
+            with contextlib.suppress(configparser.Error):
+                merged.read_string(rtext)
+            fresh = read_rclone_conf(Path(given_rclone))
+            for sec in fresh.sections():
+                if merged.has_section(sec):
+                    merged.remove_section(sec)
+                merged.add_section(sec)
+                for k, v in fresh.items(sec):
+                    merged.set(sec, k, v)
+            rtext = rclone_conf_text(merged)
+        if rtext:
+            write_rclone_text(rtext, target / "box-backup" / "rclone" / "rclone.conf")
+            log("rclone config: put back" + (" (with the sign-in given for this restore)" if given_rclone else ""))
         pg = manifest.get("postgres") or {}
         if pg.get("method") == "pg_dump":
             restore_postgres(target, dumps / pg["file"])
@@ -1522,6 +2136,25 @@ def restore(args: argparse.Namespace) -> int:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def rclone_owner() -> int:
+    """As root: give RCLONE_DIR (0700) and rclone.conf (0600) to the box's user, through
+    O_NOFOLLOW file descriptors, so a symlink planted there can never redirect it."""
+    if os.geteuid() != 0:
+        return 0
+    pw = pwd.getpwnam("hermes")
+    for path, mode, flags in ((RCLONE_DIR, 0o700, os.O_DIRECTORY), (RCLONE_CONF, 0o600, 0)):
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | flags)
+        except OSError:
+            continue
+        try:
+            os.fchown(fd, pw.pw_uid, pw.pw_gid)
+            os.fchmod(fd, mode)
+        finally:
+            os.close(fd)
+    return 0
+
+
 def selftest() -> int:
     """Build-time check: the fixed SQLite copies a live WAL database, restic runs."""
     lib = _SQLite()
@@ -1538,6 +2171,13 @@ def selftest() -> int:
         con.close()
         assert n == 1000, n
     ver = subprocess.run([RESTIC, "version"], capture_output=True, text=True, check=True).stdout.strip()
+    if rclone_available():
+        ver += ", " + subprocess.run([RCLONE, "version"], capture_output=True, text=True, check=True).stdout.splitlines()[0]
+        # The sign-in parser on the two shapes `rclone authorize` prints.
+        tok = {"access_token": "a" * 8, "refresh_token": "r" * 8, "token_type": "Bearer"}
+        assert parse_rclone_paste(json.dumps(tok))[1]["type"] == "drive"
+        blob = base64.b64encode(json.dumps({"token": json.dumps(tok)}).encode()).decode()
+        assert parse_rclone_paste(f"--->\n{blob}\n<---End paste")[1]["scope"] == "drive.file"
     print(f"backup selftest ok: SQLite {lib.version} ({SQLITE_LIB}), {ver}")
     return 0
 
@@ -1552,14 +2192,24 @@ def main(argv: List[str]) -> int:
     r = sub.add_parser("run")
     r.add_argument("--reason", default="manual")
     r.add_argument("--detach", action="store_true")
+    r.add_argument("--offsite", choices=["detach", "inline", "none"], default="detach", help=argparse.SUPPRESS)
+    o = sub.add_parser("offsite", description="Copy to every destination now (own lock; busy if one is running).")
+    o.add_argument("--reason", default="manual")
+    o.add_argument("--wait", type=float, default=0, help="seconds to wait for a running off-site phase")
     sub.add_parser("watch")
     sub.add_parser("selftest")
+    sub.add_parser("rclone-owner", help=argparse.SUPPRESS)
     h = sub.add_parser("health")
     h.add_argument("--no-alert", action="store_true")
     sub.add_parser("export")
     k = sub.add_parser("key")
     k.add_argument("action", choices=["init", "show", "ack"])
-    sub.add_parser("dest-add")
+    da = sub.add_parser("dest-add", description="Add a destination: JSON on stdin, or the flags below for an rclone remote.")
+    da.add_argument("--kind", choices=["rclone"])
+    da.add_argument("--remote", help="rclone remote name (default gdrive)")
+    da.add_argument("--path", help=f"folder on the remote (default {FOLDER_REPO_NAME})")
+    da.add_argument("--config-file", help="a file (or - for stdin) with what `rclone authorize` printed or an "
+                                          f"rclone config section; omit when {RCLONE_CONF} already has the remote")
     dr = sub.add_parser("dest-remove")
     dr.add_argument("id")
     rs = sub.add_parser("restore", description="Restore a snapshot into an empty data volume (or --in-place).")
@@ -1568,6 +2218,7 @@ def main(argv: List[str]) -> int:
                                                  "(default: the box's own, $HOME/box-backup/repo)")
     rs.add_argument("--target", default=str(HOME))
     rs.add_argument("--key-file")
+    rs.add_argument("--rclone-config", help="for --from rclone:REMOTE:PATH: an rclone config with that remote (a fresh sign-in)")
     rs.add_argument("--key", help=argparse.SUPPRESS)
     rs.add_argument("--list", action="store_true", help="list the snapshots and stop")
     rs.add_argument("--in-place", action="store_true", help="move the current data aside into box-backup/before-restore-*")
@@ -1589,11 +2240,17 @@ def main(argv: List[str]) -> int:
                 detach(["run", "--reason", a.reason])
                 print(json.dumps({"ok": True, "started": True}))
                 return 0
-            res = run_backup(a.reason, 0 if a.reason == "manual" else LOCK_WAIT_S)
+            res = run_backup(a.reason, 0 if a.reason == "manual" else LOCK_WAIT_S, offsite=a.offsite)
+            print(json.dumps(res))
+            return 0 if res.get("ok") else (EX_BUSY if res.get("busy") else 1)
+        if a.cmd == "offsite":
+            res = run_offsite(a.reason, a.wait)
             print(json.dumps(res))
             return 0 if res.get("ok") else (EX_BUSY if res.get("busy") else 1)
         if a.cmd == "selftest":
             return selftest()
+        if a.cmd == "rclone-owner":
+            return rclone_owner()
         if a.cmd == "watch":
             watch()
             return 0
@@ -1617,7 +2274,12 @@ def main(argv: List[str]) -> int:
                 print(json.dumps({"ok": True, **key_info()}))
             return 0
         if a.cmd == "dest-add":
-            body = json.loads(sys.stdin.read() or "{}")
+            if a.kind:
+                body = {"kind": a.kind, "remote": a.remote or "", "path": a.path or ""}
+                if a.config_file:
+                    body["config"] = sys.stdin.read() if a.config_file == "-" else Path(a.config_file).read_text()
+            else:
+                body = json.loads(sys.stdin.read() or "{}")
             print(json.dumps(dest_add(body if isinstance(body, dict) else {})))
             return 0
         if a.cmd == "dest-remove":

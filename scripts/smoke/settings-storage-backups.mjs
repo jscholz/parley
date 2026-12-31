@@ -9,7 +9,9 @@
 //   4  destinations: forms come from the server's kinds (secret fields are
 //      password inputs); a rejected check shows the server's sentence in the
 //      form; a good one lists the destination; Remove confirms and DELETEs;
-//      the folder kind, unmounted, says how to mount one
+//      the folder kind, unmounted, says how to mount one; the rclone kind (Google
+//      Drive) keeps its capitalised name and its pasted sign-in is a text area that
+//      leaves the page once sent; its row shows copying / size / a failed copy's reason
 //   5  Download backup asks the download route (no key in the URL)
 //   6  a server without backups (404) shows no block at all
 import { waitForReady, assert, openSettingsSection, pollUntil } from './lib.mjs';
@@ -48,6 +50,13 @@ export function backupState(over = {}) {
           { id: 'access_key_id', label: 'Access key', secret: true, required: true },
           { id: 'secret_access_key', label: 'Secret key', secret: true, required: true },
         ] },
+      { kind: 'rclone', label: 'Google Drive or another rclone remote', description: 'Paste what rclone authorize printed.', available: true,
+        config_path: '/opt/data/box-backup/rclone/rclone.conf',
+        fields: [
+          { id: 'config', label: 'Sign-in: what `rclone authorize` printed (or an rclone config section)', secret: true, multiline: true, required: false },
+          { id: 'remote', label: 'Remote name', placeholder: 'gdrive', required: false },
+          { id: 'path', label: 'Folder on the remote', placeholder: 'parley-box-backup', required: false },
+        ] },
     ],
     health: { worst: 'OK', lines: [{ level: 'OK', id: 'last-backup', text: 'last backup 3 h ago' }] },
     ...over,
@@ -85,7 +94,9 @@ export default async function run({ page, log }) {
     const body = JSON.parse(route.request().postData() || '{}');
     s.adds.push(body);
     if (body.bucket === 'no-such-bucket') return json(route, 400, { error: 'backup_error', message: 'the bucket does not exist (create it first)' });
-    s.st.destinations = [{ id: 'd0e1f2a3b4c5', kind: 's3', label: `${body.bucket} on ${body.endpoint.replace(/^https?:\/\//, '')}`, added_at: new Date().toISOString(), ok: null }];
+    s.st.destinations = body.kind === 'rclone'
+      ? [{ id: 'e1f2a3b4c5d6', kind: 'rclone', label: 'Google Drive (gdrive:parley-box-backup)', added_at: new Date().toISOString(), ok: null }]
+      : [{ id: 'd0e1f2a3b4c5', kind: 's3', label: `${body.bucket} on ${body.endpoint.replace(/^https?:\/\//, '')}`, added_at: new Date().toISOString(), ok: null }];
     s.st.local_only = false;
     json(route, 200, { ok: true, note: 'ready; the first copy starts now' });
   });
@@ -175,6 +186,26 @@ export default async function run({ page, log }) {
   await page.waitForFunction((b) => !document.querySelector(`${b} .backup-dest[data-destination]`), B, { timeout: 5_000, polling: 100 });
   assert(s.deletes.join() === 'd0e1f2a3b4c5', `Remove DELETEd the destination: ${JSON.stringify(s.deletes)}`);
   log('S3 destination: fields from the server, add, list, remove ✓');
+
+  const addDrive = await page.$eval(`${B} .backup-add[data-kind="rclone"] button`, (b) => b.textContent);
+  assert(addDrive === 'Add Google Drive or another rclone remote', `the name keeps its capitals: ${addDrive}`);
+  await page.click(`${B} .backup-add[data-kind="rclone"] button`);
+  await page.waitForSelector(`${B} .backup-form[data-kind="rclone"] textarea[data-field="config"]`, { timeout: 3_000 });
+  const paste = 'Paste the following into your remote machine --->\n{"access_token":"ya29.smoke","refresh_token":"1//smoke-refresh"}\n<---End paste';
+  await page.fill(`${B} textarea[data-field="config"]`, paste);
+  await page.click(`${B} [data-role="save-destination"]`);
+  await page.waitForFunction((b) => document.querySelector(`${b} .backup-dest[data-destination="e1f2a3b4c5d6"]`), B, { timeout: 5_000, polling: 100 });
+  const sentDrive = s.adds[s.adds.length - 1];
+  assert(sentDrive.kind === 'rclone' && sentDrive.config === paste, 'the pasted block was sent intact');
+  assert(!(await page.content()).includes('smoke-refresh'), 'the sign-in is gone from the page');
+  s.st.destinations = [{ id: 'e1f2a3b4c5d6', kind: 'rclone', label: 'Google Drive (gdrive:parley-box-backup)', ok: false,
+    last_copy_at: new Date(Date.now() - 2 * H).toISOString(), error: 'the remote did not accept the saved sign-in (expired or revoked) — connect it again' }];
+  await waitForReady(page);
+  await openSettingsSection(page, 'storage');
+  await pollUntil(page, (b) => /did not accept the saved sign-in/.test(document.querySelector(`${b} .backup-dest [data-role="destination-state"]`)?.textContent || ''), B, { timeout: 8_000 });
+  s.st.destinations = [];
+  s.st.local_only = true;
+  log('Google Drive (rclone): capitalised add, text-area sign-in sent once, failed copy shows its reason ✓');
 
   // ── 3 ────────────────────────────────────────────────────────────────
   s.st = backupState({

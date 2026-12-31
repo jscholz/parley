@@ -9,8 +9,9 @@
  * backup, Show recovery key, add / remove a destination.
  *
  * The destination forms are rendered from the server's `destination_kinds`
- * (label, description, fields; a field marked secret is write-only), so a new
- * kind — Google Drive, later — needs no change here.
+ * (label, description, fields; a field marked secret is write-only, one marked
+ * multiline is a text area — the rclone kind's pasted sign-in), so a new kind
+ * needs no change here.
  *
  * Hidden entirely when the server has no backup tool (404): only the box has one.
  * Strip-only TS: no enums, parameter properties or namespaces.
@@ -21,7 +22,7 @@ import { toast } from './toast.ts';
 import { backupScheduleText } from './setupModel.ts';
 import { downloadRecoveryKey } from './recoveryKeyFile.ts';
 
-export interface KindField { id: string; label: string; placeholder?: string; secret?: boolean; required?: boolean }
+export interface KindField { id: string; label: string; placeholder?: string; secret?: boolean; required?: boolean; multiline?: boolean }
 export interface DestinationKind {
   kind: string; label: string; description?: string; available: boolean;
   mounted?: boolean; unavailable_reason?: string; path?: string; fields: KindField[];
@@ -29,6 +30,7 @@ export interface DestinationKind {
 export interface Destination {
   id: string; kind: string; label: string; added_at?: string | null;
   last_copy_at?: string | null; last_ok_at?: string | null; ok?: boolean | null; error?: string | null;
+  bytes?: number | null; copying?: boolean; warning?: string | null;
 }
 export interface HealthLine { level: 'OK' | 'WARN' | 'FAIL'; id: string; text: string }
 export interface BackupStatus {
@@ -302,9 +304,7 @@ function destinationsBlock(st: BackupStatus): HTMLElement {
     row.dataset.ok = d.ok === false ? '0' : d.ok ? '1' : '';
     const t = el('div', 'backup-dest-text');
     t.appendChild(el('div', 'backup-dest-label', d.label));
-    const line = d.ok === false ? `Last copy failed ${agoText(d.last_copy_at)}: ${d.error || 'unknown error'}`
-      : d.ok ? `Copied ${agoText(d.last_ok_at)}` : 'Added — the first copy runs with the next backup';
-    const s = el('div', d.ok === false ? 'backup-error' : 'hint', line);
+    const s = el('div', d.ok === false && !d.copying ? 'backup-error' : 'hint', destinationLine(d));
     s.dataset.role = 'destination-state';
     t.appendChild(s);
     row.appendChild(t);
@@ -318,8 +318,9 @@ function destinationsBlock(st: BackupStatus): HTMLElement {
     if (openForm === k.kind) { wrap.appendChild(destinationForm(k)); continue; }
     const add = el('div', 'backup-add');
     add.dataset.kind = k.kind;
-    // "A folder on this computer" → "Add a folder on this computer"; "S3-compatible storage" stays capitalised.
-    const label = /^[A-Z][^A-Z0-9]/.test(k.label) ? k.label.charAt(0).toLowerCase() + k.label.slice(1) : k.label;
+    // "A folder on this computer" → "Add a folder on this computer"; names ("S3-compatible
+    // storage", "Google Drive …") stay capitalised.
+    const label = /^(A|An) /.test(k.label) ? k.label.charAt(0).toLowerCase() + k.label.slice(1) : k.label;
     const b = btn(`Add ${label}`, 'add-destination', () => {
       if (!k.fields.length) void addDestination(k, {});
       else { openForm = k.kind; render(); }
@@ -341,18 +342,33 @@ function destinationsBlock(st: BackupStatus): HTMLElement {
   return wrap;
 }
 
+/** One destination's state line: copying now / last copy failed (why) / copied when, how big. */
+export function destinationLine(d: Destination, now = Date.now()): string {
+  if (d.copying) return d.last_ok_at ? `Copying now… (last copy ${agoText(d.last_ok_at, now)})` : 'Copying now…';
+  if (d.ok === false) return `Last copy failed ${agoText(d.last_copy_at, now)}: ${d.error || 'unknown error'}`;
+  if (d.ok) return `Copied ${agoText(d.last_ok_at, now)}${d.bytes ? ` · ${humanBytes(d.bytes)}` : ''}${d.warning ? ` · ${d.warning}` : ''}`;
+  return 'Added — the first copy runs with the next backup';
+}
+
 function destinationForm(k: DestinationKind): HTMLElement {
   const form = el('form', 'backup-form');
   form.dataset.kind = k.kind;
   form.autocomplete = 'off';
   form.appendChild(el('div', 'backup-form-title', k.label));
   if (k.description) form.appendChild(el('div', 'hint', k.description));
-  const inputs: Record<string, HTMLInputElement> = {};
+  const inputs: Record<string, HTMLInputElement | HTMLTextAreaElement> = {};
   for (const f of k.fields) {
     const label = el('label', 'backup-field');
     label.appendChild(el('span', '', f.label + (f.required ? '' : ' (optional)')));
-    const inp = el('input');
-    inp.type = f.secret ? 'password' : 'text';
+    let inp: HTMLInputElement | HTMLTextAreaElement;
+    if (f.multiline) {
+      // A pasted block (rclone's sign-in). Write-only like a password field: sent once, never shown back.
+      inp = el('textarea');
+      inp.rows = 4;
+    } else {
+      inp = el('input');
+      inp.type = f.secret ? 'password' : 'text';
+    }
     inp.name = f.id;
     inp.dataset.field = f.id;
     inp.autocomplete = f.secret ? 'new-password' : 'off';

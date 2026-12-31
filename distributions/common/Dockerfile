@@ -151,6 +151,20 @@ RUN curl -fsSL "https://github.com/restic/restic/releases/download/v${RESTIC_VER
  && rm /tmp/restic.bz2 && chmod 0755 /usr/local/bin/restic \
  && /usr/local/bin/restic version | grep -q "^restic ${RESTIC_VERSION} "
 
+# Off-site backups to Google Drive or any other rclone remote (distributions/hermes-box/README.md,
+# "Backups › Google Drive"): restic's rclone backend runs `rclone serve restic --stdio`.
+# The official static build, pinned and checksum-verified (the sha256 is the release's
+# SHA256SUMS line, whose signature by the rclone release key FBF7 37EC E9F8 AB18 604B
+# D2AC 9393 5E02 FF3B 54FA was checked). Debian's package is years older. ~85 MB.
+# (Not RCLONE_*: rclone reads every RCLONE_<FLAG> variable as a flag, build args included.)
+ARG RCLONEBIN_VERSION=1.76.1
+ARG RCLONEBIN_SHA256=76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
+RUN curl -fsSL "https://github.com/rclone/rclone/releases/download/v${RCLONEBIN_VERSION}/rclone-v${RCLONEBIN_VERSION}-linux-amd64.zip" -o /tmp/rclone.zip \
+ && echo "${RCLONEBIN_SHA256}  /tmp/rclone.zip" | sha256sum -c - \
+ && /opt/hermes/.venv/bin/python -c "import zipfile, shutil; z = zipfile.ZipFile('/tmp/rclone.zip'); shutil.copyfileobj(z.open('rclone-v${RCLONEBIN_VERSION}-linux-amd64/rclone'), open('/usr/local/bin/rclone', 'wb'))" \
+ && rm /tmp/rclone.zip && chmod 0755 /usr/local/bin/rclone \
+ && /usr/local/bin/rclone version | grep -q "^rclone v${RCLONEBIN_VERSION}$"
+
 # The GPU embedding option (distributions/hermes-box/README.md, Memory): llama.cpp's own Linux
 # build with the Vulkan backend, pinned and checksum-verified, plus the Vulkan
 # loader. ~100 MB. Vulkan rather than CUDA: the CUDA build needs the CUDA

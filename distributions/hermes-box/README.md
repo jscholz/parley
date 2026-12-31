@@ -402,7 +402,7 @@ fronts it, and it never needs the agent.
 (`/opt/data/box-backup/repo`). That protects against mistakes and damaged
 files, **not against losing the machine** — the UI says so until a destination
 is added. Each destination gets a copy of every snapshot after each run
-(`restic copy`):
+(`restic copy`, in a separate off-site phase — see Schedule):
 
 * **A folder on this machine** (ideally another disk), bind-mounted at
   `/backup-folder`. In compose.yaml, under `volumes:`
@@ -413,9 +413,12 @@ is added. Each destination gets a copy of every snapshot after each run
   Checked when added with a cheap read (`restic cat config`; a wrong key, a
   missing bucket or an unreachable endpoint is reported at once), then the
   repository is created there. The keys are write-only: never shown again.
-* Google Drive comes with the Google sign-in work: a destination *kind* is data
-  in `backup.py` (`destination_kinds`, `dest_repo`, `dest_env`; the UI renders
-  its fields), so it is one more kind through restic's rclone backend.
+* **Google Drive, or any other [rclone](https://rclone.org) remote** (restic's
+  rclone backend; the image carries rclone 1.76.1). Below, "Google Drive".
+
+A destination *kind* is data in `backup.py` (`destination_kinds`, `dest_repo`,
+`dest_env`; the UI renders its fields), so a new kind is an entry there plus its
+validation, not a new screen.
 
 You can also ask your agent to copy backups somewhere; nothing depends on it.
 
@@ -427,9 +430,11 @@ with the header `x-parley-intent: show-recovery-key` is the only route that
 returns it). Next to Copy, Download saves
 `parley-recovery-key-<box>-<date>.txt` (the key, what it is for, the restore
 command below), made in the page from the key already shown: no route serves
-the key as a file. **Without it no backup can be restored.** It and the S3
-credentials (`destinations.json`, mode 600) live in the volume, so a restore
-brings them back; they never appear in logs, status responses or file names.
+the key as a file. **Without it no backup can be restored.** It is the password
+of every copy, local and off-site; nothing uploads it anywhere. It, the S3
+credentials (`destinations.json`, mode 600) and the rclone sign-ins
+(`box-backup/rclone/rclone.conf`, below) live in the volume, so a restore brings
+them back; they never appear in logs, status responses or file names.
 
 **What a snapshot holds.** All of `/opt/data` except things that rebuild
 themselves (constants `EXCLUDES` in backup.py):
@@ -437,6 +442,8 @@ themselves (constants `EXCLUDES` in backup.py):
 | Excluded | Why |
 |---|---|
 | `box-backup/repo`, `box-backup/state` | the backups themselves, run state |
+| `box-backup/rclone/` | rclone's live config, rewritten on every token refresh; a consistent copy goes into the snapshot instead (`dumps/rclone/rclone.conf`) |
+| `cache/rclone` | rclone's cache |
 | `installs/` | Hermes' plugin dependency environments (~1.5 GB), rebuilt from the image's lock at first boot |
 | `cache/uv`, `cache/restic`, `cache/scratch`, `.cache/` | package / index / compile caches |
 | `parley/speech-cache/` | read-aloud audio, made again on demand |
@@ -476,9 +483,23 @@ snapshot out.
 a box that has never backed up makes its first backup 5 minutes after it
 starts; a night missed while the box was off runs on the next start. Weekly
 (first run 7 days after the last): `restic forget --prune` keeping
-**7 daily, 4 weekly, 6 monthly** of the complete snapshots (also on each
-destination), and
-`restic check --read-data-subset=2%`. Runs are nice 19 / idle I/O class,
+**7 daily, 4 weekly, 6 monthly** of the complete snapshots, and
+`restic check --read-data-subset=2%` — skipped to the next run while an
+off-site copy is reading the repository.
+
+**Off-site phase.** After the local snapshot, with the local lock released, the
+run starts `backup.py offsite` as its own process under its own lock
+(`box-backup/state/offsite.lock`): for each destination a `restic copy` of every
+snapshot it lacks, retried twice (after 1 and 5 min) when the failure looks
+transient (network, rate limit, 5xx, a stale lock) and not when it cannot change
+(a revoked sign-in, a full Drive, a wrong key). Then, per destination, the same
+retention weekly and `restic check --read-data-subset=1%` every 28 days. A
+slow or failing destination never fails or delays the local backup, the next
+run or a download; a second off-site phase while one runs answers busy (the
+running one copies everything missing anyway). Per-destination status (last ok,
+last error in plain words, size, duration, attempts, last check) is in
+`box-backup/state/offsite.json`, and `docker exec <box> parley-box-backup offsite`
+runs the phase by hand. Runs are nice 19 / idle I/O class,
 restic is held to 2 threads (`PARLEY_BACKUP_THREADS`), one at a time (a lock;
 Back up now while one runs says so), and nothing in a run blocks the agent: the
 SQLite copies read under WAL, pg_dump takes an MVCC snapshot.
@@ -486,9 +507,14 @@ SQLite copies read under WAL, pg_dump takes an MVCC snapshot.
 
 **Health.** Settings › Health › backup (same files as memory, refreshed every
 15 min and after each run): FAIL when no backup succeeded in **26 h**, a
-destination's last copy failed, or the weekly check found damage; WARN for
-an unsaved recovery key or files restic could not read. Going to FAIL sends
-one push ("Backups are failing"), not one every 15 minutes.
+destination's last copy failed, the weekly check (or a destination's check)
+found damage; WARN for an unsaved recovery key, files restic could not read, or
+rclone failing to save a refreshed sign-in. Going to FAIL sends
+one push ("Backups are failing"), not one every 15 minutes — only to
+`PARLEY_PLATFORM_URL`, which the box's own scripts set (`env.sh`, and the
+`parley-box-backup` wrapper); the tool run anywhere else sends none (it once
+guessed `127.0.0.1:8645`, which on a host running another gateway is that
+gateway).
 
 **Download backup** gives one file, `parley-backup-YYYY-MM-DD.tar`: a README
 plus `repo/`, the local encrypted restic repository with every snapshot (the
@@ -504,6 +530,122 @@ start a download.
 (keep it on loopback or behind the tailnet). Within that, every state-changing
 request from a browser must come from Parley's own page (Origin check, CSRF),
 and the recovery key and the download need a same-origin request on top.
+
+### Google Drive
+
+Google Drive is one configuration of the **rclone** destination kind: any rclone
+remote works the same way (OneDrive, Dropbox, SFTP, WebDAV …). The box never sees
+a Google password: Google signs in on a computer with a browser and hands rclone
+a token, which you give to the box.
+
+**Connect it (owner steps).**
+
+1. On any computer with a browser, install rclone (<https://rclone.org/install/>)
+   and run:
+
+   ```
+   rclone authorize "drive" "eyJzY29wZSI6ImRyaXZlLmZpbGUifQ"
+   ```
+
+   The second argument is `{"scope":"drive.file"}` in base64: it asks Google for
+   access **only to files rclone itself creates** (without it rclone asks for
+   your whole Drive). A browser opens; sign in to the Google account that should
+   hold the backups and allow access. The terminal then prints
+   `Paste the following into your remote machine --->`, a block of text, and
+   `<---End paste`.
+2. In Parley: Settings › Storage › Backups › **Add Google Drive or another rclone
+   remote**. Paste that block (the framing lines may stay) into *Sign-in*. Leave
+   *Remote name* (`gdrive`) and *Folder on the remote* (`parley-box-backup`) as
+   they are unless you want another folder. **Check and add**: the box asks
+   rclone to list the remote (60 s limit), opens or creates the restic
+   repository there (same chunker parameters as the local one), and starts the
+   first copy. A problem is reported in plain words (sign-in refused, nothing
+   reachable, a repository made with another recovery key).
+
+   From a shell instead: save the block as `drive-signin.txt` and
+   `docker exec -i <box> parley-box-backup dest-add --kind rclone --config-file - < drive-signin.txt`.
+3. Or bring a whole rclone config (made with `rclone config` elsewhere, any
+   backend): put it at `/opt/data/box-backup/rclone/rclone.conf` —
+   `docker cp rclone.conf <box>:/opt/data/box-backup/rclone/rclone.conf` — and add
+   it by name: `docker exec <box> parley-box-backup dest-add --kind rclone --remote <name> [--path <folder>]`
+   (or leave *Sign-in* empty in Settings and type the name). The wrapper and
+   every box start give the file to the box's user (600, directory 700). An
+   encrypted rclone config is refused (the box would need its password at every
+   run), as is a section with an option that runs a program (`ssh`, `*_command`).
+
+The first copy of a large box takes a while (10.7 GB took 19 min in a rehearsal);
+Settings shows "Copying now…" on the destination meanwhile, then "Copied … · size".
+
+**What is stored where.**
+
+| What | Where | In the backup? |
+|---|---|---|
+| the sign-in (token, client id/secret if any) | `box-backup/rclone/rclone.conf`, 600 | yes — a copy taken under the run, in the encrypted snapshot (like the S3 keys), so a box restored from a download, a folder or S3 can reach Drive again |
+| which remote/folder | `box-backup/destinations.json` (no secrets for rclone) | yes |
+| copy status | `box-backup/state/offsite.json` | no (run state) |
+| the backups | `parley-box-backup/` in your Drive: restic's `config`, `keys/`, `index/`, `snapshots/`, `data/` — encrypted with the recovery key | — |
+
+**Token refresh.** The access token lives an hour; rclone refreshes it and
+**rewrites `rclone.conf`** (a temp file renamed over it, same mode). So the file
+and its directory belong to the box's user and stay writable, every run uses that
+file directly, and the snapshot never captures it half-written: the live
+directory is excluded and the copy in the snapshot is read whole (a rename is
+atomic; during the instant of rclone's swap the previous version is read from
+`rclone.conf.old`). If rclone ever cannot save a refreshed token, the destination
+shows a WARN. If Google stops accepting the sign-in (you revoked access, changed
+the password with "sign out everywhere", or it went unused for six months), the
+destination FAILs with "the remote did not accept the saved sign-in": run step 1
+again and paste the new block into the same form with the same remote name and
+folder — it replaces the sign-in, keeps the destination and its backups.
+
+**Restore onto a new box from Drive.** The old box (and its copy of the sign-in)
+is gone, so authenticate again, then restore with the recovery key:
+
+```
+rclone authorize "drive" "eyJzY29wZSI6ImRyaXZlLmZpbGUifQ"    # on a computer with a browser, SAME Google account
+```
+
+Make `rclone.conf` from what it printed (the token is the `{…}` JSON; if a
+base64 block was printed, it decodes to `{"token":"{…}"}`):
+
+```
+[gdrive]
+type = drive
+scope = drive.file
+token = {"access_token":"…","token_type":"Bearer","refresh_token":"…","expiry":"…"}
+```
+
+```
+docker compose -p <project> -f distributions/hermes-box/compose.yaml create        # makes the empty volume
+docker run --rm -it -v <project>_parley-box-data:/opt/data -v "$PWD/rclone.conf:/restore/rclone.conf:ro" \
+  --entrypoint /usr/local/bin/parley-box-restore <image> \
+  --from rclone:gdrive:parley-box-backup --rclone-config /restore/rclone.conf latest
+docker compose -p <project> -f distributions/hermes-box/compose.yaml up -d
+```
+
+It needs the network (the default bridge is enough). The given config is copied
+to a private writable file for the restore; afterwards the restored box keeps
+the snapshot's rclone config with this fresh sign-in in place of the same-named
+remote, so its Drive destination carries on. `--list` shows the snapshots there.
+
+**Limits.**
+
+* `drive.file`: rclone sees only files it created with this OAuth client. A
+  backup folder uploaded through the Drive web page, or made by a different rclone
+  client id, is invisible to the box (it would create a second
+  `parley-box-backup`). Restoring with a sign-in from rclone's default client
+  works because the folder was made by that same default client; if you set your
+  own `client_id` when connecting, use it again for the restore.
+* rclone's default client id is shared by every rclone user and rate-limited;
+  copies are retried, but a large first copy can be slow. Your own Google Cloud
+  OAuth client (`client_id`/`client_secret` in the section) avoids that — but
+  while that client is in Google's "Testing" status its tokens expire after 7
+  days; publish it first.
+* Pruned packs go to Drive's trash (rclone's default) and count against your
+  quota until Drive empties it (30 days).
+* Planned: a Google sign-in in the app will supply the token directly (the seam
+  is `rclone_section_from_token` / the `token` field of `dest-add`); until then,
+  the `rclone authorize` paste above.
 
 ### Restore
 
@@ -521,9 +663,10 @@ docker compose -p <project> -f distributions/hermes-box/compose.yaml up -d
 
 It asks for the recovery key (or `--key-file FILE` / `-e PARLEY_RECOVERY_KEY`;
 any case, spaces or dashes). `--from` also takes the `.tar` itself, a folder
-destination (`/backup-folder/parley-box-backup`), or an S3 repository
+destination (`/backup-folder/parley-box-backup`), an S3 repository
 (`s3:https://host/bucket/parley-box-backup` with `-e AWS_ACCESS_KEY_ID -e
-AWS_SECRET_ACCESS_KEY` and `--network host` for a local endpoint); without
+AWS_SECRET_ACCESS_KEY` and `--network host` for a local endpoint), or an rclone
+remote (`rclone:gdrive:parley-box-backup` with `--rclone-config FILE`, below); without
 `--from` it uses the volume's own repository. `--list` shows the snapshots
 (and which are `complete` / `incomplete`); name one instead of `latest`
 (`latest` = the newest complete one). `--in-place` restores over existing data after

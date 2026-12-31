@@ -111,6 +111,18 @@ test('a destination\'s credentials reach the tool on stdin, never on its command
   assert.equal((await req('DELETE', '/api/parley/backup/destinations/abc123')).status, 200);
 });
 
+test('an rclone sign-in (a pasted multi-line block) crosses only on stdin, never in a reply', async () => {
+  const token = '{"access_token":"ya29.TEST-only","refresh_token":"1//TEST-refresh-only","token_type":"Bearer"}';
+  const config = `Paste the following into your remote machine --->\n${token}\n<---End paste\n`;
+  const r = await req('POST', '/api/parley/backup/destinations',
+    JSON.stringify({ kind: 'rclone', remote: 'gdrive', path: 'parley-box-backup', config }), { 'content-type': 'application/json' });
+  assert.equal(r.status, 200);
+  assert.ok(!r.body.toString().includes('TEST-refresh-only'), 'the response carries no sign-in');
+  const add = (await calls()).filter((c) => c.args[0] === 'dest-add').pop()!;
+  assert.deepEqual(add.args, ['dest-add'], 'nothing on the command line');
+  assert.equal(JSON.parse(add.input).config, config, 'the block arrives intact, newlines included');
+});
+
 test('Back up now: 202, or 409 while a run holds the lock', async () => {
   assert.equal((await req('POST', '/api/parley/backup/run', '{}')).status, 202);
   await fs.writeFile(path.join(dir, 'mode'), 'busy');

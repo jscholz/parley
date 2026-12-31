@@ -49,5 +49,9 @@ chown hermes:hermes "$HOME_DIR/.env"
 # Backups (distributions/hermes-box/README.md, "Backups"): the recovery key, made once. Shown in
 # the setup wizard and in Settings > Storage; the box-backup directory is the
 # owner's alone.
-install -d -m 700 -o hermes -g hermes "$HOME_DIR/box-backup"
+install -d -m 700 -o hermes -g hermes "$HOME_DIR/box-backup" "$HOME_DIR/box-backup/rclone"
+# rclone destinations' config: rclone rewrites it (temp file + rename) on every token
+# refresh, so the directory and file must belong to the box's user (a `docker cp` makes
+# them root's).
+/opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py rclone-owner >/dev/null 2>&1 || true
 /command/s6-setuidgid hermes /opt/hermes/.venv/bin/python /opt/parley-box/backup/backup.py key init >/dev/null
